@@ -21,6 +21,3 @@
     against `config/graphql/schema.graphql`. The new `extract-package.yml`
     workflow (Linux/macOS/Windows × Python 3.10/3.12/3.13, strict mypy, wheel
     build) also runs on SDL changes.
-  - **Server unchanged.** The server pipeline still uses its own copy. See
-    `docs/extract_and_retrieval/standalone_extraction.md` for the module
-    mapping to keep in step.

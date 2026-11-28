@@ -15,8 +15,10 @@ Everything is orchestrated by two Celery tasks:
 - **`run_extract`** – creates individual cells and queues work
 - **`doc_extract_query_task`** – performs the actual extraction using our agent framework
 
-> **Running outside the server?** The [`opencontracts-extract` package](standalone_extraction.md)
-> runs the same extraction protocol against any OpenContracts-compatible API
+> **Shared core.** Prompt assembly, output-type parsing, `failure_mode`
+> classification and grounding come from the in-repo
+> [`opencontracts-extract` package](standalone_extraction.md), which also runs
+> the same protocol outside the server against any OpenContracts-compatible API
 > and writes one JSONL file per column.
 
 > **LLM agents can also dispatch extracts.** The
@@ -176,22 +178,16 @@ sequenceDiagram
 
 ## Supported Output Types
 
-The system supports extraction to various Python types:
+`Column.output_type` is parsed by
+`packages/opencontracts-extract/src/oc_extract/output_types.py::parse_output_type`
+(the server's `utils/etl.py::parse_model_or_primitive`). It accepts:
 
-### Primitive Types
-- `str` - Text strings
-- `int` - Integers
-- `float` - Floating point numbers
-- `bool` - Boolean values
-
-### Collection Types
-- `list[str]` - List of strings
-- `list[int]` - List of integers
-- Use `extract_is_list=True` to wrap any type in a list
-
-### Complex Types
-- JSON objects via `dict` type
-- Custom Pydantic models (planned)
+- **Primitives:** `str`, `int`, `float`, `bool`.
+- **Lists of primitives:** `list[str]`, `list[int]`, … Set `extract_is_list=True`
+  to wrap any type in a list instead.
+- **Models:** one `name: type` field per line, where each `type` is a primitive
+  or a list of primitives. A `class Foo(BaseModel):` line is ignored, and
+  default values are rejected.
 
 ## Constraints and Filtering
 

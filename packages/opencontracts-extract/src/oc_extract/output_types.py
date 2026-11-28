@@ -1,7 +1,7 @@
 """Turn a column's ``output_type`` string into a Python type for the agent.
 
-Accepts the same vocabulary as the server's
-``opencontractserver/utils/etl.py::parse_model_or_primitive``:
+The server's ``opencontractserver/utils/etl.py::parse_model_or_primitive`` is
+this parser. It accepts:
 
 * a primitive name: ``str``, ``int``, ``float``, ``bool``;
 * a model definition, one ``name: type`` field per line (``class`` lines and
@@ -46,45 +46,59 @@ def _parse_field_type(type_str: str) -> Any:
 
 
 def _model_name(spec: str) -> str:
-    # Deterministic, so the JSON schema the model sees is stable across runs
-    # (the server uses a random uuid here).
+    # Deterministic, so the JSON schema the model sees is stable across runs.
     return "ExtractedValue_" + hashlib.sha256(spec.encode()).hexdigest()[:12]
 
 
-def parse_output_type(spec: str) -> Any:
-    """Parse ``spec`` into a primitive, ``list[...]`` or a pydantic model."""
-    spec = (spec or "").strip()
-    if not spec:
-        raise OutputTypeError("output_type is empty")
-    try:
-        return _parse_field_type(spec)
-    except OutputTypeError:
-        pass
-    if ":" not in spec:
-        raise OutputTypeError(f"Invalid model or primitive type: {spec}")
-
+def _model_fields(spec: str) -> dict[str, Any]:
+    # Error wording is the server's established contract (pinned by
+    # opencontractserver/tests/test_etl_utils.py); keep it verbatim.
     fields: dict[str, Any] = {}
-    for line_no, raw_line in enumerate(spec.splitlines(), start=1):
+    for line_no, raw_line in enumerate(spec.split("\n"), start=1):
         line = raw_line.strip()
         if not line or line.startswith("class") or "(" in line or ")" in line:
             continue
         if "=" in line:
-            raise OutputTypeError(
-                f"Line {line_no}: default values are not supported ({line!r})"
-            )
-        name, sep, type_str = line.partition(":")
-        name = name.strip()
-        if not sep or ":" in type_str:
-            raise OutputTypeError(f"Line {line_no}: expected 'name: type' ({line!r})")
+            raise OutputTypeError("We don't support default values, sorry.")
+        if ":" not in line:
+            raise OutputTypeError("Every property needs to be typed!")
+        parts = line.split(":")
+        if len(parts) != 2:
+            raise OutputTypeError(f"There is an error in line {line_no} of your model")
+        name, type_str = parts[0].strip(), parts[1].strip()
         if not name.isidentifier():
-            raise OutputTypeError(f"Line {line_no}: invalid field name {name!r}")
+            raise OutputTypeError(f"Invalid field name '{name}' in line {line_no}")
         try:
             fields[name] = (_parse_field_type(type_str), ...)
         except OutputTypeError as exc:
-            raise OutputTypeError(f"Line {line_no}: {exc} for field '{name}'") from exc
+            raise OutputTypeError(f"{exc} for field '{name}'") from exc
     if not fields:
-        raise OutputTypeError(f"No fields found in model definition: {spec!r}")
-    return create_model(_model_name(spec), **fields)
+        raise OutputTypeError("The model definition has no fields")
+    return fields
+
+
+def parse_output_type(spec: str) -> Any:
+    """Parse ``spec`` into a primitive, ``list[...]`` or a pydantic model.
+
+    Raises:
+        OutputTypeError: a ``ValueError`` describing what is wrong.
+    """
+    stripped = (spec or "").strip()
+    if not stripped:
+        raise OutputTypeError("output_type is empty")
+    try:
+        return _parse_field_type(stripped)
+    except OutputTypeError:
+        pass
+    if ":" not in stripped:
+        raise OutputTypeError(f"Invalid model or primitive type: {stripped}")
+    try:
+        fields = _model_fields(spec)
+    except OutputTypeError as exc:
+        raise OutputTypeError(
+            f"Failed to parse model from value due to error: {exc}"
+        ) from exc
+    return create_model(_model_name(stripped), **fields)
 
 
 def describe_output_type(column: Column) -> str:

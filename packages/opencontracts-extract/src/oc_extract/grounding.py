@@ -126,17 +126,27 @@ class NormalizedText:
         return low
 
 
-def _has_anchor_ngram(query: str, doc_lower: str) -> bool:
-    """Does ``query`` share ``FUZZY_ANCHOR_MIN_NGRAM_WORDS`` consecutive words
-    with the document? Cheap pre-filter that skips most hopeless fuzzy scans."""
-    n = FUZZY_ANCHOR_MIN_NGRAM_WORDS
+def _has_anchor_ngram(
+    query: str,
+    doc_text: str,
+    *,
+    n: int = FUZZY_ANCHOR_MIN_NGRAM_WORDS,
+    doc_lower: str | None = None,
+) -> bool:
+    """Does ``query`` share ``n`` consecutive words with the document?
+
+    A cheap, case-insensitive pre-filter that skips most hopeless fuzzy
+    scans. ``n <= 0`` disables it. ``doc_lower`` lets a caller hoist the
+    lowercasing out of a per-query loop.
+    """
     if n <= 0:
         return True
     words = _WORD_RE.findall(query.lower())
     if len(words) < n:
         return True
+    haystack = doc_text.lower() if doc_lower is None else doc_lower
     return any(
-        " ".join(words[i : i + n]) in doc_lower for i in range(len(words) - n + 1)
+        " ".join(words[i : i + n]) in haystack for i in range(len(words) - n + 1)
     )
 
 
@@ -209,9 +219,15 @@ def align_text_to_document(
     *,
     fuzzy_threshold: float = DEFAULT_FUZZY_THRESHOLD,
     enable_fuzzy: bool = True,
+    min_query_length: int = MIN_ALIGNMENT_QUERY_LENGTH,
     normalized: NormalizedText | None = None,
 ) -> list[AlignmentResult]:
-    """Best location of each query in ``document_text``; misses are omitted."""
+    """Best location of each query in ``document_text``; misses are omitted.
+
+    Tiers, in order: exact ``str.find``, whitespace/case-normalised find,
+    then a bounded fuzzy scan. Queries shorter than ``min_query_length`` are
+    skipped. Pass ``normalized`` to reuse one index across calls.
+    """
     if not document_text:
         return []
     normalized = normalized or NormalizedText(document_text)
@@ -219,7 +235,7 @@ def align_text_to_document(
     results: list[AlignmentResult] = []
 
     for query in query_texts:
-        if not query or len(query) < MIN_ALIGNMENT_QUERY_LENGTH:
+        if not query or len(query) < min_query_length:
             continue
 
         position = document_text.find(query)
@@ -252,7 +268,7 @@ def align_text_to_document(
             continue
         if doc_lower is None:
             doc_lower = document_text.lower()
-        if not _has_anchor_ngram(query, doc_lower):
+        if not _has_anchor_ngram(query, document_text, doc_lower=doc_lower):
             continue
         fuzzy = _fuzzy_find(query, document_text, fuzzy_threshold)
         if fuzzy is not None:

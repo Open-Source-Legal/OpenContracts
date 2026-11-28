@@ -51,7 +51,20 @@ def test_fuzzy_respects_document_length_cap(monkeypatch):
 
 def test_short_queries_and_empty_documents_are_ignored():
     assert align_text_to_document(["law"], CLAUSE) == []
+    [hit] = align_text_to_document(["law"], CLAUSE, min_query_length=3)
+    assert hit.matched_text == "law"
     assert align_text_to_document(["the State of Delaware"], "") == []
+
+
+def test_anchor_ngram_is_case_insensitive_on_the_raw_document():
+    doc = "The cat sat on the mat very quietly today."
+    assert grounding._has_anchor_ngram("the cat sat on a different surface", doc)
+    assert not grounding._has_anchor_ngram("completely unrelated words in here", doc)
+    assert grounding._has_anchor_ngram("two words", doc)  # shorter than the n-gram
+    assert grounding._has_anchor_ngram("anything", doc, n=0)
+    assert grounding._has_anchor_ngram(
+        "the cat sat on", "IGNORED", doc_lower=doc.lower()
+    )
 
 
 def test_normalized_text_find_honours_the_start_offset():

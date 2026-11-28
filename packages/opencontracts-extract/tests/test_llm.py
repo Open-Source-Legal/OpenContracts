@@ -29,6 +29,11 @@ def test_anthropic_detection(spec, expected):
     assert is_anthropic_model(spec) is expected
 
 
+def test_no_model_is_not_anthropic():
+    assert is_anthropic_model(None) is False
+    assert is_anthropic_model("") is False
+
+
 def test_temperature_rules():
     assert (
         resolve_temperature("anthropic:claude-x", None) == ANTHROPIC_EXTRACT_TEMPERATURE

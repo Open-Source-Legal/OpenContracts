@@ -48,18 +48,26 @@ def test_model_name_is_deterministic_for_stable_schemas():
 @pytest.mark.parametrize(
     "spec, message",
     [
-        ("", "empty"),
-        ("datetime", "Invalid model or primitive type"),
-        ("name: str = 'x'", "default values"),
-        ("name: Decimal", "Unsupported type 'Decimal'"),
-        ("not valid: str", "invalid field name"),
-        ("a: b: str", "expected 'name: type'"),
-        ("class Empty(BaseModel):", "No fields found"),
+        ("", "output_type is empty"),
+        ("invalid", "Invalid model or primitive type: invalid"),
+        ("name: str\nage: int = 25", "We don't support default values, sorry."),
+        ("name: str\nage\nemail: str", "Every property needs to be typed!"),
+        ("name: str\nage: int: 25", "There is an error in line 2 of your model"),
+        ("name: Decimal", "Unsupported type 'Decimal' for field 'name'"),
+        ("not valid: str", "Invalid field name 'not valid' in line 1"),
+        ("class Empty(BaseModel):", "The model definition has no fields"),
     ],
 )
 def test_rejects_unsupported_specs(spec, message):
-    with pytest.raises(OutputTypeError, match=message):
+    # The wording is the server's contract (opencontractserver/tests/test_etl_utils.py).
+    with pytest.raises(OutputTypeError) as raised:
         parse_output_type(spec)
+    assert message in str(raised.value)
+    assert isinstance(raised.value, ValueError)
+    if ":" in spec:
+        assert str(raised.value).startswith(
+            "Failed to parse model from value due to error: "
+        )
 
 
 def test_extract_is_list_wraps_once():

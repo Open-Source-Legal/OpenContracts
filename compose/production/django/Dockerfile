@@ -47,6 +47,9 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
 
 # Copy the entire requirements directory for recursive building
 COPY ./requirements ./requirements
+# requirements/base.txt installs the in-repo extraction package by a path
+# relative to this directory (./packages/opencontracts-extract).
+COPY ./packages ./packages
 
 RUN pip install --upgrade pip
 

@@ -17,11 +17,11 @@ from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import sync_to_async
 
-from opencontractserver.constants.extraction import (
-    DATACELL_DATA_KEY,
-    MAX_GROUNDABLE_STRINGS,
-    MIN_GROUNDABLE_LENGTH,
+from oc_extract.grounding import (  # noqa: F401 - _is_non_groundable: import path
+    _is_non_groundable,
+    extract_groundable_strings,
 )
+from opencontractserver.constants.extraction import DATACELL_DATA_KEY
 from opencontractserver.utils.span_projection import (
     load_document_text_and_layer,
     project_span_to_token_annotation,
@@ -43,72 +43,9 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Step 1: Extract groundable strings from datacell.data
 # ---------------------------------------------------------------------------
-
-
-def extract_groundable_strings(data: Any) -> list[str]:
-    """Recursively extract string values worth grounding from extraction results.
-
-    Walks the extraction result (which may be a primitive, dict, or list)
-    and collects string values that are likely to appear verbatim in the
-    source document.
-
-    Filters out:
-    - Strings shorter than ``MIN_GROUNDABLE_LENGTH``
-    - Pure numeric strings
-    - Boolean-like strings ("true", "false", "yes", "no")
-
-    Returns at most ``MAX_GROUNDABLE_STRINGS`` unique strings, preserving
-    insertion order.
-    """
-    seen: set[str] = set()
-    results: list[str] = []
-
-    def _walk(obj: Any) -> None:
-        if len(results) >= MAX_GROUNDABLE_STRINGS:
-            return
-
-        if isinstance(obj, str):
-            stripped = obj.strip()
-            if (
-                len(stripped) >= MIN_GROUNDABLE_LENGTH
-                and stripped not in seen
-                and not _is_non_groundable(stripped)
-            ):
-                seen.add(stripped)
-                results.append(stripped)
-
-        elif isinstance(obj, dict):
-            for value in obj.values():
-                _walk(value)
-                if len(results) >= MAX_GROUNDABLE_STRINGS:
-                    return
-
-        elif isinstance(obj, (list, tuple)):
-            for item in obj:
-                _walk(item)
-                if len(results) >= MAX_GROUNDABLE_STRINGS:
-                    return
-
-    _walk(data)
-    return results
-
-
-def _is_non_groundable(s: str) -> bool:
-    """Return True for strings unlikely to appear verbatim in a document."""
-    lower = s.lower()
-
-    # Boolean-like
-    if lower in ("true", "false", "yes", "no", "none", "null", "n/a"):
-        return True
-
-    # Pure numeric (int or float)
-    try:
-        float(s.replace(",", ""))
-        return True
-    except ValueError:
-        pass
-
-    return False
+# ``extract_groundable_strings`` (skip short strings, numbers and boolean-like
+# literals; cap at ``MAX_GROUNDABLE_STRINGS``) is shared with the standalone
+# extraction package — imported above from ``oc_extract.grounding``.
 
 
 # ---------------------------------------------------------------------------

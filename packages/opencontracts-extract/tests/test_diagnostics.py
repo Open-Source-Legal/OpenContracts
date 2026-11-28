@@ -90,6 +90,21 @@ def test_failure_messages(mode, fragment):
     assert fragment in failure_message(mode)
 
 
+@pytest.mark.parametrize(
+    "mode",
+    [
+        NONE_RESULT_NO_FINAL,
+        NONE_RESULT_TOOL_LOOP,
+        NONE_RESULT_USAGE_LIMIT,
+        NONE_RESULT_INVALID_OUTPUT,
+        NONE_RESULT_UNKNOWN,
+    ],
+)
+def test_failure_messages_point_at_the_message_history(mode):
+    # ``llm_call_log`` is both the server Datacell field and the record field.
+    assert "llm_call_log" in failure_message(mode)
+
+
 def test_usage_limit_message_reports_the_budget_in_force():
     assert "request_limit=7" in failure_message(NONE_RESULT_USAGE_LIMIT, 7)
 

@@ -94,6 +94,8 @@ def failure_message(
     classification: str, request_limit: int = EXTRACT_AGENT_REQUEST_LIMIT
 ) -> str:
     """Human-readable explanation for a ``NONE_RESULT_*`` classification."""
+    # Wording shared with the server's Datacell.stacktrace; the server tests
+    # pin the ``llm_call_log`` pointer (the record field of the same name).
     if classification == NONE_RESULT_AGENT_COMMITTED:
         return (
             "The extraction agent committed to a None result — the requested "
@@ -102,34 +104,39 @@ def failure_message(
     if classification == NONE_RESULT_NO_FINAL:
         return (
             "The extraction agent never produced a final structured response. "
-            "This is an integration failure — the model only emitted "
-            "narrative text or exhausted its retries without committing — "
-            "not a statement about the document. Re-run with "
-            "--include-llm-log to inspect the message history."
+            "This is an integration failure — either the model only emitted "
+            "narrative text without ever calling the result tool, or it "
+            "exhausted its tool-use budget without committing — not a "
+            "statement about the document. Check ``llm_call_log`` for the "
+            "raw message history."
         )
     if classification == NONE_RESULT_TOOL_LOOP:
         return (
             "The extraction agent looped on the same tool call without "
             "producing a final structured response. This is an integration "
-            "failure, not a statement about the document."
+            "failure, not a statement about the document. Check "
+            "``llm_call_log`` for the repeated tool call."
         )
     if classification == NONE_RESULT_INVALID_OUTPUT:
         return (
             "The extraction agent kept submitting values that do not match the "
-            "column's output type until its output retries ran out. Check that "
-            "the output type is satisfiable, or use a more capable model."
+            "column's output type until its output retries ran out. Check "
+            "``llm_call_log`` for the rejected values, and that the output "
+            "type is satisfiable."
         )
     if classification == NONE_RESULT_USAGE_LIMIT:
         return (
             "The extraction agent exhausted its request budget "
-            f"(request_limit={request_limit}) before producing a final "
-            "structured response. This is a configuration outcome, not a "
-            "statement about the document: use a more capable model or raise "
-            "--request-limit."
+            f"(request_limit={request_limit}) "
+            "before producing a final structured response. This is an "
+            "integration/configuration outcome, not a statement about the "
+            "document — a more capable model commits well within the budget, "
+            "and a budget set too low for the model/document will trip here. "
+            "Check ``llm_call_log`` for the message history."
         )
     return (
         "The extraction returned None and the cause could not be classified. "
-        "Re-run with --include-llm-log to inspect the message history."
+        "See ``llm_call_log`` for the full message history."
     )
 
 

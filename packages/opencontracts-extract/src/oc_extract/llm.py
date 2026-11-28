@@ -25,11 +25,14 @@ def model_label(model: ModelSpec) -> str:
     return f"{model.system}:{model.model_name}"
 
 
-def is_anthropic_model(model: ModelSpec) -> bool:
+def is_anthropic_model(model: ModelSpec | None) -> bool:
     """True for ``anthropic:...`` specs and any model name containing ``claude``.
 
-    Server: ``opencontractserver/utils/llm.py::is_anthropic_model``.
+    ``None`` / ``""`` (no model chosen yet) is not Anthropic. Also the
+    server's implementation (``opencontractserver/utils/llm.py``).
     """
+    if not model:
+        return False
     name = model_label(model).lower()
     return name.startswith("anthropic:") or "claude" in name
 

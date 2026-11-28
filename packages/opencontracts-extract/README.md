@@ -12,7 +12,9 @@ out/
 └── manifest.json             ← run metadata: fieldset, model, counts, skipped columns
 ```
 
-It runs the same extraction protocol as the server's `doc_extract_query_task`:
+The OpenContracts server imports its extraction core from this package
+(`docs/extract_and_retrieval/standalone_extraction.md`). A standalone run
+therefore follows the same protocol as the server's `doc_extract_query_task`:
 
 - the same prompt assembly (query or `match_text`, `|||` few-shot examples, and
   fenced, injection-safe `instructions` / `must_contain_text` / `limit_to_label`);

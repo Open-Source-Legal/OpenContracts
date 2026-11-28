@@ -38,6 +38,7 @@ from asgiref.sync import sync_to_async
 from django.core.exceptions import AppRegistryNotReady, ImproperlyConfigured
 from django.db import Error as DatabaseError
 
+from oc_extract.llm import requires_responses_api as requires_openai_responses_api
 from opencontractserver.llms.llm_registry import parse_model_spec
 
 logger = logging.getLogger(__name__)
@@ -298,39 +299,15 @@ def _construct_model(
     return None
 
 
-#: OpenAI model families that reject function tools on ``/v1/chat/completions``
-#: whenever ``reasoning_effort`` is set, and must go through ``/v1/responses``
-#: instead. The GPT-5.6 family (Sol / Terra / Luna) is the first: the API
-#: answers a tool-carrying chat request with
-#:
-#:     Function tools with reasoning_effort are not supported for
-#:     gpt-5.6-luna in /v1/chat/completions. To use function tools, use
-#:     /v1/responses or set reasoning_effort to 'none'.
-#:
-#: Every OpenContracts agent carries function tools, and turning reasoning off
-#: to keep the old endpoint would discard the capability these models are
-#: chosen for — so the endpoint moves, not the reasoning. Routed automatically
-#: rather than left to the operator: these names are selectable in the System
-#: Settings LLM picker, and picking one would otherwise 400 every agent in the
-#: install with an error only visible in a worker log.
-OPENAI_RESPONSES_ONLY_PREFIXES: tuple[str, ...] = ("gpt-5.6",)
-
-
 def requires_responses_api(provider_key: str, model_name: str) -> bool:
     """Whether ``model_name`` must be driven through the Responses API.
 
-    The prefix match is anchored on a delimiter, not a bare ``startswith``: the
-    family names are dotted, so ``gpt-5.6`` is a prefix of a hypothetical
-    ``gpt-5.60-…`` — a DIFFERENT model, which would then be silently routed to
-    an endpoint it may not support. A prefix matches the whole name or the name
-    up to the next ``-`` / ``.``.
+    Only OpenAI splits endpoints this way; the model-family rule itself
+    (``OPENAI_RESPONSES_ONLY_PREFIXES``, delimiter-anchored prefix match) is
+    shared with the standalone extraction package — see
+    ``oc_extract.llm.requires_responses_api``.
     """
-    if provider_key != "openai":
-        return False
-    return any(
-        model_name == prefix or model_name.startswith((f"{prefix}-", f"{prefix}."))
-        for prefix in OPENAI_RESPONSES_ONLY_PREFIXES
-    )
+    return provider_key == "openai" and requires_openai_responses_api(model_name)
 
 
 def build_agent_model(spec: str) -> Any:

@@ -4,14 +4,17 @@ import json
 import logging
 import os
 import traceback
-import uuid
 from typing import Any, cast
 
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.db.models import Q
-from pydantic import TypeAdapter, ValidationError, create_model
+from pydantic import TypeAdapter, ValidationError
 
+# The output-type parser is shared with the standalone extraction package.
+from oc_extract.output_types import (  # noqa: F401 - server import path
+    parse_output_type as parse_model_or_primitive,
+)
 from opencontractserver.annotations.compact_json import (
     compact_annotation_json,
     is_span_format,
@@ -634,121 +637,3 @@ def pawls_bbox_to_funsd_box(
         pawls_bbox["right"],
         pawls_bbox["bottom"],
     )
-
-
-def parse_model_or_primitive(value: str) -> type:
-    """
-    Parse a string value as either a Pydantic model or a primitive type.
-
-    This function attempts to parse the given string value as a Pydantic model by dynamically creating
-    a model with the specified fields. If the value represents a primitive type name ("int", "float",
-    "str", "bool"), it returns the corresponding type object.
-
-    Args:
-        value (str): The string value to parse as either a Pydantic model or a primitive type.
-
-    Returns:
-        Type: The dynamically created Pydantic model or the corresponding primitive type.
-
-    Raises:
-        ValueError: If the value is neither a valid model definition nor a supported primitive type.
-    """
-    logger.info(f"Attempting to parse model or primitive from value: {value}")
-
-    # Check for primitive types
-    if value == "int":
-        logger.info("Parsed value as int type")
-        return int
-    elif value == "float":
-        logger.info("Parsed value as float type")
-        return float
-    elif value == "str":
-        logger.info("Parsed value as str type")
-        return str
-    elif value == "bool":
-        logger.info("Parsed value as bool type")
-        return bool
-
-    # Process as a model definition
-    elif ":" in value:
-        logger.info("Value appears to be a model definition, attempting to parse...")
-        try:
-            props: dict[str, Any] = {}
-            lines = value.split("\n")
-            logger.debug(f"Split model definition into {len(lines)} lines")
-
-            # Define allowed types
-            allowed_types = {
-                "str": str,
-                "int": int,
-                "float": float,
-                "bool": bool,
-                # Add more types as needed
-            }
-
-            for index, line in enumerate(lines):
-                logger.debug(f"Processing line {index+1}: {line}")
-                line = line.strip()
-                if line == "":
-                    logger.debug(f"Skipping empty line {index+1}")
-                    continue
-                # Skip class definitions or non-field lines
-                if line.startswith("class") or "(" in line or ")" in line:
-                    logger.debug(f"Skipping class definition or non-field line: {line}")
-                    continue
-                if "=" in line:
-                    logger.error(
-                        f"Found default value in line {line} which is not supported"
-                    )
-                    raise ValueError("We don't support default values, sorry.")
-                elif ":" not in line:
-                    logger.error(f"Missing type annotation in line: {line}")
-                    raise ValueError("Every property needs to be typed!")
-
-                parts = line.split(":")
-                if len(parts) != 2:
-                    logger.error(f"Invalid line format at line {index+1}: {line}")
-                    raise ValueError(
-                        f"There is an error in line {index+1} of your model"
-                    )
-
-                field_name = parts[0].strip()
-                field_type_str = parts[1].strip()
-                logger.debug(
-                    f"Attempting to parse field '{field_name}' with type '{field_type_str}'"
-                )
-
-                # Get the actual type from allowed_types
-                if field_type_str in allowed_types:
-                    field_type = allowed_types[field_type_str]
-                    logger.debug(
-                        f"Successfully parsed type for field '{field_name}': {field_type}"
-                    )
-                else:
-                    logger.error(
-                        f"Unsupported type '{field_type_str}' for field '{field_name}'"
-                    )
-                    raise ValueError(
-                        f"Unsupported type '{field_type_str}' for field '{field_name}'"
-                    )
-
-                props[field_name] = (field_type, ...)
-                logger.debug(f"Added field '{field_name}' to model properties")
-
-            # Generate a valid Python identifier for the model name
-            model_name = f"DynamicModel_{uuid.uuid4().hex}"
-            logger.info(
-                f"Creating model with name {model_name} and properties: {props}"
-            )
-            model = create_model(model_name, **props)
-            logger.info("Successfully created model")
-            return model
-
-        except Exception as e:
-            logger.error(f"Failed to parse model definition: {str(e)}", exc_info=True)
-            raise ValueError(f"Failed to parse model from value due to error: {e}")
-    else:
-        logger.error(
-            f"Value '{value}' is neither a primitive type nor a valid model definition"
-        )
-        raise ValueError(f"Invalid model or primitive type: {value}")

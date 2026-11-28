@@ -34,8 +34,12 @@ TOOL_LOOP_THRESHOLD = 4
 #: Name of the synthetic tool the agent calls to commit its answer.
 OUTPUT_TOOL_NAME = "final_result"
 
-#: OpenAI model families that only accept function tools on the Responses API
-#: (server: ``llms/model_factory.py::OPENAI_RESPONSES_ONLY_PREFIXES``).
+#: OpenAI model families that reject function tools on ``/v1/chat/completions``
+#: whenever ``reasoning_effort`` is set ("Function tools with reasoning_effort
+#: are not supported ... use /v1/responses"). Every extraction agent carries
+#: function tools, and switching reasoning off would discard what these models
+#: are chosen for, so the endpoint moves instead. Shared with the server's
+#: ``llms/model_factory.py::requires_responses_api``.
 OPENAI_RESPONSES_ONLY_PREFIXES: tuple[str, ...] = ("gpt-5.6",)
 
 # ---------------------------------------------------------------------------
