@@ -63,3 +63,9 @@ def test_resolve_model_routes_only_openai_specs_that_need_it():
     model = TestModel()
     assert resolve_model(model) is model
     assert model_label(model) == "test:test"
+
+
+def test_real_model_requests_are_blocked_inside_the_package_suite():
+    from pydantic_ai import models
+
+    assert models.ALLOW_MODEL_REQUESTS is False

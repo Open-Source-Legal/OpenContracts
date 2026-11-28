@@ -15,9 +15,6 @@ from oc_extract.index import DocumentIndex  # noqa: E402
 from oc_extract.models import Annotation, Document  # noqa: E402
 from oc_extract.sources.bundle import Bundle, BundleSource  # noqa: E402
 
-# A test that reaches a real provider is a bug: fail loudly instead.
-models.ALLOW_MODEL_REQUESTS = False
-
 BUNDLE_PATH = TESTS_DIR / "fixtures" / "nda_bundle.json"
 
 requires_golden_schema = pytest.mark.skipif(
@@ -59,3 +56,14 @@ def nda_index(bundle: Bundle, nda_document: Document) -> DocumentIndex:
         if a.corpus_id in (None, "corpus-ndas")
     ]
     return DocumentIndex(nda_document, annotations, stored.text or "")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_model_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A test that reaches a real provider is a bug: fail loudly instead.
+
+    Scoped per test (and restored afterwards) rather than set at import time,
+    so the guard never leaks into another suite sharing the process — e.g.
+    the server's, whose cassette-replayed model calls it would block.
+    """
+    monkeypatch.setattr(models, "ALLOW_MODEL_REQUESTS", False)
