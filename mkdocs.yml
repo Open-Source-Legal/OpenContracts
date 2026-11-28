@@ -155,6 +155,7 @@ nav:
       - Vector Stores: extract_and_retrieval/vector_stores.md
       - Corpus Queries: extract_and_retrieval/corpus_queries.md
       - Data Extraction: extract_and_retrieval/data_extraction.md
+      - Standalone Extraction Package: extract_and_retrieval/standalone_extraction.md
       - Benchmarking: extract_and_retrieval/benchmarking.md
       - LegalBench RAG Results: benchmarks/legalbench_rag_results.md
   - Discussions & Community:

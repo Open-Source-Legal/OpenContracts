@@ -1,0 +1,109 @@
+{
+  "fieldsets": [
+    {
+      "id": "fs-nda",
+      "name": "NDA Key Terms",
+      "description": "Core commercial terms of mutual NDAs",
+      "columns": [
+        {
+          "id": "col-parties",
+          "name": "Parties",
+          "query": "Who are the parties to this agreement?",
+          "output_type": "str",
+          "extract_is_list": true
+        },
+        {
+          "id": "col-effective-date",
+          "name": "Effective Date",
+          "query": "What is the effective date of the agreement?",
+          "output_type": "str",
+          "instructions": "Return the date exactly as written."
+        },
+        {
+          "id": "col-governing-law",
+          "name": "Governing Law",
+          "query": "Which jurisdiction's law governs this agreement?",
+          "match_text": "the State of New York|||the laws of England and Wales",
+          "output_type": "str",
+          "limit_to_label": "Governing Law Clause"
+        },
+        {
+          "id": "col-term",
+          "name": "Term (Years)",
+          "query": "How many years does the confidentiality obligation last?",
+          "output_type": "int"
+        },
+        {
+          "id": "col-non-solicit",
+          "name": "Has Non-Solicit",
+          "query": "Does the agreement contain a non-solicitation clause?",
+          "output_type": "bool"
+        },
+        {
+          "id": "col-signatories",
+          "name": "Signatories",
+          "query": "List each signatory and the party they sign for.",
+          "output_type": "name: str\nparty: str",
+          "extract_is_list": true
+        },
+        {
+          "id": "col-reviewer",
+          "name": "Reviewer Notes",
+          "is_manual_entry": true,
+          "output_type": "str"
+        },
+        {
+          "id": "col-custom",
+          "name": "Clause Risk Score",
+          "query": "Score the clause risk.",
+          "output_type": "int",
+          "task_name": "myfirm.tasks.risk_score_task"
+        }
+      ]
+    }
+  ],
+  "extracts": [
+    {
+      "id": "ex-1",
+      "name": "Q3 NDA review",
+      "fieldset_id": "fs-nda",
+      "corpus_id": "corpus-ndas",
+      "document_ids": ["doc-acme-globex"]
+    }
+  ],
+  "documents": [
+    {
+      "id": "doc-acme-globex",
+      "title": "Acme / Globex Mutual NDA",
+      "file_type": "text/plain",
+      "corpus_ids": ["corpus-ndas"],
+      "text": "MUTUAL NON-DISCLOSURE AGREEMENT\n\nThis Mutual Non-Disclosure Agreement is entered into as of March 3, 2025 (the \"Effective Date\") by and between Acme Corporation, a Delaware corporation, and Globex Industries LLC, a Texas limited liability company.\n\n1. Definitions\n\n1.1 \"Confidential Information\" means any non-public information disclosed by either party.\n\n2. Term\n\n2.1 The obligations of confidentiality shall survive for a period of five (5) years from the Effective Date.\n\n3. Governing Law\n\n3.1 This Agreement shall be governed by the laws of the State of Delaware, without regard to its conflict of laws principles.\n\n4. Signatures\n\nAcme Corporation, by Jane Roe, Chief Executive Officer\n\nGlobex Industries LLC, by John Smith, Managing Member\n",
+      "annotations": [
+        {"id": "a-title", "raw_text": "MUTUAL NON-DISCLOSURE AGREEMENT", "structural": true, "label": "Title"},
+        {"id": "a-preamble", "raw_text": "This Mutual Non-Disclosure Agreement is entered into as of March 3, 2025 (the \"Effective Date\") by and between Acme Corporation, a Delaware corporation, and Globex Industries LLC, a Texas limited liability company.", "structural": true, "label": "Paragraph", "parent_id": "a-title"},
+        {"id": "a-s1", "raw_text": "1. Definitions", "structural": true, "label": "Section Header", "parent_id": "a-title"},
+        {"id": "a-s1-1", "raw_text": "1.1 \"Confidential Information\" means any non-public information disclosed by either party.", "structural": true, "label": "Paragraph", "parent_id": "a-s1"},
+        {"id": "a-s2", "raw_text": "2. Term", "structural": true, "label": "Section Header", "parent_id": "a-title"},
+        {"id": "a-s2-1", "raw_text": "2.1 The obligations of confidentiality shall survive for a period of five (5) years from the Effective Date.", "structural": true, "label": "Paragraph", "parent_id": "a-s2"},
+        {"id": "a-s3", "raw_text": "3. Governing Law", "structural": true, "label": "Section Header", "parent_id": "a-title"},
+        {"id": "a-s3-1", "raw_text": "3.1 This Agreement shall be governed by the laws of the State of Delaware, without regard to its conflict of laws principles.", "structural": true, "label": "Paragraph", "parent_id": "a-s3"},
+        {"id": "a-s4", "raw_text": "4. Signatures", "structural": true, "label": "Section Header", "parent_id": "a-title"},
+        {"id": "a-s4-1", "raw_text": "Acme Corporation, by Jane Roe, Chief Executive Officer", "structural": true, "label": "Paragraph", "parent_id": "a-s4"},
+        {"id": "a-s4-2", "raw_text": "Globex Industries LLC, by John Smith, Managing Member", "structural": true, "label": "Paragraph", "parent_id": "a-s4"},
+        {"id": "a-gl-clause", "raw_text": "governed by the laws of the State of Delaware", "structural": false, "label": "Governing Law Clause", "parent_id": "a-s3-1", "corpus_id": "corpus-ndas"},
+        {"id": "a-other-corpus", "raw_text": "Delaware", "structural": false, "label": "Jurisdiction", "corpus_id": "corpus-other"}
+      ]
+    },
+    {
+      "id": "doc-initech",
+      "title": "Initech Supplier NDA",
+      "file_type": "application/pdf",
+      "corpus_ids": ["corpus-ndas"],
+      "annotations": [
+        {"id": "b-title", "raw_text": "SUPPLIER CONFIDENTIALITY AGREEMENT", "page": 0, "structural": true, "label": "Title"},
+        {"id": "b-intro", "raw_text": "This agreement is made between Initech Inc. and Penetrode Ltd.", "page": 0, "structural": true, "label": "Paragraph", "parent_id": "b-title"},
+        {"id": "b-law", "raw_text": "This agreement is governed by the laws of England and Wales.", "page": 1, "structural": true, "label": "Paragraph", "parent_id": "b-title"}
+      ]
+    }
+  ]
+}
