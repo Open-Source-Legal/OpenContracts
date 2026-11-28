@@ -17,10 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from asgiref.sync import sync_to_async
 
-from oc_extract.grounding import (  # noqa: F401 - _is_non_groundable: import path
-    _is_non_groundable,
-    extract_groundable_strings,
-)
+from oc_extract import grounding as shared_grounding
 from opencontractserver.constants.extraction import DATACELL_DATA_KEY
 from opencontractserver.utils.span_projection import (
     load_document_text_and_layer,
@@ -43,9 +40,11 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Step 1: Extract groundable strings from datacell.data
 # ---------------------------------------------------------------------------
-# ``extract_groundable_strings`` (skip short strings, numbers and boolean-like
-# literals; cap at ``MAX_GROUNDABLE_STRINGS``) is shared with the standalone
-# extraction package — imported above from ``oc_extract.grounding``.
+# Shared with the standalone extraction package (``oc_extract.grounding``):
+# skip short strings, numbers and boolean-like literals; cap at
+# ``MAX_GROUNDABLE_STRINGS``. Bound here under the server's names.
+extract_groundable_strings = shared_grounding.extract_groundable_strings
+_is_non_groundable = shared_grounding._is_non_groundable
 
 
 # ---------------------------------------------------------------------------

@@ -11,10 +11,7 @@ from django.core.files.storage import default_storage
 from django.db.models import Q
 from pydantic import TypeAdapter, ValidationError
 
-# The output-type parser is shared with the standalone extraction package.
-from oc_extract.output_types import (  # noqa: F401 - server import path
-    parse_output_type as parse_model_or_primitive,
-)
+from oc_extract.output_types import parse_output_type
 from opencontractserver.annotations.compact_json import (
     compact_annotation_json,
     is_span_format,
@@ -43,6 +40,10 @@ from opencontractserver.types.enums import AnnotationFilterMode, LabelType
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
 
 logger = logging.getLogger(__name__)
+
+#: The server's name for the column output-type parser, which is shared with
+#: the standalone extraction package (``oc_extract.output_types``).
+parse_model_or_primitive = parse_output_type
 logger.setLevel(logging.DEBUG)
 
 User = get_user_model()

@@ -7,7 +7,7 @@ the server's names, so ``doc_extract_query_task``, the grounding utilities
 and standalone runs cannot drift apart.
 """
 
-from oc_extract.constants import (  # noqa: F401 - re-exported server names
+from oc_extract.constants import (
     DEFAULT_EXTRACT_MODEL,
     EXTRACT_FULL_TEXT_CHAR_LIMIT,
     FUZZY_ANCHOR_MIN_NGRAM_WORDS,
@@ -33,3 +33,16 @@ DATACELL_DATA_KEY = "data"
 # the exact ``len(text) <= EXTRACT_FULL_TEXT_CHAR_LIMIT`` check, preserving
 # behavior for in-range documents.
 MAX_UTF8_BYTES_PER_CHAR = 4
+
+__all__ = [
+    "DATACELL_DATA_KEY",
+    "DEFAULT_EXTRACT_MODEL",
+    "EXTRACT_FULL_TEXT_CHAR_LIMIT",
+    "FUZZY_ANCHOR_MIN_NGRAM_WORDS",
+    "FUZZY_PER_QUERY_TIMEOUT_SECONDS",
+    "MAX_DOC_LENGTH_FOR_FUZZY",
+    "MAX_GROUNDABLE_STRINGS",
+    "MAX_QUERY_LENGTH_FOR_FUZZY",
+    "MAX_UTF8_BYTES_PER_CHAR",
+    "MIN_GROUNDABLE_LENGTH",
+]

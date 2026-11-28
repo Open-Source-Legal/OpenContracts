@@ -14,7 +14,7 @@
 # * ``EXTRACT_AGENT_REQUEST_LIMIT`` — per-run model-request ceiling (a weak
 #   model otherwise loops on ``similarity_search``; capable ones commit well
 #   within it).
-from oc_extract.constants import (  # noqa: F401 - re-exported server names
+from oc_extract.constants import (
     EXTRACT_AGENT_REQUEST_LIMIT,
     EXTRACT_DEFAULT_TEMPERATURE,
     NONE_RESULT_AGENT_COMMITTED,
@@ -45,3 +45,18 @@ DEFAULT_COMPLETION_TEMPERATURE = 0.7
 # ``ANTHROPIC_MODEL`` from their per-task ``settings.ANALYZER_KWARGS`` entry
 # and fall back to this constant (issue #2078).
 CLAUDE_ANALYZER_DEFAULT_MODEL = "claude-3-5-sonnet-latest"
+
+__all__ = [
+    "CLAUDE_ANALYZER_DEFAULT_MODEL",
+    "DEFAULT_COMPLETION_TEMPERATURE",
+    "EXTRACT_AGENT_REQUEST_LIMIT",
+    "EXTRACT_DEFAULT_TEMPERATURE",
+    "NONE_RESULT_AGENT_COMMITTED",
+    "NONE_RESULT_NO_FINAL",
+    "NONE_RESULT_TOOL_LOOP",
+    "NONE_RESULT_UNKNOWN",
+    "NONE_RESULT_USAGE_LIMIT",
+    "STRUCTURED_OUTPUT_RETRIES",
+    "TITLE_GENERATION_TEMPERATURE",
+    "TOOL_LOOP_THRESHOLD",
+]
