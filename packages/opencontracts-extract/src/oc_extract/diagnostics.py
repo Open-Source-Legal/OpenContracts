@@ -43,6 +43,7 @@ def _args_signature(raw_args: Any) -> str:
         try:
             raw_args = json.loads(raw_args)
         except ValueError:
+            # Not JSON: keep the raw string; it still hashes to a stable key.
             pass
     try:
         return json.dumps(raw_args, sort_keys=True, default=str)
