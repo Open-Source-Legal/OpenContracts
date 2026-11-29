@@ -309,6 +309,58 @@ class FieldsetCellEngineTests(TestCase):
         self.assertTrue(self.document.user_can(user, PermissionTypes.READ))
         self.assert_denied_before_read()
 
+    def use_corpusless_extract(self, creator):
+        extract = Extract.objects.create(
+            corpus=None, fieldset=self.column.fieldset, creator=creator
+        )
+        self.cell = Datacell.objects.create(
+            extract=extract, column=self.column, document=self.document, creator=creator
+        )
+
+    def test_corpusless_extract_after_soft_delete_resolves_surviving_path(self):
+        """A removed document keeps extracting through its pre-delete path row.
+
+        Soft delete flips the live row to ``is_current=False`` (still
+        ``is_deleted=False``) and adds a tombstone, so the removal does not
+        strand the cell.
+        """
+        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.extracts.services.cell_document import (
+            authorized_corpus,
+        )
+
+        self.corpus.remove_document(document=self.document, user=self.user)
+        self.assertFalse(
+            DocumentPath.objects.filter(
+                document=self.document, is_current=True, is_deleted=False
+            ).exists()
+        )
+        self.use_corpusless_extract(self.user)
+        self.assertEqual(authorized_corpus(self.cell), self.corpus)
+        with cell_answer(lambda prompt: [{"name": "Acme Holdings"}]):
+            self.run_cell()
+        self.assertIsNone(self.cell.failed, self.cell.stacktrace)
+        self.assertEqual(self.cell.data, {"data": [{"name": "Acme Holdings"}]})
+
+    def test_corpusless_extract_over_document_in_unreadable_corpus_runs_standalone(
+        self,
+    ):
+        from opencontractserver.types.enums import PermissionTypes
+        from opencontractserver.utils.permissioning import (
+            set_permissions_for_obj_to_user,
+        )
+
+        reader = get_user_model().objects.create_user(username="shared-reader")
+        set_permissions_for_obj_to_user(reader, self.document, [PermissionTypes.READ])
+        self.use_corpusless_extract(reader)
+        with cell_answer(lambda prompt: [{"name": "Acme Holdings"}]):
+            self.run_cell()
+        self.assertIsNone(self.cell.failed, self.cell.stacktrace)
+        self.assertEqual(self.cell.data, {"data": [{"name": "Acme Holdings"}]})
+        # Standalone: nothing is written into the corpus the reader cannot see.
+        self.assertFalse(Annotation.objects.filter(is_grounding_source=True).exists())
+        self.assertFalse(self.cell.sources.exists())
+
     def test_browser_cassette_replays_search_and_typed_title(self):
         import os
         from pathlib import Path

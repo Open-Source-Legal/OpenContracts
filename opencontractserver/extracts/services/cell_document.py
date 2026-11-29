@@ -43,23 +43,24 @@ def authorized_corpus(cell: Datacell) -> Corpus | None:
     # A surviving (not soft-deleted) path in a corpus the creator can read.
     # Superseded rows count, so cells over older document versions still run;
     # a soft delete leaves the pre-delete row in place for the same reason.
-    paths = DocumentPath.objects.filter(document_id=cell.document_id)
+    paths = DocumentPath.objects.filter(
+        document_id=cell.document_id,
+        is_deleted=False,
+        corpus__in=Corpus.objects.visible_to_user(user),
+    )
     corpus_id = cell.extract.corpus_id if cell.extract is not None else None
-    if corpus_id is None and not paths.exists():
-        return None  # A standalone document.
     if corpus_id is not None:
         paths = paths.filter(corpus_id=corpus_id)
-    # Older corpus-less extracts inherited their document's corpus settings.
-    # Require a surviving link and a readable corpus even for these rows.
-    path = (
-        paths.filter(is_deleted=False, corpus__in=Corpus.objects.visible_to_user(user))
-        .select_related("corpus")
-        .order_by("-is_current", "pk")
-        .first()
-    )
-    if path is None:
-        raise PermissionDenied("Document is unavailable in the extraction corpus.")
-    return path.corpus
+    path = paths.select_related("corpus").order_by("-is_current", "pk").first()
+    if path is not None:
+        return path.corpus
+    if corpus_id is None:
+        # Corpus-less extracts inherit a readable corpus of the document when
+        # it has one. Otherwise the readable document runs standalone
+        # (structural annotations only, nothing persisted), exactly like one
+        # that never joined a corpus, so the outcome reveals no hidden corpus.
+        return None
+    raise PermissionDenied("Document is unavailable in the extraction corpus.")
 
 
 def visible_annotations(cell: Datacell, corpus: Corpus | None):
