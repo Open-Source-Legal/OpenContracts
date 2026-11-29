@@ -16,7 +16,6 @@ from oc_extract.constants import FAILURE_MODE_INVALID_COLUMN
 from oc_extract.diagnostics import failure_message
 from oc_extract.models import Column as ExtractColumn
 from oc_extract.models import ExtractionRecord, ExtractionStatus
-from opencontractserver.annotations.models import Annotation
 from opencontractserver.constants.extraction import (
     DATACELL_DATA_KEY,
     DEFAULT_EXTRACT_MODEL,
@@ -32,7 +31,10 @@ from opencontractserver.extracts.services.cell_document import (
 from opencontractserver.llms.history_processors import CompactingModel
 from opencontractserver.llms.model_factory import abuild_agent_model
 from opencontractserver.shared.decorators import celery_task_with_async_to_sync
-from opencontractserver.utils.extraction_grounding import persist_grounded_spans
+from opencontractserver.utils.extraction_grounding import (
+    discard_unreferenced_grounding,
+    persist_grounded_spans,
+)
 from opencontractserver.utils.vcr_replay import maybe_vcr_cassette
 
 logger = logging.getLogger(__name__)
@@ -143,23 +145,15 @@ def _start_cell(pk: int) -> tuple[Datacell, list[int]]:
 
 @sync_to_async
 def _discard_unlinked_grounding(annotation_ids: list[int]) -> None:
-    """Delete grounding rows a retry unlinked once no cell cites them.
+    """Delete grounding rows a retry unlinked once nothing references them.
 
     Runs after the new attempt settles, so a re-grounded span reuses its row.
-    Rows are shared across cells (``persist_grounded_spans`` uses
-    ``get_or_create``), so a row survives while any ``Datacell`` lists it. Best
-    effort: a leftover row is clutter, never evidence, because
+    Best effort: a leftover row is clutter, never evidence, because
     ``visible_annotations`` keeps grounding rows out of every cell's index.
     """
-    if not annotation_ids:
-        return
     try:
         with transaction.atomic():
-            Annotation.objects.filter(
-                pk__in=annotation_ids,
-                is_grounding_source=True,
-                referencing_cell__isnull=True,
-            ).delete()
+            discard_unreferenced_grounding(annotation_ids)
     except Exception:
         logger.warning(
             "Could not discard unlinked grounding rows %s",

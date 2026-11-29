@@ -130,6 +130,44 @@ def persist_grounded_spans(
     return deduped
 
 
+# Reverse relations a grounding row owns: they go with it, so they do not
+# keep it alive. Any other reference (a chat or research citation, a note, a
+# relationship endpoint, a reference edge, a cell) means someone relies on it.
+_GROUNDING_ROW_OWNED_RELATIONS = frozenset(
+    {
+        "annotationgroupobjectpermission",
+        "annotationuserobjectpermission",
+        "embedding_set",
+    }
+)
+
+
+def discard_unreferenced_grounding(annotation_ids: Sequence[int]) -> int:
+    """Delete grounding rows in ``annotation_ids`` that nothing references.
+
+    A retry unlinks its previous grounding rows; ``persist_grounded_spans``
+    shares rows across cells, and chat, research, notes or relationships may
+    cite them too. Only rows with no reference outside
+    ``_GROUNDING_ROW_OWNED_RELATIONS`` are deleted, so a relation added later
+    keeps rows alive by default. Returns the number of rows deleted.
+    """
+    from opencontractserver.annotations.models import Annotation
+
+    if not annotation_ids:
+        return 0
+    unreferenced = {
+        f"{relation.field.related_query_name()}__isnull": True
+        for relation in Annotation._meta.related_objects
+        if relation.get_accessor_name() not in _GROUNDING_ROW_OWNED_RELATIONS
+        and relation.field.related_query_name() not in _GROUNDING_ROW_OWNED_RELATIONS
+    }
+    rows = Annotation.objects.filter(
+        pk__in=annotation_ids, is_grounding_source=True, **unreferenced
+    )
+    deleted = Annotation.objects.filter(pk__in=list(rows.values_list("pk", flat=True)))
+    return deleted.delete()[1].get(Annotation._meta.label, 0)
+
+
 def _create_pdf_annotation(
     result: GroundedSpan,
     document: Document,

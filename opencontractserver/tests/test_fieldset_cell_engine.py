@@ -383,6 +383,25 @@ class FieldsetCellEngineTests(TestCase):
         self.assertEqual(remaining.count(), 1)
         self.assertEqual(remaining.get().raw_text, "purchaser")
 
+    def test_retry_keeps_grounding_rows_referenced_outside_cells(self):
+        from opencontractserver.annotations.models import Note
+
+        with cell_answer(lambda prompt: [{"name": "Acme Holdings"}]):
+            self.run_cell()
+        grounded = self.cell.sources.get(is_grounding_source=True)
+        note = Note.objects.create(
+            title="Check the buyer",
+            document=self.document,
+            annotation=grounded,
+            creator=self.user,
+        )
+        with cell_answer(lambda prompt: [{"name": "purchaser"}]):
+            self.run_cell()
+        self.assertFalse(self.cell.sources.filter(pk=grounded.pk).exists())
+        self.assertTrue(Annotation.objects.filter(pk=grounded.pk).exists())
+        note.refresh_from_db()
+        self.assertEqual(note.annotation_id, grounded.pk)
+
     def use_corpusless_extract(self, creator):
         extract = Extract.objects.create(
             corpus=None, fieldset=self.column.fieldset, creator=creator
