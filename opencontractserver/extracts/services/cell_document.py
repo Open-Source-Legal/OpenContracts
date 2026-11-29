@@ -17,8 +17,10 @@ from opencontractserver.annotations.models import SPAN_LABEL
 from opencontractserver.annotations.services.annotation_service import AnnotationService
 from opencontractserver.constants.document_processing import (
     DOCX_MIME_TYPE,
+    PDF_MIME_TYPE,
     TEXT_MIMETYPES,
 )
+from opencontractserver.constants.extraction import CELL_INDEX_ANNOTATION_BATCH_SIZE
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import DocumentPath
 from opencontractserver.extracts.models import Datacell
@@ -100,7 +102,7 @@ def _indexed_annotations(
             "json__end",
         )
     )
-    for row in rows.iterator(chunk_size=256):
+    for row in rows.iterator(chunk_size=CELL_INDEX_ANNOTATION_BATCH_SIZE):
         start, end = row["json__start"], row["json__end"]
         if not (
             row["annotation_type"] == SPAN_LABEL
@@ -143,7 +145,7 @@ def load_cell_document(cell: Datacell) -> CellDocument:
     pdf_layer = None
     annotation_type = None
     text = ""
-    if file_type == "application/pdf" and document.pawls_parse_file:
+    if file_type == PDF_MIME_TYPE and document.pawls_parse_file:
         try:
             text, pdf_layer, annotation_type = load_document_text_and_layer(document)
         except Exception:

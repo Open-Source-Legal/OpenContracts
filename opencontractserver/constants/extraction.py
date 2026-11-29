@@ -28,7 +28,12 @@ DATACELL_DATA_KEY = "data"
 # scope. The engine's own failure modes live in ``oc_extract.constants``.
 FAILURE_MODE_PERMISSION_DENIED = "permission_denied"
 
+# Rows fetched per round trip while streaming a document's annotations into a
+# cell's search index (``extracts/services/cell_document.py``).
+CELL_INDEX_ANNOTATION_BATCH_SIZE = 256
+
 __all__ = [
+    "CELL_INDEX_ANNOTATION_BATCH_SIZE",
     "DATACELL_DATA_KEY",
     "FAILURE_MODE_PERMISSION_DENIED",
     "DEFAULT_EXTRACT_MODEL",
