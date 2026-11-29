@@ -485,6 +485,16 @@ class FieldsetCellEngineTests(TestCase):
         self.assertIsNotNone(self.cell.failed)
         self.assertIn("failure_mode=exception", self.cell.stacktrace or "")
 
+    def test_invalid_column_stores_no_model_log(self):
+        self.column.query = None
+        self.column.match_text = None
+        self.column.save()
+        with cell_model(lambda *_: None), self.assertRaises(ValueError):
+            self.run_cell()
+        self.cell.refresh_from_db()
+        self.assertIn("failure_mode=invalid_column", self.cell.stacktrace or "")
+        self.assertIsNone(self.cell.llm_call_log)
+
     def test_browser_cassette_replays_search_and_typed_title(self):
         import os
         from pathlib import Path

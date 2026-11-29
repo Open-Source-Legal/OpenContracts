@@ -191,7 +191,12 @@ def _save_record(
         or authorized_corpus(owner) != source.corpus
     ):
         raise PermissionDenied("Document scope changed during extraction.")
-    cell.llm_call_log = json.dumps(record.llm_call_log, indent=2)
+    # A run that never reached the model (e.g. an invalid column) has no log.
+    cell.llm_call_log = (
+        None
+        if record.llm_call_log is None
+        else json.dumps(record.llm_call_log, indent=2)
+    )
     if record.status == ExtractionStatus.COMPLETED:
         cell.data = {DATACELL_DATA_KEY: record.data}
         cell.completed = record.completed_at
