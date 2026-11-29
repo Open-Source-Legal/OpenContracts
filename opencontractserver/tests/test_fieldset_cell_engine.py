@@ -435,6 +435,56 @@ class FieldsetCellEngineTests(TestCase):
         self.assertFalse(Annotation.objects.filter(is_grounding_source=True).exists())
         self.assertFalse(self.cell.sources.exists())
 
+    def test_long_document_run_compacts_older_tool_returns(self):
+        from oc_extract.constants import MAX_TEXT_SLICE_CHARS
+        from opencontractserver.constants.context_guardrails import (
+            IN_RUN_TRIM_NOTICE_MARKER,
+        )
+
+        reads = 6
+        text = "".join(f"Clause {i}. The purchaser pays on time. " for i in range(4000))
+        self.document.txt_extract_file.save("long.txt", ContentFile(text.encode()))
+        self.corpus.preferred_llm = "openai:gpt-4"  # An 8,192-token window.
+        self.corpus.save()
+        sent = []
+
+        def respond(messages, info):
+            sent.append(messages)
+            returns = [
+                p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)
+            ]
+            if len(returns) < reads:
+                start = len(returns) * MAX_TEXT_SLICE_CHARS
+                return ModelResponse(
+                    parts=[ToolCallPart("load_document_text", {"start": start})]
+                )
+            return ModelResponse(
+                parts=[ToolCallPart(info.output_tools[0].name, {"response": []})]
+            )
+
+        with cell_model(respond):
+            self.run_cell()
+        self.assertIsNone(self.cell.failed, self.cell.stacktrace)
+        returns = [
+            p for m in sent[-1] for p in m.parts if isinstance(p, ToolReturnPart)
+        ]
+        self.assertEqual(len(returns), reads)
+        self.assertIn(IN_RUN_TRIM_NOTICE_MARKER, str(returns[0].content))
+        self.assertNotIn(IN_RUN_TRIM_NOTICE_MARKER, str(returns[-1].content))
+        # The stored log keeps the full history; only requests are compacted.
+        self.assertNotIn(IN_RUN_TRIM_NOTICE_MARKER, self.cell.llm_call_log or "")
+
+    def test_unbuildable_model_still_settles_as_an_engine_failure(self):
+        # The compaction wrapper must not move model-construction errors out
+        # of the engine, which settles them instead of stranding the chord.
+        with patch(
+            "opencontractserver.tasks.data_extract_tasks.abuild_agent_model",
+            return_value="no-such-provider:model",
+        ):
+            self.run_cell()
+        self.assertIsNotNone(self.cell.failed)
+        self.assertIn("failure_mode=exception", self.cell.stacktrace or "")
+
     def test_browser_cassette_replays_search_and_typed_title(self):
         import os
         from pathlib import Path

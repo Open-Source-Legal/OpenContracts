@@ -3,7 +3,7 @@
 import json
 import logging
 import traceback
-from typing import Optional
+from typing import Any, Optional
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
@@ -29,6 +29,7 @@ from opencontractserver.extracts.services.cell_document import (
     load_cell_document,
     visible_annotations,
 )
+from opencontractserver.llms.history_processors import CompactingModel
 from opencontractserver.llms.model_factory import abuild_agent_model
 from opencontractserver.shared.decorators import celery_task_with_async_to_sync
 from opencontractserver.utils.extraction_grounding import persist_grounded_spans
@@ -253,6 +254,22 @@ def _save_record(
     )
 
 
+def _compacting(model: Any, spec: str) -> Any:
+    """Wrap the cell's model with the in-run history compaction.
+
+    The engine builds its own ``pydantic_ai.Agent``, so the factory's
+    ``ProcessHistory`` capability never reaches it; without this, long
+    documents can exceed the context window part-way through a run. A spec
+    that cannot be built here is passed through unwrapped so the engine
+    reports it as an ordinary ``failure_mode=exception`` cell.
+    """
+    try:
+        return CompactingModel(model, model_name=spec)
+    except Exception:
+        logger.warning("Cannot build model %s for compaction", spec, exc_info=True)
+        return model
+
+
 async def _fail_cell(cell: Datacell, stacktrace: str) -> None:
     """Mark this delivery's attempt failed; a later delivery owns the row."""
     now = timezone.now()
@@ -289,7 +306,7 @@ async def doc_extract_query_task(
             model_override, source.corpus.pk if source.corpus else None
         )
         config = engine.EngineConfig(
-            model=await abuild_agent_model(spec),
+            model=_compacting(await abuild_agent_model(spec), spec),
             similarity_top_k=similarity_top_k,
             include_llm_log=True,
         )
