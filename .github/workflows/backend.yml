@@ -61,8 +61,6 @@ jobs:
               - 'config/**'
               - '*.py'
               - 'requirements/**'
-              # The server imports the in-repo extraction package.
-              - 'packages/**'
               - 'test.yml'
               - 'compose/**'
               - 'Dockerfile*'

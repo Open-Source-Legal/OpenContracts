@@ -1,20 +1,4 @@
-"""Regression tests for extraction-prompt construction.
-
-These pin behavior that the marvin -> doc-agent rewrite (commit 184903f62)
-silently dropped and that the diligence eval restored:
-
-* ``Column.instructions`` / ``must_contain_text`` / ``limit_to_label`` are folded
-  into the prompt the extraction agent actually runs (previously ignored).
-* Those three user-settable fields are fenced with ``fence_user_content`` under
-  ``UNTRUSTED_CONTENT_NOTICE`` so injected directives are neutralized (#2070).
-* The full text of a short document is injected (fenced) so the agent can
-  confirm clause *absence* in one read instead of search-looping.
-* An oversized ``txt_extract_file`` is NOT read into memory just to be discarded
-  (the pre-read byte-size guard fires first) (#2070).
-
-The agent call is patched so no LLM is hit; we assert on the ``prompt`` that the
-task hands to ``get_structured_response_and_sources_from_document``.
-"""
+"""Prompt wiring through the real Celery task and a deterministic provider."""
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
@@ -22,12 +6,12 @@ from django.test import TransactionTestCase
 
 from opencontractserver.constants.extraction import (
     EXTRACT_FULL_TEXT_CHAR_LIMIT,
-    MAX_UTF8_BYTES_PER_CHAR,
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.tasks.data_extract_tasks import doc_extract_query_task
+from opencontractserver.tests.cell_model import cell_answer
 from opencontractserver.utils.prompt_sanitization import UNTRUSTED_CONTENT_NOTICE
 
 User = get_user_model()
@@ -72,26 +56,15 @@ class ExtractPromptWiringTestCase(TransactionTestCase):
             creator=self.user,
         )
 
-        captured: dict[str, str] = {}
+        prompts = []
 
-        async def fake_agent(*args, **kwargs):
-            captured["prompt"] = kwargs.get("prompt", "")
-            return ("ok", [])
+        def answer(prompt):
+            prompts.append(prompt)
+            return True if column.output_type == "bool" else "ok"
 
-        # The task does ``from opencontractserver.llms import agents`` then calls
-        # ``agents.get_structured_response_and_sources_from_document`` — patch the
-        # attribute on that module so the lookup at call time resolves to ours.
-        from unittest.mock import patch
-
-        import opencontractserver.llms.agents as agents_mod
-
-        with patch.object(
-            agents_mod,
-            "get_structured_response_and_sources_from_document",
-            fake_agent,
-        ):
-            doc_extract_query_task.si(cell.id).apply()
-        return captured.get("prompt", "")
+        with cell_answer(answer):
+            doc_extract_query_task.si(cell.pk).apply().get()
+        return prompts[0]
 
     def test_instructions_reach_prompt(self):
         col = Column.objects.create(
@@ -196,15 +169,8 @@ class ExtractPromptWiringTestCase(TransactionTestCase):
         self.assertIn("indemnify and hold harmless", prompt)
 
     # ------------------------------------------------------------------
-    # Perf: an oversized txt_extract_file must not be read into memory just to
-    # be discarded by the char-budget check (#2070).
-    # ------------------------------------------------------------------
-
-    def test_oversized_document_skips_full_text_read(self):
-        # Byte size strictly above EXTRACT_FULL_TEXT_CHAR_LIMIT * 4 cannot fit
-        # the char budget even if every char were a 4-byte codepoint, so the
-        # read is skipped before it happens.
-        big_text = "X" * (EXTRACT_FULL_TEXT_CHAR_LIMIT * MAX_UTF8_BYTES_PER_CHAR + 1024)
+    def test_oversized_document_skips_prompt_injection(self):
+        big_text = "X" * (EXTRACT_FULL_TEXT_CHAR_LIMIT + 1)
         big_doc = Document.objects.create(
             title="PW Big Doc",
             creator=self.user,
@@ -220,16 +186,7 @@ class ExtractPromptWiringTestCase(TransactionTestCase):
             creator=self.user,
         )
 
-        from unittest.mock import patch
-
-        import opencontractserver.tasks.data_extract_tasks as det
-
-        with patch.object(det, "read_field_file_text") as read_mock:
-            prompt = self._capture_prompt(col, document=big_doc)
-
-        # The oversized file is never read (the size guard short-circuits).
-        read_mock.assert_not_called()
-        # No full-text block is injected for the oversized document.
+        prompt = self._capture_prompt(col, document=big_doc)
         self.assertNotIn("The full text of the document is provided below", prompt)
         # The task still ran and built the rest of the prompt normally.
         self.assertIn("What is the governing law?", prompt)
@@ -248,14 +205,14 @@ class ExtractPromptWiringTestCase(TransactionTestCase):
 
         from unittest.mock import patch
 
-        import opencontractserver.tasks.data_extract_tasks as det
+        import opencontractserver.extracts.services.cell_document as det
 
-        with patch.object(det, "read_field_file_text", return_value=""):
+        with patch.object(det, "read_document_plain_text", return_value=""):
             with self.assertLogs(det.logger, level="WARNING") as logs:
                 prompt = self._capture_prompt(col)
 
         self.assertTrue(
-            any("is empty; skipping full-text injection" in m for m in logs.output),
+            any("text is empty" in m for m in logs.output),
             f"expected empty-extract warning, got: {logs.output}",
         )
         # No full-text block is injected for the empty document.

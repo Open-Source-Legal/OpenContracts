@@ -1,7 +1,7 @@
 """LLM / agent integration constants (issue #1381)."""
 
 # Structured-extraction behaviour is defined once, in the standalone extraction
-# package (``packages/opencontracts-extract``, ``oc_extract.constants``), and
+# package (Tabula Razer, ``oc_extract.constants``), and
 # shared with the server so both pipelines budget and classify runs the same
 # way. The rationale for each value lives next to its definition there:
 #

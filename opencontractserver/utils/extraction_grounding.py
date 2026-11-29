@@ -1,31 +1,14 @@
-"""
-Auto-grounding pipeline for extraction results.
-
-After an LLM extracts data into a Datacell, this module finds the extracted
-text values in the source document and creates Annotation objects linked as
-sources.  It bridges the text_alignment utility with PlasmaPDF (for PDFs) or
-span-based annotations (for text/DOCX).
-
-The grounding is best-effort: if alignment fails for a value, it is silently
-skipped — the extraction result is never lost.
-"""
+"""Persist Tabula Razer groundings as PDF token or text span annotations."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from asgiref.sync import sync_to_async
-
-from oc_extract import grounding as shared_grounding
-from opencontractserver.constants.extraction import DATACELL_DATA_KEY
+from oc_extract.models import GroundedSpan
 from opencontractserver.utils.span_projection import (
-    load_document_text_and_layer,
     project_span_to_token_annotation,
-)
-from opencontractserver.utils.text_alignment import (
-    AlignmentResult,
-    align_text_to_document,
 )
 
 if TYPE_CHECKING:
@@ -37,37 +20,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Step 1: Extract groundable strings from datacell.data
-# ---------------------------------------------------------------------------
-# Shared with the standalone extraction package (``oc_extract.grounding``):
-# skip short strings, numbers and boolean-like literals; cap at
-# ``MAX_GROUNDABLE_STRINGS``. Bound here under the server's names.
-extract_groundable_strings = shared_grounding.extract_groundable_strings
-_is_non_groundable = shared_grounding._is_non_groundable
-
-
-# ---------------------------------------------------------------------------
-# Step 2: Load document text (format-aware)
-# ---------------------------------------------------------------------------
-
-
-# Shared with the enrichment writer — single home for the format-aware text
-# load and the span→token projection (opencontractserver/utils/span_projection).
-_load_document_text_and_layer = sync_to_async(load_document_text_and_layer)
-
-
-# ---------------------------------------------------------------------------
-# Step 3: Create annotations from alignment results
-# ---------------------------------------------------------------------------
-
-
-@sync_to_async
-def _create_grounding_annotations(
-    alignment_results: list[AlignmentResult],
-    document: Document,
+def persist_grounded_spans(
+    cell: Datacell,
     corpus: Corpus,
-    creator_id: int,
+    alignment_results: Sequence[GroundedSpan],
     pdf_layer: Any,
     annotation_type: str,
 ) -> list[Annotation]:
@@ -100,6 +56,8 @@ def _create_grounding_annotations(
     if not alignment_results:
         return []
 
+    document = cell.document
+    creator_id = cell.creator_id
     annotations: list[Annotation] = []
 
     # Cache the label across iterations so the happy path is one DB lookup,
@@ -168,11 +126,12 @@ def _create_grounding_annotations(
             continue
         seen_pks.add(annot.pk)
         deduped.append(annot)
+    cell.sources.add(*deduped)
     return deduped
 
 
 def _create_pdf_annotation(
-    result: AlignmentResult,
+    result: GroundedSpan,
     document: Document,
     corpus: Corpus,
     creator_id: int,
@@ -246,7 +205,7 @@ def _create_pdf_annotation(
 
 
 def _create_span_annotation(
-    result: AlignmentResult,
+    result: GroundedSpan,
     document: Document,
     corpus: Corpus,
     creator_id: int,
@@ -306,146 +265,3 @@ def _create_span_annotation(
         },
     )
     return annot
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-
-@sync_to_async
-def _resolve_corpus(corpus_id: int) -> Corpus | None:
-    """Resolve a corpus ID to a Corpus instance."""
-    from opencontractserver.corpuses.models import Corpus
-
-    try:
-        return Corpus.objects.get(pk=corpus_id)
-    except Corpus.DoesNotExist:
-        logger.warning("Corpus id=%d not found for auto-grounding", corpus_id)
-        return None
-
-
-async def ground_extraction_to_annotations(
-    datacell: Datacell,
-    document: Document,
-    corpus: Corpus | int | None,
-    user_id: int,
-    *,
-    fuzzy_threshold: float = 0.75,
-    enable_fuzzy: bool = True,
-) -> list[Annotation]:
-    """Auto-ground a completed Datacell's extracted data to source annotations.
-
-    This is the main entry point.  Call it after ``datacell.data`` has been
-    populated with extraction results.
-
-    Steps:
-        1. Extract groundable text strings from ``datacell.data``
-        2. Load document text (format-aware: PDF/text/DOCX)
-        3. Align each string to the document text
-        4. Create Annotation objects (TOKEN_LABEL or SPAN_LABEL)
-        5. Link annotations to ``datacell.sources`` M2M
-
-    Args:
-        datacell: A Datacell with populated ``data`` field.
-        document: The source Document.
-        corpus: The Corpus instance or corpus ID (int). May be None.
-        user_id: Creator ID for the annotations.
-        fuzzy_threshold: Minimum similarity for fuzzy matches.
-        enable_fuzzy: Whether to attempt fuzzy matching.
-
-    Returns:
-        List of created Annotation instances (may be empty).
-    """
-    if not datacell.data:
-        return []
-
-    if corpus is None:
-        logger.info(
-            "Skipping auto-grounding for datacell %d: no corpus context",
-            datacell.id,
-        )
-        return []
-
-    # Resolve corpus ID to Corpus instance if needed
-    if isinstance(corpus, int):
-        corpus = await _resolve_corpus(corpus)
-        if corpus is None:
-            return []
-
-    # 1. Extract groundable strings
-    if isinstance(datacell.data, dict):
-        raw_data = datacell.data.get(DATACELL_DATA_KEY)
-        if raw_data is None and datacell.data:
-            logger.debug(
-                "Datacell %d data dict has no %r key; available keys: %s",
-                datacell.id,
-                DATACELL_DATA_KEY,
-                list(datacell.data.keys()),
-            )
-    else:
-        raw_data = datacell.data
-    groundable = extract_groundable_strings(raw_data)
-
-    if not groundable:
-        logger.debug("No groundable strings found in datacell %d", datacell.id)
-        return []
-
-    logger.info(
-        "Auto-grounding datacell %d: %d groundable strings from extraction",
-        datacell.id,
-        len(groundable),
-    )
-
-    # 2. Load document text + optional PDF layer
-    doc_text, pdf_layer, annotation_type = await _load_document_text_and_layer(document)
-
-    # 3. Align strings to document
-    alignments = align_text_to_document(
-        groundable,
-        doc_text,
-        fuzzy_threshold=fuzzy_threshold,
-        enable_fuzzy=enable_fuzzy,
-    )
-
-    if not alignments:
-        logger.info(
-            "No alignment hits for datacell %d (%d queries tried)",
-            datacell.id,
-            len(groundable),
-        )
-        return []
-
-    logger.info(
-        "Aligned %d/%d strings for datacell %d",
-        len(alignments),
-        len(groundable),
-        datacell.id,
-    )
-
-    # 4. Create annotations
-    annotations = await _create_grounding_annotations(
-        alignment_results=alignments,
-        document=document,
-        corpus=corpus,
-        creator_id=user_id,
-        pdf_layer=pdf_layer,
-        annotation_type=annotation_type,
-    )
-
-    # 5. Link to datacell
-    if annotations:
-        await _link_sources(datacell, annotations)
-        logger.info(
-            "Linked %d source annotations to datacell %d",
-            len(annotations),
-            datacell.id,
-        )
-
-    return annotations
-
-
-@sync_to_async
-def _link_sources(datacell: Datacell, annotations: list[Annotation]) -> None:
-    """Add annotation objects to datacell.sources M2M."""
-    datacell.sources.add(*annotations)

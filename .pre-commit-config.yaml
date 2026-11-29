@@ -145,6 +145,8 @@ repos:
           # provider SDKs disappears from PyPI (see the mistralai 404 on
           # 2026-05-12). Keep this extras list in lockstep with base.txt.
           - pydantic-ai-slim[openai,anthropic,google]>=1.107.7,<2
+          # Shared extraction core imported during Django setup. Match requirements/base.txt.
+          - tabula-razer==0.1.0b1
           # NOT from base.txt: anthropic is a direct requirement of
           # requirements/analyzers/claude_highlighter.txt, which both
           # Dockerfiles glob into the image. Mirrored here so mypy checks the

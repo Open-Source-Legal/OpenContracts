@@ -7,17 +7,17 @@
 OpenContracts transforms any collection of documents into a **spreadsheet-like data grid**. You define *what* to extract via a **Fieldset**, and the system:
 
 1. Fans out work across documents and columns using Celery
-2. Uses our **structured extraction API** powered by PydanticAI agents
+2. Runs each cell through **Tabula Razer**
 3. Enforces constraints through intelligent prompting
 4. Parses results into Python primitives or Pydantic models with guaranteed type safety
 
 Everything is orchestrated by two Celery tasks:
 - **`run_extract`** – creates individual cells and queues work
-- **`doc_extract_query_task`** – performs the actual extraction using our agent framework
+- **`doc_extract_query_task`** – calls the shared per-cell engine and saves its result
 
 > **Shared core.** Prompt assembly, output-type parsing, `failure_mode`
-> classification and grounding come from the in-repo
-> [`opencontracts-extract` package](standalone_extraction.md), which also runs
+> classification and grounding come from
+> [Tabula Razer](standalone_extraction.md), which also runs
 > the same protocol outside the server against any OpenContracts-compatible API
 > and writes one JSONL file per column.
 
@@ -49,8 +49,8 @@ Defines individual data fields to extract. Each column can be configured for eit
 - **`query`** or **`match_text`**: The extraction prompt (one required for extraction columns)
 - **`output_type`**: Python type as string (e.g., "str", "int", "list[str]")
 - **`extract_is_list`**: Wraps the type in `List[]`
-- **`must_contain_text`**: Only extract from sections containing this text
-- **`limit_to_label`**: Only extract from annotations with this label
+- **`must_contain_text`**: Prompt guidance for which sections to consider
+- **`limit_to_label`**: Prompt guidance for which labels to consider
 - **`instructions`**: Additional context for extraction
 
 **Manual entry configuration:**
@@ -103,26 +103,16 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
 
 ### Per-Cell Extraction (`doc_extract_query_task`)
 
-The async task that performs actual extraction using our agent framework:
+The worker checks the cell creator's document and corpus access before reading
+the text and annotations. It resolves the configured model and credentials,
+then passes a document index, a scoped hybrid-search callback and the column
+to `oc_extract.engine.extract_column`. The engine runs the model and returns
+a typed value, citations, grounded spans, message history and status.
 
-```python
-@celery_task_with_async_to_sync()
-async def doc_extract_query_task(
-    cell_id: int,
-    similarity_top_k: int = 10,
-    max_token_length: int = 64000
-) -> None:
-    """Agent-based data extraction pipeline using PydanticAI."""
-```
-
-**Extraction steps:**
-
-1. **Setup**: Fetch Datacell, mark as started, validate corpus membership
-2. **Type parsing**: Convert `column.output_type` string to Python type
-3. **Prompt construction**: Build extraction prompt from query or match_text
-4. **System prompt**: Add constraints from must_contain_text and limit_to_label
-5. **Extract**: Call `agents.get_structured_response_from_document()`
-6. **Save results**: Convert response to appropriate format and mark complete
+The worker saves the value and links evidence to `Datacell.sources`. A
+committed null is recorded as `failure_mode=agent_committed_none` when the
+document text was available. Errors and other unsuccessful outcomes retain
+their diagnostic details in `Datacell.stacktrace`.
 
 ### Async Task Decorator Pattern
 
@@ -159,14 +149,14 @@ sequenceDiagram
     participant G as GraphQL/Admin
     participant R as run_extract
     participant Q as doc_extract_query_task
-    participant A as Agent Framework
+    participant A as Tabula Razer
     participant LLM as Language Model
 
     U->>G: Start extraction
     G->>R: Call run_extract(extract_id)
     R->>R: Create Datacells
     R->>Q: Queue task for each cell
-    Q->>A: get_structured_response()
+    Q->>A: extract_column()
     A->>LLM: Vector search + extraction
     LLM-->>A: Typed response
     A-->>Q: Parsed result
@@ -179,7 +169,7 @@ sequenceDiagram
 ## Supported Output Types
 
 `Column.output_type` is parsed by
-`packages/opencontracts-extract/src/oc_extract/output_types.py::parse_output_type`
+`oc_extract.output_types.parse_output_type` in Tabula Razer
 (the server's `utils/etl.py::parse_model_or_primitive`). It accepts:
 
 - **Primitives:** `str`, `int`, `float`, `bool`.
@@ -196,7 +186,7 @@ sequenceDiagram
 Use `must_contain_text` to limit extraction to specific sections:
 ```python
 column.must_contain_text = "CONFIDENTIALITY"
-# Only extracts from sections containing this text
+# Guides the model toward sections containing this text
 ```
 
 ### Annotation Label Filtering
@@ -204,7 +194,7 @@ column.must_contain_text = "CONFIDENTIALITY"
 Use `limit_to_label` to extract only from specific annotation types:
 ```python
 column.limit_to_label = "contract-term"
-# Only processes annotations with this label
+# Guides the model toward annotations with this label
 ```
 
 ### Additional Instructions
@@ -280,7 +270,7 @@ For debugging extraction issues, datacells capture the LLM conversation history.
 ### Vector Search Efficiency
 - Uses pgvector for fast similarity search
 - Caches embeddings for reuse
-- Limits token context to `max_token_length`
+- Includes full text in the prompt only within the engine’s character budget. The task argument `max_token_length` remains reserved.
 
 ### Database Optimization
 - Batch creates Datacells
@@ -288,13 +278,6 @@ For debugging extraction issues, datacells capture the LLM conversation history.
 - Minimizes database round trips
 
 ## Configuration
-
-### Framework Selection
-
-Set the agent framework in settings:
-```python
-LLMS_DEFAULT_AGENT_FRAMEWORK = "pydantic_ai"
-```
 
 ### Custom Task Registration
 

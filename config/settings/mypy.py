@@ -11,19 +11,6 @@ to run mypy locally or via pre-commit.
 """
 
 import os
-import sys
-from pathlib import Path
-
-# The pre-commit ``mypy`` hook runs in an isolated env built from its pinned
-# ``additional_dependencies``, not from requirements/, so the in-repo
-# extraction package that requirements/base.txt installs is absent there —
-# and the plugin's ``django.setup()`` imports server modules that import it.
-# Put its source on the path (CI installs it normally; this is a no-op there).
-_EXTRACT_PACKAGE_SRC = str(
-    Path(__file__).resolve().parents[2] / "packages" / "opencontracts-extract" / "src"
-)
-if _EXTRACT_PACKAGE_SRC not in sys.path:
-    sys.path.insert(0, _EXTRACT_PACKAGE_SRC)
 
 # `env.db(...)` in `config.settings.base` raises unless DATABASE_URL is set.
 # Set it *and* keep a local copy so we can reassert it after the test

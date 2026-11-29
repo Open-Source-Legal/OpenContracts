@@ -1,0 +1,299 @@
+import json
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
+from django.core.files.base import ContentFile
+from django.test import TestCase
+from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
+
+from opencontractserver.annotations.models import (
+    SPAN_LABEL,
+    Annotation,
+    AnnotationLabel,
+)
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.tasks.data_extract_tasks import doc_extract_query_task
+from opencontractserver.tests.cell_model import cell_answer, cell_model
+
+
+class FieldsetCellEngineTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="reader")
+        self.corpus = Corpus.objects.create(title="Contract corpus", creator=self.user)
+        text = "The purchaser is Acme Holdings."
+        original = Document.objects.create(
+            title="Agreement",
+            creator=self.user,
+            file_type="text/plain",
+            txt_extract_file=ContentFile(text.encode(), name="agreement.txt"),
+        )
+        self.document, _, _ = self.corpus.add_document(
+            document=original, user=self.user
+        )
+        fieldset = Fieldset.objects.create(name="Parties", creator=self.user)
+        self.column = Column.objects.create(
+            name="Purchasers",
+            query="Identify purchasers",
+            output_type="name: str",
+            extract_is_list=True,
+            fieldset=fieldset,
+            creator=self.user,
+        )
+        self.extract = Extract.objects.create(
+            corpus=self.corpus, fieldset=fieldset, creator=self.user
+        )
+        self.cell = Datacell.objects.create(
+            extract=self.extract,
+            column=self.column,
+            document=self.document,
+            creator=self.user,
+        )
+        label = AnnotationLabel.objects.create(
+            text="Party", creator=self.user, label_type=SPAN_LABEL
+        )
+        self.passage = Annotation.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            raw_text=text,
+            annotation_label=label,
+            annotation_type=SPAN_LABEL,
+            creator=self.user,
+            json={"start": 0, "end": len(text)},
+        )
+
+    def run_cell(self):
+        doc_extract_query_task.si(self.cell.pk, similarity_top_k=3).apply().get()
+        self.cell.refresh_from_db()
+
+    def test_retrieval_typed_list_grounding_and_redelivery(self):
+        def respond(messages, info):
+            returns = [
+                p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)
+            ]
+            if not returns:
+                return ModelResponse(
+                    parts=[ToolCallPart("search_annotations", {"query": "purchaser"})]
+                )
+            hits = returns[-1].content
+            assert isinstance(hits, list)
+            hit = hits[0]
+            self.assertEqual(hit["annotation_id"], str(self.passage.pk))
+            name = hit["text"].split(" is ")[1].rstrip(".")
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        info.output_tools[0].name, {"response": [{"name": name}]}
+                    )
+                ]
+            )
+
+        with cell_model(respond):
+            self.run_cell()
+            self.assertEqual(self.cell.data, {"data": [{"name": "Acme Holdings"}]})
+            self.assertIsNotNone(self.cell.completed)
+            self.assertIsNone(self.cell.failed)
+            sources = self.cell.sources
+            self.assertTrue(sources.filter(pk=self.passage.pk).exists())
+            grounded = sources.get(is_grounding_source=True)
+            self.assertEqual(grounded.json, {"start": 17, "end": 30})
+            self.assertEqual(grounded.raw_text, "Acme Holdings")
+            self.assertEqual(grounded.corpus_id, self.corpus.pk)
+            self.assertIn("search_annotations", self.cell.llm_call_log or "")
+            self.run_cell()
+            self.assertEqual(
+                set(sources.values_list("pk", flat=True)),
+                {self.passage.pk, grounded.pk},
+            )
+
+    def test_pdf_without_text_extract_grounds_to_second_page_tokens(self):
+        from opencontractserver.annotations.models import TOKEN_LABEL
+        from opencontractserver.tests.test_extraction_grounding import (
+            _build_pawls_for_text,
+        )
+
+        self.document.file_type = "application/pdf"
+        self.document.txt_extract_file = ""
+        pawls = _build_pawls_for_text(["Agreement", "The seller is Northwind Traders."])
+        self.document.pawls_parse_file.save(
+            "agreement.pawls", ContentFile(pawls.encode())
+        )
+        with cell_answer(lambda prompt: [{"name": "Northwind Traders"}]):
+            self.run_cell()
+        self.assertIsNone(self.cell.failed, self.cell.stacktrace)
+        source = self.cell.sources.get(is_grounding_source=True)
+        self.assertEqual(source.annotation_type, TOKEN_LABEL)
+        self.assertEqual(source.page, 1)
+        self.assertIn("Northwind Traders", source.raw_text or "")
+
+    def test_null_with_only_annotation_excerpts_is_not_verified_absence(self):
+        self.document.txt_extract_file = ""
+        self.document.save(update_fields=["txt_extract_file"])
+        with cell_answer(lambda prompt: None):
+            self.run_cell()
+        self.assertIsNotNone(self.cell.failed)
+        self.assertIn(
+            "failure_mode=insufficient_document_text", self.cell.stacktrace or ""
+        )
+        self.assertFalse(self.cell.sources.exists())
+
+    def test_semantic_search_uses_cell_scope_and_rejects_hits_outside_index(self):
+        from opencontractserver.llms.vector_stores.core_vector_stores import (
+            VectorSearchResult,
+        )
+
+        foreign = Annotation.objects.create(
+            document=self.document.source_document,
+            raw_text="Private supplier",
+            creator=self.user,
+            annotation_label=self.passage.annotation_label,
+            annotation_type=SPAN_LABEL,
+        )
+
+        def respond(messages, info):
+            returns = [
+                p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)
+            ]
+            if not returns:
+                return ModelResponse(
+                    parts=[ToolCallPart("similarity_search", {"query": "buyer"})]
+                )
+            hits = returns[-1].content
+            assert isinstance(hits, list)
+            self.assertEqual(
+                [r["annotation_id"] for r in hits],
+                [str(self.passage.pk)],
+            )
+            return ModelResponse(
+                parts=[ToolCallPart(info.output_tools[0].name, {"response": []})]
+            )
+
+        with patch(
+            "opencontractserver.extracts.services.cell_document.CoreAnnotationVectorStore"
+        ) as store, cell_model(respond):
+            search = store.return_value.hybrid_search
+            search.return_value = [
+                VectorSearchResult(foreign),
+                VectorSearchResult(self.passage),
+            ]
+            self.run_cell()
+        self.assertIsNone(self.cell.failed)
+        self.assertEqual(self.cell.data, {"data": []})
+        self.assertEqual(store.call_args.kwargs["user_id"], self.user.pk)
+        self.assertEqual(store.call_args.kwargs["corpus_id"], self.corpus.pk)
+        self.assertEqual(store.call_args.kwargs["document_id"], self.document.pk)
+        self.assertEqual(search.call_args.args[0].similarity_top_k, 3)
+        self.assertEqual(list(self.cell.sources.all()), [self.passage])
+
+    def test_invalid_output_retries_and_persists_model_history(self):
+        prompts = []
+
+        def invalid(prompt):
+            prompts.append(prompt)
+            return "wrong type"
+
+        with cell_answer(invalid):
+            self.run_cell()
+        from oc_extract.constants import STRUCTURED_OUTPUT_RETRIES
+
+        self.assertEqual(len(prompts), 1 + STRUCTURED_OUTPUT_RETRIES)
+        self.assertIn("failure_mode=invalid_output", self.cell.stacktrace or "")
+        self.assertIn("retry-prompt", self.cell.llm_call_log or "")
+        self.assertIsNone(self.cell.completed)
+
+    def test_provider_failure_settles_cell_and_keeps_diagnostics(self):
+        def unavailable(messages, info):
+            raise OSError("provider unavailable")
+
+        with cell_model(unavailable):
+            self.run_cell()
+        self.assertIsNotNone(self.cell.failed)
+        self.assertIn("failure_mode=exception", self.cell.stacktrace or "")
+        self.assertIn("OSError: provider unavailable", self.cell.stacktrace or "")
+        self.assertTrue(json.loads(self.cell.llm_call_log or ""))
+        self.assertIsNone(self.cell.completed)
+
+    def test_absent_value_and_successful_retry(self):
+        with cell_answer(lambda prompt: None):
+            self.run_cell()
+        self.assertIsNone(self.cell.completed)
+        self.assertIsNotNone(self.cell.failed)
+        self.assertIn("failure_mode=agent_committed_none", self.cell.stacktrace or "")
+        self.assertTrue(json.loads(self.cell.llm_call_log or ""))
+        self.assertFalse(self.cell.sources.exists())
+        with cell_answer(lambda prompt: []):
+            self.run_cell()
+        self.assertEqual(self.cell.data, {"data": []})
+        self.assertIsNone(self.cell.stacktrace)
+        self.assertIsNone(self.cell.failed)
+
+    def assert_denied_before_read(self):
+        with patch(
+            "opencontractserver.extracts.services.cell_document.read_document_plain_text"
+        ) as read, cell_model(lambda *_: None) as provider:
+            with self.assertRaises(PermissionDenied):
+                self.run_cell()
+        read.assert_not_called()
+        provider.assert_not_awaited()
+        self.cell.refresh_from_db()
+        self.assertIsNotNone(self.cell.failed)
+        self.assertIsNone(self.cell.completed)
+        self.assertIsNone(self.cell.llm_call_log)
+        self.assertFalse(self.cell.sources.exists())
+
+    def test_document_permission_denied(self):
+        self.cell.creator = get_user_model().objects.create_user(username="outsider")
+        self.cell.save()
+        self.assert_denied_before_read()
+
+    def test_readable_document_and_unrelated_readable_corpus(self):
+        self.extract.corpus = Corpus.objects.create(
+            title="Other corpus", creator=self.user
+        )
+        self.extract.save()
+        self.assert_denied_before_read()
+
+    def test_document_read_grant_without_corpus_read(self):
+        from opencontractserver.types.enums import PermissionTypes
+        from opencontractserver.utils.permissioning import (
+            set_permissions_for_obj_to_user,
+        )
+
+        user = get_user_model().objects.create_user(username="document-reader")
+        set_permissions_for_obj_to_user(user, self.document, [PermissionTypes.READ])
+        self.cell.creator = user
+        self.cell.save()
+        self.assertTrue(self.document.user_can(user, PermissionTypes.READ))
+        self.assert_denied_before_read()
+
+    def test_browser_cassette_replays_search_and_typed_title(self):
+        import os
+        from pathlib import Path
+
+        cassette = (
+            Path(__file__).parent
+            / "fixtures/cassettes/e2e_extract_pdf_workflow/extract.yaml"
+        )
+        self.column.output_type = "str"
+        self.column.extract_is_list = False
+        self.column.save()
+        self.corpus.preferred_llm = "openai:gpt-4o"
+        self.corpus.save()
+        with patch.dict(
+            os.environ,
+            {
+                "OC_LLM_VCR_MODE": "replay",
+                "OC_LLM_VCR_CASSETTE": str(cassette),
+                "OPENAI_API_KEY": "cassette-only",
+            },
+        ), patch(
+            "opencontractserver.llms.vector_stores.core_vector_stores."
+            "CoreAnnotationVectorStore._generate_query_embedding",
+            return_value=None,
+        ):
+            self.run_cell()
+        self.assertIsNone(self.cell.failed, self.cell.stacktrace or "")
+        self.assertEqual(self.cell.data, {"data": "TITLE 1-GENERAL PROVISIONS"})
+        self.assertIn("similarity_search", self.cell.llm_call_log or "")
