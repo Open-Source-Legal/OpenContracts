@@ -18,8 +18,8 @@ algorithm in Tabula Razer.
 | Responsibility | OpenContracts worker | Standalone runner |
 |---|---|---|
 | Scheduling | Celery schedules a Datacell for each document and column | The runner schedules columns with bounded concurrency |
-| Document access | The cell creator must be able to read the document and its extraction corpus. A surviving document path must link the two. | The API or bundle supplies document text and annotations |
-| Retrieval | The engine indexes visible annotations and delegates semantic search to the scoped OpenContracts hybrid search service | The engine builds the same index and can delegate semantic search to GraphQL |
+| Document access | The cell creator must be able to read the document and its extraction corpus, and a surviving document path must link the two. A corpus-less extract runs a readable document standalone when none of its corpora is readable. A refused cell settles as `failure_mode=permission_denied` | The API or bundle supplies document text and annotations |
+| Retrieval | The engine indexes visible annotations, except earlier grounding spans, and delegates semantic search to the scoped OpenContracts hybrid search service. Requests pass through the in-run history compaction (`llms/history_processors.py::CompactingModel`) | The engine builds the same index and can delegate semantic search to GraphQL |
 | Model selection | The worker resolves the operator override, corpus preference, install default and provider credentials | The caller supplies the engine configuration |
 | Results | The worker saves typed JSON in `Datacell.data["data"]`, links citations and projects grounded spans to PDF tokens or text offsets | The runner writes the record, including evidence, to JSONL |
 
@@ -33,7 +33,7 @@ persists new source coordinates when the index has original document text.
 Short documents fit in the prompt. The worker also loads longer documents
 into the per-cell index for text slices and grounding. A redelivery replaces
 the previous attempt's status, log, value and sources. Identical grounded
-spans reuse their annotation rows.
+spans reuse their annotation rows; rows no cell cites any more are deleted.
 
 ## The API contract
 

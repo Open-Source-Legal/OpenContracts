@@ -4,3 +4,23 @@
   persists the engine’s typed value, diagnostic log and evidence, including
   PDF token or text span annotations. Retried cells replace stale results
   and source links. See `docs/extract_and_retrieval/standalone_extraction.md`.
+- **Extracts admit only documents a cell can read.** CreateExtract, the
+  corpus-intelligence backfill and the agent `start_extract` tool add corpus
+  documents under `MIN(document, corpus)` instead of corpus-as-gate.
+  AddDocumentsToExtract, StartDocumentExtract, UploadDocument `addToExtractId`
+  and CreateExtractIteration admit only readable documents in the extract's
+  corpus; UpdateExtract refuses a corpus the extract's documents are not in.
+  One rule: `extracts/services/extract_service.py::ExtractService.filter_documents_in_scope`.
+  AddDocumentsToExtract reports skipped documents in `message`, which the
+  extract grid now shows.
+- **Refused cells settle instead of stranding the extract.** A cell whose
+  creator cannot read the document in scope (at start, at save, or when
+  semantic search is refused) is saved with `failure_mode=permission_denied`
+  and the task returns, so `mark_extract_complete` still runs
+  (`tasks/data_extract_tasks.py::doc_extract_query_task`).
+- **Cell runs keep in-run history compaction.** The engine builds its own
+  agent, so `llms/history_processors.py::CompactingModel` applies the in-run
+  shrink to each request; long documents no longer overflow the context window.
+- **Grounding spans are not evidence.** `extracts/services/cell_document.py::visible_annotations`
+  excludes `is_grounding_source` rows, so one column cannot cite another's
+  answer, and rows a retry unlinks are deleted once no cell cites them.

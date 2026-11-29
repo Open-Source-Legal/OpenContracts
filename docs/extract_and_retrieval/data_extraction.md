@@ -112,7 +112,14 @@ a typed value, citations, grounded spans, message history and status.
 The worker saves the value and links evidence to `Datacell.sources`. A
 committed null is recorded as `failure_mode=agent_committed_none` when the
 document text was available. Errors and other unsuccessful outcomes retain
-their diagnostic details in `Datacell.stacktrace`.
+their diagnostic details in `Datacell.stacktrace`. A cell the creator may not
+read settles as `failure_mode=permission_denied` without raising, so the
+chord still finishes.
+
+Documents enter an extract only through
+`opencontractserver/extracts/services/extract_service.py::ExtractService.filter_documents_in_scope`:
+for a corpus extract, documents the user can read that are live in that corpus
+(`MIN(document, corpus)`); for a corpus-less one, any readable document.
 
 ### Async Task Decorator Pattern
 
