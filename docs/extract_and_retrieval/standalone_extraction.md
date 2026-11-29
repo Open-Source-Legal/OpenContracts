@@ -33,7 +33,7 @@ persists new source coordinates when the index has original document text.
 Short documents fit in the prompt. The worker also loads longer documents
 into the per-cell index for text slices and grounding. A redelivery replaces
 the previous attempt's status, log, value and sources. Identical grounded
-spans reuse their annotation rows; rows no cell cites any more are deleted.
+spans reuse their annotation rows; rows nothing references any more are deleted.
 
 ## The API contract
 

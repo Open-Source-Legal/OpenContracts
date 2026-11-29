@@ -10,7 +10,8 @@
   AddDocumentsToExtract, StartDocumentExtract, UploadDocument `addToExtractId`
   and CreateExtractIteration admit only readable documents in the extract's
   corpus; UpdateExtract refuses a corpus the extract's documents are not in.
-  One rule: `extracts/services/extract_service.py::ExtractService.filter_documents_in_scope`.
+  The rule is `extracts/services/extract_service.py::ExtractService.filter_documents_in_scope`;
+  the bulk corpus adds call the same `get_corpus_documents_visible_to_user`.
   AddDocumentsToExtract reports skipped documents in `message`, which the
   extract grid now shows.
 - **Refused cells settle instead of stranding the extract.** A cell whose
@@ -23,4 +24,5 @@
   shrink to each request; long documents no longer overflow the context window.
 - **Grounding spans are not evidence.** `extracts/services/cell_document.py::visible_annotations`
   excludes `is_grounding_source` rows, so one column cannot cite another's
-  answer, and rows a retry unlinks are deleted once no cell cites them.
+  answer, and rows a retry unlinks are deleted once nothing references them
+  (`utils/extraction_grounding.py::discard_unreferenced_grounding`).

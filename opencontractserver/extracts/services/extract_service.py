@@ -279,9 +279,11 @@ class ExtractService(BaseService):
     ) -> QuerySet:
         """Narrow ``documents`` to those a cell run over ``corpus`` accepts.
 
-        Every path that adds documents to an extract goes through here, so it
-        never stores a row that ``cell_document.authorized_corpus`` will
-        refuse at run time. Extraction returns and persists document text, so
+        Use it wherever documents are added to an extract, so no row is stored
+        that ``cell_document.authorized_corpus`` will refuse at run time. Bulk
+        adds of a whole corpus may call
+        ``CorpusDocumentService.get_corpus_documents_visible_to_user`` directly:
+        it is the same rule. Extraction returns and persists document text, so
         a corpus extract uses the ``MIN(document, corpus)`` semantic
         (:meth:`CorpusDocumentService.get_corpus_documents_visible_to_user`),
         like authority enrichment. That service requires a *live* path, a
