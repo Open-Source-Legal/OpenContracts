@@ -60,7 +60,9 @@ from opencontractserver.constants.tools import (
     EXTRACT_STATUS_RUNNING,
 )
 from opencontractserver.corpuses.models import Corpus, CorpusAction
+from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract, Fieldset
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.tasks.corpus_tasks import process_analyzer
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.types.enums import JobStatus, PermissionTypes
@@ -429,6 +431,13 @@ def start_extract(
         corpus,
         requested_ids=document_ids,
         agent_document_id=document_id,
+    )
+    # Analyses stay corpus-as-gate; extraction returns document text, so it
+    # keeps only documents the user can read (the cell worker refuses others).
+    target_ids = sorted(
+        ExtractService.filter_documents_in_scope(
+            user, corpus, Document.objects.filter(pk__in=target_ids)
+        ).values_list("pk", flat=True)
     )
 
     if not target_ids:

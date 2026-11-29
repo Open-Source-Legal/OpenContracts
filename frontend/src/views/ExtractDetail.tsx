@@ -489,11 +489,12 @@ export const ExtractDetail: React.FC = () => {
     RequestAddDocToExtractInputType
   >(REQUEST_ADD_DOC_TO_EXTRACT, {
     onCompleted: (data) => {
-      setRows((prev) => [
-        ...prev,
-        ...(data.addDocsToExtract.objs as DocumentType[]),
-      ]);
-      toast.success("Added documents to extract.");
+      const { ok, message, objs } = data.addDocsToExtract;
+      setRows((prev) => [...prev, ...(objs as DocumentType[])]);
+      // The server skips documents outside the extract's corpus and says so.
+      if (!ok) toast.error(message || "Could not add documents.");
+      else if (message && message !== "Success") toast.warning(message);
+      else toast.success("Added documents to extract.");
     },
     onError: () => toast.error("Could not add documents."),
   });
