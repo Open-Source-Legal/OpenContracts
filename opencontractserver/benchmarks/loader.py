@@ -31,6 +31,7 @@ from opencontractserver.constants.benchmarks import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentProcessingStatus
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -263,6 +264,16 @@ def load_benchmark_into_corpus(
 
     datacells: list[Datacell] = []
     gold_by_datacell_id: dict[int, dict] = {}
+    # The same scope rule as every other extract: the loader imported each
+    # document into its own corpus as ``user``, so this drops only documents
+    # a cell would refuse anyway.
+    extractable = set(
+        ExtractService.filter_documents_in_scope(
+            user,
+            corpus,
+            Document.objects.filter(pk__in=[d.pk for d in documents_by_key.values()]),
+        ).values_list("pk", flat=True)
+    )
 
     with transaction.atomic():
         for task in tasks:
@@ -274,6 +285,13 @@ def load_benchmark_into_corpus(
                 if task_document is None:
                     logger.warning(
                         "Task %s references missing document %s; skipping",
+                        task.task_id,
+                        document_key,
+                    )
+                    continue
+                if task_document.pk not in extractable:
+                    logger.warning(
+                        "Task %s document %s is outside the extract's scope; skipping",
                         task.task_id,
                         document_key,
                     )

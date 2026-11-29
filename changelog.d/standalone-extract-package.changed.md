@@ -26,3 +26,16 @@
   excludes `is_grounding_source` rows, so one column cannot cite another's
   answer, and rows a retry unlinks are deleted once nothing references them
   (`utils/extraction_grounding.py::discard_unreferenced_grounding`).
+- **Extracts finish even when a cell task raises.** Celery skips a chord's
+  body when any header task fails, so an invalid column, a crash before the
+  cell settled, or a custom column task left the extract running.
+  `tasks/extract_orchestrator_tasks.py::dispatch_extract_cells`, used by
+  `run_extract` and `process_corpus_action`, links `mark_extract_complete` as
+  the body's error callback.
+- **Fieldset corpus actions extract in the triggering corpus.** A
+  `run_on_all_corpuses` action's extract now belongs to the corpus whose
+  documents triggered it, not the action's home corpus, whose scope those
+  cells could never pass. Documents the runner cannot extract there get no
+  cells and a `SKIPPED` `CorpusActionExecution` with a `skip_reason`
+  (`tasks/corpus_tasks.py::process_corpus_action`). The benchmark loader
+  applies the same scope rule.

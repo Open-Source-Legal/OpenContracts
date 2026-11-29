@@ -99,7 +99,9 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
 1. Creates one Datacell per document × column combination
 2. Looks up the Celery task from `column.task_name`
 3. Uses `chord(group(*tasks))` to wait for all cells
-4. Calls `mark_extract_complete` when finished
+4. Calls `mark_extract_complete` when finished, also as the chord's error
+   callback, so a cell task that raises cannot leave the extract running
+   (`extract_orchestrator_tasks.py::dispatch_extract_cells`)
 
 ### Per-Cell Extraction (`doc_extract_query_task`)
 

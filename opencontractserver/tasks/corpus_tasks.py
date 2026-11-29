@@ -3,6 +3,7 @@ from datetime import timedelta
 from typing import Any
 
 from celery import chord, group, shared_task
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -12,6 +13,7 @@ from opencontractserver.constants.corpus_branding import (
     CORPUS_BRANDING_HARD_TIME_LIMIT_SECONDS,
     CORPUS_BRANDING_SOFT_TIME_LIMIT_SECONDS,
 )
+from opencontractserver.constants.extraction import EXTRACT_SCOPE_SKIP_REASON
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -25,13 +27,14 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
     CorpusEngagementMetrics,
 )
-from opencontractserver.documents.models import DocumentAnalysisRow
+from opencontractserver.documents.models import Document, DocumentAnalysisRow
 from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.tasks.analyzer_tasks import (
     mark_analysis_complete,
     start_analysis,
 )
-from opencontractserver.tasks.extract_orchestrator_tasks import mark_extract_complete
+from opencontractserver.tasks.extract_orchestrator_tasks import dispatch_extract_cells
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.analysis import create_and_setup_analysis
 from opencontractserver.utils.celery_tasks import (
@@ -248,6 +251,40 @@ def process_corpus_action(
         summary["executions_queued"] += len(executions)
 
         if action.fieldset:
+            # A run_on_all_corpuses action fires for documents of whichever
+            # corpus triggered it. Its extract belongs to that corpus: the only
+            # one those documents' cells can be scoped to.
+            extract_corpus = (
+                action.corpus
+                if action.corpus_id == int(corpus_id)
+                else Corpus.objects.get(pk=corpus_id)
+            )
+            runner = get_user_model().objects.get(pk=int_user_id)
+            in_scope = set(
+                ExtractService.filter_documents_in_scope(
+                    runner,
+                    extract_corpus,
+                    Document.objects.filter(pk__in=int_document_ids),
+                ).values_list("pk", flat=True)
+            )
+            extract_document_ids = [d for d in int_document_ids if d in in_scope]
+            skipped = [d for d in int_document_ids if d not in in_scope]
+            if skipped:
+                # As in authority enrichment: documents the runner cannot read
+                # in this corpus are excluded rather than extracted.
+                logger.warning(
+                    "Corpus action %s skipped %d document(s) its runner %s "
+                    "cannot extract in corpus %s: %s",
+                    action.pk,
+                    len(skipped),
+                    int_user_id,
+                    extract_corpus.pk,
+                    skipped,
+                )
+                for document_id in skipped:
+                    execution = execution_map.pop(document_id, None)
+                    if execution is not None:
+                        execution.mark_skipped(reason=EXTRACT_SCOPE_SKIP_REASON)
 
             tasks = []
 
@@ -258,11 +295,11 @@ def process_corpus_action(
                 # (the document-adder, who differs from the setup admin) live in
                 # ``defaults`` so they never fork a second extract for the action.
                 extract, created = Extract.objects.get_or_create(
-                    corpus=action.corpus,
+                    corpus=extract_corpus,
                     fieldset=action.fieldset,
                     corpus_action=action,
                     defaults={
-                        "name": f"Action {action.name} for {action.corpus.title}",
+                        "name": f"Action {action.name} for {extract_corpus.title}",
                         "creator_id": int_user_id,
                     },
                 )
@@ -302,7 +339,7 @@ def process_corpus_action(
 
             fieldset = action.fieldset
 
-            for document_id in int_document_ids:
+            for document_id in extract_document_ids:
                 doc_execution = execution_map.get(document_id)
 
                 with transaction.atomic():
@@ -352,18 +389,22 @@ def process_corpus_action(
 
             # Capture extract_id and execution_ids for the lambda closure
             extract_id_for_closure = extract.id
-            execution_ids_for_closure = [ex.id for ex in executions]
+            execution_ids_for_closure = [ex.id for ex in execution_map.values()]
 
-            def on_commit_callback():
-                chord(group(*tasks))(mark_extract_complete.si(extract_id_for_closure))
-                # Mark executions as running - they will be marked completed
-                # by mark_extract_complete when all tasks finish
-                CorpusActionExecution.objects.filter(
-                    id__in=execution_ids_for_closure
-                ).update(
+            # Defaults bind this action's values: several fieldset actions can
+            # share one commit, and a closure would see only the last one's.
+            def on_commit_callback(
+                extract_id=extract_id_for_closure,
+                execution_ids=execution_ids_for_closure,
+                cell_tasks=tasks,
+            ):
+                # Running first: with no cells to run, dispatch completes the
+                # extract (and these executions) synchronously.
+                CorpusActionExecution.objects.filter(id__in=execution_ids).update(
                     status=CorpusActionExecution.Status.RUNNING,
                     started_at=timezone.now(),
                 )
+                dispatch_extract_cells(extract_id, cell_tasks)
 
             transaction.on_commit(on_commit_callback)
 

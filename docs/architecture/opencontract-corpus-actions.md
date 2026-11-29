@@ -139,14 +139,12 @@ def process_corpus_action(
 
     for action in actions:
         if action.fieldset:
-            # Path A: Run Extract with Fieldset
-            extract, created = Extract.objects.get_or_create(
-                corpus=action.corpus,
-                fieldset=action.fieldset,
-                creator_id=user_id,
-                corpus_action=action,
-            )
-            # Create datacells and queue extraction tasks...
+            # Path A: Run Extract with Fieldset. The accumulating extract
+            # belongs to the triggering corpus (corpus_id), so a
+            # run_on_all_corpuses action extracts where it fires. Documents
+            # the runner cannot extract there
+            # (ExtractService.filter_documents_in_scope) get no cells and a
+            # SKIPPED execution; the rest dispatch via dispatch_extract_cells.
 
         elif action.analyzer:
             # Path B: Run Analysis
