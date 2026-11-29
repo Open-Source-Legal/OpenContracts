@@ -229,19 +229,60 @@ class FieldsetCellEngineTests(TestCase):
         self.assertIsNone(self.cell.stacktrace)
         self.assertIsNone(self.cell.failed)
 
+    def assert_permission_failure(self):
+        """The cell settles as denied; the task returns, so a chord can finish."""
+        self.cell.refresh_from_db()
+        self.assertIsNotNone(self.cell.failed)
+        self.assertIsNone(self.cell.completed)
+        self.assertTrue(
+            (self.cell.stacktrace or "").startswith("failure_mode=permission_denied"),
+            self.cell.stacktrace,
+        )
+        self.assertEqual(self.cell.data, {})
+        self.assertFalse(self.cell.sources.exists())
+
     def assert_denied_before_read(self):
         with patch(
             "opencontractserver.extracts.services.cell_document.read_document_plain_text"
         ) as read, cell_model(lambda *_: None) as provider:
-            with self.assertRaises(PermissionDenied):
-                self.run_cell()
+            self.run_cell()  # Must not raise: that would strand the chord.
         read.assert_not_called()
         provider.assert_not_awaited()
-        self.cell.refresh_from_db()
-        self.assertIsNotNone(self.cell.failed)
-        self.assertIsNone(self.cell.completed)
+        self.assert_permission_failure()
         self.assertIsNone(self.cell.llm_call_log)
-        self.assertFalse(self.cell.sources.exists())
+
+    def test_scope_change_during_extraction_settles_without_saving(self):
+        with patch(
+            "opencontractserver.tasks.data_extract_tasks.authorized_corpus",
+            side_effect=PermissionDenied("Document is unavailable for extraction."),
+        ), cell_answer(lambda prompt: [{"name": "Acme Holdings"}]):
+            self.run_cell()
+        self.assert_permission_failure()
+        self.assertFalse(Annotation.objects.filter(is_grounding_source=True).exists())
+
+    def test_semantic_search_denial_is_a_permission_failure(self):
+        def respond(messages, info):
+            returns = [
+                p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)
+            ]
+            if not returns:
+                return ModelResponse(
+                    parts=[ToolCallPart("similarity_search", {"query": "buyer"})]
+                )
+            return ModelResponse(
+                parts=[ToolCallPart(info.output_tools[0].name, {"response": []})]
+            )
+
+        with patch(
+            "opencontractserver.extracts.services.cell_document.CoreAnnotationVectorStore"
+        ) as store, cell_model(respond):
+            store.return_value.hybrid_search.side_effect = PermissionDenied(
+                "Corpus access was revoked."
+            )
+            self.run_cell()
+        self.assert_permission_failure()
+        self.assertIn("Corpus access was revoked.", self.cell.stacktrace or "")
+        self.assertNotIn("failure_mode=exception", self.cell.stacktrace or "")
 
     def test_document_permission_denied(self):
         self.cell.creator = get_user_model().objects.create_user(username="outsider")

@@ -40,6 +40,9 @@ def authorized_corpus(cell: Datacell) -> Corpus | None:
     if not cell.document.user_can(user, PermissionTypes.READ):
         raise PermissionDenied("Document is unavailable for extraction.")
 
+    # A surviving (not soft-deleted) path in a corpus the creator can read.
+    # Superseded rows count, so cells over older document versions still run;
+    # a soft delete leaves the pre-delete row in place for the same reason.
     paths = DocumentPath.objects.filter(document_id=cell.document_id)
     corpus_id = cell.extract.corpus_id if cell.extract is not None else None
     if corpus_id is None and not paths.exists():
@@ -120,6 +123,10 @@ class CellDocument:
     corpus: Corpus | None
     pdf_layer: Any
     annotation_type: str | None
+    #: Set when semantic search was refused mid-run. The engine reports any
+    #: tool exception as an ordinary ``exception`` failure, so the task checks
+    #: this to settle the cell as a permission failure instead.
+    denied: str | None = None
 
 
 def load_cell_document(cell: Datacell) -> CellDocument:
@@ -174,13 +181,14 @@ def load_cell_document(cell: Datacell) -> CellDocument:
                 VectorSearchQuery(query_text=query, similarity_top_k=limit)
             )
             return [(str(hit.annotation.pk), hit.similarity_score) for hit in hits]
-        except PermissionDenied as exc:
-            raise PermissionError(str(exc)) from exc
-        except PermissionError:
-            raise
+        except (PermissionDenied, PermissionError) as exc:
+            # ``cell_document`` is bound below, before any search can run.
+            cell_document.denied = str(exc) or "Document search was refused."
+            raise PermissionError(cell_document.denied) from exc
         except Exception as exc:
             raise SourceError("Document search is unavailable") from exc
 
-    return CellDocument(
+    cell_document = CellDocument(
         DocumentContext(spec, index, search), corpus, pdf_layer, annotation_type
     )
+    return cell_document

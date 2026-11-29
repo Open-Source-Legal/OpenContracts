@@ -19,6 +19,7 @@ from oc_extract.models import ExtractionRecord, ExtractionStatus
 from opencontractserver.constants.extraction import (
     DATACELL_DATA_KEY,
     DEFAULT_EXTRACT_MODEL,
+    FAILURE_MODE_PERMISSION_DENIED,
 )
 from opencontractserver.extracts.models import Column, Datacell
 from opencontractserver.extracts.services.cell_document import (
@@ -220,6 +221,14 @@ def _save_record(
     )
 
 
+async def _fail_cell(cell: Datacell, stacktrace: str) -> None:
+    """Mark this delivery's attempt failed; a later delivery owns the row."""
+    now = timezone.now()
+    await Datacell.objects.filter(pk=cell.pk, started=cell.started).aupdate(
+        failed=now, modified=now, stacktrace=stacktrace
+    )
+
+
 @celery_task_with_async_to_sync()
 async def doc_extract_query_task(
     cell_id: int,
@@ -259,13 +268,20 @@ async def doc_extract_query_task(
                 fieldset_id=str(cell.column.fieldset_id),
                 config=config,
             )
+        if source.denied is not None:
+            raise PermissionDenied(source.denied)
         await _save_record(cell, source, record, config)
-    except Exception:
-        await Datacell.objects.filter(pk=cell_id, started=cell.started).aupdate(
-            failed=timezone.now(),
-            modified=timezone.now(),
-            stacktrace=traceback.format_exc(),
+    except PermissionDenied as exc:
+        # An out-of-scope document is a settled outcome, like a model-run
+        # failure: raising would fail the chord header and leave the extract
+        # unfinished forever.
+        await _fail_cell(
+            cell, f"failure_mode={FAILURE_MODE_PERMISSION_DENIED}\n\n{exc}"
         )
+        logger.warning("Extraction denied for cell %s: %s", cell_id, exc)
+        return
+    except Exception:
+        await _fail_cell(cell, traceback.format_exc())
         logger.exception("Extraction failed for cell %s", cell_id)
         raise
     # A malformed column historically raises at the task boundary. Model-run

@@ -23,8 +23,14 @@ from oc_extract.constants import (
 # datacell.data = {"data": <extraction_result>}
 DATACELL_DATA_KEY = "data"
 
+# Server-side failure mode (``Datacell.stacktrace`` ``failure_mode=`` prefix)
+# for a cell whose creator may not read the document within the extract's
+# scope. The engine's own failure modes live in ``oc_extract.constants``.
+FAILURE_MODE_PERMISSION_DENIED = "permission_denied"
+
 __all__ = [
     "DATACELL_DATA_KEY",
+    "FAILURE_MODE_PERMISSION_DENIED",
     "DEFAULT_EXTRACT_MODEL",
     "EXTRACT_FULL_TEXT_CHAR_LIMIT",
     "FUZZY_ANCHOR_MIN_NGRAM_WORDS",
