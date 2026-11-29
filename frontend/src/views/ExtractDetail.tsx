@@ -14,6 +14,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useReactiveVar } from "@apollo/client";
 import { toast } from "react-toastify";
+import { useAddDocsToExtract } from "../hooks/useAddDocsToExtract";
 import {
   Button,
   Chip,
@@ -48,15 +49,12 @@ import {
   RequestGetExtractInput,
 } from "../graphql/queries";
 import {
-  REQUEST_ADD_DOC_TO_EXTRACT,
   REQUEST_REMOVE_DOC_FROM_EXTRACT,
   REQUEST_DELETE_COLUMN,
   REQUEST_CREATE_COLUMN,
   REQUEST_CREATE_FIELDSET,
   REQUEST_UPDATE_EXTRACT,
   REQUEST_START_EXTRACT,
-  RequestAddDocToExtractInputType,
-  RequestAddDocToExtractOutputType,
   RequestRemoveDocFromExtractInputType,
   RequestRemoveDocFromExtractOutputType,
   RequestDeleteColumnInputType,
@@ -484,20 +482,8 @@ export const ExtractDetail: React.FC = () => {
   }, [extractData]);
 
   // Mutations
-  const [addDocsToExtract, { loading: addDocsLoading }] = useMutation<
-    RequestAddDocToExtractOutputType,
-    RequestAddDocToExtractInputType
-  >(REQUEST_ADD_DOC_TO_EXTRACT, {
-    onCompleted: (data) => {
-      const { ok, message, objs } = data.addDocsToExtract;
-      setRows((prev) => [...prev, ...(objs as DocumentType[])]);
-      // The server skips documents outside the extract's corpus and says so.
-      if (!ok) toast.error(message || "Could not add documents.");
-      else if (message && message !== "Success") toast.warning(message);
-      else toast.success("Added documents to extract.");
-    },
-    onError: () => toast.error("Could not add documents."),
-  });
+  const [addDocsToExtract, { loading: addDocsLoading }] =
+    useAddDocsToExtract(setRows);
 
   const [removeDocsFromExtract, { loading: removeDocsLoading }] = useMutation<
     RequestRemoveDocFromExtractOutputType,
