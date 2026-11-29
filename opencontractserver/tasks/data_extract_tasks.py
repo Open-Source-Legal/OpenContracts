@@ -16,6 +16,7 @@ from oc_extract.constants import FAILURE_MODE_INVALID_COLUMN
 from oc_extract.diagnostics import failure_message
 from oc_extract.models import Column as ExtractColumn
 from oc_extract.models import ExtractionRecord, ExtractionStatus
+from opencontractserver.annotations.models import Annotation
 from opencontractserver.constants.extraction import (
     DATACELL_DATA_KEY,
     DEFAULT_EXTRACT_MODEL,
@@ -111,7 +112,8 @@ async def _aresolve_extract_model(
 
 @sync_to_async
 @transaction.atomic
-def _start_cell(pk: int) -> Datacell:
+def _start_cell(pk: int) -> tuple[Datacell, list[int]]:
+    """Begin a fresh attempt; returns the cell and the grounding rows it unlinked."""
     cell = (
         Datacell.objects.select_for_update(of=("self",))
         .select_related("extract", "document", "column", "creator")
@@ -131,8 +133,38 @@ def _start_cell(pk: int) -> Datacell:
             "data",
         ]
     )
+    unlinked = list(
+        cell.sources.filter(is_grounding_source=True).values_list("pk", flat=True)
+    )
     cell.sources.clear()
-    return cell
+    return cell, unlinked
+
+
+@sync_to_async
+def _discard_unlinked_grounding(annotation_ids: list[int]) -> None:
+    """Delete grounding rows a retry unlinked once no cell cites them.
+
+    Runs after the new attempt settles, so a re-grounded span reuses its row.
+    Rows are shared across cells (``persist_grounded_spans`` uses
+    ``get_or_create``), so a row survives while any ``Datacell`` lists it. Best
+    effort: a leftover row is clutter, never evidence, because
+    ``visible_annotations`` keeps grounding rows out of every cell's index.
+    """
+    if not annotation_ids:
+        return
+    try:
+        with transaction.atomic():
+            Annotation.objects.filter(
+                pk__in=annotation_ids,
+                is_grounding_source=True,
+                referencing_cell__isnull=True,
+            ).delete()
+    except Exception:
+        logger.warning(
+            "Could not discard unlinked grounding rows %s",
+            annotation_ids,
+            exc_info=True,
+        )
 
 
 @sync_to_async
@@ -237,7 +269,7 @@ async def doc_extract_query_task(
     model_override: str | None = None,
 ) -> None:
     """Extract one cell. max_token_length remains reserved for caller compatibility."""
-    cell = await _start_cell(cell_id)
+    cell, unlinked_grounding = await _start_cell(cell_id)
     try:
         if model_override is not None:
             allowed = getattr(settings, "BENCHMARK_ALLOWED_MODEL_OVERRIDES", None)
@@ -284,6 +316,8 @@ async def doc_extract_query_task(
         await _fail_cell(cell, traceback.format_exc())
         logger.exception("Extraction failed for cell %s", cell_id)
         raise
+    finally:
+        await _discard_unlinked_grounding(unlinked_grounding)
     # A malformed column historically raises at the task boundary. Model-run
     # failures settle the cell so the extract's Celery chord can finish.
     if record.failure_mode == FAILURE_MODE_INVALID_COLUMN:

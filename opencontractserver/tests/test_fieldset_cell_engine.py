@@ -1,4 +1,5 @@
 import json
+from typing import Any
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -308,6 +309,79 @@ class FieldsetCellEngineTests(TestCase):
         self.cell.save()
         self.assertTrue(self.document.user_can(user, PermissionTypes.READ))
         self.assert_denied_before_read()
+
+    def second_cell(self):
+        column = Column.objects.create(
+            name="Buyer",
+            query="Who buys?",
+            output_type="str",
+            fieldset=self.column.fieldset,
+            creator=self.user,
+        )
+        return Datacell.objects.create(
+            extract=self.extract,
+            column=column,
+            document=self.document,
+            creator=self.user,
+        )
+
+    def run_task(self, cell):
+        doc_extract_query_task.si(cell.pk).apply().get()
+        cell.refresh_from_db()
+        return cell
+
+    def test_other_columns_grounding_is_not_offered_as_evidence(self):
+        from opencontractserver.constants.annotations import OC_EXTRACT_SOURCE_LABEL
+
+        with cell_answer(lambda prompt: [{"name": "Acme Holdings"}]):
+            self.run_cell()
+        grounded = self.cell.sources.get(is_grounding_source=True)
+        seen: dict[str, Any] = {}
+
+        def respond(messages, info):
+            returns = [
+                p for m in messages for p in m.parts if isinstance(p, ToolReturnPart)
+            ]
+            if not returns:
+                return ModelResponse(
+                    parts=[
+                        ToolCallPart("list_annotation_labels", {}),
+                        ToolCallPart("search_annotations", {"query": "Acme Holdings"}),
+                    ]
+                )
+            seen.update({p.tool_name: p.content for p in returns})
+            return ModelResponse(
+                parts=[ToolCallPart(info.output_tools[0].name, {"response": "Acme"})]
+            )
+
+        with cell_model(respond):
+            other = self.run_task(self.second_cell())
+        self.assertIsNone(other.failed, other.stacktrace)
+        self.assertNotIn(OC_EXTRACT_SOURCE_LABEL, seen["list_annotation_labels"])
+        hit_ids = [hit["annotation_id"] for hit in seen["search_annotations"]]
+        self.assertEqual(hit_ids, [str(self.passage.pk)])
+        self.assertNotIn(grounded.pk, other.sources.values_list("pk", flat=True))
+
+    def test_retry_discards_grounding_rows_no_cell_cites(self):
+        other = self.second_cell()
+        with cell_answer(lambda prompt: [{"name": "Acme Holdings"}]):
+            self.run_cell()
+        with cell_answer(lambda prompt: "Acme Holdings"):
+            self.run_task(other)
+        shared = self.cell.sources.get(is_grounding_source=True)
+        self.assertEqual(other.sources.get(is_grounding_source=True), shared)
+
+        # One cell moves to another span: the row it shares survives.
+        with cell_answer(lambda prompt: [{"name": "purchaser"}]):
+            self.run_cell()
+        self.assertTrue(Annotation.objects.filter(pk=shared.pk).exists())
+        # The last citing cell moves too: nothing cites the row, so it goes.
+        with cell_answer(lambda prompt: "purchaser"):
+            self.run_task(other)
+        self.assertFalse(Annotation.objects.filter(pk=shared.pk).exists())
+        remaining = Annotation.objects.filter(is_grounding_source=True)
+        self.assertEqual(remaining.count(), 1)
+        self.assertEqual(remaining.get().raw_text, "purchaser")
 
     def use_corpusless_extract(self, creator):
         extract = Extract.objects.create(

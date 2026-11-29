@@ -64,12 +64,18 @@ def authorized_corpus(cell: Datacell) -> Corpus | None:
 
 
 def visible_annotations(cell: Datacell, corpus: Corpus | None):
+    """Annotations a cell may read and cite.
+
+    Excludes grounding spans that earlier extraction runs persisted
+    (``is_grounding_source``): they echo another column's answer, not the
+    document's own structure or labels.
+    """
     return AnnotationService.get_document_annotations(
         cell.document_id,
         cell.creator,
         corpus.pk if corpus else None,
         check_current_version=False,
-    )
+    ).exclude(is_grounding_source=True)
 
 
 def _indexed_annotations(
