@@ -39,3 +39,13 @@
   cells and a `SKIPPED` `CorpusActionExecution` with a `skip_reason`
   (`tasks/corpus_tasks.py::process_corpus_action`). The benchmark loader
   applies the same scope rule.
+- **Actions on a freshly parsed document run as whoever added it.**
+  `tasks/doc_tasks.py::set_doc_lock_state` ran them as the corpus owner, so a
+  fieldset action skipped a collaborator's private upload. The same document,
+  added already parsed, ran as its adder. Both triggers now use the
+  `DocumentPath` creator. This applies to analyzer and agent actions too.
+- **A corpus action's rows show in its extract.** `process_corpus_action` never
+  added its documents to `Extract.documents`, and the extract grid lists rows
+  for those documents only. Every row an action created was stored but hidden.
+  A runner who adds rows to an action's shared extract also gets READ on it.
+  The rows stay filtered by document permission.

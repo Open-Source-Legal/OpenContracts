@@ -320,8 +320,20 @@ def process_corpus_action(
                         [PermissionTypes.CRUD],
                         is_new=True,
                     )
+                elif extract_document_ids and not ExtractService.user_has(
+                    extract, runner, PermissionTypes.READ
+                ):
+                    # The extract collects every runner's cells. READ lets a
+                    # later runner see their own; an extract's cells are
+                    # filtered by document permission, so no one sees a row
+                    # for a document they cannot read.
+                    set_permissions_for_obj_to_user(
+                        runner, extract, [PermissionTypes.READ]
+                    )
 
                 extract.save()
+                # The extract's grid lists rows for its ``documents`` only.
+                extract.documents.add(*extract_document_ids)
 
                 # Link executions to extract and mark as running
                 now = timezone.now()

@@ -94,27 +94,7 @@ if not document.backend_lock:
 
 ### 2. Processing Complete (Deferred Actions)
 
-When document parsing finishes, `set_doc_lock_state()` triggers deferred actions using `DocumentPath` as the source of truth:
-
-```python
-# In set_doc_lock_state() (opencontractserver/tasks/doc_tasks.py)
-# After unlocking the document:
-corpus_ids = list(
-    DocumentPath.objects.filter(
-        document=document,
-        is_deleted=False,
-        is_current=True,
-    ).values_list("corpus_id", flat=True).distinct()
-)
-
-for corpus_id in corpus_ids:
-    process_corpus_action.si(
-        corpus_id=corpus_id,
-        document_ids=[document.id],
-        user_id=document.creator_id,
-        trigger=CorpusActionTrigger.ADD_DOCUMENT,
-    ).apply_async()
-```
+When document parsing finishes, `opencontractserver/tasks/doc_tasks.py::set_doc_lock_state` queues `process_corpus_action` once for each corpus the document has a live `DocumentPath` in. Like the immediate trigger above, it runs the actions as the user who put the document in that corpus (the path's `creator`), never as the corpus owner. Each action checks that user's own access: a fieldset action skips documents they cannot read, and a runner who adds cells to the action's shared extract gets READ on it. Its rows stay filtered by document permission.
 
 ### 3. Action Processing
 

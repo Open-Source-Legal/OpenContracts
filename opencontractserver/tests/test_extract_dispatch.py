@@ -4,6 +4,7 @@
 ``extract_orchestrator_tasks.dispatch_extract_cells``. These tests drive
 Celery's own chord-failure path (``Backend.chord_error_from_stack``) on the
 chord body it builds, and run corpus actions end to end with a scripted model.
+Actions that fire once an upload is parsed run as the user who added it.
 """
 
 from contextlib import contextmanager
@@ -22,9 +23,11 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
     CorpusActionTrigger,
 )
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.tasks.corpus_tasks import process_corpus_action
+from opencontractserver.tasks.doc_tasks import set_doc_lock_state
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.tests.cell_model import cell_answer
 from opencontractserver.types.enums import PermissionTypes
@@ -166,6 +169,21 @@ class CorpusActionScopeTests(ExtractDispatchTestCase):
         )
         self.assertEqual(ran.status, Status.COMPLETED)
 
+    def test_action_rows_show_in_its_extract(self):
+        action = CorpusAction.objects.create(
+            corpus=self.corpus,
+            fieldset=self.fieldset,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=self.owner,
+        )
+        self.run_action(self.corpus, [self.document], self.owner)
+
+        extract = Extract.objects.get(corpus_action=action)
+        rows = ExtractService.get_extract_datacells(extract, self.owner)
+        self.assertEqual(
+            list(rows.values_list("document_id", flat=True)), [self.document.pk]
+        )
+
     def test_all_corpuses_action_extracts_in_the_triggering_corpus(self):
         home = Corpus.objects.create(title="Action home", creator=self.owner)
         action = CorpusAction.objects.create(
@@ -207,6 +225,93 @@ class CorpusActionScopeTests(ExtractDispatchTestCase):
             },
             {self.corpus.pk: {self.document.pk}, other.pk: {lease.pk}},
         )
+
+
+class PostParseRunnerTests(ExtractDispatchTestCase):
+    """A collaborator's private upload, which the corpus owner cannot read."""
+
+    def setUp(self):
+        super().setUp()
+        self.colleague = User.objects.create_user(username="dispatch-uploader")
+        set_permissions_for_obj_to_user(
+            self.colleague, self.corpus, [PermissionTypes.CRUD]
+        )
+        self.action = CorpusAction.objects.create(
+            corpus=self.corpus,
+            fieldset=self.fieldset,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=self.owner,
+        )
+        self.upload = Document.objects.create(
+            title="Upload",
+            creator=self.colleague,
+            file_type="text/plain",
+            txt_extract_file=ContentFile(
+                b"The buyer is Acme Holdings.", name="Upload.txt"
+            ),
+            backend_lock=True,
+        )
+        DocumentPath.objects.create(
+            document=self.upload,
+            corpus=self.corpus,
+            path="/Upload.txt",
+            version_number=1,
+            is_current=True,
+            is_deleted=False,
+            creator=self.colleague,
+        )
+        self.assertFalse(self.upload.user_can(self.owner, PermissionTypes.READ))
+
+    def run_as(self, user, documents):
+        with cell_answer(lambda prompt: "Acme Holdings"), self.captureOnCommitCallbacks(
+            execute=True
+        ):
+            process_corpus_action.si(
+                self.corpus.pk, [d.pk for d in documents], user.pk
+            ).apply()
+
+    def finish_parsing(self):
+        """Unlock the upload; return the runner of the actions it queued."""
+        with patch(
+            "opencontractserver.tasks.corpus_tasks.process_corpus_action.delay"
+        ) as queued:
+            set_doc_lock_state(locked=False, doc_id=self.upload.pk)
+        self.assertEqual(queued.call_count, 1)
+        runner = User.objects.get(pk=queued.call_args.kwargs["user_id"])
+        self.run_as(runner, [self.upload])
+        return runner
+
+    def test_runs_as_the_user_who_added_the_document(self):
+        self.assertEqual(self.finish_parsing(), self.colleague)
+
+        cell = Datacell.objects.get(
+            extract__corpus_action=self.action, document=self.upload
+        )
+        self.assertEqual(cell.creator, self.colleague)
+        self.assertEqual(cell.data, {"data": "Acme Holdings"})
+        execution = CorpusActionExecution.objects.get(
+            corpus_action=self.action, document=self.upload
+        )
+        self.assertEqual(execution.status, Status.COMPLETED)
+
+    def test_later_runner_sees_their_rows_of_the_shared_extract(self):
+        self.run_as(self.owner, [self.document])
+        self.finish_parsing()
+
+        extract = Extract.objects.get(corpus_action=self.action)
+        self.assertEqual(extract.creator, self.owner)
+        visible, _ = ExtractService.check_extract_permission(self.colleague, extract.pk)
+        self.assertTrue(visible)
+
+        def rows_for(user):
+            return set(
+                ExtractService.get_extract_datacells(extract, user).values_list(
+                    "document_id", flat=True
+                )
+            )
+
+        self.assertEqual(rows_for(self.colleague), {self.upload.pk})
+        self.assertEqual(rows_for(self.owner), {self.document.pk})
 
 
 class BenchmarkLoaderScopeTests(TestCase):
