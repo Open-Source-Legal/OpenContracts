@@ -4,9 +4,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import TransactionTestCase
 
-from opencontractserver.constants.extraction import (
-    EXTRACT_FULL_TEXT_CHAR_LIMIT,
-)
+from oc_extract.constants import EXTRACT_FULL_TEXT_CHAR_LIMIT
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
