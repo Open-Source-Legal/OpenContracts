@@ -11,6 +11,7 @@ from django.test import SimpleTestCase, TestCase
 
 from oc_extract.grounding import extract_groundable_strings, ground_value
 from oc_extract.index import DocumentIndex
+from oc_extract.layout import LayoutIndex
 from oc_extract.models import Document as IndexedDocument
 from opencontractserver.utils.extraction_grounding import persist_grounded_spans
 from opencontractserver.utils.span_projection import load_document_text_and_layer
@@ -18,10 +19,16 @@ from opencontractserver.utils.span_projection import load_document_text_and_laye
 
 def _persist_fixture_spans(cell, corpus):
     """Exercise coordinate projection and idempotent writes with real package spans."""
-    text, layer, annotation_type = load_document_text_and_layer(cell.document)
-    index = DocumentIndex(IndexedDocument(id=str(cell.document_id)), [], text)
+    text, _layer, annotation_type = load_document_text_and_layer(cell.document)
+    layout = None
+    if cell.document.pawls_parse_file:
+        with cell.document.pawls_parse_file.open("r") as f:
+            layout = LayoutIndex.from_pawls(json.load(f))
+    index = DocumentIndex(
+        IndexedDocument(id=str(cell.document_id)), [], text, layout=layout
+    )
     spans = ground_value(cell.data.get("data"), index)
-    return persist_grounded_spans(cell, corpus, spans, layer, annotation_type)
+    return persist_grounded_spans(cell, corpus, spans, annotation_type)
 
 
 def _build_pawls_for_text(
@@ -645,7 +652,7 @@ class TestGroundingPipelinePDFIntegration(TestCase):
         self.assertEqual(self.datacell.sources.count(), first_count)
 
     def test_ground_pdf_skips_when_page_is_none(self):
-        """If PlasmaPDF returns page=None, the annotation must be skipped.
+        """A span without a token location (no page) must be skipped.
 
         Regression for the silent ``page=1`` fallback bug: a missing page
         on a multi-page PDF should result in *no* annotation being saved
@@ -656,16 +663,8 @@ class TestGroundingPipelinePDFIntegration(TestCase):
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.constants.annotations import OC_EXTRACT_SOURCE_LABEL
 
-        def stub_create(self, span_annotation):
-            # Mimic PlasmaPDF's payload but force page=None so the grounding
-            # pipeline must take the skip-rather-than-fallback path.
-            return {"page": None, "rawText": "stub", "annotation_json": {}}
-
-        with patch(
-            "plasmapdf.models.PdfDataLayer.PdfDataLayer."
-            "create_opencontract_annotation_from_span",
-            new=stub_create,
-        ):
+        # Spans then carry no native location: no type, page or token JSON.
+        with patch.object(DocumentIndex, "native_location", return_value=None):
             annotations = _persist_fixture_spans(self.datacell, self.corpus)
 
         self.assertEqual(

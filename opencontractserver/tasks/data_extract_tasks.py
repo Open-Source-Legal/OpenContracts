@@ -219,7 +219,6 @@ def _save_record(
                         cell,
                         source.corpus,
                         record.grounding,
-                        source.pdf_layer,
                         source.annotation_type,
                     )
             except Exception:

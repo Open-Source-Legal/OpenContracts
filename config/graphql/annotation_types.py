@@ -42,6 +42,7 @@ from config.graphql.core.filtering import setup_filterset
 from config.graphql.core.permissions import get_anonymous_user_id
 from config.graphql.core.relay import (
     Node,
+    apply_type_get_queryset,
     make_connection_types,
     register_type,
     resolve_django_connection,
@@ -75,6 +76,7 @@ from opencontractserver.enrichment.services.authority_permissions import (
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.tree_traversal import TreeTraversalService
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 
@@ -1715,6 +1717,21 @@ LabelSetTypeConnection = make_connection_types(
 )
 
 
+def _readable_endpoint_ids(
+    endpoints: Any, info: strawberry.Info
+) -> list[strawberry.ID]:
+    """Global IDs of a relationship's endpoints the caller can read.
+
+    The rows of the ``sourceAnnotations`` / ``targetAnnotations`` connections
+    (same ``AnnotationType`` visibility hook), without their page cap.
+    """
+    readable = apply_type_get_queryset("AnnotationType", endpoints.all(), info)
+    return [
+        strawberry.ID(to_global_id("AnnotationType", pk))
+        for pk in readable.order_by("pk").values_list("pk", flat=True)
+    ]
+
+
 @strawberry.type(name="RelationshipType")
 class RelationshipType(Node):
     user_lock: None | (
@@ -1962,6 +1979,20 @@ class RelationshipType(Node):
                 "order_by": "order_by",
             },
         )
+
+    @strawberry.field(
+        name="sourceAnnotationIds",
+        description="IDs of every readable source annotation, unpaged.",
+    )
+    def source_annotation_ids(self, info: strawberry.Info) -> list[strawberry.ID]:
+        return _readable_endpoint_ids(self.source_annotations, info)
+
+    @strawberry.field(
+        name="targetAnnotationIds",
+        description="IDs of every readable target annotation, unpaged.",
+    )
+    def target_annotation_ids(self, info: strawberry.Info) -> list[strawberry.ID]:
+        return _readable_endpoint_ids(self.target_annotations, info)
 
     @strawberry.field(name="analyzer")
     def analyzer(

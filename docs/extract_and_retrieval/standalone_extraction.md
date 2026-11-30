@@ -19,9 +19,9 @@ algorithm in Tabula Razer.
 |---|---|---|
 | Scheduling | Celery schedules a Datacell for each document and column | The runner schedules columns with bounded concurrency |
 | Document access | The cell creator must be able to read the document and its extraction corpus, and a surviving document path must link the two. A corpus-less extract runs a readable document standalone when none of its corpora is readable. A refused cell settles as `failure_mode=permission_denied` | The API or bundle supplies document text and annotations |
-| Retrieval | The engine indexes visible annotations, except earlier grounding spans, and delegates semantic search to the scoped OpenContracts hybrid search service. Requests pass through the in-run history compaction (`llms/history_processors.py::CompactingModel`) | The engine builds the same index and can delegate semantic search to GraphQL |
+| Retrieval | The engine indexes visible annotations, except earlier grounding spans, with their stored positions (PDF tokens placed through the PAWLS layer), their relationships and the document's relationships (`extracts/services/cell_document.py`). It delegates semantic search to the scoped OpenContracts hybrid search service. Requests pass through the in-run history compaction (`llms/history_processors.py::CompactingModel`) | The engine builds the same index and can delegate semantic search to GraphQL |
 | Model selection | The worker resolves the operator override, corpus preference, install default and provider credentials | The caller supplies the engine configuration |
-| Results | The worker saves typed JSON in `Datacell.data["data"]`, links citations and projects grounded spans to PDF tokens or text offsets | The runner writes the record, including evidence, to JSONL |
+| Results | The worker saves typed JSON in `Datacell.data["data"]`, links citations and saves each grounded span's PDF token or text-offset location (`utils/extraction_grounding.py`) | The runner writes the record, including evidence, to JSONL |
 
 The engine accepts an explicit null through its typed result tool. With full
 text this produces `not_found` and `failure_mode=agent_committed_none`. The
@@ -43,12 +43,15 @@ A source implements `oc_extract/sources/base.py::DocumentSource`:
 - extract target;
 - documents;
 - plain text;
-- annotations with `parent_id`;
-- *optional* semantic search.
+- annotations with `parent_id` and their stored `json` position;
+- *optional* PAWLS layer, annotation relationships, document relationships
+  and semantic search.
 
 The GraphQL implementation, `oc_extract/sources/graphql.py`, uses only
 long-standing public fields: `fieldset.fullColumnList`, `corpus(id) { documents }`,
 `document.allAnnotations(corpusId:)`, `document.txtExtractFile`,
+`document.pawlsParseFile`, `document.allRelationships(corpusId:)`,
+`relationship(id:)`, `document.allDocRelationships(corpusId:)`,
 `extract.fullDocumentList`, `semanticSearch`.
 
 OpenContracts' schema parity tests validate the pinned client's queries

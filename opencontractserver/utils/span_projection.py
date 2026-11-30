@@ -8,8 +8,11 @@ project onto token bounding boxes losslessly via PlasmaPDF.
 
 This module is the single home for that projection. Consumers:
 
-* datacell auto-grounding (``opencontractserver/utils/extraction_grounding.py``)
 * the reference-enrichment writer (``opencontractserver/enrichment/writer.py``)
+* annotation version review (``annotations/services/version_review.py``)
+
+Datacell grounding instead persists the token locations Tabula Razer
+computes (``opencontractserver/utils/extraction_grounding.py``).
 """
 
 from __future__ import annotations
@@ -32,13 +35,14 @@ def load_document_text_and_layer(document: Any) -> tuple[str, Any, str]:
     from opencontractserver.annotations.models import SPAN_LABEL, TOKEN_LABEL
     from opencontractserver.constants.document_processing import (
         DOCX_MIME_TYPE,
+        PDF_FILE_TYPES,
         TEXT_MIMETYPES,
     )
     from opencontractserver.utils.compact_pawls import expand_pawls_pages
 
     file_type = (document.file_type or "").lower()
 
-    if file_type == "application/pdf":
+    if file_type in PDF_FILE_TYPES:
         if not document.pawls_parse_file:
             raise ValueError(
                 f"PDF document id={document.id} lacks a PAWLS layer; "

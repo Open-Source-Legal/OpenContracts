@@ -4,12 +4,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from oc_extract.models import GroundedSpan
-from opencontractserver.utils.span_projection import (
-    project_span_to_token_annotation,
-)
 
 if TYPE_CHECKING:
     from opencontractserver.annotations.models import Annotation, AnnotationLabel
@@ -24,13 +21,12 @@ def persist_grounded_spans(
     cell: Datacell,
     corpus: Corpus,
     alignment_results: Sequence[GroundedSpan],
-    pdf_layer: Any,
     annotation_type: str,
 ) -> list[Annotation]:
     """Create Annotation objects for each alignment result.
 
-    For PDFs, uses PlasmaPDF to generate token-level annotations with
-    bounding boxes.  For text/DOCX, creates span annotations with
+    For PDFs, saves the token location (bounding boxes) Tabula Razer
+    reports with each span. For text/DOCX, creates span annotations with
     character offsets.
 
     Annotation creation is idempotent: re-running grounding (e.g. after a
@@ -79,9 +75,9 @@ def persist_grounded_spans(
                     )
                 label_obj = cached_label
 
-                if annotation_type == TOKEN_LABEL and pdf_layer is not None:
+                if annotation_type == TOKEN_LABEL:
                     annot = _create_pdf_annotation(
-                        result, document, corpus, creator_id, pdf_layer, label_obj
+                        result, document, corpus, creator_id, label_obj
                     )
                 elif annotation_type == SPAN_LABEL:
                     annot = _create_span_annotation(
@@ -173,35 +169,32 @@ def _create_pdf_annotation(
     document: Document,
     corpus: Corpus,
     creator_id: int,
-    pdf_layer: Any,
     label_obj: AnnotationLabel,
 ) -> Annotation:
-    """Create (or fetch) a TOKEN_LABEL annotation for a PDF document via PlasmaPDF.
+    """Create (or fetch) a TOKEN_LABEL annotation for a PDF document.
+
+    Tabula Razer projects the span through the document's PAWLS layer as
+    PlasmaPDF does, except that earlier pages of a multi-page span get the
+    capped last-page margin. ``raw_text`` is the span's text, as PlasmaPDF's
+    top-level ``rawText`` was.
 
     Idempotent: returns the existing annotation if one with the same
     document, label, page, and raw text already exists.
 
-    Raises ``ValueError`` inside the savepoint when the annotation cannot
-    be created safely (e.g. PlasmaPDF could not determine the page); the
-    caller's per-annotation ``try/except`` rolls back the savepoint and
-    logs the skip.
+    Raises ``ValueError`` inside the savepoint when the span has no token
+    location (e.g. it covers no token); the caller's per-annotation
+    ``try/except`` rolls back the savepoint and logs the skip.
     """
     from opencontractserver.annotations.models import TOKEN_LABEL, Annotation
 
-    # Shared projection raises ValueError when PlasmaPDF cannot determine the
-    # page; the caller's per-annotation try/except rolls back the savepoint
-    # and logs the skip (preferred over saving with a wrong page).
-    annotation_json, page, raw_text = project_span_to_token_annotation(
-        pdf_layer,
-        start=result.char_start,
-        end=result.char_end,
-        text=result.matched_text,
-        label_text=label_obj.text,
-    )
+    if result.annotation_type != TOKEN_LABEL or result.page is None:
+        raise ValueError(
+            f"No token location for span [{result.char_start}:{result.char_end}]."
+        )
 
     # Note: ``json`` (bounding boxes) is in ``defaults``, NOT a lookup key.
     # For PDFs the (document, corpus, label, page, raw_text) tuple already
-    # uniquely identifies the span; PlasmaPDF's bounding-box layout is
+    # uniquely identifies the span; the bounding-box layout is
     # deterministic for stable input, so on Celery retry we want to reuse
     # the existing annotation rather than create a near-duplicate that
     # differs only by bounding-box reformatting. Span annotations key on
@@ -229,14 +222,14 @@ def _create_pdf_annotation(
         document=document,
         corpus=corpus,
         annotation_label=label_obj,
-        page=page,
+        page=result.page,
         annotation_type=TOKEN_LABEL,
-        raw_text=raw_text,
+        raw_text=result.matched_text,
         creator_id=creator_id,
         is_grounding_source=True,
         structural=False,
         defaults={
-            "json": annotation_json,
+            "json": result.annotation_json,
         },
     )
     return annot

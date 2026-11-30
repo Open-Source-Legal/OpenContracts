@@ -1,28 +1,38 @@
 """Adapt one Datacell's authorized document to Tabula Razer."""
 
+import json
 import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any
 
 from asgiref.sync import sync_to_async
 from django.core.exceptions import PermissionDenied
 
 from oc_extract.engine import DocumentContext
 from oc_extract.index import DocumentIndex
+from oc_extract.layout import LayoutIndex
 from oc_extract.models import Annotation as IndexedAnnotation
 from oc_extract.models import Document as IndexedDocument
+from oc_extract.models import DocumentRelationship as IndexedDocumentRelationship
+from oc_extract.models import Relationship as IndexedRelationship
 from oc_extract.sources.base import SourceError
-from opencontractserver.annotations.models import SPAN_LABEL
+from opencontractserver.annotations.models import SPAN_LABEL, TOKEN_LABEL, Relationship
 from opencontractserver.annotations.services.annotation_service import AnnotationService
+from opencontractserver.annotations.services.relationship_service import (
+    RelationshipService,
+)
+from opencontractserver.constants.annotations import OC_SUBTREE_GROUP_LABEL_NAME
 from opencontractserver.constants.document_processing import (
     DOCX_MIME_TYPE,
-    PDF_MIME_TYPE,
+    PDF_FILE_TYPES,
     TEXT_MIMETYPES,
 )
 from opencontractserver.constants.extraction import CELL_INDEX_ANNOTATION_BATCH_SIZE
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import DocumentPath
+from opencontractserver.documents.services.relationships import (
+    DocumentRelationshipService,
+)
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
@@ -31,7 +41,6 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
 from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_document_plain_text
-from opencontractserver.utils.span_projection import load_document_text_and_layer
 
 logger = logging.getLogger(__name__)
 
@@ -83,8 +92,8 @@ def visible_annotations(cell: Datacell, corpus: Corpus | None):
 def _indexed_annotations(
     cell: Datacell, corpus: Corpus | None
 ) -> Iterator[IndexedAnnotation]:
-    # Project just the text offsets. PDF token coordinates and feedback can be
-    # large and are not part of the search index.
+    # ``json`` is each annotation's native position (PDF token references or
+    # a character span); the index turns it into exact character segments.
     rows = (
         visible_annotations(cell, corpus)
         .order_by("pk")
@@ -98,19 +107,10 @@ def _indexed_annotations(
             "annotation_label__text",
             "annotation_label__label_type",
             "long_description",
-            "json__start",
-            "json__end",
+            "json",
         )
     )
     for row in rows.iterator(chunk_size=CELL_INDEX_ANNOTATION_BATCH_SIZE):
-        start, end = row["json__start"], row["json__end"]
-        if not (
-            row["annotation_type"] == SPAN_LABEL
-            and isinstance(start, int)
-            and isinstance(end, int)
-            and 0 <= start < end
-        ):
-            start = end = None
         yield IndexedAnnotation(
             id=str(row["pk"]),
             raw_text=row["raw_text"] or "",
@@ -121,16 +121,89 @@ def _indexed_annotations(
             parent_id=str(row["parent_id"]) if row["parent_id"] else None,
             annotation_type=row["annotation_type"],
             long_description=row["long_description"],
-            char_start=start,
-            char_end=end,
+            # The column is untyped JSON; the index reads only objects.
+            annotation_json=row["json"] if isinstance(row["json"], dict) else None,
         )
+
+
+def _indexed_relationships(
+    cell: Datacell, corpus: Corpus | None
+) -> list[IndexedRelationship]:
+    """The document's annotation relationships, with endpoints the cell can read.
+
+    ``OC_SUBTREE_GROUP`` rows are left out, as the GraphQL source does: the
+    server derives them from the parent links and ``OC_PARENT_CHILD`` rows
+    the index already reads.
+    """
+    rows = list(
+        RelationshipService.get_document_relationships(
+            cell.document_id, cell.creator, corpus.pk if corpus else None
+        )
+        .exclude(relationship_label__text=OC_SUBTREE_GROUP_LABEL_NAME)
+        .prefetch_related(None)
+        .values_list("pk", "relationship_label__text", "structural")
+    )
+    endpoints: dict[int, tuple[list[str], list[str]]] = {
+        pk: ([], []) for pk, _, _ in rows
+    }
+    visible = visible_annotations(cell, corpus).values("pk")
+    for side, field in enumerate(("source_annotations", "target_annotations")):
+        links = Relationship.objects.filter(
+            pk__in=endpoints, **{f"{field}__in": visible}
+        ).values_list("pk", field)
+        for relationship_id, annotation_id in links.order_by("pk", field):
+            endpoints[relationship_id][side].append(str(annotation_id))
+    return [
+        IndexedRelationship(
+            id=str(pk),
+            label=label,
+            source_annotation_ids=tuple(endpoints[pk][0]),
+            target_annotation_ids=tuple(endpoints[pk][1]),
+            structural=structural,
+        )
+        for pk, label, structural in rows
+    ]
+
+
+def _indexed_document_relationships(
+    cell: Datacell, corpus: Corpus | None
+) -> list[IndexedDocumentRelationship]:
+    """Links between this document and others the cell's creator can read."""
+    document = cell.document
+    rows = DocumentRelationshipService.get_relationships_for_document(
+        cell.creator,
+        document.pk,
+        corpus.pk if corpus else None,
+        include_historical=not document.is_current,
+    ).values(
+        "pk",
+        "relationship_type",
+        "annotation_label__text",
+        "source_document_id",
+        "source_document__title",
+        "target_document_id",
+        "target_document__title",
+        "data",
+    )
+    return [
+        IndexedDocumentRelationship(
+            id=str(row["pk"]),
+            relationship_type=row["relationship_type"],
+            label=row["annotation_label__text"],
+            source_document_id=str(row["source_document_id"]),
+            target_document_id=str(row["target_document_id"]),
+            source_document_title=row["source_document__title"],
+            target_document_title=row["target_document__title"],
+            data=row["data"],
+        )
+        for row in rows.order_by("pk")
+    ]
 
 
 @dataclass
 class CellDocument:
     context: DocumentContext
     corpus: Corpus | None
-    pdf_layer: Any
     annotation_type: str | None
     #: Set when semantic search was refused mid-run. The engine reports any
     #: tool exception as an ordinary ``exception`` failure, so the task checks
@@ -142,18 +215,22 @@ def load_cell_document(cell: Datacell) -> CellDocument:
     corpus = authorized_corpus(cell)
     document = cell.document
     file_type = (document.file_type or "").lower()
-    pdf_layer = None
+    layout = None
     annotation_type = None
     text = ""
-    if file_type == PDF_MIME_TYPE and document.pawls_parse_file:
+    if file_type in PDF_FILE_TYPES and document.pawls_parse_file:
         try:
-            text, pdf_layer, annotation_type = load_document_text_and_layer(document)
+            with document.pawls_parse_file.open("r") as f:
+                layout = LayoutIndex.from_pawls(json.load(f))
+            if layout is not None:
+                # A PDF's text is its token layer's, so offsets and tokens agree.
+                text, annotation_type = layout.text, TOKEN_LABEL
         except Exception:
             logger.warning(
                 "Cannot load PDF coordinates for cell %s", cell.pk, exc_info=True
             )
     if not text:
-        pdf_layer = annotation_type = None
+        layout = annotation_type = None
         try:
             text = read_document_plain_text(document)
         except Exception:
@@ -173,7 +250,14 @@ def load_cell_document(cell: Datacell) -> CellDocument:
         file_type=file_type,
         page_count=document.page_count,
     )
-    index = DocumentIndex(spec, _indexed_annotations(cell, corpus), text)
+    index = DocumentIndex(
+        spec,
+        _indexed_annotations(cell, corpus),
+        text,
+        layout=layout,
+        relationships=_indexed_relationships(cell, corpus),
+        document_relationships=_indexed_document_relationships(cell, corpus),
+    )
 
     @sync_to_async
     def search(query: str, limit: int) -> list[tuple[str, float]]:
@@ -198,6 +282,6 @@ def load_cell_document(cell: Datacell) -> CellDocument:
             raise SourceError("Document search is unavailable") from exc
 
     cell_document = CellDocument(
-        DocumentContext(spec, index, search), corpus, pdf_layer, annotation_type
+        DocumentContext(spec, index, search), corpus, annotation_type
     )
     return cell_document
