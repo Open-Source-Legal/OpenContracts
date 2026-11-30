@@ -63,6 +63,14 @@ A pure text extraction built from the PAWLs layer that:
 - Enables full-text search and NLP processing
 - Provides character-level position mapping back to PAWLs tokens
 
+PlasmaPDF folds OCR look-alikes (`’` and `´` to `'`, `⋅` to `.`) while building
+the text layer. plasmapdf 0.1.1–0.1.3 did not fold `’` (#2611), so a stored
+`txt_extract_file` may keep `’` while a layer built now folds it. Parser
+annotations and LLM output never fold it. The fold maps one character to one, so
+offsets agree everywhere. Fold both sides of any comparison or search between
+layer text and text from another source with
+`opencontractserver/utils/span_projection.py::fold_lookalikes`.
+
 #### 3. Annotation Layer
 Structural and semantic annotations including:
 - Document structure (headers, sections, paragraphs)

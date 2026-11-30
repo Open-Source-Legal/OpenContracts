@@ -73,6 +73,26 @@ def load_document_text_and_layer(document: Any) -> tuple[str, Any, str]:
         )
 
 
+def fold_lookalikes(text: str) -> str:
+    """Fold OCR look-alikes the way PlasmaPDF folds a PDF text layer.
+
+    ``’`` and ``´`` become ``'``; ``⋅`` becomes ``.``
+    (``plasmapdf.models.PdfDataLayer.EQUIVALENT_CHARS``). Whether a stored
+    text has these folded depends on the PlasmaPDF release that built it.
+    0.1.1–0.1.3 did not fold ``’``, so ``txt_extract_file``s ingested from
+    January 2025 until the 0.2.0 bump keep it, while a layer built now folds
+    it. Parser annotations and LLM output never fold it.
+
+    Every fold maps one character to one character, so offsets found in the
+    folded text are valid in the original. Fold BOTH sides of any comparison
+    or search between layer text and text from another source, then slice
+    the unfolded original at the positions found.
+    """
+    from plasmapdf.models.PdfDataLayer import consolidate_common_equivalent_chars
+
+    return consolidate_common_equivalent_chars(text)
+
+
 def span_annotation_payload(start: int, end: int, text: str) -> tuple[dict, int]:
     """Canonical ``(annotation_json, page)`` for a ``SPAN_LABEL`` annotation.
 

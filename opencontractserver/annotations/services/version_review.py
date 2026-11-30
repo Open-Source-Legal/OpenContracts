@@ -32,6 +32,7 @@ from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.pdf_token_matching import union_bounds
 from opencontractserver.utils.span_projection import (
+    fold_lookalikes,
     load_document_text_and_layer,
     project_span_to_token_annotation,
     span_annotation_payload,
@@ -104,10 +105,16 @@ class AnnotationVersionReviewService(BaseService):
         raw = annotation.raw_text
         if not raw or not annotation_type:
             return None
-        start = text.find(raw)
-        if start < 0 or text.find(raw, start + 1) >= 0:
+        # ``raw`` was stored by an earlier projection, possibly under a
+        # PlasmaPDF release that folded ``’`` differently from the layer
+        # built now. Match folded (``fold_lookalikes`` keeps offsets), then
+        # take the text from this version so the payload agrees with it.
+        search_text, needle = fold_lookalikes(text), fold_lookalikes(raw)
+        start = search_text.find(needle)
+        if start < 0 or search_text.find(needle, start + 1) >= 0:
             return None
         end = start + len(raw)
+        raw = text[start:end]
         if layer is None:
             payload, page = span_annotation_payload(start, end, raw)
         else:
