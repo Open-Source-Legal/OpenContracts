@@ -3,6 +3,7 @@
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import TestCase
+from pydantic_ai.messages import ModelResponse, ToolCallPart
 
 from opencontractserver.annotations.compact_json import expand_annotation_json
 from opencontractserver.annotations.models import (
@@ -11,6 +12,7 @@ from opencontractserver.annotations.models import (
     Annotation,
     AnnotationLabel,
     Relationship,
+    StructuralAnnotationSet,
 )
 from opencontractserver.constants.annotations import (
     OC_PARENT_CHILD_LABEL_NAME,
@@ -21,7 +23,7 @@ from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services.cell_document import load_cell_document
 from opencontractserver.tasks.data_extract_tasks import doc_extract_query_task
-from opencontractserver.tests.cell_model import cell_answer
+from opencontractserver.tests.cell_model import cell_answer, cell_model
 from opencontractserver.tests.test_extraction_grounding import _build_pawls_for_text
 
 BOILERPLATE = "Governing law is Delaware."
@@ -143,6 +145,62 @@ class CellDocumentNativeLayerTests(TestCase):
             relationships[str(link.pk)].target_annotation_ids, (str(parent.pk),)
         )
 
+    def test_structural_set_hierarchy_reaches_corpus_and_standalone_cells(self):
+        structural_set = StructuralAnnotationSet.objects.create(
+            content_hash="layers", creator=self.user
+        )
+        parent, child = (
+            Annotation.objects.create(
+                structural_set=structural_set,
+                structural=True,
+                raw_text=BOILERPLATE,
+                page=page,
+                annotation_label=self.clause,
+                annotation_type=TOKEN_LABEL,
+                creator=self.user,
+                json=_tokens_on(page),
+            )
+            for page in (0, 1)
+        )
+        label, _ = AnnotationLabel.objects.get_or_create(
+            text=OC_PARENT_CHILD_LABEL_NAME,
+            creator=self.user,
+            label_type=RELATIONSHIP_LABEL,
+        )
+        hierarchy = Relationship.objects.create(
+            structural_set=structural_set,
+            structural=True,
+            relationship_label=label,
+            creator=self.user,
+        )
+        hierarchy.source_annotations.set([parent])
+        hierarchy.target_annotations.set([child])
+        self.document.structural_annotation_set = structural_set
+        self.document.save(update_fields=["structural_annotation_set"])
+        # The same parse, in no corpus: its cell runs standalone.
+        standalone = Document.objects.create(
+            title="Standalone",
+            creator=self.user,
+            file_type="pdf",
+            pawls_parse_file=self.document.pawls_parse_file.name,
+            structural_annotation_set=structural_set,
+        )
+        standalone_cell = Datacell.objects.create(
+            extract=Extract.objects.create(
+                fieldset=self.cell.column.fieldset, creator=self.user
+            ),
+            column=self.cell.column,
+            document=standalone,
+            creator=self.user,
+        )
+
+        for cell, corpus in ((self.cell, self.corpus), (standalone_cell, None)):
+            with self.subTest(corpus=corpus):
+                source = load_cell_document(cell)
+                index = source.context.index
+                self.assertEqual(source.corpus, corpus)
+                self.assertEqual(index.parent(str(child.pk)), index.get(str(parent.pk)))
+
     def test_document_relationships_keep_their_data(self):
         other, _, _ = self.corpus.add_document(
             document=Document.objects.create(title="Amendment", creator=self.user),
@@ -168,3 +226,15 @@ class CellDocumentNativeLayerTests(TestCase):
         self.assertEqual(indexed.source_document_title, "Amendment")
         self.assertEqual(indexed.label, "Amends")
         self.assertEqual(indexed.data, {"effective": "2026-01-01"})
+
+        tools: list[str] = []
+
+        def respond(messages, info):
+            tools.extend(tool.name for tool in info.function_tools)
+            return ModelResponse(
+                parts=[ToolCallPart(info.output_tools[0].name, {"response": None})]
+            )
+
+        with cell_model(respond):
+            doc_extract_query_task.si(self.cell.pk).apply().get()
+        self.assertIn("get_document_relationships", tools)
