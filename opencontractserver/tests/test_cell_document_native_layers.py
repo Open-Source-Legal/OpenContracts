@@ -1,10 +1,16 @@
 """PDF layers and relationships reach a cell's Tabula Razer index (issue #2609)."""
 
+import json
+
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
+from plasmapdf.models.PdfDataLayer import build_translation_layer
 from pydantic_ai.messages import ModelResponse, ToolCallPart
 
+from oc_extract.index import DocumentIndex
+from oc_extract.layout import LayoutIndex
+from oc_extract.models import Document as IndexedDocument
 from opencontractserver.annotations.compact_json import expand_annotation_json
 from opencontractserver.annotations.models import (
     RELATIONSHIP_LABEL,
@@ -24,7 +30,10 @@ from opencontractserver.extracts.models import Column, Datacell, Extract, Fields
 from opencontractserver.extracts.services.cell_document import load_cell_document
 from opencontractserver.tasks.data_extract_tasks import doc_extract_query_task
 from opencontractserver.tests.cell_model import cell_answer, cell_model
+from opencontractserver.tests.fixtures import SAMPLE_PAWLS_FILE_ONE_PATH
 from opencontractserver.tests.test_extraction_grounding import _build_pawls_for_text
+from opencontractserver.utils.compact_pawls import compact_pawls_pages
+from opencontractserver.utils.span_projection import project_span_to_token_annotation
 
 BOILERPLATE = "Governing law is Delaware."
 WORDS = len(BOILERPLATE.split())
@@ -238,3 +247,39 @@ class CellDocumentNativeLayerTests(TestCase):
         with cell_model(respond):
             doc_extract_query_task.si(self.cell.pk).apply().get()
         self.assertIn("get_document_relationships", tools)
+
+
+class StoredPawlsLayerTests(SimpleTestCase):
+    """On a real parse, stored compact, the cell's layer agrees with PlasmaPDF.
+
+    Grounding rows key on ``raw_text`` (a slice of the cell's text) and store
+    token locations, so both must match what PlasmaPDF produced before.
+    """
+
+    def test_text_and_token_locations_match_plasmapdf(self):
+        pages = json.loads(SAMPLE_PAWLS_FILE_ONE_PATH.read_text())
+        layout = LayoutIndex.from_pawls(compact_pawls_pages(pages))
+        assert layout is not None
+        plasma = build_translation_layer(pages)
+        self.assertEqual(layout.text, plasma.doc_text)
+
+        index = DocumentIndex(
+            IndexedDocument(id="1", file_type="pdf"), [], layout.text, layout=layout
+        )
+        text = index.text
+        for start in range(0, len(text) - 80, len(text) // 25):
+            end = start + 80
+            native = index.native_location(start, end)
+            assert native is not None
+            json_, page, _ = project_span_to_token_annotation(
+                plasma, start=start, end=end, text=text[start:end], label_text="x"
+            )
+            with self.subTest(start=start):
+                self.assertEqual(native.page, page)
+                self.assertEqual(
+                    {
+                        key: v["tokensJsons"]
+                        for key, v in native.annotation_json.items()
+                    },
+                    {str(key): v["tokensJsons"] for key, v in json_.items()},
+                )

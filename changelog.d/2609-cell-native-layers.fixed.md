@@ -14,9 +14,3 @@
   `get_related_annotations` / `get_document_relationships` when the document
   has relationships, and `OC_PARENT_CHILD` rows shape the outline where
   `parent_id` is absent.
-- `utils/extraction_grounding.py::persist_grounded_spans` saves the token
-  location Tabula Razer reports with each grounded span (`GroundedSpan.page` /
-  `annotation_json`) instead of re-projecting it through PlasmaPDF. Bounds
-  match PlasmaPDF's except on earlier pages of a multi-page span, where they
-  are now tighter (PlasmaPDF pads those pages by an uncapped margin). The
-  `pdf_layer` parameter is gone.
