@@ -72,7 +72,11 @@ class SchemaParityTestCase(SimpleTestCase):
             tabula_razer.CORPUS_DOCUMENTS_QUERY,
             tabula_razer.CORPUS_ACCESS_QUERY,
             tabula_razer.DOCUMENT_TEXT_QUERY,
+            tabula_razer.DOCUMENT_PAWLS_QUERY,
             tabula_razer.ANNOTATIONS_QUERY,
+            tabula_razer.RELATIONSHIPS_QUERY,
+            *tabula_razer.RELATIONSHIP_ENDPOINTS_QUERIES.values(),
+            tabula_razer.DOCUMENT_RELATIONSHIPS_QUERY,
             tabula_razer.SEMANTIC_SEARCH_QUERY,
         ):
             operation = parse(query)

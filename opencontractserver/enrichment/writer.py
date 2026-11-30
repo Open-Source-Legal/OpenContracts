@@ -25,6 +25,7 @@ from opencontractserver.annotations.models import (
     CorpusReference,
     Relationship,
 )
+from opencontractserver.constants.document_processing import PDF_FILE_TYPES
 from opencontractserver.documents.models import (
     Document,
     DocumentPath,
@@ -105,7 +106,7 @@ class EnrichmentWriter:
             layer = None
             try:
                 doc = Document.objects.get(pk=document_id)
-                if (doc.file_type or "").lower() == "application/pdf":
+                if (doc.file_type or "").lower() in PDF_FILE_TYPES:
                     _text, layer, _ann_type = load_document_text_and_layer(doc)
             except Exception as exc:
                 logger.warning(
