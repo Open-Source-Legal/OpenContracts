@@ -49,6 +49,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.types.enums import PermissionTypes
@@ -875,13 +876,12 @@ def _mutate_CreateExtract(
     extract.save()
 
     if corpus is not None:
-        # Route through the canonical service so corpus READ is enforced
-        # against the requesting user before the mass-add (the create
-        # mutation already gated on corpus access upstream; this just
-        # keeps the data path through one entry point).
+        # MIN(document, corpus), not corpus-as-gate: extraction returns and
+        # persists document text, and the cell worker refuses documents the
+        # creator cannot read, so adding them would only produce failed cells.
         extract.documents.add(
-            *CorpusDocumentService.get_corpus_documents(
-                user=info.context.user, corpus=corpus
+            *CorpusDocumentService.get_corpus_documents_visible_to_user(
+                user=info.context.user, corpus=corpus, request=info.context
             )
         )
     else:
@@ -1005,7 +1005,15 @@ def _mutate_CreateExtractIteration(
             parent_extract=source,
             model_config=effective_model_config,
         )
-        new_extract.documents.set(_resolve_iteration_documents(source, axis))
+        iteration_documents = [d.pk for d in _resolve_iteration_documents(source, axis)]
+        new_extract.documents.set(
+            ExtractService.filter_documents_in_scope(
+                user,
+                source.corpus,
+                Document.objects.filter(pk__in=iteration_documents),
+                request=info.context,
+            )
+        )
         set_permissions_for_obj_to_user(
             user,
             new_extract,
@@ -1199,6 +1207,18 @@ def _mutate_UpdateExtractMutation(
                 message="Corpus not found or you don't have permission to use it.",
                 obj=None,
             )
+        documents = extract.documents.all()
+        if (
+            ExtractService.filter_documents_in_scope(
+                user, corpus, documents, request=info.context
+            ).count()
+            != documents.count()
+        ):
+            return payload_cls(
+                ok=False,
+                message="Some of this extract's documents are not in that corpus.",
+                obj=None,
+            )
         extract.corpus = corpus
 
     if fieldset_id is not None:
@@ -1295,16 +1315,24 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
         doc_pks = list(
             map(lambda graphene_id: from_global_id(graphene_id)[1], document_ids)
         )
+        requested = Document.objects.filter(
+            Q(pk__in=doc_pks) & (Q(creator=user) | Q(is_public=True))
+        )
         doc_objs = list(
-            Document.objects.filter(
-                Q(pk__in=doc_pks) & (Q(creator=user) | Q(is_public=True))
+            ExtractService.filter_documents_in_scope(
+                user, extract.corpus, requested, request=info.context
             )
         )
-        # print(f"Add documents to extract {extract}: {doc_objs}")
         extract.documents.add(*doc_objs)
 
         ok = True
-        message = "Success"
+        skipped = len(set(doc_pks)) - len(doc_objs)
+        message = (
+            f"Added {len(doc_objs)} document(s); skipped {skipped} that are not "
+            "in this extract's corpus or that you cannot access."
+            if skipped
+            else "Success"
+        )
 
     except Exception as e:
         message = f"Error assigning docs to corpus: {e}"
@@ -1562,6 +1590,14 @@ def _mutate_StartDocumentExtract(
             Corpus, corpus_pk, info.context.user, request=info.context
         )
         if corpus is None:
+            return payload_cls(ok=False, message="Resource not found", obj=None)
+        # Same response as a missing corpus: never reveal which side failed.
+        if not ExtractService.filter_documents_in_scope(
+            info.context.user,
+            corpus,
+            Document.objects.filter(pk=document.pk),
+            request=info.context,
+        ).exists():
             return payload_cls(ok=False, message="Resource not found", obj=None)
 
     extract = Extract.objects.create(

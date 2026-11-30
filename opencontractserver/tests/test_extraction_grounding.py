@@ -7,10 +7,21 @@ Tests extract_groundable_strings (unit) and the full grounding pipeline
 
 import json
 
-from asgiref.sync import async_to_sync
 from django.test import SimpleTestCase, TestCase
 
-from opencontractserver.utils.extraction_grounding import extract_groundable_strings
+from oc_extract.grounding import extract_groundable_strings, ground_value
+from oc_extract.index import DocumentIndex
+from oc_extract.models import Document as IndexedDocument
+from opencontractserver.utils.extraction_grounding import persist_grounded_spans
+from opencontractserver.utils.span_projection import load_document_text_and_layer
+
+
+def _persist_fixture_spans(cell, corpus):
+    """Exercise coordinate projection and idempotent writes with real package spans."""
+    text, layer, annotation_type = load_document_text_and_layer(cell.document)
+    index = DocumentIndex(IndexedDocument(id=str(cell.document_id)), [], text)
+    spans = ground_value(cell.data.get("data"), index)
+    return persist_grounded_spans(cell, corpus, spans, layer, annotation_type)
 
 
 def _build_pawls_for_text(
@@ -159,7 +170,7 @@ class TestIsNonGroundable(SimpleTestCase):
     """Direct tests for _is_non_groundable() edge cases."""
 
     def setUp(self):
-        from opencontractserver.utils.extraction_grounding import _is_non_groundable
+        from oc_extract.grounding import _is_non_groundable
 
         self.is_non_groundable = _is_non_groundable
 
@@ -191,7 +202,7 @@ class TestIsNonGroundable(SimpleTestCase):
 class TestGroundingPipelineIntegration(TestCase):
     """Integration tests for the full grounding pipeline with Django models.
 
-    These tests verify that ground_extraction_to_annotations correctly
+    These tests verify that persist_grounded_spans correctly
     creates SPAN_LABEL annotations for text documents.
     """
 
@@ -267,17 +278,8 @@ class TestGroundingPipelineIntegration(TestCase):
         """Test grounding on a text/plain document creates SPAN_LABEL annotations."""
         from opencontractserver.annotations.models import SPAN_LABEL
         from opencontractserver.constants.annotations import OC_EXTRACT_SOURCE_LABEL
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
-        annotations = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        annotations = _persist_fixture_spans(self.datacell, self.corpus)
 
         self.assertGreater(len(annotations), 0)
 
@@ -302,71 +304,23 @@ class TestGroundingPipelineIntegration(TestCase):
         self.datacell.refresh_from_db()
         self.assertEqual(self.datacell.sources.count(), len(annotations))
 
-    def test_ground_with_corpus_id(self):
-        """Test that passing corpus as int (ID) works."""
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
-
-        annotations = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus.id,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
-
-        self.assertGreater(len(annotations), 0)
-
-    def test_ground_no_corpus_returns_empty(self):
-        """Without a corpus, grounding should return empty (no label creation)."""
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
-
-        annotations = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=None,
-            user_id=self.user.id,
-        )
-
-        self.assertEqual(len(annotations), 0)
-
     def test_ground_empty_data_returns_empty(self):
         """Datacell with no data should return empty."""
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
         self.datacell.data = {}
         self.datacell.save()
 
-        annotations = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-        )
+        annotations = _persist_fixture_spans(self.datacell, self.corpus)
 
         self.assertEqual(len(annotations), 0)
 
     def test_ground_no_matches_returns_empty(self):
         """When extracted values don't appear in document, no annotations created."""
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
         self.datacell.data = {"data": ["Totally nonexistent company name XYZ123"]}
         self.datacell.save()
 
-        annotations = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        annotations = _persist_fixture_spans(self.datacell, self.corpus)
 
         self.assertEqual(len(annotations), 0)
 
@@ -378,28 +332,13 @@ class TestGroundingPipelineIntegration(TestCase):
         bloating ``datacell.sources`` with duplicates.
         """
         from opencontractserver.annotations.models import Annotation
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
-        first = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        first = _persist_fixture_spans(self.datacell, self.corpus)
         self.assertGreater(len(first), 0)
         first_count = Annotation.objects.filter(document=self.document).count()
         first_ids = sorted(a.id for a in first)
 
-        second = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        second = _persist_fixture_spans(self.datacell, self.corpus)
         second_count = Annotation.objects.filter(document=self.document).count()
         second_ids = sorted(a.id for a in second)
 
@@ -433,17 +372,8 @@ class TestGroundingPipelineIntegration(TestCase):
             Annotation,
         )
         from opencontractserver.constants.annotations import OC_EXTRACT_SOURCE_LABEL
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
-        seeded = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        seeded = _persist_fixture_spans(self.datacell, self.corpus)
         self.assertGreater(len(seeded), 0)
         seed = seeded[0]
         assert seed.annotation_label is not None  # narrows for mypy
@@ -470,13 +400,7 @@ class TestGroundingPipelineIntegration(TestCase):
                 )
 
         count_before = Annotation.objects.filter(document=self.document).count()
-        retry = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        retry = _persist_fixture_spans(self.datacell, self.corpus)
         count_after = Annotation.objects.filter(document=self.document).count()
         self.assertEqual(count_after, count_before)
         self.assertIn(seed.id, {a.id for a in retry})
@@ -667,17 +591,8 @@ class TestGroundingPipelinePDFIntegration(TestCase):
         """PDF grounding should create TOKEN_LABEL annotations with valid pages."""
         from opencontractserver.annotations.models import TOKEN_LABEL
         from opencontractserver.constants.annotations import OC_EXTRACT_SOURCE_LABEL
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
-        annotations = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        annotations = _persist_fixture_spans(self.datacell, self.corpus)
 
         self.assertGreater(len(annotations), 0)
         for annot in annotations:
@@ -713,28 +628,13 @@ class TestGroundingPipelinePDFIntegration(TestCase):
     def test_ground_pdf_is_idempotent(self):
         """Re-running PDF grounding must not duplicate TOKEN_LABEL annotations."""
         from opencontractserver.annotations.models import Annotation
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
-        first = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        first = _persist_fixture_spans(self.datacell, self.corpus)
         self.assertGreater(len(first), 0)
         first_count = Annotation.objects.filter(document=self.document).count()
         first_ids = sorted(a.id for a in first)
 
-        second = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        second = _persist_fixture_spans(self.datacell, self.corpus)
         second_count = Annotation.objects.filter(document=self.document).count()
         second_ids = sorted(a.id for a in second)
 
@@ -755,9 +655,6 @@ class TestGroundingPipelinePDFIntegration(TestCase):
 
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.constants.annotations import OC_EXTRACT_SOURCE_LABEL
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
         def stub_create(self, span_annotation):
             # Mimic PlasmaPDF's payload but force page=None so the grounding
@@ -769,13 +666,7 @@ class TestGroundingPipelinePDFIntegration(TestCase):
             "create_opencontract_annotation_from_span",
             new=stub_create,
         ):
-            annotations = async_to_sync(ground_extraction_to_annotations)(
-                datacell=self.datacell,
-                document=self.document,
-                corpus=self.corpus,
-                user_id=self.user.id,
-                enable_fuzzy=False,
-            )
+            annotations = _persist_fixture_spans(self.datacell, self.corpus)
 
         self.assertEqual(
             len(annotations),
@@ -807,9 +698,6 @@ class TestGroundingPipelinePDFIntegration(TestCase):
             Datacell,
             Extract,
         )
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
         # Re-add the document to a SECOND corpus so it lives in both.
         other_corpus = Corpus.objects.create(
@@ -832,20 +720,8 @@ class TestGroundingPipelinePDFIntegration(TestCase):
             data={"data": ["Acme Holdings", "Global Acquisitions"]},
         )
 
-        first_corpus_annotations = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
-        second_corpus_annotations = async_to_sync(ground_extraction_to_annotations)(
-            datacell=other_datacell,
-            document=self.document,
-            corpus=other_corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        first_corpus_annotations = _persist_fixture_spans(self.datacell, self.corpus)
+        second_corpus_annotations = _persist_fixture_spans(other_datacell, other_corpus)
 
         self.assertGreater(len(first_corpus_annotations), 0)
         self.assertGreater(len(second_corpus_annotations), 0)
@@ -882,20 +758,11 @@ class TestGroundingPipelinePDFIntegration(TestCase):
             Annotation,
         )
         from opencontractserver.constants.annotations import OC_EXTRACT_SOURCE_LABEL
-        from opencontractserver.utils.extraction_grounding import (
-            ground_extraction_to_annotations,
-        )
 
         # Run grounding once to seed an OC_EXTRACT_SOURCE row with the
         # right (label, page, raw_text, creator, is_grounding_source=True)
         # tuple — exactly what the constraint guards.
-        seeded = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        seeded = _persist_fixture_spans(self.datacell, self.corpus)
         self.assertGreater(len(seeded), 0)
         seed = seeded[0]
         assert seed.annotation_label is not None  # narrows for mypy
@@ -924,13 +791,7 @@ class TestGroundingPipelinePDFIntegration(TestCase):
         # on a racing INSERT in production, or after the up-front SELECT
         # hit here) returns the seed row.
         count_before = Annotation.objects.filter(document=self.document).count()
-        retry = async_to_sync(ground_extraction_to_annotations)(
-            datacell=self.datacell,
-            document=self.document,
-            corpus=self.corpus,
-            user_id=self.user.id,
-            enable_fuzzy=False,
-        )
+        retry = _persist_fixture_spans(self.datacell, self.corpus)
         count_after = Annotation.objects.filter(document=self.document).count()
         self.assertEqual(count_after, count_before)
         self.assertIn(seed.id, {a.id for a in retry})

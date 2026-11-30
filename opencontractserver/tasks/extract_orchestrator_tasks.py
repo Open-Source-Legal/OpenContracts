@@ -89,6 +89,36 @@ def mark_extract_complete(extract_id):
         logger.warning(f"Failed to create extract completion notification: {e}")
 
 
+def dispatch_extract_cells(extract_id: int | str, tasks: list) -> None:
+    """Run an extract's cell tasks, then mark it complete however they end.
+
+    Celery skips a chord's body when any header task fails and calls the
+    body's ``link_error`` callbacks instead. Linking ``mark_extract_complete``
+    there means a cell task that raises (an invalid column, a crash before the
+    cell settles, a custom column task) cannot leave the extract running
+    forever. It runs once, after every header task has returned.
+    """
+    from celery import current_app
+
+    if not tasks:
+        logger.warning(f"No extraction tasks to run for extract {extract_id}")
+        mark_extract_complete(extract_id)
+        return
+    if current_app.conf.task_always_eager:
+        # Chords do not run under eager mode, so execute the cells in turn.
+        logger.info(f"EAGER MODE: Running {len(tasks)} extraction tasks synchronously")
+        for i, task in enumerate(tasks, 1):
+            try:
+                task.apply()
+            except Exception as e:
+                logger.error(f"    Task {i} failed with error: {e}", exc_info=True)
+        mark_extract_complete(extract_id)
+        return
+    complete = mark_extract_complete.si(extract_id)
+    chord(group(*tasks))(complete.on_error(mark_extract_complete.si(extract_id)))
+    logger.info(f"Queued {len(tasks)} extraction tasks for extract {extract_id}")
+
+
 @shared_task
 def run_extract(extract_id: Optional[str | int], user_id: str | int):
     logger.info(f"Run extract for extract {extract_id}")
@@ -188,34 +218,6 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
 
                 tasks.append(task_func.si(cell.pk, **task_kwargs))  # type: ignore[attr-defined]
 
-    # Execute the tasks
-    if tasks:
-        # Check if we're in eager mode (test/synchronous execution)
-        from celery import current_app
-
-        if current_app.conf.task_always_eager:
-            # In eager mode, chord doesn't work properly, so execute tasks manually
-            logger.info(
-                f"EAGER MODE: Running {len(tasks)} extraction tasks synchronously"
-            )
-            for i, task in enumerate(tasks, 1):
-                logger.info(f"  Executing task {i}/{len(tasks)}...")
-                try:
-                    result = task.apply()
-                    logger.info(f"    Task {i} completed successfully: {result}")
-                except Exception as e:
-                    logger.error(f"    Task {i} failed with error: {e}", exc_info=True)
-            # Then mark complete
-            logger.info("All tasks executed, marking extract as complete")
-            mark_extract_complete(extract_id)
-        else:
-            # Normal async execution with chord
-            chord(group(*tasks))(mark_extract_complete.si(extract_id))
-            logger.info(
-                f"ASYNC MODE: Queued {len(tasks)} extraction tasks for background execution"
-            )
-    else:
-        logger.warning(f"No extraction tasks to run for extract {extract.id}")
-        mark_extract_complete(extract_id)
+    dispatch_extract_cells(extract_id, tasks)
 
     logger.info(f"Extract processing initiated for extract {extract.id}")

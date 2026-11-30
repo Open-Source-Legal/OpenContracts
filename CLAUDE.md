@@ -493,6 +493,7 @@ Then use the printed session key directly in curl or Playwright route intercepti
 - **Documentation Screenshots**: `docs/development/screenshots.md`
 - **Query Permission Patterns**: `docs/architecture/query_permission_patterns.md`
 - **OS-Legal-Style Migration Guide**: `docs/frontend/os-legal-style-migration-guide.md`
+- **Standalone Extraction Package** ([Tabula Razer](https://github.com/Open-Source-Legal/tabula-razer) owns the shared prompt, output type, diagnostics, and grounding code). See `docs/extract_and_retrieval/standalone_extraction.md`.
 
 ## Branch Strategy
 

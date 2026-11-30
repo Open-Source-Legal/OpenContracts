@@ -11,6 +11,7 @@ from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.tasks.data_extract_tasks import doc_extract_query_task
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
+from opencontractserver.tests.cell_model import cell_answer
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -39,11 +40,6 @@ class NewExtractionTestCase(TransactionTestCase):
             creator=self.user,
         )
 
-    @vcr.use_cassette(
-        "fixtures/vcr_cassettes/test_simple_string_extraction.yaml",
-        record_mode="once",
-        filter_headers=["authorization"],
-    )
     def test_simple_string_extraction(self):
         """Test extracting a simple string value."""
         # Create column
@@ -73,7 +69,8 @@ class NewExtractionTestCase(TransactionTestCase):
         )
 
         # Run extraction
-        doc_extract_query_task.si(datacell.id).apply()
+        with cell_answer(lambda prompt: self.document.title):
+            doc_extract_query_task.si(datacell.id).apply().get()
 
         datacell.refresh_from_db()
 
@@ -127,11 +124,6 @@ class NewExtractionTestCase(TransactionTestCase):
         assert data is not None
         assert isinstance(data.get("data"), list)
 
-    @vcr.use_cassette(
-        "fixtures/vcr_cassettes/test_with_constraints.yaml",
-        record_mode="once",
-        filter_headers=["authorization"],
-    )
     def test_with_constraints(self):
         """Test extraction with must_contain_text and limit_to_label."""
         column = Column.objects.create(
@@ -159,7 +151,8 @@ class NewExtractionTestCase(TransactionTestCase):
         )
 
         # Run extraction
-        doc_extract_query_task.si(datacell.id).apply()
+        with cell_answer(lambda prompt: "Monthly"):
+            doc_extract_query_task.si(datacell.id).apply().get()
 
         datacell.refresh_from_db()
 
