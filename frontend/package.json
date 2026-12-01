@@ -150,7 +150,7 @@
     "mdast-util-to-hast": "13.2.1",
     "minimatch": "^11.0.1",
     "postcss": "^8.5.23",
-    "react-router": "^7.18.2",
+    "react-router": "^7.18.7",
     "rollup": "^4.59.0",
     "immutable": ">=5.1.8",
     "vite": "^8.3.5",
