@@ -1,7 +1,7 @@
 - **PlasmaPDF 0.2.0: correct first-token offsets, multi-page bounds and the `’` fold (#2611).**
   `requirements/base.txt` (and the pre-commit mypy environment) pin
   `plasmapdf==0.2.0`, which fixes three projection bugs upstream
-  (JSv4/PlasmaPDF, branch `fix/span-projection-bugs`):
+  (JSv4/PlasmaPDF#1):
   - **First token:** a document's first token was indexed from offset 1, so a
     span ending at offset 1 selected nothing.
   - **Multi-page bounds:** every page of a span except the last was padded by
