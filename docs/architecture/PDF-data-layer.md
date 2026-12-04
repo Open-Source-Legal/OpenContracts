@@ -71,11 +71,8 @@ offsets agree everywhere. Fold both sides of any comparison or search between
 layer text and text from another source with
 `opencontractserver/utils/span_projection.py::fold_lookalikes`.
 
-`build_translation_layer` writes the fold into the token dicts it is given.
-When the PAWLS pages are used after the layer is built (passed to an analyzer,
-uploaded or stored), build it with
-`opencontractserver/utils/span_projection.py::build_translation_layer_from_copy`
-so the stored characters survive.
+From 0.2.1, `build_translation_layer` leaves the pages it is given untouched;
+only the layer's own token copies are folded.
 
 #### 3. Annotation Layer
 Structural and semantic annotations including:

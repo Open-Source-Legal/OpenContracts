@@ -46,7 +46,7 @@ drf-extra-fields==3.7.0  # https://github.com/Hipo/drf-extra-fields
 # Doc Analysis (NLP dependencies, placeholder) - WARNING, these are all in same environment... not ideal.
 # ------------------------------------------------------------------------------
 pypdf>=6.21.2,<7  # https://github.com/py-pdf/pypdf
-plasmapdf==0.2.0  # https://github.com/Jsv4/plasmapdf
+plasmapdf==0.2.1  # https://github.com/Jsv4/plasmapdf
 pdf2image>=1.17.0
 openai>=3.57.0,<4  # https://github.com/openai/openai-python (pydantic-ai 1.x requires >=2.11.0)
 # Bumping pydantic-ai is a deliberate decision: this codebase relies on the

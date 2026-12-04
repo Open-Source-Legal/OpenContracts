@@ -5,6 +5,7 @@ from typing import Any, ClassVar, Optional, cast
 
 from django.conf import settings
 from django.core.files.base import ContentFile
+from plasmapdf.models.PdfDataLayer import build_translation_layer
 
 from opencontractserver.annotations.models import RELATIONSHIP_LABEL
 from opencontractserver.documents.models import Document
@@ -21,7 +22,6 @@ from opencontractserver.utils.importing import (
     load_or_create_labels,
 )
 from opencontractserver.utils.logging import redact_sensitive_kwargs
-from opencontractserver.utils.span_projection import build_translation_layer_from_copy
 from opencontractserver.utils.structural_sets import create_structural_annotation_set
 from opencontractserver.utils.subtree_groups import build_subtree_groups_for_document
 
@@ -214,9 +214,7 @@ class BaseParser(PipelineComponentBase, ABC):
             # DOCX can also include display PAWLS, but character spans anchor
             # to parser content. Reconstruct only the PDF text layer.
             if document.file_type in (FileTypeEnum.PDF, FileTypeEnum.PDF.mimetype):
-                span_translation_layer = build_translation_layer_from_copy(
-                    pawls_file_content
-                )
+                span_translation_layer = build_translation_layer(pawls_file_content)
                 txt_file = ContentFile(span_translation_layer.doc_text.encode("utf-8"))
                 document.txt_extract_file.save(f"doc_{doc_id}.txt", txt_file)
                 document.page_count = len(pawls_file_content)

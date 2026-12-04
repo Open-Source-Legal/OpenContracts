@@ -1,7 +1,7 @@
 """Look-alike folding across PlasmaPDF releases (issue #2611).
 
 PlasmaPDF folds OCR look-alikes such as ``’`` into the PDF text layer, but
-0.1.1–0.1.3 lost ``’`` from the set. A layer built now (0.2.0) folds it, while
+0.1.1–0.1.3 lost ``’`` from the set. A layer built now (0.2.0+) folds it, while
 ``txt_extract_file``s ingested under those releases, parser annotations and LLM
 output keep it. Every comparison between those sources folds both sides with
 ``opencontractserver.utils.span_projection.fold_lookalikes``.
@@ -9,7 +9,6 @@ output keep it. Every comparison between those sources folds both sides with
 
 import json
 import os
-from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -42,17 +41,14 @@ from opencontractserver.llms.tools.core_tools.search import (
 )
 from opencontractserver.pipeline.base.file_types import FileTypeEnum
 from opencontractserver.tests.test_extraction_grounding import _build_pawls_for_text
-from opencontractserver.utils.span_projection import (
-    build_translation_layer_from_copy,
-    fold_lookalikes,
-)
+from opencontractserver.utils.span_projection import fold_lookalikes
 from scripts.remote_ingest.parsers import DOCLING, LocalParsers
 
 User = get_user_model()
 
 # As plasmapdf 0.1.1–0.1.3, parsers and LLMs write it.
 UNFOLDED = "Directors’ Duties"
-# As a plasmapdf 0.2.0 layer writes it.
+# As a plasmapdf 0.2.0+ layer writes it.
 FOLDED = "Directors' Duties"
 
 
@@ -70,19 +66,12 @@ class FoldLookalikesTests(SimpleTestCase):
         self.assertEqual(layer.doc_text, fold_lookalikes(text))
 
 
-class TranslationLayerFromCopyTests(SimpleTestCase):
-    def test_folds_the_layer_and_leaves_the_pages(self):
-        pages = json.loads(_build_pawls_for_text([UNFOLDED]))
-        stored = deepcopy(pages)
-
-        layer = build_translation_layer_from_copy(pages)
-
-        self.assertEqual(layer.doc_text, FOLDED)
-        self.assertEqual(pages, stored)
-
-
 class RemoteIngestPawlsTests(SimpleTestCase):
-    """Remote ingest uploads the exported PAWLS as the document's PAWLS."""
+    """Remote ingest uploads the exported PAWLS as the document's PAWLS.
+
+    plasmapdf 0.2.0 wrote the fold back into the pages it was given, so the
+    upload carried ``'`` where a server-parsed PDF stores ``’``.
+    """
 
     def setUp(self):
         tmp = TemporaryDirectory()

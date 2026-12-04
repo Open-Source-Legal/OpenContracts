@@ -25,7 +25,6 @@ from opencontractserver.pipeline.base.settings_schema import (
 )
 from opencontractserver.pipeline.utils import get_component_by_name
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
-from opencontractserver.utils.span_projection import build_translation_layer_from_copy
 from scripts.remote_ingest.checkpoints import implementation_digest
 
 logger = logging.getLogger(__name__)
@@ -239,7 +238,6 @@ class LocalParsers:
                     implementation_digest(component),
                     implementation_digest(normalize_and_validate_export),
                     implementation_digest(build_translation_layer),
-                    implementation_digest(build_translation_layer_from_copy),
                     implementation_digest(expand_pawls_pages),
                 ],
             }
@@ -288,7 +286,7 @@ class LocalParsers:
         pawls = expand_pawls_pages(export.get("pawls_file_content") or [])
         export["pawls_file_content"] = pawls
         if mime == FileTypeEnum.PDF.mimetype and pawls:
-            export["content"] = build_translation_layer_from_copy(pawls).doc_text
+            export["content"] = build_translation_layer(pawls).doc_text
             export["page_count"] = len(pawls)
         normalize_and_validate_export(export)
         return export
