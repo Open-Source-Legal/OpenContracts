@@ -93,6 +93,26 @@ def fold_lookalikes(text: str) -> str:
     return consolidate_common_equivalent_chars(text)
 
 
+def build_translation_layer_from_copy(pawls_pages: list) -> Any:
+    """``build_translation_layer`` that leaves ``pawls_pages`` untouched.
+
+    PlasmaPDF writes the look-alike fold (:func:`fold_lookalikes`) back into
+    each token's ``text`` and keeps references to those token dicts. Use this
+    instead whenever the caller keeps using the pages after building the
+    layer (hands them to an analyzer, uploads or stores them), so they keep
+    the parser's characters. Only token dicts are written, so pages and
+    tokens are shallow-copied.
+    """
+    from plasmapdf.models.PdfDataLayer import build_translation_layer
+
+    return build_translation_layer(
+        [
+            {**page, "tokens": [dict(token) for token in page["tokens"]]}
+            for page in pawls_pages
+        ]
+    )
+
+
 def span_annotation_payload(start: int, end: int, text: str) -> tuple[dict, int]:
     """Canonical ``(annotation_json, page)`` for a ``SPAN_LABEL`` annotation.
 

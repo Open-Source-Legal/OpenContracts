@@ -27,8 +27,17 @@
   - The three exact-string agent tools above: LLM quote vs document text.
     They fold plain-text documents too, so a quote with `'` also matches `’`
     in a TXT document.
+- **PAWLS handed on after building a layer keep the parser's characters.**
+  `build_translation_layer` writes the fold back into each token's `text`. With
+  `’` now folded, analyzer tasks (`shared/decorators.py`, sync and async)
+  received `pdf_pawls_extract` with `’` replaced by `'`, and remote ingest
+  (`scripts/remote_ingest/parsers.py::LocalParsers.parse`) uploaded folded
+  PAWLS, while server-parsed PDFs store `’`. These sites and
+  `pipeline/base/parser.py` now build the layer through
+  `utils/span_projection.py::build_translation_layer_from_copy`, which leaves
+  the caller's pages untouched.
 - `scripts/remote_ingest/parsers.py` puts a hash of `build_translation_layer`'s
-  source into the parser identity, which is part of the parse-checkpoint key. A
-  run resumed across the upgrade therefore re-parses documents whose parse
-  checkpoint was written under 0.1.3. This is expected, because the text layer
-  changed.
+  source (and of `span_projection.py`) into the parser identity, which is part
+  of the parse-checkpoint key. A run resumed across the upgrade therefore
+  re-parses documents whose parse checkpoint was written under 0.1.3. This is
+  expected, because the text layer changed.

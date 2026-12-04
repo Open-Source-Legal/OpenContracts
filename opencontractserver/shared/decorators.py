@@ -12,7 +12,6 @@ from celery.exceptions import Retry
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import close_old_connections, transaction
 from django.utils import timezone
-from plasmapdf.models.PdfDataLayer import build_translation_layer
 
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
@@ -22,6 +21,7 @@ from opencontractserver.types.dicts import TextSpan
 from opencontractserver.types.enums import JobStatus, LabelType
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.etl import is_dict_instance_of_typed_dict
+from opencontractserver.utils.span_projection import build_translation_layer_from_copy
 
 # Timing constants for retry and backoff durations
 MAX_DELAY = 1800  # 30 minutes
@@ -122,7 +122,7 @@ def doc_analyzer_task(
                 # in the PDF branch.  ``Any`` keeps the union ``[] | PdfDataLayer``
                 # off mypy's radar without forcing ``plasmapdf`` stubs.
                 pdf_data_layer: Any = (
-                    build_translation_layer(pdf_pawls_extract)
+                    build_translation_layer_from_copy(pdf_pawls_extract)
                     if pdf_pawls_extract
                     else []
                 )
@@ -649,7 +649,7 @@ def async_doc_analyzer_task(
                 # in the PDF branch.  ``Any`` keeps the union ``[] | PdfDataLayer``
                 # off mypy's radar without forcing ``plasmapdf`` stubs.
                 pdf_data_layer: Any = (
-                    build_translation_layer(pdf_pawls_extract)
+                    build_translation_layer_from_copy(pdf_pawls_extract)
                     if pdf_pawls_extract
                     else []
                 )

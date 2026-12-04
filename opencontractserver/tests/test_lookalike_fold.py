@@ -8,11 +8,18 @@ output keep it. Every comparison between those sources folds both sides with
 """
 
 import json
+import os
+from copy import deepcopy
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, TestCase
 from plasmapdf.models.PdfDataLayer import build_translation_layer
+from pypdf import PdfWriter
 
 from opencontractserver.annotations.models import SPAN_LABEL, TOKEN_LABEL, Annotation
 from opencontractserver.annotations.services.version_review import (
@@ -33,8 +40,13 @@ from opencontractserver.llms.tools.core_tools.document_indexing import (
 from opencontractserver.llms.tools.core_tools.search import (
     search_exact_text_as_sources,
 )
+from opencontractserver.pipeline.base.file_types import FileTypeEnum
 from opencontractserver.tests.test_extraction_grounding import _build_pawls_for_text
-from opencontractserver.utils.span_projection import fold_lookalikes
+from opencontractserver.utils.span_projection import (
+    build_translation_layer_from_copy,
+    fold_lookalikes,
+)
+from scripts.remote_ingest.parsers import DOCLING, LocalParsers
 
 User = get_user_model()
 
@@ -56,6 +68,71 @@ class FoldLookalikesTests(SimpleTestCase):
         text = f"See {UNFOLDED} here."
         layer = build_translation_layer(json.loads(_build_pawls_for_text([text])))
         self.assertEqual(layer.doc_text, fold_lookalikes(text))
+
+
+class TranslationLayerFromCopyTests(SimpleTestCase):
+    def test_folds_the_layer_and_leaves_the_pages(self):
+        pages = json.loads(_build_pawls_for_text([UNFOLDED]))
+        stored = deepcopy(pages)
+
+        layer = build_translation_layer_from_copy(pages)
+
+        self.assertEqual(layer.doc_text, FOLDED)
+        self.assertEqual(pages, stored)
+
+
+class RemoteIngestPawlsTests(SimpleTestCase):
+    """Remote ingest uploads the exported PAWLS as the document's PAWLS."""
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config_path = Path(tmp.name) / "parsers.json"
+        env = patch.dict(os.environ, {}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+        db_settings = patch(
+            "opencontractserver.documents.models.PipelineSettings.get_instance"
+        )
+        db_settings.start()
+        self.addCleanup(db_settings.stop)
+
+    def test_export_keeps_the_parser_characters(self):
+        self.config_path.write_text(
+            json.dumps(
+                {
+                    "parsers": {FileTypeEnum.PDF.mimetype: DOCLING},
+                    "settings": {
+                        DOCLING: {
+                            "service_url": "http://parser/parse",
+                            "extract_images": False,
+                            "max_chord_tasks": 0,
+                        }
+                    },
+                }
+            )
+        )
+        router = LocalParsers(str(self.config_path))
+        parser, method = router.parsers[FileTypeEnum.PDF.mimetype]
+        pages = json.loads(_build_pawls_for_text([UNFOLDED]))
+        export = {
+            "content": UNFOLDED,
+            "page_count": 1,
+            "pawls_file_content": pages,
+            "labelled_text": [],
+            "relationships": [],
+        }
+        writer = PdfWriter()
+        writer.add_blank_page(width=612, height=792)
+        source = BytesIO()
+        writer.write(source)
+
+        with patch.object(parser, method, return_value=export):
+            result = router.parse(source.getvalue(), filename="doc.pdf")
+
+        self.assertEqual(result["content"], FOLDED)
+        tokens = result["pawls_file_content"][0]["tokens"]
+        self.assertEqual(" ".join(t["text"] for t in tokens), UNFOLDED)
 
 
 class SectionResolverFoldTests(TestCase):
