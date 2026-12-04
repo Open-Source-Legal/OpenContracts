@@ -73,6 +73,46 @@ def load_document_text_and_layer(document: Any) -> tuple[str, Any, str]:
         )
 
 
+def fold_lookalikes(text: str) -> str:
+    """Fold OCR look-alikes the way PlasmaPDF folds a PDF text layer.
+
+    ``’`` and ``´`` become ``'``; ``⋅`` becomes ``.``
+    (``plasmapdf.models.PdfDataLayer.EQUIVALENT_CHARS``). Whether a stored
+    text has these folded depends on the PlasmaPDF release that built it.
+    0.1.1–0.1.3 did not fold ``’``, so ``txt_extract_file``s ingested from
+    January 2025 until the 0.2.0 bump keep it, while a layer built now folds
+    it. Parser annotations and LLM output never fold it.
+
+    Every fold maps one character to one character, so offsets found in the
+    folded text are valid in the original. Fold BOTH sides of any comparison
+    or search between layer text and text from another source, then slice
+    the unfolded original at the positions found.
+    """
+    from plasmapdf.models.PdfDataLayer import consolidate_common_equivalent_chars
+
+    return consolidate_common_equivalent_chars(text)
+
+
+def build_translation_layer_from_copy(pawls_pages: list) -> Any:
+    """``build_translation_layer`` that leaves ``pawls_pages`` untouched.
+
+    PlasmaPDF writes the look-alike fold (:func:`fold_lookalikes`) back into
+    each token's ``text`` and keeps references to those token dicts. Use this
+    instead whenever the caller keeps using the pages after building the
+    layer (hands them to an analyzer, uploads or stores them), so they keep
+    the parser's characters. Only token dicts are written, so pages and
+    tokens are shallow-copied.
+    """
+    from plasmapdf.models.PdfDataLayer import build_translation_layer
+
+    return build_translation_layer(
+        [
+            {**page, "tokens": [dict(token) for token in page["tokens"]]}
+            for page in pawls_pages
+        ]
+    )
+
+
 def span_annotation_payload(start: int, end: int, text: str) -> tuple[dict, int]:
     """Canonical ``(annotation_json, page)`` for a ``SPAN_LABEL`` annotation.
 

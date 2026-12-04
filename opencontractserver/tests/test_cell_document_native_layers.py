@@ -33,7 +33,10 @@ from opencontractserver.tests.cell_model import cell_answer, cell_model
 from opencontractserver.tests.fixtures import SAMPLE_PAWLS_FILE_ONE_PATH
 from opencontractserver.tests.test_extraction_grounding import _build_pawls_for_text
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
-from opencontractserver.utils.span_projection import project_span_to_token_annotation
+from opencontractserver.utils.span_projection import (
+    fold_lookalikes,
+    project_span_to_token_annotation,
+)
 
 BOILERPLATE = "Governing law is Delaware."
 WORDS = len(BOILERPLATE.split())
@@ -253,7 +256,11 @@ class StoredPawlsLayerTests(SimpleTestCase):
     """On a real parse, stored compact, the cell's layer agrees with PlasmaPDF.
 
     Grounding rows key on ``raw_text`` (a slice of the cell's text) and store
-    token locations, so both must match what PlasmaPDF produced before.
+    token locations, so both must match what PlasmaPDF produced before. The
+    cell's layer keeps ``’`` as plasmapdf 0.1.1–0.1.3 did, which keeps those
+    keys unchanged; 0.2.0 folds it (#2611). The fold maps one character to
+    one, so the texts agree through ``fold_lookalikes`` and every token
+    location still agrees.
     """
 
     def test_text_and_token_locations_match_plasmapdf(self):
@@ -261,7 +268,8 @@ class StoredPawlsLayerTests(SimpleTestCase):
         layout = LayoutIndex.from_pawls(compact_pawls_pages(pages))
         assert layout is not None
         plasma = build_translation_layer(pages)
-        self.assertEqual(layout.text, plasma.doc_text)
+        self.assertNotEqual(layout.text, plasma.doc_text)  # the sample has ’
+        self.assertEqual(fold_lookalikes(layout.text), plasma.doc_text)
 
         index = DocumentIndex(
             IndexedDocument(id="1", file_type="pdf"), [], layout.text, layout=layout
