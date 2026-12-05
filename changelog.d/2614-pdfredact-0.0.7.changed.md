@@ -1,0 +1,1 @@
+- **Raised the `pdfredact` floor to 0.0.7** (`requirements/postprocessors/redact.txt`, #2614). `pdfredact` 0.0.6 pinned `pdf2image==1.17.0` exactly, which made the `pdf2image>=1.17.1` bump in `requirements/base.txt` unresolvable (pip `ResolutionImpossible`, Docker build failure). 0.0.7 relaxes that to `pdf2image>=1.17.0`; the OpenContracts-side `pdf2image` floor is now 1.17.1.
