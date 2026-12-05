@@ -272,3 +272,32 @@ class ExtractService(BaseService):
         return Document.objects.visible_to_user(user).filter(
             id__in=extract.documents.values("id")
         )
+
+    @classmethod
+    def filter_documents_in_scope(
+        cls, user, corpus, documents: QuerySet, *, request: Any = None
+    ) -> QuerySet:
+        """Narrow ``documents`` to those a cell run over ``corpus`` accepts.
+
+        Use it wherever documents are added to an extract, so no row is stored
+        that ``cell_document.authorized_corpus`` will refuse at run time. Bulk
+        adds of a whole corpus may call
+        ``CorpusDocumentService.get_corpus_documents_visible_to_user`` directly:
+        it is the same rule. Extraction returns and persists document text, so
+        a corpus extract uses the ``MIN(document, corpus)`` semantic
+        (:meth:`CorpusDocumentService.get_corpus_documents_visible_to_user`),
+        like authority enrichment. That service requires a *live* path, a
+        subset of the surviving paths the worker accepts, so every row admitted
+        here passes the worker unless access or membership changes later. A
+        corpus-less extract runs any document the user can read.
+        """
+        from opencontractserver.corpuses.services import CorpusDocumentService
+        from opencontractserver.documents.models import Document
+
+        if corpus is None:
+            allowed = Document.objects.visible_to_user(user)
+        else:
+            allowed = CorpusDocumentService.get_corpus_documents_visible_to_user(
+                user, corpus, include_caml=True, request=request
+            )
+        return documents.filter(pk__in=allowed.values("pk"))

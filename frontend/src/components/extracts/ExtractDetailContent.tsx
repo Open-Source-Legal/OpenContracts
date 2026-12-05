@@ -18,6 +18,7 @@ import styled from "styled-components";
 import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 import { useMutation, useQuery } from "@apollo/client";
 import { toast } from "react-toastify";
+import { useAddDocsToExtract } from "../../hooks/useAddDocsToExtract";
 import {
   Button,
   Chip,
@@ -44,15 +45,12 @@ import {
   RequestGetExtractInput,
 } from "../../graphql/queries";
 import {
-  REQUEST_ADD_DOC_TO_EXTRACT,
   REQUEST_REMOVE_DOC_FROM_EXTRACT,
   REQUEST_DELETE_COLUMN,
   REQUEST_CREATE_COLUMN,
   REQUEST_CREATE_FIELDSET,
   REQUEST_UPDATE_EXTRACT,
   REQUEST_START_EXTRACT,
-  RequestAddDocToExtractInputType,
-  RequestAddDocToExtractOutputType,
   RequestRemoveDocFromExtractInputType,
   RequestRemoveDocFromExtractOutputType,
   RequestDeleteColumnInputType,
@@ -395,19 +393,8 @@ export const ExtractDetailContent = forwardRef<
   }, [extractData, onExtractLoaded]);
 
   // Mutations
-  const [addDocsToExtract, { loading: addDocsLoading }] = useMutation<
-    RequestAddDocToExtractOutputType,
-    RequestAddDocToExtractInputType
-  >(REQUEST_ADD_DOC_TO_EXTRACT, {
-    onCompleted: (data) => {
-      setRows((prev) => [
-        ...prev,
-        ...(data.addDocsToExtract.objs as DocumentType[]),
-      ]);
-      toast.success("Added documents to extract.");
-    },
-    onError: () => toast.error("Could not add documents."),
-  });
+  const [addDocsToExtract, { loading: addDocsLoading }] =
+    useAddDocsToExtract(setRows);
 
   const [removeDocsFromExtract, { loading: removeDocsLoading }] = useMutation<
     RequestRemoveDocFromExtractOutputType,
