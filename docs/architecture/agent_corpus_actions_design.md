@@ -362,7 +362,7 @@ Same pattern as `add_document()` - triggers actions directly if document is read
 When a document is unlocked (`locked=False`), this task:
 1. Updates the document's `backend_lock` and `processing_finished` fields
 2. Queries `DocumentPath` to find all corpuses the document belongs to
-3. Triggers `process_corpus_action` for each corpus
+3. Triggers `process_corpus_action` for each corpus, run as the user who added the document there (the `DocumentPath` creator)
 4. Creates `DOCUMENT_PROCESSED` notifications for the document creator and corpus owners
 
 ### Behavior Matrix

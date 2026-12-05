@@ -65,6 +65,7 @@ from opencontractserver.document_imports.services import (
 )
 from opencontractserver.documents.models import Document, DocumentPath, IngestionSource
 from opencontractserver.extracts.models import Extract
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks import (
     build_label_lookups_task,
@@ -395,6 +396,13 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
                 )
                 if extract.finished is not None:
                     raise ValueError("Cannot add document to a finished extract")
+                if not ExtractService.filter_documents_in_scope(
+                    user,
+                    extract.corpus,
+                    Document.objects.filter(pk=document.pk),
+                    request=info.context,
+                ).exists():
+                    raise ValueError("The document is not in the extract's corpus")
                 transaction.on_commit(lambda: extract.documents.add(document))
             except Exception as e:
                 message = f"Adding to extract failed due to error: {e}"

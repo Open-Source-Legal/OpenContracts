@@ -8,8 +8,11 @@ project onto token bounding boxes losslessly via PlasmaPDF.
 
 This module is the single home for that projection. Consumers:
 
-* datacell auto-grounding (``opencontractserver/utils/extraction_grounding.py``)
 * the reference-enrichment writer (``opencontractserver/enrichment/writer.py``)
+* annotation version review (``annotations/services/version_review.py``)
+
+Datacell grounding instead persists the token locations Tabula Razer
+computes (``opencontractserver/utils/extraction_grounding.py``).
 """
 
 from __future__ import annotations
@@ -32,13 +35,14 @@ def load_document_text_and_layer(document: Any) -> tuple[str, Any, str]:
     from opencontractserver.annotations.models import SPAN_LABEL, TOKEN_LABEL
     from opencontractserver.constants.document_processing import (
         DOCX_MIME_TYPE,
+        PDF_FILE_TYPES,
         TEXT_MIMETYPES,
     )
     from opencontractserver.utils.compact_pawls import expand_pawls_pages
 
     file_type = (document.file_type or "").lower()
 
-    if file_type == "application/pdf":
+    if file_type in PDF_FILE_TYPES:
         if not document.pawls_parse_file:
             raise ValueError(
                 f"PDF document id={document.id} lacks a PAWLS layer; "
@@ -67,6 +71,26 @@ def load_document_text_and_layer(document: Any) -> tuple[str, Any, str]:
             f"Unsupported file_type {file_type!r} for span anchoring on "
             f"document id={document.id}"
         )
+
+
+def fold_lookalikes(text: str) -> str:
+    """Fold OCR look-alikes the way PlasmaPDF folds a PDF text layer.
+
+    ``’`` and ``´`` become ``'``; ``⋅`` becomes ``.``
+    (``plasmapdf.models.PdfDataLayer.EQUIVALENT_CHARS``). Whether a stored
+    text has these folded depends on the PlasmaPDF release that built it.
+    0.1.1–0.1.3 did not fold ``’``, so ``txt_extract_file``s ingested from
+    January 2025 until the bump to 0.2.1 keep it, while a layer built now folds
+    it. Parser annotations and LLM output never fold it.
+
+    Every fold maps one character to one character, so offsets found in the
+    folded text are valid in the original. Fold BOTH sides of any comparison
+    or search between layer text and text from another source, then slice
+    the unfolded original at the positions found.
+    """
+    from plasmapdf.models.PdfDataLayer import consolidate_common_equivalent_chars
+
+    return consolidate_common_equivalent_chars(text)
 
 
 def span_annotation_payload(start: int, end: int, text: str) -> tuple[dict, int]:

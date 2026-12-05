@@ -1,35 +1,12 @@
-"""
-Auto-grounding pipeline for extraction results.
-
-After an LLM extracts data into a Datacell, this module finds the extracted
-text values in the source document and creates Annotation objects linked as
-sources.  It bridges the text_alignment utility with PlasmaPDF (for PDFs) or
-span-based annotations (for text/DOCX).
-
-The grounding is best-effort: if alignment fails for a value, it is silently
-skipped — the extraction result is never lost.
-"""
+"""Persist Tabula Razer groundings as PDF token or text span annotations."""
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
-from asgiref.sync import sync_to_async
-
-from opencontractserver.constants.extraction import (
-    DATACELL_DATA_KEY,
-    MAX_GROUNDABLE_STRINGS,
-    MIN_GROUNDABLE_LENGTH,
-)
-from opencontractserver.utils.span_projection import (
-    load_document_text_and_layer,
-    project_span_to_token_annotation,
-)
-from opencontractserver.utils.text_alignment import (
-    AlignmentResult,
-    align_text_to_document,
-)
+from oc_extract.models import GroundedSpan
 
 if TYPE_CHECKING:
     from opencontractserver.annotations.models import Annotation, AnnotationLabel
@@ -40,105 +17,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Step 1: Extract groundable strings from datacell.data
-# ---------------------------------------------------------------------------
-
-
-def extract_groundable_strings(data: Any) -> list[str]:
-    """Recursively extract string values worth grounding from extraction results.
-
-    Walks the extraction result (which may be a primitive, dict, or list)
-    and collects string values that are likely to appear verbatim in the
-    source document.
-
-    Filters out:
-    - Strings shorter than ``MIN_GROUNDABLE_LENGTH``
-    - Pure numeric strings
-    - Boolean-like strings ("true", "false", "yes", "no")
-
-    Returns at most ``MAX_GROUNDABLE_STRINGS`` unique strings, preserving
-    insertion order.
-    """
-    seen: set[str] = set()
-    results: list[str] = []
-
-    def _walk(obj: Any) -> None:
-        if len(results) >= MAX_GROUNDABLE_STRINGS:
-            return
-
-        if isinstance(obj, str):
-            stripped = obj.strip()
-            if (
-                len(stripped) >= MIN_GROUNDABLE_LENGTH
-                and stripped not in seen
-                and not _is_non_groundable(stripped)
-            ):
-                seen.add(stripped)
-                results.append(stripped)
-
-        elif isinstance(obj, dict):
-            for value in obj.values():
-                _walk(value)
-                if len(results) >= MAX_GROUNDABLE_STRINGS:
-                    return
-
-        elif isinstance(obj, (list, tuple)):
-            for item in obj:
-                _walk(item)
-                if len(results) >= MAX_GROUNDABLE_STRINGS:
-                    return
-
-    _walk(data)
-    return results
-
-
-def _is_non_groundable(s: str) -> bool:
-    """Return True for strings unlikely to appear verbatim in a document."""
-    lower = s.lower()
-
-    # Boolean-like
-    if lower in ("true", "false", "yes", "no", "none", "null", "n/a"):
-        return True
-
-    # Pure numeric (int or float)
-    try:
-        float(s.replace(",", ""))
-        return True
-    except ValueError:
-        pass
-
-    return False
-
-
-# ---------------------------------------------------------------------------
-# Step 2: Load document text (format-aware)
-# ---------------------------------------------------------------------------
-
-
-# Shared with the enrichment writer — single home for the format-aware text
-# load and the span→token projection (opencontractserver/utils/span_projection).
-_load_document_text_and_layer = sync_to_async(load_document_text_and_layer)
-
-
-# ---------------------------------------------------------------------------
-# Step 3: Create annotations from alignment results
-# ---------------------------------------------------------------------------
-
-
-@sync_to_async
-def _create_grounding_annotations(
-    alignment_results: list[AlignmentResult],
-    document: Document,
+def persist_grounded_spans(
+    cell: Datacell,
     corpus: Corpus,
-    creator_id: int,
-    pdf_layer: Any,
+    alignment_results: Sequence[GroundedSpan],
     annotation_type: str,
 ) -> list[Annotation]:
     """Create Annotation objects for each alignment result.
 
-    For PDFs, uses PlasmaPDF to generate token-level annotations with
-    bounding boxes.  For text/DOCX, creates span annotations with
+    For PDFs, saves the token location (bounding boxes) Tabula Razer
+    reports with each span. For text/DOCX, creates span annotations with
     character offsets.
 
     Annotation creation is idempotent: re-running grounding (e.g. after a
@@ -164,6 +52,8 @@ def _create_grounding_annotations(
     if not alignment_results:
         return []
 
+    document = cell.document
+    creator_id = cell.creator_id
     annotations: list[Annotation] = []
 
     # Cache the label across iterations so the happy path is one DB lookup,
@@ -185,9 +75,9 @@ def _create_grounding_annotations(
                     )
                 label_obj = cached_label
 
-                if annotation_type == TOKEN_LABEL and pdf_layer is not None:
+                if annotation_type == TOKEN_LABEL:
                     annot = _create_pdf_annotation(
-                        result, document, corpus, creator_id, pdf_layer, label_obj
+                        result, document, corpus, creator_id, label_obj
                     )
                 elif annotation_type == SPAN_LABEL:
                     annot = _create_span_annotation(
@@ -232,43 +122,79 @@ def _create_grounding_annotations(
             continue
         seen_pks.add(annot.pk)
         deduped.append(annot)
+    cell.sources.add(*deduped)
     return deduped
 
 
+# Reverse relations a grounding row owns: they go with it, so they do not
+# keep it alive. Any other reference (a chat or research citation, a note, a
+# relationship endpoint, a reference edge, a cell) means someone relies on it.
+_GROUNDING_ROW_OWNED_RELATIONS = frozenset(
+    {
+        "annotationgroupobjectpermission",
+        "annotationuserobjectpermission",
+        "embedding_set",
+    }
+)
+
+
+def discard_unreferenced_grounding(annotation_ids: Sequence[int]) -> int:
+    """Delete grounding rows in ``annotation_ids`` that nothing references.
+
+    A retry unlinks its previous grounding rows; ``persist_grounded_spans``
+    shares rows across cells, and chat, research, notes or relationships may
+    cite them too. Only rows with no reference outside
+    ``_GROUNDING_ROW_OWNED_RELATIONS`` are deleted, so a relation added later
+    keeps rows alive by default. Returns the number of rows deleted.
+    """
+    from opencontractserver.annotations.models import Annotation
+
+    if not annotation_ids:
+        return 0
+    unreferenced = {
+        f"{relation.field.related_query_name()}__isnull": True
+        for relation in Annotation._meta.related_objects
+        if relation.get_accessor_name() not in _GROUNDING_ROW_OWNED_RELATIONS
+        and relation.field.related_query_name() not in _GROUNDING_ROW_OWNED_RELATIONS
+    }
+    rows = Annotation.objects.filter(
+        pk__in=annotation_ids, is_grounding_source=True, **unreferenced
+    )
+    deleted = Annotation.objects.filter(pk__in=list(rows.values_list("pk", flat=True)))
+    return deleted.delete()[1].get(Annotation._meta.label, 0)
+
+
 def _create_pdf_annotation(
-    result: AlignmentResult,
+    result: GroundedSpan,
     document: Document,
     corpus: Corpus,
     creator_id: int,
-    pdf_layer: Any,
     label_obj: AnnotationLabel,
 ) -> Annotation:
-    """Create (or fetch) a TOKEN_LABEL annotation for a PDF document via PlasmaPDF.
+    """Create (or fetch) a TOKEN_LABEL annotation for a PDF document.
+
+    Tabula Razer projects the span through the document's PAWLS layer as
+    PlasmaPDF does, except that earlier pages of a multi-page span get the
+    capped last-page margin. ``raw_text`` is the span's text, as PlasmaPDF's
+    top-level ``rawText`` was.
 
     Idempotent: returns the existing annotation if one with the same
     document, label, page, and raw text already exists.
 
-    Raises ``ValueError`` inside the savepoint when the annotation cannot
-    be created safely (e.g. PlasmaPDF could not determine the page); the
-    caller's per-annotation ``try/except`` rolls back the savepoint and
-    logs the skip.
+    Raises ``ValueError`` inside the savepoint when the span has no token
+    location (e.g. it covers no token); the caller's per-annotation
+    ``try/except`` rolls back the savepoint and logs the skip.
     """
     from opencontractserver.annotations.models import TOKEN_LABEL, Annotation
 
-    # Shared projection raises ValueError when PlasmaPDF cannot determine the
-    # page; the caller's per-annotation try/except rolls back the savepoint
-    # and logs the skip (preferred over saving with a wrong page).
-    annotation_json, page, raw_text = project_span_to_token_annotation(
-        pdf_layer,
-        start=result.char_start,
-        end=result.char_end,
-        text=result.matched_text,
-        label_text=label_obj.text,
-    )
+    if result.annotation_type != TOKEN_LABEL or result.page is None:
+        raise ValueError(
+            f"No token location for span [{result.char_start}:{result.char_end}]."
+        )
 
     # Note: ``json`` (bounding boxes) is in ``defaults``, NOT a lookup key.
     # For PDFs the (document, corpus, label, page, raw_text) tuple already
-    # uniquely identifies the span; PlasmaPDF's bounding-box layout is
+    # uniquely identifies the span; the bounding-box layout is
     # deterministic for stable input, so on Celery retry we want to reuse
     # the existing annotation rather than create a near-duplicate that
     # differs only by bounding-box reformatting. Span annotations key on
@@ -296,21 +222,21 @@ def _create_pdf_annotation(
         document=document,
         corpus=corpus,
         annotation_label=label_obj,
-        page=page,
+        page=result.page,
         annotation_type=TOKEN_LABEL,
-        raw_text=raw_text,
+        raw_text=result.matched_text,
         creator_id=creator_id,
         is_grounding_source=True,
         structural=False,
         defaults={
-            "json": annotation_json,
+            "json": result.annotation_json,
         },
     )
     return annot
 
 
 def _create_span_annotation(
-    result: AlignmentResult,
+    result: GroundedSpan,
     document: Document,
     corpus: Corpus,
     creator_id: int,
@@ -370,146 +296,3 @@ def _create_span_annotation(
         },
     )
     return annot
-
-
-# ---------------------------------------------------------------------------
-# Public API
-# ---------------------------------------------------------------------------
-
-
-@sync_to_async
-def _resolve_corpus(corpus_id: int) -> Corpus | None:
-    """Resolve a corpus ID to a Corpus instance."""
-    from opencontractserver.corpuses.models import Corpus
-
-    try:
-        return Corpus.objects.get(pk=corpus_id)
-    except Corpus.DoesNotExist:
-        logger.warning("Corpus id=%d not found for auto-grounding", corpus_id)
-        return None
-
-
-async def ground_extraction_to_annotations(
-    datacell: Datacell,
-    document: Document,
-    corpus: Corpus | int | None,
-    user_id: int,
-    *,
-    fuzzy_threshold: float = 0.75,
-    enable_fuzzy: bool = True,
-) -> list[Annotation]:
-    """Auto-ground a completed Datacell's extracted data to source annotations.
-
-    This is the main entry point.  Call it after ``datacell.data`` has been
-    populated with extraction results.
-
-    Steps:
-        1. Extract groundable text strings from ``datacell.data``
-        2. Load document text (format-aware: PDF/text/DOCX)
-        3. Align each string to the document text
-        4. Create Annotation objects (TOKEN_LABEL or SPAN_LABEL)
-        5. Link annotations to ``datacell.sources`` M2M
-
-    Args:
-        datacell: A Datacell with populated ``data`` field.
-        document: The source Document.
-        corpus: The Corpus instance or corpus ID (int). May be None.
-        user_id: Creator ID for the annotations.
-        fuzzy_threshold: Minimum similarity for fuzzy matches.
-        enable_fuzzy: Whether to attempt fuzzy matching.
-
-    Returns:
-        List of created Annotation instances (may be empty).
-    """
-    if not datacell.data:
-        return []
-
-    if corpus is None:
-        logger.info(
-            "Skipping auto-grounding for datacell %d: no corpus context",
-            datacell.id,
-        )
-        return []
-
-    # Resolve corpus ID to Corpus instance if needed
-    if isinstance(corpus, int):
-        corpus = await _resolve_corpus(corpus)
-        if corpus is None:
-            return []
-
-    # 1. Extract groundable strings
-    if isinstance(datacell.data, dict):
-        raw_data = datacell.data.get(DATACELL_DATA_KEY)
-        if raw_data is None and datacell.data:
-            logger.debug(
-                "Datacell %d data dict has no %r key; available keys: %s",
-                datacell.id,
-                DATACELL_DATA_KEY,
-                list(datacell.data.keys()),
-            )
-    else:
-        raw_data = datacell.data
-    groundable = extract_groundable_strings(raw_data)
-
-    if not groundable:
-        logger.debug("No groundable strings found in datacell %d", datacell.id)
-        return []
-
-    logger.info(
-        "Auto-grounding datacell %d: %d groundable strings from extraction",
-        datacell.id,
-        len(groundable),
-    )
-
-    # 2. Load document text + optional PDF layer
-    doc_text, pdf_layer, annotation_type = await _load_document_text_and_layer(document)
-
-    # 3. Align strings to document
-    alignments = align_text_to_document(
-        groundable,
-        doc_text,
-        fuzzy_threshold=fuzzy_threshold,
-        enable_fuzzy=enable_fuzzy,
-    )
-
-    if not alignments:
-        logger.info(
-            "No alignment hits for datacell %d (%d queries tried)",
-            datacell.id,
-            len(groundable),
-        )
-        return []
-
-    logger.info(
-        "Aligned %d/%d strings for datacell %d",
-        len(alignments),
-        len(groundable),
-        datacell.id,
-    )
-
-    # 4. Create annotations
-    annotations = await _create_grounding_annotations(
-        alignment_results=alignments,
-        document=document,
-        corpus=corpus,
-        creator_id=user_id,
-        pdf_layer=pdf_layer,
-        annotation_type=annotation_type,
-    )
-
-    # 5. Link to datacell
-    if annotations:
-        await _link_sources(datacell, annotations)
-        logger.info(
-            "Linked %d source annotations to datacell %d",
-            len(annotations),
-            datacell.id,
-        )
-
-    return annotations
-
-
-@sync_to_async
-def _link_sources(datacell: Datacell, annotations: list[Annotation]) -> None:
-    """Add annotation objects to datacell.sources M2M."""
-    datacell.sources.add(*annotations)

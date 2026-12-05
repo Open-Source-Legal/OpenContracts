@@ -1069,6 +1069,12 @@ type RelationshipType implements Node {
     """Ordering"""
     orderBy: String
   ): AnnotationTypeConnection!
+
+  """IDs of every readable source annotation, unpaged."""
+  sourceAnnotationIds: [ID!]!
+
+  """IDs of every readable target annotation, unpaged."""
+  targetAnnotationIds: [ID!]!
   assignmentSet(offset: Int, before: String, after: String, first: Int, last: Int): AssignmentTypeConnection!
   myPermissions: GenericScalar
   isPublished: Boolean

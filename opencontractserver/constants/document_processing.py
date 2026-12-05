@@ -32,6 +32,10 @@ DOCX_MIME_TYPE = (
 # MIME type for PDF documents.
 PDF_MIME_TYPE = "application/pdf"
 
+# ``Document.file_type`` values of a PDF: the MIME type and
+# ``FileTypeEnum.PDF``. The parser accepts both (``pipeline/base/parser.py``).
+PDF_FILE_TYPES = frozenset({PDF_MIME_TYPE, "pdf"})
+
 # Fallback MIME type recorded for convertible uploads whose format cannot be
 # sniffed or guessed from the filename (e.g. exotic legacy word-processor
 # formats). The pre-parse converter step keys off the file EXTENSION, not this

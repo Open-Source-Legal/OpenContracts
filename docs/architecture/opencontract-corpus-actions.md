@@ -94,27 +94,7 @@ if not document.backend_lock:
 
 ### 2. Processing Complete (Deferred Actions)
 
-When document parsing finishes, `set_doc_lock_state()` triggers deferred actions using `DocumentPath` as the source of truth:
-
-```python
-# In set_doc_lock_state() (opencontractserver/tasks/doc_tasks.py)
-# After unlocking the document:
-corpus_ids = list(
-    DocumentPath.objects.filter(
-        document=document,
-        is_deleted=False,
-        is_current=True,
-    ).values_list("corpus_id", flat=True).distinct()
-)
-
-for corpus_id in corpus_ids:
-    process_corpus_action.si(
-        corpus_id=corpus_id,
-        document_ids=[document.id],
-        user_id=document.creator_id,
-        trigger=CorpusActionTrigger.ADD_DOCUMENT,
-    ).apply_async()
-```
+When document parsing finishes, `opencontractserver/tasks/doc_tasks.py::set_doc_lock_state` queues `process_corpus_action` once for each corpus the document has a live `DocumentPath` in. Like the immediate trigger above, it runs the actions as the user who put the document in that corpus (the path's `creator`), never as the corpus owner. Each action checks that user's own access: a fieldset action skips documents they cannot read, and a runner who adds cells to the action's shared extract gets READ on it. Its rows stay filtered by document permission.
 
 ### 3. Action Processing
 
@@ -139,14 +119,12 @@ def process_corpus_action(
 
     for action in actions:
         if action.fieldset:
-            # Path A: Run Extract with Fieldset
-            extract, created = Extract.objects.get_or_create(
-                corpus=action.corpus,
-                fieldset=action.fieldset,
-                creator_id=user_id,
-                corpus_action=action,
-            )
-            # Create datacells and queue extraction tasks...
+            # Path A: Run Extract with Fieldset. The accumulating extract
+            # belongs to the triggering corpus (corpus_id), so a
+            # run_on_all_corpuses action extracts where it fires. Documents
+            # the runner cannot extract there
+            # (ExtractService.filter_documents_in_scope) get no cells and a
+            # SKIPPED execution; the rest dispatch via dispatch_extract_cells.
 
         elif action.analyzer:
             # Path B: Run Analysis

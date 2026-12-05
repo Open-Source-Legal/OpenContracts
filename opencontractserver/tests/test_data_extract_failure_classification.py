@@ -11,21 +11,18 @@ from typing import Any
 
 from django.test import SimpleTestCase
 
-from opencontractserver.constants.extraction import DEFAULT_EXTRACT_MODEL
+from oc_extract.diagnostics import classify_none_result as _classify_none_result
+from oc_extract.diagnostics import (
+    failure_message as _failure_message_for_classification,
+)
 from opencontractserver.constants.llm import (
     EXTRACT_AGENT_REQUEST_LIMIT,
-    EXTRACT_DEFAULT_TEMPERATURE,
     NONE_RESULT_AGENT_COMMITTED,
     NONE_RESULT_NO_FINAL,
     NONE_RESULT_TOOL_LOOP,
     NONE_RESULT_UNKNOWN,
     NONE_RESULT_USAGE_LIMIT,
     TOOL_LOOP_THRESHOLD,
-)
-from opencontractserver.tasks.data_extract_tasks import (
-    _classify_none_result,
-    _failure_message_for_classification,
-    _resolve_extract_temperature,
 )
 from opencontractserver.utils.llm import is_anthropic_model
 
@@ -364,52 +361,3 @@ class IsAnthropicModelTests(SimpleTestCase):
     def test_empty_or_none_is_not_detected(self) -> None:
         self.assertFalse(is_anthropic_model(None))
         self.assertFalse(is_anthropic_model(""))
-
-
-class ResolveExtractTemperatureTests(SimpleTestCase):
-    """Tests for :func:`_resolve_extract_temperature`.
-
-    The extract task must hand pydantic-ai ``temperature=None`` for
-    Anthropic models so the agent layer's ``temperature=0`` guard fires
-    automatically (issue #1381).  For OpenAI models the default 0.3 is
-    safe and gives the model a little wiggle room.  This test pins the
-    coupling so flipping ``DEFAULT_EXTRACT_MODEL`` to a Claude model
-    cannot silently regress the fix.
-    """
-
-    def test_anthropic_default_yields_none(self) -> None:
-        self.assertIsNone(_resolve_extract_temperature("anthropic:claude-sonnet-4-6"))
-        self.assertIsNone(_resolve_extract_temperature("claude-3-opus-20240229"))
-
-    def test_openai_default_yields_default_temperature(self) -> None:
-        self.assertEqual(
-            _resolve_extract_temperature("openai:gpt-4o-mini"),
-            EXTRACT_DEFAULT_TEMPERATURE,
-        )
-        self.assertEqual(
-            _resolve_extract_temperature("gpt-4"),
-            EXTRACT_DEFAULT_TEMPERATURE,
-        )
-
-    def test_none_or_empty_falls_back_to_default(self) -> None:
-        """Unknown / unset model is treated as non-Anthropic (fail-open)."""
-        self.assertEqual(
-            _resolve_extract_temperature(None),
-            EXTRACT_DEFAULT_TEMPERATURE,
-        )
-        self.assertEqual(
-            _resolve_extract_temperature(""),
-            EXTRACT_DEFAULT_TEMPERATURE,
-        )
-
-    def test_current_default_model_is_openai(self) -> None:
-        """Sanity check: today's default model wants the OpenAI temperature.
-
-        If a future PR flips ``DEFAULT_EXTRACT_MODEL`` to a Claude model
-        without thinking through the Anthropic guard, this test fails and
-        forces a deliberate decision rather than a silent regression.
-        """
-        self.assertEqual(
-            _resolve_extract_temperature(DEFAULT_EXTRACT_MODEL),
-            EXTRACT_DEFAULT_TEMPERATURE,
-        )
