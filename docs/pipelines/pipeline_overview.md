@@ -6,6 +6,10 @@ The OpenContracts pipeline system is a modular and extensible architecture for p
 
 ## Architecture Overview
 
+The parsers, file converter, enrichers and thumbnailers below also ship as the
+standalone [Doc Chipper](doc_chipper.md) library, which OpenContracts is
+moving onto.
+
 The pipeline system consists of three main component types:
 
 1. **Parsers**: Extract text and structure from documents

@@ -487,6 +487,7 @@ Then use the printed session key directly in curl or Playwright route intercepti
 - **PDF/DOCX Viewer (react-contract-annotate bindings)**: `docs/frontend/document_viewer.md`
 - **PAWLs Format (v1/v2)**: `docs/architecture/pawls-format.md`
 - **Parser Pipeline**: `docs/pipelines/pipeline_overview.md`
+- **Doc Chipper (ingestion pipeline library)**: `docs/pipelines/doc_chipper.md`
 - **LLM Framework**: `docs/architecture/llms/README.md`
 - **Collaboration System**: `docs/commenting_system/README.md`
 - **Auth Pattern (detailed)**: `frontend/src/docs/AUTHENTICATION_PATTERN.md`
