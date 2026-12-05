@@ -129,7 +129,7 @@ repos:
           # --- Pulled in transitively by app admin autodiscover ---------
           - Pillow>=10.4.0
           - pypdf>=4.0.0,<7
-          - plasmapdf==0.1.3
+          - plasmapdf==0.2.1
           - pdfplumber>=0.10.0
           - pdf2image>=1.16.0
           - shapely>=2.0.0
@@ -145,6 +145,8 @@ repos:
           # provider SDKs disappears from PyPI (see the mistralai 404 on
           # 2026-05-12). Keep this extras list in lockstep with base.txt.
           - pydantic-ai-slim[openai,anthropic,google]>=1.107.7,<2
+          # Shared extraction core imported during Django setup. Match requirements/base.txt.
+          - tabula-razer==0.1.0b2
           # NOT from base.txt: anthropic is a direct requirement of
           # requirements/analyzers/claude_highlighter.txt, which both
           # Dockerfiles glob into the image. Mirrored here so mypy checks the

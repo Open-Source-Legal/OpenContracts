@@ -437,16 +437,18 @@ def set_doc_lock_state(*args, locked: bool, doc_id: int):
     # Trigger corpus actions when unlocking (document is now ready)
     # Query DocumentPath as the source of truth for corpus membership
     if not locked:
-        # Find all corpuses this document belongs to via DocumentPath
+        # One row per corpus the document is live in: its owner (notified
+        # below) and who put the document there (the newest live path's
+        # creator), whom that corpus's actions run as.
         corpus_data = list(
             DocumentPath.objects.filter(
                 document=document,
                 is_current=True,
                 is_deleted=False,
             )
-            .select_related("corpus__creator")
-            .values("corpus_id", "corpus__creator_id")
-            .distinct()
+            .order_by("corpus_id", "-created")
+            .distinct("corpus_id")
+            .values("corpus_id", "corpus__creator_id", "creator_id")
         )
 
         # Create document processing notifications (Issue #624)
@@ -483,11 +485,14 @@ def set_doc_lock_state(*args, locked: bool, doc_id: int):
                     partial(carry_annotations_to_new_version.delay, doc_id=doc_id)
                 )
 
+            # Run as the user who added the document, as ``Corpus.add_document``
+            # and ``import_document`` do for one that is already parsed. Each
+            # action checks that user's own access; none borrows the owner's.
             for data in corpus_data:
                 process_corpus_action.delay(
                     corpus_id=data["corpus_id"],
                     document_ids=[doc_id],
-                    user_id=data["corpus__creator_id"],
+                    user_id=data["creator_id"],
                     trigger=CorpusActionTrigger.ADD_DOCUMENT,
                 )
 

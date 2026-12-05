@@ -516,8 +516,11 @@ class CorpusIntelligenceSetupService(BaseService):
             # never recompute existing rows.
             if Datacell.objects.filter(extract=extract).exists():
                 return
+            # MIN(document, corpus): the cell worker refuses documents the
+            # extract's runner cannot read, so a corpus-as-gate backfill would
+            # only add rows that fail.
             docs = list(
-                CorpusDocumentService.get_corpus_documents(
+                CorpusDocumentService.get_corpus_documents_visible_to_user(
                     user, corpus, request=request
                 )
             )
