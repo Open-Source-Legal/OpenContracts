@@ -10,11 +10,36 @@ in-tree components onto it, one family at a time.
 
 ## Status
 
-The in-tree components in `opencontractserver/pipeline/` still run ingestion.
-`opencontractserver/tests/test_doc_chipper_parity.py` runs each in-tree
-component and its Doc Chipper counterpart on the same input and the same
-stubbed service response, and compares the request sent and the result
-returned. A case is deleted together with the in-tree code it compares.
+| Component | Runs on |
+|---|---|
+| Text parser, text chunkers, Markdown parser | Doc Chipper |
+| Docxodus, Warp-Ingest, LlamaParse, Docling parsers | In-tree |
+| Gotenberg converter, PDF outline enricher, thumbnailers | In-tree |
+
+For the components still in-tree,
+`opencontractserver/tests/test_doc_chipper_parity.py` runs each one and its
+Doc Chipper counterpart on the same input and the same stubbed service
+response, and compares the request sent and the result returned. A case is
+deleted together with the in-tree code it compares.
+
+## Adapters
+
+A component that runs on Doc Chipper keeps its class path, so stored
+`PipelineSettings` and `config/settings/base.py` need no change. It subclasses
+`pipeline/base/doc_chipper.py::DocChipperParser` and names the Doc Chipper
+class in `chipper_class`. The adapter keeps four things in OpenContracts:
+
+- **The settings schema.** The component's `Settings` dataclass is what an
+  administrator edits. Its resolved values are passed to Doc Chipper
+  explicitly, with an empty environment.
+- **Settings precedence.** `BaseParser.parse_document` lets stored settings win
+  over call kwargs (issue #2115). Doc Chipper receives the merged result.
+- **Reading the document** from storage (`document_input`).
+- **The error type.** `doc_chipper_errors` re-raises a Doc Chipper error as
+  `DocumentParsingError` with the same message and `is_transient`, which is
+  what `ingest_doc` retries on.
+
+`opencontractserver/tests/test_doc_chipper_adapters.py` pins each of these.
 
 ## What stays in OpenContracts
 

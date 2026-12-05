@@ -1,0 +1,91 @@
+"""Run an in-tree pipeline component on Doc Chipper.
+
+Doc Chipper (``docs/pipelines/doc_chipper.md``) owns the parse: document bytes
+in, ``OpenContractDocExport`` out. An adapter keeps what belongs to
+OpenContracts: the class path its settings are stored under, the ``Settings``
+schema an administrator edits, reading the document from storage, and the
+error type ``ingest_doc`` retries on.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from abc import ABC
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, ClassVar, Optional, cast
+
+from doc_chipper.core.document import DocumentInput
+from doc_chipper.core.exceptions import DocChipperError
+from doc_chipper.core.parser import BaseParser as ChipperBaseParser
+
+from opencontractserver.documents.models import Document
+from opencontractserver.pipeline.base.exceptions import DocumentParsingError
+from opencontractserver.pipeline.base.parser import BaseParser
+from opencontractserver.types.dicts import OpenContractDocExport
+
+
+@contextmanager
+def doc_chipper_errors() -> Iterator[None]:
+    """Re-raise a Doc Chipper error as the one ``ingest_doc`` classifies.
+
+    ``ingest_doc`` fails a document at once on a permanent
+    ``DocumentParsingError`` and retries a transient one. It treats any other
+    exception as transient, so an untranslated permanent failure would be
+    retried.
+    """
+    try:
+        yield
+    except DocChipperError as error:
+        raise DocumentParsingError(
+            str(error), is_transient=error.is_transient
+        ) from error
+
+
+def document_input(
+    document: Document, data: bytes, *, filename: str, mime_type: str
+) -> DocumentInput:
+    """Describe ``document`` to Doc Chipper.
+
+    ``title`` names the upload sent to Docxodus and Warp-Ingest;
+    ``document_id`` names Docling's chunk uploads and labels log lines.
+    """
+    return DocumentInput(
+        data=data,
+        filename=filename,
+        mime_type=mime_type,
+        title=document.title or "",
+        description=document.description or "",
+        document_id=str(document.pk),
+    )
+
+
+class DocChipperParser(BaseParser, ABC):
+    """A parser whose parse is done by :attr:`chipper_class`."""
+
+    chipper_class: ClassVar[type[ChipperBaseParser]]
+
+    def doc_chipper_component(self) -> ChipperBaseParser:
+        """The Doc Chipper parser, configured from this parser's settings.
+
+        ``environ={}`` stops Doc Chipper reading the process environment:
+        a value comes from ``PipelineSettings`` (or the explicit
+        ``component_settings`` snapshot), else from the schema's default.
+        """
+        settings = (
+            dataclasses.asdict(self.settings) if self.settings is not None else {}
+        )
+        return self.chipper_class(component_settings=settings, environ={})
+
+    def parse_with_doc_chipper(
+        self, document: DocumentInput, **all_kwargs: Any
+    ) -> OpenContractDocExport | None:
+        """Parse ``document`` with the kwargs ``parse_document`` merged.
+
+        Doc Chipper lets call kwargs win over its component settings. The
+        kwargs here already carry OpenContracts' order, in which stored
+        settings win (issue #2115), so that order is the one that applies.
+        """
+        with doc_chipper_errors():
+            export = self.doc_chipper_component().parse_document(document, **all_kwargs)
+        return cast(Optional[OpenContractDocExport], export)

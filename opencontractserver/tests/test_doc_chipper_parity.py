@@ -26,7 +26,6 @@ from doc_chipper.converters.gotenberg_converter import (
 from doc_chipper.core.document import DocumentInput
 from doc_chipper.parsers.docling_parser_rest import DoclingParser as ChipperDocling
 from doc_chipper.parsers.docxodus_parser import DocxodusServiceParser as ChipperDocxodus
-from doc_chipper.parsers.oc_text_parser import TxtParser as ChipperTxt
 from doc_chipper.parsers.warp_ingest_parser import WarpIngestParser as ChipperWarp
 from doc_chipper.thumbnailers.pdf_thumbnailer import (
     PdfThumbnailGenerator as ChipperPdfThumbnail,
@@ -42,7 +41,6 @@ from opencontractserver.pipeline.file_converters.gotenberg_converter import (
 )
 from opencontractserver.pipeline.parsers.docling_parser_rest import DoclingParser
 from opencontractserver.pipeline.parsers.docxodus_parser import DocxodusServiceParser
-from opencontractserver.pipeline.parsers.oc_text_parser import TxtParser
 from opencontractserver.pipeline.parsers.warp_ingest_parser import WarpIngestParser
 from opencontractserver.pipeline.thumbnailers.pdf_thumbnailer import (
     PdfThumbnailGenerator,
@@ -211,29 +209,6 @@ def _both(
 
 class ParserParityTests(SimpleTestCase):
     maxDiff = None
-
-    def test_text_parser_chunkers(self) -> None:
-        for chunkers in (
-            [{"name": "paragraph"}],
-            [{"name": "sliding_window", "window_size": 80, "overlap": 20}],
-        ):
-            with self.subTest(chunkers=chunkers):
-                settings = {"chunkers": chunkers}
-                in_tree = TxtParser(component_settings=settings).parse_text(
-                    TEXT, title="msa.txt"
-                )
-                chipper = ChipperTxt(
-                    component_settings=settings, environ={}
-                ).parse_document(
-                    DocumentInput(
-                        data=TEXT.encode(),
-                        filename="msa.txt",
-                        mime_type="text/plain",
-                        title="msa.txt",
-                    )
-                )
-                self.assertTrue(in_tree["labelled_text"])
-                self.assertEqual(in_tree, chipper)
 
     def test_docxodus_parser(self) -> None:
         settings = {"service_url": "http://docxodus.test/parse"}
