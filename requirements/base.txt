@@ -73,10 +73,9 @@ openai>=3.62.2,<4  # https://github.com/openai/openai-python (pydantic-ai 1.x re
 pydantic-ai-slim[openai,anthropic,google]>=1.107.10,<2  # see issue #1451 before bumping the upper bound
 # Shared extraction core. Keep this release in sync with the mypy hook.
 tabula-razer==0.1.0b2
-# The ingestion pipeline as a library. The in-tree parsers, converter and
-# thumbnailers are being replaced by adapters over it; until then
-# tests/test_doc_chipper_parity.py holds the two to the same output. Keep this
-# release in sync with the mypy hook.
+# The ingestion pipeline as a library: the in-tree parsers, converter,
+# thumbnailers and outline enricher are adapters over it
+# (docs/pipelines/doc_chipper.md). Keep this release in sync with the mypy hook.
 doc-chipper[pdf,thumbnails,text]==0.3.0
 spacy
 # preshed 3.0.14 breaks spaCy model loading during fresh CI image builds.
