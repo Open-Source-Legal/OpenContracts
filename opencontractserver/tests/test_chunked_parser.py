@@ -8,6 +8,8 @@ tested there (``tests/unit/test_chunked_parser.py``,
 is exercised end to end in ``test_doc_chipper_chunking.py``.
 """
 
+import inspect
+
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import TestCase
@@ -19,10 +21,12 @@ from doc_chipper.utils.pdf_splitting import get_pdf_page_count
 
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.base.chunked_parser import BaseChunkedParser
+from opencontractserver.pipeline.base.doc_chipper import DocChipperParser
 from opencontractserver.pipeline.base.file_types import FileTypeEnum
 from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.pipeline.parsers.docling_parser_rest import DoclingParser
 from opencontractserver.pipeline.parsers.oc_text_parser import TxtParser
+from opencontractserver.pipeline.registry import get_all_parsers_cached
 from opencontractserver.pipeline.utils import get_all_parsers
 from opencontractserver.tests.helpers import make_test_pdf
 from opencontractserver.types.dicts import OpenContractDocExport
@@ -161,6 +165,25 @@ class TestSupportsChunkingFlag(TestCase):
                     f"{expected}"
                 ),
             )
+
+
+class TestAdapterBasesAreNotParsers(TestCase):
+    """A base with no Doc Chipper parser to run is not a selectable parser."""
+
+    def test_adapter_bases_are_abstract_and_left_out_of_the_registry(self):
+        registered = {
+            definition.class_name.rsplit(".", 1)[-1]
+            for definition in get_all_parsers_cached()
+        }
+        self.assertIn(DoclingParser.__name__, registered)
+        for base in (DocChipperParser, BaseChunkedParser):
+            with self.subTest(base=base.__name__):
+                self.assertTrue(inspect.isabstract(base))
+                self.assertNotIn(base.__name__, registered)
+
+    def test_a_base_without_a_doc_chipper_parser_cannot_be_instantiated(self):
+        with self.assertRaises(TypeError):
+            BaseChunkedParser(component_settings={})  # type: ignore[abstract]
 
 
 # ======================================================================

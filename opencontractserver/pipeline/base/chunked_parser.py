@@ -16,6 +16,7 @@ where the chunks run:
 
 import io
 import logging
+from abc import abstractmethod
 from typing import Any, ClassVar, Optional, cast
 
 from django.core.files.storage import default_storage
@@ -56,7 +57,10 @@ class BaseChunkedParser(DocChipperParser):
     caps how many chunk tasks ``ingest_doc`` fans out.
     """
 
-    chipper_class: ClassVar[type[ChipperBaseChunkedParser]]
+    @property
+    @abstractmethod
+    def chipper_class(self) -> type[ChipperBaseChunkedParser]:
+        """The Doc Chipper chunked parser this adapter runs."""
 
     # Opt into the chunked parse path (overrides BaseParser default).
     supports_chunking: ClassVar[bool] = True
