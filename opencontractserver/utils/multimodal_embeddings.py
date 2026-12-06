@@ -25,7 +25,7 @@ from opencontractserver.annotations.compact_json import iter_page_annotations
 from opencontractserver.types.dicts import PawlsTokenPythonType
 from opencontractserver.types.enums import ContentModality
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
-from opencontractserver.utils.pdf_token_extraction import (
+from opencontractserver.utils.pawls_images import (
     get_image_as_base64,
     load_pawls_data,
 )

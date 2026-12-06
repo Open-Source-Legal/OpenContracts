@@ -117,13 +117,36 @@ called from `PipelineComponentBase.__init_subclass__` and
 where the scanner is blind. `AgentConfig.api_key` is `repr=False` for the same
 reason.
 
+### Doc Chipper is imported only behind the pipeline adapters (tests only)
+
+**Rule.** `import doc_chipper` / `from doc_chipper… import …` may appear only
+in modules under `opencontractserver/pipeline/` and in the modules listed,
+with a reason, in `ALLOWED_FILES`. Everything else uses the pipeline
+component, so a Doc Chipper upgrade is checked at one seam and the rest of the
+code depends on OpenContracts' own types, errors and settings.
+
+**Scope.** Every module under `opencontractserver/`, `config/` and `scripts/`
+except `opencontractserver/tests/`. Function-local imports count.
+
+**Where it fires.**
+`opencontractserver/tests/architecture/test_doc_chipper_boundary.py`
+(`SimpleTestCase`). No Django system check: the scan reads the whole tree.
+
+**Source of truth.** `opencontractserver/shared/doc_chipper_boundary_audit.py`
+— scanner, `ALLOWED_FILES`, `audit_imports`, `format_violation`.
+
+**How to fix a violation.** Call the adapter in `opencontractserver/pipeline/`
+(or add the helper you need there). If the module really must name the
+library, add it to `ALLOWED_FILES` with the reason; the test also fails on an
+entry that no longer imports Doc Chipper.
+
 ## Adding a new architecture invariant
 
 The Phase-6 invariant is the pattern. To add another:
 
 1. **Write the scanner** in `opencontractserver/shared/`
-   (`architecture_audit.py` and `log_redaction_audit.py` are the two
-   today). Pure Python — no Django imports — so it can run from
+   (`architecture_audit.py`, `log_redaction_audit.py` and
+   `doc_chipper_boundary_audit.py` today). Pure Python — no Django imports — so it can run from
    `AppConfig.ready()`, a pre-commit hook or a management command, and the
    test module only *runs* it.
 2. **Add a `format_violation`-style helper** so the failure message

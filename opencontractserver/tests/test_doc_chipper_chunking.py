@@ -45,7 +45,7 @@ from opencontractserver.tests.fixtures.pdf_generator import (
 )
 from opencontractserver.tests.helpers import make_test_pdf
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.pdf_token_extraction import load_pawls_data
+from opencontractserver.utils.pawls_images import load_pawls_data
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
