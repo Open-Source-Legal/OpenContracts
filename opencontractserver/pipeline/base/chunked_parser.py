@@ -241,6 +241,16 @@ class BaseChunkedParser(DocChipperParser):
         (with per-chunk retry and back-off), reassembles them and runs the
         post-reassembly step.
         """
-        return self.parse_bytes_with_doc_chipper(
-            pdf_bytes, mime_type=PDF_MIME_TYPE, doc_id=doc_id, **all_kwargs
-        )
+        try:
+            return self.parse_bytes_with_doc_chipper(
+                pdf_bytes, mime_type=PDF_MIME_TYPE, doc_id=doc_id, **all_kwargs
+            )
+        except IndexError as error:
+            # Doc Chipper 0.3.0 indexes the last chunk even for an empty plan.
+            with doc_chipper_errors():
+                chunks = self._chunked().plan_chunks(pdf_bytes, label=str(doc_id))
+            if not chunks:
+                raise DocumentParsingError(
+                    f"Document {doc_id} has no PDF pages", is_transient=False
+                ) from error
+            raise

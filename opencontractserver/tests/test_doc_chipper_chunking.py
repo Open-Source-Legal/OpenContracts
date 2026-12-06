@@ -21,7 +21,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase
 from django.test.utils import override_settings
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 
 from opencontractserver.documents.models import (
     Document,
@@ -176,6 +176,51 @@ class _DoclingTestCase(TestCase):
 @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
 class DoclingInProcessTests(_DoclingTestCase):
     """Eager mode skips the chord, so ``ingest_doc`` parses in this process."""
+
+    def test_zero_page_pdf_fails_permanently_without_a_request(self) -> None:
+        output = io.BytesIO()
+        PdfWriter().write(output)
+        pdf = output.getvalue()
+        document = self._document(pdf)
+        self._store(CHUNKED)
+        parser = DoclingParser()
+
+        with patch("requests.post") as post:
+            for parse in (
+                lambda: parser.parse_pdf_bytes(pdf, doc_id=document.id),
+                lambda: parser.parse_document(self.user.id, document.id),
+            ):
+                with self.assertRaises(DocumentParsingError) as raised:
+                    parse()
+                self.assertFalse(raised.exception.is_transient)
+                self.assertIn("no PDF pages", str(raised.exception))
+
+            self.assertEqual(parser.prepare_chunk_inputs(document.id), [])
+            for eager in (True, False):
+                with self.subTest(eager=eager):
+                    with patch(
+                        "opencontractserver.tasks.doc_tasks.current_app"
+                    ) as app, patch.object(ingest_doc, "retry") as retry:
+                        app.conf.task_always_eager = eager
+                        result = ingest_doc.si(
+                            user_id=self.user.id, doc_id=document.id
+                        ).apply()
+                    self.assertEqual(result.get()["status"], "failed")
+                    self.assertIn("no PDF pages", result.get()["error"])
+                    retry.assert_not_called()
+                    document.refresh_from_db()
+                    self.assertEqual(
+                        document.processing_status, DocumentProcessingStatus.FAILED
+                    )
+            post.assert_not_called()
+
+    def test_unrelated_index_error_is_not_classified_as_zero_pages(self) -> None:
+        parser = DoclingParser(component_settings=CHUNKED)
+        with patch.object(
+            parser, "parse_bytes_with_doc_chipper", side_effect=IndexError("other")
+        ):
+            with self.assertRaisesRegex(IndexError, "other"):
+                parser.parse_pdf_bytes(make_test_pdf(1))
 
     def test_small_pdf_is_one_request_named_after_the_document(self) -> None:
         document = self._document(make_test_pdf(2))

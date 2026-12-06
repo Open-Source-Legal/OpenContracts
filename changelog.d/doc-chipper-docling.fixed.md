@@ -8,3 +8,6 @@
   `pipeline/base/chunked_parser.py::BaseChunkedParser._parse_single_chunk_impl`
   now merges through `BaseParser.merge_settings_into_kwargs`, like the
   whole-document parse.
+- **Zero-page PDFs no longer trigger ingestion retries.**
+  `pipeline/base/chunked_parser.py::BaseChunkedParser.parse_pdf_bytes`
+  identifies Doc Chipper's empty chunk plan as a permanent parsing failure.
