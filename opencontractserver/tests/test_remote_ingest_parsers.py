@@ -274,6 +274,20 @@ class RemoteParserTests(SimpleTestCase):
         with self.assertRaisesRegex(ValueError, "count failed validation"):
             local_settings(component, {"credential": "secret", "count": "-2"})
 
+    def test_doc_chipper_release_is_part_of_a_delegating_parsers_identity(self):
+        """The text parse runs in Doc Chipper, which no hashed source file
+        here reflects, so a new release must invalidate its checkpoints."""
+        router = self.router({"text/plain": TXT}, {TXT: {"chunkers": ["paragraph"]}})
+        pinned = router.identity(TEXT)["implementation"]
+
+        with patch("doc_chipper.__version__", "0.0.0-next"):
+            upgraded = self.router(
+                {"text/plain": TXT}, {TXT: {"chunkers": ["paragraph"]}}
+            ).identity(TEXT)["implementation"]
+
+        self.assertEqual(pinned[:-1], upgraded[:-1])
+        self.assertNotEqual(pinned[-1], upgraded[-1])
+
     def test_txt_server_and_remote_share_offsets_and_ids(self):
         text = "Heading\n\nBody paragraph with café.\n\nFinal paragraph."
         router = self.router(

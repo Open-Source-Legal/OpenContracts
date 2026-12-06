@@ -399,7 +399,8 @@ Service revisions cannot be inferred from a mutable URL or the structural-set
 Keep identities unchanged across restarts of the same deployment; bump the
 relevant identity when an output-affecting dependency changes. Python component
 modules (including parser base classes), normalization and text reconstruction
-implementations are hashed automatically. Arbitrary imported dependencies,
+implementations are hashed automatically, and a parser that runs on Doc Chipper
+also carries the Doc Chipper release. Other imported dependencies,
 remote model changes and environment reads by enrichers cannot be discovered
 automatically. Configuration is hashed in memory; manifests contain only opaque
 keys and artifact digests, never credentials or raw settings. Artifacts contain
