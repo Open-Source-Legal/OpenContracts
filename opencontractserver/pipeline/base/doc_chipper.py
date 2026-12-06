@@ -15,14 +15,51 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, ClassVar, cast
 
+from django.conf import settings
+from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from doc_chipper.core.document import DocumentInput
 from doc_chipper.core.exceptions import DocChipperError
 from doc_chipper.core.parser import BaseParser as ChipperBaseParser
+from doc_chipper.utils.image_store import set_image_store
+from doc_chipper.utils.pdf_token_extraction import configure_image_limits
 
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.base.exceptions import DocumentParsingError
 from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.types.dicts import OpenContractDocExport
+
+
+class StorageImageStore:
+    """Where Doc Chipper puts extracted images: Django's default storage.
+
+    Without a registered store Doc Chipper inlines every image as base64 in
+    its PAWLs token, which would grow the stored PAWLs file by the size of
+    the document's images.
+    """
+
+    def save(self, path: str, data: bytes) -> str | None:
+        """Store ``data`` and return the name it was saved under, which
+        differs from ``path`` when that name was taken."""
+        return default_storage.save(path, ContentFile(data))
+
+    def load(self, path: str) -> bytes | None:
+        with default_storage.open(path, "rb") as image:
+            return image.read()
+
+
+def configure_doc_chipper() -> None:
+    """Give Doc Chipper this deployment's image storage and image limits.
+
+    Doc Chipper would otherwise read the limits from its own ``DOC_CHIPPER_*``
+    environment variables. Called from ``DocumentsConfig.ready``.
+    """
+    set_image_store(StorageImageStore())
+    configure_image_limits(
+        max_image_size_bytes=settings.MAX_IMAGE_SIZE_BYTES,
+        max_total_images_size_bytes=settings.MAX_TOTAL_IMAGES_SIZE_BYTES,
+        gc_interval_pages=settings.IMAGE_EXTRACTION_GC_INTERVAL_PAGES,
+    )
 
 
 @contextmanager

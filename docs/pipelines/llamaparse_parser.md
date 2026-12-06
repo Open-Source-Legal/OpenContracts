@@ -221,22 +221,17 @@ LlamaParse elements are mapped to OpenContracts annotation labels:
 
 ## Error Handling
 
-The parser handles errors gracefully:
+`pipeline/parsers/llamaparse_parser.py::LlamaParseParser` reads the document
+from storage; the LlamaParse call runs in [Doc Chipper](doc_chipper.md).
 
-- **Missing API Key**: Returns None with error log
-- **Document Not Found**: Returns None with error log
-- **API Errors**: Returns None with detailed error message
-- **Import Errors**: Returns None if `llama-parse` not installed
-- **Empty Results**: Returns None with warning
+- **Document or stored file not found**: `parse_document` returns `None`, with
+  an error log.
+- **Missing API key, API errors, `llama-parse` not installed, empty results**:
+  `parse_document` raises a transient `DocumentParsingError`; the cause is in
+  the Doc Chipper log line before it.
 
-Example error handling:
-
-```python
-result = parser.parse_document(user_id=1, doc_id=123)
-if result is None:
-    # Check logs for error details
-    logger.error("Parsing failed")
-```
+`ingest_doc` treats both the same way: a parse that produces nothing is
+retried and then fails the document.
 
 ## Troubleshooting
 

@@ -13,8 +13,8 @@ in-tree components onto it, one family at a time.
 | Component | Runs on |
 |---|---|
 | Text parser, text chunkers, Markdown parser | Doc Chipper |
-| Docxodus and Warp-Ingest parsers | Doc Chipper |
-| LlamaParse and Docling parsers | In-tree |
+| Docxodus, Warp-Ingest and LlamaParse parsers | Doc Chipper |
+| Docling parser | In-tree |
 | Gotenberg converter, PDF outline enricher, thumbnailers | In-tree |
 
 For the components still in-tree,
@@ -45,6 +45,22 @@ class in `chipper_class`. The adapter keeps four things in OpenContracts:
   what `ingest_doc` retries on.
 
 `opencontractserver/tests/test_doc_chipper_adapters.py` pins each of these.
+
+## Storage and limits
+
+`pipeline/base/doc_chipper.py::configure_doc_chipper` runs once at startup
+(`documents/apps.py::DocumentsConfig.ready`). It gives Doc Chipper two things
+it would otherwise take from its own defaults:
+
+- **Image storage.** `StorageImageStore` writes extracted images to Django's
+  default storage under `documents/<id>/images/`, and PAWLs image tokens carry
+  the stored path. Without it Doc Chipper inlines each image as base64.
+- **Image limits.** `MAX_IMAGE_SIZE_BYTES`, `MAX_TOTAL_IMAGES_SIZE_BYTES` and
+  `IMAGE_EXTRACTION_GC_INTERVAL_PAGES` from Django settings. Doc Chipper's
+  `DOC_CHIPPER_*` environment variables are not used.
+
+The extraction DPI is a per-parser setting (`image_dpi`), passed with the
+other settings.
 
 ## What stays in OpenContracts
 
