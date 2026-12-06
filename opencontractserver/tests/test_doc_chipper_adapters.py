@@ -8,11 +8,14 @@ reaches ``ingest_doc``.
 
 from __future__ import annotations
 
+import base64
+import io
 import os
 from dataclasses import dataclass, field
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import requests
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, TestCase
@@ -28,6 +31,8 @@ from doc_chipper.parsers.text_chunkers import (
     PARAGRAPH_CHUNK_LABEL,
     SLIDING_WINDOW_CHUNK_LABEL,
 )
+from doc_chipper.parsers.warp_ingest_parser import WARP_INGEST_API_KEY_HEADER
+from pypdf import PdfWriter
 
 from opencontractserver.documents.models import (
     Document,
@@ -45,9 +50,14 @@ from opencontractserver.pipeline.base.settings_schema import (
     PipelineSetting,
     SettingType,
 )
+from opencontractserver.pipeline.parsers.docxodus_parser import DocxodusServiceParser
 from opencontractserver.pipeline.parsers.oc_markdown_parser import MarkdownParser
 from opencontractserver.pipeline.parsers.oc_text_parser import TxtParser
+from opencontractserver.pipeline.parsers.warp_ingest_parser import WarpIngestParser
 from opencontractserver.tasks.doc_tasks import ingest_doc
+from opencontractserver.tests.test_doc_parser_warp_ingest import (
+    _sample_response as warp_response,
+)
 from opencontractserver.types.dicts import OpenContractDocExport
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -55,6 +65,13 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 User = get_user_model()
 
 TXT_PARSER_PATH = "opencontractserver.pipeline.parsers.oc_text_parser.TxtParser"
+DOCXODUS_PATH = (
+    "opencontractserver.pipeline.parsers.docxodus_parser.DocxodusServiceParser"
+)
+WARP_PATH = "opencontractserver.pipeline.parsers.warp_ingest_parser.WarpIngestParser"
+WARP_SETTINGS = {"service_url": "http://warp.test/api/parse"}
+PDF_MIME = "application/pdf"
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 TEXT = (
     "MASTER SERVICES AGREEMENT\n\n"
     "1. Term. This Agreement begins on the Effective Date and continues for "
@@ -268,16 +285,37 @@ class _IngestTestCase(TestCase):
         self.addCleanup(PipelineSettings.clear_cache)
 
     def _document(self, file_type: str, text: str, name: str) -> Document:
+        return self._create(
+            file_type, txt_extract_file=ContentFile(text.encode(), name=name)
+        )
+
+    def _source_document(self, file_type: str, data: bytes, name: str) -> Document:
+        """A document whose uploaded source file is ``data``."""
+        return self._create(file_type, pdf_file=ContentFile(data, name=name))
+
+    def _create(self, file_type: str, **files: ContentFile) -> Document:
         document = Document.objects.create(
             creator=self.user,
             title="MSA",
             description="Master agreement",
-            txt_extract_file=ContentFile(text.encode(), name=name),
             file_type=file_type,
             backend_lock=True,
+            **files,
         )
         set_permissions_for_obj_to_user(self.user, document, [PermissionTypes.CRUD])
         return document
+
+    def _store(
+        self,
+        component_settings: dict[str, dict[str, Any]],
+        preferred_parsers: dict[str, str] | None = None,
+    ) -> None:
+        settings_obj = PipelineSettings.get_instance(use_cache=False)
+        settings_obj.component_settings = component_settings
+        if preferred_parsers is not None:
+            settings_obj.preferred_parsers = preferred_parsers
+        settings_obj.save()
+        PipelineSettings.clear_cache()
 
 
 class TxtParserIngestTests(_IngestTestCase):
@@ -288,10 +326,7 @@ class TxtParserIngestTests(_IngestTestCase):
         self.document = self._document("text/plain", TEXT, "msa.txt")
 
     def _store_chunkers(self, chunkers: list[dict[str, Any]]) -> None:
-        settings_obj = PipelineSettings.get_instance(use_cache=False)
-        settings_obj.component_settings = {TXT_PARSER_PATH: {"chunkers": chunkers}}
-        settings_obj.save()
-        PipelineSettings.clear_cache()
+        self._store({TXT_PARSER_PATH: {"chunkers": chunkers}})
 
     @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
     def test_stored_chunkers_shape_the_persisted_annotations(self) -> None:
@@ -358,3 +393,229 @@ class MarkdownParserAdapterTests(_IngestTestCase):
                 "labelled_text": [],
             },
         )
+
+
+def _pdf() -> bytes:
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
+
+
+def _docxodus_response() -> dict[str, Any]:
+    """What the Docxodus service returns: camelCase, character-offset spans."""
+    return {
+        "title": "Agreement",
+        "content": "Term. Fees.",
+        "description": "",
+        "pawlsFileContent": [],
+        "pageCount": 1,
+        "docLabels": [],
+        "labelledText": [
+            {
+                "id": "p-1",
+                "annotationLabel": "Paragraph",
+                "rawText": "Term.",
+                "page": 0,
+                "annotationJson": {"start": 0, "end": 5},
+                "parentId": None,
+                "annotationType": "SPAN_LABEL",
+                "structural": True,
+            }
+        ],
+        "relationships": [],
+    }
+
+
+def _service(payload: dict[str, Any]) -> Any:
+    """Stub the parser service: every ``requests.post`` answers ``payload``."""
+    response = Mock(status_code=200, text="ok")
+    response.json.return_value = payload
+    response.raise_for_status.return_value = None
+    return patch("requests.post", return_value=response)
+
+
+def _http_error(status_code: int) -> requests.exceptions.RequestException:
+    error = requests.exceptions.RequestException(f"HTTP {status_code}")
+    error.response = Mock(status_code=status_code, text="service said no")
+    return error
+
+
+class ServiceParserAdapterTests(SimpleTestCase):
+    """Docxodus and Warp-Ingest: the request Doc Chipper sends for us."""
+
+    def test_docxodus_request_carries_settings_title_and_bytes(self) -> None:
+        parser = DocxodusServiceParser(
+            component_settings={
+                "service_url": "http://docxodus.test/parse",
+                "request_timeout": 7,
+            }
+        )
+        with _service(_docxodus_response()) as post:
+            export = parser.parse_docx_bytes(b"docx bytes", title="msa.docx")
+
+        self.assertEqual(post.call_args.args, ("http://docxodus.test/parse",))
+        self.assertEqual(post.call_args.kwargs["timeout"], 7)
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["filename"], "msa.docx")
+        self.assertEqual(base64.b64decode(sent["docx_base64"]), b"docx bytes")
+        self.assertEqual(export["content"], "Term. Fees.")
+        self.assertEqual(export["labelled_text"][0]["annotation_type"], "SPAN_LABEL")
+        self.assertEqual(
+            export["labelled_text"][0]["annotation_json"], {"start": 0, "end": 5}
+        )
+
+    def test_warp_request_carries_settings_title_and_bytes(self) -> None:
+        pdf = _pdf()
+        parser = WarpIngestParser(
+            component_settings={
+                "service_url": "http://warp.test/api/parse",
+                "api_key": "worker-key",
+                "apply_ocr": True,
+                "request_timeout": 9,
+            }
+        )
+        with _service(warp_response()) as post:
+            export = parser.parse_pdf_bytes(pdf, title="msa")
+
+        self.assertEqual(post.call_args.args, ("http://warp.test/api/parse",))
+        kwargs = post.call_args.kwargs
+        self.assertEqual(kwargs["timeout"], 9)
+        self.assertEqual(kwargs["headers"][WARP_INGEST_API_KEY_HEADER], "worker-key")
+        self.assertEqual(kwargs["params"]["apply_ocr"], "true")
+        self.assertEqual(kwargs["files"]["file"], ("msa.pdf", pdf, PDF_MIME))
+        self.assertEqual(export["page_count"], 1)
+        self.assertEqual(len(export["labelled_text"]), 1)
+
+    def test_untitled_uploads_are_named_after_the_document_id(self) -> None:
+        settings = {"service_url": "http://parser.test/parse"}
+        with _service(_docxodus_response()) as post:
+            DocxodusServiceParser(component_settings=settings).parse_docx_bytes(
+                b"docx bytes", doc_id=7
+            )
+        self.assertEqual(post.call_args.kwargs["json"]["filename"], "doc_7.docx")
+
+        with _service(warp_response()) as post:
+            WarpIngestParser(component_settings=settings).parse_pdf_bytes(
+                _pdf(), doc_id=7
+            )
+        self.assertEqual(post.call_args.kwargs["files"]["file"][0], "doc_7.pdf")
+
+    def test_service_failures_keep_their_retry_classification(self) -> None:
+        settings = {"service_url": "http://parser.test/parse"}
+        parses = {
+            "docxodus": lambda: DocxodusServiceParser(
+                component_settings=settings
+            ).parse_docx_bytes(b"docx bytes"),
+            "warp": lambda: WarpIngestParser(
+                component_settings=settings
+            ).parse_pdf_bytes(_pdf()),
+        }
+        failures = [
+            (requests.exceptions.Timeout("slow"), True),
+            (_http_error(429), True),
+            (_http_error(503), True),
+            (_http_error(400), False),
+        ]
+        for name, parse in parses.items():
+            for failure, is_transient in failures:
+                with self.subTest(parser=name, failure=str(failure)):
+                    with patch("requests.post", side_effect=failure):
+                        with self.assertRaises(DocumentParsingError) as raised:
+                            parse()
+                    self.assertIs(raised.exception.is_transient, is_transient)
+
+
+class ServiceParserIngestTests(_IngestTestCase):
+    """``ingest_doc`` → storage read → Doc Chipper → ``save_parsed_data``."""
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+    def test_docx_ingest_persists_the_services_spans(self) -> None:
+        document = self._source_document(DOCX_MIME, b"docx bytes", "msa.docx")
+        self._store({DOCXODUS_PATH: {"service_url": "http://docxodus.test/parse"}})
+
+        with _service(_docxodus_response()) as post:
+            result = ingest_doc.si(user_id=self.user.id, doc_id=document.id).apply()
+
+        self.assertEqual(result.get()["status"], "success")
+        self.assertEqual(post.call_args.args, ("http://docxodus.test/parse",))
+        sent = post.call_args.kwargs["json"]
+        self.assertEqual(sent["filename"], "MSA")
+        self.assertEqual(base64.b64decode(sent["docx_base64"]), b"docx bytes")
+
+        document.refresh_from_db()
+        assert document.structural_annotation_set is not None
+        (annotation,) = document.structural_annotation_set.structural_annotations.all()
+        self.assertEqual(annotation.raw_text, "Term.")
+        self.assertEqual(annotation.annotation_type, "SPAN_LABEL")
+        self.assertEqual(annotation.json, {"start": 0, "end": 5})
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+    def test_pdf_ingest_through_warp_persists_the_services_tokens(self) -> None:
+        pdf = _pdf()
+        document = self._source_document(PDF_MIME, pdf, "msa.pdf")
+        self._store(
+            {WARP_PATH: WARP_SETTINGS},
+            preferred_parsers={PDF_MIME: WARP_PATH},
+        )
+
+        with _service(warp_response()) as post:
+            result = ingest_doc.si(user_id=self.user.id, doc_id=document.id).apply()
+
+        self.assertEqual(result.get()["status"], "success")
+        self.assertEqual(post.call_args.args, ("http://warp.test/api/parse",))
+        self.assertEqual(
+            post.call_args.kwargs["files"]["file"], ("MSA.pdf", pdf, PDF_MIME)
+        )
+
+        document.refresh_from_db()
+        self.assertEqual(document.page_count, 1)
+        assert document.structural_annotation_set is not None
+        (annotation,) = document.structural_annotation_set.structural_annotations.all()
+        self.assertEqual(annotation.raw_text, "Sample document content")
+        self.assertEqual(annotation.annotation_type, "TOKEN_LABEL")
+
+    def test_a_pdf_with_no_stored_file_fails_permanently(self) -> None:
+        document = self._create(PDF_MIME)
+
+        with self.assertRaises(DocumentParsingError) as raised:
+            WarpIngestParser(component_settings=WARP_SETTINGS).parse_document(
+                self.user.id, document.id
+            )
+
+        self.assertFalse(raised.exception.is_transient)
+
+    def test_an_oversized_pdf_is_rejected_before_it_is_read(self) -> None:
+        """Warp-Ingest takes the whole file in one request, so the size limit
+        is checked on storage metadata before any bytes are buffered."""
+        document = self._source_document(PDF_MIME, _pdf(), "msa.pdf")
+        parser = WarpIngestParser(
+            component_settings={**WARP_SETTINGS, "max_file_size_mb": 1}
+        )
+        storage = (
+            "opencontractserver.pipeline.parsers.warp_ingest_parser.default_storage"
+        )
+
+        with patch(f"{storage}.size", return_value=2 * 1024 * 1024), patch(
+            f"{storage}.open"
+        ) as open_file, patch("requests.post") as post:
+            with self.assertRaises(DocumentParsingError) as raised:
+                parser.parse_document(self.user.id, document.id)
+
+        self.assertFalse(raised.exception.is_transient)
+        self.assertIn("exceeding the 1 MB Warp-Ingest limit", str(raised.exception))
+        open_file.assert_not_called()
+        post.assert_not_called()
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+    def test_a_rejected_request_fails_the_document_without_a_retry(self) -> None:
+        document = self._source_document(DOCX_MIME, b"docx bytes", "msa.docx")
+        self._store({DOCXODUS_PATH: {"service_url": "http://docxodus.test/parse"}})
+
+        with patch("requests.post", side_effect=_http_error(400)) as post:
+            ingest_doc.si(user_id=self.user.id, doc_id=document.id).apply()
+
+        self.assertEqual(post.call_count, 1)
+        document.refresh_from_db()
+        self.assertEqual(document.processing_status, DocumentProcessingStatus.FAILED)

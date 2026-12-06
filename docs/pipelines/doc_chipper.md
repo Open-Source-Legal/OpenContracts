@@ -13,7 +13,8 @@ in-tree components onto it, one family at a time.
 | Component | Runs on |
 |---|---|
 | Text parser, text chunkers, Markdown parser | Doc Chipper |
-| Docxodus, Warp-Ingest, LlamaParse, Docling parsers | In-tree |
+| Docxodus and Warp-Ingest parsers | Doc Chipper |
+| LlamaParse and Docling parsers | In-tree |
 | Gotenberg converter, PDF outline enricher, thumbnailers | In-tree |
 
 For the components still in-tree,
@@ -34,7 +35,11 @@ class in `chipper_class`. The adapter keeps four things in OpenContracts:
   explicitly, with an empty environment.
 - **Settings precedence.** `BaseParser.parse_document` lets stored settings win
   over call kwargs (issue #2115). Doc Chipper receives the merged result.
-- **Reading the document** from storage (`document_input`).
+- **Reading the document** from storage. A parser with a database-free bytes
+  entry point (`parse_docx_bytes`, `parse_pdf_bytes`, which the remote ingest
+  worker also calls) goes through `parse_bytes_with_doc_chipper`; the others
+  use `document_input`. Storage-level guards stay here too, such as
+  Warp-Ingest's size check before the file is read.
 - **The error type.** `doc_chipper_errors` re-raises a Doc Chipper error as
   `DocumentParsingError` with the same message and `is_transient`, which is
   what `ingest_doc` retries on.
