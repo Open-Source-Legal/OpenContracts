@@ -684,6 +684,50 @@ class HostConfigurationTests(SimpleTestCase):
         self.assertTrue(stored_bytes)
         self.assertEqual(StorageImageStore().load(token["image_path"]), stored_bytes)
 
+    def test_an_image_over_the_configured_limit_is_not_extracted(self) -> None:
+        """The limits must bind extraction, not merely be recorded."""
+        pdf = create_pdf_with_image()
+        storage_path = "documents/doc-chipper-limit-test/images"
+        self.addCleanup(self._delete_stored_images, storage_path)
+
+        with override_settings(MAX_IMAGE_SIZE_BYTES=1):
+            configure_doc_chipper()
+            over_limit = chipper_images.extract_images_from_pdf(
+                pdf, storage_path=storage_path
+            )
+        configure_doc_chipper()
+        within_limit = chipper_images.extract_images_from_pdf(
+            pdf, storage_path=storage_path
+        )
+
+        self.assertEqual([t for tokens in over_limit.values() for t in tokens], [])
+        self.assertEqual(
+            len([t for tokens in within_limit.values() for t in tokens]), 1
+        )
+
+    def test_a_second_extraction_keeps_the_first_images_readable(self) -> None:
+        """Re-parsing a document saves under a new name instead of replacing
+        the file an earlier PAWLs token still points at."""
+        store = StorageImageStore()
+        path = "documents/doc-chipper-reparse-test/images/page_0_img_0.jpg"
+
+        first = store.save(path, b"first parse")
+        second = store.save(path, b"second parse")
+        assert first is not None and second is not None
+        self.addCleanup(default_storage.delete, first)
+        self.addCleanup(default_storage.delete, second)
+
+        self.assertEqual(first, path)
+        self.assertNotEqual(second, first)
+        self.assertEqual(store.load(first), b"first parse")
+        self.assertEqual(store.load(second), b"second parse")
+
+    @staticmethod
+    def _delete_stored_images(storage_path: str) -> None:
+        if default_storage.exists(storage_path):
+            for name in default_storage.listdir(storage_path)[1]:
+                default_storage.delete(f"{storage_path}/{name}")
+
 
 def _llamaparse_result() -> list[dict[str, Any]]:
     """LlamaParse's JSON for a one-page document with a title and a paragraph."""
