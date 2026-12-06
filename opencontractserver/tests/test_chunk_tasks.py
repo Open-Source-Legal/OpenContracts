@@ -4,6 +4,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.test import TestCase, override_settings
+from doc_chipper.utils.pdf_splitting import get_pdf_page_count
 
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.chunk_artifacts import (
@@ -22,7 +23,6 @@ from opencontractserver.tests.test_chunked_parser import (
     _FakeChunkedParser,
     _make_chunk_result,
 )
-from opencontractserver.utils.pdf_splitting import get_pdf_page_count
 
 User = get_user_model()
 

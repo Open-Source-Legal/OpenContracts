@@ -112,6 +112,11 @@ class DocChipperParser(BaseParser, ABC):
         settings = (
             dataclasses.asdict(self.settings) if self.settings is not None else {}
         )
+        # A setting OpenContracts alone uses (``max_chord_tasks``) stays here.
+        chipper_schema = getattr(self.chipper_class, "Settings", None)
+        if dataclasses.is_dataclass(chipper_schema):
+            known = {field.name for field in dataclasses.fields(chipper_schema)}
+            settings = {k: v for k, v in settings.items() if k in known}
         return self.chipper_class(component_settings=settings, environ={})
 
     def parse_with_doc_chipper(

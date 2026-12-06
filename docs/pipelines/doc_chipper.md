@@ -14,7 +14,7 @@ in-tree components onto it, one family at a time.
 |---|---|
 | Text parser, text chunkers, Markdown parser | Doc Chipper |
 | Docxodus, Warp-Ingest and LlamaParse parsers | Doc Chipper |
-| Docling parser | In-tree |
+| Docling parser, chunk planning and reassembly, PDF splitting | Doc Chipper |
 | Gotenberg converter, PDF outline enricher, thumbnailers | In-tree |
 
 For the components still in-tree,
@@ -68,6 +68,7 @@ other settings.
 |---|---|
 | Persisting an export (labels, annotations, relationships, PAWLs) | `pipeline/base/parser.py::BaseParser.save_parsed_data` |
 | Celery orchestration, retries, document status | `tasks/doc_tasks.py::ingest_doc`, `tasks/chunk_tasks.py` |
+| Chunk fan-out across Celery tasks, scratch storage | `pipeline/base/chunked_parser.py::BaseChunkedParser`, `pipeline/chunk_artifacts.py` |
 | Settings stored in the database | `documents/models.py::PipelineSettings` |
 | Component registry (also embedders, rerankers, LLM and authority providers) | `pipeline/registry.py` |
 | Embedders, rerankers, post-processors | `pipeline/embedders/`, `pipeline/rerankers/`, `pipeline/post_processors/` |

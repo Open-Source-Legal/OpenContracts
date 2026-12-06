@@ -297,14 +297,6 @@ DEFAULT_MAX_CONCURRENT_CHUNKS = 3
 # max_concurrent_chunks must never silently change which documents fan out.
 DEFAULT_MAX_CHORD_TASKS = 10
 
-# Per-chunk retry limit (within the parser, before raising to Celery).
-DEFAULT_CHUNK_RETRY_LIMIT = 1
-
-# Maximum backoff sleep (seconds) between per-chunk retries.
-# Caps the exponential backoff (5s * 2^attempt) so that increasing
-# chunk_retry_limit doesn't block Celery workers excessively.
-MAX_CHUNK_RETRY_BACKOFF_SECONDS = 30
-
 # Storage namespace prefix for transient per-document chunk-parse artifacts
 # (input chunk PDFs and output result JSON exchanged across the Celery fan-out).
 CHUNK_SCRATCH_PREFIX = "chunk_scratch"

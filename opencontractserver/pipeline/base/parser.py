@@ -70,26 +70,10 @@ class BaseParser(PipelineComponentBase, ABC):
         """
         pass
 
-    def parse_document(
-        self, user_id: int, doc_id: int, **direct_kwargs
-    ) -> Optional[OpenContractDocExport]:
-        """
-        Parses a document, automatically injecting settings from PIPELINE_SETTINGS.
-
-        Args:
-            user_id (int): ID of the user.
-            doc_id (int): ID of the document to parse.
-            **direct_kwargs: Arbitrary keyword arguments that may be provided
-                             for specific parser functionalities at call time.
-                             At the one production call site
-                             (``doc_tasks._resolve_parser_for_ingest``), this is
-                             always ``PipelineSettings.get_parser_kwargs(...)``
-                             — the legacy, seed-only ``parser_kwargs`` channel
-                             with no admin GUI editor today (see issue #2120).
-
-        Returns:
-            Optional[OpenContractDocExport]: The parsed document data, or None if parsing failed.
-        """
+    def merge_settings_into_kwargs(
+        self, direct_kwargs: dict[str, Any]
+    ) -> dict[str, Any]:
+        """The kwargs a parse runs with: ``direct_kwargs`` under stored settings."""
         # Merge component settings with direct kwargs. ``get_component_settings()``
         # (the schema-validated, superuser-GUI-editable "Advanced Settings" /
         # component-config channel) WINS on key collisions — not
@@ -117,10 +101,32 @@ class BaseParser(PipelineComponentBase, ABC):
         # this guard that empty placeholder would silently clobber the real
         # secret on every parse.
         component_settings = self.get_component_settings()
-        merged_kwargs = {
+        return {
             **direct_kwargs,
             **{k: v for k, v in component_settings.items() if v not in (None, "")},
         }
+
+    def parse_document(
+        self, user_id: int, doc_id: int, **direct_kwargs
+    ) -> Optional[OpenContractDocExport]:
+        """
+        Parses a document, automatically injecting settings from PIPELINE_SETTINGS.
+
+        Args:
+            user_id (int): ID of the user.
+            doc_id (int): ID of the document to parse.
+            **direct_kwargs: Arbitrary keyword arguments that may be provided
+                             for specific parser functionalities at call time.
+                             At the one production call site
+                             (``doc_tasks._resolve_parser_for_ingest``), this is
+                             always ``PipelineSettings.get_parser_kwargs(...)``
+                             — the legacy, seed-only ``parser_kwargs`` channel
+                             with no admin GUI editor today (see issue #2120).
+
+        Returns:
+            Optional[OpenContractDocExport]: The parsed document data, or None if parsing failed.
+        """
+        merged_kwargs = self.merge_settings_into_kwargs(direct_kwargs)
         logger.info(
             f"Calling _parse_document_impl for doc_id {doc_id} with merged kwargs: "
             f"{redact_sensitive_kwargs(merged_kwargs)}"

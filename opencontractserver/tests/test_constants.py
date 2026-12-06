@@ -33,13 +33,11 @@ from opencontractserver.constants.corpus_actions import (
     TRIGGER_DESCRIPTIONS,
 )
 from opencontractserver.constants.document_processing import (
-    DEFAULT_CHUNK_RETRY_LIMIT,
     DEFAULT_DOCUMENT_PATH_PREFIX,
     DEFAULT_MAX_CONCURRENT_CHUNKS,
     DEFAULT_MAX_PAGES_PER_CHUNK,
     DEFAULT_MIN_PAGES_FOR_CHUNKING,
     EMBEDDING_BATCH_SIZE,
-    MAX_CHUNK_RETRY_BACKOFF_SECONDS,
     MAX_FILENAME_LENGTH,
     MAX_PROCESSING_ERROR_DISPLAY_LENGTH,
     MAX_PROCESSING_ERROR_LENGTH,
@@ -250,10 +248,6 @@ class TestDocumentProcessingConstants(TestCase):
         self.assertGreater(DEFAULT_MIN_PAGES_FOR_CHUNKING, DEFAULT_MAX_PAGES_PER_CHUNK)
         self.assertIsInstance(DEFAULT_MAX_CONCURRENT_CHUNKS, int)
         self.assertGreater(DEFAULT_MAX_CONCURRENT_CHUNKS, 0)
-        self.assertIsInstance(DEFAULT_CHUNK_RETRY_LIMIT, int)
-        self.assertGreaterEqual(DEFAULT_CHUNK_RETRY_LIMIT, 0)
-        self.assertIsInstance(MAX_CHUNK_RETRY_BACKOFF_SECONDS, int)
-        self.assertGreater(MAX_CHUNK_RETRY_BACKOFF_SECONDS, 0)
 
 
 class TestModerationConstants(TestCase):
