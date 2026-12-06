@@ -15,9 +15,12 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
+import doc_chipper.utils.pdf_token_extraction as chipper_images
 import requests
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import override_settings
 from doc_chipper.core.document import DocumentInput
@@ -32,6 +35,7 @@ from doc_chipper.parsers.text_chunkers import (
     SLIDING_WINDOW_CHUNK_LABEL,
 )
 from doc_chipper.parsers.warp_ingest_parser import WARP_INGEST_API_KEY_HEADER
+from doc_chipper.utils.image_store import get_image_store
 from pypdf import PdfWriter
 
 from opencontractserver.documents.models import (
@@ -41,6 +45,8 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.pipeline.base.doc_chipper import (
     DocChipperParser,
+    StorageImageStore,
+    configure_doc_chipper,
     doc_chipper_errors,
     document_input,
 )
@@ -51,15 +57,18 @@ from opencontractserver.pipeline.base.settings_schema import (
     SettingType,
 )
 from opencontractserver.pipeline.parsers.docxodus_parser import DocxodusServiceParser
+from opencontractserver.pipeline.parsers.llamaparse_parser import LlamaParseParser
 from opencontractserver.pipeline.parsers.oc_markdown_parser import MarkdownParser
 from opencontractserver.pipeline.parsers.oc_text_parser import TxtParser
 from opencontractserver.pipeline.parsers.warp_ingest_parser import WarpIngestParser
 from opencontractserver.tasks.doc_tasks import ingest_doc
+from opencontractserver.tests.fixtures.pdf_generator import create_pdf_with_image
 from opencontractserver.tests.test_doc_parser_warp_ingest import (
     _sample_response as warp_response,
 )
 from opencontractserver.types.dicts import OpenContractDocExport
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.pdf_token_extraction import load_pawls_data
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -69,6 +78,9 @@ DOCXODUS_PATH = (
     "opencontractserver.pipeline.parsers.docxodus_parser.DocxodusServiceParser"
 )
 WARP_PATH = "opencontractserver.pipeline.parsers.warp_ingest_parser.WarpIngestParser"
+LLAMAPARSE_PATH = (
+    "opencontractserver.pipeline.parsers.llamaparse_parser.LlamaParseParser"
+)
 WARP_SETTINGS = {"service_url": "http://warp.test/api/parse"}
 PDF_MIME = "application/pdf"
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -619,3 +631,140 @@ class ServiceParserIngestTests(_IngestTestCase):
         self.assertEqual(post.call_count, 1)
         document.refresh_from_db()
         self.assertEqual(document.processing_status, DocumentProcessingStatus.FAILED)
+
+
+class HostConfigurationTests(SimpleTestCase):
+    """What ``DocumentsConfig.ready`` hands Doc Chipper: storage and limits."""
+
+    def setUp(self) -> None:
+        self.addCleanup(configure_doc_chipper)
+
+    def test_startup_registers_default_storage_and_the_configured_limits(self) -> None:
+        self.assertIsInstance(get_image_store(), StorageImageStore)
+        self.assertEqual(
+            (
+                chipper_images.MAX_IMAGE_SIZE_BYTES,
+                chipper_images.MAX_TOTAL_IMAGES_SIZE_BYTES,
+                chipper_images.IMAGE_EXTRACTION_GC_INTERVAL_PAGES,
+            ),
+            (
+                settings.MAX_IMAGE_SIZE_BYTES,
+                settings.MAX_TOTAL_IMAGES_SIZE_BYTES,
+                settings.IMAGE_EXTRACTION_GC_INTERVAL_PAGES,
+            ),
+        )
+
+    def test_limits_follow_django_settings(self) -> None:
+        with override_settings(
+            MAX_IMAGE_SIZE_BYTES=123,
+            MAX_TOTAL_IMAGES_SIZE_BYTES=456,
+            IMAGE_EXTRACTION_GC_INTERVAL_PAGES=0,
+        ):
+            configure_doc_chipper()
+
+            self.assertEqual(chipper_images.MAX_IMAGE_SIZE_BYTES, 123)
+            self.assertEqual(chipper_images.MAX_TOTAL_IMAGES_SIZE_BYTES, 456)
+            self.assertEqual(chipper_images.IMAGE_EXTRACTION_GC_INTERVAL_PAGES, 0)
+
+    def test_extracted_images_are_stored_not_inlined(self) -> None:
+        pdf = create_pdf_with_image()
+
+        images_by_page = chipper_images.extract_images_from_pdf(
+            pdf, storage_path="documents/doc-chipper-test/images"
+        )
+
+        (token,) = (token for tokens in images_by_page.values() for token in tokens)
+        self.addCleanup(default_storage.delete, token["image_path"])
+        self.assertNotIn("base64_data", token)
+        self.assertTrue(
+            token["image_path"].startswith("documents/doc-chipper-test/images/page_0_")
+        )
+        with default_storage.open(token["image_path"], "rb") as stored:
+            stored_bytes = stored.read()
+        self.assertTrue(stored_bytes)
+        self.assertEqual(StorageImageStore().load(token["image_path"]), stored_bytes)
+
+
+def _llamaparse_result() -> list[dict[str, Any]]:
+    """LlamaParse's JSON for a one-page document with a title and a paragraph."""
+    return [
+        {
+            "pages": [
+                {
+                    "text": "Agreement. The parties agree.",
+                    "width": 612,
+                    "height": 792,
+                    "items": [
+                        {
+                            "type": "title",
+                            "text": "Agreement",
+                            "bBox": {"x": 61.2, "y": 39.6, "w": 489.6, "h": 39.6},
+                        },
+                        {
+                            "type": "paragraph",
+                            "text": "The parties agree.",
+                            "bBox": {"x": 61.2, "y": 118.8, "w": 489.6, "h": 79.2},
+                        },
+                    ],
+                }
+            ]
+        }
+    ]
+
+
+class LlamaParseAdapterTests(_IngestTestCase):
+    def _configure(self) -> None:
+        settings_obj = PipelineSettings.get_instance(use_cache=False)
+        settings_obj.preferred_parsers = {PDF_MIME: LLAMAPARSE_PATH}
+        settings_obj.set_secrets({LLAMAPARSE_PATH: {"api_key": "llx-test-key"}})
+        settings_obj.save()
+        PipelineSettings.clear_cache()
+
+    @override_settings(CELERY_TASK_ALWAYS_EAGER=True)
+    def test_pdf_ingest_persists_layout_and_stores_images(self) -> None:
+        document = self._source_document(PDF_MIME, create_pdf_with_image(), "msa.pdf")
+        self._configure()
+
+        with patch("llama_parse.LlamaParse") as llama_parse:
+            llama_parse.return_value.get_json_result.return_value = _llamaparse_result()
+            result = ingest_doc.si(user_id=self.user.id, doc_id=document.id).apply()
+
+        self.assertEqual(result.get()["status"], "success")
+        self.assertEqual(llama_parse.call_args.kwargs["api_key"], "llx-test-key")
+        (uploaded_path,) = llama_parse.return_value.get_json_result.call_args.args
+        self.assertTrue(uploaded_path.endswith(".pdf"))
+
+        document.refresh_from_db()
+        assert document.structural_annotation_set is not None
+        self.assertEqual(
+            sorted(
+                annotation.raw_text
+                for annotation in (
+                    document.structural_annotation_set.structural_annotations.all()
+                )
+            ),
+            ["Agreement", "The parties agree."],
+        )
+        image_tokens = [
+            token
+            for page in load_pawls_data(document) or []
+            for token in page["tokens"]
+            if token.get("is_image")
+        ]
+        self.assertTrue(image_tokens)
+        for token in image_tokens:
+            self.addCleanup(default_storage.delete, token["image_path"])
+            self.assertNotIn("base64_data", token)
+            self.assertTrue(
+                token["image_path"].startswith(f"documents/{document.id}/images/")
+            )
+            self.assertTrue(default_storage.exists(token["image_path"]))
+
+    def test_a_missing_document_or_file_parses_to_nothing(self) -> None:
+        self._configure()
+        parser = LlamaParseParser()
+
+        self.assertIsNone(parser._parse_document_impl(self.user.id, 987654321))
+        self.assertIsNone(
+            parser._parse_document_impl(self.user.id, self._create(PDF_MIME).id)
+        )
