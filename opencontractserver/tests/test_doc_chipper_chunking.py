@@ -254,6 +254,23 @@ class DoclingInProcessTests(_DoclingTestCase):
         document.refresh_from_db()
         self.assertEqual(document.processing_status, DocumentProcessingStatus.FAILED)
 
+    def test_a_document_without_a_pdf_fails_before_any_request(self) -> None:
+        document = Document.objects.create(
+            creator=self.user, title="No file", file_type=PDF_MIME, backend_lock=True
+        )
+        self._store(CHUNKED)
+
+        with self.assertRaises(DocumentParsingError) as raised:
+            DoclingParser().parse_document(self.user.id, document.id)
+        self.assertIs(raised.exception.is_transient, False)
+
+        with patch("requests.post") as post:
+            ingest_doc.si(user_id=self.user.id, doc_id=document.id).apply()
+
+        post.assert_not_called()
+        document.refresh_from_db()
+        self.assertEqual(document.processing_status, DocumentProcessingStatus.FAILED)
+
 
 @override_settings(CELERY_TASK_ALWAYS_EAGER=True, CELERY_TASK_EAGER_PROPAGATES=True)
 class DoclingChunkTaskTests(_DoclingTestCase):
