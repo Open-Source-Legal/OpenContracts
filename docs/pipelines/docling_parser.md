@@ -229,6 +229,10 @@ A failed request raises `DocumentParsingError` with `is_transient` set:
 - **Other 4xx**: permanent; the document fails at once.
 - **A 5xx whose body names a Docling conversion failure** (an unparseable
   PDF): permanent, so a bad file is not retried against a struggling service.
+- **No PDF, an unreadable PDF, a PDF with no pages, or an invalid chunk
+  setting**: permanent, raised before any request is sent. `ingest_doc` fails
+  the document without a retry whether it parses in one task or plans a chunk
+  fan-out first (`tasks/doc_tasks.py::_fail_ingest`).
 
 ## Performance Considerations
 
