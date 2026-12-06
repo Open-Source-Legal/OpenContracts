@@ -10,3 +10,9 @@
   `tests/test_pipeline_hardening.py::TestIsTransientHttpStatus` (3) and the
   converter and thumbnail cases of `tests/test_doc_chipper_parity.py` (3),
   which compared the in-tree code with Doc Chipper's.
+- Dead thumbnail helpers: the `opencontractserver/thumbnails/` package
+  (`txt.py::text_thumbnail_from_bytes` had no caller, `fallback.py` held only
+  a comment) and `utils/files.py::create_text_thumbnail`, whose last callers
+  were the text and DOCX thumbnailers, with `tests/test_text_thumbnails.py`
+  (7); the function and the same tests live in Doc Chipper
+  (`doc_chipper.utils.files`).
