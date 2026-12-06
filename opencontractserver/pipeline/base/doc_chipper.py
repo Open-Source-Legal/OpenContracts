@@ -13,7 +13,7 @@ import dataclasses
 from abc import ABC
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, ClassVar, Optional, cast
+from typing import Any, ClassVar, cast
 
 from doc_chipper.core.document import DocumentInput
 from doc_chipper.core.exceptions import DocChipperError
@@ -79,7 +79,7 @@ class DocChipperParser(BaseParser, ABC):
 
     def parse_with_doc_chipper(
         self, document: DocumentInput, **all_kwargs: Any
-    ) -> OpenContractDocExport | None:
+    ) -> OpenContractDocExport:
         """Parse ``document`` with the kwargs ``parse_document`` merged.
 
         Doc Chipper lets call kwargs win over its component settings. The
@@ -88,4 +88,30 @@ class DocChipperParser(BaseParser, ABC):
         """
         with doc_chipper_errors():
             export = self.doc_chipper_component().parse_document(document, **all_kwargs)
-        return cast(Optional[OpenContractDocExport], export)
+        return cast(OpenContractDocExport, export)
+
+    def parse_bytes_with_doc_chipper(
+        self,
+        data: bytes,
+        *,
+        mime_type: str,
+        title: str = "",
+        doc_id: int = 0,
+        **all_kwargs: Any,
+    ) -> OpenContractDocExport:
+        """Parse source bytes that come without a ``Document`` row.
+
+        This is the database-free entry point: ``_parse_document_impl`` calls
+        it after reading storage, and the remote ingest worker calls it with
+        bytes it read itself.
+        """
+        return self.parse_with_doc_chipper(
+            DocumentInput(
+                data=data,
+                filename=title or f"doc_{doc_id}",
+                mime_type=mime_type,
+                title=title,
+                document_id=str(doc_id),
+            ),
+            **all_kwargs,
+        )

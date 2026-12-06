@@ -44,8 +44,11 @@ sequenceDiagram
 
 ## Implementation
 
-- Parser: `opencontractserver/pipeline/parsers/warp_ingest_parser.py::WarpIngestParser`
-- Base class: `opencontractserver/pipeline/base/parser.py::BaseParser`
+- Parser: `opencontractserver/pipeline/parsers/warp_ingest_parser.py::WarpIngestParser`.
+  It owns the settings schema, the storage read and the size guard. The REST
+  client is [Doc Chipper](doc_chipper.md)'s
+  `doc_chipper.parsers.warp_ingest_parser.WarpIngestParser`.
+- Base class: `opencontractserver/pipeline/base/doc_chipper.py::DocChipperParser`
   (non-chunked — see [Chunking](#why-not-chunked) below)
 - Auto-discovered by `opencontractserver/pipeline/registry.py`; no manual
   registration needed.
@@ -187,14 +190,21 @@ ingestion pipeline uses to decide whether to retry:
 - **4xx** (e.g. `415` unsupported media type, `401` bad key, `422` both
   `apply_ocr` and `disable_ocr` set) → permanent (no retry).
 - **408 / 429** (service busy) and **5xx** → transient. The same rule applies to
-  every parser and converter
-  (`opencontractserver/pipeline/base/exceptions.py::is_transient_http_status`).
+  every parser and converter (Doc Chipper's
+  `doc_chipper.core.exceptions.is_transient_http_status`; the in-tree Docling
+  and Gotenberg clients use
+  `opencontractserver/pipeline/base/exceptions.py::is_transient_http_status`).
 - A `apply_ocr` + `disable_ocr` conflict is caught client-side and fails fast
   (permanent) before any HTTP call.
 
 ## Testing
 
-- Unit tests (mocked HTTP): `opencontractserver/tests/test_doc_parser_warp_ingest.py`
+- Request, response and error handling (mocked HTTP): Doc Chipper's
+  `tests/unit/test_warp_ingest_parser.py`
+- Adapter seam, storage guards and ingestion:
+  `opencontractserver/tests/test_doc_chipper_adapters.py`
+- Settings defaults and persisting an export:
+  `opencontractserver/tests/test_doc_parser_warp_ingest.py`
 - End-to-end smoke test against the real container:
   `docs/test_scripts/warp_ingest_parser_smoke_test.md`
 

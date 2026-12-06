@@ -665,9 +665,7 @@ class ExportValidationTests(SimpleTestCase):
         )
 
     def test_docx_container_span_text_is_exact_without_changing_heading_text(self):
-        from opencontractserver.pipeline.parsers.docxodus_parser import (
-            DocxodusServiceParser,
-        )
+        from doc_chipper.parsers.docxodus_parser import DocxodusServiceParser
 
         export = span_export()
         export["labelled_text"][0]["rawText"] = ""

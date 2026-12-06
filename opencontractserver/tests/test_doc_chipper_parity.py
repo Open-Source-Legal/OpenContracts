@@ -25,8 +25,6 @@ from doc_chipper.converters.gotenberg_converter import (
 )
 from doc_chipper.core.document import DocumentInput
 from doc_chipper.parsers.docling_parser_rest import DoclingParser as ChipperDocling
-from doc_chipper.parsers.docxodus_parser import DocxodusServiceParser as ChipperDocxodus
-from doc_chipper.parsers.warp_ingest_parser import WarpIngestParser as ChipperWarp
 from doc_chipper.thumbnailers.pdf_thumbnailer import (
     PdfThumbnailGenerator as ChipperPdfThumbnail,
 )
@@ -40,8 +38,6 @@ from opencontractserver.pipeline.file_converters.gotenberg_converter import (
     GotenbergFileConverter,
 )
 from opencontractserver.pipeline.parsers.docling_parser_rest import DoclingParser
-from opencontractserver.pipeline.parsers.docxodus_parser import DocxodusServiceParser
-from opencontractserver.pipeline.parsers.warp_ingest_parser import WarpIngestParser
 from opencontractserver.pipeline.thumbnailers.pdf_thumbnailer import (
     PdfThumbnailGenerator,
 )
@@ -50,7 +46,6 @@ from opencontractserver.pipeline.thumbnailers.text_thumbnailer import (
 )
 
 DOC_ID = 7
-DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 TEXT = (
     "MASTER SERVICES AGREEMENT\n\n"
     "1. Term. This Agreement begins on the Effective Date and continues for "
@@ -113,48 +108,6 @@ def _docling_response(page_count: int) -> dict[str, Any]:
     }
 
 
-def _warp_response() -> dict[str, Any]:
-    export = _docling_response(1)
-    return {
-        "page_dim": [[612, 792]],
-        "num_pages": 1,
-        "result": {
-            "title": "Agreement",
-            "content": export["content"],
-            "description": "",
-            "pawls_file_content": export["pawlsFileContent"],
-            "page_count": 1,
-            "doc_labels": [],
-            "labelled_text": export["labelledText"],
-            "relationships": [],
-        },
-    }
-
-
-def _docxodus_response() -> dict[str, Any]:
-    return {
-        "title": "Agreement",
-        "content": "Term. Fees.",
-        "description": "",
-        "pawlsFileContent": [],
-        "pageCount": 1,
-        "docLabels": [],
-        "labelledText": [
-            {
-                "id": "p-1",
-                "annotationLabel": "Paragraph",
-                "rawText": "Term.",
-                "page": 0,
-                "annotationJson": {"start": 0, "end": 5},
-                "parentId": None,
-                "annotationType": "SPAN_LABEL",
-                "structural": True,
-            }
-        ],
-        "relationships": [],
-    }
-
-
 class _Service:
     """A stub ``requests.post`` that records each request it answers."""
 
@@ -209,52 +162,6 @@ def _both(
 
 class ParserParityTests(SimpleTestCase):
     maxDiff = None
-
-    def test_docxodus_parser(self) -> None:
-        settings = {"service_url": "http://docxodus.test/parse"}
-        docx = b"PK\x03\x04 not a real docx; the service is stubbed"
-        in_tree, sent, chipper, chipper_sent = _both(
-            lambda request: _docxodus_response(),
-            lambda: DocxodusServiceParser(component_settings=settings).parse_docx_bytes(
-                docx, title="msa.docx"
-            ),
-            lambda: ChipperDocxodus(
-                component_settings=settings, environ={}
-            ).parse_document(
-                DocumentInput(
-                    data=docx,
-                    filename="msa.docx",
-                    mime_type=DOCX_MIME,
-                    title="msa.docx",
-                )
-            ),
-        )
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(sent, chipper_sent)
-        self.assertEqual(in_tree["labelled_text"][0]["annotation_type"], "SPAN_LABEL")
-        self.assertEqual(in_tree, chipper)
-
-    def test_warp_ingest_parser(self) -> None:
-        settings = {"service_url": "http://warp.test/api/parse", "api_key": "k"}
-        pdf = _pdf(1)
-        in_tree, sent, chipper, chipper_sent = _both(
-            lambda request: _warp_response(),
-            lambda: WarpIngestParser(component_settings=settings).parse_pdf_bytes(
-                pdf, title="msa.pdf"
-            ),
-            lambda: ChipperWarp(component_settings=settings, environ={}).parse_document(
-                DocumentInput(
-                    data=pdf,
-                    filename="msa.pdf",
-                    mime_type="application/pdf",
-                    title="msa.pdf",
-                )
-            ),
-        )
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(sent, chipper_sent)
-        self.assertEqual(len(in_tree["labelled_text"]), 1)
-        self.assertEqual(in_tree, chipper)
 
     def _docling_settings(self, **overrides: Any) -> dict[str, Any]:
         return {

@@ -443,7 +443,9 @@ class DoclingParser(BaseChunkedParser):
                 response = requests.post(
                     self.service_url,
                     json=payload,
-                    # See cast rationale in ``docxodus_parser.py``.
+                    # ``requests`` annotates headers as
+                    # ``MutableMapping[str, str | bytes]``; cast widens our
+                    # narrower dict for the call.
                     headers=cast(Any, headers),
                     timeout=self.request_timeout,
                 )
