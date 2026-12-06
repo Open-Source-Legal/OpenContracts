@@ -68,7 +68,7 @@ from opencontractserver.tests.test_doc_parser_warp_ingest import (
 )
 from opencontractserver.types.dicts import OpenContractDocExport
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.pdf_token_extraction import load_pawls_data
+from opencontractserver.utils.pawls_images import load_pawls_data
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()

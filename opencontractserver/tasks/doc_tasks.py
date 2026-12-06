@@ -154,6 +154,17 @@ def _mark_document_failed(
         _create_document_processing_failed_notification(document, error_msg)
 
 
+def _fail_ingest(document: Document, error_msg: str) -> dict[str, Any]:
+    """Fail ``document`` for good and return ``ingest_doc``'s failed result.
+
+    Call from inside an ``except`` block: the active traceback is stored
+    with the failure.
+    """
+    logger.error(f"[ingest_doc] {error_msg}")
+    _mark_document_failed(document, error_msg, traceback.format_exc())
+    return {"status": "failed", "doc_id": document.pk, "error": error_msg}
+
+
 def _resolve_parser_for_ingest(document: Document) -> tuple[str, BaseParser, dict]:
     """Resolve ``(parser_name, parser_instance, parser_kwargs)`` for *document*.
 
@@ -878,10 +889,7 @@ def ingest_doc(self, user_id: int, doc_id: int) -> dict[str, Any]:
             document
         )
     except ValueError as e:
-        error_msg = str(e)
-        logger.error(error_msg)
-        _mark_document_failed(document, error_msg, traceback.format_exc())
-        return {"status": "failed", "doc_id": doc_id, "error": error_msg}
+        return _fail_ingest(document, str(e))
 
     # Large-document chunked path: fan chunks out across workers and reassemble
     # via a chord callback. Skipped in eager mode (tests) and for parsers that
@@ -895,7 +903,13 @@ def ingest_doc(self, user_id: int, doc_id: int) -> dict[str, Any]:
         # prepare_chunk_inputs returns [] when the doc is below the chunking
         # threshold (single request) and >= 2 descriptors otherwise — there is
         # no one-element case — so a truthiness check expresses the contract.
-        chunk_inputs = parser_instance.prepare_chunk_inputs(doc_id)
+        try:
+            chunk_inputs = parser_instance.prepare_chunk_inputs(doc_id)
+        except DocumentParsingError as e:
+            # Planning fails only for good: no PDF, a PDF that is unreadable
+            # or has no pages, an invalid chunk setting. Left to propagate,
+            # the task's autoretry would retry it.
+            return _fail_ingest(document, str(e))
         chunk_count = len(chunk_inputs)
         # Gate the chord on max_chord_tasks (a Celery-orchestration ceiling on
         # broker fan-out), NOT on max_concurrent_chunks (the in-process thread

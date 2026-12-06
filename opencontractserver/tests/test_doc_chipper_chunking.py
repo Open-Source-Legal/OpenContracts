@@ -45,7 +45,7 @@ from opencontractserver.tests.fixtures.pdf_generator import (
 )
 from opencontractserver.tests.helpers import make_test_pdf
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.pdf_token_extraction import load_pawls_data
+from opencontractserver.utils.pawls_images import load_pawls_data
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -193,9 +193,11 @@ class DoclingInProcessTests(_DoclingTestCase):
                 with self.assertRaises(DocumentParsingError) as raised:
                     parse()
                 self.assertFalse(raised.exception.is_transient)
-                self.assertIn("no PDF pages", str(raised.exception))
+                self.assertIn("has no pages", str(raised.exception))
 
-            self.assertEqual(parser.prepare_chunk_inputs(document.id), [])
+            with self.assertRaises(DocumentParsingError) as unplanned:
+                parser.prepare_chunk_inputs(document.id)
+            self.assertFalse(unplanned.exception.is_transient)
             for eager in (True, False):
                 with self.subTest(eager=eager):
                     with patch(
@@ -206,21 +208,13 @@ class DoclingInProcessTests(_DoclingTestCase):
                             user_id=self.user.id, doc_id=document.id
                         ).apply()
                     self.assertEqual(result.get()["status"], "failed")
-                    self.assertIn("no PDF pages", result.get()["error"])
+                    self.assertIn("has no pages", result.get()["error"])
                     retry.assert_not_called()
                     document.refresh_from_db()
                     self.assertEqual(
                         document.processing_status, DocumentProcessingStatus.FAILED
                     )
             post.assert_not_called()
-
-    def test_unrelated_index_error_is_not_classified_as_zero_pages(self) -> None:
-        parser = DoclingParser(component_settings=CHUNKED)
-        with patch.object(
-            parser, "parse_bytes_with_doc_chipper", side_effect=IndexError("other")
-        ):
-            with self.assertRaisesRegex(IndexError, "other"):
-                parser.parse_pdf_bytes(make_test_pdf(1))
 
     def test_small_pdf_is_one_request_named_after_the_document(self) -> None:
         document = self._document(make_test_pdf(2))
@@ -352,13 +346,43 @@ class DoclingChunkTaskTests(_DoclingTestCase):
         self.assertEqual(DoclingParser().prepare_chunk_inputs(document.id), [])
         self.assertFalse(default_storage.exists(chunk_input_key(document.id, 0)))
 
-    def test_prepare_does_not_ask_for_a_retry_on_an_unreadable_pdf(self) -> None:
-        """``ingest_doc`` auto-retries a ``DocumentParsingError`` from here."""
+    def test_prepare_reports_an_unreadable_pdf_as_a_permanent_failure(self) -> None:
         document = self._document(b"not a pdf")
         self._store(CHUNKED)
 
-        with self.assertRaises(ValueError):
+        with self.assertRaises(DocumentParsingError) as raised:
             DoclingParser().prepare_chunk_inputs(document.id)
+        self.assertIs(raised.exception.is_transient, False)
+
+    def test_a_document_that_cannot_be_planned_fails_on_a_worker_without_a_retry(
+        self,
+    ) -> None:
+        """On a worker ``ingest_doc`` plans the chunks before it parses."""
+        self._store(CHUNKED)
+        unreadable = self._document(b"not a pdf")
+        without_a_file = Document.objects.create(
+            creator=self.user, title="No file", file_type=PDF_MIME, backend_lock=True
+        )
+
+        for document in (unreadable, without_a_file):
+            with self.subTest(document=document.title):
+                with patch(
+                    "opencontractserver.tasks.doc_tasks.current_app"
+                ) as app, patch.object(ingest_doc, "retry") as retry, patch(
+                    "requests.post"
+                ) as post:
+                    app.conf.task_always_eager = False
+                    result = ingest_doc.si(
+                        user_id=self.user.id, doc_id=document.id
+                    ).apply()
+
+                self.assertEqual(result.get()["status"], "failed")
+                retry.assert_not_called()
+                post.assert_not_called()
+                document.refresh_from_db()
+                self.assertEqual(
+                    document.processing_status, DocumentProcessingStatus.FAILED
+                )
 
     def test_chunk_task_sends_its_own_chunk_once_and_stores_the_result(self) -> None:
         document = self._document(make_test_pdf(7))

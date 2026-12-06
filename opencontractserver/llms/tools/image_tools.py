@@ -17,7 +17,7 @@ from opencontractserver.annotations.models import Annotation
 from opencontractserver.documents.models import Document
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
-from opencontractserver.utils.pdf_token_extraction import (
+from opencontractserver.utils.pawls_images import (
     get_image_as_base64,
     get_image_data_url,
     load_pawls_data,

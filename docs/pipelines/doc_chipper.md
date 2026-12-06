@@ -96,6 +96,16 @@ other settings.
 | `Document.id` | `document_id` | Docling chunk filenames, log labels |
 | Resolved `PipelineSettings` | `component_settings=`, with `environ={}` | Settings; the process environment is not consulted |
 
+## Who may import it
+
+Only modules under `opencontractserver/pipeline/` import `doc_chipper`, plus
+the short allow-list in
+`opencontractserver/shared/doc_chipper_boundary_audit.py`
+(`tests/architecture/test_doc_chipper_boundary.py` enforces it; see
+`docs/development/architecture_invariants.md`). Code that reads a parsed
+document back, such as `utils/pawls_images.py`, uses the stored result and
+does not need the library.
+
 ## Upgrading the pin
 
 Change the release in `requirements/base.txt` and in the mypy hook's

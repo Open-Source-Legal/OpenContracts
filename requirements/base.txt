@@ -76,7 +76,7 @@ tabula-razer==0.1.0b2
 # The ingestion pipeline as a library: the in-tree parsers, converter,
 # thumbnailers and outline enricher are adapters over it
 # (docs/pipelines/doc_chipper.md). Keep this release in sync with the mypy hook.
-doc-chipper[pdf,thumbnails,text]==0.3.0
+doc-chipper[pdf,thumbnails,text]==0.3.1
 spacy
 # preshed 3.0.14 breaks spaCy model loading during fresh CI image builds.
 preshed==3.0.15

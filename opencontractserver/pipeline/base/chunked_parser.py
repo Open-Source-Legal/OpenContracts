@@ -24,7 +24,6 @@ from doc_chipper.core.chunked_parser import (
     BaseChunkedParser as ChipperBaseChunkedParser,
 )
 from doc_chipper.core.document import DocumentInput
-from doc_chipper.core.exceptions import DocChipperError
 from doc_chipper.types.dicts import OpenContractDocExport as ChipperDocExport
 from doc_chipper.utils.pdf_splitting import split_pdf_by_page_range
 from pypdf import PdfReader
@@ -114,14 +113,15 @@ class BaseChunkedParser(DocChipperParser):
         Memory: the source PDF is read once and held in ``pdf_bytes``; chunks
         are split and written one at a time, so the honest peak bound is the
         source PDF plus one chunk PDF (not a single chunk alone).
+
+        Raises:
+            DocumentParsingError: Permanent, when the document has no PDF, the
+                PDF is unreadable or has no pages, or a chunk setting is
+                invalid. ``ingest_doc`` fails the document without a retry.
         """
         pdf_bytes = self._read_pdf(doc_id)
-        try:
+        with doc_chipper_errors():
             chunks = self._chunked().plan_chunks(pdf_bytes, label=str(doc_id))
-        except DocChipperError as error:
-            # ingest_doc auto-retries a DocumentParsingError raised here, and
-            # an unreadable PDF or an invalid chunk setting never improves.
-            raise ValueError(str(error)) from error
         if len(chunks) <= 1:
             return []
 
@@ -241,16 +241,6 @@ class BaseChunkedParser(DocChipperParser):
         (with per-chunk retry and back-off), reassembles them and runs the
         post-reassembly step.
         """
-        try:
-            return self.parse_bytes_with_doc_chipper(
-                pdf_bytes, mime_type=PDF_MIME_TYPE, doc_id=doc_id, **all_kwargs
-            )
-        except IndexError as error:
-            # Doc Chipper 0.3.0 indexes the last chunk even for an empty plan.
-            with doc_chipper_errors():
-                chunks = self._chunked().plan_chunks(pdf_bytes, label=str(doc_id))
-            if not chunks:
-                raise DocumentParsingError(
-                    f"Document {doc_id} has no PDF pages", is_transient=False
-                ) from error
-            raise
+        return self.parse_bytes_with_doc_chipper(
+            pdf_bytes, mime_type=PDF_MIME_TYPE, doc_id=doc_id, **all_kwargs
+        )
