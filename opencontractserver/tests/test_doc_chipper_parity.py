@@ -14,7 +14,6 @@ environment takes part.
 
 from __future__ import annotations
 
-import base64
 import io
 from typing import Any, Callable
 from unittest.mock import MagicMock, patch
@@ -23,21 +22,18 @@ from django.test import SimpleTestCase, TestCase
 from doc_chipper.converters.gotenberg_converter import (
     GotenbergFileConverter as ChipperGotenberg,
 )
-from doc_chipper.core.document import DocumentInput
-from doc_chipper.parsers.docling_parser_rest import DoclingParser as ChipperDocling
 from doc_chipper.thumbnailers.pdf_thumbnailer import (
     PdfThumbnailGenerator as ChipperPdfThumbnail,
 )
 from doc_chipper.thumbnailers.text_thumbnailer import (
     TextThumbnailGenerator as ChipperTextThumbnail,
 )
-from pypdf import PdfReader, PdfWriter
+from pypdf import PdfWriter
 from typing_extensions import is_typeddict
 
 from opencontractserver.pipeline.file_converters.gotenberg_converter import (
     GotenbergFileConverter,
 )
-from opencontractserver.pipeline.parsers.docling_parser_rest import DoclingParser
 from opencontractserver.pipeline.thumbnailers.pdf_thumbnailer import (
     PdfThumbnailGenerator,
 )
@@ -45,7 +41,6 @@ from opencontractserver.pipeline.thumbnailers.text_thumbnailer import (
     TextThumbnailGenerator,
 )
 
-DOC_ID = 7
 TEXT = (
     "MASTER SERVICES AGREEMENT\n\n"
     "1. Term. This Agreement begins on the Effective Date and continues for "
@@ -63,49 +58,6 @@ def _pdf(page_count: int) -> bytes:
     buffer = io.BytesIO()
     writer.write(buffer)
     return buffer.getvalue()
-
-
-def _pawls_page(index: int, text: str) -> dict[str, Any]:
-    return {
-        "page": {"width": 612, "height": 792, "index": index},
-        "tokens": [{"x": 72, "y": 72, "width": 60, "height": 12, "text": text}],
-    }
-
-
-def _token_annotation(annotation_id: str, page: int, text: str) -> dict[str, Any]:
-    return {
-        "id": annotation_id,
-        "annotationLabel": "Paragraph",
-        "rawText": text,
-        "page": page,
-        "annotationJson": {
-            str(page): {
-                "bounds": {"left": 72, "top": 72, "right": 132, "bottom": 84},
-                "tokensJsons": [{"pageIndex": page, "tokenIndex": 0}],
-                "rawText": text,
-            }
-        },
-        "parent_id": None,
-        "annotation_type": "TOKEN_LABEL",
-        "structural": True,
-    }
-
-
-def _docling_response(page_count: int) -> dict[str, Any]:
-    """What the Docling service returns for a PDF of ``page_count`` pages."""
-    words = [f"Clause{i}" for i in range(page_count)]
-    return {
-        "title": "Agreement",
-        "content": " ".join(words),
-        "description": "",
-        "pawlsFileContent": [_pawls_page(i, word) for i, word in enumerate(words)],
-        "pageCount": page_count,
-        "docLabels": [],
-        "labelledText": [
-            _token_annotation(f"text-{i}", i, word) for i, word in enumerate(words)
-        ],
-        "relationships": [],
-    }
 
 
 class _Service:
@@ -158,61 +110,6 @@ def _both(
         with patch("requests.post", side_effect=service):
             results += [run(), service.requests]
     return results[0], results[1], results[2], results[3]
-
-
-class ParserParityTests(SimpleTestCase):
-    maxDiff = None
-
-    def _docling_settings(self, **overrides: Any) -> dict[str, Any]:
-        return {
-            "service_url": "http://docling.test/parse/",
-            "extract_images": False,
-            "max_concurrent_chunks": 1,
-            **overrides,
-        }
-
-    @staticmethod
-    def _docling_respond(request: dict[str, Any]) -> dict[str, Any]:
-        """Answer with one token and one annotation per uploaded page."""
-        chunk = base64.b64decode(request["json"]["pdf_base64"])
-        return _docling_response(len(PdfReader(io.BytesIO(chunk)).pages))
-
-    def _assert_docling_parity(self, pdf: bytes, settings: dict[str, Any]) -> int:
-        in_tree, sent, chipper, chipper_sent = _both(
-            self._docling_respond,
-            lambda: DoclingParser(component_settings=settings).parse_pdf_bytes(
-                pdf, doc_id=DOC_ID
-            ),
-            # Docling names each upload after the document id.
-            lambda: ChipperDocling(
-                component_settings=settings, environ={}
-            ).parse_document(
-                DocumentInput(
-                    data=pdf,
-                    filename="msa.pdf",
-                    mime_type="application/pdf",
-                    document_id=str(DOC_ID),
-                )
-            ),
-        )
-        self.assertEqual(sent, chipper_sent)
-        self.assertEqual(in_tree["page_count"], len(PdfReader(io.BytesIO(pdf)).pages))
-        self.assertEqual(in_tree, chipper)
-        return len(sent)
-
-    def test_docling_parser_single_request(self) -> None:
-        requests_sent = self._assert_docling_parity(_pdf(2), self._docling_settings())
-        self.assertEqual(requests_sent, 1)
-
-    def test_docling_parser_chunked(self) -> None:
-        """A 7-page PDF split into 3-page chunks is reassembled the same way."""
-        requests_sent = self._assert_docling_parity(
-            _pdf(7),
-            self._docling_settings(
-                max_pages_per_chunk=3, min_pages_for_chunking=4, chunk_overlap=0
-            ),
-        )
-        self.assertEqual(requests_sent, 3)
 
 
 class ConverterParityTests(TestCase):

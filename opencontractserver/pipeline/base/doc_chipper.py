@@ -10,10 +10,10 @@ error type ``ingest_doc`` retries on.
 from __future__ import annotations
 
 import dataclasses
-from abc import ABC
+from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, ClassVar, cast
+from typing import Any, cast
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -98,9 +98,17 @@ def document_input(
 
 
 class DocChipperParser(BaseParser, ABC):
-    """A parser whose parse is done by :attr:`chipper_class`."""
+    """A parser whose parse is done by :attr:`chipper_class`.
 
-    chipper_class: ClassVar[type[ChipperBaseParser]]
+    A subclass names its Doc Chipper parser with ``chipper_class = ...``.
+    Until one does, the class is abstract, so the registry does not offer an
+    intermediate base as a parser.
+    """
+
+    @property
+    @abstractmethod
+    def chipper_class(self) -> type[ChipperBaseParser]:
+        """The Doc Chipper parser this adapter runs."""
 
     def doc_chipper_component(self) -> ChipperBaseParser:
         """The Doc Chipper parser, configured from this parser's settings.
@@ -112,6 +120,11 @@ class DocChipperParser(BaseParser, ABC):
         settings = (
             dataclasses.asdict(self.settings) if self.settings is not None else {}
         )
+        # A setting OpenContracts alone uses (``max_chord_tasks``) stays here.
+        chipper_schema = getattr(self.chipper_class, "Settings", None)
+        if dataclasses.is_dataclass(chipper_schema):
+            known = {field.name for field in dataclasses.fields(chipper_schema)}
+            settings = {k: v for k, v in settings.items() if k in known}
         return self.chipper_class(component_settings=settings, environ={})
 
     def parse_with_doc_chipper(

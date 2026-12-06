@@ -192,33 +192,43 @@ The microservice uses Shapely for spatial operations:
 - Handles coordinate transformations
 - Manages token-annotation mapping
 
+## Where the Code Lives
+
+- `pipeline/parsers/docling_parser_rest.py::DoclingParser` declares the
+  settings schema an administrator edits.
+- `pipeline/base/chunked_parser.py::BaseChunkedParser` reads the PDF from
+  storage and decides where chunks run (see below).
+- The REST client, chunk planning, reassembly and image extraction are
+  [Doc Chipper](doc_chipper.md)'s
+  `doc_chipper.parsers.docling_parser_rest.DoclingParser`.
+
+## Large Documents
+
+A PDF above `min_pages_for_chunking` pages is split into ranges of
+`max_pages_per_chunk` pages, each extended by `chunk_overlap` pages so a
+structure that spans a boundary is parsed whole at least once. Reassembly
+removes the duplicates and re-links cross-chunk references. Images are
+extracted once, from the whole PDF, after reassembly.
+
+`tasks/doc_tasks.py::ingest_doc` chooses where the chunks run:
+
+| Situation | Where chunks are parsed |
+|---|---|
+| Up to `max_chord_tasks` chunks | One Celery task per chunk (`tasks/chunk_tasks.py`), handed over through scratch storage (`pipeline/chunk_artifacts.py`). Celery retries a failed chunk. |
+| More than `max_chord_tasks` chunks, or eager mode | In the ingest task, in a thread pool of `max_concurrent_chunks`. Doc Chipper retries a failed chunk once, after a back-off. |
+
+Both give the same export
+(`tests/test_doc_chipper_chunking.py::test_chord_run_equals_the_in_process_parse`).
+Stored settings win over the legacy `parser_kwargs` on both paths.
+
 ## Error Handling
 
-The REST client includes robust error handling:
+A failed request raises `DocumentParsingError` with `is_transient` set:
 
-- **Connection Errors**: Logs error and returns None
-- **Timeout Errors**: Configurable timeout prevents hanging requests
-- **Service Unavailable**: Gracefully degrades to fallback parsers
-- **Invalid Responses**: Validates JSON structure before processing
-- **Document Processing Errors**: Detailed error messages from service
-
-Example error handling:
-
-```python
-try:
-    response = requests.post(
-        self.service_url,
-        json=request_data,
-        timeout=self.request_timeout
-    )
-    response.raise_for_status()
-except requests.exceptions.Timeout:
-    logger.error(f"Timeout parsing document {doc_id}")
-    return None
-except requests.exceptions.RequestException as e:
-    logger.error(f"Error calling Docling service: {e}")
-    return None
-```
+- **Timeouts, connection errors, 408, 429 and 5xx**: transient, retried.
+- **Other 4xx**: permanent; the document fails at once.
+- **A 5xx whose body names a Docling conversion failure** (an unparseable
+  PDF): permanent, so a bad file is not retried against a struggling service.
 
 ## Performance Considerations
 
