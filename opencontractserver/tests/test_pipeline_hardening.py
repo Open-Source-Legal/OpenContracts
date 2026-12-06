@@ -18,7 +18,11 @@ from django.db import transaction
 from django.test import TestCase
 from django.utils import timezone
 
-from opencontractserver.documents.models import Document, DocumentProcessingStatus
+from opencontractserver.documents.models import (
+    Document,
+    DocumentProcessingStatus,
+    PipelineSettings,
+)
 from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
@@ -26,6 +30,7 @@ from opencontractserver.notifications.models import (
 from opencontractserver.pipeline.base.exceptions import DocumentParsingError
 from opencontractserver.tasks.doc_tasks import (
     _mark_document_failed,
+    ingest_doc,
     mark_doc_failed_on_chain_error,
     reconcile_stuck_documents,
     retry_document_processing,
@@ -167,6 +172,53 @@ class TestMarkDocumentFailed(TestCase):
         ).count()
 
         self.assertEqual(notification_count, 0)
+
+
+class TestIngestDocWithoutAUsableParser(TestCase):
+    """A document no parser can take fails for good, with nothing to retry."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="noparser", password="12345678")
+        self.addCleanup(PipelineSettings.clear_cache)
+
+    def _ingest(self, file_type: str) -> tuple[dict, Document]:
+        # backend_lock keeps the upload signal from starting ingestion.
+        document = Document.objects.create(
+            creator=self.user,
+            title="Unparseable",
+            file_type=file_type,
+            backend_lock=True,
+            pdf_file=ContentFile(b"%PDF-1.4", name="doc.pdf"),
+        )
+        with patch.object(ingest_doc, "retry") as retry:
+            result = ingest_doc.si(user_id=self.user.id, doc_id=document.id).apply()
+        retry.assert_not_called()
+        document.refresh_from_db()
+        return result.get(), document
+
+    def test_a_file_type_with_no_parser_fails_the_document(self):
+        result, document = self._ingest("application/x-no-parser-for-this")
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["doc_id"], document.id)
+        self.assertIn("No parser defined", result["error"])
+        self.assertEqual(document.processing_status, DocumentProcessingStatus.FAILED)
+        self.assertIn("No parser defined", document.processing_error)
+
+    def test_a_configured_parser_that_cannot_be_loaded_fails_the_document(self):
+        settings_obj = PipelineSettings.get_instance(use_cache=False)
+        settings_obj.preferred_parsers = {
+            **(settings_obj.preferred_parsers or {}),
+            "application/pdf": "opencontractserver.pipeline.parsers.gone.GoneParser",
+        }
+        settings_obj.save()
+        PipelineSettings.clear_cache()
+
+        result, document = self._ingest("application/pdf")
+
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("Failed to load parser", result["error"])
+        self.assertEqual(document.processing_status, DocumentProcessingStatus.FAILED)
 
 
 class TestRetryDocumentProcessing(TestCase):

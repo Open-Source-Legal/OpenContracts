@@ -71,11 +71,7 @@ def iter_importing_modules() -> Iterator[tuple[Path, list[int]]]:
         for path in sorted(root.rglob("*.py")):
             if TESTS_ROOT in path.parents:
                 continue
-            try:
-                source = path.read_text(encoding="utf-8")
-            except OSError:
-                # Unreadable file — out of scope rather than a failed audit.
-                continue
+            source = path.read_text(encoding="utf-8")
             # Lossless pre-filter: an import statement names the package.
             if PACKAGE not in source:
                 continue
@@ -102,12 +98,8 @@ def audit_imports() -> list[tuple[Path, int]]:
 
 def format_violation(path: Path, lineno: int) -> str:
     """One copy-pasteable line per hit, with the fix inline."""
-    try:
-        shown: Path | str = path.relative_to(REPO_ROOT).as_posix()
-    except ValueError:
-        shown = path
     return (
-        f"{shown}:{lineno} imports `{PACKAGE}` outside "
+        f"{path.relative_to(REPO_ROOT).as_posix()}:{lineno} imports `{PACKAGE}` outside "
         "opencontractserver/pipeline/ — go through the pipeline component "
         "(an adapter in pipeline/, or a helper it exposes) instead. If this "
         "module must name the library itself, add it to ALLOWED_FILES in "
