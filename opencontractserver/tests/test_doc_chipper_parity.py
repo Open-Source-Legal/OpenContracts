@@ -1,153 +1,16 @@
-"""In-tree pipeline components and their Doc Chipper counterparts agree.
+"""OpenContracts and Doc Chipper describe a parsed document the same way.
 
 Doc Chipper (``doc-chipper`` on PyPI, package ``doc_chipper``) is this
-pipeline extracted into a standalone library. Each case below runs the in-tree
-component and the Doc Chipper one on the same input and the same stubbed
-service response, then compares what each sent to the service and what each
-returned. The in-tree components are replaced by adapters over Doc Chipper one
-family at a time; a case is deleted with the in-tree code it compares.
-
-Both sides get explicit ``component_settings`` and Doc Chipper an empty
-``environ``, so neither the ``PipelineSettings`` row nor the process
-environment takes part.
+pipeline extracted into a standalone library, and every in-tree parser,
+converter, thumbnailer and enricher now runs on it through an adapter
+(``test_doc_chipper_adapters.py``, ``test_doc_chipper_components.py``). The
+export types are still declared in both codebases; this holds them together.
 """
 
 from __future__ import annotations
 
-import io
-from typing import Any, Callable
-from unittest.mock import MagicMock, patch
-
-from django.test import SimpleTestCase, TestCase
-from doc_chipper.converters.gotenberg_converter import (
-    GotenbergFileConverter as ChipperGotenberg,
-)
-from doc_chipper.thumbnailers.pdf_thumbnailer import (
-    PdfThumbnailGenerator as ChipperPdfThumbnail,
-)
-from doc_chipper.thumbnailers.text_thumbnailer import (
-    TextThumbnailGenerator as ChipperTextThumbnail,
-)
-from pypdf import PdfWriter
+from django.test import SimpleTestCase
 from typing_extensions import is_typeddict
-
-from opencontractserver.pipeline.file_converters.gotenberg_converter import (
-    GotenbergFileConverter,
-)
-from opencontractserver.pipeline.thumbnailers.pdf_thumbnailer import (
-    PdfThumbnailGenerator,
-)
-from opencontractserver.pipeline.thumbnailers.text_thumbnailer import (
-    TextThumbnailGenerator,
-)
-
-TEXT = (
-    "MASTER SERVICES AGREEMENT\n\n"
-    "1. Term. This Agreement begins on the Effective Date and continues for "
-    "three years.\n\n"
-    "2. Fees. Customer shall pay the fees in Exhibit A within thirty days of "
-    "invoice.\n\n"
-    "3. Governing Law. This Agreement is governed by the laws of Delaware.\n"
-)
-
-
-def _pdf(page_count: int) -> bytes:
-    writer = PdfWriter()
-    for _ in range(page_count):
-        writer.add_blank_page(width=612, height=792)
-    buffer = io.BytesIO()
-    writer.write(buffer)
-    return buffer.getvalue()
-
-
-class _Service:
-    """A stub ``requests.post`` that records each request it answers."""
-
-    def __init__(self, respond: Callable[[dict[str, Any]], Any]):
-        self._respond = respond
-        self.requests: list[dict[str, Any]] = []
-
-    def __call__(self, url: str, **kwargs: Any) -> MagicMock:
-        request = {"url": url, **self._comparable(kwargs)}
-        self.requests.append(request)
-        payload = self._respond(request)
-        response = MagicMock()
-        response.status_code = 200
-        response.raise_for_status.return_value = None
-        if isinstance(payload, bytes):
-            response.content = payload
-            response.headers = {"Content-Type": "application/pdf"}
-        else:
-            response.json.return_value = payload
-            response.text = "ok"
-        return response
-
-    @staticmethod
-    def _comparable(kwargs: dict[str, Any]) -> dict[str, Any]:
-        """Request fields as plain values: uploads become (name, bytes, type)."""
-        comparable = {k: v for k, v in kwargs.items() if k != "files"}
-        if "files" in kwargs:
-            comparable["files"] = {
-                field: (
-                    upload[0],
-                    upload[1].read() if hasattr(upload[1], "read") else upload[1],
-                    *upload[2:],
-                )
-                for field, upload in kwargs["files"].items()
-            }
-        return comparable
-
-
-def _both(
-    respond: Callable[[dict[str, Any]], Any],
-    in_tree: Callable[[], Any],
-    doc_chipper: Callable[[], Any],
-) -> tuple[Any, list[dict[str, Any]], Any, list[dict[str, Any]]]:
-    """Run each implementation against its own copy of the stubbed service."""
-    results = []
-    for run in (in_tree, doc_chipper):
-        service = _Service(respond)
-        with patch("requests.post", side_effect=service):
-            results += [run(), service.requests]
-    return results[0], results[1], results[2], results[3]
-
-
-class ConverterParityTests(TestCase):
-    """The in-tree converter takes its settings from the database row only."""
-
-    def test_gotenberg_converter(self) -> None:
-        call = {"service_url": "http://gotenberg.test"}
-        converted = _pdf(1)
-        in_tree, sent, chipper, chipper_sent = _both(
-            lambda request: converted,
-            lambda: GotenbergFileConverter().convert_to_pdf(
-                b"legacy word bytes", "msa.doc", **call
-            ),
-            lambda: ChipperGotenberg(environ={}).convert_to_pdf(
-                b"legacy word bytes", "msa.doc", **call
-            ),
-        )
-        self.assertEqual(len(sent), 1)
-        self.assertEqual(sent, chipper_sent)
-        self.assertEqual(in_tree, converted)
-        self.assertEqual(in_tree, chipper)
-
-
-class ThumbnailParityTests(SimpleTestCase):
-    def test_text_thumbnail(self) -> None:
-        in_tree = TextThumbnailGenerator(component_settings={})
-        chipper = ChipperTextThumbnail(component_settings={}, environ={})
-        expected = in_tree._generate_thumbnail_impl(TEXT, None)
-        self.assertIsNotNone(expected)
-        self.assertEqual(expected, chipper._generate_thumbnail_impl(TEXT, None))
-
-    def test_pdf_thumbnail(self) -> None:
-        pdf = _pdf(1)
-        in_tree = PdfThumbnailGenerator(component_settings={})
-        chipper = ChipperPdfThumbnail(component_settings={}, environ={})
-        expected = in_tree._generate_thumbnail_impl(None, pdf)
-        self.assertIsNotNone(expected)
-        self.assertEqual(expected, chipper._generate_thumbnail_impl(None, pdf))
 
 
 class ExportTypeParityTests(SimpleTestCase):

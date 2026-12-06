@@ -137,30 +137,6 @@ class TestDocxThumbnailGenerator(TestCase):
                 username="thumb_tester", password="12345678"
             )
 
-    def test_extract_text_preview(self):
-        """Test extraction of text from DOCX XML for thumbnail."""
-        from opencontractserver.pipeline.thumbnailers.docx_thumbnailer import (
-            DocxThumbnailGenerator,
-        )
-
-        docx_bytes = make_minimal_docx()
-        preview = DocxThumbnailGenerator._extract_text_preview(docx_bytes)
-
-        self.assertIsNotNone(preview)
-        assert preview is not None
-        self.assertIn("Hello", preview)
-        self.assertIn("World", preview)
-
-    def test_extract_embedded_thumbnail_no_thumbnail(self):
-        """Test that DOCX without embedded thumbnail returns None."""
-        from opencontractserver.pipeline.thumbnailers.docx_thumbnailer import (
-            DocxThumbnailGenerator,
-        )
-
-        docx_bytes = make_minimal_docx()
-        result = DocxThumbnailGenerator._extract_embedded_thumbnail(docx_bytes)
-        self.assertIsNone(result)
-
     def test_extract_embedded_thumbnail_with_jpeg(self):
         """Test extraction of embedded JPEG thumbnail from DOCX."""
         from opencontractserver.pipeline.thumbnailers.docx_thumbnailer import (
@@ -176,7 +152,9 @@ class TestDocxThumbnailGenerator(TestCase):
             fake_jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 100
             zf.writestr("docProps/thumbnail.jpeg", fake_jpeg)
 
-        result = DocxThumbnailGenerator._extract_embedded_thumbnail(buf.getvalue())
+        result = DocxThumbnailGenerator()._generate_thumbnail_impl(
+            txt_content=None, pdf_bytes=buf.getvalue()
+        )
 
         self.assertIsNotNone(result)
         assert result is not None
@@ -212,8 +190,7 @@ class TestDocxThumbnailGenerator(TestCase):
             DocxThumbnailGenerator,
         )
 
-        result = DocxThumbnailGenerator._extract_embedded_thumbnail(b"not a valid docx")
+        result = DocxThumbnailGenerator()._generate_thumbnail_impl(
+            txt_content=None, pdf_bytes=b"not a valid docx"
+        )
         self.assertIsNone(result)
-
-        preview = DocxThumbnailGenerator._extract_text_preview(b"not a valid docx")
-        self.assertIsNone(preview)
