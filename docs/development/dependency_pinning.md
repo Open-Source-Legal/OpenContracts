@@ -1,0 +1,52 @@
+# Pinning first-party packages
+
+OpenContracts depends on packages that were split out of it and are published
+from repositories this project owns. They are 0.x-style releases, so a patch
+may change a contract this repository relies on: an export shape, the DOM and
+test ids the component tests target, character offsets.
+
+**Rule: a first-party package is pinned to one exact release.** A new release
+arrives as its own reviewed diff, with the test suites run against it.
+
+## The packages
+
+| Package | Declared in | Notes |
+|---|---|---|
+| `doc-chipper` | `requirements/base.txt` | Ingestion pipeline. See [Doc Chipper](../pipelines/doc_chipper.md). |
+| `tabula-razer` | `requirements/base.txt` | Extraction core. See [Standalone extraction](../extract_and_retrieval/standalone_extraction.md). |
+| `plasmapdf` | `requirements/base.txt` | PDF data layer. |
+| `@os-legal/ui` | `frontend/package.json` | Design system. |
+| `@os-legal/react-contract-annotate` | `frontend/package.json` | PDF/DOCX viewer. See [Document viewer](../frontend/document_viewer.md). |
+| `@os-legal/caml`, `@os-legal/caml-react` | `frontend/package.json` | Released together. `@os-legal/caml` is also in `resolutions`. |
+| `docxodus` | `frontend/package.json` | DOCX WASM. |
+
+## What moves together
+
+- **A Python pin and the type-check hook.** The mypy hook in
+  `.pre-commit-config.yaml` installs its own copy of `doc-chipper`,
+  `tabula-razer` and `plasmapdf` (`additional_dependencies`). Change it in the
+  same commit as `requirements/base.txt`.
+- **`@os-legal/caml` in `dependencies` and in `resolutions`**, together with
+  `@os-legal/caml-react`. Dependabot groups the two packages
+  (`.github/dependabot.yml`).
+- **`docxodus` and the Docxodus parser image** in `compose/compose.images.yml`.
+  The browser and the parser must agree on character offsets, so Dependabot
+  ignores `docxodus` and the pair is bumped by hand.
+
+## Enforcement
+
+| Side | Check | Runs in |
+|---|---|---|
+| Python pins, hook in step with them | `opencontractserver/shared/first_party_pins_audit.py`, tested by `opencontractserver/tests/architecture/test_first_party_pins.py` | Backend CI, and the `first-party-pins` pre-commit hook |
+| npm pins, including `resolutions` | `frontend/src/__tests__/firstPartyPins.test.ts` | Frontend CI (`yarn test:unit`) |
+
+Each check names the offending entry and the fix. The npm check covers every
+`@os-legal/*` package, so a new one is covered without a change here.
+
+## Adding a first-party package
+
+- Python: add it to `FIRST_PARTY_PYTHON` in `first_party_pins_audit.py` and
+  pin it with `==` in `requirements/base.txt`.
+- npm outside the `@os-legal` scope: add it to `FIRST_PARTY_PACKAGES` in
+  `firstPartyPins.test.ts`.
+- Add a row to the table above.
