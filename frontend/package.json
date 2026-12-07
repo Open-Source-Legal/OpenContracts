@@ -32,7 +32,7 @@
     "@tiptap/react": "^3.35.0",
     "@tiptap/starter-kit": "^3.35.0",
     "@tiptap/suggestion": "^3.35.0",
-    "@types/jest": "^27.0.3",
+    "@types/jest": "^30.0.0",
     "@types/lodash": "^4.14.178",
     "@types/node": "^26.6.6",
     "@types/pdfjs-dist": "^2.10.0",
