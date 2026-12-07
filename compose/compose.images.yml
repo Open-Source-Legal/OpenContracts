@@ -16,7 +16,7 @@ services:
   warp-ingest:
     image: ghcr.io/open-source-legal/warp-ingest:2.1.0
   gotenberg:
-    image: gotenberg/gotenberg:8
+    image: gotenberg/gotenberg:9
   vector-embedder:
     image: ghcr.io/jsv4/vectorembeddermicroservice:latest@sha256:5ca2fa2f8aa3d5972809c7f565bb6797fec60b05f8e33f94c5b01d93a046e8d5
   production-vector-embedder:
