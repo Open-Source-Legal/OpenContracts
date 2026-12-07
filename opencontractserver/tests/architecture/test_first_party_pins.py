@@ -9,11 +9,16 @@ rule is enforced by ``frontend/src/__tests__/firstPartyPins.test.ts``.
 
 from __future__ import annotations
 
+import io
+import runpy
 import subprocess
 import sys
+from contextlib import redirect_stderr
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
+from opencontractserver.shared import first_party_pins_audit
 from opencontractserver.shared.first_party_pins_audit import (
     FIRST_PARTY_PYTHON,
     REPO_ROOT,
@@ -114,6 +119,26 @@ class RepositoryTests(SimpleTestCase):
         self.assertEqual(
             set(requirement_specifiers(requirements)), set(FIRST_PARTY_PYTHON)
         )
+
+    def test_the_entry_point_reports_each_violation_and_fails(self) -> None:
+        violations = ["requirements/base.txt: `plasmapdf>=0.2` is not an exact pin"]
+        stderr = io.StringIO()
+
+        with patch.object(first_party_pins_audit, "audit", return_value=violations):
+            with redirect_stderr(stderr):
+                exit_code = first_party_pins_audit.main()
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(stderr.getvalue().splitlines(), violations)
+
+    def test_the_entry_point_is_silent_when_the_repository_is_clean(self) -> None:
+        stderr = io.StringIO()
+
+        with redirect_stderr(stderr), self.assertRaises(SystemExit) as exited:
+            runpy.run_module(first_party_pins_audit.__name__, run_name="__main__")
+
+        self.assertEqual(exited.exception.code, 0)
+        self.assertEqual(stderr.getvalue(), "")
 
     def test_the_pre_commit_entry_point_passes_without_django(self) -> None:
         """The hook runs under the system Python, before Django is set up."""
