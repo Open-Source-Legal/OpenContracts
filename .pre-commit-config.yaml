@@ -33,6 +33,14 @@ repos:
         language: system
         files: ^changelog\.d/
         pass_filenames: false
+      # First-party packages are pinned with `==`, and the mypy hook below
+      # installs the same releases. See docs/development/dependency_pinning.md.
+      - id: first-party-pins
+        name: check first-party package pins
+        entry: python -m opencontractserver.shared.first_party_pins_audit
+        language: system
+        files: ^(requirements/base\.txt|\.pre-commit-config\.yaml|opencontractserver/shared/first_party_pins_audit\.py)$
+        pass_filenames: false
 
   - repo: https://github.com/asottile/pyupgrade
     rev: v3.20.0
