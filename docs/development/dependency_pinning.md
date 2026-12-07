@@ -20,6 +20,10 @@ arrives as its own reviewed diff, with the test suites run against it.
 | `@os-legal/caml`, `@os-legal/caml-react` | `frontend/package.json` | Released together. `@os-legal/caml` is also in `resolutions`. |
 | `docxodus` | `frontend/package.json` | DOCX WASM. |
 
+Which modules may import `doc_chipper` and `oc_extract` is a separate rule:
+see "A split-out package is imported only at its seam" in
+[Architecture invariants](architecture_invariants.md).
+
 ## What moves together
 
 - **A Python pin and the type-check hook.** The mypy hook in

@@ -152,8 +152,8 @@ the package, and, for Tabula Razer, on any importer that is not listed.
 The Phase-6 invariant is the pattern. To add another:
 
 1. **Write the scanner** in `opencontractserver/shared/`
-   (`architecture_audit.py`, `log_redaction_audit.py` and
-   `package_boundary_audit.py` today). Pure Python — no Django imports — so it can run from
+   (`architecture_audit.py`, `log_redaction_audit.py`,
+   `package_boundary_audit.py` and `first_party_pins_audit.py` today). Pure Python — no Django imports — so it can run from
    `AppConfig.ready()`, a pre-commit hook or a management command, and the
    test module only *runs* it.
 2. **Add a `format_violation`-style helper** so the failure message
