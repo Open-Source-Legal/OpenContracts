@@ -117,28 +117,35 @@ called from `PipelineComponentBase.__init_subclass__` and
 where the scanner is blind. `AgentConfig.api_key` is `repr=False` for the same
 reason.
 
-### Doc Chipper is imported only behind the pipeline adapters (tests only)
+### A split-out package is imported only at its seam (tests only)
 
-**Rule.** `import doc_chipper` / `from doc_chipper… import …` may appear only
-in modules under `opencontractserver/pipeline/` and in the modules listed,
-with a reason, in `ALLOWED_FILES`. Everything else uses the pipeline
-component, so a Doc Chipper upgrade is checked at one seam and the rest of the
-code depends on OpenContracts' own types, errors and settings.
+**Rule.** Each package split out of OpenContracts has a *seam*: the modules
+that may import it. Everything else uses those modules, so an upgrade is
+checked in one place and the rest of the code depends on OpenContracts' own
+types, errors and settings.
+
+| Package | Import | Seam |
+|---|---|---|
+| Doc Chipper | `doc_chipper` | every module under `opencontractserver/pipeline/`, plus `scripts/remote_ingest/parsers.py` |
+| Tabula Razer | `oc_extract` | nine listed modules: the extraction task and its two helpers, and one re-exporting module for each helper the server shares with the engine |
 
 **Scope.** Every module under `opencontractserver/`, `config/` and `scripts/`
 except `opencontractserver/tests/`. Function-local imports count.
 
 **Where it fires.**
-`opencontractserver/tests/architecture/test_doc_chipper_boundary.py`
+`opencontractserver/tests/architecture/test_package_boundaries.py`
 (`SimpleTestCase`). No Django system check: the scan reads the whole tree.
 
-**Source of truth.** `opencontractserver/shared/doc_chipper_boundary_audit.py`
-— scanner, `ALLOWED_FILES`, `audit_imports`, `format_violation`.
+**Source of truth.** `opencontractserver/shared/package_boundary_audit.py` —
+`PackageBoundary`, the `DOC_CHIPPER` and `OC_EXTRACT` boundaries with a reason
+for each listed module, `audit_imports`, `format_violation`.
 
-**How to fix a violation.** Call the adapter in `opencontractserver/pipeline/`
-(or add the helper you need there). If the module really must name the
-library, add it to `ALLOWED_FILES` with the reason; the test also fails on an
-entry that no longer imports Doc Chipper.
+**How to fix a violation.** Import from the seam: the pipeline adapter for Doc
+Chipper, the re-exporting server module for a Tabula Razer helper
+(`docs/extract_and_retrieval/standalone_extraction.md` lists them). If a
+module really must name the package, add it to that boundary's `seam_files`
+with the reason. The test also fails on a listed module that no longer imports
+the package, and, for Tabula Razer, on any importer that is not listed.
 
 ## Adding a new architecture invariant
 
@@ -146,7 +153,7 @@ The Phase-6 invariant is the pattern. To add another:
 
 1. **Write the scanner** in `opencontractserver/shared/`
    (`architecture_audit.py`, `log_redaction_audit.py` and
-   `doc_chipper_boundary_audit.py` today). Pure Python — no Django imports — so it can run from
+   `package_boundary_audit.py` today). Pure Python — no Django imports — so it can run from
    `AppConfig.ready()`, a pre-commit hook or a management command, and the
    test module only *runs* it.
 2. **Add a `format_violation`-style helper** so the failure message
