@@ -99,9 +99,9 @@ other settings.
 ## Who may import it
 
 Only modules under `opencontractserver/pipeline/` import `doc_chipper`, plus
-the short allow-list in
-`opencontractserver/shared/doc_chipper_boundary_audit.py`
-(`tests/architecture/test_doc_chipper_boundary.py` enforces it; see
+the listed `seam_files` of the `DOC_CHIPPER` boundary in
+`opencontractserver/shared/package_boundary_audit.py`
+(`tests/architecture/test_package_boundaries.py` enforces it; see
 `docs/development/architecture_invariants.md`). Code that reads a parsed
 document back, such as `utils/pawls_images.py`, uses the stored result and
 does not need the library.
