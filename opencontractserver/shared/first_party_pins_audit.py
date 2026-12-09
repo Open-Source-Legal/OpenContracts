@@ -23,7 +23,12 @@ from pathlib import Path
 
 # Published from repositories this project owns. Add a package here when it
 # is split out.
-FIRST_PARTY_PYTHON: tuple[str, ...] = ("doc-chipper", "plasmapdf", "tabula-razer")
+FIRST_PARTY_PYTHON: tuple[str, ...] = (
+    "contract-data-model",
+    "doc-chipper",
+    "plasmapdf",
+    "tabula-razer",
+)
 
 # This file lives at ``<repo-root>/opencontractserver/shared/``.
 REPO_ROOT: Path = Path(__file__).resolve().parents[2]

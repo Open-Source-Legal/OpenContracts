@@ -14,6 +14,9 @@ library's.
   seam is the extraction task and its helpers, plus one re-exporting module
   for each general-purpose helper the server shares with the engine
   (``docs/extract_and_retrieval/standalone_extraction.md``).
+* **Contract Data Model** (``contract_data_model``) declares the JSON
+  representations of the data model. Its seam is the two modules of
+  ``opencontractserver/types/`` that re-export it.
 
 Single source of truth for the scanner and the boundaries. Enforced by
 ``opencontractserver/tests/architecture/test_package_boundaries.py`` (pytest
@@ -121,7 +124,29 @@ OC_EXTRACT = PackageBoundary(
     },
 )
 
-BOUNDARIES: tuple[PackageBoundary, ...] = (DOC_CHIPPER, OC_EXTRACT)
+CONTRACT_DATA_MODEL = PackageBoundary(
+    package="contract_data_model",
+    use_instead=(
+        "import the type from opencontractserver.types.dicts, or the enum "
+        "from opencontractserver.types.enums"
+    ),
+    seam_files={
+        "opencontractserver/types/dicts.py": (
+            "re-exports the TypedDicts, so the rest of the server names one "
+            "module whichever package declares a type"
+        ),
+        "opencontractserver/types/enums.py": (
+            "re-exports LabelType and ContentModality beside the enums the "
+            "server declares itself"
+        ),
+    },
+)
+
+BOUNDARIES: tuple[PackageBoundary, ...] = (
+    DOC_CHIPPER,
+    OC_EXTRACT,
+    CONTRACT_DATA_MODEL,
+)
 
 
 def scan_imports(source: str, package: str) -> list[int]:

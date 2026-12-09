@@ -15,12 +15,14 @@ arrives as its own reviewed diff, with the test suites run against it.
 | `doc-chipper` | `requirements/base.txt` | Ingestion pipeline. See [Doc Chipper](../pipelines/doc_chipper.md). |
 | `tabula-razer` | `requirements/base.txt` | Extraction core. See [Standalone extraction](../extract_and_retrieval/standalone_extraction.md). |
 | `plasmapdf` | `requirements/base.txt` | PDF data layer. |
+| `contract-data-model` | `requirements/base.txt` | The JSON types of the data model (PAWLS, annotations, exports) and their JSON Schema. Re-exported by `opencontractserver/types/`. See its [README](https://github.com/Open-Source-Legal/contract-data-model#readme). |
 | `@os-legal/ui` | `frontend/package.json` | Design system. |
 | `@os-legal/react-contract-annotate` | `frontend/package.json` | PDF/DOCX viewer. See [Document viewer](../frontend/document_viewer.md). |
 | `@os-legal/caml`, `@os-legal/caml-react` | `frontend/package.json` | Released together. `@os-legal/caml` is also in `resolutions`. |
 | `docxodus` | `frontend/package.json` | DOCX WASM. |
 
-Which modules may import `doc_chipper` and `oc_extract` is a separate rule:
+Which modules may import `doc_chipper`, `oc_extract` and `contract_data_model`
+is a separate rule:
 see "A split-out package is imported only at its seam" in
 [Architecture invariants](architecture_invariants.md).
 
@@ -28,8 +30,14 @@ see "A split-out package is imported only at its seam" in
 
 - **A Python pin and the type-check hook.** The mypy hook in
   `.pre-commit-config.yaml` installs its own copy of `doc-chipper`,
-  `tabula-razer` and `plasmapdf` (`additional_dependencies`). Change it in the
-  same commit as `requirements/base.txt`.
+  `tabula-razer`, `plasmapdf` and `contract-data-model`
+  (`additional_dependencies`). Change it in the same commit as
+  `requirements/base.txt`.
+- **`contract-data-model` and the packages that share its types.** Doc
+  Chipper, Tabula Razer and PlasmaPDF read and write the same JSON. Within a
+  release series (`0.1.x`) the package only adds types and optional keys, so a
+  patch bump moves alone. A new series (`0.2`) changes a shape: bump it
+  together with the releases of those packages that adopt it.
 - **`@os-legal/caml` in `dependencies` and in `resolutions`**, together with
   `@os-legal/caml-react`. Dependabot groups the two packages
   (`.github/dependabot.yml`).

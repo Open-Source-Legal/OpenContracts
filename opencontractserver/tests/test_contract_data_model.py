@@ -1,0 +1,292 @@
+"""The JSON types come from ``contract-data-model``, and the server writes them.
+
+``opencontractserver/types/`` re-exports the package (its seam, see
+``opencontractserver/shared/package_boundary_audit.py``). The first class pins
+that re-export. The others run the server's own writers (a parser, a document
+export, a corpus export archive) and check what they produce against the
+package's JSON Schema, so a writer and the shared types cannot drift apart.
+"""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from typing import Any
+
+import contract_data_model
+from contract_data_model.schema import exported_types
+from contract_data_model.validation import violations
+from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
+from django.test import SimpleTestCase, TestCase
+from typing_extensions import is_typeddict
+
+from opencontractserver.annotations.models import (
+    DOC_TYPE_LABEL,
+    RELATIONSHIP_LABEL,
+    SPAN_LABEL,
+    TOKEN_LABEL,
+    Annotation,
+    AnnotationLabel,
+    LabelSet,
+    Relationship,
+)
+from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.documents.models import Document
+from opencontractserver.pipeline.parsers.oc_text_parser import TxtParser
+from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
+from opencontractserver.tests.fixtures import (
+    SAMPLE_PAWLS_FILE_ONE_PATH,
+    SAMPLE_PDF_FILE_ONE_PATH,
+    SAMPLE_TXT_FILE_ONE_PATH,
+)
+from opencontractserver.types import dicts, enums
+from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.etl import build_document_export, build_label_lookups
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+
+User = get_user_model()
+
+SERVER_ENUMS = (
+    "AnnotationFilterMode",
+    "ExportType",
+    "JobStatus",
+    "OpenContractsEnum",
+    "PermissionTypes",
+)
+
+
+def _describe(found: list[Any]) -> str:
+    return "\n" + "\n".join(str(violation) for violation in found[:20])
+
+
+class ReExportTests(SimpleTestCase):
+    def test_every_shared_typeddict_is_reexported_as_the_same_object(self) -> None:
+        shared = {
+            name: value
+            for name, value in exported_types().items()
+            if is_typeddict(value)
+        }
+
+        self.assertEqual(set(dicts.__all__), set(shared))
+        for name, value in shared.items():
+            with self.subTest(type=name):
+                self.assertIs(getattr(dicts, name), value)
+
+    def test_the_wire_enums_are_the_package_enums(self) -> None:
+        self.assertIs(enums.LabelType, contract_data_model.LabelType)
+        self.assertIs(enums.ContentModality, contract_data_model.ContentModality)
+
+    def test_the_server_enums_are_still_declared_by_the_server(self) -> None:
+        for name in SERVER_ENUMS:
+            with self.subTest(enum=name):
+                self.assertEqual(getattr(enums, name).__module__, enums.__name__)
+                self.assertFalse(hasattr(contract_data_model, name))
+
+    def test_enums_all_lists_both_kinds(self) -> None:
+        self.assertEqual(
+            set(enums.__all__), {*SERVER_ENUMS, "LabelType", "ContentModality"}
+        )
+
+    def test_a_label_type_from_the_package_matches_the_model_constants(self) -> None:
+        """Model code compares the stored string with these members."""
+        self.assertEqual(enums.LabelType.TOKEN_LABEL, TOKEN_LABEL)
+        self.assertEqual(enums.LabelType.SPAN_LABEL, SPAN_LABEL)
+        self.assertEqual(enums.LabelType.DOC_TYPE_LABEL, DOC_TYPE_LABEL)
+        self.assertEqual(enums.LabelType.RELATIONSHIP_LABEL, RELATIONSHIP_LABEL)
+
+
+class ParserOutputTests(TestCase):
+    def test_the_text_parser_writes_a_document_export(self) -> None:
+        user = User.objects.create_user(username="parser-user", password="12345678")
+        document = Document.objects.create(
+            creator=user,
+            title="Sample text",
+            description="Sample text file",
+            custom_meta={},
+            txt_extract_file=ContentFile(
+                SAMPLE_TXT_FILE_ONE_PATH.read_bytes(), name="sample.txt"
+            ),
+            file_type="text/plain",
+            backend_lock=True,
+        )
+        set_permissions_for_obj_to_user(user, document, [PermissionTypes.CRUD])
+
+        export = TxtParser().parse_document(
+            user_id=user.id, doc_id=document.id, chunkers=[{"name": "paragraph"}]
+        )
+
+        assert export is not None
+        self.assertGreater(len(export["labelled_text"]), 0)
+        found = violations(json.loads(json.dumps(export)), "OpenContractDocExport")
+        self.assertEqual(found, [], _describe(found))
+
+
+class ExportTests(TestCase):
+    """A corpus holding a PDF with token annotations and a text file with spans."""
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(username="exporter", password="12345678")
+        self.label_set = LabelSet.objects.create(
+            title="Agreement labels", description="Labels", creator=self.user
+        )
+        self.token_label = AnnotationLabel.objects.create(
+            text="Party",
+            description="A party to the agreement",
+            label_type=TOKEN_LABEL,
+            creator=self.user,
+        )
+        self.span_label = AnnotationLabel.objects.create(
+            text="Clause", label_type=SPAN_LABEL, creator=self.user
+        )
+        self.doc_label = AnnotationLabel.objects.create(
+            text="Contract", label_type=DOC_TYPE_LABEL, creator=self.user
+        )
+        self.relationship_label = AnnotationLabel.objects.create(
+            text="Refers to", label_type=RELATIONSHIP_LABEL, creator=self.user
+        )
+        self.label_set.annotation_labels.add(
+            self.token_label, self.span_label, self.doc_label, self.relationship_label
+        )
+        self.corpus = Corpus.objects.create(
+            title="Supplier agreements",
+            description="Agreements with suppliers",
+            label_set=self.label_set,
+            creator=self.user,
+            document_agent_instructions="Answer from the document only.",
+            allow_comments=True,
+        )
+        set_permissions_for_obj_to_user(self.user, self.corpus, [PermissionTypes.ALL])
+        folder = CorpusFolder.objects.create(
+            name="Signed", corpus=self.corpus, creator=self.user
+        )
+
+        pdf = Document.objects.create(
+            title="Development agreement",
+            description="A development agreement",
+            creator=self.user,
+            file_type="application/pdf",
+            page_count=1,
+            pdf_file=ContentFile(
+                SAMPLE_PDF_FILE_ONE_PATH.read_bytes(), name="agreement.pdf"
+            ),
+            txt_extract_file=ContentFile(
+                SAMPLE_TXT_FILE_ONE_PATH.read_bytes(), name="agreement.txt"
+            ),
+            pawls_parse_file=ContentFile(
+                SAMPLE_PAWLS_FILE_ONE_PATH.read_bytes(), name="agreement.pawls"
+            ),
+        )
+        self.pdf, _, _ = self.corpus.add_document(
+            document=pdf, user=self.user, folder=folder
+        )
+        text = Document.objects.create(
+            title="Side letter",
+            description="A side letter",
+            creator=self.user,
+            file_type="text/plain",
+            page_count=1,
+            txt_extract_file=ContentFile(
+                b"Side letter.\n\nThe Term is extended.", name="letter.txt"
+            ),
+        )
+        self.text, _, _ = self.corpus.add_document(document=text, user=self.user)
+
+        first_page = json.loads(SAMPLE_PAWLS_FILE_ONE_PATH.read_text())[0]
+        tokens = first_page["tokens"][:3]
+        party = Annotation.objects.create(
+            document=self.pdf,
+            corpus=self.corpus,
+            annotation_label=self.token_label,
+            annotation_type=TOKEN_LABEL,
+            raw_text=" ".join(token["text"] for token in tokens),
+            page=0,
+            json={
+                "0": {
+                    "bounds": {
+                        "top": min(t["y"] for t in tokens),
+                        "bottom": max(t["y"] + t["height"] for t in tokens),
+                        "left": min(t["x"] for t in tokens),
+                        "right": max(t["x"] + t["width"] for t in tokens),
+                    },
+                    "tokensJsons": [
+                        {"pageIndex": 0, "tokenIndex": index} for index in range(3)
+                    ],
+                    "rawText": " ".join(token["text"] for token in tokens),
+                }
+            },
+            creator=self.user,
+        )
+        Annotation.objects.create(
+            document=self.pdf,
+            corpus=self.corpus,
+            annotation_label=self.doc_label,
+            annotation_type=DOC_TYPE_LABEL,
+            raw_text="",
+            page=0,
+            json={},
+            creator=self.user,
+        )
+        clause = Annotation.objects.create(
+            document=self.text,
+            corpus=self.corpus,
+            annotation_label=self.span_label,
+            annotation_type=SPAN_LABEL,
+            raw_text="The Term is extended.",
+            page=1,
+            json={"start": 14, "end": 35, "text": "The Term is extended."},
+            link_url="https://example.com/term",
+            creator=self.user,
+        )
+        relationship = Relationship.objects.create(
+            relationship_label=self.relationship_label,
+            corpus=self.corpus,
+            document=self.text,
+            creator=self.user,
+        )
+        relationship.source_annotations.add(clause)
+        relationship.target_annotations.add(party)
+
+    def _document_export(self, document: Document) -> dict[str, Any]:
+        _name, _file, export, _text_labels, _doc_labels = build_document_export(
+            label_lookups=build_label_lookups(corpus_id=self.corpus.id),
+            doc_id=document.id,
+            corpus_id=self.corpus.id,
+        )
+        assert export is not None
+        return json.loads(json.dumps(export))
+
+    def test_a_pdf_document_export_matches_the_shared_type(self) -> None:
+        export = self._document_export(self.pdf)
+
+        self.assertEqual(export["doc_labels"], ["Contract"])
+        self.assertEqual(len(export["labelled_text"]), 1)
+        self.assertGreater(len(export["pawls_file_content"][0]["tokens"]), 0)
+        found = violations(export, "OpenContractDocExport")
+        self.assertEqual(found, [], _describe(found))
+
+    def test_a_text_document_export_matches_the_shared_type(self) -> None:
+        export = self._document_export(self.text)
+
+        (clause,) = export["labelled_text"]
+        self.assertEqual(clause["annotation_json"]["start"], 14)
+        self.assertEqual(clause["link_url"], "https://example.com/term")
+        found = violations(export, "OpenContractDocExport")
+        self.assertEqual(found, [], _describe(found))
+
+    def test_a_corpus_archive_matches_the_shared_v3_type(self) -> None:
+        with build_corpus_v2_zip(
+            corpus_pk=self.corpus.id,
+            user_for_visibility=self.user,
+            include_conversations=True,
+            include_action_trail=True,
+        ) as archive:
+            with zipfile.ZipFile(archive) as zipped:
+                data = json.loads(zipped.read("data.json"))
+
+        self.assertEqual(data["version"], "3.0")
+        self.assertEqual(len(data["annotated_docs"]), 2)
+        self.assertEqual([folder["name"] for folder in data["folders"]], ["Signed"])
+        self.assertEqual(len(data["relationships"]), 1)
+        found = violations(data, "OpenContractsExportDataJsonPythonTypeV3")
+        self.assertEqual(found, [], _describe(found))
