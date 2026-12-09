@@ -21,6 +21,7 @@ from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, TestCase
 from typing_extensions import is_typeddict
 
+from opencontractserver.analyzer.models import Analyzer, GremlinEngine
 from opencontractserver.annotations.models import (
     DOC_TYPE_LABEL,
     RELATIONSHIP_LABEL,
@@ -42,7 +43,12 @@ from opencontractserver.tests.fixtures import (
 )
 from opencontractserver.types import dicts, enums
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.analyzer import install_labels_for_analyzer
 from opencontractserver.utils.etl import build_document_export, build_label_lookups
+from opencontractserver.utils.packaging import (
+    unpack_corpus_from_export,
+    unpack_label_set_from_export,
+)
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -290,3 +296,103 @@ class ExportTests(TestCase):
         self.assertEqual(len(data["relationships"]), 1)
         found = violations(data, "OpenContractsExportDataJsonPythonTypeV3")
         self.assertEqual(found, [], _describe(found))
+
+
+_TINY_PNG_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8A"
+    "AAAASUVORK5CYII="
+)
+
+
+class NullIconNameTests(TestCase):
+    """``OpenContractsLabelSetType.icon_name`` may be null.
+
+    PlasmaPDF declared it so, and analyzers built on it suggest label sets
+    with ``icon_data`` and ``icon_name`` both null. The importers take that
+    as "no icon".
+    """
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(username="icon-user", password="12345678")
+        gremlin = GremlinEngine.objects.create(
+            url="http://icon-gremlin.test", creator=self.user
+        )
+        self.analyzer = Analyzer.objects.create(
+            id="icon.analyzer",
+            description="Suggests a label set",
+            host_gremlin=gremlin,
+            creator=self.user,
+            manifest={},
+        )
+
+    def _label_set(self, icon_data: str | None) -> dicts.OpenContractsLabelSetType:
+        label_set: dicts.OpenContractsLabelSetType = {
+            "id": "suggested",
+            "title": "Suggested labels",
+            "description": "Labels the analyzer applies",
+            "icon_data": icon_data,
+            "icon_name": None,
+            "creator": "analyzer@example.com",
+        }
+        self.assertEqual(violations(label_set, "OpenContractsLabelSetType"), [])
+        return label_set
+
+    def test_an_exported_label_set_with_a_null_icon_name_imports_without_an_icon(
+        self,
+    ) -> None:
+        label_set = unpack_label_set_from_export(self._label_set(None), self.user)
+
+        assert label_set is not None
+        self.assertEqual(label_set.title, "Suggested labels")
+        self.assertFalse(label_set.icon)
+
+    def test_an_exported_corpus_with_a_null_icon_name_imports_without_an_icon(
+        self,
+    ) -> None:
+        label_set = unpack_label_set_from_export(self._label_set(None), self.user)
+        assert label_set is not None
+        corpus_data: dicts.OpenContractCorpusType = {
+            "id": 1,
+            "title": "Supplier agreements",
+            "description": "Written by another tool",
+            "icon_data": None,
+            "icon_name": None,
+            "creator": "analyzer@example.com",
+            "label_set": str(label_set.id),
+        }
+
+        corpus = unpack_corpus_from_export(corpus_data, self.user, label_set.id, None)
+
+        assert corpus is not None
+        self.assertEqual(corpus.title, "Supplier agreements")
+        self.assertEqual(corpus.label_set_id, label_set.id)
+        self.assertFalse(corpus.icon)
+
+    def test_an_analyzer_label_set_with_a_null_icon_name_installs(self) -> None:
+        label_ids = install_labels_for_analyzer(
+            self.analyzer.id,
+            self.user.id,
+            doc_labels=[],
+            text_labels=[],
+            label_set=self._label_set(None),
+            install_label_set=True,
+        )
+
+        self.assertEqual(label_ids, {})
+        installed = LabelSet.objects.get(analyzer=self.analyzer)
+        self.assertEqual(installed.title, "Suggested labels")
+        self.assertFalse(installed.icon)
+
+    def test_icon_data_without_a_name_installs_the_label_set_without_the_icon(
+        self,
+    ) -> None:
+        install_labels_for_analyzer(
+            self.analyzer.id,
+            self.user.id,
+            doc_labels=[],
+            text_labels=[],
+            label_set=self._label_set(_TINY_PNG_B64),
+            install_label_set=True,
+        )
+
+        self.assertFalse(LabelSet.objects.get(analyzer=self.analyzer).icon)

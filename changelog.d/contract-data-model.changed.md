@@ -9,8 +9,10 @@
   `==0.1.0` (`requirements/base.txt`, and the mypy hook in
   `.pre-commit-config.yaml`). Every import path and type name is unchanged.
   The shapes are unchanged except that `PawlsTokenPythonType` gains the
-  optional `char_start` / `char_end` Doc Chipper already writes, and bare
-  `dict` annotations are `dict[str, Any]`. `PermissionTypes`, `JobStatus`,
+  optional `char_start` / `char_end` Doc Chipper already writes,
+  `OpenContractsLabelSetType.icon_name` may be null (as PlasmaPDF declared
+  it and as analyzers send it), and bare `dict` annotations are
+  `dict[str, Any]`. `PermissionTypes`, `JobStatus`,
   `ExportType`, `AnnotationFilterMode` and `types/protocols.py` stay in this
   repository. To change a shape, change it in that repository and bump the
   pin (`docs/development/dependency_pinning.md`).
