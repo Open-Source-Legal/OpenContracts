@@ -156,7 +156,7 @@ repos:
           # Shared extraction core imported during Django setup. Match requirements/base.txt.
           - tabula-razer==0.1.0b2
           # Ingestion pipeline library. Match requirements/base.txt.
-          - doc-chipper==0.3.1
+          - doc-chipper==0.4.0
           # The shared data model types. Match requirements/base.txt.
           - contract-data-model==0.1.0
           # NOT from base.txt: anthropic is a direct requirement of
