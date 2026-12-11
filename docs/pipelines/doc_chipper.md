@@ -17,11 +17,13 @@ on it:
 | Thumbnailers | PDF, text, DOCX | `DocChipperThumbnailGenerator` |
 | Enrichers | PDF outline | `DocChipperAdapter` |
 
-OpenContracts takes the export types from
+OpenContracts and Doc Chipper both take the export types from
 [`contract-data-model`](https://github.com/Open-Source-Legal/contract-data-model)
-(re-exported by `opencontractserver/types/dicts.py`). Doc Chipper still
-declares its own copy; `opencontractserver/tests/test_doc_chipper_parity.py`
-holds the two together until it depends on that package.
+(re-exported by `opencontractserver/types/dicts.py` and by
+`doc_chipper.types.dicts`), so what Doc Chipper returns is typed as what the
+server stores.
+`opencontractserver/tests/test_contract_data_model.py::DocChipperSharedTypeTests`
+checks that the pinned release re-exports the same objects.
 
 ## Adapters
 

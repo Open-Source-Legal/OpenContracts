@@ -38,6 +38,9 @@ see "A split-out package is imported only at its seam" in
   release series (`0.1.x`) the package only adds types and optional keys, so a
   patch bump moves alone. A new series (`0.2`) changes a shape: bump it
   together with the releases of those packages that adopt it.
+  Doc Chipper requires the series it was released against (0.4.0 requires
+  `contract-data-model>=0.1,<0.2`), so pip refuses a pair of pins that
+  disagree.
 - **`@os-legal/caml` in `dependencies` and in `resolutions`**, together with
   `@os-legal/caml-react`. Dependabot groups the two packages
   (`.github/dependabot.yml`).
