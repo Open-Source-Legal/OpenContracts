@@ -12,6 +12,7 @@ from django.test import SimpleTestCase
 
 from opencontractserver.shared.package_boundary_audit import (
     BOUNDARIES,
+    CONTRACT_DATA_MODEL,
     DOC_CHIPPER,
     OC_EXTRACT,
     REPO_ROOT,
@@ -144,3 +145,33 @@ class OcExtractBoundaryTests(SimpleTestCase):
             with self.subTest(consumer=consumer.name):
                 self.assertTrue(consumer.exists())
                 self.assertFalse(OC_EXTRACT.allows(consumer))
+
+
+class ContractDataModelBoundaryTests(SimpleTestCase):
+    def test_the_two_type_modules_are_the_whole_seam(self) -> None:
+        self.assertEqual(CONTRACT_DATA_MODEL.seam_dirs, ())
+        self.assertEqual(
+            _importing(CONTRACT_DATA_MODEL),
+            {
+                "opencontractserver/types/dicts.py",
+                "opencontractserver/types/enums.py",
+            },
+        )
+
+    def test_modules_that_use_the_types_are_outside_the_seam(self) -> None:
+        for consumer in (
+            SERVER / "utils" / "etl.py",
+            SERVER / "pipeline" / "base" / "parser.py",
+            SERVER / "types" / "protocols.py",
+            REPO_ROOT / "config" / "graphql" / "schema.py",
+        ):
+            with self.subTest(consumer=consumer.name):
+                self.assertTrue(consumer.exists())
+                self.assertFalse(CONTRACT_DATA_MODEL.allows(consumer))
+
+    def test_a_direct_import_is_reported_with_the_module_to_use(self) -> None:
+        message = format_violation(CONTRACT_DATA_MODEL, SERVER / "utils" / "etl.py", 7)
+
+        self.assertIn("opencontractserver/utils/etl.py:7", message)
+        self.assertIn("`contract_data_model`", message)
+        self.assertIn("opencontractserver.types.dicts", message)

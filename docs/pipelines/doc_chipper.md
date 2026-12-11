@@ -17,8 +17,11 @@ on it:
 | Thumbnailers | PDF, text, DOCX | `DocChipperThumbnailGenerator` |
 | Enrichers | PDF outline | `DocChipperAdapter` |
 
-The export types (`types/dicts.py`) are still declared in both codebases;
-`opencontractserver/tests/test_doc_chipper_parity.py` holds them together.
+OpenContracts takes the export types from
+[`contract-data-model`](https://github.com/Open-Source-Legal/contract-data-model)
+(re-exported by `opencontractserver/types/dicts.py`). Doc Chipper still
+declares its own copy; `opencontractserver/tests/test_doc_chipper_parity.py`
+holds the two together until it depends on that package.
 
 ## Adapters
 

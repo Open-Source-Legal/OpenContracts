@@ -128,6 +128,7 @@ types, errors and settings.
 |---|---|---|
 | Doc Chipper | `doc_chipper` | every module under `opencontractserver/pipeline/`, plus `scripts/remote_ingest/parsers.py` |
 | Tabula Razer | `oc_extract` | nine listed modules: the extraction task and its two helpers, and one re-exporting module for each helper the server shares with the engine |
+| Contract Data Model | `contract_data_model` | `opencontractserver/types/dicts.py` and `opencontractserver/types/enums.py`, which re-export it |
 
 **Scope.** Every module under `opencontractserver/`, `config/` and `scripts/`
 except `opencontractserver/tests/`. Function-local imports count.
@@ -137,15 +138,18 @@ except `opencontractserver/tests/`. Function-local imports count.
 (`SimpleTestCase`). No Django system check: the scan reads the whole tree.
 
 **Source of truth.** `opencontractserver/shared/package_boundary_audit.py` —
-`PackageBoundary`, the `DOC_CHIPPER` and `OC_EXTRACT` boundaries with a reason
-for each listed module, `audit_imports`, `format_violation`.
+`PackageBoundary`, the `DOC_CHIPPER`, `OC_EXTRACT` and `CONTRACT_DATA_MODEL`
+boundaries with a reason for each listed module, `audit_imports`,
+`format_violation`.
 
 **How to fix a violation.** Import from the seam: the pipeline adapter for Doc
 Chipper, the re-exporting server module for a Tabula Razer helper
-(`docs/extract_and_retrieval/standalone_extraction.md` lists them). If a
-module really must name the package, add it to that boundary's `seam_files`
-with the reason. The test also fails on a listed module that no longer imports
-the package, and, for Tabula Razer, on any importer that is not listed.
+(`docs/extract_and_retrieval/standalone_extraction.md` lists them),
+`opencontractserver.types.dicts` or `opencontractserver.types.enums` for a
+Contract Data Model type. If a module really must name the package, add it to
+that boundary's `seam_files` with the reason. The test also fails on a listed
+module that no longer imports the package, and, for Tabula Razer and Contract
+Data Model, on any importer that is not listed.
 
 ## Adding a new architecture invariant
 
