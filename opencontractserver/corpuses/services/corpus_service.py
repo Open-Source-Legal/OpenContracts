@@ -19,7 +19,7 @@ Part of issue #1716, service-layer centralization Phase 2B — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
@@ -391,6 +391,58 @@ class CorpusService(BaseService):
         ).distinct()
 
     @classmethod
+    def annotations_missing_embeddings(
+        cls,
+        corpus: Corpus,
+        embedder_path: str,
+        *,
+        dimension=None,
+        configuration=None,
+        annotations=None,
+    ) -> Any:
+        """Nonblank annotations without a current, searchable target vector.
+
+        Share this selector between readiness, repair prechecks and dispatch.
+        Resolve the target identity only when there are stored rows to validate.
+        """
+        from opencontractserver.annotations.models import Embedding
+        from opencontractserver.utils.embedding_identity import (
+            embeddable_annotations,
+            embedding_configuration,
+            valid_embeddings,
+        )
+
+        embeddable = embeddable_annotations(
+            cls.annotations_in_corpus(corpus) if annotations is None else annotations
+        )
+        candidates = Embedding.objects.filter(
+            embedder_path=embedder_path,
+            annotation_id__in=embeddable.values_list("id", flat=True),
+        )
+        if dimension is None:
+            if not candidates.exists():
+                return embeddable
+            from opencontractserver.documents.models import PipelineSettings
+            from opencontractserver.pipeline.base.embedder import BaseEmbedder
+            from opencontractserver.pipeline.utils import get_component_by_name
+
+            pipeline = PipelineSettings.get_instance(use_cache=False)
+            embedder_class = cast(
+                type[BaseEmbedder], get_component_by_name(embedder_path)
+            )
+            embedder = embedder_class(
+                component_settings=pipeline.get_full_component_settings(embedder_path)
+            )
+            dimension = embedder.vector_size
+            configuration = embedding_configuration(embedder)
+        embedded = (
+            valid_embeddings(embedder_path, dimension, configuration)
+            .filter(pk__in=candidates.values_list("pk", flat=True))
+            .values_list("annotation_id", flat=True)
+        )
+        return embeddable.exclude(id__in=embedded)
+
+    @classmethod
     def count_annotations_missing_embeddings(
         cls,
         corpus: Corpus,
@@ -400,31 +452,14 @@ class CorpusService(BaseService):
         configuration=None,
         annotations=None,
     ) -> int:
-        """Count nonempty annotations without a matching embedding.
-
-        Corpus migration matches the embedder path. Readiness additionally
-        supplies dimension and configuration to reject unverified vectors.
-        An optional queryset limits the check to a document's annotations.
-        """
-        from opencontractserver.annotations.models import Embedding
-        from opencontractserver.utils.embedding_identity import (
-            embeddable_annotations,
-            valid_embeddings,
-        )
-
-        embeddable = embeddable_annotations(
-            cls.annotations_in_corpus(corpus) if annotations is None else annotations
-        )
-        embeddings = (
-            Embedding.objects.filter(embedder_path=embedder_path)
-            if dimension is None
-            else valid_embeddings(embedder_path, dimension, configuration)
-        )
-        # Scope vector_norm to these annotations, not the whole installation.
-        embedded = embeddings.filter(
-            annotation_id__in=embeddable.values_list("id", flat=True)
-        ).values_list("annotation_id", flat=True)
-        return embeddable.exclude(id__in=embedded).count()
+        """Count the same missing vectors that corpus repair will schedule."""
+        return cls.annotations_missing_embeddings(
+            corpus,
+            embedder_path,
+            dimension=dimension,
+            configuration=configuration,
+            annotations=annotations,
+        ).count()
 
     @classmethod
     def grant_creator_permissions(

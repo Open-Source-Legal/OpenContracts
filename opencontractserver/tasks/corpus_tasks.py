@@ -1067,15 +1067,15 @@ def reembed_corpus(
     Returns:
         dict: Summary of re-embedding tasks queued
     """
-    from opencontractserver.annotations.models import Annotation, Embedding
     from opencontractserver.constants.document_processing import (
         EMBEDDING_BATCH_SIZE,
         MAX_REEMBED_TASKS_PER_RUN,
     )
-    from opencontractserver.documents.models import DocumentPath
+    from opencontractserver.corpuses.services.corpus_service import CorpusService
     from opencontractserver.tasks.embeddings_task import (
         calculate_embeddings_for_annotation_batch,
     )
+    from opencontractserver.utils.embedding_identity import embeddable_annotations
 
     logger.info(
         f"reembed_corpus() - corpus={corpus_id}, new_embedder={new_embedder_path}"
@@ -1109,49 +1109,22 @@ def reembed_corpus(
             f"{old_embedder} -> {new_embedder_path}"
         )
 
-        # Get all document IDs in this corpus
-        doc_ids = list(
-            DocumentPath.objects.filter(
-                corpus=corpus, is_current=True, is_deleted=False
-            ).values_list("document_id", flat=True)
-        )
-
-        if not doc_ids:
-            logger.info(f"Corpus {corpus_id} has no documents, nothing to re-embed")
-            return result
-
-        # Get all annotation IDs for documents in this corpus
-        # Include both corpus-scoped annotations and structural annotations
-        annotation_ids = list(
-            Annotation.objects.filter(
-                Q(document_id__in=doc_ids)
-                | Q(structural=True, structural_set__documents__in=doc_ids)
+        annotations = CorpusService.annotations_in_corpus(corpus)
+        result["total_annotations"] = annotations.count()
+        missing_ids = list(
+            CorpusService.annotations_missing_embeddings(
+                corpus, new_embedder_path, annotations=annotations
             )
-            .distinct()
+            .order_by("id")
             .values_list("id", flat=True)
         )
-
-        result["total_annotations"] = len(annotation_ids)
-
-        if not annotation_ids:
-            logger.info(f"No annotations found for corpus {corpus_id}")
-            return result
-
-        # Find which annotations already have embeddings for the new embedder
-        existing_ids = set(
-            Embedding.objects.filter(
-                annotation_id__in=annotation_ids,
-                embedder_path=new_embedder_path,
-            ).values_list("annotation_id", flat=True)
+        result["already_embedded"] = embeddable_annotations(annotations).count() - len(
+            missing_ids
         )
-        result["already_embedded"] = len(existing_ids)
-
-        # Queue tasks only for annotations missing the new embedder's embeddings
-        missing_ids = [aid for aid in annotation_ids if aid not in existing_ids]
 
         if not missing_ids:
             logger.info(
-                f"All {len(annotation_ids)} annotations already have embeddings "
+                f"All eligible annotations already have embeddings "
                 f"for {new_embedder_path}"
             )
             return result
@@ -1161,7 +1134,7 @@ def reembed_corpus(
         ) // EMBEDDING_BATCH_SIZE
         logger.info(
             f"Queueing re-embedding for {len(missing_ids)} annotations "
-            f"(of {len(annotation_ids)} total) in up to {total_batches} batches "
+            f"(of {result['total_annotations']} total) in up to {total_batches} batches "
             f"using {new_embedder_path}"
         )
 
