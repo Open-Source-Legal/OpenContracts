@@ -10,14 +10,28 @@ Covers:
 - Startup system check for default embedder changes
 """
 
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import RequestFactory, TestCase
+from django.core.files.base import ContentFile
+from django.test import RequestFactory, TestCase, override_settings
 
+from opencontractserver.annotations.models import (
+    Annotation,
+    Embedding,
+    StructuralAnnotationSet,
+)
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services.corpus_service import CorpusService
+from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.readiness import assess_document
 from opencontractserver.pipeline.base.embedder import BaseEmbedder
+from opencontractserver.pipeline.embedders.test_embedder import (
+    TestEmbedder as DeterministicEmbedder,
+)
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.utils.embedding_identity import embedding_configuration
 
 User = get_user_model()
 
@@ -548,16 +562,19 @@ class TestReEmbedCorpusTask(TestCase):
             corpus=self.corpus,
             creator=self.user,
         )
-        # Pre-create embedding for the target embedder
+        # A path-only row is not searchable; skipping requires a valid vector.
+        target = "opencontractserver.pipeline.embedders.test_embedder.TestEmbedder"
         Embedding.objects.create(
             annotation=ann,
-            embedder_path="new.Embedder",
+            embedder_path=target,
+            configuration=embedding_configuration(DeterministicEmbedder()),
+            vector_384=[1.0] * 384,
             creator=self.user,
         )
 
         from opencontractserver.tasks.corpus_tasks import reembed_corpus
 
-        result = reembed_corpus(self.corpus.pk, "new.Embedder")
+        result = reembed_corpus(self.corpus.pk, target)
 
         self.assertEqual(result["total_annotations"], 1)
         self.assertEqual(result["already_embedded"], 1)
@@ -1067,3 +1084,313 @@ class TestReEmbedCorpusResume(TestCase):
         self.assertTrue(data["ok"], data)
         self.assertIn("No re-embedding needed", data["message"])
         mock_delay.assert_not_called()
+
+
+class TestReEmbedInvalidVectors(TestCase):
+    """Corpus repair must replace rows that readiness cannot use."""
+
+    def setUp(self):
+        self.path = "opencontractserver.pipeline.embedders.test_embedder.TestEmbedder"
+        self.configuration = embedding_configuration(DeterministicEmbedder())
+        self.user = get_user_model().objects.create_user(username="synthetic2450")
+        self.corpus = Corpus.objects.create(
+            title="Synthetic2450", creator=self.user, preferred_embedder=self.path
+        )
+        self.document = Document.objects.create(title="Synthetic", creator=self.user)
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/synthetic.txt",
+            version_number=1,
+            is_current=True,
+            is_deleted=False,
+            creator=self.user,
+        )
+        Embedding.objects.create(
+            document=self.document,
+            embedder_path=self.path,
+            configuration=self.configuration,
+            vector_384=[1.0] * 384,
+            creator=self.user,
+        )
+        self.annotation = Annotation.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            raw_text="Synthetic nonblank annotation",
+            creator=self.user,
+        )
+        self.stale = Embedding.objects.create(
+            annotation=self.annotation,
+            embedder_path=self.path,
+            configuration="stale",
+            vector_384=[1.0] * 384,
+            creator=self.user,
+        )
+        assert (
+            CorpusService.count_annotations_missing_embeddings(
+                self.corpus, self.path, dimension=384, configuration=self.configuration
+            )
+            == 1
+        )
+
+    def test_task_should_queue_stale_annotation(self):
+        from opencontractserver.tasks.corpus_tasks import reembed_corpus
+
+        with patch(
+            "opencontractserver.tasks.embeddings_task.calculate_embeddings_for_annotation_batch.delay"
+        ) as delay:
+            result = reembed_corpus(self.corpus.pk, self.path)
+        self.assertEqual(
+            result["tasks_queued"],
+            1,
+            "Stale annotation should be queued despite matching embedder path",
+        )
+        delay.assert_called_once_with(
+            annotation_ids=[self.annotation.pk],
+            corpus_id=self.corpus.pk,
+            embedder_path=self.path,
+        )
+
+    def test_graphql_should_dispatch_repair(self):
+        from config.graphql.schema import schema
+        from config.graphql.testing import Client
+        from opencontractserver.tasks.corpus_tasks import reembed_corpus
+        from opencontractserver.tasks.embeddings_task import (
+            calculate_embeddings_for_annotation_batch,
+        )
+        from opencontractserver.utils.ids import to_global_id
+
+        request = RequestFactory().post("/graphql")
+        request.user = self.user
+        query = """
+            mutation($corpusId: String!, $newEmbedder: String!) {
+                reEmbedCorpus(corpusId: $corpusId, newEmbedder: $newEmbedder) {
+                    ok
+                    message
+                }
+            }
+        """
+        with patch(
+            "opencontractserver.tasks.corpus_tasks.reembed_corpus.delay",
+            side_effect=reembed_corpus,
+        ) as delay, patch(
+            "opencontractserver.tasks.embeddings_task.calculate_embeddings_for_annotation_batch.delay",
+            side_effect=calculate_embeddings_for_annotation_batch,
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                result = Client(schema).execute(
+                    query,
+                    variables={
+                        "corpusId": to_global_id("CorpusType", self.corpus.pk),
+                        "newEmbedder": self.path,
+                    },
+                    context_value=request,
+                )
+        self.assertNotIn("errors", result)
+        self.assertEqual(
+            delay.call_count, 1, "Readiness-invalid annotation should dispatch repair"
+        )
+        self.assertTrue(result["data"]["reEmbedCorpus"]["ok"])
+        self.stale.refresh_from_db()
+        self.assertEqual(self.stale.configuration, self.configuration)
+        self.corpus.refresh_from_db()
+        self.assertFalse(self.corpus.backend_lock)
+        with patch(
+            "opencontractserver.tasks.corpus_tasks.reembed_corpus.delay"
+        ) as second:
+            with self.captureOnCommitCallbacks(execute=True):
+                repeated = Client(schema).execute(
+                    query,
+                    variables={
+                        "corpusId": to_global_id("CorpusType", self.corpus.pk),
+                        "newEmbedder": self.path,
+                    },
+                    context_value=request,
+                )
+        self.assertNotIn("errors", repeated)
+        self.assertIn(
+            "No re-embedding needed", repeated["data"]["reEmbedCorpus"]["message"]
+        )
+        second.assert_not_called()
+
+    def test_repair_replaces_invalid_rows_and_clears_readiness(self):
+        from opencontractserver.tasks.corpus_tasks import reembed_corpus
+        from opencontractserver.tasks.embeddings_task import (
+            calculate_embeddings_for_annotation_batch,
+        )
+
+        media = TemporaryDirectory()
+        self.addCleanup(media.cleanup)
+        setting = override_settings(MEDIA_ROOT=media.name)
+        setting.enable()
+        self.addCleanup(setting.disable)
+        self.document.processing_status = "completed"
+        self.document.txt_extract_file.save("text.txt", ContentFile(b"Contract text"))
+        self.document.save()
+        self.document.refresh_from_db()
+        expected = DeterministicEmbedder().embed_text(self.annotation.raw_text)
+        assert expected is not None
+        variants = {
+            "stale_configuration": {
+                "configuration": "stale",
+                "vector_384": [1.0] * 384,
+            },
+            "missing_configuration": {"configuration": "", "vector_384": [1.0] * 384},
+            "zero_vector": {
+                "configuration": self.configuration,
+                "vector_384": [0.0] * 384,
+            },
+            "null_vector": {"configuration": self.configuration, "vector_384": None},
+            "wrong_dimension": {
+                "configuration": self.configuration,
+                "vector_384": None,
+                "vector_768": [1.0] * 768,
+            },
+        }
+        for name, values in variants.items():
+            with self.subTest(name=name):
+                Embedding.objects.filter(pk=self.stale.pk).update(
+                    **{"vector_768": None, **values}
+                )
+                before = assess_document(self.document, self.corpus)
+                self.assertEqual(
+                    before["coverage"]["documents"], {"eligible": 1, "valid": 1}
+                )
+                self.assertEqual(
+                    before["reasons"], ["annotation_embeddings_missing_or_invalid"]
+                )
+                # Run the actual batch task and store_embedding upsert at the queue boundary.
+                with patch(
+                    "opencontractserver.tasks.embeddings_task.calculate_embeddings_for_annotation_batch.delay",
+                    side_effect=calculate_embeddings_for_annotation_batch,
+                ) as delay, patch(
+                    "socket.socket.connect",
+                    side_effect=AssertionError("Unexpected network call"),
+                ):
+                    result = reembed_corpus(self.corpus.pk, self.path)
+                self.assertEqual(result["errors"], [])
+                self.assertEqual(result["tasks_queued"], 1)
+                delay.assert_called_once_with(
+                    annotation_ids=[self.annotation.pk],
+                    corpus_id=self.corpus.pk,
+                    embedder_path=self.path,
+                )
+                self.stale.refresh_from_db()
+                self.assertEqual(self.stale.configuration, self.configuration)
+                self.assertIsNone(self.stale.vector_768)
+                self.assertEqual(
+                    Embedding.objects.filter(
+                        annotation=self.annotation, embedder_path=self.path
+                    ).count(),
+                    1,
+                )
+                for actual, wanted in zip(self.stale.vector_384, expected):
+                    self.assertAlmostEqual(actual, wanted, places=6)
+                self.assertEqual(
+                    assess_document(self.document, self.corpus)["state"], "ready"
+                )
+                with patch(
+                    "opencontractserver.tasks.embeddings_task.calculate_embeddings_for_annotation_batch.delay"
+                ) as second:
+                    self.assertEqual(
+                        reembed_corpus(self.corpus.pk, self.path)["tasks_queued"], 0
+                    )
+                second.assert_not_called()
+
+    def test_only_current_nonblank_invalid_annotations_are_queued(self):
+        from opencontractserver.tasks.corpus_tasks import reembed_corpus
+
+        valid = Annotation.objects.create(
+            document=self.document, raw_text="Valid", creator=self.user
+        )
+        valid.add_embedding(self.path, [1.0] * 384, configuration=self.configuration)
+        for blank in ("", " ", "\x0c", "\u00a0\u2003\u2028"):
+            Annotation.objects.create(
+                document=self.document, raw_text=blank, creator=self.user
+            )
+        for current, deleted in ((False, False), (True, True)):
+            doc = Document.objects.create(title="Inactive", creator=self.user)
+            DocumentPath.objects.create(
+                document=doc,
+                corpus=self.corpus,
+                path=f"/{current}-{deleted}",
+                version_number=1,
+                is_current=current,
+                is_deleted=deleted,
+                creator=self.user,
+            )
+            Annotation.objects.create(
+                document=doc, raw_text="Do not queue", creator=self.user
+            )
+        structural_set = StructuralAnnotationSet.objects.create(
+            content_hash="repair2450", creator=self.user
+        )
+        Document.objects.filter(pk=self.document.pk).update(
+            structural_annotation_set=structural_set
+        )
+        structural = Annotation.objects.create(
+            structural=True,
+            structural_set=structural_set,
+            raw_text="Structure",
+            creator=self.user,
+        )
+        shared_document = Document.objects.create(
+            title="Shared structure",
+            structural_annotation_set=structural_set,
+            creator=self.user,
+        )
+        DocumentPath.objects.create(
+            document=shared_document,
+            corpus=self.corpus,
+            path="/shared.txt",
+            version_number=1,
+            creator=self.user,
+        )
+        with patch(
+            "opencontractserver.tasks.embeddings_task.calculate_embeddings_for_annotation_batch.delay"
+        ) as delay:
+            result = reembed_corpus(self.corpus.pk, self.path)
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(result["already_embedded"], 1)
+        self.assertEqual(
+            delay.call_args.kwargs["annotation_ids"],
+            [self.annotation.pk, structural.pk],
+        )
+
+    def test_capped_repairs_resume_after_real_batch_persistence(self):
+        from opencontractserver.tasks.corpus_tasks import reembed_corpus
+        from opencontractserver.tasks.embeddings_task import (
+            calculate_embeddings_for_annotation_batch,
+        )
+
+        for index in range(4):
+            annotation = Annotation.objects.create(
+                document=self.document, raw_text=f"Pending {index}", creator=self.user
+            )
+            Embedding.objects.create(
+                annotation=annotation,
+                embedder_path=self.path,
+                configuration="stale",
+                vector_384=[1.0] * 384,
+                creator=self.user,
+            )
+        with patch(
+            "opencontractserver.constants.document_processing.MAX_REEMBED_TASKS_PER_RUN",
+            2,
+        ), patch(
+            "opencontractserver.constants.document_processing.EMBEDDING_BATCH_SIZE", 1
+        ), patch(
+            "opencontractserver.tasks.embeddings_task.calculate_embeddings_for_annotation_batch.delay",
+            side_effect=calculate_embeddings_for_annotation_batch,
+        ):
+            for queued, capped in ((2, True), (2, True), (1, False), (0, False)):
+                result = reembed_corpus(self.corpus.pk, self.path)
+                self.assertEqual(result["errors"], [])
+                self.assertEqual(result["tasks_queued"], queued)
+                self.assertEqual(result["capped"], capped)
+                self.corpus.refresh_from_db()
+                self.assertFalse(self.corpus.backend_lock)
+        self.assertEqual(
+            CorpusService.count_annotations_missing_embeddings(self.corpus, self.path),
+            0,
+        )
