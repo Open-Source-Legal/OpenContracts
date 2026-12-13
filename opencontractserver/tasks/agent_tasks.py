@@ -22,9 +22,10 @@ from opencontractserver.conversations.models import (
     MessageStateChoices,
     MessageTypeChoices,
 )
+from opencontractserver.corpuses.models import CorpusActionContextError
 
 if TYPE_CHECKING:
-    from opencontractserver.corpuses.models import CorpusAction
+    from opencontractserver.corpuses.models import Corpus, CorpusAction
     from opencontractserver.documents.models import Document
 
 logger = logging.getLogger(__name__)
@@ -421,6 +422,7 @@ def run_agent_corpus_action(
     user_id: int,
     execution_id: int | None = None,
     force: bool = False,
+    corpus_id: int | None = None,
 ) -> dict:
     """
     Execute an agent-based corpus action on a single document.
@@ -435,6 +437,7 @@ def run_agent_corpus_action(
         user_id: ID of the User triggering the action
         execution_id: Optional ID of CorpusActionExecution record for tracking
         force: If True, re-run even if a completed result already exists
+        corpus_id: Triggering corpus; omitted legacy calls use the action's corpus
 
     Returns:
         dict with status information and result_id
@@ -467,6 +470,7 @@ def run_agent_corpus_action(
                 document_id=document_id,
                 user_id=user_id,
                 force=force,
+                **({"corpus_id": corpus_id} if corpus_id is not None else {}),
             )
         )
 
@@ -502,6 +506,10 @@ def run_agent_corpus_action(
         # Mark execution as failed
         if execution:
             execution.mark_failed(str(exc), traceback.format_exc())
+
+        # Rejected trigger context never claimed a result. Preserve any prior run.
+        if isinstance(exc, CorpusActionContextError):
+            raise self.retry(exc=exc)
 
         # Update result record with failure before retrying
         try:
@@ -581,6 +589,7 @@ def _build_document_action_system_prompt(
     action: CorpusAction,
     document: Document,
     tools: list[str],
+    corpus: Corpus | None = None,
 ) -> str:
     """Build a goal-oriented system prompt for automated document corpus actions.
 
@@ -608,7 +617,7 @@ def _build_document_action_system_prompt(
     tool_list = ", ".join(tools) if tools else "none"
 
     doc_title = document.title or "untitled"
-    corpus_title = action.corpus.title or "untitled"
+    corpus_title = (corpus if corpus is not None else action.corpus).title or "untitled"
     warn_if_content_large(doc_title, context="document title")
     warn_if_content_large(corpus_title, context="corpus title")
     if document.description:
@@ -805,6 +814,7 @@ async def _run_agent_corpus_action_async(
     document_id: int,
     user_id: int,
     force: bool = False,
+    corpus_id: int | None = None,
 ) -> dict:
     """Async implementation of agent corpus action execution."""
     from channels.db import database_sync_to_async
@@ -821,6 +831,15 @@ async def _run_agent_corpus_action_async(
     )
 
     document = await Document.objects.aget(id=document_id)
+    corpus = await database_sync_to_async(action.get_execution_corpus)(corpus_id)
+    if corpus_id is not None:
+        in_corpus = await database_sync_to_async(
+            lambda: corpus._get_active_documents().filter(pk=document_id).exists()
+        )()
+        if not in_corpus:
+            raise CorpusActionContextError(
+                "Document does not belong to the triggering corpus"
+            )
 
     logger.info(
         f"[AgentCorpusAction] Executing '{action.name}' on document "
@@ -881,7 +900,9 @@ async def _run_agent_corpus_action_async(
         tools = _resolve_action_tools(action, action.trigger)
 
         # Build goal-oriented system prompt (Suggestions 1 & 4)
-        system_prompt = _build_document_action_system_prompt(action, document, tools)
+        system_prompt = _build_document_action_system_prompt(
+            action, document, tools, corpus
+        )
 
         logger.debug(
             f"[AgentCorpusAction] Creating agent with tools={tools}, "
@@ -895,7 +916,7 @@ async def _run_agent_corpus_action_async(
         # (str | CoreTool | callable) but ``list`` is invariant, so cast.
         agent = await agents.for_document(
             document=document,
-            corpus=action.corpus,
+            corpus=corpus,
             user_id=user_id,
             system_prompt=system_prompt,
             tools=cast("list[Any]", tools),
@@ -986,6 +1007,7 @@ def run_agent_thread_action(
     message_id: int | None,
     user_id: int,
     execution_id: int | None = None,
+    corpus_id: int | None = None,
 ) -> dict:
     """
     Execute an agent-based corpus action on a thread or message.
@@ -1000,6 +1022,7 @@ def run_agent_thread_action(
         message_id: Optional ID of the specific message (for NEW_MESSAGE trigger)
         user_id: ID of the User (for audit trail)
         execution_id: Optional ID of CorpusActionExecution for tracking
+        corpus_id: Triggering corpus; omitted legacy calls use the action's corpus
 
     Returns:
         dict with status information
@@ -1029,6 +1052,7 @@ def run_agent_thread_action(
                 conversation_id=conversation_id,
                 message_id=message_id,
                 user_id=user_id,
+                **({"corpus_id": corpus_id} if corpus_id is not None else {}),
             )
         )
 
@@ -1071,6 +1095,7 @@ async def _run_agent_thread_action_async(
     conversation_id: int,
     message_id: int | None,
     user_id: int,
+    corpus_id: int | None = None,
 ) -> dict:
     """Async implementation of agent thread action execution."""
     from channels.db import database_sync_to_async
@@ -1091,10 +1116,19 @@ async def _run_agent_thread_action_async(
         id=corpus_action_id
     )
     conversation = await Conversation.objects.aget(id=conversation_id)
+    corpus = await database_sync_to_async(action.get_execution_corpus)(corpus_id)
+    if corpus_id is not None and conversation.chat_with_corpus_id != corpus.pk:
+        raise CorpusActionContextError(
+            "Thread does not belong to the triggering corpus"
+        )
 
     message = None
     if message_id:
         message = await ChatMessage.objects.aget(id=message_id)
+        if corpus_id is not None and message.conversation_id != conversation.pk:
+            raise CorpusActionContextError(
+                "Message does not belong to the triggering thread"
+            )
 
     logger.info(
         f"[AgentThreadAction] Executing '{action.name}' on thread "
@@ -1195,7 +1229,7 @@ async def _run_agent_thread_action_async(
         # Create agent with corpus context and moderation tools
         # Note: We use for_corpus since thread actions are corpus-scoped
         agent = await agents.for_corpus(
-            corpus=action.corpus,
+            corpus=corpus,
             user_id=user_id,
             system_prompt=system_prompt,
             tools=cast("list[Any]", tools),
