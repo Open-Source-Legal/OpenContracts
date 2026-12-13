@@ -1619,7 +1619,25 @@ AUTO_FIRE_TRIGGER_CHOICES: list[tuple[str, str]] = [
 ]
 
 
+class CorpusActionContextError(ValueError):
+    """Trigger context was rejected before an agent result could be claimed."""
+
+
 class CorpusAction(BaseOCModel):
+    def get_execution_corpus(self, corpus_id: int | None = None) -> Corpus:
+        """Resolve explicit trigger context without changing legacy callers' scope."""
+        if corpus_id is None:
+            return self.corpus
+        try:
+            corpus = Corpus.objects.get(pk=corpus_id)
+        except (Corpus.DoesNotExist, ValueError, TypeError) as exc:
+            raise CorpusActionContextError("Triggering corpus does not exist") from exc
+        if corpus.pk != self.corpus_id and not self.run_on_all_corpuses:
+            raise CorpusActionContextError(
+                "Action does not apply to the triggering corpus"
+            )
+        return corpus
+
     name = django.db.models.CharField(
         max_length=256, blank=False, null=False, default="Corpus Action"
     )
@@ -2592,6 +2610,7 @@ class CorpusActionExecution(BaseOCModel):
         document_ids: list[int],
         trigger: str,
         user_id: int,
+        corpus_id: int | None = None,
     ) -> list[CorpusActionExecution]:
         """
         Efficiently queue multiple executions in a single INSERT.
@@ -2608,12 +2627,13 @@ class CorpusActionExecution(BaseOCModel):
         else:
             action_type = cls.ActionType.AGENT
 
+        corpus = corpus_action.get_execution_corpus(corpus_id)
         now = timezone.now()
         executions = [
             cls(
                 corpus_action=corpus_action,
                 document_id=doc_id,
-                corpus_id=corpus_action.corpus_id,
+                corpus_id=corpus.pk,
                 action_type=action_type,
                 status=cls.Status.QUEUED,
                 trigger=trigger,

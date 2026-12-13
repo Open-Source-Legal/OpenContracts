@@ -244,6 +244,7 @@ def process_corpus_action(
                 document_ids=int_document_ids,
                 trigger=execution_trigger,
                 user_id=int_user_id,
+                corpus_id=int(corpus_id),
             )
         execution_map = {ex.document_id: ex for ex in executions}
 
@@ -459,6 +460,7 @@ def process_corpus_action(
                     document_id=document_id,
                     user_id=int_user_id,
                     execution_id=doc_execution.id if doc_execution else None,
+                    corpus_id=int(corpus_id),
                 )
 
         else:
@@ -775,6 +777,7 @@ def process_thread_corpus_action(
             message_id=None,  # No specific message for NEW_THREAD
             user_id=user_id,
             execution_id=execution.id,
+            corpus_id=int(corpus_id),
         )
 
     logger.info(f"process_thread_corpus_action() completed - {summary}")
@@ -868,6 +871,7 @@ def process_message_corpus_action(
             message_id=message_id,
             user_id=user_id,
             execution_id=execution.id,
+            corpus_id=int(corpus_id),
         )
 
     logger.info(f"process_message_corpus_action() completed - {summary}")
