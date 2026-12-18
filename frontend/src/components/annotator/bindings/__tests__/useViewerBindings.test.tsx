@@ -30,7 +30,10 @@ import { activeSpanLabelAtom } from "../../context/AnnotationControlAtoms";
 import { pdfAnnotationsAtom } from "../../context/AnnotationAtoms";
 import { chatSourcesAtom } from "../../context/ChatSourceAtom";
 import { corpusStateAtom } from "../../context/CorpusAtom";
-import { textSearchStateAtom } from "../../context/DocumentAtom";
+import {
+  rawPermissionsAtom,
+  textSearchStateAtom,
+} from "../../context/DocumentAtom";
 import {
   PdfAnnotations,
   ServerSpanAnnotation,
@@ -126,6 +129,7 @@ function setup(
   ctx?: SelectionMenuContext
 ) {
   const store = createStore();
+  store.set(rawPermissionsAtom, ["read_document", "update_document"]);
   store.set(corpusStateAtom, (prev) => ({
     ...prev,
     selectedCorpus: { id: "c", labelSet: { id: "ls" } } as never,

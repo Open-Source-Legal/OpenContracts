@@ -15,6 +15,7 @@ import { decodeTextBlock } from "../../../../utils/textBlockEncoding";
 import { LabelType } from "../../../../types/graphql-api";
 import { PermissionTypes } from "../../../types";
 import { activeSpanLabelAtom } from "../../context/AnnotationControlAtoms";
+import { rawPermissionsAtom } from "../../context/DocumentAtom";
 import { corpusStateAtom } from "../../context/CorpusAtom";
 import { AnnotationSelectionMenu } from "../AnnotationSelectionMenu";
 
@@ -55,6 +56,7 @@ function makeCtx(pending = pdfPending): SelectionMenuContext {
 interface Setup {
   readOnly?: boolean;
   canUpdate?: boolean;
+  documentUpdate?: boolean;
   activeLabel?: boolean;
   labelSet?: boolean;
   labels?: boolean;
@@ -66,6 +68,7 @@ interface Setup {
 function renderMenu({
   readOnly = false,
   canUpdate = true,
+  documentUpdate = true,
   activeLabel = true,
   labelSet = true,
   labels = true,
@@ -74,6 +77,7 @@ function renderMenu({
   ctx = makeCtx(),
 }: Setup = {}) {
   const store = createStore();
+  if (documentUpdate) store.set(rawPermissionsAtom, ["update_document"]);
   store.set(corpusStateAtom, (prev) => ({
     ...prev,
     selectedCorpus: (labelSet
@@ -126,7 +130,17 @@ describe("AnnotationSelectionMenu", () => {
   it("offers only copying without corpus update permission", () => {
     renderMenu({ canUpdate: false });
     expect(screen.queryByTestId("apply-label-button")).toBeNull();
-    expect(screen.getByText("No corpus permissions")).toBeInTheDocument();
+    expect(
+      screen.getByText("Annotation editing unavailable")
+    ).toBeInTheDocument();
+  });
+
+  it("keeps copying available without document update permission", () => {
+    renderMenu({ documentUpdate: false });
+    expect(screen.getByTestId("copy-text-button")).toBeInTheDocument();
+    expect(screen.getByTestId("copy-link-button")).toBeInTheDocument();
+    expect(screen.queryByTestId("apply-label-button")).toBeNull();
+    expect(screen.queryByTestId("create-link-button")).toBeNull();
   });
 
   it("applies the active label", () => {

@@ -1,3 +1,5 @@
+import { canEditAnnotationsInCorpus } from "../../../utils/annotationPermissions";
+import { useDocumentPermissions } from "../context/DocumentAtom";
 import React, {
   useState,
   useMemo,
@@ -118,11 +120,14 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
 
   const selected_extract = useReactiveVar(selectedExtract);
   const selected_analysis = useReactiveVar(selectedAnalysis);
-  const isReadOnlyMode =
-    readOnly ||
-    Boolean(selected_analysis) ||
-    Boolean(selected_extract) ||
-    !canUpdateCorpus;
+  const { permissions } = useDocumentPermissions();
+  const isReadOnlyMode = !canEditAnnotationsInCorpus({
+    readOnly:
+      readOnly || Boolean(selected_analysis) || Boolean(selected_extract),
+    canUpdateCorpus,
+    corpusId: selectedCorpus?.id,
+    documentPermissions: permissions,
+  });
 
   const doc_annotations = pdfAnnotations.docTypes;
 
