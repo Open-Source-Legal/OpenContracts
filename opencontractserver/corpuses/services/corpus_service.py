@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
 
@@ -311,6 +312,15 @@ class CorpusService(BaseService):
             return ServiceResult.success(f"Corpus is already {status}")
 
         if is_public:
+            from opencontractserver.shared.services.authorization.corpuses import (
+                check_publication,
+            )
+
+            try:
+                check_publication(corpus)
+            except ValidationError as error:
+                return ServiceResult.failure(error.message)
+
             # Cascade public visibility to all child objects (documents,
             # annotations, analyses, ...) via the existing async task.
             # Imported locally to avoid a circular import: the tasks module
