@@ -207,8 +207,7 @@ class BaseService:
         with the legacy direction (boolean grant) — e.g. for UI-state
         fields like ``can_edit_summary``.
         """
-        manager = type(instance).objects
-        if manager.user_can(user, instance, permission, request=request):
+        if BaseService.user_has(instance, user, permission, request=request):
             return ""
         if error_message is not None:
             return error_message

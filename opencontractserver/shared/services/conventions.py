@@ -102,28 +102,6 @@ def get_for_user_or_none(
     Returns:
         The instance, or ``None``.
     """
-    from opencontractserver.types.enums import PermissionTypes
+    from .authorization import lookup
 
-    if permission is None:
-        permission = PermissionTypes.READ
-
-    try:
-        if permission == PermissionTypes.READ:
-            # Fast path for the high-frequency READ case: ``visible_to_user``
-            # encodes exactly the READ visibility rule (the
-            # ``visible_to_user ⟺ user_can(READ)`` invariant is pinned by
-            # test_authorization_invariants), so a single filtered query
-            # replaces the fetch-then-check round-trip below.
-            return model.objects.visible_to_user(user).filter(pk=pk).first()
-        instance = model.objects.get(pk=pk)
-    except model.DoesNotExist:
-        return None
-    except (ValueError, TypeError, OverflowError):
-        # Malformed pk — a GraphQL global id passed instead of a raw PK
-        # (ValueError/TypeError), or a value too large for the PK column
-        # (OverflowError). Treat as not-found rather than raising.
-        return None
-
-    if model.objects.user_can(user, instance, permission, request=request):
-        return instance
-    return None
+    return lookup(model.objects, pk, user, permission, request=request)
