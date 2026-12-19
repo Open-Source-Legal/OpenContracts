@@ -157,7 +157,12 @@ def _resolve_Query_document_in_corpus_by_slugs(
         path_filter["path_records__is_current"] = True
 
     doc = (
-        BaseService.filter_visible(Document, info.context.user, request=info.context)
+        BaseService.filter_visible(
+            Document,
+            info.context.user,
+            request=info.context,
+            corpus_id=corpus.pk if version_number is None else None,
+        )
         .filter(**path_filter)
         .order_by("pk")
         .first()

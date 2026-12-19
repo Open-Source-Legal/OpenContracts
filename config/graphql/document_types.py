@@ -128,7 +128,7 @@ def _dedupe_doc_type_labels(annotations: Any) -> list[Any]:
 INGESTION_SOURCE_GLOBAL_ID_TYPE = "IngestionSourceType"
 
 
-def _assert_user_can_read(document, info):
+def _assert_user_can_read(document, info, *, corpus_id=None):
     """
     Raise ``GraphQLError`` if the requesting user cannot READ this document.
     Returns the resolved user for caller convenience (so callers don't have
@@ -141,6 +141,15 @@ def _assert_user_can_read(document, info):
     """
     user = info.context.user if hasattr(info.context, "user") else None
     if document.is_public:
+        return user
+    if (
+        corpus_id is not None
+        and BaseService.filter_visible(
+            Document, user, corpus_id=corpus_id, lightweight=True
+        )
+        .filter(pk=document.pk)
+        .exists()
+    ):
         return user
     # Short-circuit anonymous callers before hitting the DB. For
     # ``AnonymousUser`` the manager collapses to ``is_public=True``, so the
@@ -275,13 +284,16 @@ def _resolve_DocumentType_doc_type_labels(root, info):
     return _dedupe_doc_type_labels(fallback_qs)
 
 
-def _resolve_DocumentType_all_structural_annotations(root, info, annotation_ids=None):
+def _resolve_DocumentType_all_structural_annotations(
+    root, info, annotation_ids=None, corpus_id=None
+):
     from opencontractserver.annotations.services import AnnotationService
 
     qs = AnnotationService.get_document_annotations(
         document_id=root.id,
         user=getattr(info.context, "user", None),
         structural=True,
+        corpus_id=int(from_global_id(corpus_id)[1]) if corpus_id is not None else None,
     )
     if annotation_ids:
         django_pks = [from_global_id(gid)[1] for gid in annotation_ids]
@@ -349,7 +361,7 @@ def _resolve_DocumentType_all_relationships(
 
 
 def _resolve_DocumentType_all_structural_relationships(
-    root, info, relationship_ids=None
+    root, info, relationship_ids=None, corpus_id=None
 ):
     """
     Resolve structural relationships for this document.
@@ -371,6 +383,9 @@ def _resolve_DocumentType_all_structural_relationships(
             document_id=root.id,
             user=user,
             structural=True,
+            corpus_id=(
+                int(from_global_id(corpus_id)[1]) if corpus_id is not None else None
+            ),
             context=info.context,
         )
         if relationship_ids:
@@ -879,13 +894,7 @@ def _resolve_DocumentType_can_retry(root, info):
     if isinstance(user, AnonymousUser) or not user or not user.is_authenticated:
         return False
 
-    # Creator can always retry their own documents. Superusers are computed
-    # like a normal user (scoped admin access, 2026-05) — no blanket retry;
-    # they fall through to the normal UPDATE-permission check below.
-    if root.creator == user:
-        return True
-
-    # Others (incl. superusers) need UPDATE permission (via service layer).
+    # Ordinary UPDATE already includes creator access.
     return BaseService.user_has(
         root, user, PermissionTypes.UPDATE, request=info.context
     )
@@ -912,7 +921,7 @@ def _resolve_DocumentType_page_annotations(
     if extract_id:
         extract_pk = int(from_global_id(extract_id)[1])
 
-    user = _assert_user_can_read(root, info)
+    user = _assert_user_can_read(root, info, corpus_id=corpus_pk)
 
     # Handle both single page and multiple pages
     # Priority: if 'pages' is provided, use it; otherwise fall back to 'page'
@@ -961,7 +970,7 @@ def _resolve_DocumentType_page_relationships(
     if extract_id:
         extract_pk = int(from_global_id(extract_id)[1])
 
-    user = _assert_user_can_read(root, info)
+    user = _assert_user_can_read(root, info, corpus_id=corpus_pk)
 
     return RelationshipService.get_document_relationships(
         document_id=root.id,
@@ -978,9 +987,8 @@ def _resolve_DocumentType_page_relationships(
 def _resolve_DocumentType_relationship_summary(root, info, corpus_id):
     from opencontractserver.annotations.services import RelationshipService
 
-    user = _assert_user_can_read(root, info)
-
     corpus_pk = int(from_global_id(corpus_id)[1])
+    user = _assert_user_can_read(root, info, corpus_id=corpus_pk)
     summary = RelationshipService.get_relationship_summary(
         document_id=root.id, corpus_id=corpus_pk, user=user
     )
@@ -991,7 +999,8 @@ def _resolve_DocumentType_extract_annotation_summary(root, info, extract_id):
     """Get summary of annotations in extract."""
     from opencontractserver.annotations.services import AnnotationService
 
-    user = _assert_user_can_read(root, info)
+    # The summary service checks the source and both parents in the extract’s scope.
+    user = info.context.user
     extract_pk = int(from_global_id(extract_id)[1])
 
     return AnnotationService.get_extract_annotation_summary(
@@ -2161,17 +2170,11 @@ class DocumentType(Node):
             node_type_name="ResearchReportType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(
         name="docTypeLabels",
@@ -2188,12 +2191,35 @@ class DocumentType(Node):
         kwargs = strip_unset({})
         return _resolve_DocumentType_doc_type_labels(self, info, **kwargs)
 
+    @strawberry.field(name="canCreateAnnotations")
+    def can_create_annotations(
+        self,
+        info: strawberry.Info,
+        corpus_id: Annotated[strawberry.ID, strawberry.argument(name="corpusId")],
+    ) -> bool:
+        from opencontractserver.shared.services.authorization.annotations import (
+            creation_parents,
+        )
+
+        return (
+            creation_parents(
+                info.context.user,
+                from_global_id(corpus_id)[1],
+                self.pk,
+                request=info.context,
+            )
+            is not None
+        )
+
     @strawberry.field(name="allStructuralAnnotations")
     def all_structural_annotations(
         self,
         info: strawberry.Info,
         annotation_ids: Annotated[
             list[strawberry.ID] | None, strawberry.argument(name="annotationIds")
+        ] = strawberry.UNSET,
+        corpus_id: Annotated[
+            strawberry.ID | None, strawberry.argument(name="corpusId")
         ] = strawberry.UNSET,
     ) -> None | (
         list[
@@ -2205,7 +2231,7 @@ class DocumentType(Node):
             )
         ]
     ):
-        kwargs = strip_unset({"annotation_ids": annotation_ids})
+        kwargs = strip_unset({"annotation_ids": annotation_ids, "corpus_id": corpus_id})
         return _resolve_DocumentType_all_structural_annotations(self, info, **kwargs)
 
     @strawberry.field(name="allAnnotations")
@@ -2280,6 +2306,9 @@ class DocumentType(Node):
         relationship_ids: Annotated[
             list[strawberry.ID] | None, strawberry.argument(name="relationshipIds")
         ] = strawberry.UNSET,
+        corpus_id: Annotated[
+            strawberry.ID | None, strawberry.argument(name="corpusId")
+        ] = strawberry.UNSET,
     ) -> None | (
         list[
             None
@@ -2291,7 +2320,9 @@ class DocumentType(Node):
             )
         ]
     ):
-        kwargs = strip_unset({"relationship_ids": relationship_ids})
+        kwargs = strip_unset(
+            {"relationship_ids": relationship_ids, "corpus_id": corpus_id}
+        )
         return _resolve_DocumentType_all_structural_relationships(self, info, **kwargs)
 
     @strawberry.field(name="allDocRelationships")
@@ -2828,17 +2859,11 @@ class DocumentAnalysisRowType(Node):
     ) -> None | Annotated[ExtractType, strawberry.lazy("config.graphql.extract_types")]:
         return resolve_visible_fk(self, info, "extract_id", "ExtractType")
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 register_type(
@@ -2899,17 +2924,11 @@ class DocumentRelationshipType(Node):
 
     data: GenericScalar | None = strawberry.field(name="data", default=None)
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_queryset_DocumentRelationshipType(queryset, info):
@@ -3077,17 +3096,11 @@ class DocumentPathType(Node):
             node_type_name="DocumentPathType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="action", description="Inferred action type")
     def action(self, info: strawberry.Info) -> enums.PathActionEnum | None:
@@ -3185,17 +3198,11 @@ class IngestionSourceType(Node):
         default=None,
     )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_queryset_IngestionSourceType(queryset, info):
@@ -3253,17 +3260,11 @@ class DocumentSummaryRevisionType(Node):
 
     created: datetime.datetime = strawberry.field(name="created", default=None)
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 register_type(

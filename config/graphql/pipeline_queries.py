@@ -51,6 +51,7 @@ from opencontractserver.pipeline.registry import (
     get_components_by_mimetype_cached,
     get_supported_mime_types,
 )
+from opencontractserver.shared.services.authorization.roles import site_admin
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ def _resolve_Query_pipeline_components(root, info, mimetype=None):
 
     settings_instance = PipelineSettings.get_instance()
 
-    if not user.is_superuser:
+    if not site_admin(user):
         configured_components: set[str] = set()
 
         preferred_parsers = settings_instance.preferred_parsers or {}
@@ -166,7 +167,7 @@ def _resolve_Query_pipeline_components(root, info, mimetype=None):
     ) -> PipelineComponentType:
         is_enabled = (not enabled_set) or (defn.class_name in enabled_set)
         settings_schema: list[ComponentSettingSchemaType] | None = None
-        if user.is_superuser:
+        if site_admin(user):
             # Get schema augmented with has_value/current_value from DB
             augmented_schema = settings_instance.get_component_schema(defn.class_name)
             if augmented_schema:

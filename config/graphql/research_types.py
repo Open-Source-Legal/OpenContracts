@@ -45,6 +45,7 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.filters import AnnotationFilter
 from opencontractserver.research.models import ResearchReport
+from opencontractserver.shared.services.authorization.roles import is_creator
 
 
 def _resolve_ResearchReportType_duration_seconds(root, info, **kwargs):
@@ -67,7 +68,7 @@ def _resolve_ResearchReportType_my_permissions(root, info, **kwargs):
     # Scoped admin access (2026-05): superusers are computed like a normal
     # user — no synthetic full-permission grant. A report is visible (and
     # editable) only to its creator in v1.
-    if root.creator_id == getattr(user, "id", None):
+    if is_creator(user, root):
         # Creator sees their own report end-to-end; cancel routes
         # through the dedicated mutation, not a guardian grant.
         return [

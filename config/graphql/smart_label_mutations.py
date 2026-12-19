@@ -34,7 +34,7 @@ import strawberry
 from django.db import transaction
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -139,8 +139,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first,
     # breaking the ``(root, info)`` convention core.auth expects).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     user = info.context.user
     labels = []
     labelset = None
@@ -373,8 +372,7 @@ def _mutate_SmartLabelListMutation(
     Port of SmartLabelListMutation.mutate
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     user = info.context.user
     labels = []
     has_labelset = False

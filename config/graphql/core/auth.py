@@ -14,6 +14,7 @@ from functools import wraps
 from typing import Any, Callable
 
 from config.jwt_auth.exceptions import JSONWebTokenError, PermissionDenied  # noqa: F401
+from opencontractserver.shared.services.authorization.roles import site_admin
 
 
 def user_passes_test(
@@ -39,4 +40,10 @@ def user_passes_test(
 
 login_required = user_passes_test(lambda u: u.is_authenticated)
 staff_member_required = user_passes_test(lambda u: u.is_staff)
-superuser_required = user_passes_test(lambda u: u.is_superuser)
+superuser_required = user_passes_test(site_admin)
+
+
+def require_authenticated(info: Any) -> None:
+    """Check at the original resolver boundary, preserving rate-limit order."""
+    if not info.context.user.is_authenticated:
+        raise PermissionDenied()

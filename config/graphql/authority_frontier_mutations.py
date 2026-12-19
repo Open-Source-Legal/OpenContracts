@@ -33,7 +33,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -162,8 +162,7 @@ def _mutate_RequeueAuthorityFrontierMutation(payload_cls, root, info, id):
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     return _run_verb(payload_cls, "requeue", info, id)
 
 
@@ -183,8 +182,7 @@ def _mutate_ResetAuthorityFrontierMutation(payload_cls, root, info, id):
     Port of ResetAuthorityFrontierMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_RequeueAuthorityFrontierMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     return _run_verb(payload_cls, "reset", info, id)
 
 
@@ -204,8 +202,7 @@ def _mutate_RerouteAuthorityFrontierMutation(payload_cls, root, info, id, provid
     Port of RerouteAuthorityFrontierMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_RequeueAuthorityFrontierMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     return _run_verb(payload_cls, "reroute", info, id, provider=provider)
 
 
@@ -231,8 +228,7 @@ def _mutate_ApproveAuthorityFrontierMutation(payload_cls, root, info, id):
     Port of ApproveAuthorityFrontierMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_RequeueAuthorityFrontierMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     return _run_verb(payload_cls, "approve", info, id)
 
 
@@ -252,8 +248,7 @@ def _mutate_DeleteAuthorityFrontierMutation(payload_cls, root, info, ids):
     Port of DeleteAuthorityFrontierMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_RequeueAuthorityFrontierMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     pks = [pk for pk in (_decode_pk(i) for i in ids) if pk is not None]
     result = AuthorityFrontierService.delete_rows(info.context.user, pks=pks)
     return payload_cls(

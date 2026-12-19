@@ -498,6 +498,7 @@ def resolve_django_connection(
     filterset_class: type | None = None,
     filter_args: dict[str, str] | None = None,
     max_limit: int | None = RELAY_CONNECTION_MAX_LIMIT,
+    document_corpus_id: int | str | None = None,
 ) -> ConnectionValue:
     """Port of ``DjangoConnectionField.connection_resolver`` +
     ``DjangoFilterConnectionField.resolve_queryset``.
@@ -542,7 +543,19 @@ def resolve_django_connection(
             iterable = default_manager
     iterable = maybe_queryset(iterable)
 
-    if isinstance(iterable, QuerySet):
+    if (
+        node_type_name == "DocumentType"
+        and document_corpus_id is not None
+        and isinstance(iterable, QuerySet)
+    ):
+        # Relay must repeat the correct scope even for custom resolvers. A
+        # corpus ID alone confers no access to the corpus or its documents.
+        from opencontractserver.shared.services.authorization.corpuses import (
+            documents_in_corpus,
+        )
+
+        iterable = documents_in_corpus(iterable, info.context.user, document_corpus_id)
+    elif isinstance(iterable, QuerySet):
         iterable = maybe_queryset(
             apply_type_get_queryset(node_type_name, iterable, info)
         )

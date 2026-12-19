@@ -34,7 +34,7 @@ import strawberry
 from django.db import transaction
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -194,8 +194,7 @@ def _mutate_RunCorpusEnrichmentMutation(
     # to an inner function named ``mutate`` so the rate-limit cache group
     # (defaults to the decorated function's ``__name__``) stays "mutate",
     # exactly as in the graphene layer.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.AI_ANALYSIS)
     def mutate(
@@ -475,8 +474,7 @@ def _mutate_RunAuthorityDiscoveryMutation(payload_cls, root, info, frontier_ids)
     Port of RunAuthorityDiscoveryMutation.mutate
     """
     # @login_required — inlined (see _mutate_RunCorpusEnrichmentMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     user = info.context.user
     if not is_authority_admin(user):
         # Same opaque message whether the rows exist or the user lacks

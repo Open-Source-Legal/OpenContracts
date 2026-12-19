@@ -38,7 +38,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.mutations import drf_deletion
 from config.graphql.core.relay import (
     register_type,
@@ -50,12 +50,12 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
+from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 from opencontractserver.utils.permissioning import (
-    get_for_user_or_none,
     set_permissions_for_obj_to_user,
 )
 
@@ -471,8 +471,7 @@ def _mutate_CreateFieldset(payload_cls, root, info, name, description):
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     fieldset = Fieldset(
         name=name,
@@ -516,8 +515,7 @@ def _mutate_UpdateFieldset(payload_cls, root, info, id, name=None, description=N
     Port of UpdateFieldset.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # Unified message blocks IDOR enumeration: same response whether the
     # fieldset does not exist or the caller lacks UPDATE permission.
@@ -584,8 +582,7 @@ def _mutate_CreateColumn(
     Port of CreateColumn.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     if {query, match_text} == {None}:
         raise ValueError("One of `query` or `match_text` must be provided.")
@@ -689,8 +686,7 @@ def _mutate_UpdateColumnMutation(
     Port of UpdateColumnMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     ok = False
     message = ""
@@ -791,8 +787,7 @@ def _mutate_DeleteColumn(payload_cls, root, info, id):
     Port of DeleteColumn.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     Column.objects.get(pk=from_global_id(id)[1], creator=info.context.user).delete()
     return payload_cls(ok=True, message="STARTED!", deleted_id=id)
@@ -821,8 +816,7 @@ def _mutate_CreateExtract(
     Port of CreateExtract.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     corpus = None
     if corpus_id is not None:
@@ -942,8 +936,7 @@ def _mutate_CreateExtractIteration(
     Port of CreateExtractIteration.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
 
@@ -1101,8 +1094,7 @@ def _mutate_StartExtract(payload_cls, root, info, extract_id):
     Port of StartExtract.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # Start celery task to process extract
     pk = from_global_id(extract_id)[1]
@@ -1162,8 +1154,7 @@ def _mutate_UpdateExtractMutation(
     Port of UpdateExtractMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
 
@@ -1294,8 +1285,7 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
     Port of AddDocumentsToExtract.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     ok = False
     doc_objs: list[Document] = []
@@ -1368,8 +1358,7 @@ def _mutate_RemoveDocumentsFromExtract(
     Port of RemoveDocumentsFromExtract.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     ok = False
 
@@ -1434,8 +1423,7 @@ def _mutate_ApproveDatacell(payload_cls, root, info, datacell_id):
     # NOTE(deferred): Datacell-level permissions would add significant overhead.
     # Current approach relies on parent corpus/extract permissions.
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     ok = True
     obj = None
@@ -1479,8 +1467,7 @@ def _mutate_RejectDatacell(payload_cls, root, info, datacell_id):
     # NOTE(deferred): Datacell-level permissions would add significant overhead.
     # Current approach relies on parent corpus/extract permissions.
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     ok = True
     obj = None
@@ -1522,8 +1509,7 @@ def _mutate_EditDatacell(payload_cls, root, info, datacell_id, edited_data):
     # NOTE(deferred): Datacell-level permissions would add significant overhead.
     # Current approach relies on parent corpus/extract permissions.
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     ok = True
     obj = None
@@ -1567,8 +1553,7 @@ def _mutate_StartDocumentExtract(
     Port of StartDocumentExtract.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     doc_pk = from_global_id(document_id)[1]
     fieldset_pk = from_global_id(fieldset_id)[1]
@@ -1654,8 +1639,7 @@ def _mutate_CreateMetadataColumn(
     Port of CreateMetadataColumn.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # Unified message blocks IDOR enumeration: same response whether the
     # corpus does not exist or the caller lacks UPDATE permission.
@@ -1803,8 +1787,7 @@ def _mutate_UpdateMetadataColumn(payload_cls, root, info, column_id, **kwargs):
     Port of UpdateMetadataColumn.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # Unified message blocks IDOR enumeration: same response whether the
     # column does not exist or the caller lacks UPDATE permission.
@@ -1900,8 +1883,7 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
     Port of DeleteMetadataColumn.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # Unified message blocks IDOR enumeration: same response whether the
     # column does not exist or the caller lacks DELETE permission.
@@ -1962,8 +1944,7 @@ def _mutate_SetMetadataValue(
     from opencontractserver.extracts.services import MetadataService
 
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     try:
         user = info.context.user
@@ -2055,8 +2036,7 @@ def _mutate_DeleteMetadataValue(
     from opencontractserver.extracts.services import MetadataService
 
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     try:
         user = info.context.user

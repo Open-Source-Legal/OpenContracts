@@ -170,6 +170,23 @@ class ConversationModerationTest(TestCase):
         """Test that regular users cannot moderate conversations."""
         self.assertFalse(self.conversation.can_moderate(self.regular_user))
 
+    def test_delegated_powers_are_action_specific(self):
+        self.moderator.permissions = [ModeratorPermissionChoices.PIN_THREADS]
+        self.moderator.save()
+        for action in ("lock", "unlock", "soft_delete_thread", "restore_thread"):
+            with self.subTest(action=action), self.assertRaises(PermissionError):
+                getattr(self.conversation, action)(self.moderator_user)
+        for action in ("edit_message", "soft_delete_message", "restore_message"):
+            self.assertFalse(
+                self.conversation.can_moderate(self.moderator_user, action)
+            )
+        self.conversation.pin(self.moderator_user)
+        self.conversation.unpin(self.moderator_user)
+        self.moderator.permissions = [ModeratorPermissionChoices.LOCK_THREADS]
+        self.moderator.save()
+        with self.assertRaises(PermissionError):
+            self.conversation.pin(self.moderator_user)
+
     def test_lock_conversation(self):
         """Test locking a conversation."""
         self.assertFalse(self.conversation.is_locked)

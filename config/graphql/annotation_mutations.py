@@ -36,7 +36,7 @@ from django.db import transaction
 
 from config.graphql import enums
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.mutations import drf_deletion, drf_mutation
 from config.graphql.core.relay import (
     register_type,
@@ -67,7 +67,11 @@ from opencontractserver.constants.annotations import (
     OC_URL_LABEL_ICON,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization.annotations import (
+    creation_parents as _resolve_annotation_parents,
+)
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import LabelType, PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -109,44 +113,6 @@ def _format_link_url_error(exc: ValidationError) -> str:
         if messages:
             return str(messages[0])
     return "link_url failed validation."
-
-
-def _resolve_annotation_parents(
-    user,
-    corpus_pk: int | str,
-    document_pk: int | str,
-    *,
-    request=None,
-) -> tuple[Document, Corpus] | None:
-    """Resolve and validate the (document, corpus) parents for a new annotation.
-
-    Returns the (document, corpus) tuple when:
-        - both rows are visible to the user,
-        - the user has CREATE permission on the corpus,
-        - the document is a current member of the corpus (via DocumentPath).
-
-    Returns None on any failure so callers can surface a single uniform
-    "not found" error and avoid leaking existence/permission state. The
-    DocumentPath check closes a cross-corpus IDOR (user has visibility to
-    doc D in corpus A and CREATE on corpus B → would otherwise be allowed
-    to write `Annotation(document=D, corpus=B)`).
-    """
-    document = BaseService.get_or_none(Document, document_pk, user, request=request)
-    corpus = BaseService.get_or_none(Corpus, corpus_pk, user, request=request)
-    if document is None or corpus is None:
-        return None
-
-    if BaseService.require_permission(
-        corpus, user, PermissionTypes.CREATE, request=request
-    ):
-        return None
-
-    if not DocumentPath.objects.filter(
-        document=document, corpus=corpus, is_current=True, is_deleted=False
-    ).exists():
-        return None
-
-    return document, corpus
 
 
 # --------------------------------------------------------------------------- #
@@ -560,8 +526,7 @@ def _mutate_AddAnnotation(
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     # @graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("WRITE_LIGHT")) —
     # inlined for the same reason; raises RateLimitExceeded when over.
     _write_light_rate_gate(root, info)
@@ -712,8 +677,7 @@ def _mutate_AddUrlAnnotation(
     Port of AddUrlAnnotation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     # @graphql_ratelimit_dynamic (WRITE_LIGHT) — inlined; see _mutate_AddAnnotation.
     _write_light_rate_gate(root, info)
     # Re-wrap the raw enum value; see _mutate_AddAnnotation.
@@ -854,8 +818,7 @@ def _mutate_AddCountryAnnotation(
     Port of AddCountryAnnotation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     # @graphql_ratelimit_dynamic (WRITE_LIGHT) — inlined; see _mutate_AddAnnotation.
     _write_light_rate_gate(root, info)
     # Re-wrap the raw enum value; see _mutate_AddAnnotation.
@@ -959,8 +922,7 @@ def _mutate_AddStateAnnotation(
     Port of AddStateAnnotation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     # @graphql_ratelimit_dynamic (WRITE_LIGHT) — inlined; see _mutate_AddAnnotation.
     _write_light_rate_gate(root, info)
     # Re-wrap the raw enum value; see _mutate_AddAnnotation.
@@ -1051,8 +1013,7 @@ def _mutate_AddCityAnnotation(
     Port of AddCityAnnotation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     # @graphql_ratelimit_dynamic (WRITE_LIGHT) — inlined; see _mutate_AddAnnotation.
     _write_light_rate_gate(root, info)
     # Re-wrap the raw enum value; see _mutate_AddAnnotation.
@@ -1143,8 +1104,7 @@ def _mutate_RemoveAnnotation(payload_cls, root, info, annotation_id):
     both fields).
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     try:
         user = info.context.user
@@ -1250,8 +1210,7 @@ def _mutate_AddDocTypeAnnotation(
     Port of AddDocTypeAnnotation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     corpus_pk = from_global_id(corpus_id)[1]
     document_pk = from_global_id(document_id)[1]
@@ -1339,8 +1298,7 @@ def _mutate_ApproveAnnotation(payload_cls, root, info, annotation_id, comment=No
     Port of ApproveAnnotation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.feedback.services import UserFeedbackService
 
@@ -1383,8 +1341,7 @@ def _mutate_RejectAnnotation(payload_cls, root, info, annotation_id, comment=Non
     Port of RejectAnnotation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.feedback.services import UserFeedbackService
 
@@ -1436,8 +1393,7 @@ def _mutate_AddRelationship(
     Port of AddRelationship.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
     # Unified message blocks IDOR enumeration of corpora, documents, and
@@ -1600,8 +1556,7 @@ def _mutate_RemoveRelationship(payload_cls, root, info, relationship_id):
     Port of RemoveRelationship.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     try:
         user = info.context.user
@@ -1656,8 +1611,7 @@ def _mutate_RemoveRelationships(payload_cls, root, info, relationship_ids):
     Port of RemoveRelationships.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
     # Unified error message prevents IDOR enumeration of relationship IDs
@@ -1700,8 +1654,7 @@ def _mutate_UpdateRelationship(
     Port of UpdateRelationship.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
     # Unified error message prevents IDOR enumeration of relationship/annotation IDs
@@ -1850,8 +1803,7 @@ def _mutate_UpdateRelations(payload_cls, root, info, relationships):
     the fields are read via attribute access.
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
     # Unified error message prevents IDOR enumeration of relationship IDs
@@ -1921,8 +1873,7 @@ def _mutate_UpdateNote(payload_cls, root, info, note_id, new_content, title=None
     Port of UpdateNote.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.annotations.models import Note
 
@@ -1940,7 +1891,7 @@ def _mutate_UpdateNote(payload_cls, root, info, note_id, new_content, title=None
             return payload_cls(ok=False, message=not_found_msg, obj=None, version=None)
 
         # Only the creator may edit a note (visibility != edit rights)
-        if note.creator != user:
+        if not is_creator(user, note):
             return payload_cls(
                 ok=False,
                 message=not_found_msg,
@@ -2032,8 +1983,7 @@ def _mutate_CreateNote(
     Port of CreateNote.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_AddAnnotation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.annotations.models import Note
     from opencontractserver.corpuses.models import Corpus

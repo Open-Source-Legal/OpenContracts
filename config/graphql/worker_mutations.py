@@ -35,7 +35,7 @@ import strawberry
 from graphql import GraphQLError
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import PermissionDenied, require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -43,6 +43,7 @@ from config.graphql.worker_types import (
     CorpusAccessTokenCreatedType,
     WorkerAccountType,
 )
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.worker_uploads.services import (
     CorpusAccessTokenService,
     WorkerAccountService,
@@ -121,8 +122,8 @@ register_type(
 
 def _mutate_CreateWorkerAccount(payload_cls, root, info, name, description=""):
     """Port of CreateWorkerAccount.mutate"""
-    # @user_passes_test(lambda user: user.is_superuser) — inlined.
-    if not getattr(info.context.user, "is_superuser", False):
+    # @user_passes_test(site_admin) — inlined.
+    if not site_admin(info.context.user):
         raise PermissionDenied()
 
     result = WorkerAccountService.create_worker_account(
@@ -161,8 +162,8 @@ def m_create_worker_account(
 
 def _mutate_DeactivateWorkerAccount(payload_cls, root, info, worker_account_id):
     """Port of DeactivateWorkerAccount.mutate"""
-    # @user_passes_test(lambda user: user.is_superuser) — inlined.
-    if not getattr(info.context.user, "is_superuser", False):
+    # @user_passes_test(site_admin) — inlined.
+    if not site_admin(info.context.user):
         raise PermissionDenied()
 
     result = WorkerAccountService.set_active(
@@ -190,8 +191,8 @@ def m_deactivate_worker_account(
 
 def _mutate_ReactivateWorkerAccount(payload_cls, root, info, worker_account_id):
     """Port of ReactivateWorkerAccount.mutate"""
-    # @user_passes_test(lambda user: user.is_superuser) — inlined.
-    if not getattr(info.context.user, "is_superuser", False):
+    # @user_passes_test(site_admin) — inlined.
+    if not site_admin(info.context.user):
         raise PermissionDenied()
 
     result = WorkerAccountService.set_active(
@@ -228,8 +229,7 @@ def _mutate_CreateCorpusAccessTokenMutation(
 ):
     """Port of CreateCorpusAccessTokenMutation.mutate"""
     # @login_required — inlined.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     result = CorpusAccessTokenService.create_token(
         info.context.user,
@@ -289,8 +289,7 @@ def m_create_corpus_access_token(
 def _mutate_RevokeCorpusAccessTokenMutation(payload_cls, root, info, token_id):
     """Port of RevokeCorpusAccessTokenMutation.mutate"""
     # @login_required — inlined.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     result = CorpusAccessTokenService.revoke_token(
         info.context.user, token_id, request=info.context
