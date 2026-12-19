@@ -7,6 +7,8 @@ import DocxAnnotatorWrapper from "../src/components/annotator/components/wrapper
 import {
   docTextAtom,
   docxBytesAtom,
+  rawPermissionsAtom,
+  selectedDocumentAtom,
   textSearchStateAtom,
 } from "../src/components/annotator/context/DocumentAtom";
 import { pdfAnnotationsAtom } from "../src/components/annotator/context/AnnotationAtoms";
@@ -26,7 +28,12 @@ import {
   showSelectedAnnotationOnly,
   showStructuralAnnotations,
 } from "../src/graphql/cache";
-import { AnnotationLabelType, LabelType } from "../src/types/graphql-api";
+import {
+  AnnotationLabelType,
+  CorpusType,
+  DocumentType,
+  LabelType,
+} from "../src/types/graphql-api";
 import { PermissionTypes, TextSearchSpanResult } from "../src/components/types";
 
 /**
@@ -201,9 +208,13 @@ function useSeededStore({
     s.set(spanLabelsToViewAtom, visibleLabels ?? null);
     if (zoomLevel !== undefined) s.set(zoomLevelAtom, zoomLevel);
     if (!readOnly) {
+      s.set(selectedDocumentAtom, { id: "docx" } as DocumentType);
+      s.set(rawPermissionsAtom, ["read_document", "update_document"]);
       s.set(activeSpanLabelAtom, sampleLabels[0]);
       s.set(corpusStateAtom, (prev) => ({
         ...prev,
+        selectedCorpus: { id: "corpus" } as CorpusType,
+        annotationCreationDocumentId: "docx",
         myPermissions: ALL_PERMISSIONS,
         humanSpanLabels: sampleLabels,
         spanLabels: sampleLabels,
