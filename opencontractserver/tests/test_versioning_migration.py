@@ -10,6 +10,7 @@ from django.test import TestCase
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.tests.helpers import use_legacy_document_paths
 
 User = get_user_model()
 
@@ -24,6 +25,7 @@ class VersioningMigrationTestCase(TestCase):
 
     def setUp(self):
         """Create test fixtures that simulate pre-migration state."""
+        use_legacy_document_paths()
         self.user = User.objects.create_user(
             username="migration_tester", password="test123"
         )

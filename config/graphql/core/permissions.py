@@ -17,9 +17,9 @@ a per-field middleware.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from django.conf import settings
+import strawberry
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
@@ -33,6 +33,12 @@ from opencontractserver.shared.prefetch_attrs import (
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 User = get_user_model()
+
+# Strawberry builds the wire scalar dynamically around Python object.
+if TYPE_CHECKING:
+    GenericScalar = object
+else:
+    from config.graphql.core.scalars import GenericScalar
 
 logger = logging.getLogger(__name__)
 
@@ -278,11 +284,31 @@ def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]
 
 def resolve_is_published(instance: Any, info: Any) -> bool:
     """Port of ``AnnotatePermissionsForReadMixin.resolve_is_published``."""
-    from guardian.shortcuts import get_groups_with_perms
+    from opencontractserver.shared.services.authorization.standard import is_published
 
-    # ``attach_perms=False`` (the default) always returns a ``QuerySet[Group]``,
-    # but the stub's return type is the ``attach_perms=True`` ``dict`` union too.
-    groups = get_groups_with_perms(instance, attach_perms=False)
-    return (
-        groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1  # type: ignore[union-attr]
-    )
+    return is_published(instance)
+
+
+# Each type needs a fresh StrawberryField. Keep the typed resolver and wire
+# name together here so the per-type schema order and nullability stay stable.
+
+
+def my_permissions_field():
+    def my_permissions(root: Any, info: strawberry.Info) -> GenericScalar | None:
+        return resolve_my_permissions(root, info)
+
+    return strawberry.field(name="myPermissions", resolver=my_permissions)
+
+
+def is_published_field():
+    def is_published(root: Any, info: strawberry.Info) -> bool | None:
+        return resolve_is_published(root, info)
+
+    return strawberry.field(name="isPublished", resolver=is_published)
+
+
+def object_shared_with_field():
+    def object_shared_with(root: Any, info: strawberry.Info) -> GenericScalar | None:
+        return resolve_object_shared_with(root, info)
+
+    return strawberry.field(name="objectSharedWith", resolver=object_shared_with)

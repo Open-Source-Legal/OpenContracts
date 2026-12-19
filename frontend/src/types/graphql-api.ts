@@ -442,6 +442,7 @@ export type CorpusTypeEdge = {
 };
 
 export type RawDocumentType = Node & {
+  canCreateAnnotations?: boolean;
   __typename?: "DocumentType";
   id: Scalars["ID"];
   slug?: Scalars["String"];

@@ -407,17 +407,11 @@ class AnalyzerType(Node):
             node_type_name="AnalysisType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="analyzerId")
     def analyzer_id(self, info: strawberry.Info) -> str | None:
@@ -539,17 +533,11 @@ class GremlinEngineType_WRITE(Node):
             return None
         return coerce_str(getattr(self, "api_key", None))
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_GremlinEngineType_WRITE(info, pk):
@@ -1147,17 +1135,11 @@ class ExtractType(Node):
             node_type_name="DatacellType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="fullDatacellList")
     def full_datacell_list(
@@ -1500,17 +1482,11 @@ class FieldsetType(Node):
             node_type_name="ExtractType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(
         name="inUse",
@@ -1680,17 +1656,11 @@ class ColumnType(Node):
             node_type_name="DatacellType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_ColumnType(info, pk):
@@ -1929,17 +1899,11 @@ class DatacellType(Node):
             node_type_name="DocumentAnalysisRowType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="fullSourceList")
     def full_source_list(
@@ -2667,17 +2631,11 @@ class AnalysisType(Node):
             },
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="fullAnnotationList")
     def full_annotation_list(
@@ -2791,17 +2749,11 @@ class GremlinEngineType_READ(Node):
             node_type_name="AnalyzerType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_GremlinEngineType_READ(info, pk):

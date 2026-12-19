@@ -64,6 +64,7 @@ from opencontractserver.pipeline.utils import (
     get_component_by_name,
     get_components_by_mimetype,
 )
+from opencontractserver.shared.services import BaseService
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,
     BoundingBoxPythonType,
@@ -694,7 +695,7 @@ def convert_document_to_pdf(self, user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "error": "Invalid user for conversion",
         }
-    if not document.user_can(user_obj, PermissionTypes.READ):
+    if not BaseService.user_has(document, user_obj, PermissionTypes.READ):
         logger.error(
             f"[SECURITY] [convert_document_to_pdf] user_id={user_id} lacks READ "
             f"permission on doc_id={doc_id}; refusing to convert."
@@ -831,7 +832,7 @@ def ingest_doc(self, user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "error": "Invalid user for ingest",
         }
-    if not document.user_can(user_obj, PermissionTypes.READ):
+    if not BaseService.user_has(document, user_obj, PermissionTypes.READ):
         logger.error(
             f"[SECURITY] [ingest_doc] user_id={user_id} lacks READ "
             f"permission on doc_id={doc_id}; refusing to process. "
@@ -1476,7 +1477,7 @@ def retry_document_processing(user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "message": "Document not found",
         }
-    if not document_obj.user_can(user_obj, PermissionTypes.UPDATE):
+    if not BaseService.user_has(document_obj, user_obj, PermissionTypes.UPDATE):
         logger.error(
             f"[SECURITY] [retry_document_processing] user_id={user_id} "
             f"lacks UPDATE permission on doc_id={doc_id}; refusing to retry."

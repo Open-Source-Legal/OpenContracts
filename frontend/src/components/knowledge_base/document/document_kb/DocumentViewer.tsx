@@ -79,7 +79,7 @@ export interface DocumentViewerProps {
   fileType: string;
   /** Current load state for the document body (PDF/PAWLS/DOCX/text) */
   viewState: ViewState;
-  /** Whether annotations can be created/edited */
+  canCreate: boolean;
   canEdit: boolean;
   /** Measured width of the viewer container, used for fit-to-width zoom */
   containerWidth: number | null;
@@ -107,6 +107,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
   fileType,
   viewState,
   canEdit,
+  canCreate,
   containerWidth,
   containerRefCallback,
   createAnnotationHandler,
@@ -122,7 +123,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           viewState={viewState}
         >
           <PdfAnnotatorWrapper
-            readOnly={!canEdit}
+            readOnly={!canCreate && !canEdit}
             containerWidth={containerWidth}
             createAnnotation={createAnnotationHandler}
             createUrlAnnotation={createUrlAnnotationHandler}
@@ -144,7 +145,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           errorDescription="Could not load the Markdown document."
           viewState={viewState}
         >
-          <MarkdownDocumentViewer canEdit={canEdit} />
+          <MarkdownDocumentViewer canEdit={canEdit} canCreate={canCreate} />
         </ViewerStatus>
       </ViewerContainer>
     );
@@ -159,7 +160,10 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           errorDescription="Could not load the text file."
           viewState={viewState}
         >
-          <TxtAnnotatorWrapper readOnly={!canEdit} allowInput={canEdit} />
+          <TxtAnnotatorWrapper
+            readOnly={!canCreate && !canEdit}
+            allowInput={canCreate}
+          />
         </ViewerStatus>
       </ViewerContainer>
     );
@@ -175,7 +179,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           viewState={viewState}
         >
           <DocxAnnotatorWrapper
-            readOnly={!canEdit}
+            readOnly={!canCreate && !canEdit}
             createAnnotation={createAnnotationHandler}
           />
         </ViewerStatus>

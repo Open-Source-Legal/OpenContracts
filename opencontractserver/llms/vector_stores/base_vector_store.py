@@ -21,6 +21,7 @@ from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 
 from opencontractserver.constants.search import VALID_EMBEDDING_DIMS
+from opencontractserver.shared.services import BaseService
 from opencontractserver.utils.embeddings import (
     agenerate_embeddings_from_text,
     generate_embeddings_from_text,
@@ -107,7 +108,9 @@ class BaseVectorStore:
         from opencontractserver.documents.models import Document
 
         if self.document_id is not None and not (
-            Document.objects.visible_to_user(user).filter(id=self.document_id).exists()
+            BaseService.filter_visible(Document, user)
+            .filter(id=self.document_id)
+            .exists()
         ):
             _logger.warning(
                 "User %s denied access to document %s in vector search "
@@ -117,7 +120,7 @@ class BaseVectorStore:
             )
             return True
         if self.corpus_id is not None and not (
-            Corpus.objects.visible_to_user(user).filter(id=self.corpus_id).exists()
+            BaseService.filter_visible(Corpus, user).filter(id=self.corpus_id).exists()
         ):
             _logger.warning(
                 "User %s denied access to corpus %s in vector search "
@@ -136,7 +139,7 @@ class BaseVectorStore:
 
             def _doc_visible() -> bool:
                 return (
-                    Document.objects.visible_to_user(user)
+                    BaseService.filter_visible(Document, user)
                     .filter(id=self.document_id)
                     .exists()
                 )
@@ -153,7 +156,7 @@ class BaseVectorStore:
 
             def _corpus_visible() -> bool:
                 return (
-                    Corpus.objects.visible_to_user(user)
+                    BaseService.filter_visible(Corpus, user)
                     .filter(id=self.corpus_id)
                     .exists()
                 )

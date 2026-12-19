@@ -16,7 +16,7 @@ from typing import Any, cast
 from django.db.models import Model
 from rest_framework import serializers
 
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.ratelimit.decorators import graphql_ratelimit
 from config.ratelimit.rates import RateLimits
 from opencontractserver.shared.services.base import BaseService
@@ -41,11 +41,6 @@ def format_validation_error(ve: serializers.ValidationError) -> str:
     return f"Mutation failed due to error: {errors}"
 
 
-def _require_login(info: Any) -> None:
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
-
-
 def drf_mutation(
     *,
     payload_cls: type,
@@ -59,7 +54,7 @@ def drf_mutation(
     kwargs: dict[str, Any],
 ) -> Any:
     """Port of ``DRFMutation.mutate`` (create/update via DRF serializer)."""
-    _require_login(info)
+    require_authenticated(info)
     # ``group="mutate"`` keeps DRF-routed mutations in the SAME fixed-window
     # rate bucket as every hand-ported ``mutate`` resolver. Without it the
     # decorator derives the group from ``func.__name__`` — here a ``lambda``,
@@ -218,7 +213,7 @@ def drf_deletion(
     kwargs: dict[str, Any],
 ) -> Any:
     """Port of ``DRFDeletion.mutate`` — errors intentionally propagate raw."""
-    _require_login(info)
+    require_authenticated(info)
     # See ``drf_mutation``: pin the shared ``"mutate"`` rate bucket rather than
     # inheriting the lambda's ``"<lambda>"`` group.
     _ratelimited = graphql_ratelimit(rate=RateLimits.WRITE_LIGHT, group="mutate")(

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import Annotated
+from typing import Annotated, cast
 
 import strawberry
 from django.contrib.auth import get_user_model
@@ -212,34 +212,10 @@ def _resolve_CorpusType_all_annotation_summaries(root, info, **kwargs):
 
 
 def _resolve_CorpusType_documents(root, info, **kwargs):
-    """
-    Custom resolver for documents field that uses DocumentPath.
-    Returns documents with active paths in this corpus, filtered by
-    document-level visibility.
+    """Include all active documents (including CAML) in a readable corpus."""
+    from opencontractserver.documents.models import Document
 
-    Delegates to
-    ``CorpusDocumentService.get_corpus_documents_visible_to_user``, which
-    enforces the MIN-permission semantic::
-
-        Effective Permission = MIN(document_permission, corpus_permission)
-
-    A private document in a public (or shared) corpus stays hidden from
-    users without document-level access — keeping this user-facing
-    GraphQL field aligned with the permission model documented in
-    ``CLAUDE.md`` rather than the corpus-as-gate semantic that
-    pipeline-facing callers (MCP, discovery) use. See issue #1682.
-
-    CAML/markdown files are included here since this resolver serves
-    corpus views that need to display the article landing page.
-    """
-    from django.contrib.auth.models import AnonymousUser
-
-    from opencontractserver.corpuses.services import CorpusDocumentService
-
-    user = getattr(info.context, "user", None) or AnonymousUser()
-    return CorpusDocumentService.get_corpus_documents_visible_to_user(
-        user, root, include_caml=True, request=info.context
-    )
+    return BaseService.filter_visible(Document, info.context.user, corpus_id=root.pk)
 
 
 def _resolve_CorpusType_applied_analyzer_ids(root, info):
@@ -1595,17 +1571,11 @@ class CorpusType(Node):
             node_type_name="ResearchReportType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="allAnnotationSummaries")
     def all_annotation_summaries(
@@ -1663,6 +1633,7 @@ class CorpusType(Node):
             info=info,
             args=kwargs,
             node_type_name="DocumentType",
+            document_corpus_id=cast(Corpus, self).pk,
         )
 
     @strawberry.field(name="appliedAnalyzerIds")
@@ -1897,17 +1868,11 @@ class CorpusGroupType(Node):
             self, info, "default_agent_id", "AgentConfigurationType"
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_queryset_CorpusGroupType(queryset, info):
@@ -2244,9 +2209,7 @@ class CorpusFolderType(Node):
         kwargs = strip_unset({})
         return _resolve_CorpusFolderType_is_published(self, info, **kwargs)
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="path", description="Full path from root to this folder")
     def path(self, info: strawberry.Info) -> str | None:

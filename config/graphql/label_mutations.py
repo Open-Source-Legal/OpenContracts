@@ -37,7 +37,7 @@ from django.core.files.base import ContentFile
 
 from config.graphql._util import strip_unset
 from config.graphql.annotation_serializers import AnnotationLabelSerializer
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.mutations import drf_deletion, drf_mutation
 from config.graphql.core.relay import (
     register_type,
@@ -46,11 +46,12 @@ from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
 from config.graphql.validation_utils import validate_color
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
+from opencontractserver.shared.services import get_for_user_or_none
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
 from opencontractserver.utils.permissioning import (
-    get_for_user_or_none,
     set_permissions_for_obj_to_user,
 )
 
@@ -177,8 +178,7 @@ def _mutate_CreateLabelset(
     # @login_required + @graphql_ratelimit(WRITE_MEDIUM) — inlined because the
     # mutate stub takes ``payload_cls`` first, breaking the ``(root, info)``
     # calling convention the core decorators expect.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     _write_medium_rate_gate(root, info)
 
     if base64_icon_string is None:
@@ -390,8 +390,7 @@ def _mutate_DeleteMultipleLabelMutation(
     Port of DeleteMultipleLabelMutation.mutate
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     user = info.context.user
     try:
         label_pks = list(
@@ -416,7 +415,7 @@ def _mutate_DeleteMultipleLabelMutation(
             # — surfacing "Cannot delete read-only labels" would reveal
             # the label's existence + read-only flag to anyone with a
             # guessable pk.
-            if label.creator_id != user.id:
+            if not is_creator(user, label):
                 return payload_cls(ok=False, message="Label not found")
             # read_only labels cannot be deleted (built-in system labels)
             if label.read_only:
@@ -466,8 +465,7 @@ def _mutate_CreateLabelForLabelsetMutation(
     Port of CreateLabelForLabelsetMutation.mutate
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     ok = False
     obj = None
     obj_id = None
@@ -605,8 +603,7 @@ def _mutate_RemoveLabelsFromLabelsetMutation(
     Port of RemoveLabelsFromLabelsetMutation.mutate
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     ok = False
 
     # Unified IDOR-safe message — see CreateLabelForLabelsetMutation.

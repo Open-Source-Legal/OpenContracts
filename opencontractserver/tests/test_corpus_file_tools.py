@@ -122,20 +122,16 @@ class TestSearchCorpusDocuments(TestCase):
             )
         self.assertIn("does not exist or is not accessible", str(ctx.exception))
 
-    def test_respects_document_level_visibility(self):
-        """Corpus READ alone does not leak private documents (MIN semantic).
-
-        other_user is granted READ on the corpus but NOT on either private
-        document, so the search returns an empty list rather than exposing
-        files they cannot see at the document level.
-        """
+    def test_corpus_read_covers_active_documents(self):
         set_permissions_for_obj_to_user(
             self.other_user, self.corpus, [PermissionTypes.READ]
         )
         results = search_corpus_documents(
             corpus_id=self.corpus.id, user_id=self.other_user.id
         )
-        self.assertEqual(results, [])
+        self.assertCountEqual(
+            [r["document_id"] for r in results], [self.contract.pk, self.invoice.pk]
+        )
 
 
 class TestRenameDocument(TestCase):

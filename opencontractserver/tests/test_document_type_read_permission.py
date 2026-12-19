@@ -51,6 +51,56 @@ class DocumentTypeReadPermissionTests(TestCase):
             self.shared, self.private_doc, [PermissionTypes.READ]
         )
 
+    def test_scoped_document_and_creation_use_distinct_authority(self):
+        from config.graphql.schema import schema
+        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.utils.ids import to_global_id
+
+        corpus = Corpus.objects.create(title="Scoped", creator=self.owner)
+        doc, _, _ = corpus.add_document(document=self.private_doc, user=self.owner)
+
+        def query():
+            result = schema.execute_sync(
+                """query($d:ID!, $c:ID!) {
+                    scoped: document(id:$d, corpusId:$c) {
+                        canCreateAnnotations(corpusId:$c)
+                        allStructuralAnnotations(corpusId:$c) { id }
+                        allStructuralRelationships(corpusId:$c) { id }
+                    }
+                    standalone: document(id:$d) { id }
+                }""",
+                variable_values={
+                    "d": to_global_id("DocumentType", doc.pk),
+                    "c": to_global_id("CorpusType", corpus.pk),
+                },
+                context_value=_info_for(self.other).context,
+            )
+            self.assertIsNone(result.errors)
+            return result.data
+
+        self.assertIsNone(query()["scoped"])
+        set_permissions_for_obj_to_user(
+            self.other, corpus, [PermissionTypes.READ, PermissionTypes.CREATE]
+        )
+        data = query()
+        self.assertIsNone(data["standalone"])
+        self.assertFalse(data["scoped"]["canCreateAnnotations"])
+        set_permissions_for_obj_to_user(self.other, doc, [PermissionTypes.READ])
+        self.assertTrue(query()["scoped"]["canCreateAnnotations"])
+        set_permissions_for_obj_to_user(
+            self.other, corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
+        )
+        self.assertFalse(query()["scoped"]["canCreateAnnotations"])
+        set_permissions_for_obj_to_user(
+            self.other, corpus, [PermissionTypes.READ, PermissionTypes.CREATE]
+        )
+        DocumentPath.objects.filter(document=doc, corpus=corpus).update(
+            is_current=False
+        )
+        self.assertFalse(query()["scoped"]["canCreateAnnotations"])
+        set_permissions_for_obj_to_user(self.other, doc, [])
+        self.assertIsNone(query()["scoped"])
+
     def test_anonymous_blocked_for_private_doc(self) -> None:
         with self.assertRaises(GraphQLError) as cm:
             DocumentType._assert_user_can_read(

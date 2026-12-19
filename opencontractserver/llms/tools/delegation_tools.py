@@ -21,6 +21,7 @@ from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.documents.models import DocumentPath
 from opencontractserver.llms.exceptions import ToolConfirmationRequired
 from opencontractserver.llms.tools.tool_factory import CoreTool, ToolMetadata
+from opencontractserver.shared.services import BaseService
 
 logger = logging.getLogger(__name__)
 
@@ -246,7 +247,7 @@ def build_delegation_tool(
     async def _body(prompt: str, pin: bool = False) -> dict[str, Any]:
         # Race guard #1: agent visible at parse time but possibly gone now.
         still_visible = await sync_to_async(
-            lambda: AgentConfiguration.objects.visible_to_user(user)
+            lambda: BaseService.filter_visible(AgentConfiguration, user)
             .filter(pk=agent_pk, is_active=True)
             .exists()
         )()
@@ -266,7 +267,7 @@ def build_delegation_tool(
             from opencontractserver.documents.models import Document as _Document
 
             doc_accessible = await sync_to_async(
-                lambda: _Document.objects.visible_to_user(user)
+                lambda: BaseService.filter_visible(_Document, user)
                 .filter(pk=document.pk)
                 .exists()
             )()
@@ -279,7 +280,7 @@ def build_delegation_tool(
             from opencontractserver.corpuses.models import Corpus as _Corpus
 
             corpus_accessible = await sync_to_async(
-                lambda: _Corpus.objects.visible_to_user(user)
+                lambda: BaseService.filter_visible(_Corpus, user)
                 .filter(pk=corpus.pk)
                 .exists()
             )()

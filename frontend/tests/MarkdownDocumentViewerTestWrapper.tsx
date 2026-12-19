@@ -37,7 +37,7 @@ export const MarkdownDocumentViewerTestWrapper: React.FC<
             style={{ width: "100%", height: "520px", background: "#fff" }}
             data-testid="markdown-viewer-host"
           >
-            <MarkdownDocumentViewer canEdit={canEdit} />
+            <MarkdownDocumentViewer canEdit={canEdit} canCreate={canEdit} />
           </div>
         </JotaiProvider>
       </MockedProvider>

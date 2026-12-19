@@ -36,6 +36,7 @@ from opencontractserver.tests.fixtures import (
     SAMPLE_PAWLS_FILE_ONE_PATH,
     SAMPLE_PDF_FILE_ONE_PATH,
 )
+from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import LabelType, PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -616,6 +617,7 @@ class SetDocLockStateTestCase(TestCase):
         mock_structural_embeddings,
     ):
         """A path created while locked is embedded once parsing has completed."""
+        use_legacy_document_paths()
         structural_set = StructuralAnnotationSet.objects.create(
             content_hash="lock-state-structural-set",
             creator=self.user,
@@ -775,14 +777,17 @@ class EmbeddingDispatchFailureTests(SimpleTestCase):
             _queue_embeddings_for_unlocked_document,
         )
 
-        with patch(
-            "opencontractserver.tasks.embeddings_task."
-            "calculate_embedding_for_doc_text.delay",
-            side_effect=RuntimeError("broker down"),
-        ), patch(
-            "opencontractserver.tasks.corpus_tasks."
-            "ensure_embeddings_for_corpus.delay",
-            side_effect=RuntimeError("broker down"),
+        with (
+            patch(
+                "opencontractserver.tasks.embeddings_task."
+                "calculate_embedding_for_doc_text.delay",
+                side_effect=RuntimeError("broker down"),
+            ),
+            patch(
+                "opencontractserver.tasks.corpus_tasks."
+                "ensure_embeddings_for_corpus.delay",
+                side_effect=RuntimeError("broker down"),
+            ),
         ):
             # Must not raise despite both dispatches failing.
             _queue_embeddings_for_unlocked_document(
@@ -794,13 +799,16 @@ class EmbeddingDispatchFailureTests(SimpleTestCase):
             _queue_embeddings_for_unlocked_document,
         )
 
-        with patch(
-            "opencontractserver.tasks.embeddings_task."
-            "calculate_embedding_for_doc_text.delay"
-        ) as doc_delay, patch(
-            "opencontractserver.tasks.corpus_tasks."
-            "ensure_embeddings_for_corpus.delay"
-        ) as structural_delay:
+        with (
+            patch(
+                "opencontractserver.tasks.embeddings_task."
+                "calculate_embedding_for_doc_text.delay"
+            ) as doc_delay,
+            patch(
+                "opencontractserver.tasks.corpus_tasks."
+                "ensure_embeddings_for_corpus.delay"
+            ) as structural_delay,
+        ):
             _queue_embeddings_for_unlocked_document(
                 doc_id=1, corpus_ids=[2], structural_set_id=None
             )

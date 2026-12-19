@@ -60,7 +60,6 @@ from config.graphql.filters import (
 )
 from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
 from opencontractserver.constants.annotations import OC_RESERVED_LABEL_PREFIX
-from opencontractserver.constants.document_processing import MARKDOWN_MIME_TYPE
 from opencontractserver.constants.stats import (
     CORPUS_DOCUMENT_GRAPH_MAX_NODES,
     CORPUS_INTELLIGENCE_LABEL_DISTRIBUTION_TOP_N,
@@ -698,15 +697,9 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
             # Get visible document IDs in this corpus (for filtering annotations)
             # Uses DocumentPath to respect folder structure and versioning
             # Note: path_records is the related_name for Document FK in DocumentPath
-            visible_doc_ids = (
-                BaseService.filter_visible(Document, user, request=info.context)
-                .filter(
-                    path_records__corpus=corpus,
-                    path_records__is_current=True,
-                    path_records__is_deleted=False,
-                )
-                .values_list("id", flat=True)
-            )
+            visible_doc_ids = BaseService.filter_visible(
+                Document, user, request=info.context, corpus_id=corpus.pk
+            ).values_list("id", flat=True)
 
             # total_docs: Count of visible documents with active paths in corpus
             total_docs = visible_doc_ids.count()
@@ -970,11 +963,7 @@ def _resolve_Query_corpus_intelligence_aggregates(root, info, corpus_id):
     # ``__in`` clauses below push a subquery to SQL rather than materialising
     # every id into a Python ``IN (1,2,...,N)`` literal (matters at 1k+ docs).
     visible_docs = BaseService.filter_visible(
-        Document, user, request=info.context
-    ).filter(
-        path_records__corpus=corpus,
-        path_records__is_current=True,
-        path_records__is_deleted=False,
+        Document, user, request=info.context, corpus_id=corpus.pk
     )
     visible_doc_ids = visible_docs.values_list("id", flat=True)
     total_documents = visible_doc_ids.count()

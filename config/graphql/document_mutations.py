@@ -870,9 +870,9 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
     @login_required
     def mutate(root, info, document_id) -> RetryDocumentProcessing:
         from opencontractserver.documents.models import DocumentProcessingStatus
+        from opencontractserver.shared.services import get_for_user_or_none
         from opencontractserver.tasks.doc_tasks import retry_document_processing
         from opencontractserver.types.enums import PermissionTypes
-        from opencontractserver.utils.permissioning import get_for_user_or_none
 
         try:
             # Decode global ID

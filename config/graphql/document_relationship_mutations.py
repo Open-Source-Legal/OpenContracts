@@ -43,10 +43,10 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
+from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import get_for_user_or_none
 
 logger = logging.getLogger(__name__)
 

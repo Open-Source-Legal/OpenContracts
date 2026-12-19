@@ -25,8 +25,8 @@ from opencontractserver.constants.corpus_lifecycle import (
 from opencontractserver.corpuses.services.corpus_documents import (
     CorpusDocumentService,
 )
+from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
@@ -75,7 +75,7 @@ class DocumentLifecycleService(BaseService):
         except Corpus.DoesNotExist:
             return DocumentPath.objects.none()
 
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, corpus, request=request):
             return DocumentPath.objects.none()
 
         return (
@@ -117,7 +117,7 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not corpus.user_can(user, PermissionTypes.DELETE, request=request):
+        if not access.can_delete_contents(user, corpus, request=request):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -187,9 +187,7 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not document_path.corpus.user_can(
-            user, PermissionTypes.UPDATE, request=request
-        ):
+        if not access.can_change_contents(user, document_path.corpus, request=request):
             return (
                 False,
                 "You do not have permission to restore documents in this corpus",
@@ -292,7 +290,7 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.versioning import permanently_delete_document
 
         # Permission check - same as soft delete
-        if not corpus.user_can(user, PermissionTypes.DELETE, request=request):
+        if not access.can_delete_contents(user, corpus, request=request):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -334,7 +332,7 @@ class DocumentLifecycleService(BaseService):
         )
 
         # Permission check
-        if not corpus.user_can(user, PermissionTypes.DELETE, request=request):
+        if not access.can_delete_contents(user, corpus, request=request):
             return (
                 0,
                 "Permission denied: You do not have delete access to this corpus",
@@ -389,7 +387,7 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not corpus.user_can(user, PermissionTypes.DELETE, request=request):
+        if not access.can_delete_contents(user, corpus, request=request):
             return (
                 0,
                 "Permission denied: You do not have delete access to this corpus",

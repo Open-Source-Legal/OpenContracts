@@ -123,18 +123,7 @@ export const CorpusSettings: React.FC<CorpusSettingsProps> = ({ corpus }) => {
   // Owner can always change visibility (matches backend SetCorpusVisibility
   // permission check). Compare by id only — the privacy contract redacts
   // non-self emails so email comparison is no longer reliable.
-  const isOwnerByIdentity = isOwnedBy(corpus.creator, currentUser);
-
-  // Fallback: If user has all core owner permissions, they're effectively the owner
-  // This handles cases where currentUser isn't loaded yet but permissions are
-  const hasFullOwnerPermissions =
-    permissions.includes(PermissionTypes.CAN_CREATE) &&
-    permissions.includes(PermissionTypes.CAN_UPDATE) &&
-    permissions.includes(PermissionTypes.CAN_READ) &&
-    permissions.includes(PermissionTypes.CAN_PUBLISH) &&
-    permissions.includes(PermissionTypes.CAN_REMOVE);
-
-  const isOwner = isOwnerByIdentity || hasFullOwnerPermissions;
+  const isOwner = isOwnedBy(corpus.creator, currentUser);
   const canChangeVisibility = isOwner || canPermission;
   const isSuperuser = currentUser?.isSuperuser === true;
 

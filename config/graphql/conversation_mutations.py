@@ -35,7 +35,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -48,6 +48,8 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services import get_for_user_or_none
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.agent_tasks import trigger_agent_responses_for_message
 from opencontractserver.types.enums import PermissionTypes
@@ -57,7 +59,6 @@ from opencontractserver.utils.mention_parser import (
     parse_mentions_from_content,
 )
 from opencontractserver.utils.permissioning import (
-    get_for_user_or_none,
     set_permissions_for_obj_to_user,
 )
 
@@ -180,8 +181,7 @@ def _mutate_CreateThreadMutation(
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="10/h")
     @transaction.atomic
@@ -371,8 +371,7 @@ def _mutate_CreateThreadMessageMutation(
     Port of CreateThreadMessageMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateThreadMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="30/m")
     def mutate(root, info, conversation_id, content):
@@ -484,8 +483,7 @@ def _mutate_ReplyToMessageMutation(payload_cls, root, info, content, parent_mess
     Port of ReplyToMessageMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateThreadMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="30/m")
     def mutate(root, info, parent_message_id, content):
@@ -611,8 +609,7 @@ def _mutate_UpdateMessageMutation(payload_cls, root, info, content, message_id):
     Port of UpdateMessageMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateThreadMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="30/m")
     @transaction.atomic
@@ -664,8 +661,8 @@ def _mutate_UpdateMessageMutation(payload_cls, root, info, content, message_id):
                 # (to give proper "message is deleted" error instead of generic permission error)
                 candidate = ChatMessage.all_objects.filter(pk=message_pk).first()
                 if candidate and (
-                    candidate.creator == user
-                    or candidate.conversation.can_moderate(user)
+                    is_creator(user, candidate)
+                    or candidate.conversation.can_moderate(user, "edit_message")
                 ):
                     chat_message = candidate
                 else:
@@ -680,7 +677,7 @@ def _mutate_UpdateMessageMutation(payload_cls, root, info, content, message_id):
             has_update_permission = BaseService.user_has(
                 chat_message, user, PermissionTypes.CRUD, request=info.context
             )
-            is_moderator = chat_message.conversation.can_moderate(user)
+            is_moderator = chat_message.conversation.can_moderate(user, "edit_message")
 
             if not has_update_permission and not is_moderator:
                 return payload_cls(
@@ -802,8 +799,7 @@ def _mutate_DeleteConversationMutation(payload_cls, root, info, conversation_id)
     Port of DeleteConversationMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateThreadMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, conversation_id):
@@ -834,7 +830,7 @@ def _mutate_DeleteConversationMutation(payload_cls, root, info, conversation_id)
             has_delete_permission = BaseService.user_has(
                 conversation, user, PermissionTypes.DELETE, request=info.context
             )
-            is_moderator = conversation.can_moderate(user)
+            is_moderator = conversation.can_moderate(user, "soft_delete_thread")
 
             if not has_delete_permission and not is_moderator:
                 return payload_cls(
@@ -881,8 +877,7 @@ def _mutate_DeleteMessageMutation(payload_cls, root, info, message_id):
     Port of DeleteMessageMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateThreadMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, message_id):
@@ -913,7 +908,9 @@ def _mutate_DeleteMessageMutation(payload_cls, root, info, message_id):
             has_delete_permission = BaseService.user_has(
                 chat_message, user, PermissionTypes.DELETE, request=info.context
             )
-            is_moderator = chat_message.conversation.can_moderate(user)
+            is_moderator = chat_message.conversation.can_moderate(
+                user, "soft_delete_message"
+            )
 
             if not has_delete_permission and not is_moderator:
                 return payload_cls(
@@ -1024,8 +1021,7 @@ def _mutate_SaveMessageToWorkspaceMutation(
     is only findable by re-reading the thread. This files it as a markdown
     document the user owns, in their own corpus, optionally under a folder.
     """
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="30/m")
     def mutate(root, info, message_id, title, folder_name):

@@ -33,7 +33,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -127,8 +127,7 @@ def _mutate_CreateAgentConfigurationMutation(
     Port of CreateAgentConfigurationMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(
@@ -343,8 +342,7 @@ def _mutate_UpdateAgentConfigurationMutation(
     Port of UpdateAgentConfigurationMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(
@@ -525,8 +523,7 @@ def _mutate_DeleteAgentConfigurationMutation(payload_cls, root, info, agent_id):
     Port of DeleteAgentConfigurationMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, agent_id):

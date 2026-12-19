@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
 
 import django
 from django.contrib.auth import get_user_model
+from django.contrib.postgres.constraints import ExclusionConstraint
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import models, transaction
 from django.utils import timezone
@@ -915,6 +916,11 @@ class DocumentPath(TreeNode, BaseOCModel):
 
     class Meta:
         constraints = [
+            # Rule I1 covers the entire path history, including trashed paths.
+            ExclusionConstraint(
+                name="one_corpus_per_document",
+                expressions=[("document", "="), ("corpus", "<>")],
+            ),
             # Rule P4: Only one active path per (corpus, path) tuple
             django.db.models.UniqueConstraint(
                 fields=["corpus", "path"],

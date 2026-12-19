@@ -29,7 +29,11 @@ import {
 
 import { AnnotationLabelType } from "../../../../types/graphql-api";
 import { ServerSpanAnnotation } from "../../types/annotations";
-import { PermissionTypes, TextSearchSpanResult } from "../../../types";
+import {
+  canUpdateAnnotation,
+  canDeleteAnnotation,
+} from "../../../../utils/annotationPermissions";
+import { TextSearchSpanResult } from "../../../types";
 import { Label, LabelContainer, PaperContainer } from "./StyledComponents";
 import RadialButtonCloud, { CloudButtonItem } from "./RadialButtonCloud";
 import { hexToRgba } from "./utils";
@@ -1176,10 +1180,7 @@ const TxtAnnotator: React.FC<TxtAnnotatorProps> = ({
             // Build a radial menu with possible actions
             const actions: CloudButtonItem[] = [];
 
-            if (
-              !annotation.structural &&
-              annotation.myPermissions.includes(PermissionTypes.CAN_UPDATE)
-            ) {
+            if (canUpdateAnnotation(annotation, read_only)) {
               // Use the label text (NOT ``isUrlAnnotation``) so the
               // URL editor opens even when ``link_url`` is null/empty.
               // ``isUrlAnnotation`` requires both the OC_URL label AND a
@@ -1205,10 +1206,7 @@ const TxtAnnotator: React.FC<TxtAnnotatorProps> = ({
               });
             }
 
-            if (
-              !annotation.structural &&
-              annotation.myPermissions.includes(PermissionTypes.CAN_REMOVE)
-            ) {
+            if (canDeleteAnnotation(annotation, read_only)) {
               actions.push({
                 name: "trash",
                 color: "#d3d3d3",
