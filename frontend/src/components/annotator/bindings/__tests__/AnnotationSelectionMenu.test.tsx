@@ -15,7 +15,7 @@ import { decodeTextBlock } from "../../../../utils/textBlockEncoding";
 import { LabelType } from "../../../../types/graphql-api";
 import { PermissionTypes } from "../../../types";
 import { activeSpanLabelAtom } from "../../context/AnnotationControlAtoms";
-import { rawPermissionsAtom } from "../../context/DocumentAtom";
+import { selectedDocumentAtom } from "../../context/DocumentAtom";
 import { corpusStateAtom } from "../../context/CorpusAtom";
 import { AnnotationSelectionMenu } from "../AnnotationSelectionMenu";
 
@@ -55,8 +55,8 @@ function makeCtx(pending = pdfPending): SelectionMenuContext {
 
 interface Setup {
   readOnly?: boolean;
-  canUpdate?: boolean;
-  documentUpdate?: boolean;
+  canCreate?: boolean;
+  currentDocument?: boolean;
   activeLabel?: boolean;
   labelSet?: boolean;
   labels?: boolean;
@@ -67,8 +67,8 @@ interface Setup {
 
 function renderMenu({
   readOnly = false,
-  canUpdate = true,
-  documentUpdate = true,
+  canCreate = true,
+  currentDocument = true,
   activeLabel = true,
   labelSet = true,
   labels = true,
@@ -77,7 +77,9 @@ function renderMenu({
   ctx = makeCtx(),
 }: Setup = {}) {
   const store = createStore();
-  if (documentUpdate) store.set(rawPermissionsAtom, ["update_document"]);
+  store.set(selectedDocumentAtom, {
+    id: currentDocument ? "doc" : "other",
+  } as never);
   store.set(corpusStateAtom, (prev) => ({
     ...prev,
     selectedCorpus: (labelSet
@@ -85,7 +87,8 @@ function renderMenu({
       : {
           id: "c",
         }) as never,
-    myPermissions: canUpdate ? [PermissionTypes.CAN_UPDATE] : [],
+    myPermissions: [PermissionTypes.CAN_UPDATE],
+    annotationCreationDocumentId: canCreate ? "doc" : null,
     humanTokenLabels: labels ? [label] : [],
   }));
   if (activeLabel) store.set(activeSpanLabelAtom, label);
@@ -127,16 +130,16 @@ describe("AnnotationSelectionMenu", () => {
     expect(screen.getByText("Document is read-only")).toBeInTheDocument();
   });
 
-  it("offers only copying without corpus update permission", () => {
-    renderMenu({ canUpdate: false });
+  it("offers only copying when the server denies creation despite UPDATE", () => {
+    renderMenu({ canCreate: false });
     expect(screen.queryByTestId("apply-label-button")).toBeNull();
     expect(
       screen.getByText("Annotation editing unavailable")
     ).toBeInTheDocument();
   });
 
-  it("keeps copying available without document update permission", () => {
-    renderMenu({ documentUpdate: false });
+  it("keeps copying available when creation was allowed for another document", () => {
+    renderMenu({ currentDocument: false });
     expect(screen.getByTestId("copy-text-button")).toBeInTheDocument();
     expect(screen.getByTestId("copy-link-button")).toBeInTheDocument();
     expect(screen.queryByTestId("apply-label-button")).toBeNull();

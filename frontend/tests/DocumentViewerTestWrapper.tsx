@@ -37,6 +37,7 @@ export const DocumentViewerTestWrapper: React.FC<
       fileType={fileType}
       viewState={viewState}
       canEdit={canEdit}
+      canCreate={canEdit}
       containerWidth={containerWidth}
       containerRefCallback={() => {}}
       createAnnotationHandler={noopCreateAnnotation}

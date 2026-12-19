@@ -32,6 +32,7 @@ import { chatSourcesAtom } from "../../context/ChatSourceAtom";
 import { corpusStateAtom } from "../../context/CorpusAtom";
 import {
   rawPermissionsAtom,
+  selectedDocumentAtom,
   textSearchStateAtom,
 } from "../../context/DocumentAtom";
 import {
@@ -129,11 +130,13 @@ function setup(
   ctx?: SelectionMenuContext
 ) {
   const store = createStore();
+  store.set(selectedDocumentAtom, { id: "doc" } as never);
   store.set(rawPermissionsAtom, ["read_document", "update_document"]);
   store.set(corpusStateAtom, (prev) => ({
     ...prev,
     selectedCorpus: { id: "c", labelSet: { id: "ls" } } as never,
     myPermissions: [PermissionTypes.CAN_UPDATE],
+    annotationCreationDocumentId: "doc",
     humanTokenLabels: [label],
   }));
   store.set(activeSpanLabelAtom, label);
@@ -252,6 +255,35 @@ describe("useViewerBindings: props", () => {
     ];
     expect(annotation.annotationLabel).toBe(label);
     expect(annotation.json).toEqual(pageJson);
+  });
+
+  it("allows a creator without UPDATE to apply labels but hides editing", async () => {
+    const { createAnnotation } = setup({}, (store) =>
+      store.set(rawPermissionsAtom, ["read_document"])
+    );
+    await act(async () => {
+      await latest.onCreateAnnotation?.(pending);
+    });
+    expect(createAnnotation).toHaveBeenCalledTimes(1);
+    const row = {
+      meta: tokenAnnotation("a", [PermissionTypes.CAN_UPDATE]),
+    } as never;
+    expect(latest.annotationActions![0].isVisible!(row)).toBe(false);
+  });
+
+  it("allows editing without exposing creation shortcuts when creation is denied", () => {
+    setup({}, (store) =>
+      store.set(corpusStateAtom, (prev) => ({
+        ...prev,
+        annotationCreationDocumentId: null,
+      }))
+    );
+    expect(latest.onCreateAnnotation).toBeUndefined();
+    expect(latest.activeLabel).toBeNull();
+    const row = {
+      meta: tokenAnnotation("a", [PermissionTypes.CAN_UPDATE]),
+    } as never;
+    expect(latest.annotationActions![0].isVisible!(row)).toBe(true);
   });
 
   it("maps the label display setting", () => {

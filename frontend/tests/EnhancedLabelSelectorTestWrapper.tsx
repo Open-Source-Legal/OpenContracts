@@ -121,6 +121,7 @@ const HydrateAtoms: React.FC<{
 
   const corpusState: CorpusState = {
     selectedCorpus: corpus,
+    annotationCreationDocumentId: opts.readOnly ? null : mockDocumentTxt.id,
     myPermissions: opts.readOnly
       ? [PermissionTypes.CAN_READ]
       : [PermissionTypes.CAN_READ, PermissionTypes.CAN_UPDATE],

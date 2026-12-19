@@ -123,6 +123,7 @@ export const DesktopDocumentLayout: React.FC<DocumentLayoutProps> = (props) => {
     corpusMdContent,
     searchText,
     canEdit,
+    canCreate,
     activeSpanLabel,
     setActiveSpanLabel,
     setChatSourceState,
@@ -297,12 +298,14 @@ export const DesktopDocumentLayout: React.FC<DocumentLayoutProps> = (props) => {
                 <DocumentBottomBarRight>
                   <EnhancedLabelSelector
                     sidebarWidth="0px"
-                    activeSpanLabel={canEdit ? (activeSpanLabel ?? null) : null}
-                    setActiveLabel={canEdit ? setActiveSpanLabel : () => {}}
+                    activeSpanLabel={
+                      canCreate ? (activeSpanLabel ?? null) : null
+                    }
+                    setActiveLabel={canCreate ? setActiveSpanLabel : () => {}}
                     showRightPanel={showRightPanel}
                     panelOffset={0} // no-op in inline mode; parent bar owns the offset
-                    hideControls={!floatingControlsState.visible || !canEdit}
-                    readOnly={!canEdit}
+                    hideControls={!floatingControlsState.visible || !canCreate}
+                    readOnly={!canCreate}
                     fixed={false}
                   />
                 </DocumentBottomBarRight>

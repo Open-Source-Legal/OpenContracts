@@ -33,7 +33,7 @@ export interface EffectiveEditOptions {
 }
 
 /**
- * Whether the user can create or edit annotations on the current document.
+ * Whether the user can edit existing annotations on the current document.
  *
  * Rules (evaluated in order):
  *   1. `readOnly` override wins — never edit.

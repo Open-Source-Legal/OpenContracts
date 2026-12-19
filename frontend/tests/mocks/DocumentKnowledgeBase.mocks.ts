@@ -565,6 +565,7 @@ export const createDatacellsForExtractMock = (extractId: string) => ({
 });
 
 export const mockPdfDocument: RawDocumentType = {
+  canCreateAnnotations: true,
   id: PDF_DOC_ID,
   __typename: "DocumentType",
   title: "Test PDF Document",
@@ -754,6 +755,7 @@ export const mockMultiPageAnnotation: RawServerAnnotationType = {
 };
 
 export const mockPdfDocumentForStructuralTest: RawDocumentType = {
+  canCreateAnnotations: true,
   id: PDF_DOC_ID_FOR_STRUCTURAL_TEST,
   __typename: "DocumentType",
   title: "Test PDF Document",

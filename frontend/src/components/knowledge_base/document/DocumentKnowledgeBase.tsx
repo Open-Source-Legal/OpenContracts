@@ -14,13 +14,11 @@ import workerSrc from "pdfjs-dist/legacy/build/pdf.worker.mjs?url";
 import { useUISettings } from "../../annotator/hooks/useUISettings";
 import useWindowDimensions from "../../hooks/WindowDimensionHook";
 import { ViewState } from "../../types";
-import { toast } from "react-toastify";
 import {
   useDocText,
   useSearchText,
   useTextSearchState,
 } from "../../annotator/context/DocumentAtom";
-import { useDocumentPermissions } from "../../annotator/context/DocumentAtom";
 import { useAtom, useSetAtom } from "jotai";
 import { useAnnotationSelection } from "../../annotator/context/UISettingsAtom";
 import { useChatSourceState } from "../../annotator/context/ChatSourceAtom";
@@ -28,19 +26,17 @@ import {
   useCreateAnnotation,
   useCreateUrlAnnotation,
 } from "../../annotator/hooks/AnnotationHooks";
-import { ServerTokenAnnotation } from "../../annotator/types/annotations";
 import {
   selectedRelationsAtom,
   initialZoomSetAtom,
   useAnnotationControls,
   useChatPanelWidth,
 } from "../../annotator/context/UISettingsAtom";
-import { useCorpusState } from "../../annotator/context/CorpusAtom";
 import { pdfAnnotationsAtom } from "../../annotator/context/AnnotationAtoms";
 import { useNavigate, useLocation } from "react-router-dom";
 import { updateAnnotationSelectionParams } from "../../../utils/navigationUtils";
 import { routingLogger } from "../../../utils/routingLogger";
-import { canEditAnnotationsInCorpus } from "../../../utils/annotationPermissions";
+import { useAnnotationAccess } from "../../annotator/context/useAnnotationAccess";
 import { selectedNoteId, selectedThreadId } from "../../../graphql/cache";
 import { useAuthReady } from "../../../hooks/useAuthReady";
 import { useTextSearch } from "../../annotator/hooks/useTextSearch";
@@ -364,51 +360,14 @@ const DocumentKnowledgeBase: React.FC<DocumentKnowledgeBaseProps> = ({
   // We need the value for the AnalysisExtractContextBar's annotation count.
   const [pdfAnnotations] = useAtom(pdfAnnotationsAtom);
 
-  const { canUpdateCorpus } = useCorpusState();
   const { searchText, setSearchText } = useSearchText();
-  const { permissions } = useDocumentPermissions();
   const { setTextSearchState } = useTextSearchState();
   const { activeSpanLabel, setActiveSpanLabel } = useAnnotationControls();
   const { setChatSourceState } = useChatSourceState();
 
-  // Determine if user can edit based on permissions and corpus context
-  const canEdit = React.useMemo(
-    () =>
-      canEditAnnotationsInCorpus({
-        readOnly: Boolean(readOnly),
-        corpusId,
-        canUpdateCorpus,
-        documentPermissions: permissions,
-      }),
-    [readOnly, corpusId, permissions, canUpdateCorpus]
-  );
-
-  // Call the hook ONCE here
-  const originalCreateAnnotationHandler = useCreateAnnotation();
-  const originalCreateUrlAnnotationHandler = useCreateUrlAnnotation();
-
-  // Conditional annotation handlers based on corpus availability
-  const createAnnotationHandler = React.useCallback(
-    async (annotation: ServerTokenAnnotation): Promise<void> => {
-      if (!corpusId) {
-        toast.info("Add document to corpus to create annotations");
-        return;
-      }
-      await originalCreateAnnotationHandler(annotation);
-    },
-    [corpusId, originalCreateAnnotationHandler]
-  );
-
-  const createUrlAnnotationHandler = React.useCallback(
-    async (annotation: ServerTokenAnnotation, url: string): Promise<void> => {
-      if (!corpusId) {
-        toast.info("Add document to corpus to create annotations");
-        return;
-      }
-      await originalCreateUrlAnnotationHandler(annotation, url);
-    },
-    [corpusId, originalCreateUrlAnnotationHandler]
-  );
+  const { canCreate, canEdit } = useAnnotationAccess(readOnly || !corpusId);
+  const createAnnotationHandler = useCreateAnnotation();
+  const createUrlAnnotationHandler = useCreateUrlAnnotation();
 
   const { selectedAnalysis, selectedExtract } = useAnalysisSelection();
   const { selectedAnnotations, setSelectedAnnotations } =
@@ -504,8 +463,10 @@ const DocumentKnowledgeBase: React.FC<DocumentKnowledgeBaseProps> = ({
   // which runs after the corpus/document queries settle; OR it into the shared
   // `loading` below so a structural `?ann=<id>` deep-link shows a loader instead
   // of a premature "no longer available" flash (see MobileAnnotationDetail).
-  const { loading: targetedStructuralLoading } =
-    useStructuralAnnotations(documentId);
+  const { loading: targetedStructuralLoading } = useStructuralAnnotations(
+    documentId,
+    corpusId
+  );
 
   // Wire ``?rel=<pk>`` deep-link → relation selection + scroll-to.
   // No-op when the param is absent; safe to keep mounted unconditionally.
@@ -672,6 +633,7 @@ const DocumentKnowledgeBase: React.FC<DocumentKnowledgeBaseProps> = ({
     <DocumentViewer
       fileType={metadata.fileType ?? ""}
       viewState={viewState}
+      canCreate={canCreate}
       canEdit={canEdit}
       containerWidth={containerWidth}
       containerRefCallback={containerRefCallback}
@@ -855,6 +817,7 @@ const DocumentKnowledgeBase: React.FC<DocumentKnowledgeBaseProps> = ({
     corpusMdContent,
     searchText,
     canEdit,
+    canCreate,
     activeSpanLabel,
     setActiveSpanLabel,
     setChatSourceState,

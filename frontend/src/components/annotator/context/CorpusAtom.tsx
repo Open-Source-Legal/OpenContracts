@@ -9,6 +9,8 @@ import { PermissionTypes } from "../../types";
 export interface CorpusState {
   selectedCorpus: CorpusType | null | undefined;
   myPermissions: PermissionTypes[];
+  /** Server-verified annotation creation for this document in the selected corpus. */
+  annotationCreationDocumentId?: string | null;
   spanLabels: AnnotationLabelType[];
   humanSpanLabels: AnnotationLabelType[];
   relationLabels: AnnotationLabelType[];
@@ -140,6 +142,7 @@ export function useCorpusState() {
       // Depend on individual values, not the whole corpusState object
       corpusState.selectedCorpus,
       corpusState.myPermissions,
+      corpusState.annotationCreationDocumentId,
       corpusState.spanLabels,
       corpusState.humanSpanLabels,
       corpusState.relationLabels,
