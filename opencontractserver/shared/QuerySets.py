@@ -158,9 +158,11 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
 
     def visible_to_user(self, user: Any) -> "PermissionedTreeQuerySet":
         """Apply ordinary READ before adding the tree traversal columns."""
-        from opencontractserver.shared.services.authorization.standard import readable
+        from opencontractserver.shared.services.authorization.standard import (
+            readable_tree,
+        )
 
-        queryset = self.filter(readable(self.model, user)).distinct()
+        queryset = self.filter(readable_tree(self.model, user)).distinct()
 
         # Apply model-specific optimizations
         model_name = self.model._meta.model_name
