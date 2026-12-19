@@ -795,17 +795,14 @@ class DocumentRelationshipGraphQLNodeTestCase(TestCase):
         global_id = to_global_id(
             "DocumentRelationshipType", self.private_relationship.id
         )
-        query = (
-            """
+        query = """
             query {
                 documentRelationship(id: "%s") {
                     id
                     relationshipType
                 }
             }
-        """
-            % global_id
-        )
+        """ % global_id
 
         result = client.execute(query)
 
@@ -828,17 +825,14 @@ class DocumentRelationshipGraphQLNodeTestCase(TestCase):
         global_id = to_global_id(
             "DocumentRelationshipType", self.public_relationship.id
         )
-        query = (
-            """
+        query = """
             query {
                 documentRelationship(id: "%s") {
                     id
                     relationshipType
                 }
             }
-        """
-            % global_id
-        )
+        """ % global_id
 
         result = client.execute(query)
 
@@ -856,17 +850,14 @@ class DocumentRelationshipGraphQLNodeTestCase(TestCase):
         global_id = to_global_id(
             "DocumentRelationshipType", self.private_relationship.id
         )
-        query = (
-            """
+        query = """
             query {
                 documentRelationship(id: "%s") {
                     id
                     relationshipType
                 }
             }
-        """
-            % global_id
-        )
+        """ % global_id
 
         result = client.execute(query)
 
