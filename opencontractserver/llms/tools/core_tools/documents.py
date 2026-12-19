@@ -43,6 +43,7 @@ from opencontractserver.constants.tools import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.services import BaseService
 
 from ._helpers import (
     _db_sync_to_async,
@@ -96,7 +97,7 @@ def search_corpus_documents(
     user = get_user_or_none(user_id)
 
     # IDOR: identical error whether the corpus is missing or merely hidden.
-    corpus = Corpus.objects.visible_to_user(user).filter(pk=corpus_id).first()
+    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
     if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
@@ -104,13 +105,15 @@ def search_corpus_documents(
 
     from opencontractserver.corpuses.services import CorpusDocumentService
 
-    # MIN(document, corpus) visibility — never leak a private document that
-    # merely happens to live in a corpus the user can read. Keep this lazy: it
-    # feeds the DocumentPath filter below as a SQL subquery rather than being
-    # materialised into a Python set + large IN (...) clause.
-    visible_docs = CorpusDocumentService.get_corpus_documents_visible_to_user(
-        user, corpus, include_deleted=include_deleted
-    )
+    # Only active membership supplies READ. Trash still needs independent access.
+    visible_docs = CorpusDocumentService.get_corpus_documents(user, corpus)
+    if include_deleted:
+        visible_docs = (
+            visible_docs
+            | CorpusDocumentService.get_corpus_documents_visible_to_user(
+                user, corpus, include_deleted=True
+            )
+        )
 
     capped_limit = clamp_limit(
         limit, CORPUS_FILE_SEARCH_DEFAULT_LIMIT, CORPUS_FILE_SEARCH_MAX_LIMIT
@@ -218,14 +221,14 @@ def move_document(
         raise ValueError(f"User with id={author_id} does not exist.")
 
     try:
-        corpus = Corpus.objects.visible_to_user(user).get(pk=corpus_id)
+        corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
     except Corpus.DoesNotExist:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         )
 
     try:
-        document = Document.objects.visible_to_user(user).get(pk=document_id)
+        document = BaseService.filter_visible(Document, user).get(pk=document_id)
     except Document.DoesNotExist:
         raise ValueError(
             f"Document with id={document_id} does not exist or is not accessible."
@@ -330,13 +333,13 @@ def rename_document(
     """
     user = require_user(user_id, "rename_document")
 
-    corpus = Corpus.objects.visible_to_user(user).filter(pk=corpus_id).first()
+    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
     if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         )
 
-    document = Document.objects.visible_to_user(user).filter(pk=document_id).first()
+    document = BaseService.filter_visible(Document, user).filter(pk=document_id).first()
     if document is None:
         raise ValueError(
             f"Document with id={document_id} does not exist or is not accessible."
@@ -420,13 +423,13 @@ def delete_document(
     """
     user = require_user(user_id, "delete_document")
 
-    corpus = Corpus.objects.visible_to_user(user).filter(pk=corpus_id).first()
+    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
     if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         )
 
-    document = Document.objects.visible_to_user(user).filter(pk=document_id).first()
+    document = BaseService.filter_visible(Document, user).filter(pk=document_id).first()
     if document is None:
         raise ValueError(
             f"Document with id={document_id} does not exist or is not accessible."

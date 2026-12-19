@@ -21,7 +21,7 @@ checks via `can_moderate()` which grants access to:
 - Superusers
 - Thread creator
 - Corpus owner
-- Designated corpus moderators
+- Designated corpus moderators with the specific power for that action
 
 For automated actions triggered by corpus actions, the corpus owner (who
 configured the action) inherently has moderation rights, so passing their

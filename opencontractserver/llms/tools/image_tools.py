@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from opencontractserver.annotations.compact_json import iter_page_annotations
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.pawls_images import (
@@ -425,7 +426,7 @@ def list_document_images_with_permission(
     """
     try:
         document = Document.objects.get(pk=document_id)
-        if not document.user_can(user, PermissionTypes.READ):
+        if not BaseService.user_has(document, user, PermissionTypes.READ):
             logger.warning(f"User {user} lacks permission for document {document_id}")
             return []
         return list_document_images(document_id, page_index)
@@ -456,7 +457,7 @@ def get_document_image_with_permission(
     """
     try:
         document = Document.objects.get(pk=document_id)
-        if not document.user_can(user, PermissionTypes.READ):
+        if not BaseService.user_has(document, user, PermissionTypes.READ):
             logger.warning(f"User {user} lacks permission for document {document_id}")
             return None
         return get_document_image(document_id, page_index, token_index)
@@ -484,7 +485,7 @@ def get_annotation_images_with_permission(
     (IDOR protection — identical response shape so callers cannot
     enumerate object existence).
     """
-    if Annotation.objects.visible_to_user(user).filter(pk=annotation_id).exists():
+    if BaseService.filter_visible(Annotation, user).filter(pk=annotation_id).exists():
         return get_annotation_images(annotation_id)
     return []
 

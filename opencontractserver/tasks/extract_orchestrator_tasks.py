@@ -17,6 +17,7 @@ from opencontractserver.notifications.models import (
 from opencontractserver.notifications.signals import (
     broadcast_notification_via_websocket,
 )
+from opencontractserver.shared.services import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import get_task_by_name
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -139,7 +140,7 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
         logger.error(f"User {user_id} not found — aborting extract {extract_id}")
         return
 
-    if not extract.user_can(requesting_user, PermissionTypes.UPDATE):
+    if not BaseService.user_has(extract, requesting_user, PermissionTypes.UPDATE):
         logger.error(
             f"User {user_id} lacks permission for extract {extract_id} — aborting"
         )
