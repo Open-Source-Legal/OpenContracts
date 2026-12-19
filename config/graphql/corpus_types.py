@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import Annotated
+from typing import Annotated, cast
 
 import strawberry
 from django.contrib.auth import get_user_model
@@ -1633,7 +1633,7 @@ class CorpusType(Node):
             info=info,
             args=kwargs,
             node_type_name="DocumentType",
-            document_corpus_id=self.pk,
+            document_corpus_id=cast(Corpus, self).pk,
         )
 
     @strawberry.field(name="appliedAnalyzerIds")

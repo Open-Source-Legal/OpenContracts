@@ -318,8 +318,8 @@ class CorpusService(BaseService):
 
             try:
                 check_publication(corpus)
-            except ValidationError as error:
-                return ServiceResult.failure(error.message)
+            except ValidationError as conflict:
+                return ServiceResult.failure(str(conflict.message))
 
             # Cascade public visibility to all child objects (documents,
             # annotations, analyses, ...) via the existing async task.

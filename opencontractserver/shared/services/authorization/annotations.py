@@ -1,6 +1,6 @@
 """Rights inherited by annotations, relationships and document metadata."""
 
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from django.db import transaction
 from django.db.models import BooleanField, Case, Q, Value, When
@@ -31,11 +31,10 @@ class Rights(NamedTuple):
 
 
 def _fetch(rows, pk, context, attribute):
-    cache = {}
-    if context is not None:
-        cache = getattr(context, attribute, None)
-        if cache is None:
-            cache = {}
+    cache: dict[Any, Any] | None = getattr(context, attribute, None)
+    if cache is None:
+        cache = {}
+        if context is not None:
             setattr(context, attribute, cache)
     if pk not in cache:
         try:

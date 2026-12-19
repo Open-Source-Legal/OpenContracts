@@ -30,7 +30,7 @@ from __future__ import annotations
 import datetime
 import logging
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import strawberry
 from django.contrib.auth import get_user_model
@@ -2205,7 +2205,7 @@ class DocumentType(Node):
             creation_parents(
                 info.context.user,
                 from_global_id(corpus_id)[1],
-                self.pk,
+                cast(Document, self).pk,
                 request=info.context,
             )
             is not None

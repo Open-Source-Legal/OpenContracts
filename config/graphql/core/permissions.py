@@ -17,13 +17,12 @@ a per-field middleware.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import strawberry
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
-from config.graphql.core.scalars import GenericScalar
 from config.graphql.permissioning.permission_annotator.middleware import (
     get_permissions_for_user_on_model_in_app,
 )
@@ -34,6 +33,12 @@ from opencontractserver.shared.prefetch_attrs import (
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 User = get_user_model()
+
+# Strawberry builds the wire scalar dynamically around Python object.
+if TYPE_CHECKING:
+    GenericScalar = object
+else:
+    from config.graphql.core.scalars import GenericScalar
 
 logger = logging.getLogger(__name__)
 

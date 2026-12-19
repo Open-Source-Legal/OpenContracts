@@ -1,9 +1,12 @@
 """Default object access. The public flag contributes READ only."""
 
+from __future__ import annotations
+
 import logging
+from typing import TYPE_CHECKING, Any, cast
 
 from django.apps import apps
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.permission_cache import (
     MISS,
@@ -14,6 +17,13 @@ from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import VERBS, allows, from_codenames
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import AnonymousUser
+    from django.db.models import Model
+
+    from opencontractserver.users.models import User as UserModel
+
 
 logger = logging.getLogger(__name__)
 
@@ -70,8 +80,13 @@ def readable(model, user, *, include_groups=True):
 
 
 def can_access(
-    user_val, instance, permission, *, include_group_permissions=True, request=None
-):
+    user_val: int | str | UserModel | AnonymousUser | None,
+    instance: Model,
+    permission: P,
+    *,
+    include_group_permissions: bool = True,
+    request: Any = None,
+) -> bool:
     """Evaluate a loaded object without losing the query-free creator and public paths."""
     from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
@@ -90,7 +105,7 @@ def can_access(
     key = (
         user.id,
         meta.app_label,
-        meta.model_name,
+        str(meta.model_name),
         instance.pk,
         permission.value,
         include_group_permissions,
@@ -99,12 +114,15 @@ def can_access(
     if cached is not MISS:
         return cached
     if request is None:
-        collect = get_users_permissions_for_obj
+        names = get_users_permissions_for_obj(
+            user, instance, include_group_permissions=include_group_permissions
+        )
     else:
         from opencontractserver.utils.permission_optimizer import get_request_optimizer
 
-        collect = get_request_optimizer(request).get_granted
-    names = collect(user, instance, include_group_permissions=include_group_permissions)
+        names = get_request_optimizer(request).get_granted(
+            user, instance, include_group_permissions=include_group_permissions
+        )
     granted = from_codenames(names, meta.model_name)
     if public:
         granted.add(P.READ)
@@ -118,5 +136,6 @@ def is_published(instance):
     from django.conf import settings
     from guardian.shortcuts import get_groups_with_perms
 
-    groups = get_groups_with_perms(instance, attach_perms=False)
+    # Guardian returns a queryset when attach_perms is false.
+    groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))
     return groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1
