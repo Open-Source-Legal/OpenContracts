@@ -325,18 +325,8 @@ class CorpusCardsStructuralDocumentResolutionTests(TestCase):
         }
         self.assertIn(resolved_doc["id"], allowed_doc_ids)
 
-    def test_corpus_scoped_prefetch_skips_private_shared_documents(self):
-        """The corpus-scoped *prefetch* path — not just the DB fallback —
-        must not leak a private document that shares the structural set and
-        has a path inside the queried corpus.
-
-        ``test_unscoped_structural_resolution_skips_private_shared_documents``
-        above only exercises the DB fallback (no ``corpusId``/``documentId``
-        supplied, so ``AnnotationService.structural_document_prefetch`` scopes
-        to nothing but visibility). This test drives the primary production
-        path instead: ``annotations(corpusId=...)`` always applies that
-        prefetch with ``corpus_id`` set, which is what the corpus annotation
-        cards use.
+    def test_corpus_scoped_prefetch_prefers_first_active_copy_in_this_corpus(self):
+        """Corpus READ includes a local copy even without standalone access.
 
         It also captures the query count for two page sizes of structural
         annotations that all share the ONE structural set, and asserts the
@@ -389,19 +379,10 @@ class CorpusCardsStructuralDocumentResolutionTests(TestCase):
             {to_global_id("AnnotationType", a.id) for a in annotations},
         )
 
-        expected_doc_gid = to_global_id("DocumentType", self.doc_a.id)
-        private_doc_gid = to_global_id("DocumentType", private_doc_in_a.id)
+        expected_doc_gid = to_global_id("DocumentType", private_doc_in_a.id)
+        self.assertFalse(private_doc_in_a.user_can(self.user, PermissionTypes.READ))
         for node in nodes.values():
-            self.assertNotEqual(
-                node["document"]["id"],
-                private_doc_gid,
-                "corpus-scoped prefetch resolved a private shared document",
-            )
-            self.assertEqual(
-                node["document"]["id"],
-                expected_doc_gid,
-                "corpus-scoped prefetch must resolve to the corpus-A copy",
-            )
+            self.assertEqual(node["document"]["id"], expected_doc_gid)
 
         # Triple the structural annotations sharing the same structural_set
         # and re-run the identical query. A correctly batched prefetch issues

@@ -1,13 +1,9 @@
 """
 Test Annotation Permission Inheritance System
 
-This test module validates that annotations inherit permissions from their parent
-document and corpus objects, with document permissions taking precedence.
-
-Permission Rules:
-1. Document permissions are PRIMARY (most restrictive)
-2. Corpus permissions are SECONDARY
-3. Effective permission = MIN(document_permission, corpus_permission)
+1. Corpus READ covers live member documents.
+2. Standalone document access stays independent.
+3. Writes still check both parents.
 4. Structural annotations are always READ-ONLY if document is readable
 5. Analysis visibility adds additional restrictions
 """
@@ -199,7 +195,8 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
         # Convert to global ID for GraphQL
         doc_global_id = to_global_id("DocumentType", self.doc_private.id)
 
-        query = """
+        query = (
+            """
         query {
             annotations(documentId: "%s") {
                 edges {
@@ -212,7 +209,9 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
                 }
             }
         }
-        """ % doc_global_id
+        """
+            % doc_global_id
+        )
 
         result = self.client_bob.execute(query)
 
@@ -294,7 +293,9 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
                 }}
             }}
         }}
-        """.format(doc_global_id, corpus_global_id)
+        """.format(
+            doc_global_id, corpus_global_id
+        )
 
         result = self.client_bob.execute(query)
         annotations = result.get("data", {}).get("annotations", {}).get("edges", [])
@@ -365,7 +366,9 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
                 }}
             }}
         }}
-        """.format(doc_global_id, corpus_global_id)
+        """.format(
+            doc_global_id, corpus_global_id
+        )
 
         result = self.client_bob.execute(query)
         annotations = result.get("data", {}).get("annotations", {}).get("edges", [])
@@ -436,7 +439,9 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
                 }}
             }}
         }}
-        """.format(doc_global_id, corpus_global_id)
+        """.format(
+            doc_global_id, corpus_global_id
+        )
 
         result = self.client_bob.execute(query)
         annotations = result.get("data", {}).get("annotations", {}).get("edges", [])
@@ -509,7 +514,9 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
                 }}
             }}
         }}
-        """.format(doc_global_id, corpus_global_id)
+        """.format(
+            doc_global_id, corpus_global_id
+        )
 
         result = self.client_bob.execute(query)
         annotations = result.get("data", {}).get("annotations", {}).get("edges", [])
@@ -536,14 +543,12 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
     # TEST SCENARIO 6: No Document Permission → No Access
     # =========================================================================
 
-    def test_no_document_permission_no_access(self):
-        """
-        Scenario: User has NO permission on document (even with corpus permission)
-        Expected: Cannot see any annotations
-        """
-        logger.info("\n" + "=" * 80)
-        logger.info("TEST: No Document Permission → No Access")
-        logger.info("=" * 80)
+    def test_active_corpus_document_inherits_read_only(self):
+        from types import SimpleNamespace
+
+        from opencontractserver.shared.services.authorization.annotations import (
+            parent_rights,
+        )
 
         # Give Bob corpus permission but NO document permission
         set_permissions_for_obj_to_user(
@@ -578,21 +583,37 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
                 }}
             }}
         }}
-        """.format(doc_global_id, corpus_global_id)
+        """.format(
+            doc_global_id, corpus_global_id
+        )
 
         result = self.client_bob.execute(query)
         annotations = result.get("data", {}).get("annotations", {}).get("edges", [])
 
-        # Should see NO annotations without document permission
-        self.assertEqual(
-            len(annotations),
-            0,
-            "Should NOT see annotations without document permission",
-        )
+        self.assertNotIn("errors", result)
+        self.assertEqual(len(annotations), 1)
+        self.assertFalse(self.doc_shared.user_can(self.user_bob, PermissionTypes.READ))
+        context = SimpleNamespace()
 
-        logger.info(
-            "✓ No document permission means no annotation access (even with corpus permission)"
+        def rights(corpus_id):
+            return parent_rights(self.user_bob, self.doc_shared.pk, corpus_id, context)
+
+        self.assertEqual(
+            rights(self.corpus_shared.pk), (True, False, False, False, False)
         )
+        self.assertFalse(any(rights(None)))
+        self.assertFalse(any(rights(self.corpus_private.pk)))
+        DocumentPath.objects.filter(document=self.doc_shared).update(is_deleted=True)
+        self.assertFalse(any(rights(self.corpus_shared.pk)))
+        set_permissions_for_obj_to_user(
+            self.user_bob, self.doc_shared, [PermissionTypes.ALL]
+        )
+        self.assertFalse(any(rights(999999999)))
+        self.assertTrue(rights(None).update)
+        set_permissions_for_obj_to_user(
+            self.user_bob, self.doc_shared, [PermissionTypes.READ]
+        )
+        self.assertFalse(rights(None).update)
 
     # =========================================================================
     # TEST SCENARIO 7: Superuser Access
@@ -649,7 +670,9 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
                 }}
             }}
         }}
-        """.format(doc_global_id, corpus_global_id)
+        """.format(
+            doc_global_id, corpus_global_id
+        )
 
         # --- No-grant superuser is DENIED (normal inherited perms) -----------
         result = self.client_super.execute(query)
@@ -732,7 +755,9 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
                 }}
             }}
         }}
-        """.format(doc_global_id, corpus_global_id)
+        """.format(
+            doc_global_id, corpus_global_id
+        )
 
         result = self.client_alice.execute(query)
         annotations = result.get("data", {}).get("annotations", {}).get("edges", [])

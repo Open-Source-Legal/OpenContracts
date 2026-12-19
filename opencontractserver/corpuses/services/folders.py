@@ -26,8 +26,8 @@ from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 
 from opencontractserver.corpuses.services.paths import CorpusPathService
+from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus, CorpusFolder
@@ -96,7 +96,7 @@ class FolderCRUDService(BaseService):
         except Corpus.DoesNotExist:
             return CorpusFolder.objects.none()
 
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, corpus, request=request):
             return CorpusFolder.objects.none()
 
         # Build optimized query
@@ -285,7 +285,7 @@ class FolderCRUDService(BaseService):
             return None
 
         # Check corpus permission (folders inherit from corpus)
-        if not folder.corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, folder.corpus, request=request):
             return None
 
         return folder
@@ -435,7 +435,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return (
                 None,
                 "Permission denied: You do not have write access to this corpus",
@@ -525,7 +525,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not folder.corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, folder.corpus, request=request):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -638,7 +638,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not folder.corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, folder.corpus, request=request):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -771,7 +771,7 @@ class FolderCRUDService(BaseService):
             Requires corpus DELETE permission
         """
         # Permission check
-        if not folder.corpus.user_can(user, PermissionTypes.DELETE, request=request):
+        if not access.can_delete_contents(user, folder.corpus, request=request):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -950,7 +950,7 @@ class FolderCRUDService(BaseService):
         Returns:
             Path string like "/Legal/Contracts/2024", None if no access
         """
-        if not folder.corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, folder.corpus, request=request):
             return None
 
         return "/" + folder.get_path()
@@ -1034,7 +1034,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return (
                 {},
                 0,

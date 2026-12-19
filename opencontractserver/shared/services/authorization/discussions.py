@@ -1,0 +1,113 @@
+"""Owners moderate their own discussions. Delegates need the matching power."""
+
+
+def can_moderate(conversation, user, action: str | None = None) -> bool:
+    from opencontractserver.conversations.models import (
+        CorpusModerator,
+    )
+    from opencontractserver.conversations.models import (
+        ModeratorPermissionChoices as Power,
+    )
+
+    if not getattr(user, "is_authenticated", False):
+        return False
+    if user.is_superuser or conversation.creator_id == user.pk:
+        return True
+    corpus = conversation.chat_with_corpus
+    if corpus and corpus.creator_id == user.pk:
+        return True
+    document = conversation.chat_with_document
+    if document and document.creator_id == user.pk:
+        return True
+    if not corpus:
+        return False
+
+    moderator = CorpusModerator.objects.filter(corpus=corpus, user=user).first()
+    if moderator is None or not isinstance(moderator.permissions, list):
+        return False
+    if action is None:
+        # History/role checks never authorize a mutation.
+        return bool(moderator.permissions)
+    required = {
+        "lock": Power.LOCK_THREADS,
+        "unlock": Power.LOCK_THREADS,
+        "pin": Power.PIN_THREADS,
+        "unpin": Power.PIN_THREADS,
+        "soft_delete_thread": Power.DELETE_THREADS,
+        "restore_thread": Power.DELETE_THREADS,
+        "soft_delete_message": Power.DELETE_MESSAGES,
+        "restore_message": Power.DELETE_MESSAGES,
+    }.get(action)
+    # No delegated edit-message power exists.
+    return required is not None and moderator.has_permission(required)
+
+
+def conversations(rows, user):
+    """Only threads inherit their context. Chats require independent access."""
+    from django.db.models import Q
+
+    from opencontractserver.conversations.models import ConversationTypeChoices as Kind
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+
+    from .standard import readable
+
+    direct = readable(rows.model, user)
+    corpus = Q(chat_with_corpus__in=Corpus.objects.filter(readable(Corpus, user)))
+    document = Q(
+        chat_with_document__in=Document.objects.filter(readable(Document, user))
+    )
+    context = (
+        (corpus & Q(chat_with_document__isnull=True))
+        | (document & Q(chat_with_corpus__isnull=True))
+        | (corpus & document)
+    )
+    allowed = Q(conversation_type=Kind.THREAD) & (direct | context)
+    if getattr(user, "is_authenticated", False):
+        allowed |= Q(conversation_type=Kind.CHAT) & direct
+    return rows.filter(allowed).distinct().order_by("-created")
+
+
+def messages(rows, user):
+    """Message grants of any kind and ownership are separate from moderator powers."""
+    from django.db.models import Q
+
+    from opencontractserver.conversations.models import Conversation
+
+    from .standard import grant_ids
+
+    allowed = Q(conversation__in=Conversation.objects.visible_to_user(user))
+    if getattr(user, "is_authenticated", False):
+        allowed |= (
+            Q(creator=user)
+            | Q(pk__in=grant_ids(rows.model, user, action=None))
+            | Q(pk__in=grant_ids(rows.model, user, groups=True, action=None))
+            | Q(conversation__creator=user)
+            | Q(conversation__chat_with_corpus__creator=user)
+            | Q(conversation__chat_with_document__creator=user)
+        )
+        rows = rows.distinct()
+    return rows.filter(allowed, deleted_at__isnull=True).order_by("created")
+
+
+def moderation_history(rows, user):
+    """The corpus history listing includes all assigned moderators."""
+    from django.db.models import Q
+
+    from .roles import site_admin
+
+    if site_admin(user):
+        return rows
+    return rows.filter(
+        Q(conversation__chat_with_corpus__creator=user)
+        | Q(conversation__chat_with_corpus__moderators__user=user)
+    ).distinct()
+
+
+def can_read_action(action, user):
+    """Individual actions use thread moderation rights. Orphans are admin-only."""
+    from .roles import site_admin
+
+    return site_admin(user) or bool(
+        action.conversation and can_moderate(action.conversation, user)
+    )

@@ -33,6 +33,7 @@ from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
+from opencontractserver.tests.helpers import use_legacy_document_paths
 
 User = get_user_model()
 
@@ -71,17 +72,19 @@ class DocumentIsolationTests(TestCase):
         )
         call_command("check_document_isolation", stdout=StringIO())
         other = Corpus.objects.create(title="Other", creator=self.publisher)
-        with self.assertRaisesMessage(
-            IntegrityError, "one_corpus_per_document"
-        ), transaction.atomic():
+        with (
+            self.assertRaisesMessage(IntegrityError, "one_corpus_per_document"),
+            transaction.atomic(),
+        ):
             DocumentPath.objects.filter(pk=alias.pk).update(corpus=other)
         alias.pk = None
         alias.corpus = other
         alias.is_current = False
         alias.is_deleted = True
-        with self.assertRaisesMessage(
-            IntegrityError, "one_corpus_per_document"
-        ), transaction.atomic():
+        with (
+            self.assertRaisesMessage(IntegrityError, "one_corpus_per_document"),
+            transaction.atomic(),
+        ):
             DocumentPath.objects.bulk_create([alias])
 
     def test_publishing_a_copy_preserves_the_private_original(self):
@@ -109,15 +112,7 @@ class PublicFlipCascadeTests(TestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
-        # Reproduce a pre-migration database only inside this TestCase's
-        # rollback transaction. Real copy and constraint tests run above.
-        constraint = next(
-            c
-            for c in DocumentPath._meta.constraints
-            if c.name == "one_corpus_per_document"
-        )
-        with connection.schema_editor(atomic=False) as editor:
-            editor.remove_constraint(DocumentPath, constraint)
+        use_legacy_document_paths()
 
     def test_read_only_preflight_and_migration_refuse_legacy_conflicts(self):
         out = StringIO()

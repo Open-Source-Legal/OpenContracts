@@ -11,12 +11,14 @@ from opencontractserver.shared.permission_cache import (
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
-from .actions import allows, from_codenames
+from .actions import VERBS, allows, from_codenames
 
 
-def grant_ids(model, user, *, groups=False, any_action=False):
-    """Lazy direct or group READ grant IDs, including models without grant tables."""
+def grant_ids(model, user, *, groups=False, action=P.READ):
+    """Lazy direct or group grant IDs. An explicit None selects grants of any kind."""
     name = model._meta.model_name
+    if name is None:
+        raise RuntimeError(f"Concrete manager invoked on abstract model {model}")
     kind = "group" if groups else "user"
     try:
         table = apps.get_model(model._meta.app_label, f"{name}{kind}objectpermission")
@@ -25,20 +27,24 @@ def grant_ids(model, user, *, groups=False, any_action=False):
     actor = (
         {"group_id__in": user.groups.values("pk")} if groups else {"user_id": user.pk}
     )
-    if not any_action:
-        actor["permission__codename"] = f"read_{name}"
+    if action is not None:
+        actor["permission__codename"] = f"{VERBS[action]}_{name}"
     return table.objects.filter(**actor).values("content_object_id")
 
 
-def readable(model, user, *, include_groups=True):
-    """Compose this predicate on the object's own queryset, including in EXISTS."""
-    public = Q(is_public=True)
+def authorized(model, user, action, *, include_groups=True):
+    """Match creator or explicit grants for one action. Only READ can be public."""
+    allowed = Q(is_public=True) if action == P.READ else Q(pk__in=[])
     if user is None or user.is_anonymous:
-        return public
-    allowed = public | Q(creator_id=user.pk) | Q(pk__in=grant_ids(model, user))
+        return allowed
+    allowed |= Q(creator_id=user.pk) | Q(pk__in=grant_ids(model, user, action=action))
     if include_groups:
-        allowed |= Q(pk__in=grant_ids(model, user, groups=True))
+        allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
     return allowed
+
+
+def readable(model, user, *, include_groups=True):
+    return authorized(model, user, P.READ, include_groups=include_groups)
 
 
 def can_access(
