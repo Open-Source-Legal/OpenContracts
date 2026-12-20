@@ -168,7 +168,6 @@ docker compose -f production.yml up
 3. **PDF/DOCX Viewer** (see `docs/frontend/document_viewer.md`):
    - Drawn by the `@os-legal/react-contract-annotate` package (page rendering, virtualization, geometry, text selection, scroll-to-annotation). OpenContracts owns the data, controls, menus and persistence; plain text stays on `TxtAnnotator`
    - Bindings: `frontend/src/components/annotator/bindings/` (`useViewerBindings` maps atoms → props, `convert.ts` maps data). The viewer scrolls itself on selection / active-highlight changes; use `annotatorHandleAtom` to move it otherwise
-   - Library slots (`renderSelectionMenu`, …) render inside the library's private Jotai `Provider`: wrap slot content that reads OpenContracts atoms in a `Provider` with OpenContracts' store
    - Dual-layer architecture: Document layer (annotations) + Knowledge layer (summaries)
 
 4. **Unified Filtering Architecture**:

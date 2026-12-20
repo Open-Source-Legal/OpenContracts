@@ -224,21 +224,19 @@ Each tab knows which layer(s) it belongs to and can trigger layer switches when 
 
 1. **Viewer library**: PDF/DOCX rendering, virtualization and geometry live in `@os-legal/react-contract-annotate`; OpenContracts passes data and controlled state in and handles what it reports.
 
-2. **Slots and Jotai**: The library provides its private Jotai store to everything it renders, slots included; wrap slot content that reads OpenContracts atoms in a `Provider` with OpenContracts' store (as `useViewerBindings` does for the selection menu).
+2. **Computed Derivations**: `allAnnotationsAtom` and `perPageAnnotationsAtom` are derived states that automatically update when their dependencies change, eliminating manual synchronization.
 
-3. **Computed Derivations**: `allAnnotationsAtom` and `perPageAnnotationsAtom` are derived states that automatically update when their dependencies change, eliminating manual synchronization.
+3. **Unified Filtering**: The `useVisibleAnnotations` and `useVisibleRelationships` hooks provide parallel filtering logic that ensures annotations and relationships are filtered consistently using the same atom state.
 
-4. **Unified Filtering**: The `useVisibleAnnotations` and `useVisibleRelationships` hooks provide parallel filtering logic that ensures annotations and relationships are filtered consistently using the same atom state.
-
-5. **Forced Visibility**: Some content is always visible regardless of filter settings:
+4. **Forced Visibility**: Some content is always visible regardless of filter settings:
    - Selected annotations and relationships
    - Annotations connected to selected relationships
    - All content when specific items are being highlighted
 
-6. **Stable inputs**: `bindings/convert.ts` returns the same converted object for the same annotation, so the viewer only redraws what changed.
+5. **Stable inputs**: `bindings/convert.ts` returns the same converted object for the same annotation, so the viewer only redraws what changed.
 
-7. **Layer-aware Navigation**: The system intelligently manages which features are available in each layer and handles transitions smoothly.
+6. **Layer-aware Navigation**: The system intelligently manages which features are available in each layer and handles transitions smoothly.
 
-8. **Unified State Management**: All major state is managed through Jotai atoms, providing a single source of truth and automatic reactivity.
+7. **Unified State Management**: All major state is managed through Jotai atoms, providing a single source of truth and automatic reactivity.
 
 This architecture keeps OpenContracts' state centralized and its filtering consistent across panels, while the viewer library handles drawing documents of any length.

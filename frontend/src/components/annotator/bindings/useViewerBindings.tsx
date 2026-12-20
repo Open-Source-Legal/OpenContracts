@@ -15,7 +15,7 @@
  */
 import React, { useCallback, useMemo, useState } from "react";
 import { useReactiveVar } from "@apollo/client";
-import { Provider as JotaiProvider, useSetAtom, useStore } from "jotai";
+import { useSetAtom } from "jotai";
 import { Pencil, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import type {
@@ -151,10 +151,6 @@ export function useViewerBindings({
   createUrlAnnotation,
 }: ViewerBindingsOptions): ViewerBindings {
   const navigate = useNavigate();
-  // The library renders its slots inside its own Jotai Provider (a private
-  // store per viewer), which would shadow OpenContracts' store for every
-  // atom hook in slot content; the selection menu is handed ours back.
-  const hostStore = useStore();
   const { canCreate, canEdit } = useAnnotationAccess(readOnly);
   const setHandle = useSetAtom(annotatorHandleAtom);
   const setViewStateError = useSetViewStateError();
@@ -389,16 +385,14 @@ export function useViewerBindings({
   const renderSelectionMenu = useCallback(
     (ctx: SelectionMenuContext) =>
       linkSelection ? null : (
-        <JotaiProvider store={hostStore}>
-          <AnnotationSelectionMenu
-            ctx={ctx}
-            format={format}
-            readOnly={readOnly}
-            onStartCreateLink={canCreateLinks ? setLinkSelection : undefined}
-          />
-        </JotaiProvider>
+        <AnnotationSelectionMenu
+          ctx={ctx}
+          format={format}
+          readOnly={readOnly}
+          onStartCreateLink={canCreateLinks ? setLinkSelection : undefined}
+        />
       ),
-    [linkSelection, format, readOnly, canCreateLinks, hostStore]
+    [linkSelection, format, readOnly, canCreateLinks]
   );
 
   /* ---------------- controls beside a label ------------------------ */
