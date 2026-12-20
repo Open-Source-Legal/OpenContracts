@@ -15,12 +15,12 @@ in import_tasks_v2.py.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import ProtectedError
@@ -51,8 +51,6 @@ from opencontractserver.utils.compact_pawls import compact_pawls_pages
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
-User = get_user_model()
-
 
 def import_structural_annotation_set(
     struct_data: StructuralAnnotationSetExport,
@@ -62,8 +60,8 @@ def import_structural_annotation_set(
     """
     Import or retrieve existing StructuralAnnotationSet.
 
-    Uses content_hash for deduplication - if a set with this hash already exists,
-    returns it instead of creating a new one.
+    Reuse structure visible through a document or a prior identical import
+    by this user. Archive keys cannot reserve entries in the parser cache.
 
     Args:
         struct_data: StructuralAnnotationSetExport dict
@@ -74,18 +72,35 @@ def import_structural_annotation_set(
         StructuralAnnotationSet instance or None on error
     """
     try:
-        content_hash = struct_data["content_hash"]
+        from django.db.models import Q
 
-        # Check if this structural set already exists
+        from opencontractserver.documents.models import Document, DocumentPath
+
+        documents = Document.objects.visible_to_user(user_obj, lightweight=True)
+        paths = DocumentPath.objects.filter(
+            corpus__in=Corpus.objects.visible_to_user(user_obj),
+            is_current=True,
+            is_deleted=False,
+        )
         existing_set = StructuralAnnotationSet.objects.filter(
-            content_hash=content_hash
+            Q(pk__in=documents.values("structural_annotation_set_id"))
+            | Q(pk__in=paths.values("document__structural_annotation_set_id")),
+            content_hash=struct_data["content_hash"],
         ).first()
-
-        if existing_set:
-            logger.info(f"Structural set {content_hash} already exists, reusing it")
+        if existing_set is not None:
             return existing_set
 
-        logger.info(f"Creating new structural annotation set {content_hash}")
+        # The caller keeps the archive key in its local mapping. Never let
+        # unverified archive data reserve a parser's content hash.
+        payload = json.dumps(
+            struct_data, sort_keys=True, separators=(",", ":")
+        ).encode()
+        content_hash = f"import_{user_obj.pk}_{hashlib.sha256(payload).hexdigest()}"
+        previous = StructuralAnnotationSet.objects.filter(
+            creator=user_obj, content_hash=content_hash
+        ).first()
+        if previous is not None:
+            return previous
 
         # Create files
         pawls_file = None
@@ -324,8 +339,7 @@ def import_md_description_revisions(
         md_description: Current markdown description content (V2 only).
         revisions_data: List of revision dicts (V2 only).
         corpus: Target Corpus instance.
-        user_obj: User performing import (fallback author when a
-            revision's recorded author_email cannot be resolved).
+        user_obj: Importer who owns the newly created revisions.
         doc_filename_to_doc: Optional mapping of zip filename to imported
             Document instance — used to rewrite ``oc-import://`` document
             references in the synthesized body.
@@ -402,15 +416,11 @@ def import_md_description_revisions(
             # ``txt_extract_file``.
             continue
 
-        # Resolve original author; fall back to the importing user.
-        author_email = rev.get("author_email") or ""
-        author = User.objects.filter(email=author_email).first() or user_obj
-
         new_head, _status, _path = import_document(
             corpus=corpus,
             path=CAML_ARTICLE_TITLE,
             content=snap.encode("utf-8"),
-            user=author,
+            user=user_obj,
             file_type=MARKDOWN_MIME_TYPE,
             title=CAML_ARTICLE_TITLE,
         )
