@@ -1,23 +1,7 @@
-"""Regression guard for the singular ``<entity>(id:)`` IDOR bug class.
+"""Ensure every model-backed Relay lookup has a visibility policy.
 
-During the graphene→strawberry migration, several top-level singular
-"fetch one object by global Relay ID" query fields were ported to call
-``config.graphql.core.relay.get_node_from_global_id(...)``. That helper,
-when the target type is registered WITHOUT a ``get_node`` / ``get_queryset``
-hook, falls back to an UNFILTERED ``model._default_manager.get(pk=...)`` —
-so any caller (even anonymous) could fetch a private object by forging its
-global id (``base64("MessageType:<id>")``, trivially guessable).
-
-The graphene originals filtered these through
-``BaseService.get_or_none`` / ``filter_visible`` (or a service). This test
-pins the fix mechanically: EVERY type resolved via
-``get_node_from_global_id`` must carry a permission-aware registry hook, so
-a future ported/added singular resolver cannot silently reintroduce the
-unfiltered path.
-
-It also exercises the runtime path for a representative, easy-to-fixture
-type (``UserExport`` via ``userexport(id:)``) to prove a non-owner is
-actually denied.
+Unregistered policies deny access at runtime. Detect missing registrations
+when adding a connection or a singular lookup.
 """
 
 from __future__ import annotations
@@ -53,10 +37,21 @@ def _types_resolved_via_node_fallback() -> set[str]:
 
 
 class SingularNodeIDORStructureTests(TestCase):
+    def test_every_connection_target_has_queryset_policy(self) -> None:
+        targets = {
+            name
+            for path in _GRAPHQL_DIR.glob("*.py")
+            for name in re.findall(r'\bnode_type_name="(\w+)"', path.read_text())
+        }
+        self.assertIn("MessageType", targets)
+        for name in sorted(targets):
+            with self.subTest(type=name):
+                entry = get_registry_entry(name)
+                if entry and entry.model:
+                    self.assertIsNotNone(entry.get_queryset)
+
     def test_every_get_node_target_has_permission_hook(self) -> None:
-        """No singular by-ID query may resolve through the unfiltered
-        ``get_node_from_global_id`` fallback — each target type must register a
-        ``get_node`` or ``get_queryset`` hook (the permission boundary)."""
+        """Each singular lookup must declare a node or queryset policy."""
         offenders = []
         targets = _types_resolved_via_node_fallback()
         # Sanity: the scan must actually find the singular resolvers.
@@ -72,11 +67,7 @@ class SingularNodeIDORStructureTests(TestCase):
         self.assertEqual(
             offenders,
             [],
-            "Singular by-ID query fields resolve these model-backed types via "
-            "get_node_from_global_id with NO permission hook, so "
-            "get_node_from_global_id falls back to an UNFILTERED .get(pk=) — an "
-            "IDOR. Give each a get_node/get_queryset hook mirroring the graphene "
-            f"resolver (BaseService.get_or_none / filter_visible): {offenders}",
+            f"Missing get_node/get_queryset policy on {offenders}",
         )
 
 
@@ -90,6 +81,44 @@ class SingularNodeIDORBehaviorTests(TestCase):
         cls.owner = User.objects.create_user(username="owner", password="pw")
         cls.attacker = User.objects.create_user(username="attacker", password="pw")
         cls.export = UserExport.objects.create(creator=cls.owner, name="private export")
+
+    def test_connection_rejects_unknown_or_mismatched_model_policy(self):
+        from types import SimpleNamespace
+
+        from config.graphql.core.relay import apply_type_get_queryset
+
+        info = SimpleNamespace(context=SimpleNamespace(user=self.owner))
+        rows = UserExport.objects.filter(pk=self.export.pk)
+        self.assertTrue(rows.exists())
+        for name in ("UnknownType", "DocumentType"):
+            with self.subTest(name=name), self.assertNumQueries(0):
+                scoped = apply_type_get_queryset(name, rows, info)
+                self.assertFalse(scoped.exists())
+
+    def test_unregistered_reference_cannot_fall_back_to_cached_relation(self):
+        from types import SimpleNamespace
+
+        from config.graphql.core.relay import resolve_visible_fk
+
+        info = SimpleNamespace(context=SimpleNamespace(user=self.attacker))
+        row = SimpleNamespace(export_id=self.export.pk, export=self.export)
+        with self.assertNumQueries(0):
+            self.assertIsNone(resolve_visible_fk(row, info, "export_id", "UnknownType"))
+
+    def test_model_registration_alone_does_not_authorize_node_or_reference(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from config.graphql.core import relay
+
+        name = "UnscopedExport"
+        entry = relay.TypeRegistryEntry(name, object, UserExport)
+        info = SimpleNamespace(context=SimpleNamespace(user=self.owner))
+        row = SimpleNamespace(export_id=self.export.pk)
+        with patch.dict(relay._TYPE_REGISTRY, {name: entry}), self.assertNumQueries(0):
+            with self.assertRaises(UserExport.DoesNotExist):
+                relay.get_node_from_global_id(info, to_global_id(name, self.export.pk))
+            self.assertIsNone(relay.resolve_visible_fk(row, info, "export_id", name))
 
     def _fetch_userexport_as(self, user):
         return Client(schema).execute(

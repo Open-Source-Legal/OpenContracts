@@ -34,7 +34,7 @@ import strawberry
 from graphql import GraphQLError
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -42,11 +42,12 @@ from config.graphql.core.scalars import JSONString
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services import get_for_user_or_none
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 from opencontractserver.utils.permissioning import (
-    get_for_user_or_none,
     set_permissions_for_obj_to_user,
 )
 
@@ -139,8 +140,7 @@ def _mutate_CreateBadgeMutation(
     Port of CreateBadgeMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(
@@ -175,7 +175,7 @@ def _mutate_CreateBadgeMutation(
                         message="Corpus not found",
                         badge=None,
                     )
-            elif not user.is_superuser:
+            elif not site_admin(user):
                 raise GraphQLError("You must be a superuser to create global badges.")
 
             # Validate criteria_config before attempting to create
@@ -332,8 +332,7 @@ def _mutate_UpdateBadgeMutation(
     Port of UpdateBadgeMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(
@@ -372,7 +371,7 @@ def _mutate_UpdateBadgeMutation(
                         message="Badge not found",
                         badge=None,
                     )
-            elif not user.is_superuser:
+            elif not site_admin(user):
                 # Global badge - must be superuser
                 return UpdateBadgeMutation(
                     ok=False,
@@ -505,8 +504,7 @@ def _mutate_DeleteBadgeMutation(payload_cls, root, info, badge_id):
     Port of DeleteBadgeMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, badge_id):
@@ -533,7 +531,7 @@ def _mutate_DeleteBadgeMutation(payload_cls, root, info, badge_id):
                         ok=False,
                         message="Badge not found",
                     )
-            elif not user.is_superuser:
+            elif not site_admin(user):
                 # Global badge - must be superuser
                 return DeleteBadgeMutation(
                     ok=False,
@@ -576,8 +574,7 @@ def _mutate_AwardBadgeMutation(
     Port of AwardBadgeMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="5/m")  # More restrictive rate limit for awarding
     def mutate(root, info, badge_id, user_id, corpus_id=None):
@@ -631,7 +628,7 @@ def _mutate_AwardBadgeMutation(
                         message="Badge not found",
                         user_badge=None,
                     )
-            elif not awarder.is_superuser:
+            elif not site_admin(awarder):
                 return AwardBadgeMutation(
                     ok=False,
                     message="Badge not found",
@@ -723,8 +720,7 @@ def _mutate_RevokeBadgeMutation(payload_cls, root, info, user_badge_id):
     Port of RevokeBadgeMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, user_badge_id):
@@ -754,7 +750,7 @@ def _mutate_RevokeBadgeMutation(payload_cls, root, info, user_badge_id):
                         ok=False,
                         message="User badge not found",
                     )
-            elif not user.is_superuser:
+            elif not site_admin(user):
                 return RevokeBadgeMutation(
                     ok=False,
                     message="User badge not found",

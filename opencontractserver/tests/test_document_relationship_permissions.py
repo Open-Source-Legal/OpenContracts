@@ -149,6 +149,26 @@ class DocumentRelationshipPermissionTestCase(TestCase):
 
         # Outsider gets nothing
 
+    def test_membership_supplies_both_endpoint_reads_but_no_write(self):
+        user = self.outsider
+        set_permissions_for_obj_to_user(user, self.corpus, [PermissionTypes.READ])
+        service = DocumentRelationshipService
+        self.assertTrue(service.user_has_permission(user, self.relationship, "READ"))
+        self.assertFalse(service.user_has_permission(user, self.relationship, "UPDATE"))
+        self.assertEqual(
+            service.get_relationship_counts_by_document(user),
+            {self.source_doc.pk: 1, self.target_doc.pk: 1},
+        )
+        self.assertTrue(
+            service.get_visible_relationships(user)
+            .filter(pk=self.relationship.pk)
+            .exists()
+        )
+        DocumentPath.objects.filter(document=self.target_doc).update(is_deleted=True)
+        self.assertFalse(service.user_has_permission(user, self.relationship, "READ"))
+        self.assertFalse(service.get_visible_relationships(user).exists())
+        self.assertEqual(service.get_relationship_counts_by_document(user), {})
+
     def test_owner_has_all_permissions(self):
         """Test that owner has full CRUD permissions on underlying documents."""
         # Owner has CRUD on source document

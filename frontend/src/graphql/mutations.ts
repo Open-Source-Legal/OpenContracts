@@ -3059,7 +3059,7 @@ export interface RunCorpusActionOutput {
       actionType: string;
       trigger: string;
       queuedAt: string;
-      corpusAction: { id: string; name: string };
+      corpusAction: { id: string; name: string } | null;
       document: { id: string; title: string };
     } | null;
   };

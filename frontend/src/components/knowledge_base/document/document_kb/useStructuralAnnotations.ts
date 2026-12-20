@@ -55,7 +55,10 @@ import { relationToGroup } from "./helpers";
  * settles, closing the one-frame not-found flash entirely rather than merely
  * shortening it.
  */
-export function useStructuralAnnotations(documentId: string): {
+export function useStructuralAnnotations(
+  documentId: string,
+  corpusId?: string
+): {
   loading: boolean;
 } {
   const [, setStructuralAnnotations] = useAtom(structuralAnnotationsAtom);
@@ -96,6 +99,7 @@ export function useStructuralAnnotations(documentId: string): {
     setStructuralRelationships([]);
   }, [
     documentId,
+    corpusId,
     setStructuralAnnotationsLoaded,
     setStructuralAnnotations,
     setStructuralRelationships,
@@ -104,12 +108,13 @@ export function useStructuralAnnotations(documentId: string): {
   // Fetch ALL structural annotations when user toggles structural visibility.
   useEffect(() => {
     if (showStructural && !structuralAnnotationsLoaded && documentId) {
-      fetchAllStructural({ variables: { documentId } });
+      fetchAllStructural({ variables: { documentId, corpusId } });
     }
   }, [
     showStructural,
     structuralAnnotationsLoaded,
     documentId,
+    corpusId,
     fetchAllStructural,
   ]);
 
@@ -125,12 +130,17 @@ export function useStructuralAnnotations(documentId: string): {
       !structuralAnnotationsLoaded
     ) {
       fetchTargetedStructural({
-        variables: { documentId, annotationIds: deepLinkedAnnotationIds },
+        variables: {
+          documentId,
+          corpusId,
+          annotationIds: deepLinkedAnnotationIds,
+        },
       });
     }
   }, [
     deepLinkedAnnotationIds,
     documentId,
+    corpusId,
     structuralAnnotationsLoaded,
     fetchTargetedStructural,
   ]);

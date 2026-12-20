@@ -374,3 +374,30 @@ This layered architecture provides a robust foundation for vector search capabil
 - **Performance**: Direct integration with Django ORM and pgvector
 
 This design pattern is applied throughout OpenContracts to create a comprehensive, framework-agnostic foundation for AI-powered document analysis.
+
+## Model rollouts and search eligibility
+
+Vector search requires a nonzero vector with the current provider path,
+dimension and nonempty configuration fingerprint. Rows with missing or
+superseded fingerprints stay in storage and are excluded from search. A failed
+vector-only query returns no hits. Hybrid search can still return full-text
+matches.
+
+Before deploying a changed model, update its revision and plan for reduced
+vector coverage during re-embedding. Preview and backfill default-provider
+annotation vectors with the following commands.
+
+```bash
+python manage.py backfill_default_embeddings --dry-run
+python manage.py backfill_default_embeddings
+```
+
+Use `--corpus-id` or `--document-id` to narrow the operation. The command
+queues tasks by default. After workers drain, rerun the preview to check
+coverage. For document vectors and corpus-specific passages, request
+[document readiness repair](../../scripts/remote_ingest/README.md).
+Other parent types need regeneration through their own embedding pipelines.
+
+Do not copy a new fingerprint onto an existing vector. Each parent has one
+slot per provider path. A rollback restores eligibility for old rows only if
+they still match the active model. Overwritten rows require fresh inference.

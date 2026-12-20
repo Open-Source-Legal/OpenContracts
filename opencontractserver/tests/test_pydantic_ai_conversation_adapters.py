@@ -27,6 +27,7 @@ from opencontractserver.llms.vector_stores.pydantic_ai_conversation_vector_store
     create_conversation_search_tool,
     create_message_search_tool,
 )
+from opencontractserver.tests import embedding_fixtures
 from opencontractserver.utils.permissioning import (
     PermissionTypes,
     set_permissions_for_obj_to_user,
@@ -76,16 +77,18 @@ class TestPydanticAIConversationAdapters(TestCase):
         # Create embeddings
         Embedding.objects.create(
             conversation=self.conversation,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         Embedding.objects.create(
             message=self.message,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.2] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     def test_pydantic_ai_conversation_vector_store_initialization(self):
@@ -93,28 +96,28 @@ class TestPydanticAIConversationAdapters(TestCase):
         store = PydanticAIConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         # Verify core store was initialized
         self.assertIsNotNone(store.core_store)
         self.assertEqual(store.core_store.user_id, self.user.id)
         self.assertEqual(store.core_store.corpus_id, self.corpus.id)
-        self.assertEqual(store.core_store.embedder_path, "test/embedder")
+        self.assertEqual(store.core_store.embedder_path, embedding_fixtures.PATH)
 
     def test_pydantic_ai_message_vector_store_initialization(self):
         """Test PydanticAIChatMessageVectorStore initialization."""
         store = PydanticAIChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         # Verify core store was initialized
         self.assertIsNotNone(store.core_store)
         self.assertEqual(store.core_store.user_id, self.user.id)
         self.assertEqual(store.core_store.corpus_id, self.corpus.id)
-        self.assertEqual(store.core_store.embedder_path, "test/embedder")
+        self.assertEqual(store.core_store.embedder_path, embedding_fixtures.PATH)
 
 
 @pytest.mark.django_db
@@ -165,16 +168,18 @@ class TestPydanticAIConversationAdaptersAsync(TransactionTestCase):
         # Create embeddings
         Embedding.objects.create(
             conversation=self.conversation,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         Embedding.objects.create(
             message=self.message,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.2] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     async def test_pydantic_conversation_response_from_core_results(self):

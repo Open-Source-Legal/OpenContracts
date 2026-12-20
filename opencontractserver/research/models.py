@@ -35,10 +35,11 @@ class ResearchReportQuerySet(models.QuerySet):
     """
 
     def visible_to_user(self, user, lightweight: bool = False):
-        if user is None or not getattr(user, "is_authenticated", False):
-            return self.none()
-        # Superusers are computed like any other user (scoped admin access, 2026-05) — no blanket bypass.
-        return self.filter(creator=user)
+        from opencontractserver.shared.services.authorization.discovery import (
+            personal_reports,
+        )
+
+        return personal_reports(self, user)
 
 
 class ResearchReportManager(BaseVisibilityManager):

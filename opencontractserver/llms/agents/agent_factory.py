@@ -23,6 +23,7 @@ from opencontractserver.llms.tools.tool_factory import (
 )
 from opencontractserver.llms.types import AgentFramework
 from opencontractserver.pipeline.utils import get_default_llm_spec
+from opencontractserver.shared.services import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.tools import as_core_tool
 
@@ -60,7 +61,9 @@ async def _user_has_write_permission(
         return False
 
     # Use database_sync_to_async since user_can is synchronous
-    return await database_sync_to_async(resource.user_can)(user, PermissionTypes.CRUD)
+    return await database_sync_to_async(BaseService.user_has)(
+        resource, user, PermissionTypes.CRUD
+    )
 
 
 async def _inject_corpus_memory(corpus_obj, config) -> None:

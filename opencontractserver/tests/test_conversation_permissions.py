@@ -576,10 +576,8 @@ class TestChatMessageInheritedPermissions(TestCase):
         visible_to_charlie = ChatMessage.objects.visible_to_user(self.charlie)
         self.assertNotIn(message, visible_to_charlie)
 
-    def test_moderator_can_see_all_messages(self):
-        """
-        Corpus owner (moderator) can see all messages even in others' CHATs.
-        """
+    def test_corpus_owner_cannot_read_another_users_private_chat(self):
+        """Moderation of public discussions does not grant private chat access."""
         # Bob creates a CHAT on Alice's corpus
         chat = Conversation.objects.create(
             title="Bob's Chat",
@@ -594,9 +592,10 @@ class TestChatMessageInheritedPermissions(TestCase):
             content="Bob's message",
         )
 
-        # Alice (corpus owner) can see Bob's message as moderator
-        visible_to_alice = ChatMessage.objects.visible_to_user(self.alice)
-        self.assertIn(message, visible_to_alice)
+        self.assertNotIn(message, ChatMessage.objects.visible_to_user(self.alice))
+        self.assertFalse(message.user_can(self.alice, PermissionTypes.READ))
+        assign_perm("read_conversation", self.alice, chat)
+        self.assertIn(message, ChatMessage.objects.visible_to_user(self.alice))
 
     def test_anonymous_message_visibility_follows_conversation_bifurcation(self):
         """Regression for issue #1986 item 2.

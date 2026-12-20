@@ -43,6 +43,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     VectorSearchQuery,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -150,8 +151,16 @@ class CrossCorpusStructuralLeakTests(TestCase):
         # Equip both with embeddings for the default embedder so they are
         # candidates for vector retrieval.
         embedder_path = get_default_embedder_path()
-        self.struct_a.add_embedding(embedder_path, _constant_vector(384, 0.10))
-        self.struct_b.add_embedding(embedder_path, _constant_vector(384, 0.20))
+        self.struct_a.add_embedding(
+            embedder_path,
+            _constant_vector(384, 0.10),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        self.struct_b.add_embedding(
+            embedder_path,
+            _constant_vector(384, 0.20),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     # ------------------------------------------------------------------ #
     # Corpus-only retrieval (the hot path for the bug)
@@ -177,6 +186,35 @@ class CrossCorpusStructuralLeakTests(TestCase):
                     [hit.annotation.pk for hit in hits],
                     [self.struct_a.pk, self.struct_b.pk],
                 )
+
+    def test_global_search_requires_readable_corpus_even_for_public_rows(self):
+        owner = User.objects.create_user(username="private-corpus-owner")
+        private = Corpus.objects.create(creator=owner, title="Private")
+        hidden = Annotation.objects.create(
+            document=self.doc_a,
+            corpus=private,
+            creator=owner,
+            annotation_label=self.label,
+            is_public=True,
+            raw_text="Private paragraph",
+            page=1,
+        )
+        hits = CoreAnnotationVectorStore.global_search(
+            self.user.pk, "paragraph", mode="fts"
+        )
+        self.assertCountEqual(
+            [hit.annotation.pk for hit in hits], [self.struct_a.pk, self.struct_b.pk]
+        )
+        self.assertNotIn(hidden.pk, [hit.annotation.pk for hit in hits])
+
+    def test_global_search_requires_a_readable_current_copy_of_the_set(self):
+        owner = User.objects.create_user(username="current-copy-owner")
+        Document.objects.create(creator=owner, structural_annotation_set=self.set_a)
+        Document.objects.filter(pk=self.doc_a.pk).update(is_current=False)
+        hits = CoreAnnotationVectorStore.global_search(
+            self.user.pk, "paragraph", mode="fts"
+        )
+        self.assertEqual([hit.annotation.pk for hit in hits], [self.struct_b.pk])
 
     def test_corpus_wide_search_excludes_other_corpus_structural(self) -> None:
         """corpus_id=A + document_id=None must NOT return corpus B's annotations.
@@ -256,7 +294,9 @@ class CrossCorpusStructuralLeakTests(TestCase):
             page=1,
         )
         orphan_anno.add_embedding(
-            get_default_embedder_path(), _constant_vector(384, 0.30)
+            get_default_embedder_path(),
+            _constant_vector(384, 0.30),
+            configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
 
         store = CoreAnnotationVectorStore(
@@ -368,7 +408,9 @@ class CrossCorpusStructuralLeakTests(TestCase):
             page=1,
         )
         deleted_struct.add_embedding(
-            get_default_embedder_path(), _constant_vector(384, 0.15)
+            get_default_embedder_path(),
+            _constant_vector(384, 0.15),
+            configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
 
         store = CoreAnnotationVectorStore(
@@ -491,7 +533,9 @@ class StructuralAnnotationVisibilityTests(TestCase):
             page=1,
         )
         self.private_struct.add_embedding(
-            get_default_embedder_path(), _constant_vector(384, 0.40)
+            get_default_embedder_path(),
+            _constant_vector(384, 0.40),
+            configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
 
     def test_viewer_excluded_from_private_doc_structural(self) -> None:

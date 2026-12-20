@@ -3,9 +3,8 @@
 ``DocumentActionsService`` is the permission-aware entry point for
 document-related actions. It follows the least-privilege model:
 
-- Document permissions are primary.
-- Corpus permissions are secondary.
-- Effective permission = ``MIN(document_permission, corpus_permission)``.
+- Corpus READ covers active documents in that corpus.
+- Each source also requires independent access.
 
 Callers do not need to understand the permissioning system to retrieve
 document-related objects — the service centralises that logic.
@@ -20,6 +19,7 @@ from typing import Any, Optional
 from django.db.models import QuerySet
 
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.annotations import parent_rights
 
 
 class DocumentActionsService(BaseService):
@@ -38,8 +38,8 @@ class DocumentActionsService(BaseService):
         Get all actions/extracts/analyses for a document with proper permission filtering.
 
         This method follows the least-privilege model:
-        1. First checks document permission
-        2. If corpus_id provided, also checks corpus permission
+        1. Check document READ in the requested context.
+        2. A supplied corpus must exist and be readable.
         3. Returns only objects the user has access to
 
         Args:
@@ -56,9 +56,7 @@ class DocumentActionsService(BaseService):
             - extracts: list of Extract objects
             - analysis_rows: list of DocumentAnalysisRow objects
         """
-        from opencontractserver.analyzer.services import AnalysisService
-        from opencontractserver.corpuses.models import Corpus, CorpusAction
-        from opencontractserver.documents.models import Document
+        from opencontractserver.corpuses.models import CorpusAction
         from opencontractserver.extracts.services import ExtractService
 
         result: dict[str, list[Any]] = {
@@ -67,34 +65,13 @@ class DocumentActionsService(BaseService):
             "analysis_rows": [],
         }
 
-        # Get document first
-        try:
-            document = Document.objects.get(id=document_id)
-        except Document.DoesNotExist:
+        if not parent_rights(user, document_id, corpus_id, request).read:
             return result
-
-        # Check document permission
-        from opencontractserver.types.enums import PermissionTypes
-
-        if not document.user_can(user, PermissionTypes.READ, request=request):
-            return result
-
-        # Get corpus if provided and check permission
-        corpus = None
-        if corpus_id:
-            try:
-                corpus = Corpus.objects.get(id=corpus_id)
-                if not corpus.user_can(user, PermissionTypes.READ, request=request):
-                    return result
-            except Corpus.DoesNotExist:
-                # No corpus found, but document permission passed
-                # Return document-only results (no corpus actions)
-                pass
 
         # Get corpus actions (only if corpus is provided and accessible)
-        if corpus:
+        if corpus_id is not None:
             result["corpus_actions"] = list(
-                CorpusAction.objects.visible_to_user(user).filter(corpus=corpus)
+                cls.filter_visible(CorpusAction, user).filter(corpus_id=corpus_id)
             )
 
         # Get extracts using ExtractService.
@@ -105,18 +82,9 @@ class DocumentActionsService(BaseService):
             user, corpus_id=corpus_id, context=request
         )
         # Filter to extracts that include this document
-        result["extracts"] = list(visible_extracts.filter(documents=document))
+        result["extracts"] = list(visible_extracts.filter(documents=document_id))
 
-        # Get analysis rows
-        # Filter to analyses user can see, then get their rows for this document
-        visible_analyses = AnalysisService.get_visible_analyses(
-            user, corpus_id=corpus_id, context=request
-        )
-        result["analysis_rows"] = list(
-            document.rows.filter(analysis__in=visible_analyses).select_related(
-                "analysis", "analysis__analyzer"
-            )
-        )
+        result["analysis_rows"] = list(cls._analysis_rows(user, document_id, corpus_id))
 
         return result
 
@@ -141,19 +109,10 @@ class DocumentActionsService(BaseService):
             QuerySet of CorpusAction objects
         """
         from opencontractserver.corpuses.models import Corpus, CorpusAction
-        from opencontractserver.types.enums import PermissionTypes
 
-        # Check corpus permission first
-        try:
-            corpus = Corpus.objects.get(id=corpus_id)
-        except Corpus.DoesNotExist:
+        if cls.get_or_none(Corpus, corpus_id, user, request=request) is None:
             return CorpusAction.objects.none()
-
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
-            return CorpusAction.objects.none()
-
-        # Use visible_to_user manager method
-        return CorpusAction.objects.visible_to_user(user).filter(corpus=corpus)
+        return cls.filter_visible(CorpusAction, user).filter(corpus_id=corpus_id)
 
     @classmethod
     def get_extracts_for_document(
@@ -177,18 +136,10 @@ class DocumentActionsService(BaseService):
         Returns:
             QuerySet of Extract objects
         """
-        from opencontractserver.documents.models import Document
         from opencontractserver.extracts.models import Extract
         from opencontractserver.extracts.services import ExtractService
-        from opencontractserver.types.enums import PermissionTypes
 
-        # Check document permission
-        try:
-            document = Document.objects.get(id=document_id)
-        except Document.DoesNotExist:
-            return Extract.objects.none()
-
-        if not document.user_can(user, PermissionTypes.READ, request=request):
+        if not parent_rights(user, document_id, corpus_id, request).read:
             return Extract.objects.none()
 
         # Get visible extracts
@@ -197,7 +148,7 @@ class DocumentActionsService(BaseService):
         )
 
         # Filter to those that include this document
-        return visible_extracts.filter(documents=document)
+        return visible_extracts.filter(documents=document_id)
 
     @classmethod
     def get_analysis_rows_for_document(
@@ -221,25 +172,23 @@ class DocumentActionsService(BaseService):
         Returns:
             QuerySet of DocumentAnalysisRow objects
         """
-        from opencontractserver.analyzer.services import AnalysisService
-        from opencontractserver.documents.models import Document, DocumentAnalysisRow
-        from opencontractserver.types.enums import PermissionTypes
+        from opencontractserver.documents.models import DocumentAnalysisRow
 
-        # Check document permission
-        try:
-            document = Document.objects.get(id=document_id)
-        except Document.DoesNotExist:
+        if not parent_rights(user, document_id, corpus_id, request).read:
             return DocumentAnalysisRow.objects.none()
 
-        if not document.user_can(user, PermissionTypes.READ, request=request):
-            return DocumentAnalysisRow.objects.none()
+        return cls._analysis_rows(user, document_id, corpus_id)
 
-        # Get visible analyses
-        visible_analyses = AnalysisService.get_visible_analyses(
-            user, corpus_id=corpus_id, context=request
+    @staticmethod
+    def _analysis_rows(user, document_id, corpus_id):
+        from opencontractserver.documents.models import DocumentAnalysisRow
+        from opencontractserver.shared.services.authorization.sources import (
+            analysis_rows,
         )
 
-        # Get rows for this document from visible analyses
-        return document.rows.filter(analysis__in=visible_analyses).select_related(
+        rows = DocumentAnalysisRow.objects.filter(
+            document_id=document_id, analysis__isnull=False
+        )
+        return analysis_rows(rows, user, corpus_id=corpus_id).select_related(
             "analysis", "analysis__analyzer"
         )

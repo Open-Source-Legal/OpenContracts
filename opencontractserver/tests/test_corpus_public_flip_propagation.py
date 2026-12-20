@@ -17,7 +17,14 @@ These tests pin two behaviors:
 
 from __future__ import annotations
 
+from importlib import import_module
+from io import StringIO
+
+from django.apps import apps
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.core.management import CommandError, call_command
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 
 from opencontractserver.corpuses.models import Corpus
@@ -26,6 +33,7 @@ from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
+from opencontractserver.tests.helpers import use_legacy_document_paths
 
 User = get_user_model()
 
@@ -48,8 +56,80 @@ def _attach_doc_to_corpus(doc: Document, corpus: Corpus, *, path: str) -> Docume
     )
 
 
+class DocumentIsolationTests(TestCase):
+    def setUp(self):
+        self.publisher = User.objects.create_user(username="publisher")
+        owner = User.objects.create_user(username="other")
+        self.private = Corpus.objects.create(title="Private", creator=owner)
+        self.doc_owned_by_other = Document.objects.create(title="Source", creator=owner)
+        self.path = _attach_doc_to_corpus(
+            self.doc_owned_by_other, self.private, path="/original"
+        )
+
+    def test_paths_in_one_corpus_are_valid_but_bulk_cross_links_fail(self):
+        alias = _attach_doc_to_corpus(
+            self.doc_owned_by_other, self.private, path="/alias"
+        )
+        call_command("check_document_isolation", stdout=StringIO())
+        other = Corpus.objects.create(title="Other", creator=self.publisher)
+        with (
+            self.assertRaisesMessage(IntegrityError, "one_corpus_per_document"),
+            transaction.atomic(),
+        ):
+            DocumentPath.objects.filter(pk=alias.pk).update(corpus=other)
+        alias.pk = None
+        alias.corpus = other
+        alias.is_current = False
+        alias.is_deleted = True
+        with (
+            self.assertRaisesMessage(IntegrityError, "one_corpus_per_document"),
+            transaction.atomic(),
+        ):
+            DocumentPath.objects.bulk_create([alias])
+
+    def test_publishing_a_copy_preserves_the_private_original(self):
+        corpus = Corpus.objects.create(title="Copies", creator=self.publisher)
+        copy, _, path = corpus.add_document(
+            document=self.doc_owned_by_other, user=self.publisher
+        )
+        self.assertEqual(path.document_id, copy.pk)
+        self.assertNotEqual(copy.pk, self.doc_owned_by_other.pk)
+        self.assertNotEqual(
+            copy.version_tree_id, self.doc_owned_by_other.version_tree_id
+        )
+        self.assertEqual(copy.source_document_id, self.doc_owned_by_other.pk)
+        corpus.is_public = True
+        corpus.save()
+        copy.refresh_from_db()
+        self.doc_owned_by_other.refresh_from_db()
+        self.assertTrue(copy.is_public)
+        self.assertFalse(self.doc_owned_by_other.is_public)
+
+
 class PublicFlipCascadeTests(TestCase):
     """The cascade now respects cross-owner privacy and notifies owners."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        use_legacy_document_paths()
+
+    def test_read_only_preflight_and_migration_refuse_legacy_conflicts(self):
+        out = StringIO()
+        with self.assertRaises(CommandError):
+            call_command("check_document_isolation", stdout=out)
+        ids = sorted([self.publisher_corpus.pk, self.cross_owner_private_corpus.pk])
+        self.assertIn(
+            f"Document {self.doc_owned_by_other.pk} in corpuses {ids}", out.getvalue()
+        )
+        migration = import_module(
+            "opencontractserver.documents.migrations.0047_one_corpus_per_document"
+        )
+        with self.assertRaisesMessage(RuntimeError, "check_document_isolation"):
+            migration.check_isolation(apps, connection.schema_editor())
+        self.assertEqual(
+            DocumentPath.objects.filter(document=self.doc_owned_by_other).count(), 2
+        )
 
     def setUp(self):
         self.publisher = User.objects.create_user(username="publisher", password="x")
@@ -110,19 +190,46 @@ class PublicFlipCascadeTests(TestCase):
         self.doc_owned_by_publisher.refresh_from_db()
         self.doc_owned_by_other.refresh_from_db()
 
-    def test_cross_owner_doc_is_not_publicized(self):
-        """Doc shared with other_owner's private corpus stays private."""
-        self._flip_public()
-        # Publisher-owned doc is publicized.
-        self.assertTrue(self.doc_owned_by_publisher.is_public)
-        # Cross-owner doc remains private — this is the I-1 fix.
+    def test_shared_record_blocks_entire_publication(self):
+        from opencontractserver.corpuses.services.corpus_service import CorpusService
+        from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
+
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
+            result = CorpusService.set_visibility(
+                self.publisher, self.publisher_corpus, True
+            )
+        self.assertFalse(result.ok)
+        self.assertIn("Remove or copy", result.error)
+        self.assertEqual(callbacks, [])
+
+        # The same guard must fire if the conflict appears after enqueue.
+        self.assertFalse(make_corpus_public_task(self.publisher_corpus.pk)["ok"])
+        with self.assertRaisesMessage(ValidationError, "Remove or copy"):
+            self._flip_public()
+        for row in (
+            self.publisher_corpus,
+            self.doc_owned_by_publisher,
+            self.doc_owned_by_other,
+        ):
+            row.refresh_from_db()
+            self.assertFalse(row.is_public)
         self.assertFalse(
-            self.doc_owned_by_other.is_public,
-            msg=(
-                "Cross-owner document was publicized via corpus flip. "
-                "I-1 cascade-leak protection regressed."
-            ),
+            Notification.objects.filter(
+                notification_type=NotificationTypeChoices.DOCUMENT_PUBLICIZED
+            ).exists()
         )
+
+    def test_removed_conflict_allows_publication(self):
+        from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
+
+        DocumentPath.objects.filter(
+            corpus=self.publisher_corpus, document=self.doc_owned_by_other
+        ).update(is_deleted=True)
+        self.assertTrue(make_corpus_public_task(self.publisher_corpus.pk)["ok"])
+        self.doc_owned_by_publisher.refresh_from_db()
+        self.doc_owned_by_other.refresh_from_db()
+        self.assertTrue(self.doc_owned_by_publisher.is_public)
+        self.assertFalse(self.doc_owned_by_other.is_public)
 
     def test_doc_creator_receives_notification_when_their_doc_is_publicized(self):
         """Per-doc notification lands on the document creator (when != actor)."""
@@ -142,6 +249,9 @@ class PublicFlipCascadeTests(TestCase):
         )
         Notification.objects.filter(recipient=self.other_owner).delete()
 
+        DocumentPath.objects.filter(
+            corpus=self.publisher_corpus, document=self.doc_owned_by_other
+        ).delete()
         self._flip_public()
 
         notifiable_doc.refresh_from_db()
@@ -158,6 +268,9 @@ class PublicFlipCascadeTests(TestCase):
 
     def test_publisher_does_not_notify_themselves(self):
         """The actor is not notified for docs they themselves own."""
+        DocumentPath.objects.filter(
+            corpus=self.publisher_corpus, document=self.doc_owned_by_other
+        ).delete()
         self._flip_public()
         self.assertFalse(
             Notification.objects.filter(
@@ -167,15 +280,7 @@ class PublicFlipCascadeTests(TestCase):
         )
 
     def test_all_docs_cross_owner_blocked_no_publicize_and_no_notification(self):
-        """When every document in the corpus is blocked by the cross-owner
-        constraint, the early-return inside transaction.atomic() must fire and
-        no document must be publicized and no notification sent.
-
-        This exercises the `if not publicize_ids: return` branch that now lives
-        inside the atomic block after the I-1 follow-up review fix.
-        """
-        # Build a corpus that contains ONLY documents also held by a foreign
-        # private corpus — so publicize_ids will be empty after filtering.
+        """A corpus containing only conflicting documents stays private."""
         sole_publisher = User.objects.create_user(
             username="sole_publisher", password="x"
         )
@@ -196,8 +301,7 @@ class PublicFlipCascadeTests(TestCase):
             path="/documents/foreign_doc",
         )
 
-        # Wire the same doc into a private corpus owned by foreign_owner so
-        # cross_owner_blocked_ids will include it and publicize_ids is empty.
+        # The only record is also linked to another owner’s private corpus.
         foreign_private_corpus = Corpus.objects.create(
             title="Foreign Private Corpus", creator=foreign_owner, is_public=False
         )
@@ -212,7 +316,10 @@ class PublicFlipCascadeTests(TestCase):
         ).delete()
 
         publisher_corpus.is_public = True
-        publisher_corpus.save()
+        with self.assertRaises(ValidationError):
+            publisher_corpus.save()
+        publisher_corpus.refresh_from_db()
+        self.assertFalse(publisher_corpus.is_public)
 
         foreign_doc.refresh_from_db()
         self.assertFalse(

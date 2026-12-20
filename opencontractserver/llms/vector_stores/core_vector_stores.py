@@ -35,7 +35,9 @@ from opencontractserver.pipeline.base.reranker import (
     safe_rerank,
 )
 from opencontractserver.shared.QuerySets import AnnotationQuerySet
+from opencontractserver.shared.services import BaseService
 from opencontractserver.types.protocols import VectorStoreProtocol
+from opencontractserver.utils.embedding_validation import usable_vector
 from opencontractserver.utils.embeddings import join_block_text_parts
 from opencontractserver.utils.search import reciprocal_rank_fusion
 
@@ -440,7 +442,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             # ``IN (val, val, ...)`` literal — important for corpora with
             # tens of thousands of documents.
             visible_corpus_doc_ids_qs = (
-                Document.objects.visible_to_user(user)
+                BaseService.filter_visible(Document, user)
                 .filter(path_records__corpus_id=self.corpus_id)
                 .values("id")
                 .distinct()
@@ -611,7 +613,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # ``target_annotations__in=hit_ids`` filter is the small side of
         # the join — typical hit sets are <= ``similarity_top_k`` (≤200).
         groups = (
-            Relationship.objects.visible_to_user(user)
+            BaseService.filter_visible(Relationship, user)
             .filter(
                 relationship_label__text=OC_SUBTREE_GROUP_LABEL_NAME,
                 structural=True,
@@ -865,10 +867,17 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         # Process-cached instance: avoid paying the per-instantiation DB read +
         # PBKDF2 secret decryption on every global search query.
-        query_vector = get_embedder_instance(default_embedder_class).embed_text(
-            query_text
-        )
-        if query_vector is None:
+        try:
+            provider = get_embedder_instance(default_embedder_class)
+            query_vector = provider.embed_text(query_text)
+        except Exception:
+            _logger.warning("Global query embedding failed", exc_info=True)
+            query_vector = None
+        if (
+            query_vector is None
+            or not usable_vector(query_vector, provider.vector_size)
+            or len(query_vector) not in VALID_EMBEDDING_DIMS
+        ):
             _logger.warning("Failed to generate query embedding for global search")
             return ("fts" if mode == "hybrid" else mode, None)
 
@@ -947,7 +956,11 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         queryset: Union[AnnotationQuerySet, list[Any]]
 
         # Perform vector search if we have a valid embedding
-        if vector is not None and len(vector) in VALID_EMBEDDING_DIMS:
+        if (
+            vector is not None
+            and usable_vector(vector)
+            and len(vector) in VALID_EMBEDDING_DIMS
+        ):
             _logger.debug(f"Using vector search with dimension: {len(vector)}")
             _logger.debug(
                 f"Performing vector search with embedder: {self.embedder_path}"
@@ -961,15 +974,9 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             if _diagnostics_enabled():
                 _logger.debug(_safe_queryset_info_sync(queryset, "After vector search"))
         else:
-            # Fallback to standard filtering with limit
-            if vector is None:
-                _logger.debug(
-                    "No vector available for search, using standard filtering"
-                )
-            else:
-                _logger.warning(
-                    f"Invalid vector dimension: {len(vector)}, using standard filtering"
-                )
+            # Only an explicit browse request may return unranked rows.
+            if query.query_text is not None or query.query_embedding is not None:
+                return []
 
             queryset = base_queryset[:first_stage_top_k]
             if _diagnostics_enabled():
@@ -1211,7 +1218,11 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             vector = self._generate_query_embedding(query.query_text)
 
         vector_results: list = []
-        if vector is not None and len(vector) in VALID_EMBEDDING_DIMS:
+        if (
+            vector is not None
+            and usable_vector(vector)
+            and len(vector) in VALID_EMBEDDING_DIMS
+        ):
             vector_results = queryset.search_by_embedding(
                 query_vector=vector,
                 embedder_path=self.embedder_path,
@@ -1275,7 +1286,11 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             vector = await self._agenerate_query_embedding(query.query_text)
 
         vector_results: list = []
-        if vector is not None and len(vector) in VALID_EMBEDDING_DIMS:
+        if (
+            vector is not None
+            and usable_vector(vector)
+            and len(vector) in VALID_EMBEDDING_DIMS
+        ):
             # Lambda captures are safe here: the lambda is immediately awaited,
             # so captured variables (queryset, vector, etc.) cannot change
             # between capture and execution.
@@ -1319,10 +1334,9 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         strategy).
 
         PERMISSION MODEL (follows consolidated_permissioning_guide.md):
-        - Uses Document.objects.visible_to_user(user) for document access control
-        - Structural annotations are always visible if document is accessible
-        - Non-structural annotations follow: visible if public OR owned by user
-        - Corpus permissions are respected via document visibility
+        - Require a current readable document and a readable annotation.
+        - Preserve corpus, deletion and source restrictions for all results.
+        - Further restrict non-structural annotations to public or owned rows.
 
         Args:
             user_id: ID of the user performing the search
@@ -1367,11 +1381,11 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         default_embedder_path = get_default_embedder_path()
 
-        # Get all documents visible to user using the canonical visible_to_user pattern
-        # This respects document permissions, is_public flag, and corpus membership
         user = User.objects.get(id=user_id)
         documents = (
-            Document.objects.visible_to_user(user).filter(is_current=True).order_by()
+            BaseService.filter_visible(Document, user, lightweight=True)
+            .filter(is_current=True)
+            .order_by()
         )
         if not documents.exists():
             _logger.info("User has no accessible documents for global search")
@@ -1381,18 +1395,23 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # A membership test contributes each annotation only once before LIMIT
         # and reciprocal rank fusion, regardless of the number of copies.
         sets = documents.filter(structural_annotation_set_id__isnull=False)
-        base_queryset = Annotation.objects.select_related(
-            "annotation_label", "document", "corpus"
-        ).filter(
-            Q(document_id__in=documents.values("pk"))
-            | Q(
-                structural=True,
-                structural_set_id__in=sets.values("structural_annotation_set_id"),
+        # A readable document alone cannot authorize rows in private corpora
+        # or from private sources. Only unbound structural rows can use a copy.
+        base_queryset = (
+            BaseService.filter_visible(Annotation, user)
+            .select_related("annotation_label", "document", "corpus")
+            .filter(
+                Q(document_id__in=documents.values("pk"))
+                | Q(
+                    document__isnull=True,
+                    structural=True,
+                    structural_set_id__in=sets.values("structural_annotation_set_id"),
+                )
             )
         )
 
         # Apply visibility rules per consolidated_permissioning_guide.md:
-        # - Structural annotations: ALWAYS visible if document is readable (READ-ONLY)
+        # - Structural annotations: no additional ownership filter
         # - Non-structural annotations: visible if public OR owned by user
         visibility_q = (
             Q(structural=True)
@@ -1586,7 +1605,11 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         queryset: Union[AnnotationQuerySet, list[Any]]
 
         # Perform vector search if we have a valid embedding
-        if vector is not None and len(vector) in VALID_EMBEDDING_DIMS:
+        if (
+            vector is not None
+            and usable_vector(vector)
+            and len(vector) in VALID_EMBEDDING_DIMS
+        ):
             _logger.debug(f"Using vector search with dimension: {len(vector)}")
             _logger.debug(
                 f"Performing vector search with embedder: {self.embedder_path}"
@@ -1606,15 +1629,9 @@ class CoreAnnotationVectorStore(BaseVectorStore):
                     await _safe_queryset_info(queryset, "After vector search")
                 )
         else:
-            # Fallback to standard filtering with limit
-            if vector is None:
-                _logger.debug(
-                    "No vector available for search, using standard filtering"
-                )
-            else:
-                _logger.warning(
-                    f"Invalid vector dimension: {len(vector)}, using standard filtering"
-                )
+            # Only an explicit browse request may return unranked rows.
+            if query.query_text is not None or query.query_embedding is not None:
+                return []
 
             queryset = base_queryset[:first_stage_top_k]
             if _diagnostics_enabled():

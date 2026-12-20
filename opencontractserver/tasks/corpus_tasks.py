@@ -29,7 +29,12 @@ from opencontractserver.corpuses.models import (
 )
 from opencontractserver.documents.models import Document, DocumentAnalysisRow
 from opencontractserver.extracts.models import Datacell, Extract
-from opencontractserver.extracts.services import ExtractService
+from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpus_actions import (
+    thread_in_scope,
+    triggered_actions,
+)
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.tasks.analyzer_tasks import (
     mark_analysis_complete,
     start_analysis,
@@ -200,7 +205,7 @@ def process_corpus_action(
         document_ids: List of document IDs to process
         user_id: The user ID who triggered the action
         trigger: Optional trigger type to filter actions by (e.g., "add_document", "edit_document").
-                 If None, all non-disabled actions for the corpus will run.
+                 If None, all enabled document actions for the corpus will run.
     """
     from opencontractserver.worker_uploads.run_services import suppress_stage
 
@@ -214,126 +219,100 @@ def process_corpus_action(
         f"document_ids={document_ids}, trigger={trigger}"
     )
 
-    # Build the base query for corpus actions
-    base_query = Q(corpus_id=corpus_id, disabled=False) | Q(
-        run_on_all_corpuses=True, disabled=False
+    int_user_id = int(user_id)
+    runner = get_user_model().objects.filter(pk=int_user_id, is_active=True).first()
+    if runner is None:
+        return
+    target = BaseService.filter_visible(Corpus, runner).filter(pk=corpus_id).first()
+    if target is None:
+        return
+    # Scope once for every action type. Only active members can be tracked,
+    # and processing additionally requires independent document READ.
+    members = active_paths(target.pk).filter(document_id__in=document_ids)
+    member_ids = set(members.values_list("document_id", flat=True))
+    in_scope = set(
+        BaseService.filter_visible(Document, runner, lightweight=True)
+        .filter(pk__in=member_ids)
+        .values_list("pk", flat=True)
     )
-
-    # Filter by trigger type if specified
-    if trigger:
-        base_query &= Q(trigger=trigger)
-
-    actions = CorpusAction.objects.filter(base_query)
-
+    int_document_ids = list(
+        dict.fromkeys(int(d) for d in document_ids if int(d) in in_scope)
+    )
+    if not member_ids:
+        return
+    actions = triggered_actions(target.pk, trigger)
     summary = {"actions_processed": 0, "executions_queued": 0}
 
-    # Celery JSON serialisation may widen int → str.
-    int_document_ids: list[int] = [int(d) for d in document_ids]
-    int_user_id: int = int(user_id)
-
     for action in actions:
-        # Create execution records for tracking
-        # Use trigger or default to add_document for backwards compatibility
-        execution_trigger = trigger or "add_document"
-
-        # Queue execution records for all documents within a transaction
-        # to ensure atomicity with subsequent processing
-        with transaction.atomic():
-            executions = CorpusActionExecution.bulk_queue(
-                corpus_action=action,
-                document_ids=int_document_ids,
-                trigger=execution_trigger,
-                user_id=int_user_id,
+        if action.fieldset_id is not None:
+            # An upload does not confer ownership of results for future uploads.
+            extract_owner_id = (
+                target.creator_id if action.run_on_all_corpuses else action.creator_id
             )
-        execution_map = {ex.document_id: ex for ex in executions}
+            if extract_owner_id is None:
+                continue
+            now = timezone.now()
+            CorpusActionExecution.objects.bulk_create(
+                CorpusActionExecution(
+                    corpus_action=action,
+                    corpus=target,
+                    document_id=skipped_id,
+                    creator_id=int_user_id,
+                    action_type=CorpusActionExecution.ActionType.FIELDSET,
+                    trigger=action.trigger,
+                    status=CorpusActionExecution.Status.SKIPPED,
+                    queued_at=now,
+                    completed_at=now,
+                    execution_metadata={"skip_reason": EXTRACT_SCOPE_SKIP_REASON},
+                )
+                for skipped_id in member_ids - in_scope
+            )
+        if not int_document_ids:
+            continue
 
+        executions = CorpusActionExecution.bulk_queue(
+            corpus_action=action,
+            target_corpus_id=target.pk,
+            document_ids=int_document_ids,
+            trigger=action.trigger,
+            user_id=int_user_id,
+        )
+        execution_map = {ex.document_id: ex for ex in executions}
         summary["actions_processed"] += 1
         summary["executions_queued"] += len(executions)
 
         if action.fieldset:
-            # A run_on_all_corpuses action fires for documents of whichever
-            # corpus triggered it. Its extract belongs to that corpus: the only
-            # one those documents' cells can be scoped to.
-            extract_corpus = (
-                action.corpus
-                if action.corpus_id == int(corpus_id)
-                else Corpus.objects.get(pk=corpus_id)
-            )
-            runner = get_user_model().objects.get(pk=int_user_id)
-            in_scope = set(
-                ExtractService.filter_documents_in_scope(
-                    runner,
-                    extract_corpus,
-                    Document.objects.filter(pk__in=int_document_ids),
-                ).values_list("pk", flat=True)
-            )
-            extract_document_ids = [d for d in int_document_ids if d in in_scope]
-            skipped = [d for d in int_document_ids if d not in in_scope]
-            if skipped:
-                # As in authority enrichment: documents the runner cannot read
-                # in this corpus are excluded rather than extracted.
-                logger.warning(
-                    "Corpus action %s skipped %d document(s) its runner %s "
-                    "cannot extract in corpus %s: %s",
-                    action.pk,
-                    len(skipped),
-                    int_user_id,
-                    extract_corpus.pk,
-                    skipped,
-                )
-                for document_id in skipped:
-                    execution = execution_map.pop(document_id, None)
-                    if execution is not None:
-                        execution.mark_skipped(reason=EXTRACT_SCOPE_SKIP_REASON)
-
+            extract_corpus = target
             tasks = []
 
             with transaction.atomic():
                 # Keyed on ``(corpus, fieldset, corpus_action)`` — the canonical
                 # accumulating-extract key shared with ``_setup_structured_profile``.
-                # ``name`` (embeds the mutable ``corpus.title``) and ``creator_id``
-                # (the document-adder, who differs from the setup admin) live in
-                # ``defaults`` so they never fork a second extract for the action.
+                # Keep title and ownership changes out of the lookup.
                 extract, created = Extract.objects.get_or_create(
                     corpus=extract_corpus,
                     fieldset=action.fieldset,
                     corpus_action=action,
                     defaults={
                         "name": f"Action {action.name} for {extract_corpus.title}",
-                        "creator_id": int_user_id,
+                        "creator_id": extract_owner_id,
                     },
                 )
                 extract.started = timezone.now()
 
                 if created:
                     extract.finished = None
-                    # Mirror create_and_setup_extract: every Extract
-                    # spawned by a user-attributable flow gets guardian
-                    # CRUD on first creation so it surfaces in
-                    # ``my_permissions`` and the user's "my extracts"
-                    # filters. ``get_or_create`` doesn't go through the
-                    # helper because the dedup key is intentional on
-                    # this path, so the grant is inlined here.
                     set_permissions_for_obj_to_user(
-                        int_user_id,
+                        extract_owner_id,
                         extract,
                         [PermissionTypes.CRUD],
                         is_new=True,
                     )
-                elif extract_document_ids and not ExtractService.user_has(
-                    extract, runner, PermissionTypes.READ
-                ):
-                    # The extract collects every runner's cells. READ lets a
-                    # later runner see their own; an extract's cells are
-                    # filtered by document permission, so no one sees a row
-                    # for a document they cannot read.
-                    set_permissions_for_obj_to_user(
-                        runner, extract, [PermissionTypes.READ]
-                    )
-
+                # Appending to an existing action extract does not change
+                # its sharing settings, even for the current uploader.
                 extract.save()
                 # The extract's grid lists rows for its ``documents`` only.
-                extract.documents.add(*extract_document_ids)
+                extract.documents.add(*int_document_ids)
 
                 # Link executions to extract and mark as running
                 now = timezone.now()
@@ -351,14 +330,14 @@ def process_corpus_action(
 
             fieldset = action.fieldset
 
-            for document_id in extract_document_ids:
+            for document_id in int_document_ids:
                 doc_execution = execution_map.get(document_id)
 
                 with transaction.atomic():
                     row_results = DocumentAnalysisRow(
                         document_id=document_id,
                         extract_id=extract.id,
-                        creator=extract.creator,
+                        creator_id=int_user_id,
                     )
                     row_results.save()
 
@@ -425,7 +404,7 @@ def process_corpus_action(
                 user_id=user_id,
                 analyzer=action.analyzer,
                 corpus_id=corpus_id,
-                document_ids=document_ids,
+                document_ids=list(int_document_ids),
                 corpus_action=action,
             )
 
@@ -448,7 +427,7 @@ def process_corpus_action(
 
             logger.info(
                 f"Triggering agent corpus action '{action.name}' "
-                f"for {len(document_ids)} document(s)"
+                f"for {len(int_document_ids)} document(s)"
             )
 
             # Pass execution_id to agent task for tracking
@@ -719,18 +698,16 @@ def process_thread_corpus_action(
         f"conversation={conversation_id}, trigger={trigger}"
     )
 
-    try:
-        conversation = Conversation.objects.get(pk=conversation_id)
-    except Conversation.DoesNotExist:
-        logger.error(f"Conversation {conversation_id} not found")
+    runner = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if (
+        runner is None
+        or not BaseService.filter_visible(Corpus, runner).filter(pk=corpus_id).exists()
+    ):
         return {"error": "Conversation not found"}
-
-    # Find matching corpus actions with this trigger
-    base_query = Q(corpus_id=corpus_id, disabled=False, trigger=trigger) | Q(
-        run_on_all_corpuses=True, disabled=False, trigger=trigger
-    )
-
-    actions = list(CorpusAction.objects.filter(base_query))
+    conversation, _ = thread_in_scope(runner, corpus_id, conversation_id)
+    if conversation is None:
+        return {"error": "Conversation not found"}
+    actions = list(triggered_actions(corpus_id, trigger))
 
     logger.info(
         f"[ThreadTask] Found {len(actions)} corpus action(s) for corpus={corpus_id}, "
@@ -810,19 +787,18 @@ def process_message_corpus_action(
         f"conversation={conversation_id}, message={message_id}, trigger={trigger}"
     )
 
-    try:
-        conversation = Conversation.objects.get(pk=conversation_id)
-        message = ChatMessage.objects.get(pk=message_id)
-    except (Conversation.DoesNotExist, ChatMessage.DoesNotExist) as e:
-        logger.error(f"Conversation or message not found: {e}")
-        return {"error": str(e)}
-
-    # Find matching corpus actions with this trigger
-    base_query = Q(corpus_id=corpus_id, disabled=False, trigger=trigger) | Q(
-        run_on_all_corpuses=True, disabled=False, trigger=trigger
+    runner = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if (
+        runner is None
+        or not BaseService.filter_visible(Corpus, runner).filter(pk=corpus_id).exists()
+    ):
+        return {"error": "Conversation not found"}
+    conversation, message = thread_in_scope(
+        runner, corpus_id, conversation_id, message_id
     )
-
-    actions = list(CorpusAction.objects.filter(base_query))
+    if conversation is None:
+        return {"error": "Conversation not found"}
+    actions = list(triggered_actions(corpus_id, trigger))
 
     logger.info(
         f"[MessageTask] Found {len(actions)} corpus action(s) for corpus={corpus_id}, "

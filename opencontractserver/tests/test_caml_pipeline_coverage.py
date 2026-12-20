@@ -323,14 +323,7 @@ class CorpusResolveDocumentsIncludesCamlTest(TestCase):
 
 
 class CorpusResolveDocumentsRespectsDocumentVisibilityTest(TestCase):
-    """The CorpusType.documents resolver enforces the MIN-permission model:
-    a private document inside a corpus the user can READ stays hidden unless
-    the user also has document-level access (issue #1682).
-
-    Regression guard — the resolver previously delegated to the corpus-as-gate
-    ``get_corpus_documents``, which leaked private documents through the
-    GraphQL ``documents`` field of any corpus the user could merely read.
-    """
+    """Corpus READ covers current documents without granting standalone access."""
 
     def setUp(self):
         self.owner = User.objects.create_user(
@@ -390,17 +383,14 @@ class CorpusResolveDocumentsRespectsDocumentVisibilityTest(TestCase):
             e["node"]["title"] for e in result["data"]["corpus"]["documents"]["edges"]
         ]
 
-    def test_collaborator_cannot_see_private_document(self):
-        """A collaborator with corpus READ but no document-level access to
-        the private document must NOT see it through corpus.documents."""
-        titles = self._document_titles(self.collaborator)
-        self.assertIn("Visible.pdf", titles)
-        self.assertNotIn(
-            "Private.pdf",
-            titles,
-            "Private document leaked through the corpus.documents resolver "
-            "despite the collaborator lacking document-level access "
-            "(issue #1682).",
+    def test_collaborator_can_see_private_document_only_in_corpus(self):
+        self.assertCountEqual(
+            self._document_titles(self.collaborator), ["Visible.pdf", "Private.pdf"]
+        )
+        self.assertFalse(
+            Document.objects.visible_to_user(self.collaborator)
+            .filter(pk=self.private_doc.pk)
+            .exists()
         )
 
     def test_owner_sees_all_documents(self):

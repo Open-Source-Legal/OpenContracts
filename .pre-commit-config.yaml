@@ -154,7 +154,7 @@ repos:
           # 2026-05-12). Keep this extras list in lockstep with base.txt.
           - pydantic-ai-slim[openai,anthropic,google]>=1.107.7,<2
           # Shared extraction core imported during Django setup. Match requirements/base.txt.
-          - tabula-razer==0.1.0b2
+          - tabula-razer==0.1.0b3
           # Ingestion pipeline library. Match requirements/base.txt.
           - doc-chipper==0.3.1
           # The shared data model types. Match requirements/base.txt.

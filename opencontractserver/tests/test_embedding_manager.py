@@ -368,7 +368,9 @@ class EmbeddingManager2048DimensionTest(TestCase):
         Covers mixins.py lines 37-38: _dimension_to_field returning
         "{EMBEDDING_RELATED_NAME}__vector_2048"
         """
-        embedder_path = "test.2048.search_embedder"
+        from opencontractserver.tests import embedding_fixtures
+
+        embedder_path = embedding_fixtures.PATH_2048
         vector = [0.3] * 2048
 
         # Store the embedding
@@ -378,6 +380,7 @@ class EmbeddingManager2048DimensionTest(TestCase):
             vector=vector,
             dimension=2048,
             document_id=self.document.id,
+            configuration=embedding_fixtures.fingerprint(embedder_path),
         )
 
         # Search using 2048-dimensional query vector

@@ -688,7 +688,6 @@ def _resolve_Query_annotations(
             context=info.context,
         )
         # Mark filters already applied by optimizer to prevent double-filtering
-        corpus_id = None
         structural = None
         analysis_isnull = None
 
@@ -813,20 +812,6 @@ def _resolve_Query_annotations(
             queryset = queryset.filter(agent_q)
         else:
             queryset = queryset.exclude(agent_q)
-
-    # Skip document_id and corpus_id filtering if already handled by optimizer
-    if not document_id:
-        # Filter by document_id
-        document_id = kwargs.get("document_id")
-        if document_id:
-            django_pk = from_global_id(document_id)[1]
-            queryset = queryset.filter(document_id=django_pk)
-
-        # Filter by corpus_id
-        corpus_id = kwargs.get("corpus_id")
-        if corpus_id:
-            django_pk = from_global_id(corpus_id)[1]
-            queryset = queryset.filter(corpus_id=django_pk)
 
     # Filter by structural
     if structural is not None:

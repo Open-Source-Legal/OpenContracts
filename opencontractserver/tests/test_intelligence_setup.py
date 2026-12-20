@@ -441,6 +441,58 @@ class IntelligenceSetupServiceTestCase(TestCase):
     # ------------------------------------------------------------------
     # Structured-profile setup branches (the data-story backfill)
     # ------------------------------------------------------------------
+    def test_profile_requires_authority_and_preserves_another_installers_schema(self):
+        from opencontractserver.extracts.models import Extract
+
+        setup = CorpusIntelligenceSetupService._setup_structured_profile
+        corpus = Corpus.objects.create(title="Profile ownership", creator=self.user)
+        setup(self.stranger, corpus)
+        self.assertFalse(Extract.objects.filter(corpus=corpus).exists())
+        setup(self.user, corpus)
+        original = Extract.objects.get(corpus=corpus)
+        set_permissions_for_obj_to_user(
+            self.stranger, corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
+        )
+        with patch(
+            "opencontractserver.corpuses.services.data_story."
+            "get_or_create_default_profile_fieldset"
+        ) as create_schema:
+            setup(self.stranger, corpus)
+            create_schema.assert_not_called()
+        self.assertEqual(Extract.objects.get(corpus=corpus), original)
+        self.assertEqual(original.fieldset.creator, self.user)
+
+    def test_existing_profile_cannot_be_backfilled_after_authority_changes(self):
+        from opencontractserver.extracts.models import Extract
+
+        setup = CorpusIntelligenceSetupService._setup_structured_profile
+        corpus = Corpus.objects.create(title="Profile changes", creator=self.user)
+        setup(self.user, corpus)
+        extract = Extract.objects.get(corpus=corpus)
+        action = CorpusAction.objects.get(corpus=corpus, fieldset=extract.fieldset)
+        with patch(
+            "opencontractserver.corpuses.services.corpus_documents."
+            "CorpusDocumentService.get_corpus_documents_visible_to_user"
+        ) as documents:
+            action.disabled = True
+            action.save()
+            setup(self.user, corpus)
+            documents.assert_not_called()
+
+            action.disabled = False
+            action.save()
+            Extract.objects.filter(pk=extract.pk).update(creator=self.stranger)
+            set_permissions_for_obj_to_user(self.user, extract, [PermissionTypes.READ])
+            setup(self.user, corpus)
+            documents.assert_not_called()
+            self.assertEqual(Extract.objects.get(corpus=corpus).creator, self.stranger)
+
+            set_permissions_for_obj_to_user(
+                self.user, extract, [PermissionTypes.READ, PermissionTypes.UPDATE]
+            )
+            setup(self.user, corpus)
+            documents.assert_called_once()
+
     def test_structured_profile_skips_empty_corpus(self):
         """A corpus with no documents installs the accumulating extract but
         adds no docs and never schedules a backfill (the ``if not docs``
@@ -485,10 +537,10 @@ class IntelligenceSetupServiceTestCase(TestCase):
         )
 
         # Second run: the datacell-exists guard returns before the document
-        # fetch, so ``get_corpus_documents`` is never reached.
+        # fetch, so the visible-document query is never reached.
         with patch(
             "opencontractserver.corpuses.services.corpus_documents."
-            "CorpusDocumentService.get_corpus_documents"
+            "CorpusDocumentService.get_corpus_documents_visible_to_user"
         ) as mock_get_docs:
             CorpusIntelligenceSetupService._setup_structured_profile(
                 self.user, self.corpus

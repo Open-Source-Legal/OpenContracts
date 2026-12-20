@@ -1,0 +1,87 @@
+"""Special discovery rules. These scopes never confer mutation rights."""
+
+from django.db.models import Q
+
+
+def for_recipient(rows, user):
+    return (
+        rows.filter(recipient=user)
+        if getattr(user, "is_authenticated", False)
+        else rows.none()
+    )
+
+
+def personal_reports(rows, user):
+    return (
+        rows.filter(creator=user)
+        if getattr(user, "is_authenticated", False)
+        else rows.none()
+    )
+
+
+def active_agents(rows, user):
+    from opencontractserver.corpuses.models import Corpus
+
+    from .standard import readable
+
+    visible = Q(scope="GLOBAL")
+    if getattr(user, "is_authenticated", False):
+        visible |= Q(
+            scope="CORPUS", corpus__in=Corpus.objects.filter(readable(Corpus, user))
+        )
+    return rows.filter(visible, is_active=True).distinct()
+
+
+def agent_results(rows, user):
+    from opencontractserver.corpuses.models import Corpus
+
+    from .standard import readable
+
+    return rows.filter(
+        corpus_action__corpus__in=Corpus.objects.filter(readable(Corpus, user))
+    ).distinct()
+
+
+def profiles(user, corpus_id, include_self, write_codenames):
+    """Private profiles require a shared corpus with direct contribution rights."""
+    from django.contrib.auth import get_user_model
+
+    from opencontractserver.corpuses.models import Corpus, CorpusUserObjectPermission
+
+    rows = get_user_model().objects.filter(is_active=True)
+    public = Q(is_profile_public=True)
+    if not getattr(user, "is_authenticated", False):
+        return rows.filter(public)
+
+    writers = CorpusUserObjectPermission.objects.filter(
+        permission__codename__in=write_codenames
+    )
+
+    def contributors(ids):
+        return Q(
+            pk__in=writers.filter(content_object_id__in=ids).values("user_id")
+        ) | Q(pk__in=Corpus.objects.filter(pk__in=ids).values("creator_id"))
+
+    shared_ids = Corpus.objects.filter(
+        Q(creator=user)
+        | Q(pk__in=writers.filter(user=user).values("content_object_id"))
+    ).values("pk")
+    shared = contributors(shared_ids)
+    own = Q(pk=user.pk)
+    # Public profiles remain discoverable independently of include_self.
+    rows = rows.filter(public | (shared | own if include_self else shared & ~own))
+    if corpus_id:
+        scope = contributors([corpus_id])
+        rows = rows.filter(scope | own if include_self else scope)
+    return rows.distinct()
+
+
+def assignments(rows, user):
+    """The legacy assignment directory includes both sides of each assignment."""
+    from .roles import site_admin
+
+    if not getattr(user, "is_authenticated", False):
+        return rows.none()
+    if site_admin(user):
+        return rows
+    return rows.filter(Q(assignor=user) | Q(assignee=user))

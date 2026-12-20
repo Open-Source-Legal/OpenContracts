@@ -3,9 +3,8 @@
 The data story aggregates the action-owned ``Collection Profile`` extract's
 completed datacells into per-document profile rows (type / counterparty /
 effective date / value), normalising the LLM's noisy output (markdown stripped,
-a date parsed out of prose, a numeric value coerced). Reads are corpus-as-gate:
-the source corpus must be READ-visible, then every completed cell of that
-corpus's action-owned profile extract is read.
+a date parsed out of prose, a numeric value coerced). Rows must be visible to
+the reader in the profile extract and still belong to the live corpus.
 """
 
 from __future__ import annotations
@@ -30,8 +29,12 @@ from opencontractserver.corpuses.services.data_story import (
     CorpusDataStoryService,
     get_or_create_default_profile_fieldset,
 )
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Column, Datacell, Extract
+from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.utils.permissioning import (
+    set_permissions_for_obj_to_user as grant,
+)
 
 User = get_user_model()
 
@@ -73,6 +76,12 @@ class CorpusDataStoryServiceTests(TestCase):
         return fieldset, extract
 
     def _cell(self, extract, fieldset, document, column_name, value, *, completed=True):
+        extract.documents.add(document)
+        DocumentPath.objects.get_or_create(
+            corpus=self.corpus,
+            document=document,
+            defaults=dict(creator=self.user, path=f"/{document.pk}", version_number=1),
+        )
         column = Column.objects.get(fieldset=fieldset, name=column_name)
         return Datacell.objects.create(
             extract=extract,
@@ -85,6 +94,56 @@ class CorpusDataStoryServiceTests(TestCase):
         )
 
     # ------------------------------------------------------------------
+    def test_profile_requires_visible_source_and_current_readable_member(self):
+        fieldset, extract = self._profile_extract(self.corpus)
+        doc = Document.objects.create(title="Contract", creator=self.user)
+        self._cell(extract, fieldset, doc, PROFILE_COLUMN_PARTY, "Client")
+        grant(self.stranger, self.corpus, [P.READ])
+
+        def profile_ids():
+            story = CorpusDataStoryService.build(self.stranger, self.corpus.pk)
+            assert story is not None
+            self.assertEqual(story.total_documents, len(story.profiles))
+            return [row.document_id for row in story.profiles]
+
+        self.assertEqual(profile_ids(), [])
+        grant(self.stranger, extract, [P.READ])
+        grant(self.stranger, fieldset, [P.READ])
+        self.assertEqual(profile_ids(), [])
+        grant(self.stranger, doc, [P.READ])
+        self.assertEqual(profile_ids(), [doc.pk])
+        extract.documents.remove(doc)
+        self.assertEqual(profile_ids(), [])
+        extract.documents.add(doc)
+        DocumentPath.objects.filter(document=doc).update(is_deleted=True)
+        self.assertEqual(profile_ids(), [])
+
+    def test_private_profile_hidden_even_for_document_reader(self):
+        fieldset, extract = self._profile_extract(self.corpus)
+        doc = Document.objects.create(title="Contract", creator=self.stranger)
+        self._cell(extract, fieldset, doc, PROFILE_COLUMN_VALUE, "900")
+        grant(self.stranger, self.corpus, [P.READ])
+        story = CorpusDataStoryService.build(self.stranger, self.corpus.pk)
+        assert story is not None
+        self.assertEqual(story.profiles, [])
+        grant(self.stranger, extract, [P.READ])
+        story = CorpusDataStoryService.build(self.stranger, self.corpus.pk)
+        assert story is not None
+        self.assertEqual(story.profiles, [])
+        grant(self.stranger, fieldset, [P.READ])
+        story = CorpusDataStoryService.build(self.stranger, self.corpus.pk)
+        assert story is not None
+        self.assertEqual(story.profiles[0].value, 900)
+
+    def test_default_schema_does_not_extend_another_users_fieldset(self):
+        first, _ = get_or_create_default_profile_fieldset(self.user)
+        Column.objects.filter(fieldset=first).delete()
+        second, created = get_or_create_default_profile_fieldset(self.stranger)
+        self.assertTrue(created)
+        self.assertNotEqual(first.pk, second.pk)
+        self.assertFalse(first.columns.exists())
+        self.assertTrue(second.columns.exists())
+
     def test_build_aggregates_completed_profile_cells(self):
         fieldset, extract = self._profile_extract(self.corpus)
         doc = Document.objects.create(

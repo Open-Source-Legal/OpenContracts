@@ -35,6 +35,13 @@ class CorpusEmbeddingsTestCase(TestCase):
         self.corpus = Corpus.objects.create(title="Test Corpus", creator=self.user)
         self.test_text = "This is a test text for embedding."
 
+    def test_invalid_response_keeps_selected_provider(self):
+        path = f"{TestEmbedder.__module__}.TestEmbedder"
+        self.corpus.preferred_embedder = path
+        self.corpus.save()
+        with patch.object(TestEmbedder, "embed_text", return_value=[0.1] * 384):
+            self.assertEqual(self.corpus.embed_text(self.test_text), (path, None))
+
     @patch("opencontractserver.pipeline.utils.get_component_by_name")
     @patch("requests.post")
     def test_embed_text_with_preferred_embedder(self, mock_post, mock_get_component):

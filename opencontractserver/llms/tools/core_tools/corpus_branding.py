@@ -32,6 +32,8 @@ from typing import Any
 from django.contrib.auth import get_user_model
 
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.roles import is_creator
 
 from ._helpers import _db_sync_to_async
 
@@ -63,13 +65,13 @@ def _authorize_icon_regeneration(
     if user is None:
         raise PermissionError(f"User {user_id} not found.")
 
-    corpus = Corpus.objects.visible_to_user(user).filter(pk=corpus_id).first()
+    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
     if corpus is None:
         raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
 
     # Creator-only: mirror ``CorpusService.update_icon``'s authoritative gate so
     # we fail fast (before generating an image) on a request that cannot persist.
-    if corpus.creator_id != user.id:
+    if not is_creator(user, corpus):
         raise PermissionError(
             f"Only the corpus creator can regenerate the icon for corpus {corpus_id}."
         )

@@ -200,26 +200,39 @@ class ReadinessTests(ReadinessFixtures, TestCase):
             self.doc.refresh_from_db()
             self.assertEqual(self.doc.processing_error, error)
 
-    def test_nonserializable_settings_allow_unverified_embeddings(self):
+    def test_nonserializable_settings_cannot_replace_verified_embeddings(self):
         from opencontractserver.tasks.embeddings_task import (
+            EmbeddingGenerationError,
             calculate_embedding_for_doc_text,
             calculate_embeddings_for_annotation_batch,
         )
 
+        doc_vector = self.embed(self.doc)
+        passage_vector = self.embed(self.annotation)
         client = APIClient()
         client.force_authenticate(self.user)
-        with patch.object(
-            TestEmbedder,
-            "get_component_settings",
-            return_value={"model_path": Path("/models/custom")},
+        with (
+            patch.object(
+                TestEmbedder,
+                "get_component_settings",
+                return_value={"model_path": Path("/models/custom")},
+            ),
+            patch.object(TestEmbedder, "embed_text") as inference,
+            patch.object(TestEmbedder, "embed_texts_batch") as batch_inference,
         ):
-            calculate_embedding_for_doc_text(self.doc.pk, embedder_path=EMBEDDER)
+            with self.assertRaises(EmbeddingGenerationError):
+                calculate_embedding_for_doc_text(self.doc.pk, embedder_path=EMBEDDER)
             batch = calculate_embeddings_for_annotation_batch(
                 [self.annotation.pk], embedder_path=EMBEDDER
             )
             response = client.get(f"/api/readiness/documents/{self.doc.pk}/")
-        self.assertEqual(batch["succeeded"], 1)
-        self.assertEqual(Embedding.objects.filter(configuration="").count(), 2)
+        inference.assert_not_called()
+        batch_inference.assert_not_called()
+        self.assertEqual((batch["succeeded"], batch["failed"]), (0, 1))
+        for original in (doc_vector, passage_vector):
+            self.assertEqual(
+                Embedding.objects.get(pk=original.pk).modified, original.modified
+            )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["state"], "unavailable")
         self.assertEqual(
@@ -353,8 +366,9 @@ class ReadinessTests(ReadinessFixtures, TestCase):
         client = APIClient()
         client.force_authenticate(self.user)
         url = f"/api/readiness/documents/{self.doc.pk}/"
-        with patch(DISPATCH, side_effect=OSError), self.captureOnCommitCallbacks(
-            execute=True
+        with (
+            patch(DISPATCH, side_effect=OSError),
+            self.captureOnCommitCallbacks(execute=True),
         ):
             self.assertEqual(client.post(url).status_code, 202)
         failed = client.get(url).data
@@ -584,6 +598,22 @@ class ReadinessTests(ReadinessFixtures, TestCase):
             (self.doc.txt_extract_file.name, self.doc.pawls_parse_file.name), files
         )
 
+    def test_repair_replaces_unidentified_vectors_and_preserves_verified_siblings(self):
+        self.embed(self.doc, configuration="")
+        self.embed(self.annotation, configuration="")
+        sibling = Annotation.objects.create(
+            document=self.doc,
+            corpus=self.corpus,
+            creator=self.user,
+            raw_text="Valid clause",
+        )
+        good = self.embed(sibling)
+        self.assertEqual(assess_document(self.doc, self.corpus)["state"], "outstanding")
+        self.assertEqual(self.repair()["state"], "ready")
+        self.assertEqual(EmbeddingRepair.objects.get(document=self.doc).attempted, 2)
+        self.assertFalse(Embedding.objects.filter(configuration="").exists())
+        self.assertEqual(Embedding.objects.get(pk=good.pk).modified, good.modified)
+
     def test_repair_batch_is_bounded_and_repeated_queued_requests_dispatch_once(self):
         for index in range(4):
             Annotation.objects.create(
@@ -605,9 +635,10 @@ class ReadinessTests(ReadinessFixtures, TestCase):
 
     def test_configuration_change_before_task_execution_does_not_embed(self):
         request_repair(self.doc, self.corpus, user=self.user)
-        with override_settings(
-            EMBEDDING_MODEL_REVISIONS={EMBEDDER: "changed"}
-        ), patch.object(TestEmbedder, "embed_texts_batch") as inference:
+        with (
+            override_settings(EMBEDDING_MODEL_REVISIONS={EMBEDDER: "changed"}),
+            patch.object(TestEmbedder, "embed_texts_batch") as inference,
+        ):
             repair_document_embeddings(
                 EmbeddingRepair.objects.get(document=self.doc).pk
             )
@@ -640,13 +671,14 @@ class ReadinessTests(ReadinessFixtures, TestCase):
             "annotation_embeddings": {"clause": [0.2] * 384},
         }
         with override_settings(EMBEDDING_MODEL_REVISIONS={EMBEDDER: "model-v2"}):
-            _store_embeddings(
-                payload, self.doc, {"clause": self.annotation.pk}, self.user
-            )
+            with self.assertRaisesRegex(ValueError, "model_identity"):
+                _store_embeddings(
+                    payload, self.doc, {"clause": self.annotation.pk}, self.user
+                )
+            self.assertFalse(Embedding.objects.exists())
             self.assertEqual(
                 assess_document(self.doc, self.corpus)["state"], "outstanding"
             )
-            Embedding.objects.all().delete()
             payload["model_identity"] = "model-v2"
             _store_embeddings(
                 payload, self.doc, {"clause": self.annotation.pk}, self.user
@@ -805,36 +837,32 @@ class ReadinessTests(ReadinessFixtures, TestCase):
         repair_document_embeddings(job.pk)
         self.assertEqual(client.get(url).data["state"], "ready")
 
-    def test_document_status_picks_the_newest_corpus_and_accepts_an_explicit_one(
-        self,
-    ):
-        later = Corpus.objects.create(title="Later corpus", creator=self.user)
-        DocumentPath.objects.create(
-            document=self.doc,
-            corpus=later,
-            creator=self.user,
-            path="/agreement",
-            version_number=1,
+    def test_document_status_respects_isolated_copies_and_explicit_context(self):
+        from opencontractserver.types.enums import PermissionTypes
+        from opencontractserver.utils.permissioning import (
+            set_permissions_for_obj_to_user,
         )
+
+        later = Corpus.objects.create(title="Later corpus", creator=self.user)
+        copy, _, _ = later.add_document(document=self.doc, user=self.user)
         client = APIClient()
         client.force_authenticate(self.user)
         url = f"/api/readiness/documents/{self.doc.pk}/"
-        # Without a hint the newest current path wins, on every call.
-        for _ in range(2):
-            self.assertEqual(client.get(url).data["corpus_id"], later.pk)
+        copy_url = f"/api/readiness/documents/{copy.pk}/"
+        self.assertEqual(client.get(url).data["corpus_id"], self.corpus.pk)
+        self.assertEqual(client.get(copy_url).data["corpus_id"], later.pk)
         explicit = client.get(url, {"corpus": self.corpus.pk})
         self.assertEqual(explicit.data["corpus_id"], self.corpus.pk)
-        unrelated = Corpus.objects.create(title="Unrelated", creator=self.user)
-        self.assertEqual(client.get(url, {"corpus": unrelated.pk}).status_code, 404)
+        self.assertEqual(client.get(url, {"corpus": later.pk}).status_code, 404)
         self.assertEqual(client.get(url, {"corpus": "agreement"}).status_code, 400)
-        # A reader of only the older corpus needs the hint to observe it.
+
         reader = get_user_model().objects.create_user(username="readiness-reader")
-        for obj in (self.doc, self.corpus):
-            obj.is_public = True
-            obj.save(update_fields=["is_public"])
+        set_permissions_for_obj_to_user(reader, self.corpus, [PermissionTypes.READ])
         client.force_authenticate(reader)
         self.assertEqual(client.get(url).status_code, 404)
         self.assertEqual(client.get(url, {"corpus": self.corpus.pk}).status_code, 200)
+        self.assertEqual(client.post(url, {"corpus": self.corpus.pk}).status_code, 404)
+        self.assertEqual(client.get(copy_url, {"corpus": later.pk}).status_code, 404)
 
     def test_dimension_scoped_coverage_query_stays_scoped_to_assessed_annotations(
         self,
@@ -916,11 +944,12 @@ class ReadinessTests(ReadinessFixtures, TestCase):
 
         client = APIClient()
         client.force_authenticate(self.user)
-        with patch.object(
-            readiness, "document_has_text", side_effect=explode
-        ), patch.object(
-            readiness, "effective_embedder", wraps=effective_embedder
-        ) as resolve:
+        with (
+            patch.object(readiness, "document_has_text", side_effect=explode),
+            patch.object(
+                readiness, "effective_embedder", wraps=effective_embedder
+            ) as resolve,
+        ):
             response = client.get(f"/api/readiness/corpuses/{self.corpus.pk}/")
         self.assertEqual(response.status_code, 200)
         observed = {d["document_id"]: d for d in response.data["documents"]}
@@ -941,8 +970,9 @@ class ReadinessTests(ReadinessFixtures, TestCase):
 
     def test_validity_filter_requires_a_configuration_fingerprint(self):
         for configuration in (None, ""):
-            with self.subTest(configuration=configuration), self.assertRaises(
-                ValueError
+            with (
+                self.subTest(configuration=configuration),
+                self.assertRaises(ValueError),
             ):
                 valid_embeddings(EMBEDDER, 384, configuration)
 
@@ -975,9 +1005,10 @@ class ConcurrentRepairTests(ReadinessFixtures, TransactionTestCase):
 
         with patch(DISPATCH) as dispatch:
             initial = request_repair(self.doc, self.corpus, user=self.user)
-            with patch.object(
-                TestEmbedder, "_embed_text_impl", side_effect=embed
-            ), ThreadPoolExecutor(max_workers=2) as pool:
+            with (
+                patch.object(TestEmbedder, "_embed_text_impl", side_effect=embed),
+                ThreadPoolExecutor(max_workers=2) as pool,
+            ):
                 worker = pool.submit(run_repair, initial["repair"]["id"])
                 try:
                     self.assertTrue(started.wait(timeout=10))

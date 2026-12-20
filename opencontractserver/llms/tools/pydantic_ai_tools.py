@@ -156,7 +156,7 @@ async def _check_user_permissions(
         # Use Django's native aexists() to avoid thread-hopping via
         # database_sync_to_async, which breaks under TestCase transaction isolation.
         has_perm = await sync_to_async(
-            lambda: Document.objects.visible_to_user(user)
+            lambda: BaseService.filter_visible(Document, user)
             .filter(pk=document_id)
             .exists()
         )()
@@ -170,7 +170,9 @@ async def _check_user_permissions(
 
     if corpus_id is not None:
         has_perm = await sync_to_async(
-            lambda: Corpus.objects.visible_to_user(user).filter(pk=corpus_id).exists()
+            lambda: BaseService.filter_visible(Corpus, user)
+            .filter(pk=corpus_id)
+            .exists()
         )()
         if not has_perm:
             logger.warning(

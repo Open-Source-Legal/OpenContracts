@@ -340,13 +340,9 @@ class CommentPermissionTestCase(TestCase):
             )
         )
 
-        self.assertFalse(
-            can_read, "User should NOT have READ permission (no doc access)"
-        )
-        self.assertFalse(
-            can_comment,
-            "User should NOT have COMMENT permission (can't read = can't comment)",
-        )
+        self.assertTrue(can_read, "Live membership supplies READ in this corpus")
+        self.assertFalse(can_create or can_update or can_delete)
+        self.assertFalse(can_comment, "Inheriting READ does not grant COMMENT")
 
     def test_allow_comments_off_requires_explicit_permission(self):
         """Test that allow_comments=False requires explicit COMMENT permissions"""

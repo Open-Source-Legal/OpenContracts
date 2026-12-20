@@ -34,7 +34,7 @@ from django.contrib.auth import authenticate as _dj_authenticate
 from django.middleware.csrf import rotate_token as _rotate_token
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -222,8 +222,7 @@ def _mutate_UpdateMe(payload_cls, root, info, **kwargs):
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     # @graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("WRITE_LIGHT")) —
     # inlined for the same reason; raises RateLimitExceeded when over.
     _write_light_rate_gate(root, info)
@@ -288,8 +287,7 @@ def _mutate_AcceptCookieConsent(payload_cls, root, info, **kwargs):
     Port of AcceptCookieConsent.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_UpdateMe.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
     user.has_accepted_cookies = True
@@ -308,8 +306,7 @@ def _mutate_DismissGettingStarted(payload_cls, root, info, **kwargs):
     Port of DismissGettingStarted.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_UpdateMe.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
     user.has_dismissed_getting_started = True

@@ -16,6 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { toast } from "react-toastify";
 import { renderHook, act } from "../../../../test-utils/renderHook";
 import { MockedProvider, MockedResponse } from "@apollo/client/testing";
 import { Provider } from "jotai";
@@ -978,6 +979,183 @@ describe("AnnotationHooks", () => {
   });
 
   describe("useDeleteAnnotation", () => {
+    it("keeps annotations and relations untouched when deletion is denied", async () => {
+      const cleanup = vi.fn(() => ({
+        data: { removeRelationships: { ok: true } },
+      }));
+      const { result } = renderHook(
+        () => ({ del: useDeleteAnnotation(), state: usePdfAnnotations() }),
+        {
+          wrapper: buildWrapper({
+            initialAnnotations: [makeSpan("ann-A"), makeSpan("ann-B")],
+            initialRelations: [makeRelation("rel-1", ["ann-A"], ["ann-B"])],
+            mocks: [
+              {
+                request: {
+                  query: REQUEST_DELETE_ANNOTATION,
+                  variables: { annotationId: "ann-A" },
+                },
+                result: { data: { removeAnnotation: { ok: false } } },
+              },
+              {
+                request: {
+                  query: REQUEST_REMOVE_RELATIONSHIPS,
+                  variables: { relationshipIds: ["rel-1"] },
+                },
+                result: cleanup,
+              },
+            ],
+          }),
+        }
+      );
+
+      await act(async () => {
+        await result.current.del("ann-A");
+      });
+
+      expect(result.current.state.pdfAnnotations.annotations).toHaveLength(2);
+      expect(result.current.state.pdfAnnotations.relations).toHaveLength(1);
+      expect(cleanup).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("preserves the annotation and its links on a transport failure", async () => {
+      const failure = new Error("Connection lost");
+      const { result } = renderHook(
+        () => ({ del: useDeleteAnnotation(), state: usePdfAnnotations() }),
+        {
+          wrapper: buildWrapper({
+            initialAnnotations: [makeSpan("A"), makeSpan("B")],
+            initialRelations: [makeRelation("link", ["A"], ["B"])],
+            mocks: [
+              {
+                request: {
+                  query: REQUEST_DELETE_ANNOTATION,
+                  variables: { annotationId: "B" },
+                },
+                error: failure,
+              },
+            ],
+          }),
+        }
+      );
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await act(async () => result.current.del("B"));
+        expect(result.current.state.pdfAnnotations.annotations).toHaveLength(2);
+        expect(result.current.state.pdfAnnotations.relations).toHaveLength(1);
+        expect(toast.error).toHaveBeenCalledWith("Failed to delete annotation");
+        expect(toast.success).not.toHaveBeenCalled();
+      } finally {
+        logged.mockRestore();
+      }
+    });
+
+    it.each(["delete", "update"])(
+      "keeps the accepted deletion when relationship %s is rejected",
+      async (operation) => {
+        const deleting = operation === "delete";
+        const cleanup = vi.fn(() => ({
+          data: deleting
+            ? { removeRelationships: { ok: false } }
+            : { updateRelationships: { ok: false } },
+        }));
+        const { result } = renderHook(
+          () => ({ del: useDeleteAnnotation(), state: usePdfAnnotations() }),
+          {
+            wrapper: buildWrapper({
+              initialAnnotations: ["A", "B", "C"].map((id) => makeSpan(id)),
+              initialRelations: [
+                makeRelation("link", ["A"], deleting ? ["B"] : ["B", "C"]),
+                makeRelation("keep", ["C"], ["A"]),
+              ],
+              mocks: [
+                {
+                  request: {
+                    query: REQUEST_DELETE_ANNOTATION,
+                    variables: { annotationId: "B" },
+                  },
+                  result: { data: { removeAnnotation: { ok: true } } },
+                },
+                {
+                  request: deleting
+                    ? {
+                        query: REQUEST_REMOVE_RELATIONSHIPS,
+                        variables: { relationshipIds: ["link"] },
+                      }
+                    : {
+                        query: REQUEST_UPDATE_RELATIONS,
+                        variables: {
+                          relationships: [
+                            {
+                              id: "link",
+                              sourceIds: ["A"],
+                              targetIds: ["C"],
+                              relationshipLabelId: mockLabel.id,
+                              corpusId: mockCorpus.id,
+                              documentId: mockDocument.id,
+                            },
+                          ],
+                        },
+                      },
+                  result: cleanup,
+                },
+              ],
+            }),
+          }
+        );
+
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+          await act(async () => result.current.del("B"));
+          expect(cleanup).toHaveBeenCalledOnce();
+          const { annotations, relations } =
+            result.current.state.pdfAnnotations;
+          expect(annotations.map((a) => a.id)).toEqual(["A", "C"]);
+          expect(relations.map((r) => r.id)).toEqual(
+            deleting ? ["keep"] : ["link", "keep"]
+          );
+          expect(relations.find((r) => r.id === "keep")?.targetIds).toEqual([
+            "A",
+          ]);
+          if (!deleting) expect(relations[0].targetIds).toEqual(["C"]);
+          expect(toast.error).toHaveBeenCalledWith(
+            "Annotation deleted, but relationship cleanup failed"
+          );
+          expect(toast.success).not.toHaveBeenCalled();
+        } finally {
+          logged.mockRestore();
+        }
+      }
+    );
+
+    it("handles an already removed annotation without dropping other rows", async () => {
+      const { result } = renderHook(
+        () => ({ del: useDeleteAnnotation(), state: usePdfAnnotations() }),
+        {
+          wrapper: buildWrapper({
+            initialAnnotations: [makeSpan("other")],
+            mocks: [
+              {
+                request: {
+                  query: REQUEST_DELETE_ANNOTATION,
+                  variables: { annotationId: "missing" },
+                },
+                result: { data: { removeAnnotation: { ok: true } } },
+              },
+            ],
+          }),
+        }
+      );
+      await act(async () => result.current.del("missing"));
+      expect(
+        result.current.state.pdfAnnotations.annotations.map((a) => a.id)
+      ).toEqual(["other"]);
+      expect(toast.success).toHaveBeenCalledWith("Annotation deleted");
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
     it("removes the annotation and the relations where it's the sole source/target", async () => {
       const annA = makeSpan("ann-A");
       const annB = makeSpan("ann-B");
@@ -1082,6 +1260,9 @@ describe("AnnotationHooks", () => {
         result.current.state.pdfAnnotations.annotations.map((a) => a.id).sort()
       ).toEqual(["ann-B", "ann-C"]);
       expect(result.current.state.pdfAnnotations.relations).toHaveLength(1);
+      expect(
+        result.current.state.pdfAnnotations.relations[0].sourceIds
+      ).toEqual(["ann-C"]);
     });
 
     it("short-circuits without a selected corpus/document", async () => {

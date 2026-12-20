@@ -604,28 +604,7 @@ class RelationshipUserCanAccessWideningTestCase(TestCase):
 
 
 class RelationshipNonOwnerCreatorTestCase(TestCase):
-    """Pin the creator short-circuit on ``RelationshipManager.user_can``.
-
-    POLICY (intended behavior, not a bug being tracked for Phase B):
-    a user who authored a relationship retains READ/UPDATE/DELETE
-    access via the creator branch even after their explicit doc/corpus
-    guardian grants are revoked. This mirrors the way
-    ``RelationshipQuerySet.visible_to_user`` surfaces creator-owned
-    rows via ``Q(creator=user)`` — the manager check and the queryset
-    filter must agree (Phase A invariant), so ``user_can`` short-circuits
-    on creator status before delegating to
-    ``_compute_effective_permissions``.
-
-    Without this short-circuit, the contributor in the fixture below
-    would lose READ when their doc/corpus grants are revoked while
-    ``visible_to_user``'s creator predicate would still surface the
-    row — that divergence is what the creator branch prevents.
-
-    Structural relationships remain read-only even for their creator:
-    the structural-write-deny check runs *before* the creator
-    short-circuit, so creator status grants READ but not writes on
-    structural rows.
-    """
+    """Authorship cannot keep a relationship readable or writable after revocation."""
 
     def setUp(self) -> None:
         self.owner = User.objects.create_user(
@@ -660,38 +639,24 @@ class RelationshipNonOwnerCreatorTestCase(TestCase):
             corpus=self.corpus,
             structural=False,
         )
-        # Revoke the grants — contributor now only has the creator path.
+        # Revoke both grants after creation.
         for inst in (self.corpus, self.doc):
             set_permissions_for_obj_to_user(self.contributor, inst, [])
 
-    def test_creator_keeps_access_after_grants_revoked(self) -> None:
-        """Verify the creator-short-circuit branch (see class docstring
-        for policy rationale): the contributor created the relationship,
-        so they retain READ/UPDATE/DELETE on it via ``Q(creator=user)``
-        even after their doc/corpus grants are revoked. This pins the
-        Phase A invariant that ``visible_to_user`` and ``user_can``
-        agree on creator-owned rows."""
+    def test_creator_loses_access_after_grants_revoked(self) -> None:
         for perm in (
             PermissionTypes.READ,
             PermissionTypes.UPDATE,
             PermissionTypes.DELETE,
         ):
-            self.assertTrue(
-                self.relationship.user_can(self.contributor, perm),
-                f"creator denied {perm} after their doc/corpus grants were "
-                "revoked — short-circuit regressed",
-            )
-        # And the queryset filter agrees (the invariant — same row should
-        # appear in both surfaces).
-        self.assertTrue(
+            self.assertFalse(self.relationship.user_can(self.contributor, perm))
+        self.assertFalse(
             Relationship.objects.visible_to_user(self.contributor)
             .filter(pk=self.relationship.pk)
             .exists()
         )
 
-    def test_structural_creator_still_read_only(self) -> None:
-        """Structural-write-deny runs *before* the creator short-circuit:
-        even the creator can only READ a structural relationship."""
+    def test_structural_creator_also_needs_parent_access(self) -> None:
         rel_label = AnnotationLabel.objects.create(
             text="rlnoc_s", label_type="RELATIONSHIP_LABEL", creator=self.owner
         )
@@ -712,8 +677,9 @@ class RelationshipNonOwnerCreatorTestCase(TestCase):
         for inst in (self.corpus, self.doc):
             set_permissions_for_obj_to_user(self.contributor, inst, [])
 
-        # READ still works (via creator branch).
-        self.assertTrue(structural_rel.user_can(self.contributor, PermissionTypes.READ))
+        self.assertFalse(
+            structural_rel.user_can(self.contributor, PermissionTypes.READ)
+        )
         # Writes are denied even though contributor is the creator.
         for perm in (PermissionTypes.UPDATE, PermissionTypes.DELETE):
             self.assertFalse(

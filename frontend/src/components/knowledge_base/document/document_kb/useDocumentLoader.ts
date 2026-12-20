@@ -274,12 +274,14 @@ export function useDocumentLoader({
           )
       );
 
-      const corpusUpdatePayload: Partial<CorpusState> = {};
-      if (data.corpus?.myPermissions) {
-        corpusUpdatePayload.myPermissions = getPermissions(
-          data.corpus.myPermissions
-        );
-      }
+      const corpusUpdatePayload: Partial<CorpusState> = {
+        annotationCreationDocumentId:
+          data.corpus && data.document.canCreateAnnotations
+            ? data.document.id
+            : null,
+        myPermissions: getPermissions(data.corpus?.myPermissions),
+        selectedCorpus: data.corpus as CorpusType,
+      };
       if (data.corpus?.labelSet) {
         const allLabels = data.corpus.labelSet.allAnnotationLabels ?? [];
         corpusUpdatePayload.spanLabels = allLabels.filter(
@@ -296,22 +298,9 @@ export function useDocumentLoader({
           (label) => label.labelType === LabelType.TokenLabel
         );
       }
-      if (data.corpus) {
-        corpusUpdatePayload.selectedCorpus = data.corpus as CorpusType;
-      }
-      if (Object.keys(corpusUpdatePayload).length > 0) {
-        setCorpus(corpusUpdatePayload);
-      }
-
-      setPermissions(getPermissions(data.document.myPermissions));
+      setCorpus(corpusUpdatePayload);
     },
-    [
-      setPdfAnnotations,
-      setInitialAnnotations,
-      setInitialRelations,
-      setCorpus,
-      setPermissions,
-    ]
+    [setPdfAnnotations, setInitialAnnotations, setInitialRelations, setCorpus]
   );
 
   /**
@@ -580,7 +569,7 @@ export function useDocumentLoader({
         // without rebuilding every consumer. Replace once the atom is
         // re-typed to accept the lean GraphQL shape directly.
         setDocument(processedDocData as any);
-        setPermissions(getPermissions(doc.myPermissions));
+        setPermissions(doc.myPermissions ?? []);
       });
     },
     [setDocumentType, setDocument, setPermissions]
@@ -611,8 +600,6 @@ export function useDocumentLoader({
       }
       routingLogger.debug("[onCompleted] 🔄 Batching initial state updates");
       applyDocumentMetadata(data.document);
-      // processAnnotationsData re-runs setPermissions; harmless and matches
-      // the original ordering inside the same batched update window.
       unstable_batchedUpdates(() => processAnnotationsData(data));
       loadDocumentBody(data.document, /* useCachedFetch */ true);
     },

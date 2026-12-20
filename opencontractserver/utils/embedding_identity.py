@@ -88,3 +88,30 @@ def embeddable_annotations(annotations):
     return annotations.exclude(
         Q(raw_text__isnull=True) | Q(raw_text__regex=BLANK_TEXT_SQL_PATTERN)
     )
+
+
+def search_identity(path: str) -> tuple[str, int | None]:
+    """Resolve the exact provider. An unknown identity cannot match any row."""
+    from opencontractserver.pipeline.base.embedder import BaseEmbedder
+    from opencontractserver.pipeline.utils import (
+        get_component_by_name,
+        get_embedder_instance,
+    )
+
+    try:
+        cls = get_component_by_name(path)
+        if not issubclass(cls, BaseEmbedder):
+            return "", None
+        instance = get_embedder_instance(cls)
+        return embedding_configuration(instance), instance.vector_size
+    except Exception:
+        logger.warning(
+            "Could not resolve embedding settings for %s", path, exc_info=True
+        )
+        return "", None
+
+
+def search_configurations(path: str, dimension: int) -> list[str]:
+    """An empty IN list short-circuits the query without matching blank rows."""
+    fingerprint, size = search_identity(path)
+    return [fingerprint] if fingerprint and size == dimension else []

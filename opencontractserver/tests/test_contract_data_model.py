@@ -255,7 +255,8 @@ class ExportTests(TestCase):
 
     def _document_export(self, document: Document) -> dict[str, Any]:
         _name, _file, export, _text_labels, _doc_labels = build_document_export(
-            label_lookups=build_label_lookups(corpus_id=self.corpus.id),
+            user=self.user,
+            label_lookups=build_label_lookups(user=self.user, corpus_id=self.corpus.id),
             doc_id=document.id,
             corpus_id=self.corpus.id,
         )

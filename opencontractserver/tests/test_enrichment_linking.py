@@ -16,6 +16,7 @@ from opencontractserver.enrichment.authorities import (
     AuthoritySection,
 )
 from opencontractserver.enrichment.services import EnrichmentService
+from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import JobStatus
 
 User = get_user_model()
@@ -291,6 +292,7 @@ class CrossCorpusLinkingTests(TestCase):
         ``target_corpus_id`` — the lowest corpus_id — not whatever row Postgres
         returned last from a bare ``dict(values_list(...))`` (#1996).
         """
+        use_legacy_document_paths()
         EnrichmentService().apply(corpus_id=self.corpus.id, creator_id=self.user.id)
         auth = self._bootstrap_dgcl()
         auth_doc = Document.objects.get(custom_meta__canonical_key="dgcl:145")
@@ -323,6 +325,7 @@ class CrossCorpusLinkingTests(TestCase):
         mirror has the LOWER corpus_id (so the choice is driven by visibility,
         not merely the lowest id).
         """
+        use_legacy_document_paths()
         # Private mirror created FIRST -> it gets the lower corpus_id.
         private_mirror = Corpus.objects.create(
             title="Private mirror", creator=self.user

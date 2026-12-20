@@ -1,0 +1,22 @@
+name: "CLA Trigger"
+
+# Exists only so that its completion emits a `workflow_run` event for
+# cla.yml, which does the actual CLA check from the default branch. See the
+# header of cla.yml for why the check cannot run on `pull_request_target`.
+#
+# This runs the PR's own copy of this file, so treat it as untrusted: it gets
+# no permissions, checks out nothing and reads nothing from the event. Its
+# outcome has no bearing on the CLA result.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions: {}
+
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Request a CLA check
+        run: echo "The CLA Assistant workflow reports the result as the 'CLA' commit status."

@@ -15,6 +15,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.db.models import Count, Q
 
 from opencontractserver.constants.mcp import MAX_THREAD_MESSAGE_LENGTH
+from opencontractserver.shared.services import BaseService
 from opencontractserver.utils.files import read_field_file_text
 
 from .formatters import (
@@ -77,7 +78,7 @@ def list_public_corpuses(
     limit = min(limit, 100)
 
     user = user or AnonymousUser()
-    qs = Corpus.objects.visible_to_user(user)
+    qs = BaseService.filter_visible(Corpus, user)
 
     if search:
         qs = qs.filter(Q(title__icontains=search) | Q(description__icontains=search))
@@ -117,7 +118,7 @@ def list_documents(
     user = user or AnonymousUser()
 
     # Get corpus (raises Corpus.DoesNotExist if not found or not public)
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     # Use CorpusDocumentService for optimized single-query document retrieval
     # This handles corpus membership and visibility in one query
@@ -174,7 +175,7 @@ def get_document_text(
 
     user = user or AnonymousUser()
 
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
     # Route document lookup through CorpusDocumentService so tools.py uses
     # the same permission chain as resources.py (corpus READ gate +
     # corpus membership) and IDOR-safely raises Document.DoesNotExist
@@ -249,7 +250,7 @@ def list_annotations(
     limit = min(limit, 100)
     user = user or AnonymousUser()
 
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
     document = CorpusDocumentService.get_corpus_document_by_slug(
         user=user, corpus=corpus, slug=document_slug
     )
@@ -321,7 +322,7 @@ def list_relationships(
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     if document_slug:
         document = CorpusDocumentService.get_corpus_document_by_slug(
@@ -400,7 +401,7 @@ def search_corpus(
     # the feed below ``limit`` distinct hits.
     candidate_k = _candidate_fetch_size(limit)
     user = user or AnonymousUser()
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     embedder_path: str | None = None
     query_vector: list[float] | None = None
@@ -540,10 +541,10 @@ def list_threads(
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     qs = (
-        Conversation.objects.visible_to_user(user)
+        BaseService.filter_visible(Conversation, user)
         .filter(
             conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
         )
@@ -595,10 +596,10 @@ def get_thread_messages(
     from opencontractserver.corpuses.models import Corpus
 
     user = user or AnonymousUser()
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     thread = (
-        Conversation.objects.visible_to_user(user)
+        BaseService.filter_visible(Conversation, user)
         .filter(
             conversation_type=ConversationTypeChoices.THREAD,
             chat_with_corpus=corpus,
@@ -612,7 +613,7 @@ def get_thread_messages(
 
     if flatten:
         messages = list(
-            ChatMessage.objects.visible_to_user(user)
+            BaseService.filter_visible(ChatMessage, user)
             .filter(conversation=thread)
             .order_by("created_at")
         )
@@ -624,7 +625,7 @@ def get_thread_messages(
 
     # Build hierarchical structure with prefetch
     root_messages = list(
-        ChatMessage.objects.visible_to_user(user)
+        BaseService.filter_visible(ChatMessage, user)
         .filter(conversation=thread, parent_message__isnull=True)
         .prefetch_related("replies__replies")
         .order_by("created_at")
@@ -696,8 +697,8 @@ def create_thread_message(
             f"{MAX_THREAD_MESSAGE_LENGTH} characters"
         )
 
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
-    thread = Conversation.objects.visible_to_user(user).get(
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    thread = BaseService.filter_visible(Conversation, user).get(
         id=thread_id,
         conversation_type=ConversationTypeChoices.THREAD,
         chat_with_corpus=corpus,
@@ -711,7 +712,7 @@ def create_thread_message(
         # IDOR: a parent id from another (even visible) thread, or a parent
         # the caller cannot see, surfaces as ChatMessage.DoesNotExist rather
         # than being silently accepted.
-        parent = ChatMessage.objects.visible_to_user(user).get(
+        parent = BaseService.filter_visible(ChatMessage, user).get(
             id=parent_message_id, conversation=thread
         )
 
@@ -779,7 +780,7 @@ def get_corpus_info(corpus_slug: str, user: UserOrAnonymous | None = None) -> di
     # Use select_related for label_set and prefetch_related for annotation_labels
     # to avoid N+1 queries when accessing label data
     corpus = (
-        Corpus.objects.visible_to_user(user)
+        BaseService.filter_visible(Corpus, user)
         .select_related("label_set")
         .prefetch_related("label_set__annotation_labels")
         .get(slug=corpus_slug)

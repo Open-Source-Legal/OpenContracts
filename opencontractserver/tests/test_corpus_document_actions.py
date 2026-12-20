@@ -188,54 +188,27 @@ class TestCorpusDocumentActions(TestCase):
         mock_task.assert_not_called()
 
     @patch("opencontractserver.tasks.corpus_tasks.process_corpus_action.delay")
-    def test_set_doc_lock_state_triggers_for_multiple_corpuses(self, mock_task):
-        """
-        Test that when a document has DocumentPath records in multiple corpuses,
-        set_doc_lock_state triggers actions for ALL of them.
-        """
+    def test_set_doc_lock_state_triggers_only_for_the_unlocked_copy(self, mock_task):
         from opencontractserver.tasks.doc_tasks import set_doc_lock_state
 
-        # Create a second corpus
-        corpus2 = Corpus.objects.create(title="Second Corpus", creator=self.user)
-
-        # Create a locked document
+        second = Corpus.objects.create(title="Second Corpus", creator=self.user)
         doc = Document.objects.create(
-            title="Multi-corpus Doc",
-            creator=self.user,
-            backend_lock=True,
+            title="Source", creator=self.user, backend_lock=True
         )
-
-        # Create DocumentPath records for both corpuses
-        DocumentPath.objects.create(
-            document=doc,
-            corpus=self.corpus,
-            path="/test/doc.pdf",
-            version_number=1,
-            is_current=True,
-            is_deleted=False,
-            creator=self.user,
+        first_copy, _, _ = self.corpus.add_document(doc, user=self.user)
+        second_copy, _, _ = second.add_document(doc, user=self.user)
+        mock_task.reset_mock()
+        set_doc_lock_state(locked=False, doc_id=first_copy.id)
+        mock_task.assert_called_once_with(
+            corpus_id=self.corpus.id,
+            document_ids=[first_copy.id],
+            user_id=self.user.id,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
         )
-        DocumentPath.objects.create(
-            document=doc,
-            corpus=corpus2,
-            path="/test/doc.pdf",
-            version_number=1,
-            is_current=True,
-            is_deleted=False,
-            creator=self.user,
-        )
-
-        # Unlock the document
-        set_doc_lock_state(locked=False, doc_id=doc.id)
-
-        # Should have triggered process_corpus_action for BOTH corpuses
+        set_doc_lock_state(locked=False, doc_id=second_copy.id)
         self.assertEqual(mock_task.call_count, 2)
-
-        # Verify both corpus IDs were called
-        called_corpus_ids = {
-            call.kwargs["corpus_id"] for call in mock_task.call_args_list
-        }
-        self.assertEqual(called_corpus_ids, {self.corpus.id, corpus2.id})
+        self.assertEqual(mock_task.call_args.kwargs["corpus_id"], second.id)
+        self.assertEqual(mock_task.call_args.kwargs["document_ids"], [second_copy.id])
 
     @patch("opencontractserver.tasks.corpus_tasks.process_corpus_action.delay")
     def test_set_doc_lock_state_ignores_deleted_paths(self, mock_task):
@@ -244,9 +217,6 @@ class TestCorpusDocumentActions(TestCase):
         soft-deleted (is_deleted=True) or not current (is_current=False).
         """
         from opencontractserver.tasks.doc_tasks import set_doc_lock_state
-
-        # Create a second corpus
-        corpus2 = Corpus.objects.create(title="Second Corpus", creator=self.user)
 
         # Create a locked document
         doc = Document.objects.create(
@@ -266,11 +236,11 @@ class TestCorpusDocumentActions(TestCase):
             creator=self.user,
         )
 
-        # Create a DELETED DocumentPath in corpus2 (should be ignored)
+        # Deleted aliases in the same corpus do not trigger duplicate actions.
         DocumentPath.objects.create(
             document=doc,
-            corpus=corpus2,
-            path="/test/doc.pdf",
+            corpus=self.corpus,
+            path="/test/old.pdf",
             version_number=1,
             is_current=True,
             is_deleted=True,  # Soft deleted
@@ -296,6 +266,13 @@ class TestCorpusDocumentActions(TestCase):
             creator=self.user,
         )
 
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
+            creator=self.user,
+        )
         process_corpus_action.si(
             self.corpus.id, [self.document.id], self.user.id
         ).apply().get()
@@ -310,6 +287,13 @@ class TestCorpusDocumentActions(TestCase):
             creator=self.user,
         )
 
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
+            creator=self.user,
+        )
         process_corpus_action.si(
             self.corpus.id, [self.document.id], self.user.id
         ).apply()
@@ -336,6 +320,13 @@ class TestCorpusDocumentActions(TestCase):
             creator=self.user,
         )
 
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
+            creator=self.user,
+        )
         process_corpus_action.si(
             self.corpus.id, [self.document.id], self.user.id
         ).apply()

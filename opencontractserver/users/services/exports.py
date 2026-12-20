@@ -22,8 +22,8 @@ class UserExportService(BaseService):
     ) -> tuple[UserExport, Corpus]:
         """Recheck StartCorpusExport's corpus READ gate at stage execution.
 
-        The queued corpus argument remains the scope. Archive contents retain
-        their existing full-source policy; this adds no per-document/source gate.
+        This authorizes the corpus. Producers also check active membership
+        and apply source visibility when selecting annotations and labels.
         """
         export = cls.get_for_processing(export_id)
         corpus = cls.get_or_none(Corpus, corpus_id, export.creator)

@@ -14,31 +14,11 @@ class AgentConfigurationQuerySet(models.QuerySet):
     """QuerySet with permission filtering for AgentConfiguration."""
 
     def visible_to_user(self, user, lightweight: bool = False):
-        """
-        Return agents visible to the user:
-        - All active global agents (public)
-        - Corpus agents for corpuses the user can access
+        from opencontractserver.shared.services.authorization.discovery import (
+            active_agents,
+        )
 
-        ``lightweight`` is accepted for parity with ``BaseVisibilityManager``
-        but unused — agent rows are small and have no heavy prefetches.
-        """
-        from opencontractserver.corpuses.models import Corpus
-
-        if not user or not user.is_authenticated:
-            # Anonymous users see only active global agents
-            return self.filter(scope="GLOBAL", is_active=True)
-
-        # Superusers are computed like any other user (scoped admin access, 2026-05) — no blanket bypass.
-
-        # Authenticated users see:
-        # 1. All active global agents
-        # 2. Corpus agents for corpuses they can access
-        accessible_corpuses = Corpus.objects.visible_to_user(user)
-
-        return self.filter(
-            Q(scope="GLOBAL", is_active=True)
-            | Q(scope="CORPUS", is_active=True, corpus__in=accessible_corpuses)
-        ).distinct()
+        return active_agents(self, user)
 
 
 class AgentConfigurationManager(BaseVisibilityManager):
@@ -275,24 +255,11 @@ class AgentActionResultQuerySet(models.QuerySet):
     """QuerySet with permission filtering for AgentActionResult."""
 
     def visible_to_user(self, user, lightweight: bool = False):
-        """
-        Return results visible to the user based on corpus permissions.
-        Users can see results for corpuses they have access to.
+        from opencontractserver.shared.services.authorization.discovery import (
+            agent_results,
+        )
 
-        ``lightweight`` is accepted for signature parity with
-        ``BaseVisibilityManager`` and is unused for this model.
-        """
-        from opencontractserver.corpuses.models import Corpus
-
-        if not user or not user.is_authenticated:
-            # Anonymous users see results for public corpuses only
-            return self.filter(corpus_action__corpus__is_public=True)
-
-        # Superusers are computed like any other user (scoped admin access, 2026-05) — no blanket bypass.
-
-        # Users see results for corpuses they can access
-        accessible_corpuses = Corpus.objects.visible_to_user(user)
-        return self.filter(corpus_action__corpus__in=accessible_corpuses).distinct()
+        return agent_results(self, user)
 
 
 class AgentActionResultManager(BaseVisibilityManager):

@@ -11,7 +11,7 @@ def build_label_lookups_task(
     analysis_ids: list[int] | None = None,
     annotation_filter_mode: AnnotationFilterMode = AnnotationFilterMode.CORPUS_LABELSET_ONLY,
     *,
-    export_id: int | None = None,
+    export_id: int,
 ) -> LabelLookupPythonType:
     """
     Builds label lookups for the downstream tasks. By default, we only look at
@@ -22,11 +22,10 @@ def build_label_lookups_task(
       - "ANALYSES_ONLY": we consider label references solely from the analyses
       - "CORPUS_LABELSET_ONLY" (default): we only consider the corpus's label set
     """
-    if export_id is not None:
-        _, corpus = UserExportService.get_corpus_context(export_id, corpus_id)
-        corpus_id = corpus.pk
+    export, corpus = UserExportService.get_corpus_context(export_id, corpus_id)
     return build_label_lookups(
-        corpus_id=corpus_id,
+        corpus_id=corpus.pk,
+        user=export.creator,
         analysis_ids=analysis_ids,
         annotation_filter_mode=annotation_filter_mode,
     )
