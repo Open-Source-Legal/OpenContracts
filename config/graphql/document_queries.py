@@ -45,7 +45,10 @@ from config.graphql.core.relay import (
     get_node_from_global_id,
     resolve_django_connection,
 )
-from config.graphql.custom_resolvers import requests_doc_type_labels
+from config.graphql.custom_resolvers import (
+    document_scope_corpus_id,
+    requests_doc_type_labels,
+)
 from config.graphql.document_types import (
     INGESTION_SOURCE_GLOBAL_ID_TYPE,
     DocumentStatsType,
@@ -127,8 +130,7 @@ def _document_corpus_id(global_id):
     if global_id is None:
         return None
     # Invalid supplied contexts must resolve to an empty scope.
-    pk = from_global_id(global_id)[1]
-    return int(pk) if pk.isdecimal() and len(pk) <= 18 else -1
+    return document_scope_corpus_id(global_id) or -1
 
 
 @graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_LIGHT"))
@@ -283,12 +285,15 @@ def _resolve_Query_document(root, info, **kwargs):
             documents_in_corpus,
         )
 
+        corpus_pk = document_scope_corpus_id(corpus_gid)
+        if corpus_pk is None:
+            return None
         # Never place a scoped result in the standalone lookup cache.
         try:
             return documents_in_corpus(
                 Document.objects.filter(pk=int(from_global_id(document_id)[1])),
                 info.context.user,
-                int(from_global_id(corpus_gid)[1]),
+                corpus_pk,
                 include_history=True,
             ).first()
         except (ValueError, TypeError, OverflowError):

@@ -24,9 +24,7 @@ from opencontractserver.shared.services.authorization.actions import (
     VERBS,
     expand_grants,
 )
-from opencontractserver.shared.services.authorization.standard import (  # noqa: F401
-    can_access as _default_user_can,
-)
+from opencontractserver.shared.services.authorization.standard import can_access
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -40,6 +38,24 @@ logger = logging.getLogger(__name__)
 # the abstract ``Model | None``). Without this, mypy can't see ``.name`` /
 # ``.fieldset`` etc. on the helper's return value.
 _T_Model = TypeVar("_T_Model", bound=django.db.models.Model)
+
+
+def _default_user_can(
+    user_val: int | str | UserModel | AnonymousUser | None,
+    instance: django.db.models.Model,
+    permission: PermissionTypes,
+    *,
+    include_group_permissions: bool = True,
+    request: Any = None,
+) -> bool:
+    """Compatibility entry point for UserCanMixin."""
+    return can_access(
+        user_val,
+        instance,
+        permission,
+        include_group_permissions=include_group_permissions,
+        request=request,
+    )
 
 
 def set_permissions_for_obj_to_user(

@@ -280,7 +280,7 @@ class NestedDocumentVisibilityTests(TestCase):
             corpus=self.corpus,
             relationship_label=self.label,
         )
-        first, second = [
+        first, second = (
             Annotation.objects.create(
                 creator=self.owner,
                 document=doc,
@@ -288,7 +288,7 @@ class NestedDocumentVisibilityTests(TestCase):
                 annotation_label=self.label,
             )
             for doc in (self.doc, self.other)
-        ]
+        )
         valid = {
             "id": to_global_id("RelationshipType", relationship.pk),
             "documentId": self.d,
