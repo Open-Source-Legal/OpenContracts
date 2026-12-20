@@ -15,6 +15,10 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 
 
 class StandardGrantsTests(TestCase):
+    owner: User
+    reader: User
+    corpus: Corpus
+
     @classmethod
     def setUpTestData(cls):
         cls.owner = User.objects.create_user(username="grant_owner")
