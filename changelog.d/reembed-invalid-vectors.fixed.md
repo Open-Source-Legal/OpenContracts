@@ -1,0 +1,1 @@
+- Re-embedding a corpus now replaces stale, incomplete and zero vectors even when the embedder name is unchanged. Rebuilding older vectors without a recorded configuration may incur provider charges.
