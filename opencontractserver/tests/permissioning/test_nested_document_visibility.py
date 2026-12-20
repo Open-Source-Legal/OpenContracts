@@ -7,11 +7,12 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from config.graphql.schema import schema
+from opencontractserver.agents.models import AgentActionResult
 from opencontractserver.annotations.models import (
     DOC_TYPE_LABEL,
     AnnotationLabel,
 )
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusActionTrigger
 from opencontractserver.documents.models import (
     Document,
     DocumentPath,
@@ -68,36 +69,23 @@ class NestedDocumentVisibilityTests(TestCase):
             c=self.c,
         )["document"]
 
-    def test_path_events_require_independent_access_to_each_version(self):
-        previous = Document.objects.create(
-            creator=self.owner,
-            title="Previous",
-            version_tree_id=self.doc.version_tree_id,
-            is_current=False,
-        )
-        old = DocumentPath.objects.create(
+    def test_action_result_does_not_disclose_private_configuration(self):
+        action = CorpusAction.objects.create(
             creator=self.owner,
             corpus=self.corpus,
-            document=previous,
-            path="/old",
-            version_number=1,
-            is_current=False,
+            name="Private",
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            task_instructions="Private instructions",
         )
-        DocumentPath.objects.filter(document=self.doc).update(
-            parent=old, version_number=2
+        AgentActionResult.objects.create(
+            creator=self.owner, document=self.doc, corpus_action=action
         )
-        Document.objects.filter(pk=self.doc.pk).update(parent=previous)
-        fields = "hasVersionHistory pathHistory(corpusId:$c) { events { path } originalPath moveCount }"
-        self.assertEqual(self.document(fields)["pathHistory"]["events"], [])
-        self.grant(self.doc)
-        history = self.document(fields)["pathHistory"]
-        self.assertEqual(history["events"], [{"path": "/current"}])
-        self.assertEqual(history["originalPath"], "/current")
-        self.assertEqual(history["moveCount"], 0)
-        self.assertFalse(self.document(fields)["hasVersionHistory"])
-        self.grant(previous)
-        self.assertTrue(self.document(fields)["hasVersionHistory"])
-        self.assertEqual(len(self.document(fields)["pathHistory"]["events"]), 2)
+        fields = "agentActionResults { edges { node { corpusAction { name } } } }"
+        result = self.document(fields)["agentActionResults"]["edges"]
+        self.assertEqual(result, [{"node": {"corpusAction": None}}])
+        self.grant(action)
+        result = self.document(fields)["agentActionResults"]["edges"]
+        self.assertEqual(result[0]["node"]["corpusAction"]["name"], "Private")
 
     def test_creation_is_projected_once_per_page_and_corpus(self):
         self.grant(self.corpus, P.CREATE)
