@@ -33,8 +33,7 @@ def test_accelerated_dockerfiles_use_published_torch_213_indexes():
             encoding="utf-8"
         )
         assert "torch==2.13." in requirements
-        if service == "docling":
-            assert "torchvision==0.28." in requirements
+        assert "torchvision==0.28." in requirements
     for dockerfile in (embedder_dockerfile, docling_dockerfile):
         assert "https://download.pytorch.org/whl/cu126" in dockerfile
         assert "https://download.pytorch.org/whl/rocm7.1" in dockerfile
