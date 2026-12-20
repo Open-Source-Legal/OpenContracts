@@ -1,0 +1,35 @@
+name: "CLA script tests"
+
+# Unit tests for .github/scripts/cla/cla.js. Node's built-in test runner, no
+# dependencies. Node 24 matches the runtime of actions/github-script v9,
+# which runs the script in cla.yml.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/scripts/cla/**"
+      - ".github/workflows/cla*.yml"
+  pull_request:
+    paths:
+      - ".github/scripts/cla/**"
+      - ".github/workflows/cla*.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Run CLA script tests
+        run: node --test .github/scripts/cla/cla.test.js
