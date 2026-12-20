@@ -286,13 +286,16 @@ sets and recheck coverage, preserving valid vectors and parsed files. Failed or
 stalled batches (15 minutes without completion) can be requested again. A completed
 batch alone does not establish readiness; every required check must pass.
 
-New server-generated vectors record their model/settings fingerprint. Legacy
-vectors without provenance remain available to existing search but require repair
-to establish readiness. For remote precomputed vectors, configure the server's
-`EMBEDDING_MODEL_REVISIONS` JSON map from embedder class path to deployed model
-revision, and pass the same revision as the worker's `--embedding-identity`.
-Bump that revision whenever a service changes its model in place. Unknown or
-mismatched identities and wrong dimensions cannot establish readiness.
+Search and readiness both require the current model fingerprint. Repair
+unidentified vectors before relying on semantic results. When sending
+precomputed embeddings, set `--embedding-identity` to the exact revision
+configured on the server. The server uses the microservice's
+`embedding_model_revision` when set, otherwise the `EMBEDDING_MODEL_REVISIONS`
+entry for that embedder class path. Bump the revision when the model changes
+in place. Missing or mismatched identities, invalid vectors and wrong dimensions
+fail validation. The server repeats verification before storing staged data.
+Use `--no-embeddings` to omit the payload and let the server handle embeddings
+under its configured ingestion policy.
 
 ### Bounded traversal and resume
 

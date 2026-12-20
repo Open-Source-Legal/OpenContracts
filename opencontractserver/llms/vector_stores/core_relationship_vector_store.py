@@ -29,6 +29,8 @@ from opencontractserver.constants.search import (
     VALID_EMBEDDING_DIMS,
 )
 from opencontractserver.llms.vector_stores.base_vector_store import BaseVectorStore
+from opencontractserver.utils.embedding_identity import search_configurations
+from opencontractserver.utils.embedding_validation import usable_vector
 from opencontractserver.utils.embeddings import join_block_text_parts
 
 _logger = logging.getLogger(__name__)
@@ -182,9 +184,13 @@ class CoreRelationshipVectorStore(BaseVectorStore):
         scored_qs = (
             visible_qs.filter(
                 embedding_set__embedder_path=self.embedder_path,
+                embedding_set__configuration__in=search_configurations(
+                    self.embedder_path, len(query_vector)
+                ),
                 **{f"{rel_field_path}__isnull": False},
             )
             .annotate(_cosine_distance=CosineDistance(rel_field_path, query_vector))
+            .filter(_cosine_distance__lte=2.0)
             .order_by("_cosine_distance")
         )
         rows = list(
@@ -262,7 +268,11 @@ class CoreRelationshipVectorStore(BaseVectorStore):
         vector = query.query_embedding
         if vector is None and query.query_text is not None:
             vector = self._generate_query_embedding(query.query_text)
-        if vector is None or len(vector) not in VALID_EMBEDDING_DIMS:
+        if (
+            vector is None
+            or not usable_vector(vector)
+            or len(vector) not in VALID_EMBEDDING_DIMS
+        ):
             _logger.warning(
                 "Relationship vector search: no valid query vector; returning empty"
             )
@@ -284,7 +294,11 @@ class CoreRelationshipVectorStore(BaseVectorStore):
             and query.query_text.strip()
         ):
             vector = await self._agenerate_query_embedding(query.query_text)
-            if vector is None or len(vector) not in VALID_EMBEDDING_DIMS:
+            if (
+                vector is None
+                or not usable_vector(vector)
+                or len(vector) not in VALID_EMBEDDING_DIMS
+            ):
                 return []
             query = RelationshipVectorSearchQuery(
                 query_text=query.query_text,
