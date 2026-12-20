@@ -152,7 +152,9 @@ class ExtractPromptWiringTestCase(TransactionTestCase):
 
     def test_untrusted_notice_added_once_with_constraints_and_full_text(self):
         # Column has constraints AND the (short) document text is injected: the
-        # untrusted-content notice must appear exactly once, not duplicated.
+        # untrusted-content notice must appear exactly once per prompt message
+        # (the document message and the question message), never duplicated
+        # within one.
         col = Column.objects.create(
             name="c_both",
             fieldset=self.fieldset,
@@ -162,7 +164,7 @@ class ExtractPromptWiringTestCase(TransactionTestCase):
             creator=self.user,
         )
         prompt = self._capture_prompt(col)
-        self.assertEqual(prompt.count(UNTRUSTED_CONTENT_NOTICE), 1)
+        self.assertEqual(prompt.count(UNTRUSTED_CONTENT_NOTICE), 2)
         self.assertIn("SENTINEL_BOTH", prompt)
         self.assertIn("indemnify and hold harmless", prompt)
 
