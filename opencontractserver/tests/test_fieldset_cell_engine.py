@@ -201,7 +201,14 @@ class FieldsetCellEngineTests(TestCase):
 
         self.assertEqual(len(prompts), 1 + STRUCTURED_OUTPUT_RETRIES)
         self.assertIn("failure_mode=invalid_output", self.cell.stacktrace or "")
-        self.assertIn("retry-prompt", self.cell.llm_call_log or "")
+        history = json.loads(self.cell.llm_call_log or "")
+        self.assertTrue(
+            any(
+                part.get("outcome") == "retried"
+                for message in history
+                for part in message["parts"]
+            )
+        )
         self.assertIsNone(self.cell.completed)
 
     def test_provider_failure_settles_cell_and_keeps_diagnostics(self):

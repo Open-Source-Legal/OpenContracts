@@ -86,7 +86,7 @@ class TestProviderSettingsSchema(TestCase):
 
 
 class TestBuildAgentModelEnvFallback(TestCase):
-    """With no DB credentials configured, build_agent_model is a no-op passthrough."""
+    """Without DB credentials, return a model spec for Pydantic AI to resolve."""
 
     def setUp(self):
         reset_registry()
@@ -101,14 +101,17 @@ class TestBuildAgentModelEnvFallback(TestCase):
             "anthropic:claude-opus-4-6",
         )
 
-    def test_colonless_spec_returned_unchanged(self):
-        # A colonless spec is NOT unparseable: parse_model_spec treats a bare
-        # model name as the default ("openai") provider. With no DB credentials
-        # configured for openai in this test, _get_db_credentials returns {},
-        # so build_agent_model returns the spec verbatim — pydantic-ai resolves
-        # it from the environment as before. (This exercises the
-        # no-DB-creds → bare-string path, not a ValueError.)
-        self.assertEqual(build_agent_model("gpt-4o"), "gpt-4o")
+    def test_bare_model_name_uses_openai_chat(self):
+        self.assertEqual(build_agent_model("gpt-4o"), "openai-chat:gpt-4o")
+
+    def test_test_model_is_not_sent_to_openai(self):
+        self.assertEqual(build_agent_model("test"), "test")
+
+    def test_google_specs_use_the_current_provider_names(self):
+        self.assertEqual(build_agent_model("google-gla:gemini"), "google:gemini")
+        self.assertEqual(
+            build_agent_model("google-vertex:gemini"), "google-cloud:gemini"
+        )
 
     def test_malformed_spec_returned_unchanged(self):
         # Resolver never raises on a bad spec — pydantic-ai surfaces the error.
@@ -142,6 +145,16 @@ class TestBuildAgentModelDbWins(TestCase):
         # clear_cache() is needed here.
         instance.save()
 
+    @mock.patch.dict("os.environ", OLLAMA_BASE_URL="http://ollama.local:11434/v1")
+    def test_ollama_key_uses_ollama_endpoint(self):
+        with mock.patch(
+            "opencontractserver.llms.model_factory._get_db_credentials",
+            return_value={"api_key": "test-key"},
+        ):
+            model = build_agent_model("ollama:llama3")
+        self.assertEqual(model.system, "ollama")
+        self.assertEqual(model.base_url.rstrip("/"), "http://ollama.local:11434/v1")
+
     def test_db_creds_route_through_construct_model(self):
         """When DB creds exist, _construct_model is invoked with them."""
         self._configure_openai_creds(
@@ -168,7 +181,7 @@ class TestBuildAgentModelDbWins(TestCase):
             side_effect=RuntimeError("boom"),
         ):
             result = build_agent_model("openai:gpt-4o")
-        self.assertEqual(result, "openai:gpt-4o")
+        self.assertEqual(result, "openai-chat:gpt-4o")
 
     def test_construct_failure_for_responses_api_model_keeps_the_redirect(self):
         """A DB-creds construction error must not drop the Responses-API prefix.

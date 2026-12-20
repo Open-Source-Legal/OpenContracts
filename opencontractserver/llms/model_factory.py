@@ -14,9 +14,8 @@ Resolution precedence is **DB-wins / env-fallback**:
   concrete ``pydantic-ai`` ``Model`` whose ``Provider`` carries those
   credentials — overriding whatever is in the process environment.
 * When nothing is configured (the default for a fresh install), it
-  returns the bare ``"{provider}:{model}"`` spec string and lets
-  ``pydantic-ai`` resolve credentials from the environment exactly as
-  before. This keeps existing deployments byte-for-byte unchanged.
+  returns the provider-specific model name and lets Pydantic AI
+  resolve credentials from the environment.
 
 Any failure to build a credentialed model (unknown provider, a
 ``pydantic-ai`` API shift, a bad endpoint) degrades to the bare spec
@@ -31,6 +30,7 @@ pipeline registry stays importable during early startup / migrations.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from typing import Any
 
@@ -39,6 +39,7 @@ from django.core.exceptions import AppRegistryNotReady, ImproperlyConfigured
 from django.db import Error as DatabaseError
 
 from oc_extract.llm import requires_responses_api as requires_openai_responses_api
+from oc_extract.llm import resolve_model
 from opencontractserver.llms.llm_registry import parse_model_spec
 
 logger = logging.getLogger(__name__)
@@ -206,6 +207,13 @@ def _construct_model(
     api_key = creds.get("api_key")
     base_url = creds.get("base_url")
 
+    if provider_key == "ollama" and not base_url:
+        from opencontractserver.pipeline.llm_providers.ollama_provider import (
+            OLLAMA_DEFAULT_BASE_URL,
+        )
+
+        base_url = os.getenv("OLLAMA_BASE_URL") or OLLAMA_DEFAULT_BASE_URL
+
     if base_url is not None:
         # Only superusers can write this setting, so the threat model is low,
         # but a malformed endpoint (missing scheme, a typo'd host) otherwise
@@ -234,30 +242,21 @@ def _construct_model(
                 provider_key,
             )
 
-    if provider_key in ("openai", "ollama"):
+    if provider_key == "ollama":
+        from pydantic_ai.models.ollama import OllamaModel
+        from pydantic_ai.providers.ollama import OllamaProvider
+
+        return OllamaModel(
+            model_name,
+            provider=OllamaProvider(api_key=api_key or "ollama", base_url=base_url),
+        )
+
+    if provider_key == "openai":
+        from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
         from pydantic_ai.providers.openai import OpenAIProvider
 
-        _Model: Any
-        if responses_api:
-            from pydantic_ai.models.openai import OpenAIResponsesModel
-
-            _Model = OpenAIResponsesModel
-        else:
-            try:
-                from pydantic_ai.models.openai import OpenAIChatModel
-
-                _Model = OpenAIChatModel
-            except ImportError:  # pragma: no cover - older pydantic-ai alias
-                from pydantic_ai.models.openai import OpenAIModel
-
-                _Model = OpenAIModel
-
-        # Ollama (and other OpenAI-compatible local servers) require *some*
-        # api_key for the underlying OpenAI client even when the server
-        # ignores it. Supply a harmless placeholder when none is configured.
-        if provider_key == "ollama" and not api_key:
-            api_key = "ollama"
-        return _Model(
+        model_class = OpenAIResponsesModel if responses_api else OpenAIChatModel
+        return model_class(
             model_name,
             provider=OpenAIProvider(api_key=api_key, base_url=base_url),
         )
@@ -320,22 +319,21 @@ def build_agent_model(spec: str) -> Any:
         spec: A pydantic-ai model spec, e.g. ``"anthropic:claude-opus-4-6"``.
 
     Returns:
-        Either ``spec`` unchanged (env credentials) or a ``pydantic-ai``
+        Either a model spec for environment credentials or a ``pydantic-ai``
         ``Model`` instance carrying DB-configured credentials.
     """
+    if spec == "test":
+        return spec
     try:
         provider_key, model_name = parse_model_spec(spec)
     except ValueError:
         # Malformed spec — let pydantic-ai raise its own clear error later.
         return spec
 
-    # Redirect before the credentials branch so BOTH paths are covered: the
-    # env-credential fallback returns this string for pydantic-ai to resolve,
-    # and the DB-credential path below builds the matching Model class.
+    # Pydantic AI 2 changed the OpenAI default and renamed the Google
+    # providers. Share the explicit routes used for standalone extraction.
+    env_spec = resolve_model(f"{provider_key}:{model_name}")
     responses_api = requires_responses_api(provider_key, model_name)
-    # Every env-credential exit below returns the same thing; naming it once
-    # keeps the three of them from drifting apart.
-    env_spec = f"openai-responses:{model_name}" if responses_api else spec
 
     creds = _get_db_credentials(provider_key)
     if not creds:

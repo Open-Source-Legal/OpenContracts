@@ -684,10 +684,6 @@ class TestStructuredResponseAPI(TransactionFixtureTestCase):
 
     # Error handling tests
 
-    @vcr.use_cassette(
-        "fixtures/vcr_cassettes/structured_data_tests/test_returns_none_on_llm_error.yaml",
-        filter_headers=["authorization"],
-    )
     async def test_returns_none_on_llm_error(self):
         """Test that the method returns None on LLM errors."""
         agent = await agents.for_document(
@@ -697,10 +693,14 @@ class TestStructuredResponseAPI(TransactionFixtureTestCase):
             user_id=self.user.id,
         )
 
-        # Use an invalid model to trigger an error
-        result = await agent.structured_response(
-            "Define 'insane person'.", str, model="invalid-model-name-12345"
-        )
+        from unittest.mock import patch
+
+        # A bare model name now resolves to OpenAI. Simulate the failure offline.
+        with patch(
+            "pydantic_ai.Agent.run", side_effect=RuntimeError("Model unavailable")
+        ) as run:
+            result = await agent.structured_response("Define 'insane person'.", str)
+        run.assert_awaited_once()
 
         # Log the structured result for inspection
         log_structured_result("test_returns_none_on_llm_error", result)

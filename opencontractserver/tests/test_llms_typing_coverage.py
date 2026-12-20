@@ -167,11 +167,9 @@ class TestGetDefaultConfigOverrideFiltering(TestCase):
 
 class TestExtractToolResultSummary(TestCase):
     def _evt(self, content: Any) -> Any:
-        result = MagicMock()
-        result.content = content
-        evt = MagicMock()
-        evt.result = result
-        return evt
+        from pydantic_ai.messages import FunctionToolResultEvent, ToolReturnPart
+
+        return FunctionToolResultEvent(part=ToolReturnPart("tool_x", content))
 
     def test_summary_from_dict_answer_key(self) -> None:
         from opencontractserver.llms.agents.pydantic_ai_agents import (
@@ -220,7 +218,7 @@ class TestExtractToolResultSummary(TestCase):
 
         broken = MagicMock()
         # Property access raises — the helper must swallow the error.
-        type(broken).result = property(
+        type(broken).part = property(
             lambda _self: (_ for _ in ()).throw(RuntimeError("boom"))
         )
         out = _extract_tool_result_summary(broken, "tool_x")
@@ -332,7 +330,20 @@ class TestUsageToDict(TestCase):
         self.assertEqual(_usage_to_dict(usage), {"prompt_tokens": 10})
         usage.model_dump.assert_called_once()
 
-    def test_dataclass_instance_uses_asdict(self) -> None:
+    def test_usage_with_cost_is_json_serializable(self) -> None:
+        import json
+        from decimal import Decimal
+
+        from pydantic_ai.usage import RunUsage
+
+        from opencontractserver.llms.agents.pydantic_ai_agents import _usage_to_dict
+
+        usage = RunUsage(input_tokens=12, cost=Decimal("0.001234"))
+        payload = json.loads(json.dumps(_usage_to_dict(usage)))
+        self.assertEqual(payload["input_tokens"], 12)
+        self.assertEqual(payload["cost"], "0.001234")
+
+    def test_dataclass_instance_preserves_token_counts(self) -> None:
         from opencontractserver.llms.agents.pydantic_ai_agents import _usage_to_dict
 
         @dataclasses.dataclass
@@ -345,7 +356,7 @@ class TestUsageToDict(TestCase):
 
     def test_dataclass_class_object_does_not_explode(self) -> None:
         """The PR added ``not isinstance(usage, type)`` so passing the
-        dataclass *class* (rather than an instance) skips the asdict branch
+        dataclass *class* (rather than an instance) skips the serialization branch
         and falls through to the warning return-None path."""
         from opencontractserver.llms.agents.pydantic_ai_agents import _usage_to_dict
 
@@ -353,8 +364,6 @@ class TestUsageToDict(TestCase):
         class _U:
             x: int = 0
 
-        # ``_U`` is the *class* — without the guard ``dataclasses.asdict``
-        # would raise. The guard makes us return None instead.
         self.assertIsNone(_usage_to_dict(_U))
 
     def test_unknown_object_returns_none(self) -> None:

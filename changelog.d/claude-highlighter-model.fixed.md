@@ -1,0 +1,1 @@
+- The Claude document and PII highlighters now use the Anthropic 1.x SDK and default to Sonnet 4.6. Per-analyzer model overrides still take precedence.

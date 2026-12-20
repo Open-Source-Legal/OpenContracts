@@ -328,8 +328,6 @@ def agentic_highlighter_claude(
     logger.info("Successfully configured Anthropic API key")
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
-    # Maximum chunk size in characters. You may adjust this if you know your model's context window
-    # (approx 100k tokens for claude-3-5, but we use a smaller slice to be safe).
     MAX_CHARS_PER_CHUNK = 80000
 
     def chunk_text(text: str, chunk_size: int = MAX_CHARS_PER_CHUNK) -> list[str]:
@@ -382,48 +380,31 @@ def agentic_highlighter_claude(
     for chunk_index, chunk_text_str in enumerate(doc_chunks):
         logger.info(f"Processing chunk {chunk_index + 1} of {len(doc_chunks)}")
         try:
-            # Prepare single 'document' object with citations = True
-            document_for_claude = {
-                "type": "document",
-                "source": {
-                    "type": "text",
-                    "media_type": "text/plain",
-                    "data": chunk_text_str,
-                },
-                "title": f"Chunk-{chunk_index}",
-                "citations": {"enabled": True},
-            }
-
-            # Create the request
-            request_payload = [
-                # The chunked doc
-                document_for_claude,
-                # The instructions / user message
-                {
-                    "type": "text",
-                    "text": "Please extract the relevant text as specified.",
-                },
-            ]
-
             logger.info(f"Sending request to Claude for chunk {chunk_index + 1}")
-            # No ``temperature``: the anthropic SDK removed the sampling
-            # parameters in 1.0.0, and passing one now raises TypeError before
-            # the request is even built (there is no **kwargs passthrough).
-            # The parameter is gone from the API itself on Opus 4.7+ / Sonnet 5
-            # too, so this is not a client-only shim. Determinism, where it
-            # matters, comes from the prompt — temperature never guaranteed
-            # identical outputs regardless.
             response = client.messages.create(
                 model=anthropic_model,
                 max_tokens=1024,
                 system=system_directive,
                 messages=[
-                    # Kept: with ``temperature`` present mypy failed at overload
-                    # resolution and never type-checked this, so the ignore read
-                    # as unused. Dropping the kwarg lets the overload match and
-                    # surfaces the real ``list[object]`` vs content-block
-                    # mismatch underneath.
-                    {"role": "user", "content": request_payload},  # type: ignore[typeddict-item]
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "document",
+                                "source": {
+                                    "type": "text",
+                                    "media_type": "text/plain",
+                                    "data": chunk_text_str,
+                                },
+                                "title": f"Chunk-{chunk_index}",
+                                "citations": {"enabled": True},
+                            },
+                            {
+                                "type": "text",
+                                "text": "Please extract the relevant text as specified.",
+                            },
+                        ],
+                    }
                 ],
             )
 
@@ -615,9 +596,6 @@ def pii_highlighter_claude(
     client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
 
     try:
-        # Create the messages request
-        # ``temperature`` removed — see the note on the other messages.create
-        # call in this module; the SDK raises TypeError on it as of 1.0.0.
         response = client.messages.create(
             model=anthropic_model,
             max_tokens=8192,

@@ -9,11 +9,14 @@ This test suite verifies that:
 """
 
 import logging
+from inspect import unwrap
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import vcr
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
@@ -368,3 +371,34 @@ class TestAgenticHighlighterClaude(TransactionFixtureTestCase):
             analysis=analysis, document_id=self.docs[0].id
         ).first()
         self.assertIsNotNone(doc_row, "Should have created analysis row for document")
+
+
+class ClaudeHighlighterRequestTests(SimpleTestCase):
+    def test_default_model_and_override_for_both_highlighters(self):
+        from opencontractserver.tasks import doc_analysis_tasks as tasks
+
+        for task in (tasks.agentic_highlighter_claude, tasks.pii_highlighter_claude):
+            name = f"{tasks.__name__}.{task.__name__}"
+            for model in (None, "claude-haiku-4-5"):
+                with self.subTest(task=name, model=model):
+                    config = {"ANTHROPIC_API_KEY": "test-key"}
+                    if model:
+                        config["ANTHROPIC_MODEL"] = model
+                    block = SimpleNamespace(type="text", text="Alice")
+                    # Let the SDK validate and build the request before intercepting it.
+                    with self.settings(ANALYZER_KWARGS={name: config}), patch(
+                        "anthropic.Anthropic.post",
+                        return_value=SimpleNamespace(content=[block]),
+                    ) as post:
+                        _, spans, errors, success = unwrap(task)(
+                            doc_id=1, pdf_text_extract="Alice signed."
+                        )
+                    self.assertTrue(success, errors)
+                    self.assertEqual(len(spans), 1)
+                    body = post.call_args.kwargs["body"]
+                    self.assertEqual(body["model"], model or "claude-sonnet-4-6")
+                    self.assertTrue({"temperature", "top_p", "top_k"}.isdisjoint(body))
+                    if task is tasks.agentic_highlighter_claude:
+                        document = body["messages"][0]["content"][0]
+                        self.assertTrue(document["citations"]["enabled"])
+                        self.assertEqual(document["source"]["data"], "Alice signed.")

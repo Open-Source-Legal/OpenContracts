@@ -305,6 +305,8 @@ async def _one_shot_structured(
     in the same chunk position yields a stable canonical key across overlapping
     chunks. TestModel ignores model_settings, so this has no effect on tests.
     """
+    from pydantic_ai import AgentRetries
+
     from opencontractserver.llms.agents.pydantic_ai_factory import (
         make_pydantic_ai_agent,
     )
@@ -317,7 +319,7 @@ async def _one_shot_structured(
         model,
         instructions=_INSTRUCTIONS,
         output_type=ChunkCitationExtraction,
-        output_retries=C.LLM_STRUCTURED_RETRIES,
+        retries=AgentRetries(output=C.LLM_STRUCTURED_RETRIES),
         model_settings={"temperature": 0},
     )
     result = await agent.run(chunk_text)
