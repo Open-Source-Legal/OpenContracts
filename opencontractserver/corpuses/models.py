@@ -2497,6 +2497,8 @@ class CorpusActionExecution(BaseOCModel):
         document_ids: list[int],
         trigger: str,
         user_id: int,
+        *,
+        target_corpus_id: int | None = None,
     ) -> list[CorpusActionExecution]:
         """
         Efficiently queue multiple executions in a single INSERT.
@@ -2518,7 +2520,11 @@ class CorpusActionExecution(BaseOCModel):
             cls(
                 corpus_action=corpus_action,
                 document_id=doc_id,
-                corpus_id=corpus_action.corpus_id,
+                corpus_id=(
+                    target_corpus_id
+                    if target_corpus_id is not None
+                    else corpus_action.corpus_id
+                ),
                 action_type=action_type,
                 status=cls.Status.QUEUED,
                 trigger=trigger,
