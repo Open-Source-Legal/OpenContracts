@@ -50,6 +50,7 @@ from opencontractserver.constants.benchmarks import (
     BENCHMARK_DEFAULT_TOP_K,
 )
 from opencontractserver.extracts.models import Datacell
+from opencontractserver.llms.vector_stores.core_vector_stores import SearchMode
 from opencontractserver.tasks.data_extract_tasks import doc_extract_query_task
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,9 @@ def run_benchmark(
     extraction_concurrency: int = 1,
     retrieval_only: bool = False,
     corpus_wide: bool = False,
+    search_mode: SearchMode = "hybrid",
+    character_budget: int | None = None,
+    disable_reranking: bool = False,
 ) -> BenchmarkReport:
     """Materialize, execute, evaluate, and (optionally) persist a benchmark run.
 
@@ -103,6 +107,10 @@ def run_benchmark(
     Returns:
         The populated :class:`BenchmarkReport`.
     """
+    if character_budget is not None and character_budget < 1:
+        raise ValueError("character_budget must be positive")
+    if search_mode not in ("fts", "vector", "hybrid"):
+        raise ValueError("Unknown retrieval mode")
     config: dict[str, object] = {
         "model": model,
         "top_k": top_k,
@@ -168,11 +176,17 @@ def run_benchmark(
     config["retrieval_only"] = retrieval_only
 
     config["corpus_wide"] = corpus_wide
+    config["search_mode"] = search_mode
+    config["character_budget"] = character_budget
+    config["disable_reranking"] = disable_reranking
     task_results = _evaluate(
         loaded=loaded,
         top_k=top_k,
         user_id=user.id,
         corpus_wide=corpus_wide,
+        search_mode=search_mode,
+        character_budget=character_budget,
+        disable_reranking=disable_reranking,
     )
 
     config["finished_at"] = timezone.now().isoformat()
@@ -289,6 +303,9 @@ def _evaluate(
     top_k: int,
     user_id: int,
     corpus_wide: bool = False,
+    search_mode: SearchMode = "hybrid",
+    character_budget: int | None = None,
+    disable_reranking: bool = False,
 ) -> list[TaskResult]:
     """Compute answer, retrieval, and citation metrics for every datacell."""
     task_results: list[TaskResult] = []
@@ -335,6 +352,9 @@ def _evaluate(
             top_k=top_k,
             user_id=user_id,
             corpus_wide=corpus_wide,
+            search_mode=search_mode,
+            character_budget=character_budget,
+            disable_reranking=disable_reranking,
         )
 
         # Use the shared overlap helper from ``metrics`` so the citation-hit
@@ -460,6 +480,9 @@ def _probe_retrieval_safely(
     top_k: int,
     user_id: int,
     corpus_wide: bool = False,
+    search_mode: SearchMode = "hybrid",
+    character_budget: int | None = None,
+    disable_reranking: bool = False,
 ) -> RetrievalResult:
     """Swallow retrieval errors so a broken probe can't tank the whole run."""
     try:
@@ -470,6 +493,9 @@ def _probe_retrieval_safely(
             top_k=top_k,
             user_id=user_id,
             corpus_wide=corpus_wide,
+            search_mode=search_mode,
+            character_budget=character_budget,
+            disable_reranking=disable_reranking,
         )
     except Exception as exc:
         # Broad catch is intentional — the probe runs once per datacell and

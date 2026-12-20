@@ -167,6 +167,22 @@ class Command(BaseCommand):
             ),
         )
         parser.add_argument(
+            "--search-mode",
+            choices=("fts", "vector", "hybrid"),
+            default="hybrid",
+            help="Search mode for the retrieval probe.",
+        )
+        parser.add_argument(
+            "--character-budget",
+            type=int,
+            help="Maximum ranked passage characters scored per query, across all documents.",
+        )
+        parser.add_argument(
+            "--disable-reranking",
+            action="store_true",
+            help="Measure first-stage retrieval without the configured reranker.",
+        )
+        parser.add_argument(
             "--corpus-wide",
             action="store_true",
             help=(
@@ -185,6 +201,11 @@ class Command(BaseCommand):
         # run in non-test mode (issue #1410).
         os.environ.setdefault("OC_BENCHMARK_CLI", "1")
 
+        if (
+            options.get("character_budget") is not None
+            and options["character_budget"] < 1
+        ):
+            raise CommandError("--character-budget must be positive")
         username = options["user"]
         User = get_user_model()
         try:
@@ -229,6 +250,9 @@ class Command(BaseCommand):
             extraction_concurrency=options["extraction_concurrency"],
             retrieval_only=options.get("retrieval_only", False),
             corpus_wide=options.get("corpus_wide", False),
+            search_mode=options["search_mode"],
+            character_budget=options.get("character_budget"),
+            disable_reranking=options["disable_reranking"],
         )
 
         self.stdout.write(self.style.SUCCESS("Benchmark run complete."))

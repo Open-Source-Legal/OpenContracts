@@ -905,6 +905,22 @@ class RunBenchmarkCommandTest(TestCase):
     aggregate printing are exercised end-to-end with the runner mocked.
     """
 
+    def test_invalid_retrieval_settings_stop_before_loading_documents(self):
+        from django.core.management import CommandError, call_command
+
+        with self.assertRaisesRegex(CommandError, "character-budget"):
+            call_command(
+                "run_benchmark",
+                f"--path={MICRO_FIXTURE}",
+                "--user=unused",
+                "--character-budget=0",
+            )
+        adapter = LegalBenchRAGAdapter(root=MICRO_FIXTURE)
+        with self.assertRaisesRegex(ValueError, "character_budget"):
+            run_benchmark(adapter, user=None, character_budget=-1)
+        with self.assertRaisesRegex(ValueError, "retrieval mode"):
+            run_benchmark(adapter, user=None, search_mode="invalid")  # type: ignore[arg-type]
+
     def test_user_not_found_raises(self):
         from django.core.management import call_command
         from django.core.management.base import CommandError
@@ -999,8 +1015,14 @@ class RunBenchmarkCommandTest(TestCase):
             "--user=bench-flag-user",
             "--retrieval-only",
             "--corpus-wide",
+            "--search-mode=fts",
+            "--character-budget=256",
+            "--disable-reranking",
             "--no-paper-sampling",
         )
         run_kwargs = mock_run.call_args.kwargs
         self.assertTrue(run_kwargs["retrieval_only"])
         self.assertTrue(run_kwargs["corpus_wide"])
+        self.assertEqual(run_kwargs["search_mode"], "fts")
+        self.assertEqual(run_kwargs["character_budget"], 256)
+        self.assertTrue(run_kwargs["disable_reranking"])
