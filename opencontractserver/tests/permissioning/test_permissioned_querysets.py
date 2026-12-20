@@ -9,6 +9,7 @@ from config.graphql.testing import Client
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -489,6 +490,7 @@ class PublicCorpusDocumentVisibilityTest(TestCase):
     def test_corpus_becomes_private_preserves_multi_corpus_doc(self):
         """When a corpus becomes private, docs still in another public corpus
         keep is_public=True."""
+        use_legacy_document_paths()
         # Create a second public corpus and add the same source doc
         other_public = Corpus.objects.create(
             title="Other Public", creator=self.owner, is_public=True
@@ -782,6 +784,7 @@ class CorpusPublicPropagationEdgeCasesTest(TestCase):
     def test_revoke_when_all_docs_in_other_public_corpus(self):
         """When corpus goes private but all docs are in another public corpus,
         no documents lose is_public."""
+        use_legacy_document_paths()
         from opencontractserver.documents.models import DocumentPath
 
         corpus_a = Corpus.objects.create(
