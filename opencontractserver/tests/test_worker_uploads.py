@@ -681,7 +681,8 @@ class TestWorkerUploadSerializer(TestCase):
         )
         valid, errors = self._validate(meta)
         self.assertFalse(valid)
-        self.assertIn("unsupported dimension", str(errors).lower())
+        # Details are logged, not echoed to the caller.
+        self.assertIn("Invalid embeddings payload", str(errors))
 
     def test_precomputed_vectors_require_matching_provenance(self):
         payload = {"embedder_path": WORKER_EMBEDDER, "document_embedding": [0.1] * 384}
@@ -691,7 +692,7 @@ class TestWorkerUploadSerializer(TestCase):
                     _make_metadata(embeddings={**payload, "model_identity": identity})
                 )
                 self.assertFalse(valid)
-                self.assertIn("model_identity", str(errors))
+                self.assertIn("Invalid embeddings payload", str(errors))
         with override_settings(EMBEDDING_MODEL_REVISIONS={}):
             valid, _ = self._validate(
                 _make_metadata(embeddings={**payload, "model_identity": "deployed-v2"})

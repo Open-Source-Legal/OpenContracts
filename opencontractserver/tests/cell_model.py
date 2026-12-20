@@ -22,12 +22,19 @@ def cell_answer(answer):
     """Answer from the actual user prompt, through the engine's output tool."""
 
     def respond(messages, info):
-        prompt = next(
+        content = next(
             part.content
             for message in messages
             if isinstance(message, ModelRequest)
             for part in message.parts
             if isinstance(part, UserPromptPart)
+        )
+        # The engine may send a multi-part prompt (text plus a CachePoint
+        # marker); tests answer from the text parts only.
+        prompt = (
+            content
+            if isinstance(content, str)
+            else "".join(part for part in content if isinstance(part, str))
         )
         return ModelResponse(
             parts=[
