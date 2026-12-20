@@ -29,6 +29,7 @@ from opencontractserver.constants.search import (
     VALID_EMBEDDING_DIMS,
 )
 from opencontractserver.llms.vector_stores.base_vector_store import BaseVectorStore
+from opencontractserver.shared.services import BaseService
 from opencontractserver.utils.embeddings import join_block_text_parts
 
 _logger = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ class CoreRelationshipVectorStore(BaseVectorStore):
         if user_invalid or self._check_idor_sync(user):
             return Relationship.objects.none()
 
-        qs = Relationship.objects.visible_to_user(user).filter(
+        qs = BaseService.filter_visible(Relationship, user).filter(
             relationship_label__text__in=label_texts
         )
 

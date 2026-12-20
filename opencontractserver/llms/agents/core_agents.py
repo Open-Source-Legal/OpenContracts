@@ -42,6 +42,7 @@ from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
 )
+from opencontractserver.shared.services import BaseService
 from opencontractserver.users.types import resolve_user_or_anon
 from opencontractserver.utils.embeddings import aget_embedder
 from opencontractserver.utils.prompt_sanitization import (
@@ -1259,7 +1260,7 @@ async def _aget_conversation_visible_to_user(
             user = user_model.objects.get(pk=user_id)
         except user_model.DoesNotExist:
             return None
-        return Conversation.objects.visible_to_user(user).filter(id=cid).first()
+        return BaseService.filter_visible(Conversation, user).filter(id=cid).first()
 
     return await sync_to_async(_lookup)()
 

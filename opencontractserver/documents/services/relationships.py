@@ -31,9 +31,7 @@ from django.db.models import (
     BooleanField,
     Case,
     Count,
-    Exists,
     F,
-    OuterRef,
     Q,
     QuerySet,
     Value,
@@ -52,26 +50,40 @@ class DocumentRelationshipService(BaseService):
     @staticmethod
     def current_endpoints(queryset):
         """Both endpoints must be active in the relationship's own corpus."""
-        from opencontractserver.documents.models import DocumentPath
-
-        paths = DocumentPath.objects.filter(
-            corpus_id=OuterRef("corpus_id"),
-            is_current=True,
-            is_deleted=False,
+        from opencontractserver.shared.services.authorization.corpuses import (
+            member_of_row_corpus,
         )
+
         return queryset.filter(
-            (
-                Q(
-                    corpus__isnull=True,
-                    source_document__is_current=True,
-                    target_document__is_current=True,
-                )
+            Q(
+                corpus__isnull=True,
+                source_document__is_current=True,
+                target_document__is_current=True,
             )
             | (
-                Q(Exists(paths.filter(document_id=OuterRef("source_document_id"))))
-                & Q(Exists(paths.filter(document_id=OuterRef("target_document_id"))))
-            ),
+                member_of_row_corpus("source_document_id")
+                & member_of_row_corpus("target_document_id")
+            )
         )
+
+    @classmethod
+    def _readable_relationships(cls, user, request, include_historical):
+        """Lists, lookups and counts require both endpoints in the same scope."""
+        from opencontractserver.documents.models import DocumentRelationship
+        from opencontractserver.shared.services.authorization.corpuses import (
+            member_of_row_corpus,
+        )
+
+        documents = cls._get_visible_document_ids(user, request=request)
+        corpuses = cls._get_visible_corpus_ids(user, request=request)
+        rows = DocumentRelationship.objects.filter(
+            Q(corpus__isnull=True) | Q(corpus_id__in=corpuses),
+            Q(source_document_id__in=documents)
+            | member_of_row_corpus("source_document_id"),
+            Q(target_document_id__in=documents)
+            | member_of_row_corpus("target_document_id"),
+        )
+        return rows if include_historical else cls.current_endpoints(rows)
 
     # Cache key prefixes for request-level caching
     _VISIBLE_DOC_IDS_CACHE_KEY = "_doc_rel_visible_doc_ids"
@@ -105,10 +117,6 @@ class DocumentRelationshipService(BaseService):
                 provided, the result is cached on the request keyed by
                 (user, corpus_id) so repeated resolvers share the work.
         """
-        # DocumentRelationship is imported lazily to avoid circular imports
-        # between this module and ``opencontractserver.documents.models``.
-        from opencontractserver.documents.models import DocumentRelationship
-
         cache_obj_key = (
             f"{cls._RELATIONSHIP_COUNTS_CACHE_KEY}_"
             f"{getattr(user, 'id', None)}_{corpus_id if corpus_id else 'all'}_{include_historical}"
@@ -116,22 +124,7 @@ class DocumentRelationshipService(BaseService):
         if request is not None and hasattr(request, cache_obj_key):
             return getattr(request, cache_obj_key)
 
-        # Superusers are computed like any other user (scoped admin access, 2026-05).
-        visible_doc_ids = cls._get_visible_document_ids(user, request=request)
-        visible_corpus_ids = cls._get_visible_corpus_ids(user, request=request)
-        # Visibility requires BOTH endpoints to be readable (matches
-        # ``get_visible_relationships``). This intentionally hides a
-        # relationship from the count when the *other* document is
-        # invisible to the user — surfacing the count would otherwise leak
-        # the existence of a hidden document via the badge number.
-        qs = DocumentRelationship.objects.filter(
-            source_document_id__in=visible_doc_ids,
-            target_document_id__in=visible_doc_ids,
-        ).filter(Q(corpus__isnull=True) | Q(corpus_id__in=visible_corpus_ids))
-
-        if not include_historical:
-            qs = cls.current_endpoints(qs)
-
+        qs = cls._readable_relationships(user, request, include_historical)
         if corpus_id:
             qs = qs.filter(corpus_id=corpus_id)
 
@@ -257,23 +250,7 @@ class DocumentRelationshipService(BaseService):
         Returns:
             QuerySet of DocumentRelationship objects with eager loading
         """
-        from opencontractserver.documents.models import DocumentRelationship
-
-        # Superusers are computed like any other user (scoped admin access, 2026-05).
-        # Get subqueries for documents and corpuses user can see
-        # Pass request for request-level caching to prevent N+1 queries
-        visible_doc_ids = cls._get_visible_document_ids(user, request=request)
-        visible_corpus_ids = cls._get_visible_corpus_ids(user, request=request)
-
-        # Filter: user can see BOTH source and target documents
-        # AND (no corpus OR user can see corpus)
-        queryset = DocumentRelationship.objects.filter(
-            source_document_id__in=visible_doc_ids,
-            target_document_id__in=visible_doc_ids,
-        ).filter(Q(corpus__isnull=True) | Q(corpus_id__in=visible_corpus_ids))
-
-        if not include_historical:
-            queryset = cls.current_endpoints(queryset)
+        queryset = cls._readable_relationships(user, request, include_historical)
 
         # Apply additional filters
         if source_document_id:
@@ -350,17 +327,7 @@ class DocumentRelationshipService(BaseService):
         Returns:
             QuerySet of DocumentRelationship objects
         """
-        from opencontractserver.documents.models import Document, DocumentRelationship
-        from opencontractserver.types.enums import PermissionTypes
-
-        # Check document exists and user can access it
-        try:
-            document = Document.objects.get(id=document_id)
-        except Document.DoesNotExist:
-            return DocumentRelationship.objects.none()
-
-        if not document.user_can(user, PermissionTypes.READ, request=request):
-            return DocumentRelationship.objects.none()
+        from opencontractserver.documents.models import DocumentRelationship
 
         # Build filter for source/target
         q_filter = Q()
@@ -450,6 +417,13 @@ class DocumentRelationshipService(BaseService):
         perm_enum = perm_map.get(permission_type.upper())
         if not perm_enum:
             return False
+
+        if perm_enum == PermissionTypes.READ:
+            return (
+                cls._readable_relationships(user, request, True)
+                .filter(pk=doc_relationship.pk)
+                .exists()
+            )
 
         # Check permission on source document
         if not doc_relationship.source_document.user_can(
