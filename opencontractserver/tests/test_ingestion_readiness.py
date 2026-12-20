@@ -211,13 +211,15 @@ class ReadinessTests(ReadinessFixtures, TestCase):
         passage_vector = self.embed(self.annotation)
         client = APIClient()
         client.force_authenticate(self.user)
-        with patch.object(
-            TestEmbedder,
-            "get_component_settings",
-            return_value={"model_path": Path("/models/custom")},
-        ), patch.object(TestEmbedder, "embed_text") as inference, patch.object(
-            TestEmbedder, "embed_texts_batch"
-        ) as batch_inference:
+        with (
+            patch.object(
+                TestEmbedder,
+                "get_component_settings",
+                return_value={"model_path": Path("/models/custom")},
+            ),
+            patch.object(TestEmbedder, "embed_text") as inference,
+            patch.object(TestEmbedder, "embed_texts_batch") as batch_inference,
+        ):
             with self.assertRaises(EmbeddingGenerationError):
                 calculate_embedding_for_doc_text(self.doc.pk, embedder_path=EMBEDDER)
             batch = calculate_embeddings_for_annotation_batch(
