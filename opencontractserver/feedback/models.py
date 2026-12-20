@@ -1,12 +1,12 @@
 from django.core.exceptions import ValidationError
 from django.db import models
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
 from opencontractserver.shared.Managers import UserFeedbackManager
 from opencontractserver.shared.Models import BaseOCModel
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 
 class UserFeedback(BaseOCModel):

@@ -6,8 +6,6 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.test import Client, TestCase
 from django.urls import reverse
-from guardian import forms as guardian_forms
-from guardian.shortcuts import assign_perm
 
 from config.graphql.core.permissions import resolve_my_permissions
 from opencontractserver.corpuses.admin import CorpusAdmin
@@ -15,6 +13,8 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.Managers import _apply_document_prefetches
 from opencontractserver.types.enums import PermissionTypes
+from walls import forms as walls_forms
+from walls.shortcuts import assign_perm
 
 User = get_user_model()
 
@@ -228,7 +228,7 @@ class TestAnalyzerAdmin(TestCase):
     def test_admin_grant_failures_restore_previous_permissions(self):
         reader = User.objects.create_user(username="admin-grant-failure-reader")
         group = Group.objects.create(name="Admin grant failure readers")
-        real_assign = guardian_forms.assign_perm
+        real_assign = walls_forms.assign_perm
         for target, kind in ((reader, "user"), (group, "group")):
             with self.subTest(kind=kind):
                 row = Corpus.objects.create(
@@ -245,7 +245,7 @@ class TestAnalyzerAdmin(TestCase):
                     raise RuntimeError("assignment failed afterward")
 
                 for patch_target, failure in (
-                    ("guardian.forms.assign_perm", fail_after_assignment),
+                    ("walls.forms.assign_perm", fail_after_assignment),
                     (
                         "opencontractserver.shared.grant_cache._GrantRevision.invalidate",
                         RuntimeError("invalidation failed"),

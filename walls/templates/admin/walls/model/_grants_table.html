@@ -1,0 +1,28 @@
+{% load i18n static %}
+<table id="{{ table_id }}" class="object-perms">
+  <caption>{{ caption }}</caption>
+  <thead>
+    <tr>
+      <th>{{ holder_heading }}</th>
+      {% for perm in model_perms %}<th>{{ perm.name }}</th>{% endfor %}
+      <th>{% translate "Action" %}</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for holder, holder_perms in grants.items %}
+    <tr>
+      <td>{{ holder }}</td>
+      {% for perm in model_perms %}
+      <td>
+        {% if perm.codename in holder_perms %}
+        <img src="{% static 'admin/img/icon-yes.svg' %}" alt="{% translate 'Yes' %}">
+        {% else %}
+        <img src="{% static 'admin/img/icon-no.svg' %}" alt="{% translate 'No' %}">
+        {% endif %}
+      </td>
+      {% endfor %}
+      <td><a href="{{ manage_path }}/{{ holder.pk|safe }}/">{% translate "Edit" %}</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>

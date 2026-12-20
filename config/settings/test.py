@@ -77,6 +77,8 @@ CELERY_CACHE_BACKEND = "memory"
 # Need these values for testing (even though they are not used)
 # https://django-storages.readthedocs.io/en/latest/#installation
 INSTALLED_APPS += ["storages"]  # noqa F405
+# Models used only by the Django Walls test-suite (walls/tests).
+INSTALLED_APPS += ["walls.testapp"]  # noqa F405
 # https://django-storages.readthedocs.io/en/latest/backends/amazon-S3.html#settings
 AWS_ACCESS_KEY_ID = env("AWS_ACCESS_KEY_ID", default="dummy-key")
 # https://django-storages.readthedocs.io/en/latest/backends/amazon-S3.html#settings

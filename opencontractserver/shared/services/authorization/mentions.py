@@ -1,7 +1,8 @@
 """Mention discovery requires contribution rights on private resources."""
 
 from django.db.models import Q
-from guardian.shortcuts import get_objects_for_user
+
+from walls.shortcuts import get_objects_for_user
 
 
 def _writable(user, model):

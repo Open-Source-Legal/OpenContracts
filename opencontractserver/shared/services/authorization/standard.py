@@ -134,7 +134,8 @@ def can_access(
 def is_published(instance):
     """Legacy publication is a grant to the configured default group."""
     from django.conf import settings
-    from guardian.shortcuts import get_groups_with_perms
+
+    from walls.shortcuts import get_groups_with_perms
 
     # Guardian returns a queryset when attach_perms is false.
     groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))

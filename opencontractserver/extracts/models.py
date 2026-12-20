@@ -5,7 +5,6 @@ from typing import Any
 import django
 import django.core.exceptions
 from django.contrib.auth import get_user_model
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.documents.models import Document
@@ -13,6 +12,7 @@ from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
 from opencontractserver.shared.Managers import BaseVisibilityManager
 from opencontractserver.shared.Models import BaseOCModel
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 User = get_user_model()
 

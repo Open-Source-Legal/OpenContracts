@@ -1,0 +1,28 @@
+{% load i18n admin_urls %}
+{% if legacy_breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">{% translate "Home" %}</a> &rsaquo;
+  <a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a> &rsaquo;
+  {% if has_change_permission %}<a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>{% else %}{{ opts.verbose_name_plural|capfirst }}{% endif %} &rsaquo;
+  {% if has_change_permission %}<a href="{% url opts|admin_urlname:'change' object.pk|admin_urlquote %}">{{ original|truncatewords:"18" }}</a>{% else %}{{ original|truncatewords:"18" }}{% endif %} &rsaquo;
+  {% if holder %}
+    {% if has_change_permission %}<a href="{% url opts|admin_urlname:'permissions' object.pk|admin_urlquote %}">{% translate "Object permissions" %}</a>{% else %}{% translate "Object permissions" %}{% endif %} &rsaquo;
+    {{ holder_label }}: {{ holder|truncatewords:"18" }}
+  {% else %}
+    {% translate "Object permissions" %}
+  {% endif %}
+</div>
+{% else %}
+<ol class="breadcrumbs">
+  <li><a href="{% url 'admin:index' %}">{% translate "Home" %}</a></li>
+  <li><a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a></li>
+  <li>{% if has_change_permission %}<a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a>{% else %}{{ opts.verbose_name_plural|capfirst }}{% endif %}</li>
+  <li>{% if has_change_permission %}<a href="{% url opts|admin_urlname:'change' object.pk|admin_urlquote %}">{{ original|truncatewords:"18" }}</a>{% else %}{{ original|truncatewords:"18" }}{% endif %}</li>
+  {% if holder %}
+  <li>{% if has_change_permission %}<a href="{% url opts|admin_urlname:'permissions' object.pk|admin_urlquote %}">{% translate "Object permissions" %}</a>{% else %}{% translate "Object permissions" %}{% endif %}</li>
+  <li aria-current="page">{{ holder_label }}: {{ holder|truncatewords:"18" }}</li>
+  {% else %}
+  <li aria-current="page">{% translate "Object permissions" %}</li>
+  {% endif %}
+</ol>
+{% endif %}

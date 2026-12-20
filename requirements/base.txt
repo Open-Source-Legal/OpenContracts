@@ -96,7 +96,8 @@ filetype==1.2.0  # https://github.com/h2non/filetype.py
 
 # Permissioning
 # ------------------------------------------------------------------------------
-django-guardian
+# Object permissions are provided by the first-party ``walls`` app (Django
+# Walls) in this repository; django-guardian is no longer a dependency.
 
 # GraphQL
 # ------------------------------------------------------------------------------

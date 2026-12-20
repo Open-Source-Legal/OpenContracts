@@ -7,7 +7,6 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase, TransactionTestCase
-from guardian.shortcuts import assign_perm
 from pydantic_ai.models.test import TestModel
 
 from opencontractserver.agents.models import AgentConfiguration
@@ -34,6 +33,7 @@ from opencontractserver.llms.tools.tool_factory import (
 from opencontractserver.llms.tools.tool_registry import ToolFunctionRegistry
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+from walls.shortcuts import assign_perm
 
 User = get_user_model()
 

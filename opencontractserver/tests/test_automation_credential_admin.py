@@ -14,7 +14,6 @@ from django.db import OperationalError, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from graphql import GraphQLObjectType
-from guardian.shortcuts import assign_perm, get_perms
 from psycopg2.errors import LockNotAvailable
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.test import APIClient
@@ -24,6 +23,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.users.models import AutomationCredential
 from opencontractserver.users.services import automation_credentials as credentials
 from opencontractserver.utils.ids import to_global_id
+from walls.shortcuts import assign_perm, get_perms
 
 METADATA = """
     id userId username name scopes corpusIds status

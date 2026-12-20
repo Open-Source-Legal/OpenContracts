@@ -226,7 +226,7 @@ class ExtractListingGrantParityTestCase(TestCase):
         )
 
     def test_group_grants_on_extract_and_corpus_unlock_listing(self):
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         # Both legs via GROUP grants only.
         assign_perm("read_extract", self.group, self.private_extract)

@@ -1,0 +1,21 @@
+{% extends "admin/change_form.html" %}
+{% load i18n %}
+
+{% block extrahead %}{{ block.super }}{{ form.media }}{% endblock %}
+
+{% block breadcrumbs %}{% if not is_popup %}{% translate "Manage group" as holder_label %}{% include "admin/walls/model/_breadcrumbs.html" with holder=group_obj %}{% endif %}{% endblock %}
+
+{% block content %}
+<div id="content-main">
+<form action="." method="post">
+  {% csrf_token %}
+  <fieldset class="module aligned">
+    <h2>{% translate "Object permissions" %}</h2>
+    <div class="form-row"><label>{% translate "Object" %}</label>{{ object }}</div>
+    <div class="form-row"><label>{% translate "Group" %}</label>{{ group_obj }}</div>
+    <div class="form-row group_permissions">{{ form }}</div>
+  </fieldset>
+  <div class="submit-row"><input id="submit" type="submit" value="{% translate "Save" %}"></div>
+</form>
+</div>
+{% endblock %}

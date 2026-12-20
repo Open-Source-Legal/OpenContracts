@@ -8,7 +8,6 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction  # noqa: F401 - preserve the existing module alias
-from guardian.shortcuts import assign_perm, remove_perm
 
 from opencontractserver.shared.grant_cache import (  # noqa: F401 - legacy import alias
     PermissionGrantCache as _InstancePermsCache,
@@ -26,6 +25,7 @@ from opencontractserver.shared.services.authorization.actions import (
 )
 from opencontractserver.shared.services.authorization.standard import can_access
 from opencontractserver.types.enums import PermissionTypes
+from walls.shortcuts import assign_perm, remove_perm
 
 if TYPE_CHECKING:
     from opencontractserver.users.models import User as UserModel

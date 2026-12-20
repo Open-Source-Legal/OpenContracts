@@ -1,0 +1,38 @@
+{% extends "admin/change_form.html" %}
+{% load i18n %}
+
+{% block breadcrumbs %}{% if not is_popup %}{% include "admin/walls/model/_breadcrumbs.html" %}{% endif %}{% endblock %}
+
+{% block content %}
+<div id="content-main">
+
+<form action="." method="post">
+  {% csrf_token %}
+  {% if user_form.errors %}<p class="errornote">{% translate "Please correct the errors below." %}</p>{% endif %}
+  <fieldset class="module aligned">
+    <h2>{% translate "Users" %}</h2>
+    <div class="form-row user_permissions">
+      {% translate "User permissions" as caption %}{% translate "User" as holder_heading %}
+      {% include "admin/walls/model/_grants_table.html" with table_id="user-permissions" grants=users_perms manage_path="user-manage" %}
+    </div>
+    {% for field in user_form %}{% include "admin/walls/model/_field.html" %}{% endfor %}
+    <div><input name="submit_manage_user" type="submit" value="{% translate "Manage user" %}"></div>
+  </fieldset>
+</form>
+
+<form action="." method="post">
+  {% csrf_token %}
+  {% if group_form.errors %}<p class="errornote">{% translate "Please correct the errors below." %}</p>{% endif %}
+  <fieldset class="module aligned">
+    <h2>{% translate "Groups" %}</h2>
+    <div class="form-row group_permissions">
+      {% translate "Group permissions" as caption %}{% translate "Group" as holder_heading %}
+      {% include "admin/walls/model/_grants_table.html" with table_id="group-permissions" grants=groups_perms manage_path="group-manage" %}
+    </div>
+    {% for field in group_form %}{% include "admin/walls/model/_field.html" %}{% endfor %}
+    <div><input name="submit_manage_group" type="submit" value="{% translate "Manage group" %}"></div>
+  </fieldset>
+</form>
+
+</div>
+{% endblock %}

@@ -287,7 +287,8 @@ class CorpusAuthorizationInvariantsTestCase(TestCase):
         representative for every other visibility-managed model.
         """
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
+
+        from walls.shortcuts import assign_perm
 
         group = Group.objects.create(name="corpus_invariant_group")
         group_user = User.objects.create_user(
@@ -844,9 +845,9 @@ class DocumentAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCase)
         is now closed, so this asserts equivalence in both directions.
         """
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
 
         from opencontractserver.documents.models import Document
+        from walls.shortcuts import assign_perm
 
         group = Group.objects.create(name="doc_invariant_group")
         group_user = User.objects.create_user(
@@ -1085,10 +1086,10 @@ class RelationshipAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestC
         # parity for analysis- and extract-rooted rows, including a user
         # whose source grant arrives via a GROUP.
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
 
         from opencontractserver.analyzer.models import Analysis, Analyzer
         from opencontractserver.extracts.models import Extract, Fieldset
+        from walls.shortcuts import assign_perm
 
         self.analysis_granted_reader = User.objects.create_user(
             username="rel_analysis_reader", email="rar@inv.test", password="x"
@@ -1619,9 +1620,9 @@ class AnnotationAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCas
         invalidation).
         """
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
 
         from opencontractserver.annotations.models import Annotation
+        from walls.shortcuts import assign_perm
 
         group = Group.objects.create(name="ann_invariant_group")
         group_user = User.objects.create_user(

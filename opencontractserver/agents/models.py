@@ -2,10 +2,10 @@ from django.contrib.auth import get_user_model
 from django.db import models
 from django.db.models import Q
 from django.utils.text import slugify
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.shared.Managers import BaseVisibilityManager
 from opencontractserver.shared.Models import BaseOCModel
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 User = get_user_model()
 

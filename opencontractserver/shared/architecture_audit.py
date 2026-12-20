@@ -29,6 +29,11 @@ FORBIDDEN_NAMES: frozenset[str] = frozenset(
     {"visible_to_user", "user_can", "user_has_permission_for_obj"}
 )
 
+# Top-level packages whose APIs read or write object permissions directly.
+# ``walls`` is the first-party library in use; ``guardian`` is what it replaced
+# and stays listed so a reintroduction is caught too.
+OBJECT_PERMISSION_LIBRARIES: frozenset[str] = frozenset({"walls", "guardian"})
+
 # Files in ``config/graphql/`` that are permitted to retain the forbidden
 # identifiers. Each entry MUST carry a comment explaining why; the
 # allowlist is NOT a place to park "I'll migrate later" debt — and it is
@@ -285,7 +290,7 @@ def inline_authorization(source: str):
         for name in names:
             if (
                 name in FORBIDDEN_NAMES
-                or name.split(".")[0] == "guardian"
+                or name.split(".")[0] in OBJECT_PERMISSION_LIBRARIES
                 or name.endswith(("UserObjectPermission", "GroupObjectPermission"))
             ):
                 yield node.lineno, name

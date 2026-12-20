@@ -768,7 +768,8 @@ class CorpusActionExecutionGroupVisibilityTest(TestCase):
 
     def setUp(self):
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
+
+        from walls.shortcuts import assign_perm
 
         self.owner = User.objects.create_user(username="cae_grp_owner", password="x")
         # ``group_user``'s ONLY path to the execution below is group

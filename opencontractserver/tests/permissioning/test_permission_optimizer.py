@@ -38,7 +38,6 @@ from django.db import connections, transaction
 # TransactionTestCase retained for Tier1CacheThreadSafetyTestCase, which
 # spawns OS threads and needs real commits visible across connections.
 from django.test import RequestFactory, TestCase, TransactionTestCase
-from guardian.shortcuts import assign_perm
 
 from config.graphql.core.permissions import resolve_my_permissions
 from opencontractserver.constants.permissioning import (
@@ -58,6 +57,7 @@ from opencontractserver.utils.permissioning import (
     get_users_permissions_for_obj,
     set_permissions_for_obj_to_user,
 )
+from walls.shortcuts import assign_perm
 
 User = get_user_model()
 

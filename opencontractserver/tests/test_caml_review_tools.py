@@ -747,7 +747,7 @@ class ApplyCamlArticleEditTests(TransactionTestCase):
         must still pass the gate. Without the creator-honoring path baked into
         ``user_can``, the edit would now raise ``cannot modify``.
         """
-        from guardian.shortcuts import get_perms
+        from walls.shortcuts import get_perms
 
         # The owner is the creator of the CAML doc (via ``_create_caml_doc``
         # and ``corpus.add_document``) but ``add_document`` never assigns

@@ -11,7 +11,6 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 from tree_queries.models import TreeNode
 
 from opencontractserver.constants.artifacts import ARTIFACT_SLUG_RETRY_ATTEMPTS
@@ -45,6 +44,7 @@ from opencontractserver.shared.utils import (
 )
 from opencontractserver.utils.embeddings import generate_embeddings_from_text
 from opencontractserver.utils.text import truncate
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser, AnonymousUser

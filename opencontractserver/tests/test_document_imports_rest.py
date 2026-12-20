@@ -526,11 +526,11 @@ class ImportServicesTests(TestCase):
         checks.
         """
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
 
         from opencontractserver.document_imports.services import (
             import_document_for_user,
         )
+        from walls.shortcuts import assign_perm
 
         # Corpus owned by ``self.other``. Make it public so
         # ``Corpus.objects.visible_to_user(self.user)`` resolves the row —

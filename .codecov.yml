@@ -32,6 +32,7 @@ flags:
     paths:
       - opencontractserver/
       - config/
+      - walls/
     carryforward: true
   frontend-unit:
     paths:
@@ -64,6 +65,7 @@ flags:
     paths:
       - opencontractserver/
       - config/
+      - walls/
     carryforward: true
 
 parsers:
@@ -99,6 +101,7 @@ component_management:
       paths:
         - opencontractserver/**
         - config/**
+        - walls/**
       flag_regexes:
         - backend.*
     - component_id: frontend
@@ -111,6 +114,8 @@ component_management:
 ignore:
   - "opencontractserver/tasks/data_extract_tasks.py"
   - "opencontractserver/tests/**"
+  - "walls/tests/**"
+  - "walls/testapp/**"
   - "**/migrations/**"
   - "opencontractserver/**/migrations/*.py"
   - "opencontractserver/*/migrations/*.py"

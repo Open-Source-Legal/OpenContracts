@@ -13,7 +13,6 @@ from django.contrib.postgres.constraints import ExclusionConstraint
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import models, transaction
 from django.utils import timezone
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 from pgvector.django import VectorField
 from tree_queries.models import TreeNode
 
@@ -24,6 +23,7 @@ from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.slug_utils import generate_unique_slug, sanitize_slug
 from opencontractserver.shared.utils import calc_oc_file_path
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser
