@@ -1,0 +1,1 @@
+- The Claude document and PII highlighters now default to Sonnet 4.6. Per-analyzer model overrides still take precedence.
