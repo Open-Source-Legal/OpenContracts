@@ -267,9 +267,13 @@ def get_users_with_perms(
     # ``only_with_perms_in`` narrows who is returned, not what is attached.
     user_rows = _only_perms(all_user_rows, ctype, only_with_perms_in)
     group_rows = _only_perms(all_group_rows, ctype, only_with_perms_in)
-    holders = Q(pk__in=user_rows.values("user_id"))
+    # A single IN over a UNION ALL lets the database start from the grants.
+    holder_ids = user_rows.values("user_id")
     if with_group_users:
-        holders |= Q(pk__in=group_member_ids(group_rows.values("group_id")))
+        holder_ids = holder_ids.union(
+            group_member_ids(group_rows.values("group_id")), all=True
+        )
+    holders = Q(pk__in=holder_ids)
     if with_superusers:
         holders |= Q(is_superuser=True)
     users = get_user_model().objects.filter(holders)
@@ -430,30 +434,30 @@ def _granted_q(
             if len(permission_ids) == 1
             else {"permission_id__in": permission_ids}
         )
-    granted = Q()
-    if user is not None:
-        granted |= Q(
-            pk__in=_granted_pks(
-                get_user_obj_perms_model(target), ctype, target, user=user, **scope
-            )
-        )
-        if use_groups:
-            granted |= Q(
-                pk__in=_granted_pks(
-                    get_group_obj_perms_model(target),
-                    ctype,
-                    target,
-                    group_id__in=user.groups.values("pk"),
-                    **scope,
-                )
-            )
-    else:
-        granted |= Q(
+    if user is None:
+        return Q(
             pk__in=_granted_pks(
                 get_group_obj_perms_model(target), ctype, target, group=group, **scope
             )
         )
-    return granted
+    keys = _granted_pks(
+        get_user_obj_perms_model(target), ctype, target, user=user, **scope
+    )
+    if use_groups:
+        # One IN over a UNION ALL, not an OR of two INs: the database can then
+        # start from the (few) grants and reach the rows through the primary
+        # key, instead of testing every row of the table against both sets.
+        keys = keys.union(
+            _granted_pks(
+                get_group_obj_perms_model(target),
+                ctype,
+                target,
+                group_id__in=user.groups.values("pk"),
+                **scope,
+            ),
+            all=True,
+        )
+    return Q(pk__in=keys)
 
 
 def get_objects_for_user(

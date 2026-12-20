@@ -1,5 +1,7 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
+from . import ethical_walls
+
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:
     from opencontractserver.conversations.models import (
@@ -65,6 +67,10 @@ def conversations(rows, user):
     allowed = Q(conversation_type=Kind.THREAD) & (direct | context)
     if getattr(user, "is_authenticated", False):
         allowed |= Q(conversation_type=Kind.CHAT) & direct
+    # A conversation about a walled-off matter goes with it, own or not.
+    allowed = ethical_walls.scoped(
+        allowed, user, corpus="chat_with_corpus", document="chat_with_document"
+    )
     return rows.filter(allowed).distinct().order_by("-created")
 
 
@@ -79,10 +85,16 @@ def messages(rows, user):
 
     allowed = Q(conversation__in=Conversation.objects.visible_to_user(user))
     if getattr(user, "is_authenticated", False):
-        allowed |= (
+        own = (
             Q(creator=user)
             | Q(pk__in=grant_ids(rows.model, user, action=P.READ))
             | Q(pk__in=grant_ids(rows.model, user, groups=True, action=P.READ))
+        )
+        allowed |= ethical_walls.scoped(
+            own,
+            user,
+            corpus="conversation__chat_with_corpus",
+            document="conversation__chat_with_document",
         )
         rows = rows.distinct()
     return rows.filter(allowed, deleted_at__isnull=True).order_by("created")

@@ -273,31 +273,47 @@ no signals and are not recorded; use `Wall.add_parties`, `Wall.remove_parties`,
 
 ## Performance
 
-Measured on PostgreSQL 16 against django-guardian 3.5.3; see
-`benchmarks/README.md` for the script and method.
+Measured against django-guardian 3.5.3 on PostgreSQL 16 with 200,000 rows per
+model (median of nine runs, database on the same machine). The script and
+method are in the `benchmarks/` directory of the
+[Django-Walls repository](https://github.com/Open-Source-Legal/Django-Walls).
 
-| Operation | django-guardian | Django Walls |
-| --- | --- | --- |
-| `assign_perm` (one grant) | 5 round trips | 1 |
-| Seven grants on one object | 35 round trips | 1 (`assign_perms`) |
-| `get_perms` / `has_perm`, first check of an object | 2 queries | 1 (+1 when walls are enforced and the user holds a grant) |
-| `get_objects_for_user`, several permissions required | loads every matching grant into Python | 1 query, evaluated by the database |
-| `get_users_with_perms(attach_perms=True)` | 1 + 2 per user | 4 in total |
-| `get_groups_with_perms(attach_perms=True)` | 3 | 1 |
-| Auto-prefetch, first check for a user | 2 queries per permission model in the project | 2 queries for the model being checked |
-| `clean_orphan_obj_perms` | 1 query per row | 1 query per content type and batch |
+| Operation | guardian queries | guardian ms | Walls queries | Walls ms | Faster by |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `assign_perm` x 200, direct tables | 1,200 | 330 | 200 | 43 | 7.7x |
+| `assign_perm` x 200, generic tables | 1,200 | 329 | 200 | 49 | 6.8x |
+| 7 permissions on each of 100 objects | 4,200 | 1,088 | 100 | 50 | 21.8x |
+| `get_perms`, first check of 200 objects | 400 | 453 | 200 | 386 | 1.2x |
+| `get_objects_for_user`, 1 permission, user + groups | 1 | 20.8 | 1 | 3.6 | 5.7x |
+| `get_objects_for_user`, 2 permissions required | 3 | 4.5 | 1 | 3.9 | 1.1x |
+| `get_objects_for_user`, generic tables | 1 | 26.4 | 1 | 3.8 | 6.9x |
+| Users and groups holding permissions on an object, with their permissions | 106 | 115 | 5 | 5.5 | 21x |
+
+Query counts are exact. Timings depend on the machine; with a database on
+another host, each query saved is also a network round trip saved.
 
 How:
 
-- Permission ids and the permission model for each target model are resolved
-  once per process, not on every call.
-- A single grant is one `INSERT ... ON CONFLICT ... RETURNING` where the
-  database supports it. Walls falls back to `get_or_create` when a permission
-  model has a custom `save()` or `pre_save`/`post_save` receivers, so those
-  keep running.
-- On generic tables the object key is converted to the target model's key type
-  inside a guarded `CASE`, so the outer query can use its primary-key index.
-  Guardian casts the outer key to text instead, which rules that index out.
+- **Lookups are remembered.** Permission ids and the permission model for each
+  target model are resolved once per process, not on every call.
+- **A grant is one statement.** `INSERT ... ON CONFLICT ... RETURNING` where
+  the database supports it. Walls falls back to `get_or_create` when a
+  permission model has a custom `save()` or `pre_save`/`post_save` receivers,
+  so those keep running. `assign_perms` grants a whole set in one statement.
+- **Lists start from the grants, not the table.** User and group grants are
+  combined in one `IN (... UNION ALL ...)`. The database can then walk from
+  the few grant rows to the objects through the primary key. An `OR` of two
+  `IN` subqueries, which guardian builds, makes it test every row.
+- **Generic tables keep the primary-key index usable.** The stored text key is
+  converted to the target model's key type inside a guarded `CASE`. Guardian
+  casts the outer key to text instead, which rules the index out.
+- **Reports are batched.** `get_users_with_perms(attach_perms=True)` takes four
+  queries however many users there are, where guardian takes two per user.
+- **Auto-prefetch is per model.** Guardian loads a user's grants from every
+  permission table in the project on the first check; Walls loads the model
+  being checked.
+- **Orphan cleanup** checks existence once per content type and batch, not
+  once per row.
 
 ## Settings
 

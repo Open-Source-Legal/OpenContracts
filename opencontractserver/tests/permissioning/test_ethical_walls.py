@@ -15,8 +15,9 @@ from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
-from opencontractserver.annotations.models import Annotation, AnnotationLabel
+from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.conversations.models import (
+    ChatMessage,
     Conversation,
     ConversationTypeChoices,
 )
@@ -181,6 +182,52 @@ class ScreenTests(EthicalWallCase):
         self.assertNotIn("Acme v. Beta", titles(self.conflicted))
         self.assertIn("Unrelated", titles(self.conflicted))
         self.assertIn("Acme v. Beta", titles(self.colleague))
+
+    def test_the_screened_users_own_work_on_the_matter_is_hidden_too(self):
+        """Authorship alone does not reach back over the wall."""
+        note = Note.objects.create(
+            title="My note",
+            content="privileged",
+            creator=self.conflicted,
+            document=self.document,
+            corpus=self.matter,
+        )
+        own_thread = Conversation.objects.create(
+            title="My thread",
+            creator=self.conflicted,
+            conversation_type=ConversationTypeChoices.THREAD,
+            chat_with_corpus=self.matter,
+        )
+        own_chat = Conversation.objects.create(
+            title="My chat",
+            creator=self.conflicted,
+            conversation_type=ConversationTypeChoices.CHAT,
+            chat_with_document=self.document,
+        )
+        message = ChatMessage.objects.create(
+            conversation=own_chat,
+            creator=self.conflicted,
+            msg_type="HUMAN",
+            content="what does clause 4 say?",
+        )
+        elsewhere = Note.objects.create(
+            title="Other note",
+            content="fine",
+            creator=self.conflicted,
+            document=self.other_document,
+            corpus=self.other_matter,
+        )
+        for row in (note, own_thread, own_chat, message):
+            with self.subTest(row=type(row).__name__):
+                self.assert_reach(self.conflicted, row, False)
+        self.assert_reach(self.conflicted, elsewhere, True)
+        self.assertFalse(note.user_can(self.conflicted, P.UPDATE))
+        self.assertTrue(elsewhere.user_can(self.conflicted, P.UPDATE))
+
+        self.wall.remove_parties(self.conflicted)
+        for row in (note, own_thread, own_chat, message):
+            with self.subTest(lifted=type(row).__name__):
+                self.assert_reach(self.conflicted, row, True)
 
     def test_lifting_the_wall_restores_access(self):
         self.wall.remove_parties(self.conflicted)

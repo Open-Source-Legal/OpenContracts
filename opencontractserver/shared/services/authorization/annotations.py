@@ -8,6 +8,7 @@ from django.db.models import BooleanField, Case, Q, Value, When
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
 from opencontractserver.types.enums import PermissionTypes as P
 
+from . import ethical_walls
 from .actions import INHERITED, allows
 from .corpuses import active_paths
 
@@ -450,7 +451,10 @@ def readable_parents(user, *, include_groups=True):
 def readable_notes(user, *, include_groups=True):
     allowed = readable_parents(user, include_groups=include_groups)
     if getattr(user, "is_authenticated", False):
-        allowed |= Q(creator=user)
+        # Authors keep their own notes, but not inside a walled-off matter.
+        allowed |= ethical_walls.scoped(
+            Q(creator=user), user, corpus="corpus", document="document"
+        )
     else:
         allowed &= Q(is_public=True)
     return allowed
@@ -478,7 +482,9 @@ def can_access_note(
     if not user.is_authenticated:
         return False
     if is_creator(user, note):
-        return True
+        return not ethical_walls.scope_walled(
+            user, note.corpus, note.document, request=request
+        )
     # Note writes deliberately do not inherit the corpus open-comment option.
     if note.document_id is None:
         return False
