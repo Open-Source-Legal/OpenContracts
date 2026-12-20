@@ -101,6 +101,38 @@ class DocumentTypeReadPermissionTests(TestCase):
         set_permissions_for_obj_to_user(self.other, doc, [])
         self.assertIsNone(query()["scoped"])
 
+    def test_invalid_corpus_scope_cannot_select_a_matching_numeric_id(self):
+        from config.graphql.schema import schema
+        from opencontractserver.utils.ids import to_global_id
+
+        corpus = Corpus.objects.create(title="Scoped", creator=self.owner)
+        doc, _, _ = corpus.add_document(document=self.private_doc, user=self.owner)
+        for scope in (
+            to_global_id("DocumentType", corpus.pk),
+            to_global_id("CorpusType", 2**63),
+            "invalid",
+        ):
+            with self.subTest(scope=scope):
+                result = schema.execute_sync(
+                    """query($d:ID!, $c:ID!, $scope:String!) {
+                        document(id:$d, corpusId:$c) { id }
+                        documents(inCorpusWithId:$scope) { totalCount }
+                        documentStats(inCorpusWithId:$scope) { totalDocs }
+                        corpusDocumentIds(inCorpusWithId:$scope)
+                    }""",
+                    variable_values={
+                        "d": to_global_id("DocumentType", doc.pk),
+                        "c": scope,
+                        "scope": scope,
+                    },
+                    context_value=_info_for(self.owner).context,
+                )
+                self.assertIsNone(result.errors)
+                self.assertIsNone(result.data["document"])
+                self.assertEqual(result.data["documents"]["totalCount"], 0)
+                self.assertEqual(result.data["documentStats"]["totalDocs"], 0)
+                self.assertEqual(result.data["corpusDocumentIds"], [])
+
     def test_anonymous_blocked_for_private_doc(self) -> None:
         with self.assertRaises(GraphQLError) as cm:
             DocumentType._assert_user_can_read(

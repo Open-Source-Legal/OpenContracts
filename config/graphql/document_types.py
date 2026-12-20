@@ -2165,12 +2165,12 @@ class DocumentType(Node):
         info: strawberry.Info,
         corpus_id: Annotated[strawberry.ID, strawberry.argument(name="corpusId")],
     ) -> bool:
-        from config.graphql.custom_resolvers import creation_corpus_id
+        from config.graphql.custom_resolvers import document_scope_corpus_id
         from opencontractserver.shared.services.authorization.annotations import (
             creation_paths,
         )
 
-        pk = creation_corpus_id(corpus_id)
+        pk = document_scope_corpus_id(corpus_id)
         if pk is None:
             return False
         projected = getattr(self, f"_can_create_annotations_{pk}", None)
