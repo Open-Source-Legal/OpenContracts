@@ -55,8 +55,9 @@ class WorkerDocumentUploadSerializer(serializers.Serializer):
         if embeddings is not None:
             try:
                 verify_worker_embeddings(embeddings)
-            except ValueError as exc:
-                raise serializers.ValidationError(str(exc)) from exc
+            except ValueError:
+                logger.warning("Invalid embeddings payload in metadata.", exc_info=True)
+                raise serializers.ValidationError("Invalid embeddings payload.")
 
         # Structured document metadata, if present, must be a JSON object —
         # it is stored verbatim on Document.custom_meta.
