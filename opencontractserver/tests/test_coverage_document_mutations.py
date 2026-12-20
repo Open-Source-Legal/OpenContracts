@@ -24,6 +24,7 @@ rather than re-derived per test:
   the service's own internal logic, which has its own test coverage.
 """
 
+from typing import Any
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -101,7 +102,7 @@ class UploadDocumentExtractLinkingTests(TestCase):
         self.graphene_client = Client(schema, context_value=TestContext(self.user))
 
     def _variables(self, **overrides):
-        variables = {
+        variables: dict[str, Any] = {
             "file": base_64_encode_bytes(b"Plain text upload content."),
             "filename": "extract_link.txt",
             "title": "Extract Link Doc",

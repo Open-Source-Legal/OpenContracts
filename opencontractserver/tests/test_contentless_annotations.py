@@ -1,7 +1,7 @@
 """Contentless structural annotations: parse-time filter and cleanup command."""
 
 from io import StringIO
-from typing import cast
+from typing import Any, cast
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
@@ -98,7 +98,7 @@ class ContentlessFilterTests(SimpleTestCase):
         self.assertEqual(kept[2]["parent_id"], "bullet")
 
     def test_non_structural_and_region_annotations_are_kept(self):
-        annotations = [
+        annotations: list[Any] = [
             {**_annot("user", NBSP), "structural": False},
             _annot("table", "\n\n", label="TABLE"),
             _annot("figure", "", label="SECTION", modalities=("IMAGE",)),
