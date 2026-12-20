@@ -167,7 +167,7 @@
     "@types/lodash.uniqueid": "^4.0.9",
     "@types/react-helmet-async": "^1.0.3",
     "@types/uuid": "^11.0.0",
-    "@vitest/coverage-istanbul": "^5.1.0",
+    "@vitest/coverage-istanbul": "^5.1.2",
     "dotenv": "^18.0.9",
     "fake-indexeddb": "^6.2.2",
     "husky": "^8.0.1",
@@ -176,7 +176,7 @@
     "playwright": "1.62.1",
     "prettier": "^3.9.10",
     "vite-plugin-istanbul": "^9.0.1",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "nyc": {
     "include": [
