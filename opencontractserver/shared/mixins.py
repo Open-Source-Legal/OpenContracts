@@ -70,6 +70,12 @@ class VectorSearchViaEmbeddingMixin:
         Returns a **list** (not a QuerySet) of model instances annotated
         with 'similarity_score'. Do not chain QuerySet methods on the result.
         """
+        from opencontractserver.utils.embedding_identity import search_configurations
+        from opencontractserver.utils.embedding_validation import usable_vector
+
+        if not usable_vector(query_vector):
+            return []
+
         dimension = len(query_vector)
         if dimension > HNSW_MAX_INDEXED_DIM:
             _logger.warning(
@@ -86,6 +92,9 @@ class VectorSearchViaEmbeddingMixin:
         base_qs = self.filter(  # type: ignore[attr-defined]
             **{
                 f"{self.EMBEDDING_RELATED_NAME}__embedder_path": embedder_path,
+                f"{self.EMBEDDING_RELATED_NAME}__configuration__in": search_configurations(
+                    embedder_path, dimension
+                ),
                 f"{vector_field}__isnull": False,
             }
         )
@@ -99,7 +108,13 @@ class VectorSearchViaEmbeddingMixin:
 
         # Let PostgreSQL sort and limit — HNSW index drives the scan.
         # Only top_k rows are materialized into Python, not the full table.
-        results = list(base_qs.order_by("_cosine_distance")[:top_k])
+        # A zero norm yields NaN, which PostgreSQL sorts above every finite
+        # distance. Drop it before slicing so it cannot become a perfect hit.
+        results = list(
+            base_qs.filter(_cosine_distance__lte=2.0).order_by("_cosine_distance")[
+                :top_k
+            ]
+        )
 
         # Convert distance to similarity score for each result
         # similarity = 1 - distance (clamped to 0-1 range)

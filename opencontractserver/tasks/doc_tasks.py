@@ -14,7 +14,6 @@ from celery.utils.log import get_task_logger
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import Q
 from django.utils import timezone
 from pydantic import validate_call
 
@@ -64,6 +63,8 @@ from opencontractserver.pipeline.utils import (
     get_component_by_name,
     get_components_by_mimetype,
 )
+from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.sources import export_rows
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,
     BoundingBoxPythonType,
@@ -694,7 +695,7 @@ def convert_document_to_pdf(self, user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "error": "Invalid user for conversion",
         }
-    if not document.user_can(user_obj, PermissionTypes.READ):
+    if not BaseService.user_has(document, user_obj, PermissionTypes.READ):
         logger.error(
             f"[SECURITY] [convert_document_to_pdf] user_id={user_id} lacks READ "
             f"permission on doc_id={doc_id}; refusing to convert."
@@ -831,7 +832,7 @@ def ingest_doc(self, user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "error": "Invalid user for ingest",
         }
-    if not document.user_can(user_obj, PermissionTypes.READ):
+    if not BaseService.user_has(document, user_obj, PermissionTypes.READ):
         logger.error(
             f"[SECURITY] [ingest_doc] user_id={user_id} lacks READ "
             f"permission on doc_id={doc_id}; refusing to process. "
@@ -1062,7 +1063,7 @@ def burn_doc_annotations(
     analysis_ids: list[int] | None = None,
     annotation_filter_mode: str = "CORPUS_LABELSET_ONLY",
     *,
-    export_id: int | None = None,
+    export_id: int,
 ) -> tuple[
     str,
     str,
@@ -1089,19 +1090,18 @@ def burn_doc_annotations(
     """
     from opencontractserver.types.enums import AnnotationFilterMode
 
-    if export_id is not None:
-        _, corpus, document = UserExportService.get_document_context(
-            export_id, corpus_id, doc_id
-        )
-        corpus_id, doc_id = corpus.pk, document.pk
+    export, corpus, document = UserExportService.get_document_context(
+        export_id, corpus_id, doc_id
+    )
 
     # Convert string to enum
     filter_mode_enum = AnnotationFilterMode(annotation_filter_mode)
 
     return build_document_export(
         label_lookups=label_lookups,
-        doc_id=doc_id,
-        corpus_id=corpus_id,
+        user=export.creator,
+        doc_id=document.pk,
+        corpus_id=corpus.pk,
         analysis_ids=analysis_ids,
         annotation_filter_mode=filter_mode_enum,
     )
@@ -1115,7 +1115,7 @@ def convert_doc_to_funsd(
     analysis_ids: list[int] | None = None,
     annotation_filter_mode: str = AnnotationFilterMode.CORPUS_LABELSET_ONLY.value,
     *,
-    export_id: int | None = None,
+    export_id: int,
 ) -> tuple[int, dict[int, list[FunsdAnnotationType]], list[tuple[int, str, str]]]:
     def pawls_token_to_funsd_token(pawls_token: PawlsTokenPythonType) -> FunsdTokenType:
         pawls_xleft = pawls_token["x"]
@@ -1130,52 +1130,14 @@ def convert_doc_to_funsd(
         }
         return funsd_token
 
-    if export_id is None:
-        doc = Document.objects.get(id=doc_id)
-    else:
-        export, corpus, doc = UserExportService.get_document_context(
-            export_id, corpus_id, doc_id
-        )
-        user_id = cast(int, export.creator_id)  # Context requires a stored requester.
-        corpus_id, doc_id = corpus.pk, doc.pk
-
+    export, corpus, doc = UserExportService.get_document_context(
+        export_id, corpus_id, doc_id
+    )
+    user_id = cast(int, export.creator_id)
     annotation_map: dict[int, list[FunsdAnnotationType]] = {}
-
-    # Modify the annotation query to respect filter mode
-    doc_annotations = Annotation.objects.filter(document_id=doc_id, corpus_id=corpus_id)
-
-    if annotation_filter_mode == AnnotationFilterMode.ANALYSES_ONLY.value:
-        if analysis_ids:
-            doc_annotations = doc_annotations.filter(analysis_id__in=analysis_ids)
-        else:
-            doc_annotations = Annotation.objects.none()
-    elif (
-        annotation_filter_mode
-        == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES.value
-    ):
-        label_pks_in_corpus = (
-            Annotation.objects.filter(corpus_id=corpus_id)
-            .values_list("annotation_label_id", flat=True)
-            .distinct()
-        )
-        if analysis_ids:
-            doc_annotations = doc_annotations.filter(
-                Q(annotation_label_id__in=label_pks_in_corpus)
-                | Q(analysis_id__in=analysis_ids)
-            )
-        else:
-            doc_annotations = doc_annotations.filter(
-                annotation_label_id__in=label_pks_in_corpus
-            )
-    else:  # CORPUS_LABELSET_ONLY
-        label_pks_in_corpus = (
-            Annotation.objects.filter(corpus_id=corpus_id)
-            .values_list("annotation_label_id", flat=True)
-            .distinct()
-        )
-        doc_annotations = doc_annotations.filter(
-            annotation_label_id__in=label_pks_in_corpus
-        )
+    doc_annotations = export_rows(
+        Annotation, export.creator, corpus.pk, analysis_ids, annotation_filter_mode
+    ).filter(document=doc)
 
     token_annotations = doc_annotations.filter(
         annotation_label__label_type=TOKEN_LABEL,
@@ -1476,7 +1438,7 @@ def retry_document_processing(user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "message": "Document not found",
         }
-    if not document_obj.user_can(user_obj, PermissionTypes.UPDATE):
+    if not BaseService.user_has(document_obj, user_obj, PermissionTypes.UPDATE):
         logger.error(
             f"[SECURITY] [retry_document_processing] user_id={user_id} "
             f"lacks UPDATE permission on doc_id={doc_id}; refusing to retry."

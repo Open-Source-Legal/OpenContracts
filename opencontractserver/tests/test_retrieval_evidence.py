@@ -16,6 +16,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
 )
 from opencontractserver.llms.vector_stores.pydantic_ai_vector_stores import (
     PydanticAIAnnotationVectorStore,
+    PydanticAIVectorSearchResponse,
 )
 
 
@@ -96,7 +97,7 @@ class RetrievalEvidenceTests(TestCase):
                 corpus_wide=True,
                 search_mode="fts",
                 character_budget=9,
-                disable_reranking=True
+                disable_reranking=True,
             )
         self.assertEqual(search.call_args.args[0].mode, "fts")
         self.assertEqual(report.annotation_ids, [first.pk, self.hit.pk])
@@ -114,8 +115,92 @@ class RetrievalEvidenceTests(TestCase):
                 query_text="payment",
                 top_k=3,
                 search_mode="fts",
-                disable_reranking=True
+                disable_reranking=True,
             )
         lookup.assert_not_called()
         self.assertEqual(result.spans, [(12, 23)])
         self.assertEqual(result.document_ids, [self.doc.pk])
+
+    def test_standalone_document_resolves_only_the_selected_copy(self):
+        store = CoreAnnotationVectorStore(
+            document_id=self.doc.pk, user_id=self.user.pk, embedder_path="fake"
+        )
+        hits = [VectorSearchResult(annotation=self.hit)]
+        response = PydanticAIVectorSearchResponse.from_core_results(hits, store=store)
+        row = response.results[0]
+        self.assertEqual(row["document_id"], self.doc.pk)
+        self.assertEqual(row["document_title"], self.doc.title)
+        self.assertIsNone(row["document_version"])
+        self.assertIsNone(row["corpus_id"])
+
+    def test_stale_results_lose_unresolvable_structural_evidence(self):
+        hits = [VectorSearchResult(annotation=self.hit)]
+        store = CoreAnnotationVectorStore(**self.scope)
+
+        def resolve():
+            return PydanticAIVectorSearchResponse.from_core_results(
+                hits, store=store
+            ).results
+
+        store.user_id = -1
+        self.assertEqual(resolve(), [])
+        store.user_id = self.user.pk
+        self.assertEqual(len(resolve()), 1)
+        DocumentPath.objects.filter(document=self.doc).update(is_deleted=True)
+        self.assertEqual(resolve(), [])
+
+    def test_active_and_readable_must_be_the_same_copy(self):
+        owner = get_user_model().objects.create_user(username="copy-owner")
+        private = Document.objects.create(
+            title="Private copy",
+            creator=owner,
+            structural_annotation_set=self.doc.structural_annotation_set,
+        )
+        DocumentPath.objects.create(
+            document=private,
+            corpus=self.corpus,
+            path="/private.txt",
+            version_number=1,
+            is_current=True,
+            creator=owner,
+        )
+        store = PydanticAIAnnotationVectorStore(**self.scope)
+        page = store.search_sync(query_text="payment", mode="fts")
+        self.assertEqual([row["document_id"] for row in page.results], [self.doc.pk])
+        DocumentPath.objects.filter(document=self.doc).update(is_deleted=True)
+        report = probe_retrieval(
+            **self.scope,
+            document_id=self.doc.pk,
+            corpus_wide=True,
+            query_text="payment",
+            top_k=3,
+            search_mode="fts",
+        )
+        self.assertEqual(report.annotation_ids, [])
+
+    def test_budget_skips_invalid_offsets_and_stops_at_exact_boundary(self):
+        hits = [
+            VectorSearchResult(
+                annotation=Annotation(
+                    document=self.doc, json={"start": start, "end": end}
+                )
+            )
+            for start, end in ((True, 3), (-1, 1), (7, 7), (4, 9), (8, 16))
+        ]
+        with patch.object(CoreAnnotationVectorStore, "search", return_value=hits):
+            result = probe_retrieval(
+                **self.scope,
+                document_id=self.doc.pk,
+                query_text="due",
+                top_k=5,
+                character_budget=5,
+            )
+        self.assertEqual(result.spans, [(4, 9)])
+        with self.assertRaisesRegex(ValueError, "character_budget"):
+            probe_retrieval(
+                **self.scope,
+                document_id=self.doc.pk,
+                query_text="due",
+                top_k=5,
+                character_budget=0,
+            )

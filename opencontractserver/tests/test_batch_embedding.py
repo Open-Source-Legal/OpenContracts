@@ -201,6 +201,21 @@ class TestBatchEmbedTextAnnotations(unittest.TestCase):
     def _make_result(self):
         return {"succeeded": 0, "failed": 0, "skipped": 0, "errors": []}
 
+    def test_bad_provider_vectors_do_not_overwrite_or_shift_siblings(self):
+        annotations = [_make_mock_annotation(i, "text") for i in range(4)]
+        embedder = DummyEmbedder384()
+        result = self._make_result()
+        with patch.object(
+            embedder,
+            "embed_texts_batch",
+            return_value=[[1.0] * 768, [0.0] * 384, [float("nan")] * 384, [1.0] * 384],
+        ):
+            _batch_embed_text_annotations(annotations, embedder, "test", 50, result)
+        self.assertEqual((result["failed"], result["succeeded"]), (3, 1))
+        for annotation in annotations[:3]:
+            annotation.add_embedding.assert_not_called()
+        annotations[3].add_embedding.assert_called_once()
+
     def test_basic_batch(self):
         """All annotations embedded successfully."""
         annots = [

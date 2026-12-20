@@ -1,10 +1,5 @@
-import React, {
-  useState,
-  useMemo,
-  useEffect,
-  useRef,
-  useCallback,
-} from "react";
+import { useAnnotationAccess } from "../context/useAnnotationAccess";
+import React, { useState, useMemo, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import styled, { css } from "styled-components";
 import { OS_LEGAL_COLORS } from "../../../assets/configurations/osLegalStyles";
@@ -40,7 +35,6 @@ import { useSelectedDocument } from "../context/DocumentAtom";
 import { DocTypeAnnotation } from "../types/annotations";
 import {
   useAddDocTypeAnnotation,
-  useDeleteDocTypeAnnotation,
   usePdfAnnotations,
 } from "../hooks/AnnotationHooks";
 import { useReactiveVar } from "@apollo/client";
@@ -98,7 +92,6 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
   const [newLabelDescription, setNewLabelDescription] = useState("");
   const [newLabelsetTitle, setNewLabelsetTitle] = useState("");
   const [newLabelsetDescription, setNewLabelsetDescription] = useState("");
-  const [showNoLabelsMessage, setShowNoLabelsMessage] = useState(false);
 
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -113,16 +106,14 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
     setCorpus,
   } = useCorpusState();
   const { pdfAnnotations } = usePdfAnnotations();
-  const deleteDocTypeAnnotation = useDeleteDocTypeAnnotation();
   const createDocTypeAnnotation = useAddDocTypeAnnotation();
 
   const selected_extract = useReactiveVar(selectedExtract);
   const selected_analysis = useReactiveVar(selectedAnalysis);
-  const isReadOnlyMode =
-    readOnly ||
-    Boolean(selected_analysis) ||
-    Boolean(selected_extract) ||
-    !canUpdateCorpus;
+  const { canCreate } = useAnnotationAccess(
+    readOnly || Boolean(selected_analysis) || Boolean(selected_extract)
+  );
+  const isReadOnlyMode = !canCreate;
 
   const doc_annotations = pdfAnnotations.docTypes;
 
@@ -197,6 +188,7 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
 
   // Handle creating a new label (with optional labelset creation)
   const handleCreateLabel = async (includeNewLabelset: boolean = false) => {
+    if (!canUpdateCorpus || isReadOnlyMode) return;
     if (!newLabelText.trim()) {
       toast.error("Please enter a label name");
       return;
@@ -300,22 +292,6 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
     }
   };
 
-  // Handle doc type label toggle
-  const handleDocLabelToggle = useCallback(
-    (label: AnnotationLabelType) => {
-      const existingAnnotation = doc_annotations.find(
-        (ann) => ann.annotationLabel.id === label.id
-      );
-
-      if (existingAnnotation) {
-        deleteDocTypeAnnotation(existingAnnotation.id);
-      } else {
-        createDocTypeAnnotation(label);
-      }
-    },
-    [doc_annotations, createDocTypeAnnotation, deleteDocTypeAnnotation]
-  );
-
   // Mouse handlers
   const handleMouseEnter = (): void => {
     if (isMobile || isReadOnlyMode) return;
@@ -338,13 +314,6 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
     if (!isMobile) return;
     setIsExpanded(!isExpanded);
   };
-
-  // Check for no labels condition and show message
-  useEffect(() => {
-    if (!hasLabelset && isExpanded && !readOnly) {
-      setShowNoLabelsMessage(true);
-    }
-  }, [hasLabelset, isExpanded, readOnly]);
 
   // Hide controls when needed - but show in read-only mode for tests
   if (hideControls && !readOnly) return null;
@@ -428,7 +397,7 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
         </motion.div>
 
         <AnimatePresence>
-          {isExpanded && (
+          {isExpanded && canCreate && (
             <motion.div
               className="labels-menu"
               data-testid="label-selector-dropdown"
@@ -441,7 +410,11 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
                 <Search size={16} className="search-icon" />
                 <input
                   type="text"
-                  placeholder="Search or create label..."
+                  placeholder={
+                    canUpdateCorpus
+                      ? "Search or create label..."
+                      : "Search labels..."
+                  }
                   value={searchTerm}
                   onChange={(e) => setSearchTerm(e.target.value)}
                   className="search-input"
@@ -450,7 +423,7 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
               </div>
 
               {/* Show message if no labelset exists */}
-              {!hasLabelset && !readOnly && (
+              {!hasLabelset && canUpdateCorpus && (
                 <div className="no-labelset-message">
                   <AlertCircle size={16} />
                   <span>No labelset configured</span>
@@ -495,7 +468,7 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
                           {label.text}
                         </button>
                       ))
-                    ) : searchTerm ? (
+                    ) : searchTerm && canUpdateCorpus ? (
                       <button
                         className="create-label-button"
                         onClick={() => {
@@ -516,25 +489,20 @@ export const EnhancedLabelSelector: React.FC<EnhancedLabelSelectorProps> = ({
                   {filteredDocLabelChoices.length > 0 && (
                     <div className="label-section">
                       <div className="section-title">Document Labels</div>
-                      {filteredDocLabelChoices.map((label) => {
-                        const isApplied = existingDocLabels.includes(label.id);
-                        return (
-                          <button
-                            key={label.id}
-                            onClick={() => handleDocLabelToggle(label)}
-                            className={`label-option ${
-                              isApplied ? "active" : ""
-                            }`}
-                          >
-                            <FileText
-                              size={16}
-                              className="doc-icon"
-                              style={{ color: label.color || "#6b7280" }}
-                            />
-                            {label.text}
-                          </button>
-                        );
-                      })}
+                      {filteredDocLabelChoices.map((label) => (
+                        <button
+                          key={label.id}
+                          onClick={() => createDocTypeAnnotation(label)}
+                          className="label-option"
+                        >
+                          <FileText
+                            size={16}
+                            className="doc-icon"
+                            style={{ color: label.color || "#6b7280" }}
+                          />
+                          {label.text}
+                        </button>
+                      ))}
                     </div>
                   )}
                 </>

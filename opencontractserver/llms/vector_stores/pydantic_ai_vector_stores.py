@@ -78,10 +78,19 @@ class PydanticAIVectorSearchResponse(BaseModel):
         from opencontractserver.llms.vector_stores.evidence import structural_sources
 
         sources = structural_sources(store, results) if store is not None else {}
-        formatted_results = []
-        for rank, result in enumerate(results, start=1):
+        formatted_results: list[dict[str, Any]] = []
+        for result in results:
+            if (
+                store is not None
+                and (store.corpus_id is not None or store.document_id is not None)
+                and result.annotation.document_id is None
+                and result.annotation.structural_set_id is not None
+                and result.annotation.structural_set_id not in sources
+            ):
+                # Access or path membership may have changed since retrieval.
+                continue
             formatted_result: dict[str, Any] = {
-                "rank": rank,
+                "rank": len(formatted_results) + 1,
                 "annotation_id": result.annotation.id,
                 "content": result.annotation.raw_text,
                 "document_id": result.annotation.document_id,

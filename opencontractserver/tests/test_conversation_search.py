@@ -26,6 +26,7 @@ from opencontractserver.llms.vector_stores.core_conversation_vector_stores impor
     CoreConversationVectorStore,
     VectorSearchQuery,
 )
+from opencontractserver.tests import embedding_fixtures
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
     PermissionTypes,
@@ -135,9 +136,10 @@ class ConversationVectorSearchTest(TestCase):
         """Create a mock embedding for a conversation."""
         Embedding.objects.create(
             conversation=conversation,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=vector,
             creator=conversation.creator,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     def test_conversation_has_embedding_mixin(self):
@@ -148,13 +150,21 @@ class ConversationVectorSearchTest(TestCase):
 
         # Test add_embedding
         test_vector = [0.5] * 384
-        embedding = self.conv1.add_embedding("test/new-embedder", test_vector)
+        embedding = self.conv1.add_embedding(
+            embedding_fixtures.ALTERNATE_PATH,
+            test_vector,
+            configuration=embedding_fixtures.fingerprint(
+                embedding_fixtures.ALTERNATE_PATH
+            ),
+        )
         self.assertIsNotNone(embedding)
         assert embedding is not None
         self.assertEqual(embedding.conversation_id, self.conv1.pk)
 
         # Test get_embedding
-        retrieved_vector = self.conv1.get_embedding("test/new-embedder", 384)
+        retrieved_vector = self.conv1.get_embedding(
+            embedding_fixtures.ALTERNATE_PATH, 384
+        )
         assert retrieved_vector is not None
         self.assertEqual(len(retrieved_vector), 384)
 
@@ -166,7 +176,7 @@ class ConversationVectorSearchTest(TestCase):
         # Perform search
         results = Conversation.objects.search_by_embedding(
             query_vector=query_vector,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             top_k=2,
         )
 
@@ -184,7 +194,7 @@ class ConversationVectorSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         # Create search query
@@ -212,7 +222,7 @@ class ConversationVectorSearchTest(TestCase):
         # Test without corpus filter to verify all user's conversations are visible
         store_no_filter = CoreConversationVectorStore(
             user_id=self.user.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         results_all = store_no_filter.search(query)
@@ -229,7 +239,7 @@ class ConversationVectorSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -251,7 +261,7 @@ class ConversationVectorSearchTest(TestCase):
             user_id=self.user.id,
             corpus_id=self.corpus.id,
             conversation_type="thread",
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -280,7 +290,7 @@ class ConversationVectorSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -299,7 +309,7 @@ class ConversationVectorSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -323,7 +333,7 @@ class ConversationVectorSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -398,9 +408,10 @@ class MessageVectorSearchTest(TestCase):
         """Create a mock embedding for a message."""
         Embedding.objects.create(
             message=message,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=vector,
             creator=message.creator,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     def test_message_has_embedding_mixin(self):
@@ -411,13 +422,21 @@ class MessageVectorSearchTest(TestCase):
 
         # Test add_embedding
         test_vector = [0.5] * 384
-        embedding = self.msg1.add_embedding("test/new-embedder", test_vector)
+        embedding = self.msg1.add_embedding(
+            embedding_fixtures.ALTERNATE_PATH,
+            test_vector,
+            configuration=embedding_fixtures.fingerprint(
+                embedding_fixtures.ALTERNATE_PATH
+            ),
+        )
         self.assertIsNotNone(embedding)
         assert embedding is not None
         self.assertEqual(embedding.message_id, self.msg1.pk)
 
         # Test get_embedding
-        retrieved_vector = self.msg1.get_embedding("test/new-embedder", 384)
+        retrieved_vector = self.msg1.get_embedding(
+            embedding_fixtures.ALTERNATE_PATH, 384
+        )
         assert retrieved_vector is not None
         self.assertEqual(len(retrieved_vector), 384)
 
@@ -427,7 +446,7 @@ class MessageVectorSearchTest(TestCase):
 
         results = ChatMessage.objects.search_by_embedding(
             query_vector=query_vector,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             top_k=2,
         )
 
@@ -444,7 +463,7 @@ class MessageVectorSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -468,7 +487,7 @@ class MessageVectorSearchTest(TestCase):
             user_id=self.user.id,
             corpus_id=self.corpus.id,
             msg_type="HUMAN",
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -491,7 +510,7 @@ class MessageVectorSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             conversation_id=self.conversation.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -510,7 +529,7 @@ class MessageVectorSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -534,7 +553,7 @@ class MessageVectorSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -558,7 +577,7 @@ class MessageVectorSearchMissingUserTest(SimpleTestCase):
             patch(
                 "opencontractserver.llms.vector_stores."
                 "core_conversation_vector_stores.get_embedder",
-                return_value=(None, "test/embedder"),
+                return_value=(None, embedding_fixtures.PATH),
             ),
             patch("django.contrib.auth.get_user_model") as mock_get_user_model,
         ):
@@ -568,7 +587,7 @@ class MessageVectorSearchMissingUserTest(SimpleTestCase):
 
             store = CoreChatMessageVectorStore(
                 user_id=missing_user_id,
-                embedder_path="test/embedder",
+                embedder_path=embedding_fixtures.PATH,
             )
             query = VectorSearchQuery(
                 query_embedding=[0.1] * 384,
@@ -620,16 +639,18 @@ class GraphQLConversationSearchTest(TestCase):
         # Create embeddings
         Embedding.objects.create(
             conversation=self.conversation,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         Embedding.objects.create(
             message=self.message,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.2] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     def test_search_conversations_query(self):
@@ -866,9 +887,10 @@ class GraphQLConversationSearchTest(TestCase):
 
         Embedding.objects.create(
             conversation=doc_conv,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.3] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         query = """
@@ -1098,9 +1120,10 @@ class ConversationPermissionTest(TestCase):
         ]:
             Embedding.objects.create(
                 conversation=conv,
-                embedder_path="test/embedder",
+                embedder_path=embedding_fixtures.PATH,
                 vector_384=[0.1] * 384,
                 creator=conv.creator,
+                configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
             )
 
     def test_creator_sees_own_conversations(self):
@@ -1108,7 +1131,7 @@ class ConversationPermissionTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user1.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1132,7 +1155,7 @@ class ConversationPermissionTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user2.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1161,7 +1184,7 @@ class ConversationPermissionTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user2.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1183,7 +1206,7 @@ class ConversationPermissionTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user2.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1212,7 +1235,7 @@ class ConversationPermissionTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.superuser.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1250,7 +1273,7 @@ class ConversationPermissionTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=None,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1280,7 +1303,7 @@ class ConversationPermissionTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user1.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1324,9 +1347,10 @@ class SearchConversationsResolverCoverageTest(TestCase):
         # Create embedding for the conversation
         Embedding.objects.create(
             conversation=self.conv,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         self.graphene_client = Client(schema, context_value=TestContext(self.user))
@@ -1660,15 +1684,17 @@ class MessagePermissionTest(TestCase):
         # Create embeddings
         Embedding.objects.create(
             message=self.private_msg1,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user1,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
         Embedding.objects.create(
             message=self.public_msg1,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.2] * 384,
             creator=self.user1,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     def test_message_search_inherits_conversation_visibility(self):
@@ -1677,7 +1703,7 @@ class MessagePermissionTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user2.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1699,7 +1725,7 @@ class MessagePermissionTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user1.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1757,16 +1783,18 @@ class AsyncConversationSearchTest(TestCase):
         # Create embeddings
         Embedding.objects.create(
             conversation=self.conversation1,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         Embedding.objects.create(
             conversation=self.conversation2,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.2] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     @pytest.mark.asyncio
@@ -1775,7 +1803,7 @@ class AsyncConversationSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1805,7 +1833,7 @@ class AsyncConversationSearchTest(TestCase):
             user_id=self.user.id,
             corpus_id=self.corpus.id,
             conversation_type="thread",
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1824,7 +1852,7 @@ class AsyncConversationSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=99999,  # Non-existent user
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1843,7 +1871,7 @@ class AsyncConversationSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1862,7 +1890,7 @@ class AsyncConversationSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1887,7 +1915,7 @@ class AsyncConversationSearchTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1946,16 +1974,18 @@ class AsyncMessageSearchTest(TestCase):
         # Create embeddings
         Embedding.objects.create(
             message=self.message1,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         Embedding.objects.create(
             message=self.message2,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.2] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     @pytest.mark.asyncio
@@ -1964,7 +1994,7 @@ class AsyncMessageSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -1994,7 +2024,7 @@ class AsyncMessageSearchTest(TestCase):
             user_id=self.user.id,
             corpus_id=self.corpus.id,
             msg_type="HUMAN",
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -2014,7 +2044,7 @@ class AsyncMessageSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             conversation_id=self.conversation.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -2034,7 +2064,7 @@ class AsyncMessageSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=99999,  # Non-existent user
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -2053,7 +2083,7 @@ class AsyncMessageSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -2078,7 +2108,7 @@ class AsyncMessageSearchTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -2127,7 +2157,7 @@ class VectorStoreEdgeCasesTest(TestCase):
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             embed_dim=512,  # Invalid dimension
         )
 
@@ -2139,7 +2169,7 @@ class VectorStoreEdgeCasesTest(TestCase):
         store = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             embed_dim=999,  # Invalid dimension
         )
 
@@ -2170,16 +2200,17 @@ class VectorStoreEdgeCasesTest(TestCase):
 
         Embedding.objects.create(
             conversation=conv,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         # Create store with document_id filter
         store = CoreConversationVectorStore(
             user_id=self.user.id,
             document_id=doc.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         query = VectorSearchQuery(
@@ -2199,7 +2230,7 @@ class VectorStoreEdgeCasesTest(TestCase):
         store_include = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             exclude_deleted=False,
         )
 
@@ -2210,7 +2241,7 @@ class VectorStoreEdgeCasesTest(TestCase):
         store_default = CoreChatMessageVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
         )
 
         self.assertEqual(store_default.exclude_deleted, True)
@@ -2421,15 +2452,16 @@ class EmbeddingDimensionTest(TestCase):
         # Create 768-dimensional embedding
         Embedding.objects.create(
             conversation=conv,
-            embedder_path="test/embedder-768",
+            embedder_path=embedding_fixtures.PATH_768,
             vector_768=[0.1] * 768,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH_768),
         )
 
         # Search with 768-dimensional vector
         results = Conversation.objects.search_by_embedding(
             query_vector=[0.1] * 768,
-            embedder_path="test/embedder-768",
+            embedder_path=embedding_fixtures.PATH_768,
             top_k=10,
         )
 
@@ -2453,15 +2485,16 @@ class EmbeddingDimensionTest(TestCase):
         # Create 1536-dimensional embedding
         Embedding.objects.create(
             conversation=conv,
-            embedder_path="test/embedder-1536",
+            embedder_path=embedding_fixtures.PATH_1536,
             vector_1536=[0.1] * 1536,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH_1536),
         )
 
         # Search with 1536-dimensional vector
         results = Conversation.objects.search_by_embedding(
             query_vector=[0.1] * 1536,
-            embedder_path="test/embedder-1536",
+            embedder_path=embedding_fixtures.PATH_1536,
             top_k=10,
         )
 
@@ -2485,15 +2518,16 @@ class EmbeddingDimensionTest(TestCase):
         # Create 3072-dimensional embedding
         Embedding.objects.create(
             conversation=conv,
-            embedder_path="test/embedder-3072",
+            embedder_path=embedding_fixtures.PATH_3072,
             vector_3072=[0.1] * 3072,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH_3072),
         )
 
         # Search with 3072-dimensional vector
         results = Conversation.objects.search_by_embedding(
             query_vector=[0.1] * 3072,
-            embedder_path="test/embedder-3072",
+            embedder_path=embedding_fixtures.PATH_3072,
             top_k=10,
         )
 
@@ -2524,15 +2558,16 @@ class EmbeddingDimensionTest(TestCase):
         # Create 768-dimensional embedding
         Embedding.objects.create(
             message=message,
-            embedder_path="test/embedder-768",
+            embedder_path=embedding_fixtures.PATH_768,
             vector_768=[0.1] * 768,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH_768),
         )
 
         # Search with 768-dimensional vector
         results = ChatMessage.objects.search_by_embedding(
             query_vector=[0.1] * 768,
-            embedder_path="test/embedder-768",
+            embedder_path=embedding_fixtures.PATH_768,
             top_k=10,
         )
 
@@ -2563,15 +2598,16 @@ class EmbeddingDimensionTest(TestCase):
         # Create 1536-dimensional embedding
         Embedding.objects.create(
             message=message,
-            embedder_path="test/embedder-1536",
+            embedder_path=embedding_fixtures.PATH_1536,
             vector_1536=[0.1] * 1536,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH_1536),
         )
 
         # Search with 1536-dimensional vector
         results = ChatMessage.objects.search_by_embedding(
             query_vector=[0.1] * 1536,
-            embedder_path="test/embedder-1536",
+            embedder_path=embedding_fixtures.PATH_1536,
             top_k=10,
         )
 
@@ -2602,15 +2638,16 @@ class EmbeddingDimensionTest(TestCase):
         # Create 3072-dimensional embedding
         Embedding.objects.create(
             message=message,
-            embedder_path="test/embedder-3072",
+            embedder_path=embedding_fixtures.PATH_3072,
             vector_3072=[0.1] * 3072,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH_3072),
         )
 
         # Search with 3072-dimensional vector
         results = ChatMessage.objects.search_by_embedding(
             query_vector=[0.1] * 3072,
-            embedder_path="test/embedder-3072",
+            embedder_path=embedding_fixtures.PATH_3072,
             top_k=10,
         )
 
@@ -2623,7 +2660,7 @@ class EmbeddingDimensionTest(TestCase):
         with self.assertRaises(ValueError) as ctx:
             Conversation.objects.search_by_embedding(
                 query_vector=[0.1] * 512,  # Invalid dimension
-                embedder_path="test/embedder",
+                embedder_path=embedding_fixtures.PATH,
                 top_k=10,
             )
 
@@ -2634,7 +2671,7 @@ class EmbeddingDimensionTest(TestCase):
         with self.assertRaises(ValueError) as ctx:
             ChatMessage.objects.search_by_embedding(
                 query_vector=[0.1] * 999,  # Invalid dimension
-                embedder_path="test/embedder",
+                embedder_path=embedding_fixtures.PATH,
                 top_k=10,
             )
 
@@ -2783,9 +2820,10 @@ class GraphQLResolverEdgeCasesTest(TestCase):
 
         Embedding.objects.create(
             conversation=self.conv,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         # Create message with embedding
@@ -2798,9 +2836,10 @@ class GraphQLResolverEdgeCasesTest(TestCase):
 
         Embedding.objects.create(
             message=self.msg,
-            embedder_path="test/embedder",
+            embedder_path=embedding_fixtures.PATH,
             vector_384=[0.2] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
     def test_search_conversations_without_corpus_or_document_id(self):

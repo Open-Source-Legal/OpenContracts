@@ -165,7 +165,7 @@ def _annotation_char_span(annotation: Annotation) -> Span | None:
         return None
     start = payload.get("start")
     end = payload.get("end")
-    if not isinstance(start, int) or not isinstance(end, int):
+    if type(start) is not int or type(end) is not int:
         return None
     if start < 0 or end <= start:
         return None

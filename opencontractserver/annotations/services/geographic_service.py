@@ -3,12 +3,7 @@
 Surfaces aggregated pin data for the map UI (#1820 / #1821) without leaking
 the underlying annotation rows. Two visibility modes:
 
-* ``aggregate_for_corpus`` — corpus-scoped. Routes through
-  :class:`CorpusDocumentService.get_corpus_documents_visible_to_user` so a
-  private document inside a public/shared corpus does NOT contribute pins
-  to a user who lacks document-level READ. This matches the user-facing
-  ``MIN(document, corpus)`` semantic documented in
-  ``docs/permissioning/consolidated_permissioning_guide.md``.
+* ``aggregate_for_corpus`` includes active documents in a readable corpus.
 * ``aggregate_global`` — global Discover surface. Uses
   ``Annotation.objects.visible_to_user(user)`` so per-row visibility rules
   apply uniformly across every corpus the viewer can read.
@@ -376,12 +371,6 @@ class GeographicAnnotationService(BaseService):
     ) -> list[GeographicPin]:
         """Return pins for ``corpus``, filtered to documents visible to ``user``.
 
-        Visibility: routes through
-        :meth:`CorpusDocumentService.get_corpus_documents_visible_to_user`
-        (issue #1682, ``_visible_to_user`` variant) so a private document
-        inside a public/shared corpus does NOT contribute pins to a user
-        who lacks document-level READ.
-
         Returns an empty list (NOT raise) when the user cannot read the
         corpus — keeps the surface IDOR-safe (same response as an empty
         corpus / unrecognised id).
@@ -394,7 +383,7 @@ class GeographicAnnotationService(BaseService):
         # returning [].
         _validate_label_types(label_types)
 
-        visible_docs = CorpusDocumentService.get_corpus_documents_visible_to_user(
+        visible_docs = CorpusDocumentService.get_corpus_documents(
             user=user, corpus=corpus, request=request
         )
 

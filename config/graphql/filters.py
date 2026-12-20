@@ -11,6 +11,7 @@ from django.db.models import Q, QuerySet
 from django_filters import OrderingFilter
 from django_filters import rest_framework as filters
 
+from config.graphql.custom_resolvers import document_scope_corpus_id
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.annotations.models import (
     Annotation,
@@ -663,11 +664,26 @@ class DocumentFilter(django_filters.FilterSet):
     text_search = filters.CharFilter(method="naive_text_search")
     include_caml = filters.BooleanFilter(method="handle_include_caml")
 
+    def _visible_annotations(self) -> QuerySet:
+        from opencontractserver.shared.services.base import BaseService
+
+        rows = BaseService.filter_visible(
+            Annotation, getattr(self.request, "user", None), request=self.request
+        )
+        corpus = self.data.get("in_corpus_with_id")
+        if corpus:
+            corpus_pk = document_scope_corpus_id(corpus)
+            if corpus_pk is None:
+                return rows.none()
+            rows = rows.filter(corpus_id=corpus_pk)
+        return rows
+
     def handle_has_annotations_with_ids(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
         annotation_pks = [from_global_id(val)[1] for val in value.split(",")]
-        return queryset.filter(doc_annotation__in=annotation_pks)
+        matches = self._visible_annotations().filter(pk__in=annotation_pks)
+        return queryset.filter(pk__in=matches.values("document_id"))
 
     def filter_queryset(self, queryset: QuerySet) -> QuerySet:
         qs = super().filter_queryset(queryset).distinct()
@@ -707,13 +723,16 @@ class DocumentFilter(django_filters.FilterSet):
         """
         Filter documents by corpus membership via DocumentPath.
         """
-        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.shared.services.authorization.corpuses import (
+            readable_paths,
+        )
 
-        corpus_pk = from_global_id(value)[1]
-
-        doc_ids = DocumentPath.objects.filter(
-            corpus_id=corpus_pk, is_current=True, is_deleted=False
-        ).values_list("document_id", flat=True)
+        corpus_pk = document_scope_corpus_id(value)
+        if corpus_pk is None:
+            return queryset.none()
+        doc_ids = readable_paths(getattr(self.request, "user", None), corpus_pk).values(
+            "document_id"
+        )
 
         return queryset.filter(id__in=doc_ids).distinct()
 
@@ -766,7 +785,15 @@ class DocumentFilter(django_filters.FilterSet):
                 folder_lookup["corpus_id"] = int(from_global_id(corpus_value)[1])
             except (ValueError, TypeError, IndexError):
                 return queryset.none()
-        folder = CorpusFolder.objects.filter(**folder_lookup).first()
+        from opencontractserver.shared.services.base import BaseService
+
+        folder = (
+            BaseService.filter_visible(
+                CorpusFolder, getattr(self.request, "user", None), request=self.request
+            )
+            .filter(**folder_lookup)
+            .first()
+        )
         if folder is None:
             return queryset.none()
 
@@ -784,12 +811,16 @@ class DocumentFilter(django_filters.FilterSet):
         return queryset.filter(id__in=doc_ids).distinct()
 
     def has_label_title(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
-        return queryset.filter(annotation__annotation_label__title__contains=value)
+        matches = self._visible_annotations().filter(
+            annotation_label__text__contains=value
+        )
+        return queryset.filter(pk__in=matches.values("document_id"))
 
     def has_label_id(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
-        return queryset.filter(
-            doc_annotation__annotation_label_id=from_global_id(value)[1]
+        matches = self._visible_annotations().filter(
+            annotation_label_id=from_global_id(value)[1]
         )
+        return queryset.filter(pk__in=matches.values("document_id"))
 
     class Meta:
         model = Document

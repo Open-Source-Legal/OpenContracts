@@ -185,23 +185,33 @@ class CorpusActionScopeTests(ExtractDispatchTestCase):
         )
 
     def test_all_corpuses_action_extracts_in_the_triggering_corpus(self):
-        home = Corpus.objects.create(title="Action home", creator=self.owner)
+        installer = User.objects.create_user(username="installer", is_superuser=True)
+        home = Corpus.objects.create(title="Action home", creator=installer)
+        set_permissions_for_obj_to_user(
+            installer, self.fieldset, [PermissionTypes.READ]
+        )
         action = CorpusAction.objects.create(
             corpus=home,
             fieldset=self.fieldset,
             trigger=CorpusActionTrigger.ADD_DOCUMENT,
             run_on_all_corpuses=True,
-            creator=self.owner,
+            creator=installer,
         )
         self.run_action(self.corpus, [self.document], self.owner)
 
         extract = Extract.objects.get(corpus_action=action)
         self.assertEqual(extract.corpus, self.corpus)
+        self.assertEqual(extract.creator, self.corpus.creator)
+        self.assertFalse(
+            ExtractService.check_extract_permission(installer, extract.pk)[0]
+        )
         cell = Datacell.objects.get(extract=extract)
         self.assertIsNone(cell.failed, cell.stacktrace)
         self.assertEqual(cell.data, {"data": "Acme Holdings"})
 
     def test_all_corpuses_action_keeps_one_extract_per_triggering_corpus(self):
+        self.owner.is_superuser = True
+        self.owner.save(update_fields=["is_superuser"])
         home = Corpus.objects.create(title="Action home", creator=self.owner)
         other = Corpus.objects.create(title="Leases", creator=self.owner)
         lease = self.add_document(other, self.owner, "Lease")
@@ -288,20 +298,26 @@ class PostParseRunnerTests(ExtractDispatchTestCase):
             extract__corpus_action=self.action, document=self.upload
         )
         self.assertEqual(cell.creator, self.colleague)
+        assert cell.extract is not None
+        self.assertEqual(cell.extract.creator, self.owner)
+        self.assertFalse(
+            ExtractService.check_extract_permission(self.colleague, cell.extract.pk)[0]
+        )
         self.assertEqual(cell.data, {"data": "Acme Holdings"})
         execution = CorpusActionExecution.objects.get(
             corpus_action=self.action, document=self.upload
         )
         self.assertEqual(execution.status, Status.COMPLETED)
 
-    def test_later_runner_sees_their_rows_of_the_shared_extract(self):
+    def test_later_runner_needs_explicit_access_to_shared_extract(self):
         self.run_as(self.owner, [self.document])
         self.finish_parsing()
 
         extract = Extract.objects.get(corpus_action=self.action)
         self.assertEqual(extract.creator, self.owner)
         visible, _ = ExtractService.check_extract_permission(self.colleague, extract.pk)
-        self.assertTrue(visible)
+        self.assertFalse(visible)
+        set_permissions_for_obj_to_user(self.colleague, extract, [PermissionTypes.READ])
 
         def rows_for(user):
             return set(

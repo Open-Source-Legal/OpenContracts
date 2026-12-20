@@ -34,7 +34,7 @@ import strawberry
 from django.conf import settings
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied, user_passes_test
+from config.graphql.core.auth import require_authenticated, user_passes_test
 from config.graphql.core.relay import (
     register_type,
 )
@@ -42,6 +42,7 @@ from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from config.telemetry import record_event
 from opencontractserver.analyzer.services import AnalysisLifecycleService
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -102,8 +103,7 @@ def _mutate_StartDocumentAnalysisMutation(
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     user = info.context.user
     logger.info(f"StartDocumentAnalysisMutation called by user {user.id}")
@@ -194,8 +194,7 @@ def _mutate_DeleteAnalysisMutation(payload_cls, root, info, id):
     """
     # @login_required (graphql_jwt) — inlined; see
     # _mutate_StartDocumentAnalysisMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # Unified message blocks IDOR enumeration. Bad global-id, missing
     # analysis, and "exists but forbidden" all surface the same string.
@@ -234,7 +233,7 @@ def _mutate_MakeAnalysisPublic(payload_cls, root, info, analysis_id):
     # inner function ``mutate`` also keeps the rate limiter's default
     # cache group ("mutate", the decorated function's name) identical to
     # the graphene deployment.
-    @user_passes_test(lambda user: user.is_superuser)
+    @user_passes_test(site_admin)
     @graphql_ratelimit(rate=RateLimits.ADMIN_OPERATION)
     def mutate(root, info, analysis_id):
 

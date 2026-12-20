@@ -926,10 +926,7 @@ test.describe("CreateCorpusActionModal - Options", () => {
     await component.unmount();
   });
 
-  test("should have run on all corpuses checkbox option", async ({
-    mount,
-    page,
-  }) => {
+  test("hides the global option for non-admins", async ({ mount, page }) => {
     const component = await mount(
       <MockedProvider mocks={createStandardMocks()} addTypename={false}>
         <CreateCorpusActionModal
@@ -941,8 +938,8 @@ test.describe("CreateCorpusActionModal - Options", () => {
       </MockedProvider>
     );
 
-    // Run on All Corpuses checkbox should be visible
-    await expect(page.locator("text=Run on All Corpuses")).toBeVisible();
+    await expect(page.getByText("Initially Disabled")).toBeVisible();
+    await expect(page.getByText("Run on All Corpuses")).toHaveCount(0);
 
     await component.unmount();
   });

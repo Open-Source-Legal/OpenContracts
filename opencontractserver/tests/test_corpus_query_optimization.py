@@ -729,6 +729,10 @@ class TestCorpusQueryEfficiency(TestCase):
         With N+1 problem, query count would scale with corpus count.
         With subquery optimization, query count stays constant.
         """
+        other = User.objects.create_user(username="private_corpus_owner")
+        hidden = Corpus.objects.create(
+            title="Private corpus", creator=other, is_public=False
+        )
         query = """
             query {
                 corpuses {
@@ -747,18 +751,9 @@ class TestCorpusQueryEfficiency(TestCase):
         # First run to warm up any caches
         self.graphene_client.execute(query)
 
-        # Second run with query counting
-        # The exact number may vary based on auth/permission checks,
-        # but it should NOT scale with number of corpuses (no N+1)
-        with self.assertNumQueries(5):
-            # Expected queries:
-            # 1. Content type check
-            # 2-3. Permission checks with tree CTEs
-            # 4. Main corpuses query with COALESCE subqueries for counts
-            # 5. Prefetch for categories
-            # NOTE: documents M2M was removed - counts now via DocumentPath subqueries
-            # The counts (documentCount, annotationCount) come from subqueries
-            # within the main query, not N+1 per corpus
+        # Connection count, page with document/annotation counts, category prefetch.
+        # Direct and group READ grants are subqueries in the first two statements.
+        with self.assertNumQueries(3):
             result = self.graphene_client.execute(query)
 
         self.assertIsNone(
@@ -766,6 +761,9 @@ class TestCorpusQueryEfficiency(TestCase):
         )
 
         edges = result["data"]["corpuses"]["edges"]
+        self.assertNotIn(
+            to_global_id("CorpusType", hidden.pk), [e["node"]["id"] for e in edges]
+        )
         # Verify we got all our test corpuses
         efficiency_corpuses = [
             e for e in edges if e["node"]["title"].startswith("Efficiency Corpus")

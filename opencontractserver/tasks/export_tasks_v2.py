@@ -36,6 +36,7 @@ from opencontractserver.annotations.models import StructuralAnnotationSet
 from opencontractserver.constants.zip_export import get_export_spool_max_size_bytes
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import DocumentPath
+from opencontractserver.shared.services import BaseService
 from opencontractserver.tasks.export_tasks import finalize_export
 from opencontractserver.types.dicts import (
     ChatMessageExport,
@@ -183,7 +184,7 @@ def _safe_publisher_source_member(value: str) -> bool:
 
 def build_corpus_v2_zip(
     corpus_pk: int,
-    user_for_visibility: UserModel | None = None,
+    user_for_visibility: UserModel,
     include_conversations: bool = False,
     include_action_trail: bool = False,
     action_trail_limit: int = 1000,
@@ -209,10 +210,7 @@ def build_corpus_v2_zip(
 
     Args:
         corpus_pk: Corpus to export.
-        user_for_visibility: Used for ``Conversation.visible_to_user``
-            filtering when ``include_conversations=True``.  ``None`` means
-            no filtering (export every conversation attached to the corpus
-            or its documents).
+        user_for_visibility: Requester for corpus, source and conversation access.
         include_conversations, include_action_trail, action_trail_limit,
         analysis_pk_list, annotation_filter_mode: same semantics as
             ``package_corpus_export_v2``.
@@ -224,10 +222,11 @@ def build_corpus_v2_zip(
     Raises:
         RuntimeError: if corpus or label set packaging fails.
     """
-    corpus = Corpus.objects.get(pk=corpus_pk)
+    corpus = BaseService.filter_visible(Corpus, user_for_visibility).get(pk=corpus_pk)
 
     # Build label lookups (V1 compatibility)
     label_lookups = build_label_lookups(
+        user=user_for_visibility,
         corpus_id=corpus_pk,
         analysis_ids=analysis_pk_list,
         annotation_filter_mode=annotation_filter_mode,
@@ -263,6 +262,7 @@ def build_corpus_v2_zip(
             _,
             _,
         ) = build_document_export(
+            user=user_for_visibility,
             label_lookups=label_lookups,
             doc_id=doc.id,
             corpus_id=corpus_pk,
@@ -322,50 +322,55 @@ def build_corpus_v2_zip(
     structural_annotation_sets: dict[str, StructuralAnnotationSetExport] = {}
     for struct_set in structural_sets_seen:
         logger.info("Exporting structural set %s", struct_set.content_hash)
-        struct_export = package_structural_annotation_set(struct_set)
+        struct_export = package_structural_annotation_set(
+            struct_set, corpus_id=corpus.pk
+        )
         if struct_export:
             structural_annotation_sets[struct_set.content_hash] = struct_export
 
     # ===== PART 3: Corpus metadata (V2 enhanced) =====
-    _corpus_export = package_corpus_for_export(corpus, v2_format=True)
+    _corpus_export = package_corpus_for_export(
+        corpus, user=user_for_visibility, v2_format=True
+    )
     if _corpus_export is None:
         raise RuntimeError(
             f"Failed to package corpus for V2 export of corpus {corpus_pk}"
         )
     corpus_export = cast(OpenContractCorpusV2Type, _corpus_export)
 
-    # A corpus may genuinely have no LabelSet (e.g. brand-new, empty
-    # corpus).  Emit a minimal placeholder so the importer has something
-    # to unpack — it will create an empty LabelSet and attach it.
-    #
-    # ``id: 0`` is not a sentinel: ``_setup_corpus_and_labels`` pops the
-    # ``id`` key off ``label_set_data`` before unpacking, so any int value
-    # is equivalent.  Zero is used for readability.
-    if corpus.label_set is not None:
-        label_set_export = package_label_set_for_export(corpus.label_set)
-        if label_set_export is None:
-            raise RuntimeError(
-                f"Failed to package label set for V2 export of corpus {corpus_pk}"
-            )
-    else:
-        label_set_export = {
-            "id": 0,
-            "title": f"{corpus.title} LabelSet",
-            "description": "",
-            "icon_name": "",
-            "icon_data": "",
-            "creator": corpus.creator.email if corpus.creator else "",
-        }
+    label_set_export = package_label_set_for_export(corpus, user=user_for_visibility)
+    if label_set_export is None:
+        raise RuntimeError(
+            f"Failed to package label set for V2 export of corpus {corpus_pk}"
+        )
 
     # ===== PART 4: Folders =====
     folders_export = package_corpus_folders(corpus)
 
     # ===== PART 5: DocumentPath trees + ingestion sources =====
-    document_paths_export = package_document_paths(corpus)
-    ingestion_sources_export = package_ingestion_sources(corpus)
+    document_paths_export = package_document_paths(corpus, user=user_for_visibility)
+    ingestion_sources_export = package_ingestion_sources(
+        corpus, user=user_for_visibility
+    )
 
     # ===== PART 6: Relationships =====
-    relationships_export = package_relationships(corpus, document_ids)
+    exported_ids = {
+        str(annot["id"])
+        for doc_data in annotated_docs.values()
+        for annot in doc_data["labelled_text"]
+    }
+    exported_ids.update(
+        str(annot["id"])
+        for shared in structural_annotation_sets.values()
+        for annot in shared["structural_annotations"]
+    )
+    relationships_export = package_relationships(
+        corpus,
+        exported_ids,
+        user_for_visibility,
+        analysis_pk_list,
+        annotation_filter_mode,
+    )
 
     # ===== PART 7: Agent config =====
     agent_config_export = package_agent_config(corpus)
@@ -400,6 +405,7 @@ def build_corpus_v2_zip(
     if include_action_trail:
         logger.info("Including action trail in export")
         action_trail_export = package_action_trail(
+            user=user_for_visibility,
             corpus=corpus,
             include_executions=True,
             execution_limit=action_trail_limit,

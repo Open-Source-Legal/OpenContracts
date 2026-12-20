@@ -620,6 +620,10 @@ class LinkUrlExporterTests(TestCase):
             file_type="text/plain",
         )
 
+        self.document, _, _ = self.corpus.add_document(
+            document=self.document, user=self.user
+        )
+
     def test_build_document_export_emits_link_url(self):
         """``etl.build_document_export`` must propagate link_url.
 
@@ -648,6 +652,7 @@ class LinkUrlExporterTests(TestCase):
         # Pre-build label lookups (mirrors what export_tasks does before
         # invoking build_document_export per doc).
         lookups = build_label_lookups(
+            user=self.user,
             corpus_id=self.corpus.id,
             analysis_ids=None,
             annotation_filter_mode=AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES,
@@ -663,6 +668,7 @@ class LinkUrlExporterTests(TestCase):
         self.corpus.label_set = labelset
         self.corpus.save()
         lookups = build_label_lookups(
+            user=self.user,
             corpus_id=self.corpus.id,
             analysis_ids=None,
             annotation_filter_mode=AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES,
@@ -675,6 +681,7 @@ class LinkUrlExporterTests(TestCase):
             text_lbls,
             doc_lbls,
         ) = build_document_export(
+            user=self.user,
             label_lookups=lookups,
             doc_id=self.document.id,
             corpus_id=self.corpus.id,

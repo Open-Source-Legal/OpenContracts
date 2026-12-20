@@ -23,17 +23,8 @@ from pathlib import Path
 # Tier-0 authorization primitives; the public entry point for any
 # user-context caller is the service layer.
 #
-# SCOPE (read before trusting this as a blanket guarantee): this scanner —
-# and therefore the ``opencontracts.E001`` system check and the pytest
-# invariant that share it — enforces the ban *only* for files under
-# ``config/graphql/``. CLAUDE.md rule 7 states the same rule as *policy* for
-# the other user-context surfaces too (MCP tools in ``opencontractserver/mcp/``,
-# LLM tools in ``opencontractserver/llms/tools/``, REST views, and
-# user-context Celery tasks), but those surfaces are NOT mechanically scanned
-# here and currently still contain correct-but-inline Tier-0 calls. Do not
-# read a green E001 as "no inline Tier-0 anywhere" — only "none in
-# config/graphql/". Expanding the scan to those packages is tracked as future
-# work; if you add it, expect to migrate the existing inline usage first.
+# E001 checks GraphQL at startup. The wider transport audit runs in CI so
+# workers and Django startup never have to load or parse unrelated packages.
 FORBIDDEN_NAMES: frozenset[str] = frozenset(
     {"visible_to_user", "user_can", "user_has_permission_for_obj"}
 )
@@ -234,3 +225,80 @@ def format_violation(module_path: Path, lineno: int, name: str) -> tuple[str, st
         f"{_DOCS_POINTER}"
     )
     return short, hint
+
+
+def iter_authorization_consumers():
+    """User-facing packages, REST views, socket consumers and background tasks."""
+    yield from iter_graphql_modules()
+    server = GRAPHQL_DIR.parents[1] / "opencontractserver"
+    for path in server.rglob("*.py"):
+        parts = path.relative_to(server).parts
+        if {"tests", "migrations", "services"}.intersection(
+            parts
+        ) or path.stem.startswith("test"):
+            continue
+        if (
+            parts[0] in {"mcp", "llms", "discovery", "tasks"}
+            or path.stem.endswith(("views", "consumers", "tasks"))
+            or {"views", "consumers"}.intersection(parts)
+        ):
+            yield path
+
+
+def inline_authorization(source: str):
+    """Find direct permission APIs, grant tables, and inline role checks.
+
+    Inspect references, including callbacks supplied to sync_to_async. Creator
+    presence checks and data filters are not necessarily authorization.
+    """
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names.append(node.module)
+        elif isinstance(node, ast.Attribute):
+            # This is a scoped, two-endpoint app service, not a manager.
+            if (
+                node.attr == "visible_to_user"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "CorpusReferenceService"
+            ):
+                continue
+            names = [node.attr]
+            if node.attr == "is_superuser":
+                yield node.lineno, node.attr
+        elif isinstance(node, ast.Name):
+            names = [node.id]
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "getattr"
+        ):
+            names = []
+            if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
+                name = node.args[1].value
+                if name == "is_superuser" or name in FORBIDDEN_NAMES:
+                    yield node.lineno, name
+        else:
+            continue
+        for name in names:
+            if (
+                name in FORBIDDEN_NAMES
+                or name.split(".")[0] == "guardian"
+                or name.endswith(("UserObjectPermission", "GroupObjectPermission"))
+            ):
+                yield node.lineno, name
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare) and any(
+            isinstance(value, ast.Attribute) and value.attr in {"creator", "creator_id"}
+            for value in [node.left, *node.comparators]
+        ):
+            # Compare a requester with the creator, not two records' lineage.
+            if any(
+                isinstance(value, ast.Name)
+                and value.id in {"user", "request", "info", "requesting_user"}
+                for value in ast.walk(node)
+            ):
+                yield node.lineno, "creator comparison"

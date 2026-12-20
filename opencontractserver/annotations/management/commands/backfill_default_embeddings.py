@@ -17,13 +17,21 @@ Options:
 
 import logging
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db.models import Q
 
-from opencontractserver.annotations.models import Annotation, Embedding
+from opencontractserver.annotations.models import Annotation
+from opencontractserver.documents.readiness import (
+    ReadinessUnavailable,
+    effective_embedder,
+)
 from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.tasks.embeddings_task import (
     calculate_embedding_for_annotation_text,
+)
+from opencontractserver.utils.embedding_identity import (
+    embeddable_annotations,
+    valid_embeddings,
 )
 
 logger = logging.getLogger(__name__)
@@ -119,18 +127,24 @@ class Command(BaseCommand):
                 | Q(structural=True, structural_set__documents__id=document_id)
             )
 
-        # Find annotations missing default embeddings
-        # We need to exclude annotations that already have DEFAULT_EMBEDDER embedding
-        annotations_with_default = Embedding.objects.filter(
-            embedder_path=default_embedder_path,
-            annotation_id__isnull=False,
-        ).values_list("annotation_id", flat=True)
-
-        missing_queryset = queryset.exclude(id__in=annotations_with_default)
-
-        # Also filter to only those with text to embed
-        missing_queryset = missing_queryset.exclude(
-            Q(raw_text__isnull=True) | Q(raw_text="")
+        # An existing row may have been written before fingerprints, for an
+        # older model or in a different dimension. Use the same predicate as
+        # document repair. Never stamp old vectors with the current identity.
+        try:
+            path, dimension, configuration = effective_embedder(
+                path=default_embedder_path
+            )
+        except ReadinessUnavailable as exc:
+            raise CommandError(
+                "Cannot verify the default embedder configuration"
+            ) from exc
+        verified = (
+            valid_embeddings(path, dimension, configuration)
+            .filter(annotation_id__isnull=False)
+            .values("annotation_id")
+        )
+        missing_queryset = (
+            embeddable_annotations(queryset).exclude(pk__in=verified).distinct()
         )
 
         total_missing = missing_queryset.count()
@@ -160,26 +174,25 @@ class Command(BaseCommand):
         errors = 0
 
         # Use iterator for memory efficiency
-        for annotation in missing_queryset.iterator(chunk_size=batch_size):
+        for annotation in missing_queryset.only("id", "corpus_id").iterator(
+            chunk_size=batch_size
+        ):
             try:
-                # Get corpus_id for this annotation
-                annotation_corpus_id = annotation.corpus_id
-                if not annotation_corpus_id and annotation.structural_set_id:
-                    annotation_corpus_id = getattr(
-                        annotation.structural_set, "corpus_id", None
-                    )
-
+                # Only repair the provider we checked. The dual strategy would
+                # also overwrite an already valid corpus-specific embedding.
                 if sync_mode:
                     # Run synchronously
                     calculate_embedding_for_annotation_text(
                         annotation_id=annotation.id,
-                        corpus_id=annotation_corpus_id,
+                        corpus_id=annotation.corpus_id,
+                        embedder_path=path,
                     )
                 else:
                     # Queue Celery task
                     calculate_embedding_for_annotation_text.delay(
                         annotation_id=annotation.id,
-                        corpus_id=annotation_corpus_id,
+                        corpus_id=annotation.corpus_id,
+                        embedder_path=path,
                     )
 
                 processed += 1

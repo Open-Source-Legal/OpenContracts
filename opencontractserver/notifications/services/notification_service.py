@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from opencontractserver.shared.services.authorization.discovery import for_recipient
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 
@@ -59,11 +60,8 @@ class NotificationService(BaseService):
         """
         from opencontractserver.notifications.models import Notification
 
-        if user is None or not getattr(user, "is_authenticated", False):
-            return Notification.objects.none()
-
         return (
-            Notification.objects.filter(recipient=user)
+            for_recipient(Notification.objects.all(), user)
             .select_related("actor", "message", "conversation", "recipient")
             .order_by("-created_at")
         )
@@ -83,13 +81,11 @@ class NotificationService(BaseService):
         """
         from opencontractserver.notifications.models import Notification
 
-        if user is None or not getattr(user, "is_authenticated", False):
-            return None
-
-        try:
-            return Notification.objects.get(pk=notification_pk, recipient=user)
-        except Notification.DoesNotExist:
-            return None
+        return (
+            for_recipient(Notification.objects.all(), user)
+            .filter(pk=notification_pk)
+            .first()
+        )
 
     @classmethod
     def unread_count(
@@ -101,9 +97,11 @@ class NotificationService(BaseService):
         """Return the number of unread notifications for ``user`` (0 if anon)."""
         from opencontractserver.notifications.models import Notification
 
-        if user is None or not getattr(user, "is_authenticated", False):
-            return 0
-        return Notification.objects.filter(recipient=user, is_read=False).count()
+        return (
+            for_recipient(Notification.objects.all(), user)
+            .filter(is_read=False)
+            .count()
+        )
 
     # --- writes -------------------------------------------------------------
 
@@ -163,13 +161,8 @@ class NotificationService(BaseService):
         """
         from opencontractserver.notifications.models import Notification
 
-        if user is None or not getattr(user, "is_authenticated", False):
-            return ServiceResult.success(0)
-
-        count = Notification.objects.filter(recipient=user, is_read=False).update(
-            is_read=True
-        )
-        return ServiceResult.success(count)
+        unread = for_recipient(Notification.objects.all(), user).filter(is_read=False)
+        return ServiceResult.success(unread.update(is_read=True))
 
     @classmethod
     def delete_for_user(

@@ -8,6 +8,7 @@
  * Apply Label needs an active label. Keyboard: C copies the text, L the
  * link, A applies the label, Escape cancels.
  */
+import { useAnnotationAccess } from "../context/useAnnotationAccess";
 import React, { useCallback, useEffect, useRef } from "react";
 import type { SelectionMenuContext } from "@os-legal/react-contract-annotate/core";
 import { AlertCircle, Copy, Link, Link2, Settings, Tag, X } from "lucide-react";
@@ -68,12 +69,12 @@ export const AnnotationSelectionMenu: React.FC<
   AnnotationSelectionMenuProps
 > = ({ ctx, format, readOnly, onStartCreateLink }) => {
   const location = useLocation();
-  const { canUpdateCorpus, selectedCorpus, humanSpanLabels, humanTokenLabels } =
+  const { selectedCorpus, humanSpanLabels, humanTokenLabels } =
     useCorpusState();
   const { activeSpanLabel } = useAnnotationControls();
   const menuRef = useRef<HTMLDivElement>(null);
 
-  const canAnnotate = !readOnly && canUpdateCorpus;
+  const { canCreate: canAnnotate } = useAnnotationAccess(readOnly);
   const hasLabelset = Boolean(selectedCorpus?.labelSet);
   const hasLabels = humanTokenLabels.length > 0 || humanSpanLabels.length > 0;
 
@@ -197,7 +198,9 @@ export const AnnotationSelectionMenu: React.FC<
           <div>
             <span>Annotation unavailable</span>
             <HelpText>
-              {readOnly ? "Document is read-only" : "No corpus permissions"}
+              {readOnly
+                ? "Document is read-only"
+                : "Annotation editing unavailable"}
             </HelpText>
           </div>
         </HelpMessage>

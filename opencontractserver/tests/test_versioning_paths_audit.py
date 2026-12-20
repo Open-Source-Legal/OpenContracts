@@ -12,7 +12,7 @@ behaviour. Findings (see the audit report) are referenced by their IDs:
 - M3: Restore disambiguates when the original path was reused while trashed.
 - M4: ``version_number`` / ``last_modified`` resolvers share one cached query.
 - M5: ``resolve_version_history`` is scoped to ``visible_to_user``.
-- L1: ``has_version_history`` uses ``parent_id`` (zero extra queries).
+- L1: ``has_version_history`` checks parent visibility without loading the document.
 - L2: ``get_document_folder`` tolerates >1 active path (no crash).
 - L3: ``get_filesystem_at_time`` is scoped to the corpus.
 """
@@ -442,13 +442,14 @@ class VersionResolverTests(TestCase):
         self.assertEqual(vnum, 2)
         self.assertEqual(len(ctx.captured_queries), 1)
 
-    def test_has_version_history_zero_queries(self):
+    def test_has_version_history_only_checks_parent_existence(self):
         # L1: parent_id check must not fetch the parent row.
         info = _fake_info(self.user)
         with CaptureQueriesContext(connection) as ctx:
             has_history = _resolve_DocumentType_has_version_history(self.doc_v2, info)
         self.assertTrue(has_history)
-        self.assertEqual(len(ctx.captured_queries), 0)
+        self.assertEqual(len(ctx.captured_queries), 1)
+        self.assertIn("LIMIT 1", ctx.captured_queries[0]["sql"])
 
         with CaptureQueriesContext(connection) as ctx:
             no_history = _resolve_DocumentType_has_version_history(self.doc_v1, info)
