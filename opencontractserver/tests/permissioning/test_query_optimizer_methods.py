@@ -213,6 +213,25 @@ class AnnotationServiceTestCase(TestCase):
 
         logger.info("✓ Owner sees complete annotation summary")
 
+    def test_extract_summary_ignores_mismatched_cell_sources(self):
+        other = Corpus.objects.create(title="Unrelated", creator=self.owner)
+        for document, corpus in ((self.doc2, self.corpus), (self.doc1, other)):
+            self.datacell1.sources.add(
+                Annotation.objects.create(
+                    creator=self.owner,
+                    document=document,
+                    corpus=corpus,
+                    annotation_label=self.label1,
+                    page=99,
+                )
+            )
+        summary = AnnotationService.get_extract_annotation_summary(
+            self.doc1.pk, self.extract.pk, self.owner
+        )
+        self.assertEqual(summary["total_source_annotations"], 3)
+        self.assertNotIn(99, summary["pages_with_sources"])
+        self.assertEqual(summary["by_label"]["Contract Term"], 2)
+
     def test_get_extract_annotation_summary_no_document_permission(self):
         """
         User without document READ permission should see empty summary.

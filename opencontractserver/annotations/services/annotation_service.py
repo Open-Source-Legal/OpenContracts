@@ -262,14 +262,23 @@ class AnnotationService(BaseService):
             .distinct()
         )
 
-        # Get annotation summary
-        from opencontractserver.shared.services.authorization.sources import (
-            source_visible,
-        )
+        # A cell's source links do not grant access to other documents or corpora.
+        from opencontractserver.documents.models import Document
 
-        annotations = Annotation.objects.filter(
-            source_visible(user), id__in=source_annotation_ids
+        same_document = Q(document_id=document_id) | Q(
+            document__isnull=True,
+            structural=True,
+            structural_set_id__in=Document.objects.filter(pk=document_id).values(
+                "structural_annotation_set_id"
+            ),
         )
+        annotations = cls.filter_visible(Annotation, user).filter(
+            same_document, id__in=source_annotation_ids
+        )
+        if extract.corpus_id is not None:
+            annotations = annotations.filter(
+                Q(corpus_id=extract.corpus_id) | Q(corpus__isnull=True)
+            )
 
         summary = {
             "total_source_annotations": annotations.count(),
