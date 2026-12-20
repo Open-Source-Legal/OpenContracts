@@ -65,6 +65,7 @@ def _apply_document_prefetches(
     user: Any,
     lightweight: bool = False,
     with_doc_label_annotations: bool = False,
+    corpus_id: int | str | None = None,
 ) -> QuerySet:
     """Apply Document-specific select_related/prefetch_related optimizations.
 
@@ -109,13 +110,18 @@ def _apply_document_prefetches(
 
         queryset = track_permission_prefetches(queryset, user.id)
 
-    if not lightweight:
-        from opencontractserver.annotations.models import Annotation
+    if not lightweight or with_doc_label_annotations:
+        from opencontractserver.annotations.models import DOC_TYPE_LABEL, Annotation
 
+        annotations = Annotation.objects.visible_to_user(user)
+        if corpus_id is not None:
+            annotations = annotations.filter(corpus_id=corpus_id)
+
+    if not lightweight:
         queryset = queryset.prefetch_related(
             Prefetch(
                 "doc_annotations",
-                queryset=Annotation.objects.select_related(
+                queryset=annotations.select_related(
                     "annotation_label", "corpus", "analysis", "creator"
                 ),
                 to_attr="_prefetched_doc_annotations",
@@ -126,12 +132,10 @@ def _apply_document_prefetches(
             "notes",
         )
     elif with_doc_label_annotations:
-        from opencontractserver.annotations.models import DOC_TYPE_LABEL, Annotation
-
         queryset = queryset.prefetch_related(
             Prefetch(
                 "doc_annotations",
-                queryset=Annotation.objects.filter(
+                queryset=annotations.filter(
                     annotation_label__label_type=DOC_TYPE_LABEL
                 ).select_related("annotation_label", "corpus"),
                 to_attr="_prefetched_doc_annotations",
@@ -186,181 +190,20 @@ class BaseVisibilityManager(UserCanMixin, Manager):
                 like id, title, slug, icon, fileType, creator.
         """
 
-        from django.apps import apps
+        from opencontractserver.shared.services.authorization.standard import readable
 
-        queryset = self.get_queryset()
-
-        # Handle None user as anonymous
-        if user is None:
-            user = AnonymousUser()
-
-        # NOTE (scoped admin access, 2026-05): superusers are NO LONGER given a
-        # blanket bypass here — an admin's data visibility is computed exactly
-        # like a normal user (creator / is_public / explicit guardian grant).
-        # The only retained admin data privilege is the structural-write
-        # break-glass in ``AnnotationManager``/``RelationshipManager.user_can``.
-        # Audit/repair of arbitrary data is done through the Django admin site.
-        #
-        # PERF TRADE-OFF: before this change superusers returned early here
-        # (no guardian JOINs, no ``distinct()``). Admin queries now traverse
-        # the same prefetch + ``distinct()`` path as a normal user, so bulk
-        # admin queries (moderation dashboards, admin scripts) lose the old
-        # fast path. This is intentional — correctness (no data leakage)
-        # over admin-query speed; reach for the Django admin site / raw ORM
-        # for genuine omniscient bulk operations.
-
-        # Anonymous users only see public items
-        if user.is_anonymous:
-            return queryset.filter(is_public=True)
-
-        # ``self.model`` is typed as ``type[_T]`` (a TypeVar bound on
-        # ``Manager``), so mypy doesn't know it has ``.objects`` /
-        # ``.DoesNotExist``.  Concrete subclasses always do at runtime,
-        # so the cast just informs mypy of what we already know.
-        # Switching to ``self.model._default_manager`` would change call
-        # semantics for models that override ``objects``.
-        model_cls: Any = cast(Any, self.model)
-
-        # ``Options.model_name`` is Optional only for abstract models.
-        # Raise *outside* the broad except below so the abstract-model bug
-        # surfaces instead of silently degrading into a creator/public
-        # fallback. Use an explicit raise (not ``assert``) so the guard
-        # survives ``python -O`` and never lets None propagate.
-        model_name = self.model._meta.model_name
-        if model_name is None:
-            raise RuntimeError(
-                f"Concrete manager invoked on abstract model {self.model}"
-            )
-        app_label = self.model._meta.app_label
-
-        try:
-
-            # Fallback to legacy logic with security warning
-            logger.debug(
-                f"Using unoptimized visible_to_user permission logic for {model_name} "
-                f"(app: {app_label}, model: {model_name})"
-            )
-
-            logger.debug(
-                f"Consider implementing tuned visible_to_user method on {model_name} manager"
-            )
-
-            # === TOP_LEVEL PERMISSION LOGIC ===
-            # By this point ``user`` is guaranteed to be authenticated — None
-            # and anonymous returned early at the top of the method. Superusers
-            # are no longer special-cased (scoped admin access, 2026-05); they
-            # flow through the same guardian / creator / is_public logic, which
-            # means an admin with no grants sees only public + own objects.
-            # Initialize an empty queryset so the outer ``except`` handler
-            # below has a defined fallback if the inner permission lookup
-            # raises something other than ``LookupError``.
-            queryset = model_cls.objects.none()
-
-            permission_model_name = f"{model_name}userobjectpermission"
-            try:
-                permission_model_type = apps.get_model(app_label, permission_model_name)
-                # Optimize: Get IDs with permissions first, then use IN clause
-                permitted_ids = permission_model_type.objects.filter(
-                    permission__codename=f"read_{model_name}", user_id=user.id
-                ).values_list("content_object_id", flat=True)
-            except LookupError:
-                logger.warning(
-                    f"Permission model {app_label}.{permission_model_name}"
-                    " not found. Falling back to creator/public check."
-                )
-                # Fallback if the user-level permission model doesn't exist
-                # (might happen for simpler models).
-                permitted_ids = []
-
-            # Group object-permissions: ``user_can`` resolves group grants
-            # (``_default_user_can`` runs with
-            # ``include_group_permissions=True``), so the filter must OR
-            # them in too — otherwise a user whose only READ grant is via a
-            # group passes ``user_can`` yet never appears in
-            # ``visible_to_user``. This is the same drift #1714 closed in
-            # the ``shared/QuerySets.py`` bodies; issue #1731 aligns this
-            # manager body with that fix. The lazy ``values_list`` keeps the
-            # group lookup a SQL subquery (no extra round-trip). Resolved in
-            # its own ``try`` so a missing group table never discards the
-            # already-resolved user-level grants.
-            group_permission_model_name = f"{model_name}groupobjectpermission"
-            try:
-                user_group_ids = user.groups.values_list("id", flat=True)
-                group_permission_model_type = apps.get_model(
-                    app_label, group_permission_model_name
-                )
-                group_permitted_ids = group_permission_model_type.objects.filter(
-                    permission__codename=f"read_{model_name}",
-                    group_id__in=user_group_ids,
-                ).values_list("content_object_id", flat=True)
-            except LookupError:
-                logger.warning(
-                    f"Group permission model {app_label}."
-                    f"{group_permission_model_name} not found. Falling back "
-                    "to creator/public check."
-                )
-                # Fallback if the group-level permission model doesn't exist
-                # (might happen for simpler models).
-                group_permitted_ids = []
-
-            # Build the optimized query: creator OR public OR an explicit
-            # user-level guardian READ grant OR a group-level one.
-            queryset = model_cls.objects.filter(
-                Q(creator_id=user.id)
-                | Q(is_public=True)
-                | Q(id__in=permitted_ids)
-                | Q(id__in=group_permitted_ids)
-            )
-
-            # --- Apply Performance Optimizations Based on Model Type ---
-            if model_name.upper() == "CORPUS":
-                logger.debug("Applying Corpus specific optimizations")
-                queryset = queryset.select_related(
-                    "creator",
-                    "label_set",
-                    "user_lock",  # If user_lock info is displayed
-                )
-                # NOTE: documents M2M was removed in favor of DocumentPath
-                # Document counts are now computed via DocumentPath subqueries
-            elif model_name.upper() == "DOCUMENT":
-                logger.debug("Applying Document specific optimizations")
-                queryset = _apply_document_prefetches(
-                    queryset,
-                    user,
-                    lightweight,
-                    with_doc_label_annotations=with_doc_label_annotations,
-                )
-            # Add elif blocks here for other models needing specific optimizations
-
-            # Apply distinct *after* optimizations only when necessary.
-            # The permission logic with __in might introduce duplicates for
-            # authenticated users (superusers included — they now traverse the
-            # same permission JOINs, scoped admin access 2026-05).
-            if user and not user.is_anonymous:
-                # Apply distinct for authenticated users where permission JOINs occur
-                queryset = queryset.distinct()
-
+        queryset = self.get_queryset().filter(readable(self.model, user))
+        if user is None or user.is_anonymous:
             return queryset
-
-        except (ImportError, LookupError) as e:
-            # Narrow, intentional fallback (issue #1986 item 4): degrade to
-            # creator/public filtering ONLY when the guardian permission tables
-            # are genuinely absent for this model — ``ImportError`` (guardian /
-            # an app not installed) or ``LookupError`` (``apps.get_model`` cannot
-            # resolve the permission model). The previous ``(ImportError,
-            # Exception)`` envelope was equivalent to a bare ``except Exception``
-            # (``ImportError`` ⊂ ``Exception``): ANY error — a programming bug, a
-            # database error, a malformed grant row — was swallowed and the
-            # queryset silently dropped every guardian-granted row, UNDER-
-            # disclosing (a fail-open-to-less-data security smell) while hiding
-            # the defect. Such errors now propagate so they surface in tests and
-            # monitoring instead of quietly narrowing a user's visible set.
-            logger.debug(
-                f"Could not use Guardian permissions for {self.model.__name__}: {e}. "
-                f"Using creator/public filtering only."
+        if self.model._meta.model_name == "corpus":
+            queryset = queryset.select_related("creator", "label_set", "user_lock")
+        elif self.model._meta.model_name == "document":
+            queryset = _apply_document_prefetches(
+                queryset,
+                user,
+                lightweight,
+                with_doc_label_annotations=with_doc_label_annotations,
             )
-            queryset = queryset.filter(Q(creator_id=user.id) | Q(is_public=True))
-
         return queryset.distinct()
 
 
@@ -525,6 +368,8 @@ class DocumentManager(BaseVisibilityManager):
         user: Any | None = None,
         lightweight: bool = False,
         with_doc_label_annotations: bool = False,
+        *,
+        corpus_id: int | str | None = None,
     ) -> QuerySet:
         """
         Delegate permission filtering to DocumentQuerySet (which includes
@@ -538,12 +383,20 @@ class DocumentManager(BaseVisibilityManager):
         if user is None:
             user = AnonymousUser()
 
-        queryset = self.get_queryset().visible_to_user(user)
+        if corpus_id is None:
+            queryset = self.get_queryset().visible_to_user(user)
+        else:
+            from opencontractserver.shared.services.authorization.corpuses import (
+                documents_in_corpus,
+            )
+
+            queryset = documents_in_corpus(self.get_queryset(), user, corpus_id)
         return _apply_document_prefetches(
             queryset,
             user,
             lightweight,
             with_doc_label_annotations=with_doc_label_annotations,
+            corpus_id=corpus_id,
         )
 
     def search_by_embedding(
