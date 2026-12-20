@@ -35,7 +35,7 @@ from django.db import IntegrityError
 
 from config.graphql import enums
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -133,8 +133,7 @@ def _mutate_CreateIngestionSourceMutation(
     """Port of CreateIngestionSourceMutation.mutate"""
     # @login_required — inlined (stub's payload_cls first arg does not match
     # the decorator's (root, info, ...) convention).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, name, source_type=None, config=None):
@@ -203,8 +202,7 @@ def _mutate_UpdateIngestionSourceMutation(payload_cls, root, info, id, **kwargs)
     """Port of UpdateIngestionSourceMutation.mutate"""
     # @login_required — inlined (stub's payload_cls first arg does not match
     # the decorator's (root, info, ...) convention).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, id, **kwargs):
@@ -298,8 +296,7 @@ def _mutate_DeleteIngestionSourceMutation(payload_cls, root, info, id):
     """Port of DeleteIngestionSourceMutation.mutate"""
     # @login_required — inlined (stub's payload_cls first arg does not match
     # the decorator's (root, info, ...) convention).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, id):
