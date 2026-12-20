@@ -137,6 +137,6 @@ def is_published(instance):
 
     from walls.shortcuts import get_groups_with_perms
 
-    # Guardian returns a queryset when attach_perms is false.
+    # Walls returns a queryset when attach_perms is false.
     groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))
     return groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1

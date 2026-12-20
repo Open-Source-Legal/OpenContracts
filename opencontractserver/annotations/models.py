@@ -1519,7 +1519,7 @@ class AnnotationVersionDecision(django.db.models.Model):
         ]
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AnnotationUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Annotation", on_delete=django.db.models.CASCADE
@@ -1527,7 +1527,7 @@ class AnnotationUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AnnotationGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Annotation", on_delete=django.db.models.CASCADE
@@ -1607,7 +1607,7 @@ class LabelSet(BaseOCModel):
         ]
 
 
-# Model for Django Guardian permissions...
+# Model for Django Walls permissions...
 class LabelSetUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "LabelSet", on_delete=django.db.models.CASCADE
@@ -1615,7 +1615,7 @@ class LabelSetUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions...
+# Model for Django Walls permissions...
 class LabelSetGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "LabelSet", on_delete=django.db.models.CASCADE
@@ -1893,14 +1893,14 @@ class Note(BaseOCModel, HasEmbeddingMixin):
         ordering = ("created",)
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class NoteUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Note", on_delete=django.db.models.CASCADE
     )
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class NoteGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Note", on_delete=django.db.models.CASCADE
@@ -2138,7 +2138,7 @@ class AuthorityNamespace(django.db.models.Model):
     """Registry of legal-authority bodies (one row per canonical_key prefix).
 
     Reference data, not user-owned content — so a plain ``Model``: a global
-    registry wants neither a required ``creator`` nor guardian permission rows.
+    registry wants neither a required ``creator`` nor object-permission rows.
     Seeded from ``constants.AUTHORITY_PREFIX`` (Phase 0) and extended as new
     bodies of law are discovered. ``authority_alias_registry`` reads this table
     to drive Tier-1 extraction without a code change.

@@ -230,7 +230,7 @@ class CorpusDocumentService(BaseService):
 
         Permissions:
             Requires corpus READ permission AND, per document, document-level
-            READ (creator / ``is_public`` / guardian grant). IDOR-safe: a
+            READ (creator / ``is_public`` / object-permission grant). IDOR-safe: a
             user without corpus READ gets an empty queryset, indistinguishable
             from an empty corpus.
         """
@@ -547,7 +547,7 @@ class CorpusDocumentService(BaseService):
             )
 
         # Single centralised READ check on the source document — encapsulates
-        # superuser / creator / is_public / guardian rules and participates in
+        # superuser / creator / is_public / object-permission rules and participates in
         # the request-scoped permission cache.
         if not document.user_can(user, PermissionTypes.READ, request=request):
             return (
@@ -622,7 +622,7 @@ class CorpusDocumentService(BaseService):
             )
 
         # Get accessible documents in a single query — ``visible_to_user``
-        # encapsulates the creator / is_public / guardian-READ rules that the
+        # encapsulates the creator / is_public / object-permission-READ rules that the
         # singular ``add_document_to_corpus`` runs per-doc, but in one
         # ``Q(creator=user) | Q(is_public=True) | Q(id__in=permitted_ids)``
         # filter. Closes the N+1 the previous per-doc shim loop introduced.

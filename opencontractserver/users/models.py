@@ -287,7 +287,7 @@ class User(PermissionStateMixin, AbstractUser):
         # ── Step 1: pre-compute handle (without saving) ──────────────────────
         # Handle is generated before slug so that OAuth/social users can use
         # it as the slug base rather than falling back to "user-N".
-        # The django-guardian Anonymous user is a system account that never
+        # The Django Walls Anonymous user is a system account that never
         # surfaces to other users and must never receive a handle.
         handle_column_exists = table_has_column(self._meta.db_table, "handle")
         handle_being_saved = update_fields is None or "handle" in update_fields
@@ -501,7 +501,7 @@ class Assignment(django.db.models.Model):
         return super().save(*args, **kwargs)
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AssignmentUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Assignment", on_delete=django.db.models.CASCADE
@@ -509,7 +509,7 @@ class AssignmentUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AssignmentGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Assignment", on_delete=django.db.models.CASCADE
@@ -586,7 +586,7 @@ class UserExport(BaseOCModel):
         return super().save(*args, **kwargs)
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class UserExportUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "UserExport", on_delete=django.db.models.CASCADE
@@ -594,7 +594,7 @@ class UserExportUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class UserExportGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "UserExport", on_delete=django.db.models.CASCADE

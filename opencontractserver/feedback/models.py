@@ -55,13 +55,13 @@ class UserFeedback(BaseOCModel):
         super().save(*args, **kwargs)
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class UserFeedbackUserObjectPermission(UserObjectPermissionBase):
     content_object = models.ForeignKey("UserFeedback", on_delete=models.CASCADE)
     # enabled = False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class UserFeedbackGroupObjectPermission(GroupObjectPermissionBase):
     content_object = models.ForeignKey("UserFeedback", on_delete=models.CASCADE)
     # enabled = False

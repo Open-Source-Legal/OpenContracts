@@ -299,10 +299,10 @@ class ArtifactService(BaseService):
     def _can_edit(artifact: Artifact, user: Any) -> bool:
         """Whether ``user`` may mutate ``artifact`` (captions / image).
 
-        ``Artifact`` has no guardian permission tables, so object-level
+        ``Artifact`` has no object-permission tables, so object-level
         ``user_has(... UPDATE ...)`` can only ever return ``True`` for the
         creator — the same condition checked directly here — making it dead
-        weight that also implied future guardian grants are possible (they
+        weight that also implied future object-permission grants are possible (they
         aren't). Edit rights are the creator, plus superusers for admin
         override.
         """

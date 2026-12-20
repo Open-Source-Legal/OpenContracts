@@ -263,7 +263,7 @@ class DocumentRelationshipService(BaseService):
             queryset = queryset.filter(relationship_type=relationship_type)
 
         # Pre-compute permission flags so AnnotatePermissionsForReadMixin
-        # can use them instead of querying non-existent guardian tables.
+        # can use them instead of querying non-existent object-permission tables.
         # All returned results passed the visibility filter → _can_read=True.
         # Creators get CRUD; others get read only. Superusers are treated like
         # any other user (scoped admin access, 2026-05).

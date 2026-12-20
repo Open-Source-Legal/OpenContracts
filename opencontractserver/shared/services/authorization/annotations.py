@@ -225,7 +225,7 @@ def project_rights(user, read, create, update, delete, comment):
 def row_rights(row, user, context):
     """Effective grants for authorized rows returned without a queryset projection.
 
-    This includes mutation payloads. Guardian grants on an annotation do not
+    This includes mutation payloads. Walls grants on an annotation do not
     confer write permission on its parents.
     """
     if row.document_id is None:

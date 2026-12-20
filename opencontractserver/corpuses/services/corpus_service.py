@@ -67,7 +67,7 @@ class CorpusService(BaseService):
         ``Corpus.description`` / ``.description_preview`` /
         ``.readme_caml_document_id``.
 
-        Creator-only by design: even collaborators with a guardian UPDATE
+        Creator-only by design: even collaborators with a object-permission UPDATE
         grant cannot edit the description, so revision history stays
         attributable to a single author. Callers MUST have already gated
         corpus READ (the GraphQL wrapper does so via ``get_for_user_or_none``).
@@ -204,7 +204,7 @@ class CorpusService(BaseService):
         Mirrors :meth:`update_description`'s creator-only contract so an
         auto-generated (or agent-generated) logo carries the same write
         authority as the rest of the corpus row — even a collaborator with a
-        guardian UPDATE grant cannot replace the icon. Callers MUST have
+        object-permission UPDATE grant cannot replace the icon. Callers MUST have
         already gated corpus READ.
 
         The bytes are written through the configured storage backend

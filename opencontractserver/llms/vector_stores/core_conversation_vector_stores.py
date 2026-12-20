@@ -201,7 +201,7 @@ class CoreConversationVectorStore:
 
         # Use standard visible_to_user() pattern for permission filtering
         # This handles: superuser bypass, public conversations, creator conversations,
-        # guardian object permissions (explicitly shared), and soft-delete filtering
+        # object-permission object permissions (explicitly shared), and soft-delete filtering
         queryset = BaseService.filter_visible(Conversation, user)
 
         # Apply additional context filters
