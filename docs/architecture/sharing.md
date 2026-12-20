@@ -18,7 +18,7 @@
 | Feature | Status | Notes |
 |---------|--------|-------|
 | Permission types defined | ✅ | `PERMISSION`, `READ`, `UPDATE`, `DELETE`, `CREATE`, `PUBLISH`, `COMMENT` |
-| Permission storage | ✅ | Django Guardian with `{Model}UserObjectPermission` tables |
+| Permission storage | ✅ | Django Walls with `{Model}UserObjectPermission` tables |
 | `myPermissions` GraphQL field | ✅ | Users can see their own permissions on objects |
 | `objectSharedWith` GraphQL field | ✅ | Shows all users with access (read-only) |
 | `set_permissions_for_obj_to_user()` | ✅ | Core utility function for granting permissions |
@@ -70,7 +70,7 @@ const canPermission = permissions.includes(PermissionTypes.CAN_PERMISSION);
 │         │                    │                       │              │
 │         ▼                    ▼                       ▼              │
 │  ┌──────────────┐    ┌──────────────────┐    ┌──────────────────┐  │
-│  │  UI Gating   │    │    Mutations     │    │ Django Guardian  │  │
+│  │  UI Gating   │    │    Mutations     │    │   Django Walls   │  │
 │  │  (cosmetic)  │    │  (enforcement)   │    │   (storage)      │  │
 │  └──────────────┘    └──────────────────┘    └──────────────────┘  │
 │                                                                      │
@@ -263,7 +263,7 @@ Grant `PERMISSION` to all existing corpus creators:
 
 ```python
 def grant_permission_to_creators(apps, schema_editor):
-    from guardian.shortcuts import assign_perm
+    from walls.shortcuts import assign_perm
     Corpus = apps.get_model('corpuses', 'Corpus')
 
     for corpus in Corpus.objects.select_related('creator').iterator():

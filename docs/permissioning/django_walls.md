@@ -22,7 +22,7 @@ An audit of the codebase before the switch found a narrow surface:
 | `assign_perm` / `remove_perm` | `opencontractserver/utils/permissioning.py::set_permissions_for_obj_to_user`, tests, two old corpus migrations | The only production write path. |
 | `get_objects_for_user` | `opencontractserver/shared/services/authorization/mentions.py` | One caller. |
 | `get_groups_with_perms` | `opencontractserver/shared/services/authorization/standard.py::is_published` | One caller. |
-| Admin screens and forms | `opencontractserver/shared/admin.py` | `GuardedModelAdmin` on 39 admin classes. |
+| Admin screens and forms | `opencontractserver/shared/admin.py` | `GuardedModelAdmin` on 27 admin classes. |
 | Authentication backend, anonymous user row | `config/settings/base.py`, `opencontractserver/users/signals.py` | |
 
 Everything else already bypassed guardian's read API. Visibility and
@@ -33,9 +33,9 @@ helper more than a permission engine.
 
 Three things made it worth replacing:
 
-1. **Write cost.** Each `assign_perm` was five round trips (permission lookup,
-   `SELECT`, savepoint, `INSERT`, release). Replacing a user's permissions on
-   one object cost about 45.
+1. **Write cost.** Each `assign_perm` was six queries (permission lookup, its
+   content type, `SELECT`, savepoint, `INSERT`, release). Granting the seven
+   permissions of a new object took 42.
 2. **`GUARDIAN_AUTO_PREFETCH = True`** loaded a user's grants from *every*
    permission table (64 here) on the first `user.has_perm(perm, obj)`.
 3. **No way to take access away.** Guardian only grants. Legal work needs
@@ -61,8 +61,13 @@ Three things made it worth replacing:
 - `opencontractserver/shared/architecture_audit.py::OBJECT_PERMISSION_LIBRARIES`
   makes the inline-authorization audit reject direct `walls` imports in
   consumer code, as it did for `guardian`.
-- `set_permissions_for_obj_to_user` replaces a user's permissions on an object
-  in two statements instead of about 45.
+- `set_permissions_for_obj_to_user` grants an object's whole permission set in
+  one `INSERT` (`walls.shortcuts.assign_perms`). The per-permission revocation
+  sweep that precedes it on a replacement is unchanged, because existing tests
+  pin that each permission is revoked through `remove_perm`; batching it with
+  `walls.shortcuts.set_perms` is a possible follow-up.
+- Ethical walls are available, off by default. See
+  [`ethical_walls.md`](ethical_walls.md).
 
 ## Deploying
 
@@ -93,11 +98,29 @@ shared by both libraries.
 | `WALLS_SUPERUSER_BYPASSES_WALLS` | `False` (env) | Whether walls bind superusers. |
 | `WALLS_AUDIT_GRANTS` | `False` (env) | Record every grant and revocation in `walls.AuditEvent`. |
 
+## Performance
+
+Measured against django-guardian 3.5.3 on PostgreSQL 16, 200,000 rows per
+model. The full table and method are in `walls/README.md`.
+
+| Operation | Before | After |
+| --- | --- | --- |
+| One grant | 6 queries | 1 |
+| Seven permissions on a new object | 42 queries | 1 |
+| Objects a user may read (one permission, user and group grants) | 20.8 ms | 3.6 ms |
+| Users and groups holding permissions on an object | 106 queries | 5 |
+
+OpenContracts' own visibility queries (`standard.authorized`) are unchanged.
+They still combine the public flag, authorship and the two grant tables with
+`OR`, which makes PostgreSQL test every row of the table. Rewriting that
+predicate as one `IN (... UNION ALL ...)`, as Walls now does internally, is a
+separate change worth measuring on production-sized data.
+
 ## Verification
 
 - The package's own suite (`walls/tests`, 149 tests) runs with the backend
-  suite, and standalone on SQLite and PostgreSQL.
+  suite, and standalone on SQLite and PostgreSQL across Django 5.0 to 6.1.
 - django-guardian's own test-suite was run against Walls: 482 of 505 pass
   unchanged; the rest assert guardian internals or the deliberate differences
   listed in `walls/README.md`.
-- The backend suite passes with the same results as on `main`.
+- The backend suite gives the same results as on `main`.

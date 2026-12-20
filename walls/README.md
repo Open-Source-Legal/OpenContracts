@@ -12,8 +12,8 @@ and adds what legal and other professional-services software needs on top:
   overrides every grant, however it was made.
 - **An audit trail** of who changed access, when, and for whom.
 
-Requires Django 5.0 or newer and Python 3.10 or newer. Tested on PostgreSQL
-and SQLite.
+Requires Django 5.0 or newer and Python 3.10 or newer. Tested on Django 5.0,
+5.1, 5.2, 6.0 and 6.1, on PostgreSQL and SQLite.
 
 ## Contents
 
