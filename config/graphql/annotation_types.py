@@ -47,6 +47,7 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.filters import (
@@ -148,7 +149,7 @@ def _resolve_AnnotationType_document(root, info):
         if document_field.is_cached(root):
             return root.document
         return AnnotationService.resolve_owned_document(
-            document_id=root.document_id, user=user
+            document_id=root.document_id, user=user, corpus_id=root.corpus_id
         )
 
     # Structural annotations carry document_id=NULL; resolve via structural_set.
@@ -356,13 +357,18 @@ class AnnotationType(Node):
     ) -> None | Annotated[ExtractType, strawberry.lazy("config.graphql.extract_types")]:
         return resolve_visible_fk(self, info, "created_by_extract_id", "ExtractType")
 
-    corpus_action: None | (
-        Annotated[CorpusActionType, strawberry.lazy("config.graphql.agent_types")]
-    ) = strawberry.field(
+    @strawberry.field(
         name="corpusAction",
         description="If set, this annotation was created by a corpus action agent",
-        default=None,
     )
+    def corpus_action(
+        self, info: strawberry.Info
+    ) -> (
+        None
+        | Annotated[CorpusActionType, strawberry.lazy("config.graphql.agent_types")]
+    ):
+        return resolve_visible_fk(self, info, "corpus_action_id", "CorpusActionType")
+
     structural: bool = strawberry.field(name="structural", default=None)
 
     @strawberry.field(
@@ -982,17 +988,11 @@ class AnnotationType(Node):
             node_type_name="ResearchReportType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="feedbackCount", description="Count of user feedback")
     def feedback_count(self, info: strawberry.Info) -> int | None:
@@ -1056,13 +1056,10 @@ def _get_queryset_AnnotationType(queryset, info):
     # so the join is added here regardless of which path produced the qs.
     fk_joins = ("annotation_label", "corpus")
 
-    # The query optimizer adds ``_can_*`` annotations and has already
-    # filtered for visibility — don't re-filter.
-    if (
-        hasattr(queryset, "query")
-        and queryset.query.annotations
-        and any(key.startswith("_can_") for key in queryset.query.annotations)
-    ):
+    # Document and corpus services already checked the exact scope. Global
+    # browse cannot resolve shared structural sets through corpus membership.
+    annotations = getattr(getattr(queryset, "query", None), "annotations", {})
+    if "_can_read" in annotations or "_authorized_annotation_corpus" in annotations:
         return queryset.select_related(*fk_joins)
 
     # Otherwise apply ``visible_to_user`` via the service layer
@@ -1418,21 +1415,13 @@ class AnnotationLabelType(Node):
         kwargs = strip_unset({})
         return _resolve_AnnotationLabelType_my_permissions(self, info, **kwargs)
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_AnnotationLabelType(info, pk):
-    """Permission-aware node resolution for the singular ``annotationLabel(id:)``
-    field (IDOR guard). Returns None when absent OR not visible, matching the
-    graphene ``filter_visible`` resolver; without it ``get_node_from_global_id``
-    would fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single AnnotationLabelType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -1445,6 +1434,7 @@ register_type(
     AnnotationLabelType,
     model=AnnotationLabel,
     get_node=_get_node_AnnotationLabelType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -1644,17 +1634,11 @@ class LabelSetType(Node):
             node_type_name="CorpusType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(
         name="docLabelCount", description="Count of document-level type labels"
@@ -1689,11 +1673,7 @@ class LabelSetType(Node):
 
 
 def _get_node_LabelSetType(info, pk):
-    """Permission-aware node resolution for the singular ``labelset(id:)``
-    field (IDOR guard). Returns None when absent OR not visible, matching the
-    graphene ``filter_visible`` resolver; without it ``get_node_from_global_id``
-    would fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single LabelSetType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -1706,6 +1686,7 @@ register_type(
     LabelSetType,
     model=LabelSet,
     get_node=_get_node_LabelSetType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2077,28 +2058,15 @@ class RelationshipType(Node):
             node_type_name="AssignmentType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_RelationshipType(info, pk):
-    """Permission-aware node resolution for the singular ``relationship(id:)``
-    field (IDOR guard). Mirrors the graphene resolver's
-    ``BaseService.filter_visible(Relationship, ...).get(id=pk)``: returns None
-    when the object is absent OR not visible to the caller, which surfaces as
-    the standard not-found error and never leaks existence across the
-    permission boundary. Without this hook, ``get_node_from_global_id`` falls
-    back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single RelationshipType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -2111,6 +2079,7 @@ register_type(
     RelationshipType,
     model=Relationship,
     get_node=_get_node_RelationshipType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2363,9 +2332,13 @@ class NoteType(Node):
     ) -> None | Annotated[CorpusType, strawberry.lazy("config.graphql.corpus_types")]:
         return resolve_visible_fk(self, info, "corpus_id", "CorpusType")
 
-    document: Annotated[
-        DocumentType, strawberry.lazy("config.graphql.document_types")
-    ] = strawberry.field(name="document", default=None)
+    @strawberry.field(name="document")
+    def document(
+        self, info: strawberry.Info
+    ) -> (
+        None | Annotated[DocumentType, strawberry.lazy("config.graphql.document_types")]
+    ):
+        return resolve_visible_fk(self, info, "document_id", "DocumentType")
 
     @strawberry.field(name="annotation")
     def annotation(self, info: strawberry.Info) -> AnnotationType | None:
@@ -2423,17 +2396,11 @@ class NoteType(Node):
         kwargs = strip_unset({})
         return _resolve_NoteType_revisions(self, info, **kwargs)
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(
         name="descendantsTree",
@@ -2525,7 +2492,16 @@ class NoteRevisionType(Node):
     created: datetime.datetime = strawberry.field(name="created", default=None)
 
 
-register_type("NoteRevisionType", NoteRevisionType, model=NoteRevision)
+def _get_queryset_NoteRevisionType(queryset, info):
+    return queryset.filter(note__in=BaseService.filter_visible(Note, info.context.user))
+
+
+register_type(
+    "NoteRevisionType",
+    NoteRevisionType,
+    model=NoteRevision,
+    get_queryset=_get_queryset_NoteRevisionType,
+)
 
 
 NoteRevisionTypeConnection = make_connection_types(
