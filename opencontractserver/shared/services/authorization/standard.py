@@ -1,4 +1,7 @@
-"""Default object access. The public flag contributes READ only."""
+"""Default object access. The public flag contributes READ only.
+
+Ethical walls, when enforced, override every rule in this module.
+"""
 
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ from opencontractserver.shared.permission_cache import (
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
+from . import ethical_walls
 from .actions import VERBS, allows, from_codenames
 
 if TYPE_CHECKING:
@@ -56,14 +60,16 @@ def _without_grants(user, action):
 
 
 def authorized(model, user, action, *, include_groups=True):
-    """Match creator or explicit grants for one action. Only READ can be public."""
+    """Match creator or explicit grants for one action. Only READ can be public.
+
+    An ethical wall overrides all of them (see ``ethical_walls.fence``).
+    """
     allowed = _without_grants(user, action)
-    if user is None or user.is_anonymous:
-        return allowed
-    allowed |= Q(pk__in=grant_ids(model, user, action=action))
-    if include_groups:
-        allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
-    return allowed
+    if user is not None and not user.is_anonymous:
+        allowed |= Q(pk__in=grant_ids(model, user, action=action))
+        if include_groups:
+            allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
+    return ethical_walls.fenced(allowed, model, user, action)
 
 
 def readable_tree(model, user):
@@ -72,7 +78,7 @@ def readable_tree(model, user):
         return readable(model, user)
     except Exception:
         logger.exception("Could not resolve tree grants for %s", model._meta.label)
-        return _without_grants(user, P.READ)
+        return ethical_walls.fenced(_without_grants(user, P.READ), model, user, P.READ)
 
 
 def readable(model, user, *, include_groups=True):
@@ -92,6 +98,9 @@ def can_access(
 
     user = resolve_user_for_user_can(user_val)
     if user is None:
+        return False
+    # A wall beats the public flag, authorship and every grant.
+    if ethical_walls.walled(user, instance, permission, request=request):
         return False
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:

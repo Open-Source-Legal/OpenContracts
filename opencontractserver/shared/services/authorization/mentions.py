@@ -2,7 +2,10 @@
 
 from django.db.models import Q
 
+from opencontractserver.types.enums import PermissionTypes
 from walls.shortcuts import get_objects_for_user
+
+from . import ethical_walls
 
 
 def _writable(user, model):
@@ -22,8 +25,9 @@ def mentionable_corpuses(user):
 
     if user.is_anonymous:
         return Corpus.objects.none()
+    allowed = Q(creator=user) | Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
     return Corpus.objects.filter(
-        Q(creator=user) | Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
+        ethical_walls.fenced(allowed, Corpus, user, PermissionTypes.READ)
     ).distinct()
 
 
@@ -41,9 +45,12 @@ def mentionable_documents(user):
 
     standalone = ~Q(pk__in=paths.values("document_id"))
     readable_parent = in_corpuses(Corpus.objects.visible_to_user(user))
-    return Document.objects.filter(
+    allowed = (
         Q(creator=user)
         | Q(pk__in=_writable(user, Document))
         | in_corpuses(_writable(user, Corpus))
         | (Q(is_public=True) & (standalone | readable_parent))
+    )
+    return Document.objects.filter(
+        ethical_walls.fenced(allowed, Document, user, PermissionTypes.READ)
     ).distinct()
