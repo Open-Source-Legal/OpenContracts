@@ -933,7 +933,7 @@
   dependencies:
     playwright "1.62.1"
 
-"@posthog/browser-common@^0.16.11":
+"@posthog/browser-common@^0.16.15":
   version "0.16.15"
   resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.16.15.tgz#52ff86b4c63051792e4fb5122d269c019f1c18f8"
   integrity sha512-9YrdLom/iJe2Ly/HUYnHUwXp9PX2hISZym31PoscXAqrqDWgyTJi7tqH1Ghisq9E0oH3j3/STtx934JLhiLy6A==
@@ -944,14 +944,14 @@
     fflate "^0.4.8"
     preact "^10.29.3"
 
-"@posthog/core@^1.73.7", "@posthog/core@^1.74.0":
+"@posthog/core@^1.74.0":
   version "1.74.0"
   resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.74.0.tgz#a7de72b7a61cbb618b14dacd0273d2406a9aff3c"
   integrity sha512-QQpSwEfm7rV/ZLx+/u73T42FBfzGsbqH6A5KixApnWm6qFvfssSSTHq9kCM87s5FsYUw0R02NllrWsCrSqPLcQ==
   dependencies:
     "@posthog/types" "^1.430.2"
 
-"@posthog/types@^1.430.1", "@posthog/types@^1.430.2":
+"@posthog/types@^1.430.2":
   version "1.430.2"
   resolved "https://registry.yarnpkg.com/@posthog/types/-/types-1.430.2.tgz#e636d1e3bbbfffb69542cb247a0c2f33243a356f"
   integrity sha512-lArG9BNKELOS0nf2POs5muxeouUjc8ZkLx/Dy5dVk0dLoL5v8UygaySyGfMdTlw9GsbLRspNVw+0Ctz86rYwCA==
@@ -3079,12 +3079,12 @@ cssstyle@^4.2.1:
     "@asamuzakjp/css-color" "^3.2.0"
     rrweb-cssom "^0.8.0"
 
-csstype@3.2.3:
+csstype@3.2.3, csstype@^3.0.2:
   version "3.2.3"
   resolved "https://registry.yarnpkg.com/csstype/-/csstype-3.2.3.tgz#ec48c0f3e993e50648c86da559e2610995cf989a"
   integrity sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==
 
-csstype@^3.0.2, csstype@^3.2.3:
+csstype@^3.2.3:
   version "3.2.4"
   resolved "https://registry.yarnpkg.com/csstype/-/csstype-3.2.4.tgz#e3c565add00793c36f089cc14b70d04d784daa19"
   integrity sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==
@@ -3437,10 +3437,17 @@ dom-helpers@^5.0.1:
     "@babel/runtime" "^7.8.7"
     csstype "^3.0.2"
 
-dompurify@*, dompurify@^3.4.18, dompurify@^3.5.0:
-  version "3.5.0"
-  resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.5.0.tgz#4df6b4440b60c8ce3de64d743a11aef9fd4a2891"
-  integrity sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==
+dompurify@*, dompurify@^3.4.18, dompurify@^3.5.1:
+  version "3.5.1"
+  resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.5.1.tgz#554f0ec067e61a0952c4d922e4a89b0809331558"
+  integrity sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==
+  optionalDependencies:
+    "@types/trusted-types" "^2.0.7"
+
+dompurify@^3.5.0:
+  version "3.5.2"
+  resolved "https://registry.yarnpkg.com/dompurify/-/dompurify-3.5.2.tgz#073edeb7f76f6d6ad5a3a0c55acfb11efe5cf27e"
+  integrity sha512-RvrJuC66vrhoj+qX7KJCM8b4831WYkav0NakRZhnAT283CIBYTfl87wAkqO6r9OPKJDoaNcMexNQRIDW94azOg==
   optionalDependencies:
     "@types/trusted-types" "^2.0.7"
 
@@ -5462,13 +5469,13 @@ postcss@^8.5.23, postcss@^8.5.32:
     source-map-js "^1.2.1"
 
 posthog-js@^1.465.2:
-  version "1.465.2"
-  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.465.2.tgz#1b0360e26f2efc857a5168f9f7e1404fc89d7fc5"
-  integrity sha512-wgHO0eKkvWcpFH2FT0xDkcvbzx+wmNsC+C6uQuiCIKXS4CtVxh3fp2z+ifxOCHDfSH2l9PCDsK6MkrKLTUPoNA==
+  version "1.467.2"
+  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.467.2.tgz#143ce00379753194a92b8a61bd3768df513377b6"
+  integrity sha512-Tj+dR9aSLTrCDpSsyIUCRz7u1F3N2BudjrfmVepWhaooyjbwLfjoVNFUkOdEUNWyPNP98X99/fKpC3hOFn5W5g==
   dependencies:
-    "@posthog/browser-common" "^0.16.11"
-    "@posthog/core" "^1.73.7"
-    "@posthog/types" "^1.430.1"
+    "@posthog/browser-common" "^0.16.15"
+    "@posthog/core" "^1.74.0"
+    "@posthog/types" "^1.430.2"
     core-js "^3.49.0"
     dompurify "^3.5.0"
     fflate "^0.4.8"
