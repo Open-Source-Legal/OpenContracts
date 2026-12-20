@@ -9,23 +9,7 @@ the suite never happens to exercise because production requests always give
 these functions a well-behaved, mutable context. This module targets those
 branches directly.
 
-One documented, deliberately-preserved quirk drives several tests here:
-``resolve_object_shared_with`` reads
-``permission_annotations.get("this_model_permission_id_map", {})`` off the
-*top level* of ``info.context.permission_annotations``, but the only code that
-ever populates that dict (``_annotations_for_model``) writes it nested under
-``"<app_label>.<model_name>"``. In a real request the top-level key is
-therefore always absent, the id map is always ``{}``, and any actually-shared
-object raises ``KeyError`` inside the loop. This is a faithful, non-regressing
-port of the graphene-era mixin's behaviour (see git blame on
-``config/graphql/permissioning/permission_annotator/mixins.py`` prior to the
-strawberry migration) — not something to "fix" here. Tests below either pin
-that ``KeyError`` directly (the realistic path) or, where noted, pre-seed the
-top-level key the same way the graphene-era sibling test
-(``test_user_privacy.py::ObjectSharedWithPrivacyTestCase``) does, to unit-test
-the per-user merge logic in isolation from the quirk.
-
-A second, unrelated pre-existing key-name mismatch (predating the strawberry
+A pre-existing key-name mismatch (predating the strawberry
 port — same lookup in the graphene mixin): ``resolve_my_permissions`` read
 ``model_permissions.get("can_publish_model_type", False)``, but
 ``get_permissions_for_user_on_model_in_app`` (the helper that builds
@@ -309,13 +293,6 @@ class ResolveObjectSharedWithCoverageTestCase(TestCase):
             backend_lock=False,
             is_public=False,
         )
-        # Deliberately NOT granting the owner any guardian permission here:
-        # ``resolve_object_shared_with`` reads every row of
-        # ``corpususerobjectpermission_set`` unfiltered by user (its job is to
-        # enumerate every collaborator), so an owner grant would add extra
-        # rows whose permission ids aren't in the tests' synthetic id map —
-        # raising KeyError before the multi-grant merge test below ever
-        # reaches its own assertions.
         corpus_ct = ContentType.objects.get_for_model(Corpus)
         self.read_perm = Permission.objects.get(
             content_type=corpus_ct, codename="read_corpus"
@@ -336,41 +313,24 @@ class ResolveObjectSharedWithCoverageTestCase(TestCase):
         result = resolve_object_shared_with(label, _Info(_Ctx(self.viewer)))
         self.assertEqual(result, [])
 
-    def test_realistic_context_raises_keyerror_for_an_actual_share(self):
-        """Pins the preserved graphene-parity quirk described in the module
-        docstring: a genuine (non-fabricated) request context never has the
-        top-level ``this_model_permission_id_map`` key populated, so the id
-        map the loop reads is always ``{}`` and a real shared permission
-        raises ``KeyError`` rather than resolving to a codename."""
+    def test_reader_cannot_enumerate_shares(self):
+        assign_perm(self.read_perm, self.viewer, self.corpus)
         assign_perm(self.read_perm, self.collaborator, self.corpus)
-        ctx = _Ctx(self.viewer)  # no permission_annotations pre-seeded
-        with self.assertRaises(KeyError):
-            resolve_object_shared_with(self.corpus, _Info(ctx))
+        self.assertEqual(
+            resolve_object_shared_with(self.corpus, _Info(_Ctx(self.viewer))), []
+        )
 
     def test_merges_multiple_grants_for_the_same_user(self):
-        """Unit-tests the per-user permission-merge loop by pre-seeding
-        ``permission_annotations`` the same way the graphene-era sibling test
-        (``test_user_privacy.py::ObjectSharedWithPrivacyTestCase``) does —
-        a synthetic context, not a claim about the realistic path pinned
-        above."""
         assign_perm(self.read_perm, self.collaborator, self.corpus)
         assign_perm(self.update_perm, self.collaborator, self.corpus)
-        annotations = {
-            "this_model_permission_id_map": {
-                self.read_perm.id: "read_corpus",
-                self.update_perm.id: "update_corpus",
-            },
-        }
-        ctx = _Ctx(self.viewer, permission_annotations=annotations)
-
-        result = resolve_object_shared_with(self.corpus, _Info(ctx))
+        result = resolve_object_shared_with(self.corpus, _Info(_Ctx(self.owner)))
 
         self.assertEqual(len(result), 1)
         entry = result[0]
         self.assertEqual(entry["slug"], self.collaborator.slug)
         self.assertEqual(set(entry["permissions"]), {"read_corpus", "update_corpus"})
 
-    def test_frozen_context_swallows_attribute_error(self):
+    def test_frozen_context_denies_unprivileged_viewer(self):
         ctx = _FrozenCtx(self.viewer)
         result = resolve_object_shared_with(self.corpus, _Info(ctx))
         self.assertEqual(result, [])

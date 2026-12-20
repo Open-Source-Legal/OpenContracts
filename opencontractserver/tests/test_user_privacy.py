@@ -444,10 +444,7 @@ class ObjectSharedWithPrivacyTestCase(TestCase):
 
     Previously, every viewer of a shared corpus / document / labelset saw
     the email and username of every collaborator. This test pins the new
-    slug-only contract by invoking the mixin's resolver directly with a
-    realistic permission-annotations payload — bypassing the GraphQL
-    schema means we don't depend on the test client matching production
-    middleware exactly.
+    slug-only contract for a user who can manage sharing.
     """
 
     def setUp(self) -> None:
@@ -476,16 +473,7 @@ class ObjectSharedWithPrivacyTestCase(TestCase):
     def _resolve_shared_with(self) -> list[dict]:
         from config.graphql.core.permissions import resolve_object_shared_with
 
-        # Production middleware populates ``permission_annotations`` with
-        # an entry mapping the GraphQL type's full name to its permission
-        # ID → codename map. Mirror that shape here so the resolver can
-        # translate the guardian permission row into a codename.
-        annotations = {
-            "this_model_permission_id_map": {
-                self.read_perm.id: "read_corpus",
-            },
-        }
-        ctx = _Ctx(self.viewer, permission_annotations=annotations)
+        ctx = _Ctx(self.owner)
 
         class _Info:
             def __init__(self, context):
