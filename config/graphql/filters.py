@@ -11,6 +11,7 @@ from django.db.models import Q, QuerySet
 from django_filters import OrderingFilter
 from django_filters import rest_framework as filters
 
+from config.graphql.custom_resolvers import document_scope_corpus_id
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.annotations.models import (
     Annotation,
@@ -671,7 +672,10 @@ class DocumentFilter(django_filters.FilterSet):
         )
         corpus = self.data.get("in_corpus_with_id")
         if corpus:
-            rows = rows.filter(corpus_id=from_global_id(corpus)[1])
+            corpus_pk = document_scope_corpus_id(corpus)
+            if corpus_pk is None:
+                return rows.none()
+            rows = rows.filter(corpus_id=corpus_pk)
         return rows
 
     def handle_has_annotations_with_ids(
@@ -723,7 +727,9 @@ class DocumentFilter(django_filters.FilterSet):
             readable_paths,
         )
 
-        corpus_pk = from_global_id(value)[1]
+        corpus_pk = document_scope_corpus_id(value)
+        if corpus_pk is None:
+            return queryset.none()
         doc_ids = readable_paths(getattr(self.request, "user", None), corpus_pk).values(
             "document_id"
         )
