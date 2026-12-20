@@ -171,7 +171,7 @@
     "dotenv": "^18.0.9",
     "fake-indexeddb": "^6.2.2",
     "husky": "^8.0.1",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.3.0",
     "nyc": "^18.0.0",
     "playwright": "1.62.1",
     "prettier": "^3.9.10",
