@@ -26,6 +26,7 @@ These tests mount evidence for both behaviours.
 from __future__ import annotations
 
 import hashlib
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -164,6 +165,56 @@ class CrossCorpusStructuralLeakTests(TestCase):
     # ------------------------------------------------------------------ #
     # Corpus-only retrieval (the hot path for the bug)
     # ------------------------------------------------------------------ #
+
+    def test_global_search_counts_shared_set_once_before_limit(self):
+        Document.objects.create(
+            title="Second copy",
+            creator=self.user,
+            is_public=True,
+            structural_annotation_set=self.set_a,
+        )
+        with patch.object(
+            CoreAnnotationVectorStore,
+            "_generate_global_query_vector",
+            return_value=("hybrid", _constant_vector()),
+        ):
+            for mode in ("fts", "hybrid"):
+                hits = CoreAnnotationVectorStore.global_search(
+                    self.user.pk, "paragraph", mode=mode, top_k=2
+                )
+                self.assertCountEqual(
+                    [hit.annotation.pk for hit in hits],
+                    [self.struct_a.pk, self.struct_b.pk],
+                )
+
+    def test_global_search_requires_readable_corpus_even_for_public_rows(self):
+        owner = User.objects.create_user(username="private-corpus-owner")
+        private = Corpus.objects.create(creator=owner, title="Private")
+        hidden = Annotation.objects.create(
+            document=self.doc_a,
+            corpus=private,
+            creator=owner,
+            annotation_label=self.label,
+            is_public=True,
+            raw_text="Private paragraph",
+            page=1,
+        )
+        hits = CoreAnnotationVectorStore.global_search(
+            self.user.pk, "paragraph", mode="fts"
+        )
+        self.assertCountEqual(
+            [hit.annotation.pk for hit in hits], [self.struct_a.pk, self.struct_b.pk]
+        )
+        self.assertNotIn(hidden.pk, [hit.annotation.pk for hit in hits])
+
+    def test_global_search_requires_a_readable_current_copy_of_the_set(self):
+        owner = User.objects.create_user(username="current-copy-owner")
+        Document.objects.create(creator=owner, structural_annotation_set=self.set_a)
+        Document.objects.filter(pk=self.doc_a.pk).update(is_current=False)
+        hits = CoreAnnotationVectorStore.global_search(
+            self.user.pk, "paragraph", mode="fts"
+        )
+        self.assertEqual([hit.annotation.pk for hit in hits], [self.struct_b.pk])
 
     def test_corpus_wide_search_excludes_other_corpus_structural(self) -> None:
         """corpus_id=A + document_id=None must NOT return corpus B's annotations.

@@ -1,0 +1,1 @@
+- Batch embedding writes and structural set lookups, retry transient provider failures, and avoid repeated global search hits for shared copies of a document.

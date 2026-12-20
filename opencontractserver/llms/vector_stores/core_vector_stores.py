@@ -1334,10 +1334,9 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         strategy).
 
         PERMISSION MODEL (follows consolidated_permissioning_guide.md):
-        - Uses Document.objects.visible_to_user(user) for document access control
-        - Structural annotations are always visible if document is accessible
-        - Non-structural annotations follow: visible if public OR owned by user
-        - Corpus permissions are respected via document visibility
+        - Require a current readable document and a readable annotation.
+        - Preserve corpus, deletion and source restrictions for all results.
+        - Further restrict non-structural annotations to public or owned rows.
 
         Args:
             user_id: ID of the user performing the search
@@ -1382,38 +1381,37 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         default_embedder_path = get_default_embedder_path()
 
-        # Get all documents visible to user using the canonical visible_to_user pattern
-        # This respects document permissions, is_public flag, and corpus membership
         user = User.objects.get(id=user_id)
-        accessible_doc_ids = list(
-            BaseService.filter_visible(Document, user)
+        documents = (
+            BaseService.filter_visible(Document, user, lightweight=True)
             .filter(is_current=True)
-            .values_list("id", flat=True)
+            .order_by()
         )
-
-        if not accessible_doc_ids:
+        if not documents.exists():
             _logger.info("User has no accessible documents for global search")
             return []
 
-        _logger.debug(
-            f"User {user_id} has access to {len(accessible_doc_ids)} documents"
-        )
-
-        # Build annotation queryset - filter to accessible documents
-        # This implicitly respects corpus permissions since Document.visible_to_user
-        # already considers corpus membership and permissions
-        base_queryset = Annotation.objects.select_related(
-            "annotation_label", "document", "corpus"
-        ).filter(
-            Q(document_id__in=accessible_doc_ids)
-            | Q(
-                structural=True,
-                structural_set__documents__in=accessible_doc_ids,
+        # Keep eligibility in SQL. Many visible copies can reference one set.
+        # A membership test contributes each annotation only once before LIMIT
+        # and reciprocal rank fusion, regardless of the number of copies.
+        sets = documents.filter(structural_annotation_set_id__isnull=False)
+        # A readable document alone cannot authorize rows in private corpora
+        # or from private sources. Only unbound structural rows can use a copy.
+        base_queryset = (
+            BaseService.filter_visible(Annotation, user)
+            .select_related("annotation_label", "document", "corpus")
+            .filter(
+                Q(document_id__in=documents.values("pk"))
+                | Q(
+                    document__isnull=True,
+                    structural=True,
+                    structural_set_id__in=sets.values("structural_annotation_set_id"),
+                )
             )
         )
 
         # Apply visibility rules per consolidated_permissioning_guide.md:
-        # - Structural annotations: ALWAYS visible if document is readable (READ-ONLY)
+        # - Structural annotations: no additional ownership filter
         # - Non-structural annotations: visible if public OR owned by user
         visibility_q = (
             Q(structural=True)
