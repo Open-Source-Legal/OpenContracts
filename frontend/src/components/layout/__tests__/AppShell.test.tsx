@@ -32,7 +32,7 @@ describe("AppShell", () => {
     ) as HTMLElement;
     const flexShell = appContainer.parentElement as HTMLElement;
     expect(flexShell.style.flexGrow).toBe("1");
-    expect(flexShell.style.minHeight).toBe("0");
+    expect(flexShell.style.minHeight).toBe("0px");
     expect(flexShell.style.height).toBe("");
     expect(flexShell.style.maxHeight).toBe("");
     expect(flexShell.style.overflow).toBe("");
@@ -44,7 +44,7 @@ describe("AppShell", () => {
     expect(appContainer.style.justifyContent).toBe("flex-start");
     expect(appContainer.style.margin).toBe("0px");
     expect(appContainer.style.padding).toBe("0px");
-    expect(appContainer.style.minHeight).toBe("0");
+    expect(appContainer.style.minHeight).toBe("0px");
 
     // Footer wrapper: never shrinks, no negative-margin hack.
     const footerWrapper = screen.getByTestId("footer")
