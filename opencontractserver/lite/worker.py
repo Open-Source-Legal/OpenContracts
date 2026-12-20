@@ -2,8 +2,8 @@
 
 The lite profile has no Redis and no worker container. Tasks are published to
 Celery's in-memory broker and consumed by this worker, which runs on a thread
-pool in the same process as the web server (with Celery beat embedded for the
-periodic tasks). Chains, chords, countdowns and retries behave as they do on a
+pool in the same process as the web server, as does the beat scheduler for the
+periodic tasks. Chains, chords, countdowns and retries behave as they do on a
 real broker; nothing in the task code changes.
 """
 
@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import threading
 
+from celery.beat import EmbeddedService
 from django.conf import settings
 
 from opencontractserver.constants.lite import LITE_DEFAULT_WORKER_CONCURRENCY
@@ -61,7 +62,6 @@ def start_embedded_worker() -> threading.Thread | None:
             pool="threads",
             concurrency=concurrency,
             queues=queues,
-            beat=True,
             loglevel=getattr(settings, "LITE_WORKER_LOG_LEVEL", "INFO"),
             # A lone in-process worker has no peers to sync or gossip with.
             without_heartbeat=True,
@@ -72,6 +72,11 @@ def start_embedded_worker() -> threading.Thread | None:
             target=worker.start, name="lite-celery-worker", daemon=True
         )
         _worker_thread.start()
+        # The worker's own ``beat=True`` runs the scheduler in a forked child
+        # process. A child publishes into its own copy of the in-memory
+        # broker, so its tasks would never reach this worker, and it outlives
+        # the server. Run the scheduler on a thread of this process instead.
+        EmbeddedService(app, thread=True).start()
         logger.info(
             "Embedded Celery worker started (%d threads, queues: %s)",
             concurrency,

@@ -10,6 +10,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -38,6 +39,8 @@ _STARTUP_TIMEOUT_SECONDS = 180
 _PROCESSING_TIMEOUT_SECONDS = 180
 _REQUEST_TIMEOUT_SECONDS = 60
 _SHUTDOWN_TIMEOUT_SECONDS = 30
+# Beat sends its due tasks at startup and every 30 seconds after.
+_BEAT_TIMEOUT_SECONDS = 90
 
 
 def _free_port() -> int:
@@ -235,6 +238,24 @@ class LiteServerSmokeTests(SimpleTestCase):
         self.assertIn(
             "NOTIFICATION_CREATED", asyncio.run(scenario()), self._server_log()
         )
+
+    def test_periodic_tasks_reach_the_worker(self):
+        """Beat and the worker share one in-memory broker only if they share
+        one process: a forked beat would schedule tasks nobody consumes."""
+        scheduled = "process_pending_ingestion_operations"
+        deadline = time.monotonic() + _BEAT_TIMEOUT_SECONDS
+        while time.monotonic() < deadline:
+            log = self.log_path.read_text()
+            if re.search(rf"Task \S*{scheduled}\[[^\]]+\] succeeded", log):
+                return
+            time.sleep(1)
+        self.fail(f"no periodic task ran:\n{self._server_log()}")
+
+    def test_server_is_a_single_process(self):
+        children = Path(f"/proc/{self.server.pid}/task/{self.server.pid}/children")
+        if not children.exists():
+            self.skipTest("needs Linux /proc")
+        self.assertEqual(children.read_text().split(), [])
 
     def test_frontend_routes_and_runtime_config(self):
         with urllib.request.urlopen(f"{self.base_url}/env-config.js") as response:

@@ -123,7 +123,7 @@ class EmbeddedWorkerTests(SimpleTestCase):
         LITE_WORKER_CONCURRENCY=3,
         LITE_WORKER_LOG_LEVEL="WARNING",
     )
-    def test_starts_one_thread_pool_worker_with_beat(self):
+    def test_starts_one_thread_pool_worker_and_a_beat_thread(self):
         from config.celery_app import app
 
         started = threading.Event()
@@ -132,7 +132,9 @@ class EmbeddedWorkerTests(SimpleTestCase):
         self.addCleanup(setattr, lite_worker, "_worker_thread", None)
         self.addCleanup(started.set)
 
-        with mock.patch.object(app, "Worker", return_value=fake_worker) as worker_cls:
+        with mock.patch.object(
+            app, "Worker", return_value=fake_worker
+        ) as worker_cls, mock.patch.object(lite_worker, "EmbeddedService") as beat:
             first = lite_worker.start_embedded_worker()
             second = lite_worker.start_embedded_worker()
 
@@ -143,7 +145,11 @@ class EmbeddedWorkerTests(SimpleTestCase):
         kwargs = worker_cls.call_args.kwargs
         self.assertEqual(kwargs["pool"], "threads")
         self.assertEqual(kwargs["concurrency"], 3)
-        self.assertTrue(kwargs["beat"])
+        # Beat runs on a thread here. The worker's own beat option would fork
+        # a child whose in-memory broker this worker never sees.
+        self.assertNotIn("beat", kwargs)
+        beat.assert_called_once_with(app, thread=True)
+        beat.return_value.start.assert_called_once_with()
         self.assertEqual(kwargs["queues"], lite_worker.routed_queues(app))
 
 
