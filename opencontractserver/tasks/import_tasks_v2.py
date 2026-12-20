@@ -46,6 +46,7 @@ from opencontractserver.documents.models import (
     PendingCorpusImport,
     PendingDocumentAnnotations,
 )
+from opencontractserver.shared.services import BaseService
 from opencontractserver.types.dicts import (
     CorpusFolderExport,
     DocumentPathExport,
@@ -1249,7 +1250,7 @@ def _import_corpus(
                 targeted_import=seed_corpus_id is not None,
             )
             if identity_target_path is not None and not all(
-                identity_target_path.document.user_can(user_obj, action)
+                BaseService.user_has(identity_target_path.document, user_obj, action)
                 for action in (PermissionTypes.READ, PermissionTypes.UPDATE)
             ):
                 raise PermissionError("Document not found or permission denied.")

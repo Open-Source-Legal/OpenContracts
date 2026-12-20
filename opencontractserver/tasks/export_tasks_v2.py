@@ -36,6 +36,7 @@ from opencontractserver.annotations.models import StructuralAnnotationSet
 from opencontractserver.constants.zip_export import get_export_spool_max_size_bytes
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import DocumentPath
+from opencontractserver.shared.services import BaseService
 from opencontractserver.tasks.export_tasks import finalize_export
 from opencontractserver.types.dicts import (
     ChatMessageExport,
@@ -221,7 +222,7 @@ def build_corpus_v2_zip(
     Raises:
         RuntimeError: if corpus or label set packaging fails.
     """
-    corpus = Corpus.objects.visible_to_user(user_for_visibility).get(pk=corpus_pk)
+    corpus = BaseService.filter_visible(Corpus, user_for_visibility).get(pk=corpus_pk)
 
     # Build label lookups (V1 compatibility)
     label_lookups = build_label_lookups(
