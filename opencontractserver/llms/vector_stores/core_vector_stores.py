@@ -1370,30 +1370,24 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # Get all documents visible to user using the canonical visible_to_user pattern
         # This respects document permissions, is_public flag, and corpus membership
         user = User.objects.get(id=user_id)
-        accessible_doc_ids = list(
-            Document.objects.visible_to_user(user)
-            .filter(is_current=True)
-            .values_list("id", flat=True)
+        documents = (
+            Document.objects.visible_to_user(user).filter(is_current=True).order_by()
         )
-
-        if not accessible_doc_ids:
+        if not documents.exists():
             _logger.info("User has no accessible documents for global search")
             return []
 
-        _logger.debug(
-            f"User {user_id} has access to {len(accessible_doc_ids)} documents"
-        )
-
-        # Build annotation queryset - filter to accessible documents
-        # This implicitly respects corpus permissions since Document.visible_to_user
-        # already considers corpus membership and permissions
+        # Keep eligibility in SQL. Many visible copies can reference one set.
+        # A membership test contributes each annotation only once before LIMIT
+        # and reciprocal rank fusion, regardless of the number of copies.
+        sets = documents.filter(structural_annotation_set_id__isnull=False)
         base_queryset = Annotation.objects.select_related(
             "annotation_label", "document", "corpus"
         ).filter(
-            Q(document_id__in=accessible_doc_ids)
+            Q(document_id__in=documents.values("pk"))
             | Q(
                 structural=True,
-                structural_set__documents__in=accessible_doc_ids,
+                structural_set_id__in=sets.values("structural_annotation_set_id"),
             )
         )
 

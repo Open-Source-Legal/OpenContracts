@@ -582,9 +582,12 @@ def _batch_embed_items(
         - ``EmbeddingClientError`` and unexpected response/storage errors are
           recorded as permanent per-item failures.
     """
-    from opencontractserver.worker_uploads.run_services import route_embedding
+    from opencontractserver.utils.embedding_batches import (
+        bulk_store_vectors,
+        unrouted_items,
+    )
 
-    items = [(obj, text) for obj, text in items if not route_embedding(obj)]
+    items = unrouted_items(items)
     if not items:
         return
 
@@ -684,6 +687,17 @@ def _batch_embed_items(
                     )
                 continue
             except Exception as e:
+                import openai
+
+                # The OpenAI adapter propagates exhausted SDK retries. Let the
+                # same bounded Celery retry policy handle them as HTTP timeouts.
+                if isinstance(
+                    e, (openai.APIConnectionError, openai.RateLimitError)
+                ) or (
+                    isinstance(e, openai.APIStatusError) and 500 <= e.status_code < 600
+                ):
+                    transient_exc = e
+                    break
                 # Non-retriable errors (malformed response, unexpected data, etc.)
                 # are recorded as permanent per-item failures.
                 logger.error(f"sub-batch {idx + 1} failed: {e}")
@@ -716,6 +730,10 @@ def _batch_embed_items(
                         f"{item_label} {obj.id}: vector count mismatch "
                         f"({len(vectors)} vectors for {len(chunk)} texts)"
                     )
+                continue
+
+            if bulk_store_vectors(chunk, vectors, embedder_path, configuration):
+                result["succeeded"] += len(chunk)
                 continue
 
             # Store each vector in the main thread.

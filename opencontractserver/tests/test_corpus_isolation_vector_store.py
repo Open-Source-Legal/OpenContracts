@@ -26,6 +26,7 @@ These tests mount evidence for both behaviours.
 from __future__ import annotations
 
 import hashlib
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -155,6 +156,27 @@ class CrossCorpusStructuralLeakTests(TestCase):
     # ------------------------------------------------------------------ #
     # Corpus-only retrieval (the hot path for the bug)
     # ------------------------------------------------------------------ #
+
+    def test_global_search_counts_shared_set_once_before_limit(self):
+        Document.objects.create(
+            title="Second copy",
+            creator=self.user,
+            is_public=True,
+            structural_annotation_set=self.set_a,
+        )
+        with patch.object(
+            CoreAnnotationVectorStore,
+            "_generate_global_query_vector",
+            return_value=("hybrid", _constant_vector()),
+        ):
+            for mode in ("fts", "hybrid"):
+                hits = CoreAnnotationVectorStore.global_search(
+                    self.user.pk, "paragraph", mode=mode, top_k=2
+                )
+                self.assertCountEqual(
+                    [hit.annotation.pk for hit in hits],
+                    [self.struct_a.pk, self.struct_b.pk],
+                )
 
     def test_corpus_wide_search_excludes_other_corpus_structural(self) -> None:
         """corpus_id=A + document_id=None must NOT return corpus B's annotations.
