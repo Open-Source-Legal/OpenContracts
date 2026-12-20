@@ -29,6 +29,7 @@ from opencontractserver.corpuses.models import (
 )
 from opencontractserver.documents.models import Document, DocumentAnalysisRow
 from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.corpus_actions import (
     thread_in_scope,
     triggered_actions,
@@ -222,7 +223,7 @@ def process_corpus_action(
     runner = get_user_model().objects.filter(pk=int_user_id, is_active=True).first()
     if runner is None:
         return
-    target = Corpus.objects.visible_to_user(runner).filter(pk=corpus_id).first()
+    target = BaseService.filter_visible(Corpus, runner).filter(pk=corpus_id).first()
     if target is None:
         return
     # Scope once for every action type. Only active members can be tracked,
@@ -230,7 +231,7 @@ def process_corpus_action(
     members = active_paths(target.pk).filter(document_id__in=document_ids)
     member_ids = set(members.values_list("document_id", flat=True))
     in_scope = set(
-        Document.objects.visible_to_user(runner, lightweight=True)
+        BaseService.filter_visible(Document, runner, lightweight=True)
         .filter(pk__in=member_ids)
         .values_list("pk", flat=True)
     )
@@ -700,7 +701,7 @@ def process_thread_corpus_action(
     runner = get_user_model().objects.filter(pk=user_id, is_active=True).first()
     if (
         runner is None
-        or not Corpus.objects.visible_to_user(runner).filter(pk=corpus_id).exists()
+        or not BaseService.filter_visible(Corpus, runner).filter(pk=corpus_id).exists()
     ):
         return {"error": "Conversation not found"}
     conversation, _ = thread_in_scope(runner, corpus_id, conversation_id)
@@ -789,7 +790,7 @@ def process_message_corpus_action(
     runner = get_user_model().objects.filter(pk=user_id, is_active=True).first()
     if (
         runner is None
-        or not Corpus.objects.visible_to_user(runner).filter(pk=corpus_id).exists()
+        or not BaseService.filter_visible(Corpus, runner).filter(pk=corpus_id).exists()
     ):
         return {"error": "Conversation not found"}
     conversation, message = thread_in_scope(

@@ -12,6 +12,7 @@ interface Props {
   mocks: ReadonlyArray<MockedResponse>;
   corpusId: string;
   open?: boolean;
+  isSuperuser?: boolean;
   onClose?: () => void;
   onSuccess?: () => void;
   actionToEdit?: CorpusActionData | null;
@@ -28,6 +29,7 @@ export const CreateCorpusActionModalTestWrapper: React.FC<Props> = ({
   mocks,
   corpusId,
   open = true,
+  isSuperuser = false,
   onClose = () => {},
   onSuccess = () => {},
   actionToEdit = null,
@@ -42,6 +44,7 @@ export const CreateCorpusActionModalTestWrapper: React.FC<Props> = ({
           <CreateCorpusActionModal
             corpusId={corpusId}
             open={open}
+            isSuperuser={isSuperuser}
             onClose={onClose}
             onSuccess={onSuccess}
             actionToEdit={actionToEdit}

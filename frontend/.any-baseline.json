@@ -1,8 +1,8 @@
 {
-  "total": 420,
+  "total": 419,
   "byArea": {
     "components_other": 113,
-    "annotator": 79,
+    "annotator": 78,
     "utils": 76,
     "graphql": 27,
     "knowledge_base": 27,
