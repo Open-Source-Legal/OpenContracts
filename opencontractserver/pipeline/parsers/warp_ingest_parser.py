@@ -33,6 +33,7 @@ from doc_chipper.parsers.warp_ingest_parser import (
 
 from opencontractserver.constants.document_processing import (
     PDF_MIME_TYPE,
+    WARP_INGEST_DEFAULT_MAX_FILE_SIZE_MB,
     WARP_INGEST_PARSER_REQUEST_TIMEOUT_SECONDS,
 )
 from opencontractserver.pipeline.base.doc_chipper import DocChipperParser
@@ -45,6 +46,41 @@ from opencontractserver.pipeline.base.settings_schema import (
 from opencontractserver.types.dicts import OpenContractDocExport
 
 logger = logging.getLogger(__name__)
+
+
+def read_pdf_within_limit(doc_id: int, max_file_size_mb: int) -> tuple[bytes, str]:
+    """Read a document's PDF from storage, refusing one over the size limit.
+
+    Warp-Ingest takes the whole PDF at once (this parser does not chunk), so
+    the size is checked against storage metadata *before* the bytes are read:
+    an over-limit file is never buffered at all. Fails permanently (no retry).
+
+    Returns:
+        The PDF bytes and the document title.
+    """
+    from opencontractserver.documents.models import Document
+
+    document = Document.objects.get(pk=doc_id)
+
+    # ``pdf_file`` is the generic storage field for every uploaded document
+    # (the name is historical, not format-specific).
+    if not document.pdf_file.name:
+        raise DocumentParsingError(
+            f"Document {doc_id} has no PDF file associated",
+            is_transient=False,
+        )
+
+    file_size_mb = default_storage.size(document.pdf_file.name) / BYTES_PER_MEGABYTE
+    if file_size_mb > max_file_size_mb:
+        raise DocumentParsingError(
+            f"PDF for document {doc_id} is {file_size_mb:.1f} MB, exceeding "
+            f"the {max_file_size_mb} MB Warp-Ingest limit. Adjust "
+            f"WARP_INGEST_MAX_FILE_SIZE_MB to raise it.",
+            is_transient=False,
+        )
+
+    with default_storage.open(document.pdf_file.name, "rb") as f:
+        return f.read(), document.title or ""
 
 
 class WarpIngestParser(DocChipperParser):
@@ -161,7 +197,7 @@ class WarpIngestParser(DocChipperParser):
             },
         )
         max_file_size_mb: int = field(
-            default=200,
+            default=WARP_INGEST_DEFAULT_MAX_FILE_SIZE_MB,
             metadata={
                 "pipeline_setting": PipelineSetting(
                     setting_type=SettingType.OPTIONAL,
@@ -189,39 +225,10 @@ class WarpIngestParser(DocChipperParser):
                 (``apply_ocr``, ``disable_ocr``, ``semantic_units``,
                 ``include_images``).
         """
-        from opencontractserver.documents.models import Document
-
-        document = Document.objects.get(pk=doc_id)
-
-        # ``pdf_file`` is the generic storage field for every uploaded document
-        # (the name is historical, not format-specific).
-        if not document.pdf_file.name:
-            raise DocumentParsingError(
-                f"Document {doc_id} has no PDF file associated",
-                is_transient=False,
-            )
-
-        # Guard peak worker memory: the whole PDF is buffered in memory and
-        # POSTed in one request (no chunking), so reject oversized files using
-        # the storage size metadata *before* reading the bytes in — an
-        # over-limit file is never buffered at all. Fails permanently (no retry).
         settings = self.settings if self.settings is not None else self.Settings()
-        max_file_size_mb = settings.max_file_size_mb
-        file_size_mb = default_storage.size(document.pdf_file.name) / BYTES_PER_MEGABYTE
-        if file_size_mb > max_file_size_mb:
-            raise DocumentParsingError(
-                f"PDF for document {doc_id} is {file_size_mb:.1f} MB, exceeding "
-                f"the {max_file_size_mb} MB Warp-Ingest limit. Adjust "
-                f"WARP_INGEST_MAX_FILE_SIZE_MB to raise it.",
-                is_transient=False,
-            )
+        pdf_bytes, title = read_pdf_within_limit(doc_id, settings.max_file_size_mb)
 
-        with default_storage.open(document.pdf_file.name, "rb") as f:
-            pdf_bytes = f.read()
-
-        return self.parse_pdf_bytes(
-            pdf_bytes, title=document.title or "", doc_id=doc_id, **all_kwargs
-        )
+        return self.parse_pdf_bytes(pdf_bytes, title=title, doc_id=doc_id, **all_kwargs)
 
     def parse_pdf_bytes(
         self, pdf_bytes: bytes, *, title: str = "", doc_id: int = 0, **all_kwargs

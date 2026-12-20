@@ -188,6 +188,7 @@ nav:
       - Introduction: corpus_actions/intro_to_corpus_actions.md
   - Configuration:
       - Choose Docker Stack: configuration/choose-and-configure-docker-stack.md
+      - Lite Profile (single process): configuration/lite_profile.md
       - Authentication: configuration/authentication.md
       - Frontend Configuration: configuration/frontend-configuration.md
       - Storage Backend: configuration/choose-storage-backend.md

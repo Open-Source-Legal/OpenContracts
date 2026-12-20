@@ -1,0 +1,19 @@
+# Extra dependencies for the single-process "lite" run profile
+# (config/settings/lite.py, docs/configuration/lite_profile.md).
+# Install on top of base.txt; the standard images do not need these.
+-r base.txt
+-r postprocessors/redact.txt
+
+# Never connects to anything in this profile, but has to be importable: the
+# models use django.contrib.postgres fields and indexes, and that package
+# imports the PostgreSQL driver at module load.
+psycopg2-binary==2.9.13  # https://github.com/psycopg/psycopg2
+
+# In-process PDF parser (pipeline/parsers/warp_ingest_local_parser.py). Keep the
+# release equal to the warp-ingest image tag in compose/compose.images.yml so
+# both parsers produce the same output. Needs NLTK's "stopwords" and "punkt"
+# data at runtime: python -m nltk.downloader stopwords punkt
+warp-ingest==2.1.0  # https://github.com/Open-Source-Legal/Warp-Ingest
+
+# In-process text embedder (pipeline/embedders/local_onnx_embedder.py).
+fastembed>=0.10,<1  # https://github.com/qdrant/fastembed

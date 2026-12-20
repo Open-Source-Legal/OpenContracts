@@ -29,3 +29,13 @@ BLANK_TEXT_SQL_PATTERN = (
     r"^[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a"
     r"\u2028\u2029\u202f\u205f\u3000]*$"
 )
+
+# In-process ONNX embedder (lite run profile). all-MiniLM-L6-v2 produces the
+# same 384 dimensions as the default microservice embedder, so it fills the
+# HNSW-indexed ``vector_384`` column.
+LOCAL_ONNX_EMBEDDER_PATH = (
+    "opencontractserver.pipeline.embedders.local_onnx_embedder.LocalOnnxEmbedder"
+)
+LOCAL_ONNX_EMBEDDER_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+LOCAL_ONNX_EMBEDDER_VECTOR_SIZE = 384
+LOCAL_ONNX_EMBEDDER_BATCH_SIZE = 64

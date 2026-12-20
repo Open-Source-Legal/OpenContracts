@@ -1,0 +1,37 @@
+# OpenContracts "lite": the whole application as one container, one process.
+# No postgres, redis, celery, parser, embedder or frontend containers.
+# See docs/configuration/lite_profile.md.
+#
+#   docker compose -f lite.yml up --build
+#   open http://localhost:8000
+#
+# Set the administrator's credentials before the FIRST start (they are only
+# read when the database is created):
+#   DJANGO_SUPERUSER_USERNAME=admin DJANGO_SUPERUSER_EMAIL=you@example.com \
+#   DJANGO_SUPERUSER_PASSWORD=... docker compose -f lite.yml up --build
+
+volumes:
+  opencontracts_lite_data: {}
+
+services:
+  opencontracts:
+    build:
+      context: .
+      dockerfile: ./compose/lite/Dockerfile
+    image: opencontracts_lite
+    container_name: opencontracts-lite
+    ports:
+      - "${OC_LITE_PORT:-8000}:8000"
+    volumes:
+      # SQLite database, uploaded files and the generated secret key.
+      - opencontracts_lite_data:/data
+    environment:
+      - DJANGO_SUPERUSER_USERNAME=${DJANGO_SUPERUSER_USERNAME:-}
+      - DJANGO_SUPERUSER_EMAIL=${DJANGO_SUPERUSER_EMAIL:-}
+      - DJANGO_SUPERUSER_PASSWORD=${DJANGO_SUPERUSER_PASSWORD:-}
+      - DJANGO_ALLOWED_HOSTS=${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      # Optional: LLM features (agents, extracts) call these providers.
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - TELEMETRY_ENABLED=${TELEMETRY_ENABLED:-true}
+    restart: unless-stopped

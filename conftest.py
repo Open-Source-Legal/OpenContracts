@@ -223,8 +223,24 @@ def pytest_configure(config):
         config._serial_marker_registered = True
 
 
+def _skip_postgres_only_tests_on_sqlite(items):
+    """Let whole modules of this suite run on the lite profile's SQLite."""
+    from django.db import connection
+
+    if connection.vendor != "sqlite":
+        return
+    from opencontractserver.tests.lite.postgres_only import POSTGRES_ONLY_TESTS
+
+    for item in items:
+        for prefix, reason in POSTGRES_ONLY_TESTS.items():
+            if item.nodeid.startswith(prefix):
+                item.add_marker(pytest.mark.skip(reason=f"PostgreSQL only: {reason}"))
+
+
 def pytest_collection_modifyitems(config, items):
     """Modify test collection to handle serial tests when running with xdist."""
+    _skip_postgres_only_tests_on_sqlite(items)
+
     # Check if running with xdist by looking at numprocesses option
     # Note: workerinput is only on workers, but collection happens on controller
     numprocesses = getattr(config.option, "numprocesses", None)
