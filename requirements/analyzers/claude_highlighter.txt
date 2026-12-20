@@ -1,3 +1,2 @@
-# Pydantic AI 1.x requires anthropic <1. Tabula Razer still requires
-# Pydantic AI 1.x. Update the mypy hook alongside this pin (#2273).
-anthropic>=0.45.2,<1
+# Keep the mypy hook on the same SDK range.
+anthropic>=1.17.0,<2

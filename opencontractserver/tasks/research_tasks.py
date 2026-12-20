@@ -1386,7 +1386,7 @@ async def _run_deep_research_async(
 
     usage_limits = UsageLimits(
         request_limit=report.max_steps,
-        request_tokens_limit=getattr(
+        input_tokens_limit=getattr(
             settings, "DEEP_RESEARCH_MAX_TOKENS_DEFAULT", 400_000
         ),
     )

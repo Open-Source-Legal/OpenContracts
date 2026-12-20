@@ -46,8 +46,13 @@ class ResponsesApiRoutingTests(TestCase):
             "openai-responses:gpt-5.6-luna",
         )
 
-    def test_an_unaffected_spec_is_returned_untouched(self):
-        self.assertEqual(build_agent_model("openai:gpt-4.1"), "openai:gpt-4.1")
+    def test_earlier_models_resolve_to_chat_with_env_credentials(self):
+        from pydantic_ai.models import infer_model
+        from pydantic_ai.models.openai import OpenAIChatModel
+
+        model = infer_model(build_agent_model("openai:gpt-4.1"))
+        self.assertIsInstance(model, OpenAIChatModel)
+        self.assertEqual(model.model_name, "gpt-4.1")
 
     def test_pydantic_ai_resolves_the_rewritten_spec_to_a_responses_model(self):
         # Pins the contract with the framework: if the prefix is ever renamed,

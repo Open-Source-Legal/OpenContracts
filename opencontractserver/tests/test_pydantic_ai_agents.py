@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from django.contrib.auth import get_user_model
-from django.test import TransactionTestCase, override_settings
+from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from pydantic import BaseModel
 from pydantic_ai.agent import Agent
@@ -43,6 +43,70 @@ from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
+
+
+class StreamToolTests(SimpleTestCase):
+    def make_agent(self, model, tool):
+        from opencontractserver.llms.agents.pydantic_ai_factory import (
+            make_pydantic_ai_agent,
+        )
+
+        self.manager = MagicMock(conversation=None, complete_message=AsyncMock())
+        return pa_mod.PydanticAICoreAgent(
+            config=AgentConfig(user_id=1),
+            conversation_manager=self.manager,
+            pydantic_ai_agent=make_pydantic_ai_agent(model=model, tools=[tool]),
+            agent_deps=PydanticAIDependencies(user_id=1),
+        )
+
+    async def test_invalid_search_arguments_do_not_become_citations(self):
+        from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+        async def similarity_search(query: str) -> list:
+            self.fail("Missing query should trigger a retry")
+
+        async def respond(messages, info):
+            if len(messages) == 1:
+                yield {0: DeltaToolCall("similarity_search", "{}")}
+            else:
+                yield "No matches"
+
+        agent = self.make_agent(
+            FunctionModel(stream_function=respond), similarity_search
+        )
+        events = [
+            event async for event in agent._stream_core("Search", message_history=[])
+        ]
+        self.assertEqual(events[-1].type, "final")
+        self.assertEqual(events[-1].content, "No matches")
+        self.assertFalse(any(e.type == "sources" for e in events))
+        self.assertFalse(events[-1].sources)
+
+    async def test_pause_does_not_run_the_tool_when_the_stream_closes(self):
+        calls = []
+
+        async def edit(text: str) -> str:
+            calls.append(text)
+            return "done"
+
+        edit.requires_approval = True
+        agent = self.make_agent(TestModel(), edit)
+        events = [
+            event
+            async for event in agent._stream_core(
+                "Edit the document", force_llm_id=1, message_history=[]
+            )
+        ]
+        self.assertEqual(calls, [])
+        approvals = [e for e in events if isinstance(e, pa_mod.ApprovalNeededEvent)]
+        self.assertEqual(len(approvals), 1)
+        pending = approvals[0].pending_tool_call
+        self.assertEqual(pending["name"], "edit")
+        self.assertIn("text", pending["arguments"])
+        self.manager.complete_message.assert_awaited_once()
+        metadata = self.manager.complete_message.await_args.args[3]
+        self.assertEqual(metadata["pending_tool_call"], pending)
+        self.assertTrue(metadata["timeline"])
 
 
 def random_vector(dimension: int = 384, seed: int = 42) -> list[float]:
@@ -81,8 +145,7 @@ class _DummyRunResult:
         self.output = data  # Add output attribute for compatibility
         self.sources = []
 
-    def usage(self):
-        return None
+    usage = None
 
 
 class _DummyStreamResult:
@@ -104,8 +167,7 @@ class _DummyStreamResult:
         for ch in self.data:
             yield ch
 
-    def usage(self):
-        return None
+    usage = None
 
     # ------------------------------------------------------------------ #
     # Additional helpers expected by PydanticAICoreAgent.stream()
@@ -1588,13 +1650,9 @@ class TestPydanticAIAgentsCoverage(TransactionTestCase):
 
     @staticmethod
     def _structured_agent_call(mock_pyd_ai_cls: MagicMock):
-        """Find the constructor call that built the structured agent.
-
-        ``output_retries`` is set only on the structured agent so it makes
-        a reliable signature.  Returns ``None`` if no such call was made.
-        """
+        """Find the constructor call with an explicit output type."""
         for call in mock_pyd_ai_cls.call_args_list:
-            if call.kwargs.get("output_retries") is not None:
+            if call.kwargs.get("output_type") is not None:
                 return call
         return None
 
@@ -1631,7 +1689,7 @@ class TestPydanticAIAgentsCoverage(TransactionTestCase):
             "Anthropic structured runs must force temperature=0 (issue #1381)",
         )
         self.assertEqual(
-            structured_call.kwargs["output_retries"],
+            structured_call.kwargs["retries"]["output"],
             STRUCTURED_OUTPUT_RETRIES,
             "Structured runs must use the configured retry budget",
         )
@@ -1946,6 +2004,6 @@ class TestPydanticAIAgentsCoverage(TransactionTestCase):
             "Document agents must also force Anthropic temperature=0 (issue #1381)",
         )
         self.assertEqual(
-            structured_call.kwargs["output_retries"],
+            structured_call.kwargs["retries"]["output"],
             STRUCTURED_OUTPUT_RETRIES,
         )

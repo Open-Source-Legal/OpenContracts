@@ -8,7 +8,7 @@ from typing import Any, Callable, Optional, TypeVar, Union
 from uuid import uuid4
 
 from asgiref.sync import sync_to_async
-from pydantic_ai import RunContext
+from pydantic_ai import AgentRetries, RunContext
 from pydantic_ai.agent import Agent as PydanticAIAgent
 from pydantic_ai.agent import (
     CallToolsNode,
@@ -17,6 +17,7 @@ from pydantic_ai.agent import (
 )
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (
+    FunctionToolResultEvent,
     ModelMessage,
     ModelRequest,
     ModelResponse,
@@ -32,6 +33,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.toolsets import FunctionToolset
 from pydantic_ai.usage import UsageLimits
+from pydantic_core import to_jsonable_python
 from pydantic_graph import End
 
 from opencontractserver.constants.context_guardrails import (
@@ -364,7 +366,7 @@ def _to_source_node(raw: Any) -> SourceNode:
     )
 
 
-def _extract_tool_result_summary(event: Any, tool_name: str) -> str:
+def _extract_tool_result_summary(event: FunctionToolResultEvent, tool_name: str) -> str:
     """Safely extract a human-readable summary from a tool result event.
 
     Returns a non-empty string suitable for inclusion in the timeline
@@ -377,7 +379,7 @@ def _extract_tool_result_summary(event: Any, tool_name: str) -> str:
     from .timeline_utils import MAX_TOOL_RESULT_LENGTH
 
     try:
-        result_content = event.result.content
+        result_content = event.part.content
         summary = ""
         if isinstance(result_content, dict):
             # ask_document returns {"answer": ..., "sources": ..., "timeline": ...}
@@ -833,7 +835,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         sources = [
             self._normalise_source(s) for s in getattr(run_result, "sources", [])
         ]
-        usage_data = _usage_to_dict(run_result.usage())
+        usage_data = _usage_to_dict(run_result.usage)
         timeline = _extract_tool_call_timeline(run_result)
 
         return (
@@ -1160,19 +1162,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                                 logger.debug(
                                     "[DIAGNOSTIC] Entered tool_stream context - starting iteration"
                                 )
-                                # ``[assignment]`` ignore — both this loop and
-                                # the model_stream loop above reuse the name
-                                # ``event``, but pydantic-ai infers different
-                                # element types for the two streams. Removing
-                                # the ignore would either require renaming the
-                                # loop var (~30 reference sites in this branch)
-                                # or a ``cast(Any, ...)`` that silently widens
-                                # downstream usages of ``event.part`` /
-                                # ``event.result`` and surfaces unrelated
-                                # mypy errors. Kept narrow ([assignment] only)
-                                # so the runtime kind-dispatch below is the
-                                # type contract.
-                                async for event in tool_stream:  # type: ignore[assignment]
+                                async for event in tool_stream:
                                     tool_event_count += 1
                                     logger.debug(
                                         f"[DIAGNOSTIC] Tool stream event #{tool_event_count}: "
@@ -1187,73 +1177,19 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                                             "[DIAGNOSTIC] Processing function_tool_call event"
                                         )
                                         tool_name = event.part.tool_name
-                                        tool_args = event.part.args
-                                        tool_call_id = getattr(
-                                            event.part, "tool_call_id", str(uuid4())
-                                        )
-
-                                        # Check if tool requires approval BEFORE pydantic-ai executes it
-                                        if self._check_tool_requires_approval(
-                                            tool_name
+                                        # A normal exit drains the stream and runs pending tools.
+                                        # Raise to stop before execution and pause outside the stream.
+                                        if (
+                                            event.args_valid
+                                            and self._check_tool_requires_approval(
+                                                tool_name
+                                            )
                                         ):
-                                            # Log the exact format of tool_args for debugging
-                                            logger.info(
-                                                f"Tool '{tool_name}' requires approval. "
-                                                f"Args type: {type(tool_args)}, value: {tool_args!r}"
+                                            raise ToolConfirmationRequired(
+                                                tool_name,
+                                                event.part.args_as_dict(),
+                                                event.tool_call_id,
                                             )
-
-                                            # Ensure args are JSON-serializable
-                                            if isinstance(tool_args, dict):
-                                                serializable_args = tool_args
-                                            elif hasattr(tool_args, "model_dump"):
-                                                # Pydantic model
-                                                serializable_args = (
-                                                    tool_args.model_dump()
-                                                )
-                                            elif hasattr(tool_args, "__dict__"):
-                                                # Regular object
-                                                serializable_args = tool_args.__dict__
-                                            else:
-                                                # Fallback - store as string
-                                                logger.warning(
-                                                    f"Tool args not easily serializable: {type(tool_args)}"
-                                                )
-                                                serializable_args = str(tool_args)
-
-                                            # Store state to DB
-                                            await self.complete_message(
-                                                llm_msg_id,
-                                                content="Awaiting user approval for tool execution.",
-                                                metadata={
-                                                    "state": str(
-                                                        MessageState.AWAITING_APPROVAL
-                                                    ),
-                                                    "pending_tool_call": {
-                                                        "name": tool_name,
-                                                        "arguments": serializable_args,
-                                                        "tool_call_id": tool_call_id,
-                                                    },
-                                                    "framework": "pydantic_ai",
-                                                    "timeline": builder.timeline,  # Preserve timeline so far
-                                                },
-                                            )
-
-                                            # Emit approval event and stop streaming
-                                            yield ApprovalNeededEvent(
-                                                pending_tool_call={
-                                                    "name": tool_name,
-                                                    "arguments": tool_args,
-                                                    "tool_call_id": tool_call_id,
-                                                },
-                                                user_message_id=user_msg_id,
-                                                llm_message_id=llm_msg_id,
-                                                metadata={
-                                                    "state": str(
-                                                        MessageState.AWAITING_APPROVAL
-                                                    )
-                                                },
-                                            )
-                                            return  # Exit the stream
 
                                         # If no approval needed, emit the tool call event normally
                                         logger.debug(
@@ -1277,16 +1213,20 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                                         )
 
                                     elif event.event_kind == "function_tool_result":
+                                        # A retry can contain a list of validation errors that
+                                        # looks like search results. Only use successful returns.
+                                        if event.part.outcome != "success":
+                                            continue
                                         logger.debug(
                                             "[DIAGNOSTIC] Processing function_tool_result event"
                                         )
-                                        tool_name = event.result.tool_name
+                                        tool_name = event.part.tool_name
                                         logger.debug(
                                             f"[DIAGNOSTIC] Tool result received: tool_name={tool_name}"
                                         )
                                         # Capture vector-search results (our canonical source provider)
                                         if tool_name == "similarity_search":
-                                            raw_sources = event.result.content
+                                            raw_sources = event.part.content
                                             logger.debug(
                                                 f"[DIAGNOSTIC] similarity_search returned "
                                                 f"{len(raw_sources) if isinstance(raw_sources, list) else 'non-list'} "
@@ -1337,7 +1277,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
 
                                         # Capture exact text search results (similar to similarity_search)
                                         elif tool_name == "search_exact_text":
-                                            raw_sources = event.result.content
+                                            raw_sources = event.part.content
                                             if (
                                                 isinstance(raw_sources, list)
                                                 and raw_sources
@@ -1384,7 +1324,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                                         elif tool_name == "ask_document":
                                             # The ask_document tool returns a dict with keys: answer, sources, timeline
                                             try:
-                                                result_payload = event.result.content
+                                                result_payload = event.part.content
                                                 # Ensure we have a dict (pydantic may already return dict object)
                                                 if isinstance(result_payload, str):
                                                     import json as _json
@@ -1566,7 +1506,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                             "(streamed content was empty or shorter)"
                         )
                         accumulated_content = result_content
-                    final_usage_data = _usage_to_dict(agent_run.result.usage())
+                    final_usage_data = _usage_to_dict(agent_run.result.usage)
                     # builder will add run_finished status
                 else:
                     logger.debug("[DIAGNOSTIC] No agent_run.result found!")
@@ -1624,38 +1564,25 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             yield final_event
 
         except ToolConfirmationRequired as e:
-            # Legacy exception handler - kept as fallback
-            # Note: Tool approval is now handled proactively in CallToolsNode processing
-            # This handler remains for backward compatibility or edge cases where
-            # ToolConfirmationRequired might still be raised from tool execution
-            logger.warning(
-                "[PydanticAI stream] ToolConfirmationRequired caught in outer handler - "
-                "this should have been handled earlier. Tool: '%s'",
-                e.tool_name,
-            )
-
+            pending = {
+                "name": e.tool_name,
+                "arguments": e.tool_args,
+                "tool_call_id": e.tool_call_id,
+            }
             if llm_msg_id is not None:
                 await self.complete_message(
                     llm_msg_id,
                     content="Awaiting user approval for tool execution.",
                     metadata={
                         "state": str(MessageState.AWAITING_APPROVAL),
-                        "pending_tool_call": {
-                            "name": e.tool_name,
-                            "arguments": e.tool_args,
-                            "tool_call_id": e.tool_call_id,
-                        },
+                        "pending_tool_call": pending,
                         "framework": "pydantic_ai",
+                        "timeline": builder.timeline,
                     },
                 )
 
-            # Emit explicit approval-needed event (non-final).
             yield ApprovalNeededEvent(
-                pending_tool_call={
-                    "name": e.tool_name,
-                    "arguments": e.tool_args,
-                    "tool_call_id": e.tool_call_id,
-                },
+                pending_tool_call=pending,
                 user_message_id=user_msg_id,
                 llm_message_id=llm_msg_id,
                 metadata={"state": str(MessageState.AWAITING_APPROVAL)},
@@ -1796,7 +1723,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 model_settings=model_settings or None,
                 # Give pydantic-ai room to retry the structured output when
                 # the model fails to commit on the first pass (issue #1381).
-                output_retries=STRUCTURED_OUTPUT_RETRIES,
+                retries=AgentRetries(output=STRUCTURED_OUTPUT_RETRIES),
             )
 
             # Include prior conversation context if available
@@ -1816,7 +1743,6 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 "metadata",
                 "infer_name",
                 "toolsets",
-                "builtin_tools",
             }
             run_kwargs = {
                 "deps": self.agent_deps,
@@ -2387,7 +2313,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
 
         # Check tools registered with pydantic-ai agent. Tools registered as
         # plain async callables (our common case) carry their CoreTool on the
-        # underlying function, not on the Tool object — pydantic-ai 1.x's
+        # underlying function, not on the Tool object — Pydantic AI's
         # Tool.requires_approval defaults to False unless the caller passes it
         # in, so we must consult the function attribute first.
         function_tools = _get_function_tools(self.pydantic_ai_agent)
@@ -3782,32 +3708,13 @@ def _extract_tool_call_timeline(run_result: Any) -> list[dict[str, Any]]:
 
 
 def _usage_to_dict(usage: Any) -> Optional[dict[str, Any]]:
-    """
-    Convert a pydantic-ai ``Usage`` instance (or any other arbitrary object)
-    into a plain ``dict`` that can be attached to message metadata.
-    Falls back to ``vars()`` if no structured helper is available.
-    """
-    logger.info(f"[_usage_to_dict] Starting conversion of usage object: {usage!r}")
-
-    if usage is None:  # noqa: D401 – early-exit guard
-        logger.debug("[_usage_to_dict] Usage object is None, returning None")
+    """Serialize usage for chat metadata, including the SDK's decimal cost."""
+    if usage is None:
         return None
-
-    if hasattr(usage, "model_dump"):  # pydantic v2
-        logger.info(
-            "[_usage_to_dict] Found model_dump method, using pydantic v2 conversion"
-        )
-        result = usage.model_dump()
-        logger.info(f"[_usage_to_dict] Pydantic v2 conversion result: {result!r}")
-        return result
-
-    if dataclasses.is_dataclass(usage) and not isinstance(
-        usage, type
-    ):  # dataclass instance
-        logger.info("[_usage_to_dict] Object is a dataclass, using dataclasses.asdict")
-        result = dataclasses.asdict(usage)
-        logger.info(f"[_usage_to_dict] Dataclass conversion result: {result!r}")
-        return result
+    if hasattr(usage, "model_dump"):
+        return usage.model_dump(mode="json")
+    if dataclasses.is_dataclass(usage) and not isinstance(usage, type):
+        return to_jsonable_python(usage)
 
     logger.warning(
         f"[_usage_to_dict] No conversion method found for usage object: {usage!r}"

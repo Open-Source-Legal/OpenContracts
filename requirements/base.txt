@@ -48,7 +48,7 @@ drf-extra-fields==3.7.0  # https://github.com/Hipo/drf-extra-fields
 pypdf>=7.2.0,<8  # https://github.com/py-pdf/pypdf
 plasmapdf==0.2.1  # https://github.com/Jsv4/plasmapdf
 pdf2image>=1.17.1
-openai>=3.62.2,<4  # https://github.com/openai/openai-python (pydantic-ai 1.x requires >=2.11.0)
+openai>=3.62.2,<4  # https://github.com/openai/openai-python
 # Bumping pydantic-ai is a deliberate decision: this codebase relies on the
 # precedence rule that ``instructions=`` (not ``system_prompt=``) is the only
 # way to deliver a system instruction when ``message_history`` is non-empty
@@ -70,9 +70,11 @@ openai>=3.62.2,<4  # https://github.com/openai/openai-python (pydantic-ai 1.x re
 # extra caps ``fastmcp-slim<4``, and every fastmcp-slim 3.x requires
 # ``mcp<2`` -- against our ``mcp>=2.3`` pin that is unsatisfiable, and pip
 # reports it as ``resolution-too-deep`` rather than a conflict.
-pydantic-ai-slim[openai,anthropic,google]>=1.107.11,<2  # see issue #1451 before bumping the upper bound
+pydantic-ai-slim[openai,anthropic,google]>=2.83.0,<3  # see issue #1451 before bumping the upper bound
+# Pydantic AI also installs Anthropic outside the analyzer images.
+-r analyzers/claude_highlighter.txt
 # Shared extraction core. Keep this release in sync with the mypy hook.
-tabula-razer==0.1.0b3
+tabula-razer==0.1.0b4
 # The ingestion pipeline as a library: the in-tree parsers, converter,
 # thumbnailers and outline enricher are adapters over it
 # (docs/pipelines/doc_chipper.md). Keep this release in sync with the mypy hook.

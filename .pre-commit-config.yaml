@@ -104,7 +104,7 @@ repos:
         # are import-only (mypy never follows into their types with
         # ignore_missing_imports=True), so a compatible bump cannot
         # introduce new type errors. Range pins upper-bound known
-        # major breakages (e.g. pypdf 7, openai 3) for the same reason.
+        # major breakages (e.g. pypdf 7, openai 4) for the same reason.
         additional_dependencies:
           # --- Type stubs -----------------------------------------------
           - django-stubs==6.1.2
@@ -146,21 +146,21 @@ repos:
           - python-docx
           - openpyxl
           - python-pptx
-          - openai>=2.11.0,<3
+          - openai>=3.62.2,<4
           # Mirrors the narrow-extras pin in requirements/base.txt; using the
           # bare ``pydantic-ai`` meta-package would fan out to all ~20
           # provider extras and break this hook the moment any one of those
           # provider SDKs disappears from PyPI (see the mistralai 404 on
           # 2026-05-12). Keep this extras list in lockstep with base.txt.
-          - pydantic-ai-slim[openai,anthropic,google]>=1.107.7,<2
+          - pydantic-ai-slim[openai,anthropic,google]>=2.83.0,<3
           # Shared extraction core imported during Django setup. Match requirements/base.txt.
-          - tabula-razer==0.1.0b3
+          - tabula-razer==0.1.0b4
           # Ingestion pipeline library. Match requirements/base.txt.
           - doc-chipper==0.4.0
           # The shared data model types. Match requirements/base.txt.
           - contract-data-model==0.1.0
           # Match requirements/analyzers/claude_highlighter.txt (#2273).
-          - anthropic>=0.45.2,<1
+          - anthropic>=1.17.0,<2
           - spacy
           # Match the tokenizer compatibility pin in requirements/base.txt.
           - preshed==3.0.13
