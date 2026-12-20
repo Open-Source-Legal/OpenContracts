@@ -1418,7 +1418,7 @@ export interface FieldsetType extends Node {
 
 export interface ColumnType extends Node {
   name: string;
-  fieldset?: FieldsetType;
+  fieldset?: FieldsetType | null;
   query?: string;
   matchText?: string;
   mustContainText?: string;
@@ -1454,7 +1454,7 @@ export type DatacellTypeEdge = {
 export interface ExtractType extends Node {
   corpus: CorpusType;
   name: string;
-  fieldset: FieldsetType;
+  fieldset: FieldsetType | null;
   creator: UserType;
   created: string;
   started?: Maybe<string>;
@@ -1501,7 +1501,7 @@ export interface ExtractType extends Node {
 
 export interface DatacellType extends Node {
   extract: ExtractType;
-  column: ColumnType;
+  column: ColumnType | null;
   document: DocumentType;
   data: any;
   dataDefinition: string;

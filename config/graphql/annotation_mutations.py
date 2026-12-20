@@ -73,6 +73,7 @@ from opencontractserver.shared.services.authorization.annotations import (
     creation_parents,
     valid_endpoints,
 )
+from opencontractserver.shared.services.authorization.corpuses import can_ensure_label
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import LabelType, PermissionTypes
@@ -210,6 +211,11 @@ def _create_geographic_annotation(
         geocode_label_type
     ]
 
+    if not can_ensure_label(
+        user, corpus, label_text, annotation_type.value, request=info.context
+    ):
+        return False, _ANNOTATION_PARENT_NOT_FOUND_MSG, None
+
     annotation_data = build_geocoded_annotation_data(
         geocode_label_type,
         raw_text,
@@ -237,7 +243,9 @@ def _create_geographic_annotation(
         # Structural items are platform-managed; the corpus-level
         # convention forbids users from editing them later (only
         # superusers can — see ``AnnotationManager.user_can`` Phase B).
-        if not label.read_only:
+        if not label.read_only and BaseService.user_has(
+            label, user, PermissionTypes.UPDATE, request=info.context
+        ):
             label.read_only = True
             label.save(update_fields=["read_only"])
 
@@ -687,6 +695,13 @@ def _mutate_AddUrlAnnotation(
             message=_ANNOTATION_PARENT_NOT_FOUND_MSG,
         )
     document, corpus = parents
+
+    if not can_ensure_label(
+        user, corpus, OC_URL_LABEL, annotation_type.value, request=info.context
+    ):
+        return payload_cls(
+            ok=False, annotation=None, message=_ANNOTATION_PARENT_NOT_FOUND_MSG
+        )
 
     with transaction.atomic():
         # ``ensure_label_and_labelset`` is idempotent per (text, label_type).
@@ -1891,30 +1906,28 @@ def _mutate_CreateNote(
         user = info.context.user
         document_pk = from_global_id(document_id)[1]
 
-        # IDOR-safe document fetch via the service layer.
-        document = BaseService.get_or_none(
-            Document, document_pk, user, request=info.context
-        )
-        if document is None:
-            raise Document.DoesNotExist
+        if corpus_id:
+            parents = creation_parents(user, from_global_id(corpus_id)[1], document_pk)
+            if parents is None:
+                raise Corpus.DoesNotExist
+            document, corpus = parents
+        else:
+            document = BaseService.get_or_none(
+                Document, document_pk, user, request=info.context
+            )
+            if document is None or BaseService.require_permission(
+                document, user, PermissionTypes.CREATE, request=info.context
+            ):
+                raise Document.DoesNotExist
+            corpus = None
 
-        # Prepare note data
         note_data = {
             "document": document,
+            "corpus": corpus,
             "title": title,
             "content": content,
             "creator": user,
         }
-
-        # Handle optional corpus with IDOR-safe service-layer fetch.
-        if corpus_id:
-            corpus_pk = from_global_id(corpus_id)[1]
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
-            if corpus is None:
-                raise Corpus.DoesNotExist
-            note_data["corpus"] = corpus
 
         # Handle optional parent note with IDOR-safe service-layer fetch.
         if parent_id:
@@ -1922,7 +1935,11 @@ def _mutate_CreateNote(
             parent_note = BaseService.get_or_none(
                 Note, parent_pk, user, request=info.context
             )
-            if parent_note is None:
+            if (
+                parent_note is None
+                or parent_note.document_id != document.pk
+                or parent_note.corpus_id != (corpus.pk if corpus else None)
+            ):
                 raise Note.DoesNotExist
             note_data["parent"] = parent_note
 

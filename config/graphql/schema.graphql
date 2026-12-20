@@ -4839,7 +4839,7 @@ type ExtractType implements Node {
   isPublic: Boolean!
   creator: UserType!
   modified: DateTime!
-  fieldset: FieldsetType!
+  fieldset: FieldsetType
   created: DateTime!
   started: DateTime
   finished: DateTime
@@ -5007,7 +5007,7 @@ type ColumnType implements Node {
   creator: UserType!
   created: DateTime!
   modified: DateTime!
-  fieldset: FieldsetType!
+  fieldset: FieldsetType
   extractIsList: Boolean!
   validationConfig: GenericScalar
 
@@ -5081,7 +5081,7 @@ type DatacellType implements Node {
   created: DateTime!
   modified: DateTime!
   extract: ExtractType
-  column: ColumnType!
+  column: ColumnType
   document: DocumentType!
   data: GenericScalar
   started: DateTime

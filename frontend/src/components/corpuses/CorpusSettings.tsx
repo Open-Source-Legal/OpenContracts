@@ -458,6 +458,7 @@ export const CorpusSettings: React.FC<CorpusSettingsProps> = ({ corpus }) => {
         )}
 
         <CreateCorpusActionModal
+          isSuperuser={isSuperuser}
           corpusId={corpus.id}
           open={isModalOpen}
           onClose={() => {

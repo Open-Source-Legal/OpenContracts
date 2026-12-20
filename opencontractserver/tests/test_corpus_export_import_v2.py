@@ -278,7 +278,7 @@ class TestV2ExportUtilities(TestCase):
         )
 
         # Export
-        result = package_document_paths(self.corpus)
+        result = package_document_paths(self.corpus, user=self.user)
 
         # Verify
         self.assertEqual(len(result), 2)
@@ -329,7 +329,9 @@ class TestV2ExportUtilities(TestCase):
         MessageVote.objects.create(message=msg, vote_type="upvote", creator=self.user)
 
         # Export
-        conversations, messages, votes = package_conversations(self.corpus)
+        conversations, messages, votes = package_conversations(
+            self.corpus, user=self.user
+        )
 
         # Verify
         self.assertEqual(len(conversations), 1)
@@ -404,7 +406,7 @@ class TestV2ImportUtilities(TestCase):
         # Verify
         self.assertIsNotNone(result)
         assert result is not None
-        self.assertEqual(result.content_hash, "import_hash_123")
+        self.assertTrue(result.content_hash.startswith("import_"))
         self.assertEqual(result.structural_annotations.count(), 1)
 
         # Test deduplication - importing same hash should return existing
@@ -693,7 +695,7 @@ class TestV2ImportUtilities(TestCase):
         # Verify new structural set was created
         self.assertIsNotNone(result)
         assert result is not None
-        self.assertEqual(result.content_hash, "unique_new_hash_12345")
+        self.assertTrue(result.content_hash.startswith("import_"))
 
         # Verify annotation was created
         annots = Annotation.objects.filter(structural_set=result)
@@ -861,7 +863,7 @@ class TestV2ImportUtilities(TestCase):
 
         self.assertIsNotNone(result)
         assert result is not None
-        self.assertEqual(result.content_hash, "test_parent_hash_123")
+        self.assertTrue(result.content_hash.startswith("import_"))
 
         # Check that parent-child relationship was set
         annots = Annotation.objects.filter(structural_set=result).order_by("id")
@@ -1956,7 +1958,7 @@ class TestV2EdgeCases(TestCase):
         # bytes but not the contract.
         with build_corpus_v2_zip(
             corpus_pk=corpus.id,
-            user_for_visibility=None,
+            user_for_visibility=self.user,
             include_conversations=False,
         ) as zip_buffer:
             self.assertIsInstance(zip_buffer, SpooledTemporaryFile)
@@ -2206,7 +2208,7 @@ class TestLabelTypeExportCompleteness(TestCase):
 
     def test_build_label_lookups_includes_all_types(self):
         """Verify that build_label_lookups exports SPAN_LABEL and RELATIONSHIP_LABEL."""
-        lookups = build_label_lookups(corpus_id=self.corpus.id)
+        lookups = build_label_lookups(user=self.user, corpus_id=self.corpus.id)
 
         text_labels = lookups["text_labels"]
         doc_labels = lookups["doc_labels"]
@@ -2372,7 +2374,7 @@ class TestConversationExportEnhancements(TestCase):
         )
 
         conversations, messages, votes = package_conversations(
-            self.corpus, document_ids=[self.doc.id]
+            self.corpus, user=self.user, document_ids=[self.doc.id]
         )
 
         self.assertEqual(len(conversations), 2)
@@ -2393,7 +2395,7 @@ class TestConversationExportEnhancements(TestCase):
             creator=self.user,
         )
 
-        conversations, _, _ = package_conversations(self.corpus)
+        conversations, _, _ = package_conversations(self.corpus, user=self.user)
 
         self.assertEqual(len(conversations), 1)
         self.assertEqual(conversations[0]["description"], "This is a description")
@@ -2422,7 +2424,7 @@ class TestConversationExportEnhancements(TestCase):
             creator=self.user,
         )
 
-        _, messages, _ = package_conversations(self.corpus)
+        _, messages, _ = package_conversations(self.corpus, user=self.user)
 
         self.assertEqual(len(messages), 2)
 
@@ -2857,6 +2859,7 @@ class TestBuildLabelLookupsEdgeCases(TestCase):
     def test_analyses_only_with_no_analysis_ids(self):
         """Test ANALYSES_ONLY mode with analysis_ids=None returns empty."""
         result = build_label_lookups(
+            user=self.user,
             corpus_id=self.corpus.id,
             analysis_ids=None,
             annotation_filter_mode=AnnotationFilterMode.ANALYSES_ONLY,
@@ -2886,6 +2889,7 @@ class TestBuildLabelLookupsEdgeCases(TestCase):
         )
 
         result = build_label_lookups(
+            user=self.user,
             corpus_id=self.corpus.id,
             analysis_ids=None,
             annotation_filter_mode=AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES,
@@ -2927,7 +2931,7 @@ class TestDocumentPathExportFallback(TestCase):
             creator=self.user,
         )
 
-        result = package_document_paths(self.corpus)
+        result = package_document_paths(self.corpus, user=self.user)
 
         self.assertEqual(len(result), 1)
         # Should fall back to the pdf_file basename.  Django's storage

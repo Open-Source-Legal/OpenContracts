@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from opencontractserver.documents.models import DocumentAnalysisRow
 from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
@@ -18,6 +19,10 @@ from opencontractserver.notifications.signals import (
     broadcast_notification_via_websocket,
 )
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.sources import (
+    extract_details,
+    fieldset_details,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import get_task_by_name
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -135,12 +140,17 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
     # Re-validate permissions at task execution time (defense-in-depth).
     User = get_user_model()
     try:
-        requesting_user = User.objects.get(pk=user_id)
+        requesting_user = User.objects.get(pk=user_id, is_active=True)
     except User.DoesNotExist:
         logger.error(f"User {user_id} not found — aborting extract {extract_id}")
         return
 
-    if not BaseService.user_has(extract, requesting_user, PermissionTypes.UPDATE):
+    if (
+        not BaseService.user_has(extract, requesting_user, PermissionTypes.UPDATE)
+        or not extract_details(requesting_user)
+        .filter(pk=extract.pk, fieldset__in=fieldset_details(requesting_user))
+        .exists()
+    ):
         logger.error(
             f"User {user_id} lacks permission for extract {extract_id} — aborting"
         )
@@ -156,7 +166,9 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
     logger.info(f"Using fieldset: {fieldset.name} (ID: {fieldset.id})")
 
     logger.info(f"Retrieving document IDs for extract {extract.id}")
-    document_ids = extract.documents.all().values_list("id", flat=True)
+    document_ids = ExtractService.filter_documents_in_scope(
+        requesting_user, extract.corpus, extract.documents.all()
+    ).values_list("id", flat=True)
     logger.info(f"Found {len(document_ids)} documents to process: {list(document_ids)}")
 
     # Pull the iteration's captured model from extract.model_config so it can

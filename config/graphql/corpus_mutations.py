@@ -62,6 +62,10 @@ from opencontractserver.documents.models import Document
 from opencontractserver.documents.versioning import calculate_content_version
 from opencontractserver.extracts.models import Fieldset
 from opencontractserver.shared.services import get_for_user_or_none
+from opencontractserver.shared.services.authorization import (
+    corpus_actions as action_access,
+)
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
@@ -1275,6 +1279,13 @@ def _mutate_CreateCorpusAction(
                 obj=None,
             )
 
+        if run_on_all_corpuses and not site_admin(user):
+            return payload_cls(
+                ok=False,
+                message="Only site administrators can configure actions for all corpuses.",
+                obj=None,
+            )
+
         # Validate inline agent creation parameters
         if create_agent_inline:
             if not inline_agent_name:
@@ -1417,6 +1428,19 @@ def _mutate_CreateCorpusAction(
                     message="The selected agent configuration is not active",
                     obj=None,
                 )
+
+        resource = fieldset or analyzer or agent_config
+        if (run_on_all_corpuses and create_agent_inline) or (
+            resource is not None
+            and not action_access.can_use_resource(
+                user, resource, corpus.pk, global_action=run_on_all_corpuses
+            )
+        ):
+            return payload_cls(
+                ok=False,
+                message="Resource unavailable for this action scope.",
+                obj=None,
+            )
 
         # Create inline agent if requested (wrapped in transaction with action creation)
         if create_agent_inline:
@@ -1671,7 +1695,9 @@ def _mutate_UpdateCorpusAction(
         corpus_action = BaseService.get_or_none(
             CorpusAction, action_pk, user, request=info.context
         )
-        if corpus_action is None:
+        if corpus_action is None or not action_access.can_manage(
+            user, corpus_action.corpus, request=info.context
+        ):
             raise CorpusAction.DoesNotExist
 
         # Check if user is the creator
@@ -1679,6 +1705,18 @@ def _mutate_UpdateCorpusAction(
             return payload_cls(
                 ok=False,
                 message="You can only update your own corpus actions",
+                obj=None,
+            )
+
+        global_action = (
+            corpus_action.run_on_all_corpuses
+            if run_on_all_corpuses is None
+            else run_on_all_corpuses
+        )
+        if global_action and not site_admin(user):
+            return payload_cls(
+                ok=False,
+                message="Only site administrators can configure actions for all corpuses.",
                 obj=None,
             )
 
@@ -1760,6 +1798,12 @@ def _mutate_UpdateCorpusAction(
             if pre_authorized_tools is not None:
                 corpus_action.pre_authorized_tools = pre_authorized_tools
 
+        if not action_access.configuration_allowed(corpus_action):
+            return payload_cls(
+                ok=False,
+                message="Resource unavailable for this action scope.",
+                obj=None,
+            )
         corpus_action.save()
 
         return payload_cls(
@@ -1889,6 +1933,17 @@ def m_delete_corpus_action(
         strawberry.argument(name="id", description="ID of the corpus action to delete"),
     ] = strawberry.UNSET,
 ) -> DeleteCorpusAction | None:
+    require_authenticated(info)
+    user = info.context.user
+    action = BaseService.get_or_none(
+        CorpusAction, from_global_id(id)[1], user, request=info.context
+    )
+    if (
+        action is None
+        or not action_access.can_manage(user, action.corpus, request=info.context)
+        or (action.run_on_all_corpuses and not site_admin(user))
+    ):
+        return DeleteCorpusAction(ok=False, message="Corpus action not found.")
     kwargs = strip_unset({"id": id})
     return drf_deletion(
         payload_cls=DeleteCorpusAction,
@@ -1919,7 +1974,6 @@ def _mutate_RunCorpusAction(
         from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 
         from opencontractserver.corpuses.models import CorpusActionExecution
-        from opencontractserver.documents.models import DocumentPath
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
         from opencontractserver.utils.ids import from_global_id
 
@@ -1929,20 +1983,19 @@ def _mutate_RunCorpusAction(
         _, action_pk = from_global_id(corpus_action_id)
         _, doc_pk = from_global_id(document_id)
 
-        # Superuser-only: the @user_passes_test decorator above guarantees only
-        # superusers reach this point, so raw .objects.get() is intentional and
-        # bypasses visible_to_user() filtering by design. Defence-in-depth check
-        # uses an explicit raise (not ``assert``) so it survives ``python -O``
-        # which strips assertions.
         if not site_admin(user):
             raise DjangoPermissionDenied(
                 "RunCorpusAction requires superuser privileges."
             )
 
-        # Validate action exists
-        try:
-            action = CorpusAction.objects.get(pk=action_pk)
-        except CorpusAction.DoesNotExist:
+        action = BaseService.get_or_none(
+            CorpusAction, action_pk, user, request=info.context
+        )
+        if (
+            action is None
+            or action.disabled
+            or not action_access.can_start(user, action, request=info.context)
+        ):
             return payload_cls(ok=False, message="Corpus action not found.")
 
         # Must be an agent action
@@ -1953,14 +2006,11 @@ def _mutate_RunCorpusAction(
             )
 
         # Validate document exists and belongs to the action's corpus
-        try:
-            document = Document.objects.get(pk=doc_pk)
-        except Document.DoesNotExist:
-            return payload_cls(ok=False, message="Document not found.")
-
-        if not DocumentPath.objects.filter(
-            document=document, corpus=action.corpus
-        ).exists():
+        document = BaseService.get_or_none(Document, doc_pk, user, request=info.context)
+        if (
+            document is None
+            or not active_paths(action.corpus_id).filter(document=document).exists()
+        ):
             return payload_cls(
                 ok=False,
                 message="Document is not in this action's corpus.",

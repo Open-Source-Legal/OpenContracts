@@ -43,6 +43,12 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
+from opencontractserver.shared.services.authorization.corpuses import (
+    annotated_import_target,
+    can_ensure_label,
+    can_extend_labels,
+    import_destinations,
+)
 from opencontractserver.types.dicts import (
     OpenContractsAnnotatedDocumentImportType,
 )
@@ -113,8 +119,13 @@ def import_document_to_corpus(
     try:
         logger.info(f"import_document_to_corpus() - for user_id: {user_id}")
 
-        corpus_obj = Corpus.objects.get(id=target_corpus_id)
-        user_obj = User.objects.get(id=user_id)
+        user_obj = User.objects.get(id=user_id, is_active=True)
+        # Grants can change between enqueue and execution.
+        corpus_obj = annotated_import_target(
+            user_obj, target_corpus_id, document_import_data
+        )
+        if corpus_obj is None:
+            return None
         labelset_obj = corpus_obj.label_set
 
         # Load existing labels from labelset, then create any new ones
@@ -242,12 +253,12 @@ def process_documents_zip(
         temporary_file_handle = TemporaryFileHandle.objects.get(
             id=temporary_file_handle_id
         )
-        user_obj = User.objects.get(id=user_id)
+        user_obj = User.objects.get(id=user_id, is_active=True)
 
         # Check for corpus if needed
         corpus_obj = None
-        if corpus_id:
-            corpus_obj = Corpus.objects.get(id=corpus_id)
+        if corpus_id is not None:
+            corpus_obj = import_destinations(user_obj).get(id=corpus_id)
 
         # Calculate user doc limit if capped
         if user_obj.is_usage_capped:
@@ -432,10 +443,10 @@ def process_documents_zip(
                         )
 
                     if document:
-                        # Set permissions for the document
-                        set_permissions_for_obj_to_user(
-                            user_obj, document, [PermissionTypes.CRUD]
-                        )
+                        if status in {"created", "updated"}:
+                            set_permissions_for_obj_to_user(
+                                user_obj, document, [PermissionTypes.CRUD]
+                            )
 
                         # Update results
                         results["processed_files"] += 1
@@ -520,6 +531,23 @@ def create_relationships_from_parsed(
         "relationship_errors": [],
     }
 
+    # CSV references may point at documents from previous uploads. Check
+    # both endpoints in one query using the same grants as the mutation.
+    from opencontractserver.shared.services.authorization.annotations import (
+        creation_paths,
+    )
+    from opencontractserver.shared.services.authorization.standard import authorized
+
+    endpoint_ids = set(
+        creation_paths(user, corpus.pk)
+        .filter(
+            document__in=Document.objects.filter(
+                authorized(Document, user, PermissionTypes.CREATE)
+            )
+        )
+        .values_list("document_id", flat=True)
+    )
+
     # Cache for labels to avoid repeated lookups
     label_cache: dict[str, AnnotationLabel] = {}
 
@@ -543,8 +571,22 @@ def create_relationships_from_parsed(
                 )
                 continue
 
+            if source_doc.pk not in endpoint_ids or target_doc.pk not in endpoint_ids:
+                results["relationships_skipped"] += 1
+                results["relationship_errors"].append(
+                    "Relationship endpoint unavailable."
+                )
+                continue
             # Get or create the label for this relationship
             if rel.label not in label_cache:
+                if not can_ensure_label(
+                    user, corpus, rel.label, LabelType.RELATIONSHIP_LABEL.value
+                ):
+                    results["relationships_skipped"] += 1
+                    results["relationship_errors"].append(
+                        "Relationship label unavailable."
+                    )
+                    continue
                 annotation_label = corpus.ensure_label_and_labelset(
                     label_text=rel.label,
                     creator_id=user.id,
@@ -811,8 +853,8 @@ def import_zip_with_folder_structure(
         temporary_file_handle = TemporaryFileHandle.objects.get(
             id=temporary_file_handle_id
         )
-        user_obj = User.objects.get(id=user_id)
-        corpus_obj = Corpus.objects.get(id=corpus_id)
+        user_obj = User.objects.get(id=user_id, is_active=True)
+        corpus_obj = import_destinations(user_obj).get(id=corpus_id)
 
         # Get target folder if specified
         target_folder = None
@@ -857,6 +899,21 @@ def import_zip_with_folder_structure(
                 )
                 return results
 
+            # Check the actual archive before any folders or labels are created.
+            if (
+                manifest.annotation_sidecars or manifest.relationship_file
+            ) and not corpus_obj.user_can(user_obj, PermissionTypes.CREATE):
+                results["completed"] = True
+                results["errors"].append("Permission denied for annotated import.")
+                return results
+            if (
+                manifest.annotation_sidecars
+                and manifest.labels_file
+                and not can_extend_labels(user_obj, corpus_obj)
+            ):
+                results["completed"] = True
+                results["errors"].append("Permission denied for label set changes.")
+                return results
             results["validation_passed"] = True
 
             # Count skipped files by reason
@@ -1254,10 +1311,10 @@ def import_zip_with_folder_structure(
                             )
 
                             if added_doc:
-                                # Set permissions for the document
-                                set_permissions_for_obj_to_user(
-                                    user_obj, added_doc, [PermissionTypes.CRUD]
-                                )
+                                if _status in {"created", "updated"}:
+                                    set_permissions_for_obj_to_user(
+                                        user_obj, added_doc, [PermissionTypes.CRUD]
+                                    )
 
                                 # Durable source identity from meta.csv: stored
                                 # on the path record (not the title), so it

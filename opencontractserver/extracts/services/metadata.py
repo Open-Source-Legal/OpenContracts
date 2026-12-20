@@ -390,15 +390,19 @@ class MetadataService(BaseService):
         except Corpus.DoesNotExist:
             return False, "Corpus not found"
 
-        # Check document visibility using the query resolver pattern.
-        # IMPORTANT: We use visible_to_user() instead of the per-object user_can()
-        # check because corpus-scoped documents may not have explicit guardian
-        # permissions. visible_to_user() handles: creator access, is_public,
-        # guardian permissions, and corpus membership — the full visibility model.
-        doc_visible = (
-            Document.objects.visible_to_user(user).filter(id=document_id).exists()
+        from opencontractserver.shared.services.authorization.corpuses import (
+            documents_in_corpus,
         )
-        if not doc_visible:
+
+        if (
+            not documents_in_corpus(
+                Document.objects.visible_to_user(user, lightweight=True),
+                user,
+                corpus.pk,
+            )
+            .filter(pk=document_id)
+            .exists()
+        ):
             return False, "Document not found or not accessible"
 
         # Check corpus permission (UPDATE or DELETE based on operation).

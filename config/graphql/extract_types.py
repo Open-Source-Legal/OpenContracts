@@ -54,8 +54,10 @@ from opencontractserver.extracts.models import Column, Datacell, Extract, Fields
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.authorization.sources import (
     analysis_details,
+    cell_columns,
     datacell_details,
     extract_details,
+    fieldset_details,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -739,7 +741,12 @@ class ExtractType(Node):
     def name(self, info: strawberry.Info) -> str:
         return coerce_str(getattr(self, "name", None))
 
-    fieldset: FieldsetType = strawberry.field(name="fieldset", default=None)
+    @strawberry.field(name="fieldset")
+    def fieldset(self, info: strawberry.Info) -> FieldsetType | None:
+        if hasattr(self, "_fieldset_visible"):
+            return self.fieldset if self._fieldset_visible else None
+        return resolve_visible_fk(self, info, "fieldset_id", "FieldsetType")
+
     created: datetime.datetime = strawberry.field(name="created", default=None)
     started: datetime.datetime | None = strawberry.field(name="started", default=None)
     finished: datetime.datetime | None = strawberry.field(name="finished", default=None)
@@ -1538,9 +1545,7 @@ def _get_node_FieldsetType(info, pk):
     """Resolve a single FieldsetType through its visibility policy."""
     if pk is None:
         return None
-    return BaseService.get_or_none(
-        Fieldset, pk, info.context.user, request=info.context
-    )
+    return fieldset_details(info.context.user).filter(pk=pk).first()
 
 
 register_type(
@@ -1548,7 +1553,9 @@ register_type(
     FieldsetType,
     model=Fieldset,
     get_node=_get_node_FieldsetType,
-    get_queryset=visible_model_queryset,
+    get_queryset=lambda rows, info: rows.filter(
+        pk__in=fieldset_details(info.context.user)
+    ),
 )
 
 
@@ -1577,7 +1584,9 @@ class ColumnType(Node):
     def name(self, info: strawberry.Info) -> str:
         return coerce_str(getattr(self, "name", None))
 
-    fieldset: FieldsetType = strawberry.field(name="fieldset", default=None)
+    @strawberry.field(name="fieldset")
+    def fieldset(self, info: strawberry.Info) -> FieldsetType | None:
+        return resolve_visible_fk(self, info, "fieldset_id", "FieldsetType")
 
     @strawberry.field(name="query")
     def query(self, info: strawberry.Info) -> str | None:
@@ -1733,7 +1742,16 @@ class DatacellType(Node):
     def extract(self, info: strawberry.Info) -> ExtractType | None:
         return resolve_visible_fk(self, info, "extract_id", "ExtractType")
 
-    column: ColumnType = strawberry.field(name="column", default=None)
+    @strawberry.field(name="column")
+    def column(self, info: strawberry.Info) -> ColumnType | None:
+        if hasattr(self, "_column_visible"):
+            return self.column if self._column_visible else None
+        return (
+            cell_columns(info.context.user)
+            .filter(pk=getattr(self, "column_id", None))
+            .first()
+        )
+
     document: Annotated[
         DocumentType, strawberry.lazy("config.graphql.document_types")
     ] = strawberry.field(name="document", default=None)

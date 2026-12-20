@@ -2,10 +2,16 @@
 
 from typing import TYPE_CHECKING, Any, Optional
 
-from django.db.models import QuerySet
+from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.sources import extract_details
+from opencontractserver.shared.services.authorization.sources import (
+    cell_columns,
+    extract_details,
+    fieldset_details,
+)
+from opencontractserver.shared.services.authorization.standard import authorized
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.extracts.models import Extract
@@ -20,6 +26,23 @@ class ExtractService(BaseService):
     - BUT visibility requires corpus permissions too
     - Datacells within are filtered by document permissions
     """
+
+    @classmethod
+    def editable_for_documents(cls, user, extract_id) -> "Extract":
+        """Changing membership requires a readable, open extract and UPDATE."""
+        from opencontractserver.extracts.models import Extract
+
+        extract = (
+            extract_details(user)
+            .filter(authorized(Extract, user, PermissionTypes.UPDATE), pk=extract_id)
+            .select_related("corpus")
+            .first()
+        )
+        if extract is None:
+            raise PermissionError("Extract not found or access denied.")
+        if extract.finished is not None:
+            raise ValueError("A finished extract cannot be edited.")
+        return extract
 
     @classmethod
     def check_extract_permission(
@@ -61,7 +84,12 @@ class ExtractService(BaseService):
         """
         qs = extract_details(user, corpus_id)
         qs = (
-            qs.select_related("fieldset", "corpus", "creator", "corpus_action")
+            qs.annotate(
+                _fieldset_visible=Exists(
+                    fieldset_details(user).filter(pk=OuterRef("fieldset_id"))
+                )
+            )
+            .select_related("fieldset", "corpus", "creator", "corpus_action")
             .prefetch_related("documents", "fieldset__columns")
             .distinct()
         )
@@ -90,7 +118,12 @@ class ExtractService(BaseService):
 
         # Optimize query
         qs = (
-            qs.select_related(
+            qs.annotate(
+                _column_visible=Exists(
+                    cell_columns(user).filter(pk=OuterRef("column_id"))
+                )
+            )
+            .select_related(
                 "column", "column__fieldset", "document", "approved_by", "rejected_by"
             )
             .prefetch_related("sources")

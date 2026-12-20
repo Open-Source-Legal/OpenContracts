@@ -361,7 +361,7 @@ export const ExtractDataGrid = forwardRef<ExtractDataGridHandle, DataGridProps>(
 
         columns.forEach((column) => {
           const cell = initialCells.find(
-            (c) => c.document.id === row.id && c.column.id === column.id
+            (c) => c.document.id === row.id && c.column?.id === column.id
           );
 
           if (cell) {

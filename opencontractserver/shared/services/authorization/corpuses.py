@@ -115,6 +115,77 @@ def can_change_contents(user, corpus, *, request=None):
     return corpus.user_can(user, PermissionTypes.UPDATE, request=request)
 
 
+def can_extend_labels(user, corpus, *, request=None):
+    """Attaching a new set edits the corpus. Adding to a shared set edits the set."""
+    label_set = corpus.label_set
+    target = label_set if label_set is not None else corpus
+    return target.user_can(
+        user, PermissionTypes.READ, request=request
+    ) and target.user_can(user, PermissionTypes.UPDATE, request=request)
+
+
+def can_ensure_label(user, corpus, text, kind, *, request=None):
+    """Existing corpus vocabulary can be used without editing the label set."""
+    if (
+        corpus.label_set_id
+        and corpus.label_set.annotation_labels.filter(
+            text=text, label_type=kind
+        ).exists()
+    ):
+        return True
+    return can_extend_labels(user, corpus, request=request)
+
+
+def import_destinations(user, *, annotated=False):
+    """A document upload edits the corpus. Importing annotations also needs CREATE."""
+    from opencontractserver.corpuses.models import Corpus
+
+    from .standard import authorized, readable
+
+    if not user.is_authenticated or not user.is_active:
+        return Corpus.objects.none()
+    rows = Corpus.objects.filter(
+        readable(Corpus, user), authorized(Corpus, user, PermissionTypes.UPDATE)
+    )
+    if annotated:
+        rows = rows.filter(authorized(Corpus, user, PermissionTypes.CREATE))
+    return rows
+
+
+def annotated_import_target(user, corpus_id, data):
+    """Authorize the document, its annotations and any additions to the label set."""
+    from opencontractserver.annotations.models import (
+        DOC_TYPE_LABEL,
+        TOKEN_LABEL,
+    )
+
+    try:
+        corpus = (
+            import_destinations(user, annotated=True)
+            .filter(pk=corpus_id, label_set__isnull=False)
+            .select_related("label_set")
+            .first()
+        )
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if corpus is None:
+        return None
+
+    # Existing vocabulary is available through the corpus. Extending a
+    # potentially shared label set needs authority on the set itself.
+    for key, kind in (("text_labels", TOKEN_LABEL), ("doc_labels", DOC_TYPE_LABEL)):
+        names = set(data.get(key, {}))
+        if names and names.difference(
+            corpus.label_set.annotation_labels.filter(label_type=kind).values_list(
+                "text", flat=True
+            )
+        ):
+            if not can_extend_labels(user, corpus):
+                return None
+            break
+    return corpus
+
+
 def can_delete_contents(user, corpus, *, request=None):
     """Delete folders or files, including permanent deletion and emptying trash."""
     return corpus.user_can(user, PermissionTypes.DELETE, request=request)

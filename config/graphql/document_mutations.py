@@ -36,7 +36,7 @@ import strawberry
 from celery import chain, chord, group
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Max
 from django.utils import timezone
 from graphql import GraphQLError
 
@@ -64,8 +64,12 @@ from opencontractserver.document_imports.services import (
     import_documents_zip_for_user,
 )
 from opencontractserver.documents.models import Document, DocumentPath, IngestionSource
-from opencontractserver.extracts.models import Extract
 from opencontractserver.extracts.services import ExtractService
+from opencontractserver.shared.services.authorization.corpuses import (
+    active_paths,
+    annotated_import_target,
+)
+from opencontractserver.shared.services.authorization.sources import analysis_details
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks import (
     build_label_lookups_task,
@@ -390,12 +394,9 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
         # is GraphQL-only; the REST endpoint does not expose extract linking.
         if add_to_extract_id is not None:
             try:
-                extract = Extract.objects.get(
-                    Q(pk=from_global_id(add_to_extract_id)[1])
-                    & (Q(creator=user) | Q(is_public=True))
+                extract = ExtractService.editable_for_documents(
+                    user, from_global_id(add_to_extract_id)[1]
                 )
-                if extract.finished is not None:
-                    raise ValueError("Cannot add document to a finished extract")
                 if not ExtractService.filter_documents_in_scope(
                     user,
                     extract.corpus,
@@ -403,7 +404,7 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
                     request=info.context,
                 ).exists():
                     raise ValueError("The document is not in the extract's corpus")
-                transaction.on_commit(lambda: extract.documents.add(document))
+                extract.documents.add(document)
             except Exception as e:
                 message = f"Adding to extract failed due to error: {e}"
 
@@ -581,7 +582,13 @@ def _mutate_UpdateDocumentSummary(payload_cls, root, info, **kwargs):
             corpus = BaseService.get_or_none(
                 Corpus, corpus_pk, user, request=info.context
             )
-            if corpus is None:
+            if (
+                corpus is None
+                or not active_paths(corpus.pk).filter(document=document).exists()
+                or BaseService.require_permission(
+                    corpus, user, PermissionTypes.UPDATE, request=info.context
+                )
+            ):
                 return UpdateDocumentSummary(
                     ok=False, message=not_found_msg, obj=None, version=None
                 )
@@ -595,28 +602,10 @@ def _mutate_UpdateDocumentSummary(payload_cls, root, info, **kwargs):
                 .first()
             )
 
-            # Permission logic
-            if existing_summary:
-                # If summary exists, only the original author can update
-                if existing_summary.author != user:
-                    return UpdateDocumentSummary(
-                        ok=False,
-                        message=not_found_msg,
-                        obj=None,
-                        version=None,
-                    )
-            else:
-                # If no summary exists, require corpus modify rights
-                # (superuser, creator, or explicit guardian UPDATE).
-                if BaseService.require_permission(
-                    corpus, user, PermissionTypes.UPDATE, request=info.context
-                ):
-                    return UpdateDocumentSummary(
-                        ok=False,
-                        message=not_found_msg,
-                        obj=None,
-                        version=None,
-                    )
+            if existing_summary and existing_summary.author_id != user.pk:
+                return UpdateDocumentSummary(
+                    ok=False, message=not_found_msg, obj=None, version=None
+                )
 
             # Update the summary using the new method
             revision = document.update_summary(
@@ -1468,8 +1457,16 @@ def _mutate_UploadAnnotatedDocument(payload_cls, root, info, **kwargs):
             ):
                 raise GraphQLError("document_import_data is invalid...")
 
+            target_type, target_pk = from_global_id(target_corpus_id)
+            corpus = annotated_import_target(
+                info.context.user, target_pk, received_json
+            )
+            if target_type != "CorpusType" or corpus is None:
+                return UploadAnnotatedDocument(
+                    ok=False, message="Corpus not found or import not permitted."
+                )
             import_document_to_corpus.s(
-                target_corpus_id=target_corpus_id,
+                target_corpus_id=corpus.pk,
                 user_id=info.context.user.id,
                 document_import_data=received_json,
             ).apply_async()
@@ -1600,6 +1597,13 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                     except Exception:  # If invalid, just skip for safety
                         pass
 
+            if analysis_pk_list:
+                analysis_pk_list = list(
+                    analysis_details(info.context.user, corpus.pk)
+                    .filter(pk__in=analysis_pk_list)
+                    .values_list("pk", flat=True)
+                )
+
             # TODO(#816): refactor export path to use collect_corpus_objects
             # Collect doc_ids in the corpus via DocumentPath
             doc_ids = DocumentPath.objects.filter(
@@ -1666,6 +1670,7 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                                 doc_id,
                                 corpus_pk,
                                 analysis_pk_list if analysis_pk_list else None,
+                                annotation_filter_mode,
                                 export_id=export.pk,
                             )
                             for doc_id in doc_ids

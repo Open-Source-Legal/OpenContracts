@@ -464,7 +464,7 @@ class TestIngestionSourceExportImport(TestCase):
             creator=self.user,
         )
 
-        exported = package_ingestion_sources(self.corpus)
+        exported = package_ingestion_sources(self.corpus, user=self.user)
         self.assertEqual(len(exported), 1)
         self.assertEqual(exported[0]["name"], "secret_crawler")
         self.assertEqual(exported[0]["source_type"], IngestionSourceCategory.CRAWLER)
@@ -473,7 +473,7 @@ class TestIngestionSourceExportImport(TestCase):
 
     def test_package_returns_empty_for_no_sources(self):
         """Corpus with no ingestion sources should return empty list."""
-        exported = package_ingestion_sources(self.corpus)
+        exported = package_ingestion_sources(self.corpus, user=self.user)
         self.assertEqual(exported, [])
 
     def test_round_trip_export_import(self):
@@ -498,7 +498,7 @@ class TestIngestionSourceExportImport(TestCase):
         )
 
         # Export
-        exported = package_ingestion_sources(self.corpus)
+        exported = package_ingestion_sources(self.corpus, user=self.user)
         self.assertEqual(len(exported), 1)
 
         # Import as a different user
@@ -866,7 +866,7 @@ class TestExportWithLineageFields(TestCase):
 
         from opencontractserver.utils.export_v2 import package_document_paths
 
-        exported = package_document_paths(self.corpus)
+        exported = package_document_paths(self.corpus, user=self.user)
         self.assertEqual(len(exported), 1)
         entry = exported[0]
         self.assertEqual(entry.get("ingestion_source_name"), "test_crawler")
@@ -891,7 +891,7 @@ class TestExportWithLineageFields(TestCase):
 
         from opencontractserver.utils.export_v2 import package_document_paths
 
-        exported = package_document_paths(self.corpus)
+        exported = package_document_paths(self.corpus, user=self.user)
         self.assertEqual(len(exported), 1)
         entry = exported[0]
         self.assertNotIn("ingestion_source_name", entry)
@@ -918,7 +918,7 @@ class TestExportWithLineageFields(TestCase):
 
         from opencontractserver.utils.export_v2 import package_document_paths
 
-        exported = package_document_paths(self.corpus)
+        exported = package_document_paths(self.corpus, user=self.user)
         self.assertEqual(len(exported), 1)
         entry = exported[0]
         # Empty dict should be omitted from export (truthiness check)
@@ -1806,7 +1806,7 @@ class TestExportDocumentRefFallbacks(TestCase):
             version_number=1,
             creator=self.user,
         )
-        exported = package_document_paths(self.corpus)
+        exported = package_document_paths(self.corpus, user=self.user)
         self.assertEqual(len(exported), 1)
         self.assertEqual(exported[0]["document_ref"], "sha256_abc123")
 
@@ -1827,7 +1827,7 @@ class TestExportDocumentRefFallbacks(TestCase):
             version_number=1,
             creator=self.user,
         )
-        exported = package_document_paths(self.corpus)
+        exported = package_document_paths(self.corpus, user=self.user)
         self.assertEqual(len(exported), 1)
         self.assertEqual(exported[0]["document_ref"], "fallback_doc.pdf")
 
@@ -1850,7 +1850,7 @@ class TestExportDocumentRefFallbacks(TestCase):
             version_number=1,
             creator=self.user,
         )
-        exported = package_document_paths(self.corpus)
+        exported = package_document_paths(self.corpus, user=self.user)
         self.assertEqual(len(exported), 1)
         self.assertEqual(exported[0]["document_ref"], f"document_{doc.id}.placeholder")
 
@@ -1881,7 +1881,7 @@ class TestExportDocumentRefFallbacks(TestCase):
             is_current=True,
             creator=self.user,
         )
-        exported = package_document_paths(self.corpus)
+        exported = package_document_paths(self.corpus, user=self.user)
         self.assertEqual(len(exported), 2)
         # Find the child entry
         child_entry = next(e for e in exported if e["version_number"] == 2)

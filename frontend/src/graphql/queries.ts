@@ -3818,7 +3818,7 @@ export interface ExtractGridEmbedSource {
 
 export interface ExtractGridEmbedCell {
   id: string;
-  column: ExtractGridEmbedColumn;
+  column: ExtractGridEmbedColumn | null;
   document: {
     id: string;
     title: string;
@@ -3844,7 +3844,7 @@ export interface GetExtractGridEmbedOutput {
     fieldset: {
       id: string;
       fullColumnList: ExtractGridEmbedColumn[];
-    };
+    } | null;
     fullDatacellList: ExtractGridEmbedCell[];
     /** Total cells visible to the user, ignoring the `limit` applied above. */
     datacellCount?: number | null;

@@ -38,12 +38,12 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
-from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.shared.services import get_for_user_or_none
+from opencontractserver.shared.services.authorization.annotations import can_use_label
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -228,9 +228,7 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
             annotation_label_pk = None
             if annotation_label_id:
                 annotation_label_pk = from_global_id(annotation_label_id)[1]
-                try:
-                    AnnotationLabel.objects.get(pk=annotation_label_pk)
-                except AnnotationLabel.DoesNotExist:
+                if not can_use_label(info.context.user, corpus, annotation_label_pk):
                     return CreateDocumentRelationship(
                         ok=False,
                         document_relationship=None,
@@ -396,16 +394,9 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
                     # Explicitly clearing the annotation label
                     doc_relationship.annotation_label_id = None
                 else:
-                    annotation_label_pk = from_global_id(annotation_label_id)[1]
-                    try:
-                        AnnotationLabel.objects.get(pk=annotation_label_pk)
-                    except AnnotationLabel.DoesNotExist:
-                        return UpdateDocumentRelationship(
-                            ok=False,
-                            document_relationship=None,
-                            message="Annotation label not found",
-                        )
-                    doc_relationship.annotation_label_id = annotation_label_pk
+                    doc_relationship.annotation_label_id = from_global_id(
+                        annotation_label_id
+                    )[1]
 
             # Explicit validation: RELATIONSHIP type requires annotation_label
             # (Check before full_clean for clearer error message)
@@ -467,7 +458,17 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
                             document_relationship=None,
                             message="Both documents must be in the specified corpus",
                         )
-                    doc_relationship.corpus_id = corpus_pk
+                    doc_relationship.corpus = corpus
+
+            # A move may invalidate an existing corpus-supplied label.
+            if final_label and not can_use_label(
+                info.context.user, doc_relationship.corpus, final_label
+            ):
+                return UpdateDocumentRelationship(
+                    ok=False,
+                    document_relationship=None,
+                    message="Annotation label not found",
+                )
 
             # Handle data update
             if data is not None:

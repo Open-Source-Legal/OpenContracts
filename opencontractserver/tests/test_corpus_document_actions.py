@@ -266,6 +266,13 @@ class TestCorpusDocumentActions(TestCase):
             creator=self.user,
         )
 
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
+            creator=self.user,
+        )
         process_corpus_action.si(
             self.corpus.id, [self.document.id], self.user.id
         ).apply().get()
@@ -280,6 +287,13 @@ class TestCorpusDocumentActions(TestCase):
             creator=self.user,
         )
 
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
+            creator=self.user,
+        )
         process_corpus_action.si(
             self.corpus.id, [self.document.id], self.user.id
         ).apply()
@@ -306,6 +320,13 @@ class TestCorpusDocumentActions(TestCase):
             creator=self.user,
         )
 
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
+            creator=self.user,
+        )
         process_corpus_action.si(
             self.corpus.id, [self.document.id], self.user.id
         ).apply()

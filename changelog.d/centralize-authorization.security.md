@@ -18,3 +18,18 @@
 - **Grant replacement is atomic.** Failed revocations stop the change.
   Moderator actions require the corresponding delegated permission, and
   administrators follow the same mention visibility rules as other users.
+- **Imports preserve existing grants.** Importing annotations into an
+  existing corpus requires READ, CREATE and UPDATE. Workers recheck access
+  before importing. Extending a shared vocabulary requires UPDATE on its
+  label set. Archive email addresses cannot assign local ownership.
+- **Exports and forks respect the requester's access.** Private sources,
+  historical paths, conversations and action logs are filtered. Exports
+  omit account emails and include only the requester's own votes.
+- **Extract membership changes require UPDATE.** GraphQL clients must
+  handle null for `ExtractType.fieldset`, `ColumnType.fieldset` and
+  `DatacellType.column` when those objects are inaccessible.
+- **Corpus actions recheck permissions when they run.** Only active site
+  administrators can run automations across corpuses. Uploads no longer grant
+  access to accumulating extracts. Existing sharing grants are unchanged.
+  Corpus home profiles require access to the extract, its fieldset and the
+  current document.

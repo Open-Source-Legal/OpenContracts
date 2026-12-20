@@ -270,7 +270,7 @@ export const ExtractGridEmbed: React.FC<ExtractGridEmbedProps> = ({
   // argument (#1204); `datacellCount` on the extract payload gives the
   // true total so we can render a partial-data banner below the table.
   const { columns, rows } = useMemo(() => {
-    if (!extract)
+    if (!extract?.fieldset)
       return { columns: [] as ExtractGridEmbedColumn[], rows: [] as GridRow[] };
 
     const cols = extract.fieldset.fullColumnList;
@@ -282,7 +282,7 @@ export const ExtractGridEmbed: React.FC<ExtractGridEmbedProps> = ({
         rowMap.set(docId, { document: cell.document, cells: new Map() });
       }
       const row = rowMap.get(docId);
-      if (row) row.cells.set(cell.column.id, cell);
+      if (row && cell.column) row.cells.set(cell.column.id, cell);
     }
 
     return { columns: cols, rows: Array.from(rowMap.values()) };
@@ -312,7 +312,7 @@ export const ExtractGridEmbed: React.FC<ExtractGridEmbedProps> = ({
   }
 
   // --- Error state ---
-  if (error || !extract) {
+  if (error || !extract?.fieldset) {
     return (
       <EmbedWrapper>
         <CenterMessage>
