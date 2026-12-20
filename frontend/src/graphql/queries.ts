@@ -3818,7 +3818,7 @@ export interface ExtractGridEmbedSource {
 
 export interface ExtractGridEmbedCell {
   id: string;
-  column: ExtractGridEmbedColumn;
+  column: ExtractGridEmbedColumn | null;
   document: {
     id: string;
     title: string;
@@ -3844,7 +3844,7 @@ export interface GetExtractGridEmbedOutput {
     fieldset: {
       id: string;
       fullColumnList: ExtractGridEmbedColumn[];
-    };
+    } | null;
     fullDatacellList: ExtractGridEmbedCell[];
     /** Total cells visible to the user, ignoring the `limit` applied above. */
     datacellCount?: number | null;
@@ -5095,7 +5095,8 @@ export const GET_DOCUMENT_KNOWLEDGE_AND_ANNOTATIONS = gql`
     $corpusId: ID!
     $analysisId: ID
   ) {
-    document(id: $documentId) {
+    document(id: $documentId, corpusId: $corpusId) {
+      canCreateAnnotations(corpusId: $corpusId)
       # Knowledge base fields
       id
       title
@@ -5256,7 +5257,7 @@ export const GET_DOCUMENT_ANNOTATIONS_ONLY = gql`
     $corpusId: ID!
     $analysisId: ID
   ) {
-    document(id: $documentId) {
+    document(id: $documentId, corpusId: $corpusId) {
       id
       allAnnotations(
         corpusId: $corpusId
@@ -5347,6 +5348,7 @@ export const GET_DOCUMENT_ANNOTATIONS_ONLY = gql`
  * path only needs them when navigating into structural data.
  */
 export interface GetDocumentStructuralAnnotationsInput {
+  corpusId?: string;
   documentId: string;
   annotationIds?: string[];
 }
@@ -5361,12 +5363,16 @@ export interface GetDocumentStructuralAnnotationsOutput {
 
 export const GET_DOCUMENT_STRUCTURAL_ANNOTATIONS = gql`
   query GetDocumentStructuralAnnotations(
+    $corpusId: ID
     $documentId: ID!
     $annotationIds: [ID!]
   ) {
-    document(id: $documentId) {
+    document(id: $documentId, corpusId: $corpusId) {
       id
-      allStructuralAnnotations(annotationIds: $annotationIds) {
+      allStructuralAnnotations(
+        annotationIds: $annotationIds
+        corpusId: $corpusId
+      ) {
         id
         page
         parent {
@@ -5388,7 +5394,7 @@ export const GET_DOCUMENT_STRUCTURAL_ANNOTATIONS = gql`
         structural
         contentModalities
       }
-      allStructuralRelationships {
+      allStructuralRelationships(corpusId: $corpusId) {
         id
         structural
         relationshipLabel {
@@ -6906,7 +6912,7 @@ export interface CorpusActionExecutionNode {
     fieldset?: { id: string; name: string } | null;
     analyzer?: { id: string; analyzerId: string } | null;
     agentConfig?: { id: string; name: string } | null;
-  };
+  } | null;
   document: {
     id: string;
     title: string;

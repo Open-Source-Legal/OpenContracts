@@ -42,7 +42,11 @@ import {
   LabelType,
 } from "../../../types/graphql-api";
 import { decodeTextBlock } from "../../../utils/textBlockEncoding";
-import { PermissionTypes } from "../../types";
+import { useAnnotationAccess } from "../context/useAnnotationAccess";
+import {
+  canUpdateAnnotation,
+  canDeleteAnnotation,
+} from "../../../utils/annotationPermissions";
 import { CreateUrlAnnotationModal } from "../components/modals/CreateUrlAnnotationModal";
 import { EditLabelModal } from "../components/modals/EditLabelModal";
 import { annotatorHandleAtom } from "../context/AnnotatorHandleAtom";
@@ -122,13 +126,6 @@ function toLabelDisplay(
   return showLabels === LabelDisplayBehavior.ALWAYS ? "always" : "hover";
 }
 
-function canChange(annotation: OcAnnotation, permission: PermissionTypes) {
-  return (
-    annotation.myPermissions.includes(permission) &&
-    !annotation.annotationLabel.readonly
-  );
-}
-
 function openNativeLink(url: string): void {
   try {
     if (NATIVE_LINK_PROTOCOLS.includes(new URL(url).protocol)) {
@@ -158,6 +155,7 @@ export function useViewerBindings({
   // store per viewer), which would shadow OpenContracts' store for every
   // atom hook in slot content; the selection menu is handed ours back.
   const hostStore = useStore();
+  const { canCreate, canEdit } = useAnnotationAccess(readOnly);
   const setHandle = useSetAtom(annotatorHandleAtom);
   const setViewStateError = useSetViewStateError();
 
@@ -355,10 +353,10 @@ export function useViewerBindings({
 
   const onCreateAnnotation = useCallback(
     async (draft: AnnotationDraft) => {
-      if (!activeSpanLabel) return;
+      if (!canCreate || !activeSpanLabel) return;
       await createAnnotation(draftToAnnotation(draft, activeSpanLabel, format));
     },
-    [activeSpanLabel, createAnnotation, format]
+    [canCreate, activeSpanLabel, createAnnotation, format]
   );
 
   // "Add link…": the selection stays painted while the URL is asked for.
@@ -372,7 +370,7 @@ export function useViewerBindings({
 
   const confirmLink = useCallback(
     async (url: string) => {
-      if (linkSelection && createUrlAnnotation) {
+      if (canCreate && linkSelection && createUrlAnnotation) {
         const annotation = draftToAnnotation(
           linkSelection.pending,
           PENDING_URL_LABEL,
@@ -382,10 +380,11 @@ export function useViewerBindings({
       }
       closeLinkDialog();
     },
-    [linkSelection, createUrlAnnotation, closeLinkDialog]
+    [canCreate, linkSelection, createUrlAnnotation, closeLinkDialog]
   );
 
-  const canCreateLinks = format === "pdf" && Boolean(createUrlAnnotation);
+  const canCreateLinks =
+    canCreate && format === "pdf" && Boolean(createUrlAnnotation);
 
   const renderSelectionMenu = useCallback(
     (ctx: SelectionMenuContext) =>
@@ -413,7 +412,11 @@ export function useViewerBindings({
         label: "Edit Annotation",
         icon: <Pencil size={14} />,
         isVisible: (a) =>
-          Boolean(a.meta) && canChange(a.meta!, PermissionTypes.CAN_UPDATE),
+          Boolean(
+            a.meta &&
+            !a.meta.annotationLabel.readonly &&
+            canUpdateAnnotation(a.meta, !canEdit)
+          ),
         onClick: (a) => a.meta && setEditing(a.meta),
       },
       {
@@ -421,18 +424,22 @@ export function useViewerBindings({
         label: "Delete Annotation",
         icon: <Trash2 size={14} />,
         isVisible: (a) =>
-          Boolean(a.meta) && canChange(a.meta!, PermissionTypes.CAN_REMOVE),
+          Boolean(
+            a.meta &&
+            !a.meta.annotationLabel.readonly &&
+            canDeleteAnnotation(a.meta, readOnly)
+          ),
         onClick: (a) => {
           void deleteAnnotation(a.id);
         },
       },
     ],
-    [deleteAnnotation]
+    [canEdit, readOnly, deleteAnnotation]
   );
 
   const dialogs = (
     <>
-      {linkSelection && (
+      {canCreate && linkSelection && (
         <CreateUrlAnnotationModal
           visible
           selectedText={linkSelection.pending.rawText}
@@ -440,7 +447,7 @@ export function useViewerBindings({
           onConfirm={(url) => void confirmLink(url)}
         />
       )}
-      {editing && editing.annotationLabel.text === OC_URL_LABEL && (
+      {canEdit && editing && editing.annotationLabel.text === OC_URL_LABEL && (
         <CreateUrlAnnotationModal
           visible
           selectedText={editing.rawText}
@@ -452,7 +459,7 @@ export function useViewerBindings({
           }}
         />
       )}
-      {editing && editing.annotationLabel.text !== OC_URL_LABEL && (
+      {canEdit && editing && editing.annotationLabel.text !== OC_URL_LABEL && (
         <EditLabelModal
           annotation={editing}
           visible
@@ -482,8 +489,8 @@ export function useViewerBindings({
     labelDisplay: toLabelDisplay(hideLabels, showLabels),
     visibleLabelIds,
     readOnly,
-    activeLabel,
-    onCreateAnnotation,
+    activeLabel: canCreate ? activeLabel : null,
+    onCreateAnnotation: canCreate ? onCreateAnnotation : undefined,
     onAnnotationClick,
     onOpenLink,
     annotationActions,
