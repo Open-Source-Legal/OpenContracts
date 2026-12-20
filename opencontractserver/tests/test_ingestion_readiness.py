@@ -454,6 +454,90 @@ class ReadinessTests(ReadinessFixtures, TestCase):
                 self.assertEqual(result["coverage"]["annotations"]["valid"], 0)
                 self.assertEqual(result["state"], "outstanding")
 
+    def test_corpus_reembedding_repairs_invalid_vectors_in_place(self):
+        from opencontractserver.tasks.corpus_tasks import reembed_corpus
+        from opencontractserver.tasks.embeddings_task import (
+            calculate_embeddings_for_annotation_batch as batch,
+        )
+
+        self.embed(self.doc)
+        self.embed(self.annotation)
+        rows = Embedding.objects.filter(
+            annotation=self.annotation, embedder_path=EMBEDDER
+        )
+        original_pk = rows.get().pk
+        for invalid in (
+            {"configuration": ""},
+            {"configuration": "old-model"},
+            {"vector_384": [0.0] * 384},
+            {"vector_384": None, "vector_768": [0.1] * 768},
+        ):
+            with (
+                self.subTest(fields=list(invalid)),
+                patch.object(batch, "delay", wraps=batch) as queue,
+            ):
+                rows.update(**invalid)
+                self.assertEqual(
+                    assess_document(self.doc, self.corpus)["state"], "outstanding"
+                )
+                result = reembed_corpus(self.corpus.pk, EMBEDDER)
+                self.assertEqual(result["errors"], [])
+                queue.assert_called_once_with(
+                    annotation_ids=[self.annotation.pk],
+                    corpus_id=self.corpus.pk,
+                    embedder_path=EMBEDDER,
+                )
+                self.assertEqual(rows.get().pk, original_pk)
+                self.assertEqual(
+                    assess_document(self.doc, self.corpus)["state"], "ready"
+                )
+                self.assertEqual(
+                    reembed_corpus(self.corpus.pk, EMBEDDER)["tasks_queued"], 0
+                )
+                queue.assert_called_once()
+
+    def test_unresolvable_embedder_cannot_validate_a_stored_vector(self):
+        self.embed(self.annotation)
+        rows = Embedding.objects.filter(annotation=self.annotation)
+        for path in (
+            "missing.Embedder",
+            "opencontractserver.pipeline.parsers.oc_text_parser.TxtParser",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(rows.update(embedder_path=path), 1)
+                missing = CorpusService.count_annotations_missing_embeddings(
+                    self.corpus, path
+                )
+                self.assertEqual(missing, 1)
+
+    def test_reembedding_skips_blank_text_but_keeps_supported_images(self):
+        from opencontractserver.tasks.corpus_tasks import reembed_corpus
+        from opencontractserver.tasks.embeddings_task import (
+            calculate_embeddings_for_annotation_batch as batch,
+        )
+
+        self.embed(self.annotation)
+        Annotation.objects.create(document=self.doc, creator=self.user, raw_text=" \t")
+        image = Annotation.objects.create(
+            document=self.doc,
+            creator=self.user,
+            raw_text="",
+            content_modalities=["IMAGE"],
+        )
+        multimodal = (
+            "opencontractserver.pipeline.embedders.test_embedder.TestMultimodalEmbedder"
+        )
+        with patch.object(batch, "delay") as queue:
+            result = reembed_corpus(self.corpus.pk, EMBEDDER)
+            self.assertEqual(result["already_embedded"], 1)
+            queue.assert_not_called()
+            reembed_corpus(self.corpus.pk, multimodal)
+            queue.assert_called_once_with(
+                annotation_ids=[self.annotation.pk, image.pk],
+                corpus_id=self.corpus.pk,
+                embedder_path=multimodal,
+            )
+
     def test_wrong_dimension_cannot_relabel_an_older_models_vector(self):
         self.embed(self.doc)
         self.embed(self.annotation, configuration="old-model")

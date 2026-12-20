@@ -1,0 +1,7 @@
+LlamaIndex licenses the OCRia-nano model weights separately from OpenContracts.
+Review the model licence for the pinned release before building or deploying.
+Attachment A sets use restrictions based on revenue, funding and competing
+services, and describes exceptions. Distribution also has conditions.
+https://huggingface.co/llamaindex/OCRia-nano/blob/main/LICENSE
+
+Only set OCRIA_NANO_ACCEPT_LICENSE=yes if authorized to accept these terms.

@@ -14,7 +14,7 @@ kombu==5.6.2  # https://github.com/celery/kombu
 flower==2.2.0  # https://github.com/mher/flower
 django-celery-beat==2.9.0  # https://github.com/celery/django-celery-beat
 pyjwt==2.15.1  # https://github.com/jpadilla/pyjwt
-cryptography==50.0.2  # https://github.com/pyca/cryptography
+cryptography==51.0.1  # https://github.com/pyca/cryptography
 pydantic==2.*
 typing-extensions==4.*  # https://github.com/python/typing_extensions
 requests>=2.34.2,<3  # https://requests.readthedocs.io/en/latest/
@@ -120,10 +120,10 @@ jsonschema>=4.26.0,<5  # https://github.com/python-jsonschema/jsonschema - MCP t
 # Not directly required, pinned by Snyk to avoid a vulnerability
 # ------------------------------------------------------------------------------
 twisted>=26.10.0 # not directly required, pinned by Snyk to avoid a vulnerability
-ipython>=9.18.1 # not directly required, pinned by Snyk to avoid a vulnerability
+ipython>=9.19.1 # not directly required, pinned by Snyk to avoid a vulnerability
 setuptools>=84.2.1 # not directly required, pinned by Snyk to avoid a vulnerability
 sqlparse>=0.6.1 # not directly required, pinned by Snyk to avoid a vulnerability
 tornado>=6.6.2 # not directly required, pinned by Snyk to avoid a vulnerability
-urllib3>=2.8.0 # not directly required, pinned by Snyk to avoid a vulnerability
+urllib3>=2.8.1 # not directly required, pinned by Snyk to avoid a vulnerability
 zipp>=4.1.2 # not directly required, pinned by Snyk to avoid a vulnerability
 pillow>=13.0.0 # not directly required, pinned by Snyk to avoid a vulnerability

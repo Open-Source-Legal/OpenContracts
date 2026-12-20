@@ -566,18 +566,15 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
             message=f"Invalid embedder path: {e}",
         )
 
-    # No-op only when the corpus is ACTUALLY migrated, not merely labelled as
-    # such. ``reembed_corpus`` writes ``preferred_embedder`` before queueing and
-    # caps each dispatch at ``MAX_REEMBED_TASKS_PER_RUN``; a corpus bigger than
-    # that cap therefore finishes its first run carrying the new embedder with
-    # most of its annotations still unembedded. Comparing only the path made
-    # that state unrecoverable — every retry answered "no re-embedding needed"
-    # with ok=True while the corpus stayed half-migrated and its tail stayed
-    # invisible to vector search, silently and permanently.
-    outstanding = CorpusService.count_annotations_missing_embeddings(
-        corpus, new_embedder
+    # The task sets the preferred embedder before dispatching capped batches.
+    # Only a retry needs to check whether there is still work to do.
+    resuming = corpus.preferred_embedder == new_embedder
+    outstanding = (
+        CorpusService.count_annotations_missing_embeddings(corpus, new_embedder)
+        if resuming
+        else 0
     )
-    if corpus.preferred_embedder == new_embedder and not outstanding:
+    if resuming and not outstanding:
         return payload_cls(
             ok=True,
             message="Corpus already uses this embedder. No re-embedding needed.",
@@ -603,7 +600,6 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
         )
     )
 
-    resuming = corpus.preferred_embedder == new_embedder
     return payload_cls(
         ok=True,
         message=(
