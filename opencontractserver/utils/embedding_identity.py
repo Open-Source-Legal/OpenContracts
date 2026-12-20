@@ -79,19 +79,21 @@ def valid_embeddings(path, dimension, configuration):
     )
 
 
-def embeddable_annotations(annotations):
-    """Exclude text the embedding tasks skip as blank (see BLANK_TEXT_SQL_PATTERN)."""
+def embeddable_annotations(annotations, *, include_images=False):
+    """Keep nonblank text and, for multimodal embedders, image annotations."""
     from django.db.models import Q
 
     from opencontractserver.constants.embeddings import BLANK_TEXT_SQL_PATTERN
+    from opencontractserver.types.enums import ContentModality
 
-    return annotations.exclude(
-        Q(raw_text__isnull=True) | Q(raw_text__regex=BLANK_TEXT_SQL_PATTERN)
-    )
+    blank = Q(raw_text__isnull=True) | Q(raw_text__regex=BLANK_TEXT_SQL_PATTERN)
+    if include_images:
+        blank &= ~Q(content_modalities__contains=[ContentModality.IMAGE.value])
+    return annotations.exclude(blank)
 
 
-def search_identity(path: str) -> tuple[str, int | None]:
-    """Resolve the exact provider. An unknown identity cannot match any row."""
+def embedding_target(path: str) -> tuple[str, int | None, bool]:
+    """Resolve the fingerprint, dimension and image support from one provider."""
     from opencontractserver.pipeline.base.embedder import BaseEmbedder
     from opencontractserver.pipeline.utils import (
         get_component_by_name,
@@ -101,14 +103,24 @@ def search_identity(path: str) -> tuple[str, int | None]:
     try:
         cls = get_component_by_name(path)
         if not issubclass(cls, BaseEmbedder):
-            return "", None
+            return "", None, False
         instance = get_embedder_instance(cls)
-        return embedding_configuration(instance), instance.vector_size
+        return (
+            embedding_configuration(instance),
+            instance.vector_size,
+            instance.is_multimodal and instance.supports_images,
+        )
     except Exception:
         logger.warning(
             "Could not resolve embedding settings for %s", path, exc_info=True
         )
-        return "", None
+        return "", None, False
+
+
+def search_identity(path: str) -> tuple[str, int | None]:
+    """An unknown identity cannot match any stored vector."""
+    fingerprint, dimension, _ = embedding_target(path)
+    return fingerprint, dimension
 
 
 def search_configurations(path: str, dimension: int) -> list[str]:
