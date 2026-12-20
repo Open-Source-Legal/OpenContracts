@@ -259,12 +259,37 @@ class AnnotationServiceTestCase(TestCase):
         self.assertEqual(summary["by_label"], {})
         self.assertEqual(summary["pages_with_sources"], [])
 
-        # Grant the superuser READ on doc + corpus → normal path grants access.
+        # Reading the document and corpus still cannot reveal private extract data.
         set_permissions_for_obj_to_user(
             self.superuser, self.doc1, [PermissionTypes.READ]
         )
         set_permissions_for_obj_to_user(
             self.superuser, self.corpus, [PermissionTypes.READ]
+        )
+
+        denied = AnnotationService.get_extract_annotation_summary(
+            document_id=self.doc1.pk, extract_id=self.extract.pk, user=self.superuser
+        )
+        self.assertEqual(
+            denied,
+            {"total_source_annotations": 0, "by_label": {}, "pages_with_sources": []},
+        )
+        from opencontractserver.shared.services.authorization.sources import (
+            extract_annotation_ids,
+        )
+
+        self.assertFalse(
+            extract_annotation_ids(
+                self.superuser, self.extract.pk, self.doc1.pk
+            ).exists()
+        )
+        set_permissions_for_obj_to_user(
+            self.superuser, self.extract, [PermissionTypes.READ]
+        )
+        self.assertTrue(
+            extract_annotation_ids(
+                self.superuser, self.extract.pk, self.doc1.pk
+            ).exists()
         )
 
         summary = AnnotationService.get_extract_annotation_summary(
@@ -559,7 +584,7 @@ class RelationshipServiceTestCase(TestCase):
         self.corpus = Corpus.objects.create(
             title="Test Corpus", creator=self.owner, is_public=False
         )
-        self.corpus.add_document(document=self.doc1, user=self.owner)
+        self.doc1, _, _ = self.corpus.add_document(document=self.doc1, user=self.owner)
 
         # Create labels
         self.token_label = AnnotationLabel.objects.create(

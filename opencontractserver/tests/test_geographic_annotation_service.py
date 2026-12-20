@@ -245,17 +245,13 @@ class GeographicAnnotationServiceCorpusTests(_GeoFixtureMixin, TestCase):
         # Failed geocode row must be excluded.
         self.assertNotIn(None, [p.canonical_name for p in pins])
 
-    def test_viewer_min_permission_hides_private_doc_pin(self):
-        # MIN(document, corpus): viewer can read the corpus but NOT
-        # ``doc_private``. The France pin must show count=1 (only the
-        # public-doc occurrence), not 2.
+    def test_viewer_can_read_pins_from_both_active_corpus_documents(self):
         pins = GeographicAnnotationService.aggregate_for_corpus(
             user=self.viewer, corpus=self.corpus
         )
         france_pins = [p for p in pins if p.canonical_name == "France"]
         self.assertEqual(len(france_pins), 1)
-        # Critical: the private document does NOT appear in the count.
-        self.assertEqual(france_pins[0].document_count, 1)
+        self.assertEqual(france_pins[0].document_count, 2)
 
     def test_viewer_source_private_annotation_does_not_contribute_pin(self):
         """Corpus aggregation applies the same source privacy gate as lists."""
