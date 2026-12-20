@@ -496,6 +496,20 @@ class ReadinessTests(ReadinessFixtures, TestCase):
                 )
                 queue.assert_called_once()
 
+    def test_unresolvable_embedder_cannot_validate_a_stored_vector(self):
+        self.embed(self.annotation)
+        rows = Embedding.objects.filter(annotation=self.annotation)
+        for path in (
+            "missing.Embedder",
+            "opencontractserver.pipeline.parsers.oc_text_parser.TxtParser",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(rows.update(embedder_path=path), 1)
+                missing = CorpusService.count_annotations_missing_embeddings(
+                    self.corpus, path
+                )
+                self.assertEqual(missing, 1)
+
     def test_reembedding_skips_blank_text_but_keeps_supported_images(self):
         from opencontractserver.tasks.corpus_tasks import reembed_corpus
         from opencontractserver.tasks.embeddings_task import (
