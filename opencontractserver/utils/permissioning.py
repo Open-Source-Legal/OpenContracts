@@ -105,6 +105,17 @@ def set_permissions_for_obj_to_user(
     with permission_grant_change(instance, user.id, request=request):
         # Failure to revoke any grant must abort the entire replacement.
         if not is_new:
+            # Serialize replacements on the one row guaranteed to exist even
+            # when the user has no grants. Otherwise concurrent sweeps can
+            # each miss the other's uncommitted inserts and leave their union.
+            # NO KEY UPDATE still allows unrelated foreign-key references.
+            (
+                type(instance)
+                ._base_manager.using(instance._state.db)
+                .select_for_update(no_key=True)
+                .values_list("pk", flat=True)
+                .get(pk=instance.pk)
+            )
             for verb in VERBS.values():
                 remove_perm(f"{app_name}.{verb}_{model_name}", user, instance)
         for action, verb in VERBS.items():
