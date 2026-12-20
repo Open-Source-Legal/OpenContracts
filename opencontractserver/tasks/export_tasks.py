@@ -218,12 +218,8 @@ def package_annotated_docs(
 
         annotated_docs[doc_name] = doc_export
 
-    corpus_pkg = package_corpus_for_export(corpus)
-    label_set_pkg = (
-        package_label_set_for_export(corpus.label_set)
-        if corpus.label_set is not None
-        else None
-    )
+    corpus_pkg = package_corpus_for_export(corpus, user=export.creator)
+    label_set_pkg = package_label_set_for_export(corpus, user=export.creator)
     if corpus_pkg is None or label_set_pkg is None:
         raise RuntimeError(
             f"Failed to package corpus or label set for export of corpus {corpus_pk}"

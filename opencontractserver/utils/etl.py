@@ -8,7 +8,6 @@ from typing import Any, cast
 
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
-from django.db.models import Q
 from pydantic import TypeAdapter, ValidationError
 
 from oc_extract.output_types import parse_output_type
@@ -28,6 +27,10 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization.corpuses import (
+    documents_in_corpus,
+)
+from opencontractserver.shared.services.authorization.sources import export_rows
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,
     BoundingBoxPythonType,
@@ -55,6 +58,8 @@ def build_label_lookups(
     annotation_filter_mode: (
         AnnotationFilterMode | str
     ) = AnnotationFilterMode.CORPUS_LABELSET_ONLY,
+    *,
+    user,
 ) -> LabelLookupPythonType:
     """
     Build a label lookup dictionary for the specified corpus. Optionally filter
@@ -83,88 +88,13 @@ def build_label_lookups(
     # and lets every comparison below stay enum-to-enum.
     annotation_filter_mode = AnnotationFilterMode(annotation_filter_mode)
 
-    # Base first: only labels within the corpus
-    corpus_label_ids = (
-        Annotation.objects.filter(corpus_id=corpus_id, analysis__isnull=True)
-        .values_list("annotation_label", flat=True)
-        .distinct()
-    )
-
-    if annotation_filter_mode == AnnotationFilterMode.ANALYSES_ONLY:
-        logger.info("Using ANALYSES_ONLY mode for label filtering")
-        # If analyses are specified, gather only labels used by those analyses
-        if analysis_ids:
-            analyses_label_ids = (
-                Annotation.objects.filter(analysis_id__in=analysis_ids)
-                .values_list("annotation_label", flat=True)
-                .distinct()
-            )
-            label_ids = analyses_label_ids
-        else:
-            # If user wants only analyses but there are none, no labels
-            label_ids = []
-    elif annotation_filter_mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES:
-        logger.info("Using CORPUS_LABELSET_PLUS_ANALYSES mode for label filtering")
-        # Combine corpus' label set with any from the analyses
-        if analysis_ids:
-            analyses_label_ids = (
-                Annotation.objects.filter(analysis_id__in=analysis_ids)
-                .values_list("annotation_label", flat=True)
-                .distinct()
-            )
-            label_ids = corpus_label_ids.union(analyses_label_ids)
-        else:
-            label_ids = corpus_label_ids
-    else:  # Default: "CORPUS_LABELSET_ONLY"
-        logger.info("Using CORPUS_LABELSET_ONLY mode for label filtering")
-        label_ids = corpus_label_ids
-
-    # Also gather labels used on Relationship objects (RELATIONSHIP_LABEL type)
-    # These are not captured by Annotation queries since they live on Relationship
-    if annotation_filter_mode == AnnotationFilterMode.ANALYSES_ONLY:
-        if analysis_ids:
-            relationship_label_ids = (
-                Relationship.objects.filter(
-                    corpus_id=corpus_id, analysis_id__in=analysis_ids
-                )
-                .values_list("relationship_label", flat=True)
-                .distinct()
-            )
-        else:
-            relationship_label_ids = Relationship.objects.none().values_list(
-                "relationship_label", flat=True
-            )
-    elif annotation_filter_mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES:
-        corpus_rel_label_ids = (
-            Relationship.objects.filter(corpus_id=corpus_id, analysis__isnull=True)
-            .values_list("relationship_label", flat=True)
-            .distinct()
-        )
-        if analysis_ids:
-            analysis_rel_label_ids = (
-                Relationship.objects.filter(
-                    corpus_id=corpus_id, analysis_id__in=analysis_ids
-                )
-                .values_list("relationship_label", flat=True)
-                .distinct()
-            )
-            relationship_label_ids = corpus_rel_label_ids.union(analysis_rel_label_ids)
-        else:
-            relationship_label_ids = corpus_rel_label_ids
-    else:
-        relationship_label_ids = (
-            Relationship.objects.filter(corpus_id=corpus_id, analysis__isnull=True)
-            .values_list("relationship_label", flat=True)
-            .distinct()
-        )
-
-    # Merge annotation label IDs with relationship label IDs.
-    # Materialize to a list so len() and filter(pk__in=) don't each
-    # trigger separate DB evaluations of a union queryset.
-    if isinstance(label_ids, list):
-        all_label_ids = list(label_ids) + list(relationship_label_ids)
-    else:
-        all_label_ids = list(label_ids.union(relationship_label_ids))
+    label_ids = export_rows(
+        Annotation, user, corpus_id, analysis_ids, annotation_filter_mode
+    ).values_list("annotation_label_id", flat=True)
+    relationship_labels = export_rows(
+        Relationship, user, corpus_id, analysis_ids, annotation_filter_mode
+    ).values_list("relationship_label_id", flat=True)
+    all_label_ids = list(label_ids.union(relationship_labels))
 
     # Include every label that lives in the corpus's own LabelSet, even
     # if no annotation/relationship currently references it.  Required for
@@ -179,7 +109,8 @@ def build_label_lookups(
     ):
         try:
             labelset_label_ids = list(
-                Corpus.objects.filter(pk=corpus_id)
+                Corpus.objects.visible_to_user(user)
+                .filter(pk=corpus_id)
                 .values_list("label_set__annotation_labels", flat=True)
                 .distinct()
             )
@@ -245,6 +176,8 @@ def build_document_export(
     annotation_filter_mode: (
         AnnotationFilterMode | str
     ) = AnnotationFilterMode.CORPUS_LABELSET_ONLY,
+    *,
+    user,
 ) -> tuple[
     str,
     str,
@@ -283,7 +216,9 @@ def build_document_export(
         text_labels = label_lookups["text_labels"]
         doc_labels = label_lookups["doc_labels"]
 
-        doc = Document.objects.get(pk=doc_id)
+        doc = documents_in_corpus(Document.objects.all(), user, corpus_id).get(
+            pk=doc_id
+        )
         # Synthesize a stable, doc-unique filename when the document has
         # no file on disk.  Real production docs always have files, but
         # in-memory test fixtures sometimes don't — we still want them
@@ -294,8 +229,6 @@ def build_document_export(
             doc_name = os.path.basename(doc.pdf_file.name)
         else:
             doc_name = f"document_{doc_id}.placeholder"
-
-        corpus = Corpus.objects.get(pk=corpus_id)
 
         # Check if document is a PDF
         is_pdf = doc.file_type == "application/pdf"
@@ -327,51 +260,14 @@ def build_document_export(
             logger.warning(f"Could not export pawls tokens for doc {doc_id}: {e}")
 
         annotated_pdf_bytes = io.BytesIO()
-        doc_annotations = Annotation.objects.filter(document=doc, corpus=corpus)
-
-        if annotation_filter_mode == AnnotationFilterMode.ANALYSES_ONLY:
-            if analysis_ids:
-                doc_annotations = doc_annotations.filter(analysis_id__in=analysis_ids)
-            else:
-                doc_annotations = Annotation.objects.none()
-
-        elif (
-            annotation_filter_mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES
-        ):
-            corpus_label_pks = (
-                label_lookups.get("doc_labels", {}).keys()
-                | label_lookups.get("text_labels", {}).keys()
+        doc_annotations = (
+            export_rows(
+                Annotation, user, corpus_id, analysis_ids, annotation_filter_mode
             )
-            corpus_label_ids = [int(pk) for pk in corpus_label_pks]
-
-            if analysis_ids:
-                doc_annotations = doc_annotations.filter(
-                    Q(annotation_label_id__in=corpus_label_ids)
-                    | Q(analysis_id__in=analysis_ids)
-                )
-            else:
-                doc_annotations = doc_annotations.filter(
-                    annotation_label_id__in=corpus_label_ids
-                )
-
-        elif annotation_filter_mode == AnnotationFilterMode.CORPUS_LABELSET_ONLY:
-            corpus_label_pks = (
-                label_lookups.get("doc_labels", {}).keys()
-                | label_lookups.get("text_labels", {}).keys()
-            )
-            corpus_label_ids = [int(pk) for pk in corpus_label_pks]
-            doc_annotations = doc_annotations.filter(
-                annotation_label_id__in=corpus_label_ids
-            )
-
-        else:
-            # Unreachable for a valid mode (the input is coerced to an
-            # AnnotationFilterMode member above). Retained as a guard so a
-            # newly-added enum member without a branch here fails loudly
-            # rather than silently exporting an unfiltered annotation set.
-            raise ValueError(
-                f"Unhandled annotation_filter_mode: {annotation_filter_mode}"
-            )
+            .filter(document=doc)
+            .select_related("annotation_label")
+        )
+        exported_ids = {row.pk for row in doc_annotations}
 
         # Initialize document annotation JSON structure (used for both PDF and non-PDF)
         doc_annotation_json: OpenContractDocExport = {
@@ -430,7 +326,11 @@ def build_document_export(
                     # (which is always a string), otherwise the import-side
                     # ``old_id_to_new_pk`` lookup misses on the second pass
                     # and the parent link is silently dropped.
-                    "parent_id": (f"{annot.parent.id}" if annot.parent else None),
+                    "parent_id": (
+                        str(annot.parent_id)
+                        if annot.parent_id in exported_ids
+                        else None
+                    ),
                     "annotation_type": annot.annotation_type,
                     "structural": annot.structural,
                 }

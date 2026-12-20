@@ -22,7 +22,6 @@ import logging
 import os
 from typing import cast
 
-from django.contrib.auth import get_user_model
 from django.db.models import Q
 
 from opencontractserver.annotations.compact_json import compact_annotation_json
@@ -30,6 +29,8 @@ from opencontractserver.annotations.models import Relationship
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import DocumentPath, IngestionSource
 from opencontractserver.extracts.models import Datacell
+from opencontractserver.shared.services.authorization.corpuses import readable_paths
+from opencontractserver.shared.services.authorization.sources import export_rows
 from opencontractserver.types.dicts import (
     AgentConfigExport,
     CompactAnnotationJsonType,
@@ -50,11 +51,11 @@ from opencontractserver.utils.files import read_field_file_text
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
-User = get_user_model()
-
 
 def package_structural_annotation_set(
     structural_set,
+    *,
+    corpus_id=None,
 ) -> StructuralAnnotationSetExport | None:
     """
     Package a StructuralAnnotationSet for export.
@@ -83,7 +84,13 @@ def package_structural_annotation_set(
 
         # Get structural annotations
         structural_annotations: list[OpenContractsAnnotationPythonType] = []
-        for annot in structural_set.structural_annotations.all():
+        # Include only shared structure and rows belonging to this corpus.
+        scope = Q(corpus__isnull=True) | Q(corpus_id=corpus_id)
+        annotations = structural_set.structural_annotations.filter(
+            scope, structural=True, document__isnull=True
+        ).select_related("annotation_label")
+        annotation_ids = {row.pk for row in annotations}
+        for annot in annotations:
             # CompactAnnotationJsonType requires both ``v`` and ``p``; an
             # empty dict would be a structural lie. Emit the canonical
             # empty-compact payload instead so downstream consumers that
@@ -101,7 +108,9 @@ def package_structural_annotation_set(
                 "rawText": annot.raw_text or "",
                 "page": annot.page or 0,
                 "annotation_json": annotation_json,
-                "parent_id": str(annot.parent_id) if annot.parent_id else None,
+                "parent_id": (
+                    str(annot.parent_id) if annot.parent_id in annotation_ids else None
+                ),
                 "annotation_type": annot.annotation_type or "",
                 "structural": True,
             }
@@ -115,19 +124,21 @@ def package_structural_annotation_set(
 
         # Get structural relationships
         structural_relationships: list[OpenContractsRelationshipPythonType] = []
-        for rel in structural_set.structural_relationships.all():
+        for rel in structural_set.structural_relationships.filter(
+            scope, structural=True, document__isnull=True
+        ).prefetch_related("source_annotations", "target_annotations"):
+            sources = [a.pk for a in rel.source_annotations.all()]
+            targets = [a.pk for a in rel.target_annotations.all()]
+            if not annotation_ids.issuperset(sources + targets):
+                continue
             structural_relationships.append(
                 {
                     "id": str(rel.id),
                     "relationshipLabel": (
                         rel.relationship_label.text if rel.relationship_label else ""
                     ),
-                    "source_annotation_ids": [
-                        str(a.id) for a in rel.source_annotations.all()
-                    ],
-                    "target_annotation_ids": [
-                        str(a.id) for a in rel.target_annotations.all()
-                    ],
+                    "source_annotation_ids": [str(pk) for pk in sources],
+                    "target_annotation_ids": [str(pk) for pk in targets],
                     "structural": True,
                 }
             )
@@ -212,11 +223,17 @@ def package_corpus_folders(corpus: Corpus) -> list[CorpusFolderExport]:
     return folders_export
 
 
-def package_document_paths(corpus: Corpus) -> list[DocumentPathExport]:
+def _export_paths(corpus, user):
+    return readable_paths(user, corpus.pk) | readable_paths(
+        user, corpus.pk, history=True
+    )
+
+
+def package_document_paths(corpus: Corpus, *, user) -> list[DocumentPathExport]:
     """
     Package DocumentPath version trees for export.
 
-    Exports complete version history including deleted versions.
+    Historical and deleted paths also require independent document READ.
     Includes ingestion lineage fields when present.
 
     Args:
@@ -228,14 +245,19 @@ def package_document_paths(corpus: Corpus) -> list[DocumentPathExport]:
     paths_export = []
 
     try:
-        # Get all DocumentPath records for this corpus (including non-current)
-        # select_related on ingestion_source to avoid N+1 queries
+        sources = IngestionSource.objects.visible_to_user(user)
         all_paths = (
-            DocumentPath.objects.filter(corpus=corpus)
-            .select_related("ingestion_source", "document", "folder", "parent")
+            _export_paths(corpus, user)
+            .select_related("document", "folder")
             .order_by("path", "version_number")
         )
 
+        versions = {row.pk: row.version_number for row in all_paths}
+        source_names = dict(
+            sources.filter(
+                pk__in={row.ingestion_source_id for row in all_paths}
+            ).values_list("pk", "name")
+        )
         for doc_path in all_paths:
             # Get folder path if assigned
             folder_path = None
@@ -243,9 +265,7 @@ def package_document_paths(corpus: Corpus) -> list[DocumentPathExport]:
                 folder_path = doc_path.folder.get_path()
 
             # Get parent version number
-            parent_version_number = None
-            if doc_path.parent:
-                parent_version_number = doc_path.parent.version_number
+            parent_version_number = versions.get(doc_path.parent_id)
 
             # Use document hash as primary reference (stable across systems).
             # Fall back to the filename (basename of pdf_file), which matches
@@ -274,8 +294,10 @@ def package_document_paths(corpus: Corpus) -> list[DocumentPathExport]:
             }
 
             # Include ingestion lineage fields when present.
-            if doc_path.ingestion_source_id and doc_path.ingestion_source is not None:
-                entry["ingestion_source_name"] = doc_path.ingestion_source.name
+            if doc_path.ingestion_source_id in source_names:
+                entry["ingestion_source_name"] = source_names[
+                    doc_path.ingestion_source_id
+                ]
             if doc_path.external_id:
                 entry["external_id"] = doc_path.external_id
             if doc_path.ingestion_metadata:
@@ -289,7 +311,7 @@ def package_document_paths(corpus: Corpus) -> list[DocumentPathExport]:
     return paths_export
 
 
-def package_ingestion_sources(corpus: Corpus) -> list[IngestionSourceExport]:
+def package_ingestion_sources(corpus: Corpus, *, user) -> list[IngestionSourceExport]:
     """
     Package IngestionSource records referenced by this corpus's DocumentPaths.
 
@@ -303,9 +325,9 @@ def package_ingestion_sources(corpus: Corpus) -> list[IngestionSourceExport]:
         List of IngestionSourceExport dicts
     """
     try:
-        sources = IngestionSource.objects.filter(
-            document_paths__corpus=corpus
-        ).distinct()
+        sources = IngestionSource.objects.visible_to_user(user).filter(
+            pk__in=_export_paths(corpus, user).values("ingestion_source_id")
+        )
         return [
             {
                 "name": source.name,
@@ -327,50 +349,32 @@ def package_ingestion_sources(corpus: Corpus) -> list[IngestionSourceExport]:
 
 
 def package_relationships(
-    corpus: Corpus, document_ids: list[int]
+    corpus: Corpus, exported_ids: set[str], user, analysis_ids, annotation_filter_mode
 ) -> list[OpenContractsRelationshipPythonType]:
-    """
-    Package relationships for export.
-
-    Exports both document-level and corpus-level relationships.
-
-    Args:
-        corpus: Corpus instance
-        document_ids: List of document IDs being exported
-
-    Returns:
-        List of relationship dicts
-    """
-    relationships_export: list[OpenContractsRelationshipPythonType] = []
-
-    try:
-        # Get relationships for documents in this corpus
-        # Include both document-linked and corpus-linked relationships
-        relationships = Relationship.objects.filter(
-            Q(document_id__in=document_ids) | Q(corpus=corpus)
-        ).distinct()
-
-        for rel in relationships:
-            relationships_export.append(
-                {
-                    "id": str(rel.id),
-                    "relationshipLabel": (
-                        rel.relationship_label.text if rel.relationship_label else ""
-                    ),
-                    "source_annotation_ids": [
-                        str(a.id) for a in rel.source_annotations.all()
-                    ],
-                    "target_annotation_ids": [
-                        str(a.id) for a in rel.target_annotations.all()
-                    ],
-                    "structural": rel.structural,
-                }
-            )
-
-    except Exception as e:
-        logger.error("Error packaging relationships for corpus %s: %s", corpus.id, e)
-
-    return relationships_export
+    """Include only visible relationships whose endpoints are in this archive."""
+    rows = (
+        export_rows(Relationship, user, corpus.pk, analysis_ids, annotation_filter_mode)
+        .select_related("relationship_label")
+        .prefetch_related("source_annotations", "target_annotations")
+    )
+    result: list[OpenContractsRelationshipPythonType] = []
+    for rel in rows:
+        sources: list[str | int] = [str(a.pk) for a in rel.source_annotations.all()]
+        targets: list[str | int] = [str(a.pk) for a in rel.target_annotations.all()]
+        if not exported_ids.issuperset(sources) or not exported_ids.issuperset(targets):
+            continue
+        result.append(
+            {
+                "id": str(rel.id),
+                "relationshipLabel": (
+                    rel.relationship_label.text if rel.relationship_label else ""
+                ),
+                "source_annotation_ids": sources,
+                "target_annotation_ids": targets,
+                "structural": rel.structural,
+            }
+        )
+    return result
 
 
 def package_agent_config(corpus: Corpus) -> AgentConfigExport:
@@ -392,25 +396,24 @@ def package_agent_config(corpus: Corpus) -> AgentConfigExport:
 def package_conversations(
     corpus: Corpus,
     document_ids: list[int] | None = None,
-    user=None,
+    *,
+    user,
 ) -> tuple[list, list, list]:
     """
     Package conversations, messages, and votes for export (optional).
 
     Includes both corpus-level and document-level conversations.
-    Applies permission filtering when a user is provided.
+    Only visible conversations and live messages are exported.
 
     Args:
         corpus: Corpus instance
         document_ids: List of document IDs in the corpus (for doc-level
             conversations). If None, will be computed from active DocumentPaths.
-        user: The exporting user for permission filtering. If None, all
-            conversations are included (superuser / system export behavior).
+        user: The exporting user.
 
     Returns:
         Tuple of (conversations, messages, message_votes)
     """
-    from django.db.models import Q
 
     from opencontractserver.conversations.models import (
         ChatMessage,
@@ -423,41 +426,21 @@ def package_conversations(
     votes_export = []
 
     try:
-        # Compute document_ids if not provided
-        if document_ids is None:
-            from opencontractserver.documents.models import DocumentPath
-
-            document_ids = list(
-                DocumentPath.objects.filter(
-                    corpus=corpus, is_current=True, is_deleted=False
-                ).values_list("document_id", flat=True)
+        paths = readable_paths(user, corpus.pk)
+        if document_ids is not None:
+            paths = paths.filter(document_id__in=document_ids)
+        # Keep conversations with two parents inside both scopes.
+        conversations = (
+            Conversation.objects.visible_to_user(user)
+            .filter(
+                Q(chat_with_corpus=corpus, chat_with_document__isnull=True)
+                | (Q(chat_with_corpus=corpus) | Q(chat_with_corpus__isnull=True))
+                & Q(chat_with_document_id__in=paths.values("document_id"))
             )
-
-        # Get all conversations for this corpus AND its documents
-        corpus_filter = Q(chat_with_corpus=corpus)
-        doc_filter = Q(chat_with_document_id__in=document_ids)
-        conversations = Conversation.objects.filter(
-            corpus_filter | doc_filter
-        ).select_related("chat_with_document", "creator")
-
-        # Apply permission filtering if user is provided
-        if user is not None:
-            visible_ids = Conversation.objects.visible_to_user(user).values_list(
-                "id", flat=True
-            )
-            conversations = conversations.filter(id__in=visible_ids)
-
-        # Build conversation ID mapping
+            .select_related("chat_with_document")
+        )
         conv_id_map = {}
 
-        # TODO(PII): `creator_email` on every conv/msg/vote built below leaks
-        # collaborator PII into export ZIPs.  Same staged migration plan as
-        # `author_email` above:
-        #   1. Add `creator_slug` (from the user-slug work in #1612) alongside
-        #      the email for one minor version; deprecation-log on the read side.
-        #   2. Make import prefer slug; keep email as a fallback for older
-        #      archives.
-        #   3. Drop `creator_email` on the next export-format version bump.
         for conv in conversations:
             conv_export_id = str(conv.id)
             conv_id_map[conv.id] = conv_export_id
@@ -471,7 +454,7 @@ def package_conversations(
                     "is_public": conv.is_public,
                     "is_locked": conv.is_locked,
                     "is_pinned": conv.is_pinned,
-                    "creator_email": conv.creator.email if conv.creator else "",
+                    "creator_email": "",
                     "created": conv.created_at.isoformat(),
                     "modified": conv.updated_at.isoformat(),
                     # Reference to document (if doc-level conversation)
@@ -493,19 +476,15 @@ def package_conversations(
             )
 
         # Get all messages for these conversations, ordered chronologically
-        messages = ChatMessage.objects.filter(conversation__in=conversations).order_by(
-            "created_at"
+        messages = (
+            ChatMessage.objects.visible_to_user(user)
+            .filter(conversation__in=conversations)
+            .order_by("created_at")
         )
 
-        # No additional permission filter needed for messages — they are
-        # already scoped to permission-filtered conversations above.
-
-        # Build message ID mapping
-        msg_id_map = {}
-
+        msg_id_map = {msg.id: str(msg.id) for msg in messages}
         for msg in messages:
-            msg_export_id = str(msg.id)
-            msg_id_map[msg.id] = msg_export_id
+            msg_export_id = msg_id_map[msg.id]
 
             messages_export.append(
                 {
@@ -516,23 +495,21 @@ def package_conversations(
                     "state": msg.state,
                     "agent_type": msg.agent_type or None,
                     "data": msg.data,
-                    "parent_message_id": (
-                        str(msg.parent_message_id) if msg.parent_message_id else None
-                    ),
-                    "creator_email": msg.creator.email if msg.creator else "",
+                    "parent_message_id": (msg_id_map.get(msg.parent_message_id)),
+                    "creator_email": "",
                     "created": msg.created_at.isoformat(),
                 }
             )
 
         # Get all votes for these messages
-        votes = MessageVote.objects.filter(message__in=messages)
+        votes = MessageVote.objects.filter(message__in=messages, creator=user)
 
         for vote in votes:
             votes_export.append(
                 {
                     "message_id": msg_id_map.get(vote.message_id, ""),
                     "vote_type": vote.vote_type or "upvote",
-                    "creator_email": vote.creator.email if vote.creator else "",
+                    "creator_email": "",
                     "created": vote.created_at.isoformat(),
                 }
             )
@@ -645,6 +622,8 @@ def package_action_trail(
     include_executions: bool = True,
     execution_limit: int | None = 1000,
     since=None,
+    *,
+    user,
 ):
     """
     Package corpus action trail for export.
@@ -658,13 +637,39 @@ def package_action_trail(
     Returns:
         ActionTrailExport dict with actions, executions, and stats
     """
-    from django.db.models import Count, Q
+    from django.db.models import Count
 
-    from opencontractserver.corpuses.models import CorpusActionExecution
+    from opencontractserver.agents.models import AgentConfiguration
+    from opencontractserver.analyzer.models import Analyzer
+    from opencontractserver.conversations.models import ChatMessage, Conversation
+    from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
+    from opencontractserver.documents.models import Document
+    from opencontractserver.shared.services.authorization.sources import (
+        fieldset_details,
+    )
 
-    # Export action configurations
+    # Configuration and execution payloads embed linked object identifiers
+    # and diagnostics. Require access to the linked resources as well.
     actions = []
-    for action in corpus.actions.all():
+    visible_actions = CorpusAction.objects.visible_to_user(user).filter(
+        Q(fieldset__isnull=True) | Q(fieldset__in=fieldset_details(user)),
+        Q(analyzer__isnull=True)
+        | Q(analyzer__in=Analyzer.objects.visible_to_user(user)),
+        Q(agent_config__isnull=True)
+        | Q(agent_config__in=AgentConfiguration.objects.visible_to_user(user)),
+        corpus=corpus,
+    )
+    visible_executions = CorpusActionExecution.objects.visible_to_user(user).filter(
+        Q(document__isnull=True)
+        | Q(document__in=Document.objects.visible_to_user(user, lightweight=True)),
+        Q(conversation__isnull=True)
+        | Q(conversation__in=Conversation.objects.visible_to_user(user)),
+        Q(message__isnull=True)
+        | Q(message__in=ChatMessage.objects.visible_to_user(user)),
+        corpus=corpus,
+        corpus_action__in=visible_actions,
+    )
+    for action in visible_actions:
         # Determine action type - use 'is not None' to handle CharField PKs
         if action.fieldset_id is not None:
             action_type = "fieldset"
@@ -699,7 +704,7 @@ def package_action_trail(
     # Export executions if requested
     executions = []
     if include_executions:
-        qs = CorpusActionExecution.objects.filter(corpus=corpus)
+        qs = visible_executions
 
         if since:
             qs = qs.filter(queued_at__gte=since)
@@ -741,7 +746,7 @@ def package_action_trail(
             )
 
     # Calculate stats
-    stats = CorpusActionExecution.objects.filter(corpus=corpus).aggregate(
+    stats = visible_executions.aggregate(
         total=Count("id"),
         completed=Count("id", filter=Q(status="completed")),
         failed=Count("id", filter=Q(status="failed")),

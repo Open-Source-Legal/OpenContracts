@@ -86,6 +86,28 @@ def analysis_details(user, corpus_id=None):
     )
 
 
+def export_rows(model, user, corpus_id, analysis_ids, mode):
+    """Select labels and their rows from the same live, source-visible scope."""
+    from opencontractserver.types.enums import AnnotationFilterMode
+
+    from .annotations import corpus_rows
+
+    mode = AnnotationFilterMode(mode)
+    rows = corpus_rows(model, user, corpus_id).filter(corpus_id=corpus_id)
+    manual = Q(analysis__isnull=True)
+    if mode == AnnotationFilterMode.CORPUS_LABELSET_ONLY:
+        return rows.filter(manual)
+
+    # The analysis field selects a mode independently of created_by_analysis,
+    # which controls source privacy even for annotations in manual mode.
+    selected = Q(
+        analysis__in=analysis_details(user, corpus_id).filter(pk__in=analysis_ids or [])
+    )
+    if mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES:
+        selected |= manual
+    return rows.filter(selected)
+
+
 def analysis_rows(rows, user, *, corpus_id=None):
     """Rows expose their non-null document and the output of exactly one source."""
     from opencontractserver.documents.models import Document

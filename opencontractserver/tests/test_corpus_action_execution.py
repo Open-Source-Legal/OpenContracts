@@ -937,7 +937,9 @@ class PackageActionTrailTestCase(TestCase):
             creator=self.user,
         )
 
-        result = package_action_trail(self.corpus, include_executions=False)
+        result = package_action_trail(
+            self.corpus, user=self.user, include_executions=False
+        )
 
         self.assertEqual(len(result["actions"]), 1)
         self.assertEqual(result["actions"][0]["name"], "Fieldset Action")
@@ -957,7 +959,9 @@ class PackageActionTrailTestCase(TestCase):
             creator=self.user,
         )
 
-        result = package_action_trail(self.corpus, include_executions=False)
+        result = package_action_trail(
+            self.corpus, user=self.user, include_executions=False
+        )
 
         self.assertEqual(len(result["actions"]), 1)
         self.assertEqual(result["actions"][0]["action_type"], "analyzer")
@@ -976,7 +980,9 @@ class PackageActionTrailTestCase(TestCase):
             creator=self.user,
         )
 
-        result = package_action_trail(self.corpus, include_executions=False)
+        result = package_action_trail(
+            self.corpus, user=self.user, include_executions=False
+        )
 
         self.assertEqual(len(result["actions"]), 1)
         self.assertEqual(result["actions"][0]["action_type"], "agent")
@@ -1011,7 +1017,9 @@ class PackageActionTrailTestCase(TestCase):
             creator=self.user,
         )
 
-        result = package_action_trail(self.corpus, include_executions=True)
+        result = package_action_trail(
+            self.corpus, user=self.user, include_executions=True
+        )
 
         self.assertEqual(len(result["executions"]), 1)
         self.assertEqual(result["executions"][0]["action_name"], "Test Action")
@@ -1057,7 +1065,10 @@ class PackageActionTrailTestCase(TestCase):
         )
 
         result = package_action_trail(
-            self.corpus, include_executions=True, since=now - timedelta(days=1)
+            self.corpus,
+            user=self.user,
+            include_executions=True,
+            since=now - timedelta(days=1),
         )
 
         self.assertEqual(len(result["executions"]), 1)
@@ -1090,7 +1101,7 @@ class PackageActionTrailTestCase(TestCase):
             )
 
         result = package_action_trail(
-            self.corpus, include_executions=True, execution_limit=3
+            self.corpus, user=self.user, include_executions=True, execution_limit=3
         )
 
         self.assertEqual(len(result["executions"]), 3)
@@ -1131,7 +1142,9 @@ class PackageActionTrailTestCase(TestCase):
             creator=self.user,
         )
 
-        result = package_action_trail(self.corpus, include_executions=True)
+        result = package_action_trail(
+            self.corpus, user=self.user, include_executions=True
+        )
 
         self.assertEqual(result["stats"]["total_executions"], 2)
         self.assertEqual(result["stats"]["completed"], 1)
@@ -1161,7 +1174,9 @@ class PackageActionTrailTestCase(TestCase):
             creator=self.user,
         )
 
-        result = package_action_trail(self.corpus, include_executions=False)
+        result = package_action_trail(
+            self.corpus, user=self.user, include_executions=False
+        )
 
         self.assertEqual(len(result["executions"]), 0)
         # Stats should still be calculated
