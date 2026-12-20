@@ -68,7 +68,7 @@
     "react-cool-inview": "^3.0.1",
     "react-countup": "^6.5.3",
     "react-dom": "18",
-    "react-dropzone": "^20.1.4",
+    "react-dropzone": "^20.2.3",
     "react-helmet-async": "^2.0.5",
     "react-intersection-observer": "^11.0.1",
     "react-json-tree": "^0.20.1",
