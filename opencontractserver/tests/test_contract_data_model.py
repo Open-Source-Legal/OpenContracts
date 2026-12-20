@@ -2,9 +2,11 @@
 
 ``opencontractserver/types/`` re-exports the package (its seam, see
 ``opencontractserver/shared/package_boundary_audit.py``). The first class pins
-that re-export. The others run the server's own writers (a parser, a document
-export, a corpus export archive) and check what they produce against the
-package's JSON Schema, so a writer and the shared types cannot drift apart.
+that re-export, and the second that Doc Chipper, which produces the parsed
+documents the server stores, takes its types from the same package. The others
+run the server's own writers (a parser, a document export, a corpus export
+archive) and check what they produce against the package's JSON Schema, so a
+writer and the shared types cannot drift apart.
 """
 
 from __future__ import annotations
@@ -100,6 +102,35 @@ class ReExportTests(SimpleTestCase):
         self.assertEqual(enums.LabelType.SPAN_LABEL, SPAN_LABEL)
         self.assertEqual(enums.LabelType.DOC_TYPE_LABEL, DOC_TYPE_LABEL)
         self.assertEqual(enums.LabelType.RELATIONSHIP_LABEL, RELATIONSHIP_LABEL)
+
+
+class DocChipperSharedTypeTests(SimpleTestCase):
+    """The pinned Doc Chipper describes a parsed document with these types.
+
+    Until 0.4.0 it declared a copy of its own, which a parity test compared
+    key by key. A pin that went back to a copy would fail here.
+    """
+
+    def test_doc_chipper_reexports_the_same_typeddicts(self) -> None:
+        from doc_chipper.types import dicts as chipper_dicts
+
+        chipper_types = {
+            name: value
+            for name, value in vars(chipper_dicts).items()
+            if is_typeddict(value)
+        }
+
+        self.assertIn("OpenContractDocExport", chipper_types)
+        self.assertLessEqual(set(chipper_types), set(dicts.__all__))
+        for name, value in chipper_types.items():
+            with self.subTest(type=name):
+                self.assertIs(value, getattr(dicts, name))
+
+    def test_doc_chipper_reexports_the_same_wire_enums(self) -> None:
+        from doc_chipper.types import enums as chipper_enums
+
+        self.assertIs(chipper_enums.LabelType, enums.LabelType)
+        self.assertIs(chipper_enums.ContentModality, enums.ContentModality)
 
 
 class ParserOutputTests(TestCase):
