@@ -43,6 +43,7 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
+from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.corpuses import (
     annotated_import_target,
     can_ensure_label,
@@ -902,7 +903,9 @@ def import_zip_with_folder_structure(
             # Check the actual archive before any folders or labels are created.
             if (
                 manifest.annotation_sidecars or manifest.relationship_file
-            ) and not corpus_obj.user_can(user_obj, PermissionTypes.CREATE):
+            ) and not BaseService.user_has(
+                corpus_obj, user_obj, PermissionTypes.CREATE
+            ):
                 results["completed"] = True
                 results["errors"].append("Permission denied for annotated import.")
                 return results
