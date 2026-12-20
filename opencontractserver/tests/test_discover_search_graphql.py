@@ -26,6 +26,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 from opencontractserver.utils.permissioning import (
     PermissionTypes,
     set_permissions_for_obj_to_user,
@@ -359,7 +360,11 @@ class DiscoverSemanticArmTest(TestCase):
         # Store an embedding for the annotation and make the query embed to the
         # same vector so cosine distance is ~0.
         self.vector = [0.5] * 384
-        self.annotation.add_embedding(self.embedder_path, self.vector)
+        self.annotation.add_embedding(
+            self.embedder_path,
+            self.vector,
+            configuration=embedding_fixtures.fingerprint(self.embedder_path),
+        )
 
         self.graphene_client = Client(schema, context_value=TestContext(self.user))
         # Clear the process-global query-vector LRU so the in-test patch is hit
@@ -415,6 +420,22 @@ class DiscoverHelperTest(TestCase):
             SEMANTIC_SEARCH_MAX_RESULTS,
         )
 
+    def test_query_vector_cache_partitions_model_revisions(self):
+        from config.graphql.discover_queries import _cached_query_vector, _semantic_ids
+        from opencontractserver.annotations.models import Annotation
+        from opencontractserver.pipeline.embedders.test_embedder import TestEmbedder
+
+        path = f"{TestEmbedder.__module__}.TestEmbedder"
+        _cached_query_vector.cache_clear()
+        self.addCleanup(_cached_query_vector.cache_clear)
+        with patch(
+            "config.graphql.discover_queries._query_vector", return_value=[1.0] * 384
+        ) as generate:
+            for revision in ("v1", "v1", "v2", "v1"):
+                with self.settings(EMBEDDING_MODEL_REVISIONS={path: revision}):
+                    _semantic_ids(Annotation.objects.none(), "query", path, 5)
+        self.assertEqual(generate.call_count, 2)
+
     def test_failed_query_vectors_are_not_cached(self):
         from config.graphql.discover_queries import (
             _cached_query_vector,
@@ -425,7 +446,9 @@ class DiscoverHelperTest(TestCase):
         self.addCleanup(_cached_query_vector.cache_clear)
         with patch("config.graphql.discover_queries._query_vector", return_value=None):
             with self.assertRaises(_UncacheableQueryVector):
-                _cached_query_vector("uncacheable failure", "embedder")
+                _cached_query_vector(
+                    "uncacheable failure", "embedder", "fingerprint", 384
+                )
 
         self.assertEqual(_cached_query_vector.cache_info().currsize, 0)
 

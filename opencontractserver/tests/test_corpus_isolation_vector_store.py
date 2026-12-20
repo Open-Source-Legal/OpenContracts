@@ -42,6 +42,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     VectorSearchQuery,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -149,8 +150,16 @@ class CrossCorpusStructuralLeakTests(TestCase):
         # Equip both with embeddings for the default embedder so they are
         # candidates for vector retrieval.
         embedder_path = get_default_embedder_path()
-        self.struct_a.add_embedding(embedder_path, _constant_vector(384, 0.10))
-        self.struct_b.add_embedding(embedder_path, _constant_vector(384, 0.20))
+        self.struct_a.add_embedding(
+            embedder_path,
+            _constant_vector(384, 0.10),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        self.struct_b.add_embedding(
+            embedder_path,
+            _constant_vector(384, 0.20),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     # ------------------------------------------------------------------ #
     # Corpus-only retrieval (the hot path for the bug)
@@ -234,7 +243,9 @@ class CrossCorpusStructuralLeakTests(TestCase):
             page=1,
         )
         orphan_anno.add_embedding(
-            get_default_embedder_path(), _constant_vector(384, 0.30)
+            get_default_embedder_path(),
+            _constant_vector(384, 0.30),
+            configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
 
         store = CoreAnnotationVectorStore(
@@ -346,7 +357,9 @@ class CrossCorpusStructuralLeakTests(TestCase):
             page=1,
         )
         deleted_struct.add_embedding(
-            get_default_embedder_path(), _constant_vector(384, 0.15)
+            get_default_embedder_path(),
+            _constant_vector(384, 0.15),
+            configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
 
         store = CoreAnnotationVectorStore(
@@ -469,7 +482,9 @@ class StructuralAnnotationVisibilityTests(TestCase):
             page=1,
         )
         self.private_struct.add_embedding(
-            get_default_embedder_path(), _constant_vector(384, 0.40)
+            get_default_embedder_path(),
+            _constant_vector(384, 0.40),
+            configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
 
     def test_viewer_excluded_from_private_doc_structural(self) -> None:

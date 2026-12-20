@@ -200,26 +200,39 @@ class ReadinessTests(ReadinessFixtures, TestCase):
             self.doc.refresh_from_db()
             self.assertEqual(self.doc.processing_error, error)
 
-    def test_nonserializable_settings_allow_unverified_embeddings(self):
+    def test_nonserializable_settings_cannot_replace_verified_embeddings(self):
         from opencontractserver.tasks.embeddings_task import (
+            EmbeddingGenerationError,
             calculate_embedding_for_doc_text,
             calculate_embeddings_for_annotation_batch,
         )
 
+        doc_vector = self.embed(self.doc)
+        passage_vector = self.embed(self.annotation)
         client = APIClient()
         client.force_authenticate(self.user)
-        with patch.object(
-            TestEmbedder,
-            "get_component_settings",
-            return_value={"model_path": Path("/models/custom")},
+        with (
+            patch.object(
+                TestEmbedder,
+                "get_component_settings",
+                return_value={"model_path": Path("/models/custom")},
+            ),
+            patch.object(TestEmbedder, "embed_text") as inference,
+            patch.object(TestEmbedder, "embed_texts_batch") as batch_inference,
         ):
-            calculate_embedding_for_doc_text(self.doc.pk, embedder_path=EMBEDDER)
+            with self.assertRaises(EmbeddingGenerationError):
+                calculate_embedding_for_doc_text(self.doc.pk, embedder_path=EMBEDDER)
             batch = calculate_embeddings_for_annotation_batch(
                 [self.annotation.pk], embedder_path=EMBEDDER
             )
             response = client.get(f"/api/readiness/documents/{self.doc.pk}/")
-        self.assertEqual(batch["succeeded"], 1)
-        self.assertEqual(Embedding.objects.filter(configuration="").count(), 2)
+        inference.assert_not_called()
+        batch_inference.assert_not_called()
+        self.assertEqual((batch["succeeded"], batch["failed"]), (0, 1))
+        for original in (doc_vector, passage_vector):
+            self.assertEqual(
+                Embedding.objects.get(pk=original.pk).modified, original.modified
+            )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["state"], "unavailable")
         self.assertEqual(
@@ -585,6 +598,22 @@ class ReadinessTests(ReadinessFixtures, TestCase):
             (self.doc.txt_extract_file.name, self.doc.pawls_parse_file.name), files
         )
 
+    def test_repair_replaces_unidentified_vectors_and_preserves_verified_siblings(self):
+        self.embed(self.doc, configuration="")
+        self.embed(self.annotation, configuration="")
+        sibling = Annotation.objects.create(
+            document=self.doc,
+            corpus=self.corpus,
+            creator=self.user,
+            raw_text="Valid clause",
+        )
+        good = self.embed(sibling)
+        self.assertEqual(assess_document(self.doc, self.corpus)["state"], "outstanding")
+        self.assertEqual(self.repair()["state"], "ready")
+        self.assertEqual(EmbeddingRepair.objects.get(document=self.doc).attempted, 2)
+        self.assertFalse(Embedding.objects.filter(configuration="").exists())
+        self.assertEqual(Embedding.objects.get(pk=good.pk).modified, good.modified)
+
     def test_repair_batch_is_bounded_and_repeated_queued_requests_dispatch_once(self):
         for index in range(4):
             Annotation.objects.create(
@@ -642,13 +671,14 @@ class ReadinessTests(ReadinessFixtures, TestCase):
             "annotation_embeddings": {"clause": [0.2] * 384},
         }
         with override_settings(EMBEDDING_MODEL_REVISIONS={EMBEDDER: "model-v2"}):
-            _store_embeddings(
-                payload, self.doc, {"clause": self.annotation.pk}, self.user
-            )
+            with self.assertRaisesRegex(ValueError, "model_identity"):
+                _store_embeddings(
+                    payload, self.doc, {"clause": self.annotation.pk}, self.user
+                )
+            self.assertFalse(Embedding.objects.exists())
             self.assertEqual(
                 assess_document(self.doc, self.corpus)["state"], "outstanding"
             )
-            Embedding.objects.all().delete()
             payload["model_identity"] = "model-v2"
             _store_embeddings(
                 payload, self.doc, {"clause": self.annotation.pk}, self.user

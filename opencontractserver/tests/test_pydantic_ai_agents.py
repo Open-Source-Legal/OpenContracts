@@ -40,6 +40,7 @@ from opencontractserver.llms.vector_stores.vector_store_factory import (
     UnifiedVectorStoreFactory,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -244,9 +245,21 @@ class TestPydanticAIAgents(TransactionTestCase):
         # Add embeddings to annotations
         # Use get_default_embedder_path() to match what vector store searches for
         embedder_path = get_default_embedder_path()
-        self.anno1.add_embedding(embedder_path, constant_vector(384, 0.1))
-        self.anno2.add_embedding(embedder_path, constant_vector(384, 0.2))
-        self.anno3.add_embedding(embedder_path, constant_vector(384, 0.3))
+        self.anno1.add_embedding(
+            embedder_path,
+            constant_vector(384, 0.1),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        self.anno2.add_embedding(
+            embedder_path,
+            constant_vector(384, 0.2),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        self.anno3.add_embedding(
+            embedder_path,
+            constant_vector(384, 0.3),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
         self.test_deps = TestDependencies(
             user_id=self.user.id,

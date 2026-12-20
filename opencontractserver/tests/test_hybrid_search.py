@@ -27,6 +27,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     VectorSearchResult,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -117,15 +118,54 @@ class TestHybridSearch(TestCase):
         # Attach embeddings so vector arm can find them.
         dim = 384
         embedder_path = get_default_embedder_path()
-        cls.anno_alpha.add_embedding(embedder_path, constant_vector(dim, 0.1))
-        cls.anno_beta.add_embedding(embedder_path, constant_vector(dim, 0.2))
-        cls.anno_gamma.add_embedding(embedder_path, constant_vector(dim, 0.3))
+        cls.anno_alpha.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.1),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        cls.anno_beta.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.2),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        cls.anno_gamma.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.3),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     def _make_store(self) -> CoreAnnotationVectorStore:
         return CoreAnnotationVectorStore(
             user_id=self.user.id,
             corpus_id=self.corpus.id,
         )
+
+    def test_failed_query_does_not_become_browse(self):
+        store = self._make_store()
+        with patch.object(
+            store, "_generate_query_embedding", return_value=None
+        ), patch.object(store, "_agenerate_query_embedding", return_value=None):
+            for vector in (
+                None,
+                [1.0],
+                [0.0] * 384,
+                [float("nan")] * 384,
+                [float("inf")] * 384,
+            ):
+                query = VectorSearchQuery(
+                    query_text="indemnification", query_embedding=vector, mode="vector"
+                )
+                self.assertEqual(store.search(query), [])
+                self.assertEqual(async_to_sync(store.async_search)(query), [])
+                query.mode = "hybrid"
+                for hits in (
+                    store.search(query),
+                    async_to_sync(store.async_search)(query),
+                ):
+                    self.assertEqual(
+                        [hit.annotation.pk for hit in hits], [self.anno_alpha.pk]
+                    )
+        self.assertTrue(store.search(VectorSearchQuery(mode="vector")))
 
     @patch(
         "opencontractserver.llms.vector_stores.base_vector_store"
@@ -333,8 +373,16 @@ class TestSearchModeDispatch(TestCase):
 
         dim = 384
         embedder_path = get_default_embedder_path()
-        cls.anno_alpha.add_embedding(embedder_path, constant_vector(dim, 0.1))
-        cls.anno_beta.add_embedding(embedder_path, constant_vector(dim, 0.2))
+        cls.anno_alpha.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.1),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        cls.anno_beta.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.2),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     def _make_store(self) -> CoreAnnotationVectorStore:
         return CoreAnnotationVectorStore(
@@ -501,6 +549,19 @@ class TestSearchModeDispatch(TestCase):
     # ``async_search``), so it needs its own coverage.
     # --------------------------------------------------------------------
 
+    def test_global_bad_provider_response_preserves_only_lexical_arm(self):
+        with patch(
+            "opencontractserver.pipeline.utils.get_embedder_instance"
+        ) as provider:
+            provider.return_value.vector_size = 384
+            provider.return_value.embed_text.side_effect = [
+                [0.5] * 768,
+                RuntimeError("unavailable"),
+            ]
+            generate = CoreAnnotationVectorStore._generate_global_query_vector
+            self.assertEqual(generate("vector", "question", "test"), ("vector", None))
+            self.assertEqual(generate("hybrid", "question", "test"), ("fts", None))
+
     def test_global_search_mode_vector_skips_fts(self) -> None:
         """global_search(mode='vector') must not invoke the FTS arm."""
         with patch.object(CoreAnnotationVectorStore, "_run_fts_query") as mock_fts:
@@ -650,6 +711,8 @@ class TestSearchModeDispatch(TestCase):
         """Successful embedding preserves the input mode and returns the vector."""
 
         class _OkEmbedder:
+            vector_size = 384
+
             def embed_text(self, _text: str) -> list[float]:
                 return constant_vector(384, 0.5)
 
@@ -709,6 +772,7 @@ class TestSearchByEmbeddingRefactor(TestCase):
             ann.add_embedding(
                 embedder_path,
                 directional_vector(384, active_dims_list[i]),
+                configuration=embedding_fixtures.fingerprint(embedder_path),
             )
 
     def test_search_by_embedding_returns_list(self):
@@ -809,15 +873,19 @@ class TestSequentialScanFallback(TestCase):
             )
 
         # Store a 2048-dim embedding (above HNSW limit of 1536)
-        embedder_path = get_default_embedder_path()
-        cls.annotation.add_embedding(embedder_path, constant_vector(2048, 0.5))
+        embedder_path = embedding_fixtures.PATH_2048
+        cls.annotation.add_embedding(
+            embedder_path,
+            constant_vector(2048, 0.5),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     def test_high_dim_search_returns_results(self):
         """Queries with dim > 1536 should still return results via sequential scan."""
         query_vec = constant_vector(2048, 0.5)
         results = Annotation.objects.search_by_embedding(
             query_vector=query_vec,
-            embedder_path=get_default_embedder_path(),
+            embedder_path=embedding_fixtures.PATH_2048,
             top_k=10,
         )
         self.assertIsInstance(results, list)
@@ -831,7 +899,7 @@ class TestSequentialScanFallback(TestCase):
         with self.assertLogs("opencontractserver.shared.mixins", level="WARNING") as cm:
             Annotation.objects.search_by_embedding(
                 query_vector=query_vec,
-                embedder_path=get_default_embedder_path(),
+                embedder_path=embedding_fixtures.PATH_2048,
                 top_k=10,
             )
         self.assertTrue(

@@ -26,6 +26,7 @@ from opencontractserver.llms.agents.pydantic_ai_agents import (
     PydanticAICorpusAgent,
     PydanticAIDocumentAgent,
 )
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -143,8 +144,16 @@ class TestPydanticAIAgentsIntegration(TransactionTestCase):
 
         # Add embeddings to annotations
         embedder_path = "opencontractserver.pipeline.embedders.sent_transformer_microservice.MicroserviceEmbedder"
-        self.anno1.add_embedding(embedder_path, constant_vector(384, 0.1))
-        self.anno2.add_embedding(embedder_path, constant_vector(384, 0.2))
+        self.anno1.add_embedding(
+            embedder_path,
+            constant_vector(384, 0.1),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        self.anno2.add_embedding(
+            embedder_path,
+            constant_vector(384, 0.2),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     # ========================================================================
     # Test 1: Tool Approval Flow During Streaming (lines 396-457)
