@@ -38,6 +38,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import DocumentPath
 from opencontractserver.shared.services import BaseService
 from opencontractserver.tasks.export_tasks import finalize_export
+from opencontractserver.types import dicts
 from opencontractserver.types.dicts import (
     ChatMessageExport,
     ConversationExport,
@@ -439,7 +440,8 @@ def build_corpus_v2_zip(
     if include_action_trail and action_trail_export:
         export_data["action_trail"] = action_trail_export
 
-    json_str = json.dumps(export_data, indent=2) + "\n"
+    # Supply shared message fields and any missing span text on the wire.
+    json_str = json.dumps(dicts.normalize_archive(export_data), indent=2) + "\n"
     zip_file.writestr("data.json", json_str.encode("utf-8"))
     zip_file.close()
 
