@@ -220,8 +220,13 @@ def unpack_corpus_from_export(
             if "allow_comments" in v2_data:
                 v2_fields["allow_comments"] = v2_data["allow_comments"]
 
-        if corpus_id:
-            corpus = Corpus.objects.get(id=corpus_id)
+        if corpus_id is not None:
+            from opencontractserver.shared.services.authorization.corpuses import (
+                import_destinations,
+            )
+
+            actor = User.objects.get(pk=user) if isinstance(user, int) else user
+            corpus = import_destinations(actor, annotated=True).get(pk=corpus_id)
             corpus.icon = icon_file
             corpus.title = data["title"]
             corpus.description = data["description"]
@@ -251,7 +256,8 @@ def unpack_corpus_from_export(
                     **base_fields,
                 )
 
-        set_permissions_for_obj_to_user(user, corpus, [PermissionTypes.ALL])
+            # Replacing the contents of an existing corpus never changes grants.
+            set_permissions_for_obj_to_user(user, corpus, [PermissionTypes.ALL])
 
     except Exception as e:
         logger.error(f"unpack_corpus_from_export() - Unable to unpack corpus: {e}")

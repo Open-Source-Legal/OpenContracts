@@ -317,7 +317,7 @@ def import_corpus_v2_from_bytes(
         Corpus ID on success, ``None`` on failure.
     """
     try:
-        user_obj = User.objects.get(id=user_id)
+        user_obj = User.objects.get(id=user_id, is_active=True)
 
         with zipfile.ZipFile(zip_source, mode="r") as import_zip:
             files = import_zip.namelist()
@@ -438,6 +438,17 @@ def _setup_corpus_and_labels(
     Returns:
         Tuple of (corpus_obj, labelset_obj, label_lookup, doc_label_lookup)
     """
+    from opencontractserver.shared.services.authorization.corpuses import (
+        import_destinations,
+    )
+
+    if (
+        seed_corpus_id is not None
+        and not import_destinations(user_obj, annotated=True)
+        .filter(pk=seed_corpus_id)
+        .exists()
+    ):
+        raise PermissionError("Corpus not found or permission denied.")
     label_set_data = {**data_json["label_set"]}
     label_set_data.pop("id", None)
 
@@ -459,7 +470,7 @@ def _setup_corpus_and_labels(
         data=corpus_data,  # type: ignore[arg-type]  # TODO(#1447) — see label_set_data note above
         user=user_obj,
         label_set_id=labelset_obj.id,
-        corpus_id=seed_corpus_id if seed_corpus_id else None,
+        corpus_id=seed_corpus_id,
     )
     if corpus_obj is None:
         raise RuntimeError("Failed to unpack corpus from export")
@@ -651,12 +662,10 @@ def _import_document_with_annotations(
                     skip_if_unchanged=True,
                     record_metadata_event=True,
                 )
-                set_permissions_for_obj_to_user(
-                    user_obj,
-                    corpus_doc,
-                    [PermissionTypes.ALL],
-                    is_new=status == "created",
-                )
+                if status in {"created", "updated"}:
+                    set_permissions_for_obj_to_user(
+                        user_obj, corpus_doc, [PermissionTypes.ALL], is_new=True
+                    )
                 _attach_publisher_original_file(corpus_doc, publisher_source)
                 _retire_prior_authority_versions_if_current(
                     corpus=corpus_obj,
@@ -860,12 +869,10 @@ def _reingest_document_with_deferred_remap(
                 backend_lock=True,
                 **import_kwargs,
             )
-            set_permissions_for_obj_to_user(
-                user_obj,
-                corpus_doc,
-                [PermissionTypes.ALL],
-                is_new=status == "created",
-            )
+            if status in {"created", "updated"}:
+                set_permissions_for_obj_to_user(
+                    user_obj, corpus_doc, [PermissionTypes.ALL], is_new=True
+                )
             _retire_prior_authority_versions_if_current(
                 corpus=corpus_obj,
                 document=corpus_doc,
@@ -1241,6 +1248,11 @@ def _import_corpus(
                 doc_data=cast("dict[str, Any]", doc_data),
                 targeted_import=seed_corpus_id is not None,
             )
+            if identity_target_path is not None and not all(
+                identity_target_path.document.user_can(user_obj, action)
+                for action in (PermissionTypes.READ, PermissionTypes.UPDATE)
+            ):
+                raise PermissionError("Document not found or permission denied.")
             corpus_doc, annot_id_map = _import_document_with_annotations(
                 doc_filename=doc_filename,
                 doc_data=cast("dict[str, Any]", doc_data),
