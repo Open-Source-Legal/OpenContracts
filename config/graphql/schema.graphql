@@ -2326,7 +2326,7 @@ type MessageType implements Node {
   modified: DateTime!
 
   """The conversation to which this chat message belongs"""
-  conversation: ConversationType!
+  conversation: ConversationType
 
   """Parent message for threaded replies"""
   parentMessage: MessageType

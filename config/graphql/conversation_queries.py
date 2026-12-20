@@ -33,7 +33,7 @@ from datetime import timedelta
 from typing import Annotated
 
 import strawberry
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Prefetch
 from django.utils import timezone
 
 from config.graphql import enums
@@ -52,6 +52,10 @@ from opencontractserver.conversations.models import (
     ModerationAction,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services.authorization.discussions import (
+    can_read_action,
+    moderation_history,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
@@ -535,12 +539,7 @@ def _resolve_Query_moderation_actions(
         "moderator",
     )
 
-    # Filter by corpus ownership or moderator status (unless superuser)
-    if not user.is_superuser:
-        qs = qs.filter(
-            Q(conversation__chat_with_corpus__creator=user)
-            | Q(conversation__chat_with_corpus__moderators__user=user)
-        ).distinct()
+    qs = moderation_history(qs, user)
 
     # Apply optional filters
     if corpus_id:
@@ -665,22 +664,7 @@ def _resolve_Query_moderation_action(root, info, id, **kwargs):
     except ModerationAction.DoesNotExist:
         return None
 
-    # Superusers always see every action, including the rare orphan
-    # rows where ``conversation`` itself is NULL (the FK is nullable for
-    # historical reasons; in practice every real action has one).
-    if user.is_superuser:
-        return action
-
-    if action.conversation is None:
-        # No conversation context → no per-action gate to evaluate
-        # safely. Fail closed to mirror the list resolver, which never
-        # surfaces these to non-superusers either.
-        return None
-
-    if not action.conversation.can_moderate(user):
-        return None
-
-    return action
+    return action if can_read_action(action, user) else None
 
 
 def q_moderation_action(
