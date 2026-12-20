@@ -115,6 +115,27 @@ def can_change_contents(user, corpus, *, request=None):
     return corpus.user_can(user, PermissionTypes.UPDATE, request=request)
 
 
+def can_extend_labels(user, corpus, *, request=None):
+    """Attaching a new set edits the corpus. Adding to a shared set edits the set."""
+    label_set = corpus.label_set
+    target = label_set if label_set is not None else corpus
+    return target.user_can(
+        user, PermissionTypes.READ, request=request
+    ) and target.user_can(user, PermissionTypes.UPDATE, request=request)
+
+
+def can_ensure_label(user, corpus, text, kind, *, request=None):
+    """Existing corpus vocabulary can be used without editing the label set."""
+    if (
+        corpus.label_set_id
+        and corpus.label_set.annotation_labels.filter(
+            text=text, label_type=kind
+        ).exists()
+    ):
+        return True
+    return can_extend_labels(user, corpus, request=request)
+
+
 def can_delete_contents(user, corpus, *, request=None):
     """Delete folders or files, including permanent deletion and emptying trash."""
     return corpus.user_can(user, PermissionTypes.DELETE, request=request)

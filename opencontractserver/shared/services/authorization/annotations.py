@@ -78,6 +78,60 @@ def creation_paths(user, corpus_pk):
     )
 
 
+def can_use_label(user, corpus, label_pk):
+    """Allow a readable label or one supplied by the authorized corpus."""
+    from opencontractserver.annotations.models import AnnotationLabel
+
+    from .standard import readable
+
+    allowed = readable(AnnotationLabel, user)
+    if corpus.label_set_id is not None:
+        allowed |= Q(included_in_labelset=corpus.label_set_id)
+    try:
+        return AnnotationLabel.objects.filter(allowed, pk=label_pk).exists()
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def valid_endpoints(user, document, corpus, ids):
+    """A relationship may link visible annotations in its own document scope."""
+    from opencontractserver.annotations.models import Annotation
+
+    if document is None or corpus is None:
+        return False
+    scope = Q(document=document, corpus=corpus)
+    if document.structural_annotation_set_id is not None:
+        scope |= Q(
+            Q(corpus=corpus) | Q(corpus__isnull=True),
+            document__isnull=True,
+            structural=True,
+            structural_set_id=document.structural_annotation_set_id,
+        )
+    ids = set(ids)
+    visible = Annotation.objects.visible_to_user(user).filter(scope, pk__in=ids)
+    return visible.count() == len(ids)
+
+
+def creation_parents(
+    user,
+    corpus_pk: int | str,
+    document_pk: int | str,
+    *,
+    request=None,
+):
+    """Load both authorized parents in one query, without document fan-outs."""
+    try:
+        path = (
+            creation_paths(user, corpus_pk)
+            .filter(document_id=document_pk)
+            .select_related("document", "corpus")
+            .first()
+        )
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return (path.document, path.corpus) if path is not None else None
+
+
 def parent_rights(
     user, document_id, corpus_id=None, context=None, *, include_group_permissions=True
 ):
