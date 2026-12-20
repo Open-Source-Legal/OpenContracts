@@ -4,7 +4,6 @@ import logging
 from typing import Any, Callable, Optional, Union
 
 from asgiref.sync import sync_to_async
-from channels.db import database_sync_to_async
 from pydantic import BaseModel
 from pydantic_ai.tools import RunContext
 
@@ -63,7 +62,10 @@ class PydanticAIVectorSearchResponse(BaseModel):
 
     @classmethod
     def from_core_results(
-        cls, results: list[VectorSearchResult]
+        cls,
+        results: list[VectorSearchResult],
+        *,
+        store: CoreAnnotationVectorStore | None = None,
     ) -> "PydanticAIVectorSearchResponse":
         """Create response from core vector search results.
 
@@ -73,9 +75,13 @@ class PydanticAIVectorSearchResponse(BaseModel):
         Returns:
             PydanticAIVectorSearchResponse instance
         """
+        from opencontractserver.llms.vector_stores.evidence import structural_sources
+
+        sources = structural_sources(store, results) if store is not None else {}
         formatted_results = []
-        for result in results:
-            formatted_result = {
+        for rank, result in enumerate(results, start=1):
+            formatted_result: dict[str, Any] = {
+                "rank": rank,
                 "annotation_id": result.annotation.id,
                 "content": result.annotation.raw_text,
                 "document_id": result.annotation.document_id,
@@ -99,6 +105,19 @@ class PydanticAIVectorSearchResponse(BaseModel):
                 "json": result.annotation.json,
                 "similarity_score": result.similarity_score,
             }
+            if (
+                sources
+                and result.annotation.document_id is None
+                and result.annotation.structural_set_id is not None
+            ):
+                source = sources.get(result.annotation.structural_set_id)
+                if source:
+                    formatted_result.update(
+                        document_id=source.document_id,
+                        document_title=source.title,
+                        corpus_id=source.corpus_id,
+                        document_version=source.version,
+                    )
             if result.block_context is not None:
                 formatted_result["block_context"] = _block_context_to_dict(
                     result.block_context
@@ -109,57 +128,13 @@ class PydanticAIVectorSearchResponse(BaseModel):
 
     @classmethod
     async def async_from_core_results(
-        cls, results: list[VectorSearchResult]
+        cls,
+        results: list[VectorSearchResult],
+        *,
+        store: CoreAnnotationVectorStore | None = None,
     ) -> "PydanticAIVectorSearchResponse":
-        """Async version that safely accesses Django model attributes.
-
-        Args:
-            results: List of VectorSearchResult instances
-
-        Returns:
-            PydanticAIVectorSearchResponse instance
-        """
-
-        @database_sync_to_async
-        def extract_annotation_data(annotation) -> dict[str, Any]:
-            """Extract annotation data safely in async context."""
-            return {
-                "annotation_id": annotation.id,
-                "content": annotation.raw_text,
-                "document_id": annotation.document_id,
-                "corpus_id": annotation.corpus_id,
-                "page": annotation.page,
-                "annotation_label": (
-                    annotation.annotation_label.text
-                    if annotation.annotation_label
-                    else None
-                ),
-                "label": (
-                    annotation.annotation_label.text
-                    if annotation.annotation_label
-                    else None
-                ),
-                "label_id": (
-                    annotation.annotation_label.id
-                    if annotation.annotation_label
-                    else None
-                ),
-                "json": annotation.json,
-            }
-
-        formatted_results = []
-        for result in results:
-            annotation_data = await extract_annotation_data(result.annotation)
-            annotation_data["similarity_score"] = result.similarity_score
-            if result.block_context is not None:
-                # Plain-dict block_context — keeps the model-dump path in
-                # ``create_vector_search_tool`` free of Django ORM access.
-                annotation_data["block_context"] = _block_context_to_dict(
-                    result.block_context
-                )
-            formatted_results.append(annotation_data)
-
-        return cls(results=formatted_results, total_results=len(formatted_results))
+        """Format and resolve the whole page in a single Django thread hop."""
+        return await sync_to_async(cls.from_core_results)(results, store=store)
 
 
 class PydanticAIAnnotationVectorStore:
@@ -254,7 +229,9 @@ class PydanticAIAnnotationVectorStore:
         logger.debug(f"Found {len(results)} annotations")
 
         # Convert to PydanticAI response format using async method
-        return await PydanticAIVectorSearchResponse.async_from_core_results(results)
+        return await PydanticAIVectorSearchResponse.async_from_core_results(
+            results, store=self.core_store
+        )
 
     def search_sync(
         self,
@@ -290,7 +267,9 @@ class PydanticAIAnnotationVectorStore:
         results = self.core_store.search(search_query)
 
         # Convert to PydanticAI response format
-        return PydanticAIVectorSearchResponse.from_core_results(results)
+        return PydanticAIVectorSearchResponse.from_core_results(
+            results, store=self.core_store
+        )
 
     # ------------------------------------------------------------------
     # Compatibility: implement the minimal protocol expected by
@@ -338,7 +317,9 @@ class PydanticAIAnnotationVectorStore:
             )
             results = await temp_store.async_search(search_query)
             return (
-                await PydanticAIVectorSearchResponse.async_from_core_results(results)
+                await PydanticAIVectorSearchResponse.async_from_core_results(
+                    results, store=temp_store
+                )
             ).results
 
         # Use the default store

@@ -31,6 +31,7 @@ from opencontractserver.constants.search import (
 from opencontractserver.llms.vector_stores.base_vector_store import BaseVectorStore
 from opencontractserver.pipeline.base.reranker import (
     BaseReranker,
+    RerankResult,
     safe_arerank,
     safe_rerank,
 )
@@ -216,6 +217,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         modalities: Optional[list[str]] = None,
         reranker: Optional[BaseReranker] = None,
         rerank_oversample_factor: int = RERANK_OVERSAMPLE_FACTOR,
+        use_default_reranker: bool = True,
     ):
         # Embedder resolution + corpus/embedder_path validation lives in BaseVectorStore.
         super().__init__(
@@ -234,6 +236,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # on every search call. Lazy resolution keeps store construction
         # cheap even on the hot path.
         self._reranker_override: Optional[BaseReranker] = reranker
+        self.use_default_reranker = use_default_reranker
         self.rerank_oversample_factor = max(1, int(rerank_oversample_factor))
         _logger.debug(f"Configured embedder path: {self.embedder_path}")
 
@@ -732,6 +735,8 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         """
         if self._reranker_override is not None:
             return self._reranker_override
+        if not self.use_default_reranker:
+            return None
         # Lazy import to avoid pulling the Django model at module import time
         # and to support hot-reloading after settings changes in tests.
         from opencontractserver.pipeline.utils import get_default_reranker_instance
@@ -753,6 +758,27 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         return max(requested_top_k, min(oversampled, RERANK_MAX_CANDIDATES))
 
     @staticmethod
+    def _merge_reranked(
+        results: list[VectorSearchResult], output: list[RerankResult] | None, top_k: int
+    ) -> list[VectorSearchResult]:
+        """Keep the ranked prefix, then fill gaps in original retrieval order.
+
+        A backend can return only a subset, and BaseReranker bounds the window.
+        Scores from different stages aren't comparable. Never sort across them.
+        """
+        if not output:
+            return results[:top_k]
+        from dataclasses import replace
+
+        ranked = [
+            replace(results[item.index], similarity_score=item.score) for item in output
+        ]
+        if len(ranked) < top_k:
+            used = {item.index for item in output}
+            ranked.extend(hit for i, hit in enumerate(results) if i not in used)
+        return ranked[:top_k]
+
+    @staticmethod
     def _rerank_results(
         results: list["VectorSearchResult"],
         query_text: Optional[str],
@@ -767,16 +793,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         passages = [getattr(r.annotation, "raw_text", "") or "" for r in results]
         rerank_output = safe_rerank(reranker, query_text, passages, top_k=top_k)
-        if rerank_output is None:
-            return results[:top_k]
-
-        reordered: list[VectorSearchResult] = []
-        for r in rerank_output:
-            src = results[r.index]
-            reordered.append(
-                VectorSearchResult(annotation=src.annotation, similarity_score=r.score)
-            )
-        return reordered
+        return CoreAnnotationVectorStore._merge_reranked(results, rerank_output, top_k)
 
     def _apply_rerank(
         self,
@@ -803,16 +820,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         passages = [getattr(r.annotation, "raw_text", "") or "" for r in results]
         rerank_output = await safe_arerank(reranker, query_text, passages, top_k=top_k)
-        if rerank_output is None:
-            return results[:top_k]
-
-        reordered: list[VectorSearchResult] = []
-        for r in rerank_output:
-            src = results[r.index]
-            reordered.append(
-                VectorSearchResult(annotation=src.annotation, similarity_score=r.score)
-            )
-        return reordered
+        return CoreAnnotationVectorStore._merge_reranked(results, rerank_output, top_k)
 
     @staticmethod
     def _degrade_mode(mode: SearchMode, has_text: bool, log_prefix: str) -> SearchMode:

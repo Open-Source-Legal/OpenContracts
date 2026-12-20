@@ -17,33 +17,16 @@ from typing import Any
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
+    SearchMode,
     VectorSearchQuery,
     VectorSearchResult,
 )
+from opencontractserver.llms.vector_stores.evidence import structural_sources
 
 logger = logging.getLogger(__name__)
 
 
 Span = tuple[int, int]
-
-
-# Module-level cache for ``StructuralAnnotationSet → Document`` resolution
-# inside a benchmark process.  A full LegalBench-RAG run probes ~776
-# queries × top_k=32 hits and reuses a small set of structural sets, so
-# making the cache call-local would re-issue the same query hundreds of
-# times.  Keying on ``(corpus_id, struct_set_id)`` keeps separate corpora
-# isolated when the same struct_set appears in multiple corpora.
-_STRUCT_SET_TO_DOC: dict[tuple[int, int], int | None] = {}
-
-
-def _clear_struct_set_cache() -> None:
-    """Test hook: drop cached struct-set→document resolutions.
-
-    The cache is process-wide; tests that recreate corpora between
-    cases need to clear it so a stale ``Document.id`` from a torn-down
-    fixture isn't returned.
-    """
-    _STRUCT_SET_TO_DOC.clear()
 
 
 @dataclass
@@ -79,6 +62,9 @@ def probe_retrieval(
     top_k: int,
     user_id: int | None = None,
     corpus_wide: bool = False,
+    search_mode: SearchMode = "hybrid",
+    character_budget: int | None = None,
+    disable_reranking: bool = False,
 ) -> RetrievalResult:
     """Retrieve the top-k annotations for ``query_text`` via the core vector store.
 
@@ -102,67 +88,32 @@ def probe_retrieval(
         user_id: Optional user id to thread through for ACL filtering.
             When omitted, only public/structural annotations are visible.
         corpus_wide: If ``True``, do not filter by ``document_id``.
+        search_mode: First-stage retrieval method.
+        character_budget: Optional total ranked passage characters to score.
+        disable_reranking: Bypass the site default for a first-stage baseline.
 
     Returns:
         A :class:`RetrievalResult` ready for the metrics module.
     """
-    # ``check_corpus_deletion=False`` works around a bug in
-    # ``CoreAnnotationVectorStore``: when ``document_id`` is None (the
-    # corpus-wide case), the deletion-aware path adds a
-    # ``document_id__in=<active_doc_ids>`` filter that silently drops every
-    # structural annotation (paragraph chunks, sentence chunks, …) because
-    # their ``document_id`` FK is NULL — they're attached via
-    # ``StructuralAnnotationSet.structural_set_id`` instead. Bypass that
-    # filter for the benchmark; the corpus is freshly created for each
-    # run, so there are no stale-deleted documents to defend against.
+    if character_budget is not None and character_budget < 1:
+        raise ValueError("character_budget must be positive")
     store = CoreAnnotationVectorStore(
         corpus_id=corpus_id,
         document_id=None if corpus_wide else document_id,
         user_id=user_id,
-        check_corpus_deletion=not corpus_wide,
+        use_default_reranker=not disable_reranking,
     )
-    query = VectorSearchQuery(query_text=query_text, similarity_top_k=top_k)
+    query = VectorSearchQuery(
+        query_text=query_text, similarity_top_k=top_k, mode=search_mode
+    )
     results: list[VectorSearchResult] = store.search(query)
 
     annotation_ids: list[int] = []
     spans: list[Span] = []
     scores: list[float] = []
     doc_ids: list[int | None] = []
-    # Structural annotations have ``document_id=NULL`` because they hang
-    # off ``StructuralAnnotationSet`` (shared across documents with the
-    # same content hash). To produce a per-result document_id we resolve
-    # ``structural_set_id`` → ``Document.id`` via the reverse FK on
-    # Document.  The cache is module-level (keyed by corpus_id) so a
-    # full benchmark run amortises the lookup across all probe calls
-    # rather than re-querying once per-call.
-    from opencontractserver.documents.models import Document
-
-    def _resolve_doc_id(annotation: Annotation) -> int | None:
-        if annotation.document_id is not None:
-            return annotation.document_id
-        struct_set_id = annotation.structural_set_id
-        if struct_set_id is None:
-            return None
-        cache_key = (corpus_id, struct_set_id)
-        if cache_key not in _STRUCT_SET_TO_DOC:
-            # Resolve to the Document in the *target corpus* — across
-            # benchmark runs the same content_hash can reappear, and
-            # ``CoreAnnotationVectorStore``'s structural-annotation
-            # filter doesn't restrict to corpus, so a naive
-            # ``filter(structural_annotation_set_id=…).first()`` can
-            # land on a Document from a previous run's corpus, making
-            # doc_ids mismatch the gold's target_doc_id and zeroing
-            # out char_recall_cross_doc. Constrain via DocumentPath.
-            doc = (
-                Document.objects.filter(
-                    structural_annotation_set_id=struct_set_id,
-                    path_records__corpus_id=corpus_id,
-                )
-                .distinct()
-                .first()
-            )
-            _STRUCT_SET_TO_DOC[cache_key] = doc.id if doc else None
-        return _STRUCT_SET_TO_DOC[cache_key]
+    sources = structural_sources(store, results)
+    remaining = character_budget
 
     for hit in results:
         annotation: Annotation = hit.annotation
@@ -173,10 +124,25 @@ def probe_retrieval(
                 "Skipping annotation %s (no text span available)", annotation.id
             )
             continue
+        # Charge repeated text and off-target documents too. The last span
+        # is clipped at the same half-open character boundary as the scorer.
+        if remaining is not None:
+            if remaining <= 0:
+                break
+            start, end = span
+            span = (start, min(start + remaining, end))
+            remaining -= span[1] - start
         annotation_ids.append(annotation.id)
         spans.append(span)
         scores.append(float(hit.similarity_score))
-        doc_ids.append(_resolve_doc_id(annotation))
+        source = (
+            sources.get(annotation.structural_set_id)
+            if annotation.structural_set_id
+            else None
+        )
+        doc_ids.append(
+            annotation.document_id or (source.document_id if source else None)
+        )
 
     return RetrievalResult(
         annotation_ids=annotation_ids,
@@ -201,6 +167,6 @@ def _annotation_char_span(annotation: Annotation) -> Span | None:
     end = payload.get("end")
     if not isinstance(start, int) or not isinstance(end, int):
         return None
-    if end < start:
+    if start < 0 or end <= start:
         return None
     return start, end

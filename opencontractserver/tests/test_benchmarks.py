@@ -999,8 +999,14 @@ class RunBenchmarkCommandTest(TestCase):
             "--user=bench-flag-user",
             "--retrieval-only",
             "--corpus-wide",
+            "--search-mode=fts",
+            "--character-budget=256",
+            "--disable-reranking",
             "--no-paper-sampling",
         )
         run_kwargs = mock_run.call_args.kwargs
         self.assertTrue(run_kwargs["retrieval_only"])
         self.assertTrue(run_kwargs["corpus_wide"])
+        self.assertEqual(run_kwargs["search_mode"], "fts")
+        self.assertEqual(run_kwargs["character_budget"], 256)
+        self.assertTrue(run_kwargs["disable_reranking"])

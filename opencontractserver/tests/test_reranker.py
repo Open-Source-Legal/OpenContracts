@@ -458,6 +458,26 @@ class CoreVectorStoreRerankerIntegrationTest(TestCase):
             for i, text in enumerate(passages)
         ]
 
+    def test_small_rerank_window_keeps_the_first_stage_tail(self):
+        store = CoreAnnotationVectorStore(corpus_id=1, embedder_path="fake")
+        reranker = _ReversingReranker()
+        reranker.max_candidates = 3
+        hits = self._fake_results()
+        for output in (
+            store._apply_rerank(hits, "notice", 5, reranker),
+            asyncio.run(store._aapply_rerank(hits, "notice", 5, reranker)),
+        ):
+            self.assertEqual([hit.annotation.id for hit in output], [2, 1, 0, 3, 4])
+
+    def test_partial_reranking_does_not_drop_or_duplicate_evidence(self):
+        hits = self._fake_results()
+        output = CoreAnnotationVectorStore._merge_reranked(
+            hits, [RerankResult(index=2, score=0.1)], 4
+        )
+        self.assertEqual([hit.annotation.id for hit in output], [2, 0, 1, 3])
+        self.assertEqual(output[0].similarity_score, 0.1)
+        self.assertEqual(output[1].similarity_score, hits[0].similarity_score)
+
     def test_apply_rerank_moves_relevant_passages_to_top(self) -> None:
         store = CoreAnnotationVectorStore(
             corpus_id=1, embedder_path="fake", reranker=_KeywordReranker()
