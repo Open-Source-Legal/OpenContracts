@@ -118,51 +118,16 @@ class CachedCountQuerySetMixin(_CachedCountBase):
             return super().count()
 
 
-# Preserves the concrete QuerySet subclass (e.g. AnnotationQuerySet) across
-# ``_exclude_soft_deleted_doc_orphans`` so callers don't lose their typed
-# chain when applying the filter.
+# Compatibility for code calling the orphan filter directly.
 _QS = TypeVar("_QS", bound=models.QuerySet)
 
 
 def _exclude_soft_deleted_doc_orphans(qs: _QS) -> _QS:
-    """Hide rows whose ``(document, corpus)`` pair has been soft-deleted.
-
-    Used by Annotation and Relationship visibility logic. A row is treated as
-    orphaned (and excluded) when:
-      - it has both ``document_id`` and ``corpus_id`` set, AND
-      - at least one ``DocumentPath`` exists for that pair (so the doc was
-        ever pathed into this corpus), AND
-      - NO ``DocumentPath`` row for that pair has
-        ``is_current=True, is_deleted=False``.
-
-    Rows on standalone documents (never pathed) and structural rows
-    (``document_id IS NULL``) are kept — the predicate intentionally does
-    nothing for them so that test fixtures and pre-corpus-isolation data
-    keep working.
-
-    Mirrors the same predicate as ``Corpus._get_active_documents()`` and
-    ``AnnotationService.get_corpus_annotations()`` so visibility
-    is consistent across the codebase.
-    """
-    from opencontractserver.documents.models import DocumentPath
-
-    any_path_for_pair = DocumentPath.objects.filter(
-        document_id=OuterRef("document_id"),
-        corpus_id=OuterRef("corpus_id"),
-    )
-    active_path_for_pair = DocumentPath.objects.filter(
-        document_id=OuterRef("document_id"),
-        corpus_id=OuterRef("corpus_id"),
-        is_current=True,
-        is_deleted=False,
+    from opencontractserver.shared.services.authorization.corpuses import (
+        without_deleted_documents,
     )
 
-    return qs.exclude(
-        Q(document_id__isnull=False)
-        & Q(corpus_id__isnull=False)
-        & Exists(any_path_for_pair)
-        & ~Exists(active_path_for_pair)
-    )
+    return without_deleted_documents(qs)
 
 
 class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
@@ -427,82 +392,6 @@ class DocumentQuerySet(PermissionQuerySet, VectorSearchViaEmbeddingMixin):
     Custom QuerySet for Document that includes permission filtering
     with guardian checks and vector-based search.
     """
-
-    def visible_to_user(
-        self, user: Any, perm: Optional[str] = None
-    ) -> "DocumentQuerySet":
-        """
-        Override PermissionQuerySet.visible_to_user to include guardian
-        permission checks. Without this override, chaining
-        .filter().visible_to_user() would skip guardian entirely.
-
-        Both the user-level and group-level guardian object-permission
-        tables are consulted so the filter agrees with
-        ``DocumentManager.user_can`` for group-shared users (issue #1714).
-
-        Follows the same pattern as BaseVisibilityManager.visible_to_user
-        (opencontractserver/shared/Managers.py). Prefetch optimisation is
-        handled by DocumentManager.
-        """
-        from django.contrib.auth.models import AnonymousUser
-
-        if user is None:
-            user = AnonymousUser()
-
-        # Superusers are computed like any other user (scoped admin access,
-        # 2026-05) — no blanket bypass.
-
-        # Documents in public corpora have is_public=True auto-propagated
-        # at creation time (see Corpus.add_document, import_document, and
-        # Corpus._propagate_public_status_to_documents), so the standard
-        # is_public filter naturally covers them without subqueries.
-
-        if user.is_anonymous:
-            return self.filter(is_public=True).distinct()
-
-        # Query guardian permission tables directly for performance
-        from django.apps import apps
-
-        # Declared up front because the two arms disagree in type: the ``try``
-        # arm yields a lazy ``values_list`` queryset, the ``except`` arm a plain
-        # empty list. Both are only ever fed to ``__in``, so ``Iterable[Any]`` is
-        # the honest common type.
-        permitted_ids: Iterable[Any]
-        try:
-            permission_model = apps.get_model(
-                "documents", "documentuserobjectpermission"
-            )
-            permitted_ids = permission_model.objects.filter(
-                permission__codename="read_document", user_id=user.id
-            ).values_list("content_object_id", flat=True)
-        except LookupError:
-            permitted_ids = []
-
-        # Group object-permissions: ``_default_user_can`` honours group
-        # READ grants (``include_group_permissions=True``), so the filter
-        # must OR them in too — otherwise a group-shared user passes
-        # ``user_can`` yet never appears in ``visible_to_user``
-        # (issue #1714). Resolved in its own ``try`` so a missing group
-        # table never discards the already-resolved user-level grants.
-        group_permitted_ids: Iterable[Any]
-        try:
-            user_group_ids = user.groups.values_list("id", flat=True)
-            group_permission_model = apps.get_model(
-                "documents", "documentgroupobjectpermission"
-            )
-            group_permitted_ids = group_permission_model.objects.filter(
-                permission__codename="read_document",
-                group_id__in=user_group_ids,
-            ).values_list("content_object_id", flat=True)
-        except LookupError:
-            group_permitted_ids = []
-
-        return self.filter(
-            Q(creator=user)
-            | Q(is_public=True)
-            | Q(id__in=permitted_ids)
-            | Q(id__in=group_permitted_ids)
-        ).distinct()
 
 
 class AnnotationQuerySet(PermissionQuerySet, VectorSearchViaEmbeddingMixin):
