@@ -61,6 +61,8 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.documents.versioning import delete_document
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.llms.agents.core_agents import (
+    AgentConfig,
+    CoreConversationManager,
     _aget_conversation_visible_to_user,
 )
 from opencontractserver.llms.tools.core_tools.notes import (
@@ -70,6 +72,10 @@ from opencontractserver.llms.tools.core_tools.notes import (
 from opencontractserver.llms.tools.pydantic_ai_tools import _check_target_permissions
 from opencontractserver.llms.tools.tool_factory import build_inject_params_for_context
 from opencontractserver.llms.tools.tool_registry import ToolFunctionRegistry
+from opencontractserver.llms.vector_stores.core_conversation_vector_stores import (
+    CoreChatMessageVectorStore,
+    CoreConversationVectorStore,
+)
 from opencontractserver.llms.vector_stores.core_relationship_vector_store import (
     CoreRelationshipVectorStore,
     RelationshipVectorSearchQuery,
@@ -79,11 +85,13 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     VectorSearchQuery,
 )
 from opencontractserver.llms.vector_stores.evidence import structural_sources
+from opencontractserver.mcp.formatters import format_search_block
 from opencontractserver.mcp.tools import list_relationships
 from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.shared.services import BaseService
 from opencontractserver.tests import embedding_fixtures
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -284,6 +292,74 @@ class TheCorpusMustBeReadableAndTheDocumentLiveInIt(DealRoom):
         self.assertIn(TRASHED_CLAUSE, self.found(self.olivia, **scope))
         self.assertNotIn(TRASHED_CLAUSE, self.found(self.ravi, **scope))
 
+    def test_unscoped_blocks_need_a_live_or_standalone_copy(self):
+        delete_document(self.room, "/lease.pdf", self.olivia)
+
+        def found(**scope):
+            return (
+                BaseService.filter_retrievable(Relationship, self.olivia, **scope)
+                .filter(pk=self.block.pk)
+                .exists()
+            )
+
+        self.assertFalse(found())
+        self.assertFalse(found(document_id=self.lease.pk))
+        self.assertTrue(found(history=True))
+        standalone = Document.objects.create(
+            creator=self.olivia,
+            structural_annotation_set=self.lease.structural_annotation_set,
+        )
+        self.assertTrue(found())
+        self.assertTrue(found(document_id=standalone.pk))
+        self.assertFalse(found(document_id=self.lease.pk))
+
+    def test_global_hits_need_the_readable_copy_in_the_rows_own_corpus(self):
+        elsewhere = Corpus.objects.create(title="Elsewhere", creator=self.dana)
+        other_copy = Document.objects.create(
+            creator=self.olivia,
+            structural_annotation_set=self.lease.structural_annotation_set,
+        )
+        DocumentPath.objects.create(
+            document=other_copy,
+            corpus=elsewhere,
+            path="/copy.pdf",
+            version_number=1,
+            is_current=True,
+            is_deleted=False,
+            creator=self.olivia,
+        )
+        self.block.corpus = elsewhere
+        self.block.save()
+        comment = Annotation.objects.create(
+            document=self.lease,
+            corpus=elsewhere,
+            creator=self.dana,
+            raw_text="Not here",
+        )
+
+        def found(row, **scope):
+            return (
+                BaseService.filter_retrievable(type(row), self.dana, **scope)
+                .filter(pk=row.pk)
+                .exists()
+            )
+
+        for scope in ({}, {"document_id": self.lease.pk}):
+            self.assertFalse(found(comment, **scope))
+            self.assertFalse(found(self.block, **scope))
+        grant_read(self.dana, other_copy)
+        self.assertTrue(found(self.block))
+        self.assertFalse(found(self.block, document_id=self.lease.pk))
+        self.assertFalse(found(comment))
+        store = CoreRelationshipVectorStore(
+            user_id=self.dana.pk, embedder_path=self.embedder
+        )
+        (hit,) = store.search(RelationshipVectorSearchQuery(query_embedding=VECTOR))
+        self.assertEqual(hit.document_id, other_copy.pk)
+        self.assertEqual(hit.corpus_id, elsewhere.pk)
+        delete_document(elsewhere, "/copy.pdf", self.olivia)
+        self.assertFalse(found(self.block))
+
     def test_a_document_is_not_searchable_through_a_room_it_never_joined(self):
         elsewhere = Corpus.objects.create(title="Other room", creator=self.olivia)
         scope = {"corpus_id": elsewhere.pk, "document_id": self.lease.pk}
@@ -413,6 +489,61 @@ class EverySurfaceUsesTheSameScope(DealRoom):
         (block,) = self.blocks(self.dana)
         self.assertIn(LEASE_HEADING, block.block_text)
         self.assertIn(LEASE_CLAUSE, block.block_text)
+        self.assertEqual(block.document_id, self.lease.pk)
+        self.assertEqual(block.corpus_id, self.room.pk)
+        formatted = format_search_block(block)
+        self.assertEqual(formatted["document_title"], self.lease.title)
+        self.assertEqual(formatted["document_slug"], self.lease.slug)
+
+    def test_graphql_relationship_links_to_the_eligible_document(self):
+        client = Client(schema, context_value=SimpleNamespace(user=self.dana))
+        with patch.object(
+            CoreRelationshipVectorStore,
+            "_generate_query_embedding",
+            return_value=VECTOR,
+        ):
+            result = client.execute(
+                """
+                query Search($id: ID!) {
+                    semanticSearchRelationships(query: "clause", corpusId: $id) { documentId corpusId }
+                }
+                """,
+                variables={"id": to_global_id("CorpusType", self.room.pk)},
+            )
+        self.assertIsNone(result.get("errors"), result.get("errors"))
+        self.assertEqual(
+            result["data"]["semanticSearchRelationships"],
+            [{"documentId": str(self.lease.pk), "corpusId": str(self.room.pk)}],
+        )
+
+    def test_blocks_and_citations_choose_the_same_eligible_copy(self):
+        copy = self.file_in_room("A copy", "/copy.pdf")
+        copy.structural_annotation_set = self.lease.structural_annotation_set
+        copy.save()
+        # Its slug sorts first, but it cannot win until Dana can read it.
+        self.assertEqual(self.blocks(self.dana)[0].document_id, self.lease.pk)
+        grant_read(self.dana, copy)
+        store = CoreAnnotationVectorStore(user_id=self.dana.pk, corpus_id=self.room.pk)
+        sources = structural_sources(store, store.search(VectorSearchQuery()))
+        source = sources[self.lease.structural_annotation_set_id]
+        self.assertEqual(source.document_id, copy.pk)
+        self.assertEqual(self.blocks(self.dana)[0].document_id, source.document_id)
+
+    def test_block_context_never_discloses_a_hidden_endpoint_id(self):
+        self.block.target_annotations.add(self.private_finding)
+        store = CoreAnnotationVectorStore(user_id=self.dana.pk, corpus_id=self.room.pk)
+
+        def context():
+            (hit,) = store.search(
+                VectorSearchQuery(filters={"raw_text": "rent is due"})
+            )
+            return hit.block_context
+
+        block = context()
+        self.assertEqual(block.target_annotation_ids, [self.lease_clause.pk])
+        self.assertNotIn(PRIVATE_FINDING, block.block_text)
+        self.block.source_annotations.set([self.private_finding])
+        self.assertIsNone(context())
 
     def test_ravi_finds_no_block(self):
         self.assertEqual(self.blocks(self.ravi), [])
@@ -559,18 +690,107 @@ class CallersCannotWidenASearch(DealRoom):
         with self.assertRaises(ValueError):
             store.search(probe)
 
-    def test_a_deep_page_cannot_make_one_request_rank_everything(self):
+    def test_missing_and_forbidden_corpora_never_invoke_an_embedder(self):
+        client = Client(schema, context_value=SimpleNamespace(user=self.sam))
+        query = """
+            query Search($id: ID!) {
+                semanticSearch(query: "clause", corpusId: $id) { similarityScore }
+                semanticSearchRelationships(query: "clause", corpusId: $id) { similarityScore }
+            }
+        """
+        with patch(
+            "opencontractserver.llms.vector_stores.base_vector_store.get_embedder"
+        ) as embedder:
+            for pk in (self.room.pk, self.room.pk + 10000):
+                result = client.execute(
+                    query, variables={"id": to_global_id("CorpusType", pk)}
+                )
+                embedder.assert_not_called()
+                self.assertEqual(
+                    result,
+                    {"data": {"semanticSearch": [], "semanticSearchRelationships": []}},
+                )
+
+    def test_search_stops_after_the_last_permitted_offset(self):
         client = Client(schema, context_value=SimpleNamespace(user=self.olivia))
-        with patch.object(
-            CoreAnnotationVectorStore, "global_search", return_value=[]
-        ) as search:
-            result = client.execute(
-                'query { semanticSearch(query: "clause", limit: 100000,'
-                " offset: 100000000) { similarityScore } }"
-            )
-        self.assertIsNone(result.get("errors"), result.get("errors"))
-        ceiling = (SEMANTIC_SEARCH_MAX_RESULTS + SEMANTIC_SEARCH_MAX_OFFSET) * 3
-        self.assertLessEqual(search.call_args.kwargs["top_k"], ceiling)
+        query = """
+            query Search($offset: Int, $limit: Int) {
+                semanticSearch(query: "clause", limit: $limit, offset: $offset) { similarityScore }
+                semanticSearchRelationships(query: "clause", limit: $limit, offset: $offset) { similarityScore }
+            }
+        """
+        for offset, limit, expected in (
+            (
+                SEMANTIC_SEARCH_MAX_OFFSET,
+                100000,
+                SEMANTIC_SEARCH_MAX_RESULTS + SEMANTIC_SEARCH_MAX_OFFSET,
+            ),
+            (SEMANTIC_SEARCH_MAX_OFFSET + 1, 20, 0),
+            (100000000, 20, 0),
+            (None, None, 50),
+            (-1, 20, 20),
+            (0, 0, 0),
+            (0, -1, 0),
+        ):
+            with self.subTest(offset=offset, limit=limit), patch.object(
+                CoreAnnotationVectorStore, "global_search", return_value=[]
+            ) as annotations, patch.object(
+                CoreRelationshipVectorStore, "search", return_value=[]
+            ) as relationships:
+                result = client.execute(
+                    query, variables={"offset": offset, "limit": limit}
+                )
+                self.assertEqual(
+                    result,
+                    {"data": {"semanticSearch": [], "semanticSearchRelationships": []}},
+                )
+                if expected:
+                    self.assertEqual(
+                        annotations.call_args.kwargs["top_k"], expected * 3
+                    )
+                    self.assertEqual(
+                        relationships.call_args.args[0].similarity_top_k, expected
+                    )
+                else:
+                    annotations.assert_not_called()
+                    relationships.assert_not_called()
+
+    def test_null_top_k_uses_each_fields_default_and_large_requests_are_capped(self):
+        client = Client(schema, context_value=SimpleNamespace(user=self.olivia))
+        query = """
+            query Search($k: Int, $id: ID!) {
+                searchConversations(query: "clause", corpusId: $id, topK: $k) { edges { node { id } } }
+                searchMessages(query: "clause", corpusId: $id, topK: $k) { id }
+            }
+        """
+        for k, expected in (
+            (None, (100, 10)),
+            (3, (3, 3)),
+            (100000, (SEMANTIC_SEARCH_MAX_RESULTS, SEMANTIC_SEARCH_MAX_RESULTS)),
+            (0, None),
+            (-1, None),
+        ):
+            with self.subTest(top_k=k), patch.object(
+                CoreConversationVectorStore, "search", return_value=[]
+            ) as conversations, patch.object(
+                CoreChatMessageVectorStore, "search", return_value=[]
+            ) as messages:
+                result = client.execute(
+                    query,
+                    variables={"id": to_global_id("CorpusType", self.room.pk), "k": k},
+                )
+                self.assertIsNone(result.get("errors"), result.get("errors"))
+                if expected is None:
+                    conversations.assert_not_called()
+                    messages.assert_not_called()
+                    continue
+                self.assertEqual(
+                    (
+                        conversations.call_args.args[0].similarity_top_k,
+                        messages.call_args.args[0].similarity_top_k,
+                    ),
+                    expected,
+                )
 
 
 class ConversationsAreStorageToo(DealRoom):
@@ -603,6 +823,28 @@ class ConversationsAreStorageToo(DealRoom):
 
     def test_a_locked_thread_cannot_be_continued(self):
         Conversation.objects.filter(pk=self.thread.pk).update(is_locked=True)
+        self.assertIsNone(self.resume(self.dana, chat_with_corpus=self.room))
+
+    def test_a_document_thread_keeps_its_corpus_binding(self):
+        self.thread.chat_with_document = self.lease
+        self.thread.save()
+        elsewhere = Corpus.objects.create(title="Other room", creator=self.dana)
+
+        def resume(corpus, conversation_id):
+            manager = async_to_sync(CoreConversationManager.create_for_document)(
+                corpus,
+                self.lease,
+                self.dana.pk,
+                AgentConfig(),
+                conversation_id=conversation_id,
+            )
+            return manager.conversation
+
+        self.assertEqual(resume(self.room, self.thread.pk), self.thread)
+        replacement = resume(elsewhere, self.thread.pk)
+        self.assertNotEqual(replacement, self.thread)
+        self.assertEqual(resume(elsewhere, replacement.pk), replacement)
+        self.assertNotEqual(resume(None, self.thread.pk), self.thread)
         self.assertIsNone(self.resume(self.dana, chat_with_corpus=self.room))
 
     def test_search_does_not_match_a_message_a_moderator_removed(self):
@@ -685,10 +927,10 @@ class TheRuleItself(DealRoom):
         store = CoreAnnotationVectorStore(user_id=self.dana.pk, corpus_id=self.room.pk)
         query = VectorSearchQuery(similarity_top_k=100)
         # The user and the rows, then for block context: the user again, the
-        # groups, their two endpoint lists and the text of their members.
-        with self.assertNumQueries(7):
+        # groups and their two scoped endpoint lists (including text).
+        with self.assertNumQueries(6):
             store.search(query)
         for number in range(40):
             self.parsed(self.lease, f"Lease clause {number}", None)
-        with self.assertNumQueries(7):
+        with self.assertNumQueries(6):
             store.search(query)

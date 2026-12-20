@@ -49,8 +49,8 @@ from config.graphql.social_types import (
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.constants.annotations import (
+    SEMANTIC_SEARCH_DEFAULT_LIMIT,
     SEMANTIC_SEARCH_MAX_OFFSET,
-    SEMANTIC_SEARCH_MAX_RESULTS,
 )
 from opencontractserver.constants.search import FTS_CONFIG
 from opencontractserver.corpuses.models import Corpus
@@ -62,6 +62,7 @@ from opencontractserver.shared.services.authorization.mentions import (
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.search import bounded_search_limit
 
 logger = _logging.getLogger(__name__)
 
@@ -669,6 +670,33 @@ def q_search_notes_for_mention(
     )
 
 
+def _semantic_search_page(limit: int | None, offset: int | None) -> tuple[int, int]:
+    """Pages past the last allowed start are empty, never a replay of it."""
+    offset = max(offset or 0, 0)
+    if offset > SEMANTIC_SEARCH_MAX_OFFSET:
+        return 0, offset
+    return bounded_search_limit(limit, default=SEMANTIC_SEARCH_DEFAULT_LIMIT), offset
+
+
+def _search_embedder(user: User, corpus_id: int | None) -> str | None:
+    """Resolve a readable corpus's provider before the store embeds any text."""
+    from opencontractserver.pipeline.utils import get_default_embedder_path
+
+    if corpus_id is not None:
+        corpus = (
+            BaseService.filter_visible(Corpus, user)
+            .without_tree_fields()
+            .filter(pk=corpus_id)
+            .values("preferred_embedder")
+            .first()
+        )
+        if corpus is None:
+            return None
+        if corpus["preferred_embedder"]:
+            return corpus["preferred_embedder"]
+    return get_default_embedder_path()
+
+
 @login_required
 def _resolve_Query_semantic_search(
     root,
@@ -679,7 +707,7 @@ def _resolve_Query_semantic_search(
     modalities=None,
     label_text=None,
     raw_text_contains=None,
-    limit=50,
+    limit=None,
     offset=0,
 ) -> Any:
     """
@@ -727,8 +755,9 @@ def _resolve_Query_semantic_search(
     # made when accessing annotation.document, annotation.corpus, or
     # annotation.annotation_label in the filter loops or result types below.
     # Cap both ends of the page: the store ranks ``limit + offset`` rows.
-    limit = min(limit, SEMANTIC_SEARCH_MAX_RESULTS)
-    offset = min(max(offset, 0), SEMANTIC_SEARCH_MAX_OFFSET)
+    limit, offset = _semantic_search_page(limit, offset)
+    if not limit:
+        return []
 
     # Convert global IDs to database IDs
     corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
@@ -736,34 +765,10 @@ def _resolve_Query_semantic_search(
 
     user = info.context.user
 
-    # No permission check here on purpose. The store's scope
-    # (``BaseService.filter_retrievable``) returns nothing for a missing or
-    # forbidden corpus or document, so both look the same to the caller.
-
-    # If document_id or corpus_id provided, use the instance-based search
-    # which respects corpus-specific embedders
-    # Import here to avoid circular imports
-    from opencontractserver.pipeline.utils import get_default_embedder_path
-
-    if document_pk or corpus_pk:
-        # Issue #437: Use corpus.preferred_embedder for corpus-scoped search
-        # instead of the global default embedder. Each corpus has a frozen
-        # embedder binding set at creation, and all annotations in the corpus
-        # have embeddings for that embedder. This ensures consistent search
-        # even if the default embedder changes after the corpus was created.
-        # When no corpus_id is provided (document-only search), fall back to
-        # the PipelineSettings default embedder.
-        scoped_embedder_path = get_default_embedder_path()
-        if corpus_pk:
-            # Fetch the corpus's frozen embedder directly to avoid a
-            # redundant DB lookup inside CoreAnnotationVectorStore.
-            corpus_embedder = (
-                Corpus.objects.filter(pk=corpus_pk)
-                .values_list("preferred_embedder", flat=True)
-                .first()
-            )
-            if corpus_embedder:
-                scoped_embedder_path = corpus_embedder
+    if document_pk is not None or corpus_pk is not None:
+        scoped_embedder_path = _search_embedder(user, corpus_pk)
+        if scoped_embedder_path is None:
+            return []
 
         # Use instance-based CoreAnnotationVectorStore for scoped search
         vector_store = CoreAnnotationVectorStore(
@@ -931,7 +936,7 @@ def q_semantic_search(
             name="limit",
             description="Maximum number of results to return (default: 50, max: 200)",
         ),
-    ] = 50,
+    ] = SEMANTIC_SEARCH_DEFAULT_LIMIT,
     offset: Annotated[
         int | None,
         strawberry.argument(
@@ -971,7 +976,7 @@ def _resolve_Query_semantic_search_relationships(
     query,
     corpus_id=None,
     document_id=None,
-    limit=50,
+    limit=None,
     offset=0,
 ) -> Any:
     """Run vector search against the embedded Relationship surface.
@@ -984,31 +989,19 @@ def _resolve_Query_semantic_search_relationships(
         CoreRelationshipVectorStore,
         RelationshipVectorSearchQuery,
     )
-    from opencontractserver.pipeline.utils import get_default_embedder_path
 
-    limit = min(limit, SEMANTIC_SEARCH_MAX_RESULTS)
-    offset = min(max(offset, 0), SEMANTIC_SEARCH_MAX_OFFSET)
+    limit, offset = _semantic_search_page(limit, offset)
+    if not limit:
+        return []
 
     corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
     document_pk = int(from_global_id(document_id)[1]) if document_id else None
 
     user = info.context.user
 
-    # Resolve embedder: corpus-scoped queries use the corpus's frozen
-    # ``preferred_embedder`` so the query vector is in the same space
-    # as the corpus's relationship embeddings. Same logic as the
-    # annotation-targeted path above; kept inline so the two
-    # resolvers can evolve independently if the relationship surface
-    # ever picks a different embedder.
-    scoped_embedder_path = get_default_embedder_path()
-    if corpus_pk:
-        corpus_embedder = (
-            Corpus.objects.filter(pk=corpus_pk)
-            .values_list("preferred_embedder", flat=True)
-            .first()
-        )
-        if corpus_embedder:
-            scoped_embedder_path = corpus_embedder
+    scoped_embedder_path = _search_embedder(user, corpus_pk)
+    if scoped_embedder_path is None:
+        return []
 
     store = CoreRelationshipVectorStore(
         user_id=user.id,
@@ -1068,7 +1061,7 @@ def q_semantic_search_relationships(
             name="limit",
             description="Maximum number of results to return (default: 50, max: 200)",
         ),
-    ] = 50,
+    ] = SEMANTIC_SEARCH_DEFAULT_LIMIT,
     offset: Annotated[
         int | None,
         strawberry.argument(

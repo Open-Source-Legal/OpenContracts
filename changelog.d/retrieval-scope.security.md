@@ -10,6 +10,9 @@
   - A document-scoped search ignored the trash, ignored whether the document
     belonged to the named corpus, and returned a caller's own annotations from
     a corpus they could no longer read.
+  - Global searches could return blocks supported only by trashed copies or
+    by copies outside the result's corpus. Block context could expose hidden
+    endpoint IDs.
 - **Agent tool `create_markdown_link` resolved any ID.** A model could be asked
   for the title of any document, corpus or conversation, or the first 100
   characters of any annotation. Typed references (`entity_type` + `entity_id`)
@@ -38,5 +41,6 @@
   resumed conversation must be unlocked and bound to the same document or
   corpus as the session
   (`llms/agents/core_agents.py::_aget_conversation_visible_to_user`).
-  Previously a locked thread accepted agent messages, and sources retrieved in
-  one corpus could be written into a thread of another.
+  Document threads with a corpus binding require both to match. If the agent
+  starts a replacement conversation, pinned replies and subsequent turns
+  follow it.

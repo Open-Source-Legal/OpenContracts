@@ -26,6 +26,7 @@ from opencontractserver.constants.search import (
     VALID_EMBEDDING_DIMS,
 )
 from opencontractserver.llms.vector_stores.base_vector_store import BaseVectorStore
+from opencontractserver.llms.vector_stores.evidence import structural_copies
 from opencontractserver.utils.embedding_identity import search_configurations
 from opencontractserver.utils.embedding_validation import usable_vector
 from opencontractserver.utils.embeddings import join_block_text_parts
@@ -153,6 +154,15 @@ class CoreRelationshipVectorStore(BaseVectorStore):
         self, rows: list[tuple[Relationship, float]]
     ) -> list[RelationshipVectorSearchResult]:
         """Convert raw Relationship rows into the result dataclass."""
+        scoped_corpus_id = int(self.corpus_id) if self.corpus_id is not None else None
+        copies = structural_copies(
+            self,
+            {
+                (r.structural_set_id, r.corpus_id or scoped_corpus_id)
+                for r, _ in rows
+                if r.document_id is None and r.structural_set_id is not None
+            },
+        )
         results: list[RelationshipVectorSearchResult] = []
         for r, similarity_score in rows:
             # Sort by id so multi-source relationships mirror
@@ -171,16 +181,14 @@ class CoreRelationshipVectorStore(BaseVectorStore):
                 [ann_text.get(aid, "") or "" for aid in ordered_ids]
             )
 
-            # corpus_id is NULL on structural relationships; best-effort
-            # fallback to scoping context for breadcrumbs / deep-links
-            # (this is a hint, not ground truth — a structural set can be
-            # shared across corpora).
-            corpus_id: int | None = r.corpus_id
-            document_id: int | None = r.document_id
-            if corpus_id is None and self.corpus_id is not None:
-                corpus_id = int(self.corpus_id)
-            if document_id is None and self.document_id is not None:
-                document_id = int(self.document_id)
+            corpus_id = r.corpus_id or scoped_corpus_id
+            document_id = r.document_id
+            if document_id is None and r.structural_set_id is not None:
+                source = copies.get((r.structural_set_id, corpus_id))
+                if source is None:
+                    # Membership or access changed between ranking and shaping.
+                    continue
+                document_id = source.document_id
 
             results.append(
                 RelationshipVectorSearchResult(

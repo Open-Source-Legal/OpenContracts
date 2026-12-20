@@ -11,7 +11,7 @@ from typing import Any, Literal, Optional, Union
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 
 from opencontractserver.annotations.models import Annotation, Relationship
 from opencontractserver.constants.annotations import (
@@ -345,12 +345,13 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             user = User.objects.filter(id=user_id).first() or AnonymousUser()
         scope = scope or {}
 
-        # ``OC_SUBTREE_GROUP`` rows are always structural; filter both on
-        # the label text AND ``structural=True`` so a hypothetical
-        # non-structural relationship with the same label text (e.g. an
-        # analyzer copying the label) cannot pollute block context. The
-        # ``target_annotations__in=hit_ids`` filter is the small side of
-        # the join — typical hit sets are <= ``similarity_top_k`` (≤200).
+        # IDs, text and group size must all come from the same visible
+        # endpoints. Ordering by PK matches the relationship embedder.
+        endpoints = (
+            BaseService.filter_retrievable(Annotation, user, **scope)
+            .only("id", "raw_text")
+            .order_by("pk")
+        )
         groups = (
             BaseService.filter_retrievable(Relationship, user, **scope)
             .filter(
@@ -358,91 +359,42 @@ class CoreAnnotationVectorStore(BaseVectorStore):
                 structural=True,
                 target_annotations__in=hit_ids,
             )
-            .prefetch_related("source_annotations", "target_annotations")
+            .prefetch_related(
+                Prefetch("source_annotations", queryset=endpoints),
+                Prefetch("target_annotations", queryset=endpoints),
+            )
             .distinct()
         )
 
-        # Two passes: build hit→best-group map, then fetch every annotation
-        # referenced by a winning group in a single query.
-        #
-        # ``best_for_hit`` keys on annotation_id; value is (descendant_count,
-        # relationship_obj). Tie-break on relationship pk for determinism so
-        # snapshot tests don't flake when two groups share a descendant count.
-        #
-        # We deliberately compute ``descendant_count`` from the prefetched
-        # ``target_annotations`` rather than via ``Count("target_annotations")``
-        # in the queryset. With ``target_annotations__in=hit_ids`` already
-        # joined, Django's COUNT on the same M2M is restricted by the join
-        # and would return only the matching subset (i.e. always 1 here),
-        # collapsing the "smallest enclosing" tie-break to the lowest pk.
-        best_for_hit: dict[int, tuple[int, Relationship]] = {}
+        # Pick the smallest enclosing group, breaking ties by primary key.
+        # Count the prefetched targets since the join only sees matching hits.
+        best_for_hit: dict[int, BlockContext] = {}
         for group in groups:
-            target_ids_in_group = {a.id for a in group.target_annotations.all()}
-            descendant_count = len(target_ids_in_group)
-            for hit_id in hit_ids & target_ids_in_group:
-                existing = best_for_hit.get(hit_id)
-                if existing is None:
-                    best_for_hit[hit_id] = (descendant_count, group)
-                    continue
-                existing_count, existing_group = existing
-                # Smaller descendant count wins (most-specific enclosing
-                # block). Tie-break by lower relationship pk for stable
-                # ordering across runs.
-                if descendant_count < existing_count or (
-                    descendant_count == existing_count and group.pk < existing_group.pk
+            source = next(iter(group.source_annotations.all()), None)
+            if source is None:
+                continue
+            targets = list(group.target_annotations.all())
+            target_ids = [target.pk for target in targets]
+            context = BlockContext(
+                relationship_id=group.pk,
+                source_annotation_id=source.pk,
+                source_text=source.raw_text or "",
+                target_annotation_ids=target_ids,
+                block_text=join_block_text_parts(
+                    [source.raw_text or "", *(t.raw_text or "" for t in targets)]
+                ),
+            )
+            for hit_id in hit_ids.intersection(target_ids):
+                best = best_for_hit.get(hit_id)
+                if best is None or (len(target_ids), group.pk) < (
+                    len(best.target_annotation_ids),
+                    best.relationship_id,
                 ):
-                    best_for_hit[hit_id] = (descendant_count, group)
+                    best_for_hit[hit_id] = context
 
-        if not best_for_hit:
-            return results
-
-        # Single fetch for every annotation referenced by a winning group's
-        # source or target set — keyed by ID so block_text assembly is O(N).
-        referenced_ann_ids: set[int] = set()
-        for _, winner_group in best_for_hit.values():
-            referenced_ann_ids.update(
-                a.id for a in winner_group.source_annotations.all()
-            )
-            referenced_ann_ids.update(
-                a.id for a in winner_group.target_annotations.all()
-            )
-        ann_text_map = dict(
-            BaseService.filter_retrievable(Annotation, user, **scope)
-            .filter(id__in=referenced_ann_ids)
-            .values_list("id", "raw_text")
-        )
-
-        for r in results:
-            if r.annotation is None:
-                continue
-            winner = best_for_hit.get(r.annotation.id)
-            if winner is None:
-                continue
-            _, hit_group = winner
-            source_ann = next(iter(hit_group.source_annotations.all()), None)
-            if source_ann is None:
-                # An OC_SUBTREE_GROUP without a source annotation is
-                # malformed (the materialiser always sets one). Skip
-                # silently rather than fabricate a context.
-                continue
-            target_ann_ids = sorted(a.id for a in hit_group.target_annotations.all())
-            source_text = ann_text_map.get(source_ann.id, "") or ""
-            # Order targets by ID for deterministic snapshots; the
-            # materialiser doesn't preserve a semantic ordering so any
-            # stable choice is fine. ``join_block_text_parts`` enforces
-            # SUBTREE_GROUP_BLOCK_TEXT_MAX_CHARS identically to the
-            # embedder so block_text matches what was indexed.
-            chunks: list[str] = [source_text]
-            chunks.extend(ann_text_map.get(tid, "") or "" for tid in target_ann_ids)
-            block_text = join_block_text_parts(chunks)
-
-            r.block_context = BlockContext(
-                relationship_id=hit_group.pk,
-                source_annotation_id=source_ann.id,
-                source_text=source_text,
-                target_annotation_ids=target_ann_ids,
-                block_text=block_text,
-            )
+        for result in results:
+            if result.annotation is not None:
+                result.block_context = best_for_hit.get(result.annotation.pk)
 
         return results
 

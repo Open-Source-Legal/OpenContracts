@@ -347,6 +347,57 @@ class UnifiedAgentConsumerDelegationTestCase(WebsocketFixtureBaseTestCase):
         self.assertEqual(delegation_tool_names, ["delegate_to_helper"])
 
     # ---- E. pinned sub-agent → ChatMessage created + ASYNC_FINISH frame ----
+    async def test_pinned_reply_and_rebuild_use_the_replacement_conversation(self):
+        from config.websocket.consumers.unified_agent_conversation import (
+            UnifiedAgentConsumer,
+        )
+        from opencontractserver.llms.agents.core_agents import (
+            AgentConfig,
+            CoreConversationManager,
+        )
+
+        locked = await Conversation.objects.acreate(
+            creator=self.user, chat_with_corpus=self.corpus, is_locked=True
+        )
+        agent = await AgentConfiguration.objects.acreate(
+            name="Helper", slug="helper", scope="GLOBAL", creator=self.user
+        )
+        consumer = UnifiedAgentConsumer()
+        consumer.user_id = self.user.pk
+        consumer.corpus = self.corpus
+        consumer.corpus_id = self.corpus.pk
+        consumer.conversation_id = locked.pk
+        relay = consumer._build_stream_relay_factory(
+            parent_message_id_box={"value": None}
+        )(agent, True)
+
+        async def build(conversation_id, **kwargs):
+            manager = await CoreConversationManager.create_for_corpus(
+                self.corpus,
+                self.user.pk,
+                AgentConfig(),
+                conversation_id=conversation_id,
+            )
+            assert manager.conversation is not None
+            return _StubAgent(
+                self._build_simple_stream_factory(), manager.conversation.pk
+            )
+
+        with patch(
+            "config.websocket.consumers.unified_agent_conversation.agents.for_corpus",
+            side_effect=build,
+        ), patch.object(consumer, "_send_safe"):
+            await consumer._initialize_agent()
+            assert consumer.agent is not None
+            replacement_id = consumer.agent.get_conversation_id()
+            self.assertNotEqual(replacement_id, locked.pk)
+            pinned_id = await relay.on_finish("Private reply")
+            pinned = await ChatMessage.objects.aget(pk=pinned_id)
+            self.assertEqual(pinned.conversation_id, replacement_id)
+            await consumer._initialize_agent()
+            assert consumer.agent is not None
+            self.assertEqual(consumer.agent.get_conversation_id(), replacement_id)
+
     async def test_pinned_delegation_persists_chat_message(self) -> None:
         """The relay's on_finish creates an LLM ChatMessage row tagged with the sub-agent.
 

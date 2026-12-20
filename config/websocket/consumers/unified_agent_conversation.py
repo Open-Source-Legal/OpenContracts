@@ -775,19 +775,14 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         else:
             raise ValueError("No valid context for agent initialization")
 
-        # Cache the live conversation_id once so subsequent per-turn rebuilds
-        # (for delegation tool injection) reuse the same conversation
-        # without us having to re-thread it through the connect-time params.
-        try:
-            live_convo_id = self.agent.get_conversation_id()
-        except Exception:
-            live_convo_id = None
-        if live_convo_id and not self.conversation_id:
-            self.conversation_id = live_convo_id
+        # A rejected resume can create a replacement conversation. Pinned
+        # replies and subsequent rebuilds must follow the manager's actual
+        # choice, including None for a session without persistence.
+        self.conversation_id = self.agent.get_conversation_id()
 
         logger.debug(
             f"[Session {self.session_id}] Agent initialized. "
-            f"Conversation ID: {self.agent.get_conversation_id() if self.agent else 'N/A'}"
+            f"Conversation ID: {self.conversation_id}"
         )
 
     async def _pick_document_embedder(self) -> str | None:

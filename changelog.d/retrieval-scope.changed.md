@@ -5,11 +5,10 @@
   columns. On 5,000 corpora a corpus-scoped permission query fell from 17.6 ms
   to 4.6 ms and a corpus annotation listing from 13.6 ms to 2.7 ms; the cost
   no longer grows with the number of corpora.
-- **A scoped search issues fewer queries.** The store's two visibility
-  pre-checks, its "any live documents" check and the duplicate pre-checks in
-  the `semanticSearch` and `semanticSearchRelationships` resolvers are folded
-  into the one scope query. The scope has no joins and no DISTINCT, so a vector
-  index can stop at the requested number of rows.
+- **A scoped search issues fewer queries.** The store folds visibility and
+  live document checks into the scope query and reads block text with the
+  visible endpoint IDs. GraphQL checks corpus access before selecting the
+  corpus embedder.
 - **Discover document search no longer loads annotation data.**
   `discoverDocuments` (`config/graphql/discover_queries.py`) ranked candidates
   on the default document queryset, which loads every annotation, note,
@@ -17,11 +16,10 @@
   request, to read their primary keys. It now uses the lightweight queryset
   (its result card shows title, description and creator), and the semantic arm
   drops prefetches for all five discover searches.
-- `semanticSearch` and `semanticSearchRelationships` cap `offset` at
-  `SEMANTIC_SEARCH_MAX_OFFSET` (1,000), and `searchConversations` and
-  `searchMessages` cap `topK` at `SEMANTIC_SEARCH_MAX_RESULTS`. A search ranks
-  `limit + offset` rows, so an unbounded offset let one request rank every
-  readable row.
+- `semanticSearch` and `semanticSearchRelationships` return an empty page
+  when `offset` exceeds 1,000. `searchConversations` and `searchMessages`
+  cap `topK` at 200 and treat null as the field default of 100 and 10,
+  respectively.
 - Vector stores may no longer hold permission rules
   (`tests/architecture/test_retrieval_scope.py`). See "Retrieval scope" in
   `docs/permissioning/consolidated_permissioning_guide.md`.

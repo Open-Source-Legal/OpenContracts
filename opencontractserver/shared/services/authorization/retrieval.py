@@ -19,9 +19,9 @@ A missing object and a forbidden object both produce an empty scope, so a
 caller cannot probe for IDs.
 """
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
-from .corpuses import documents_in_corpus, without_deleted_documents
+from .corpuses import active_paths, documents_in_corpus
 from .sources import source_visible
 from .standard import readable, readable_rows
 
@@ -34,7 +34,7 @@ def source_documents(user, *, corpus_id=None, document_id=None, history=False):
     exact version, such as an extract, and for recovery. No user-facing
     search sets it.
     """
-    from opencontractserver.documents.models import Document
+    from opencontractserver.documents.models import Document, DocumentPath
 
     documents = Document.objects.filter(readable(Document, user))
     if not history:
@@ -44,6 +44,13 @@ def source_documents(user, *, corpus_id=None, document_id=None, history=False):
     if corpus_id is not None:
         documents = documents_in_corpus(
             documents, user, corpus_id, include_history=history
+        )
+    elif not history:
+        # Trash and supersession change paths independently of Document.is_current.
+        # A standalone document has no path history at all.
+        paths = DocumentPath.objects.filter(document_id=OuterRef("pk"))
+        documents = documents.filter(
+            ~Exists(paths) | Exists(paths.filter(is_current=True, is_deleted=False))
         )
     return documents
 
@@ -55,8 +62,6 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
     and stop at the requested number of rows.
     """
     from django.contrib.auth.models import AnonymousUser
-
-    from opencontractserver.corpuses.models import Corpus
 
     user = AnonymousUser() if user is None else user
     documents = source_documents(
@@ -72,10 +77,10 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
         ).values("structural_annotation_set_id"),
     )
     if corpus_id is None:
-        in_corpus = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
+        in_corpus = Q(corpus__isnull=True) | _in_own_corpus(user, documents, history)
     else:
         in_corpus = Q(corpus_id=corpus_id) | Q(corpus__isnull=True, structural=True)
-    rows = model.objects.filter(
+    return model.objects.filter(
         on_document,
         in_corpus,
         source_visible(user),
@@ -83,7 +88,30 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
             user, scoped=corpus_id is not None or document_id is not None
         ),
     )
-    return rows if corpus_id is not None else without_deleted_documents(rows)
+
+
+def _in_own_corpus(user, documents, history):
+    """A corpus-bound hit needs a supporting copy in that same corpus."""
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import DocumentPath
+
+    paths = active_paths(OuterRef("corpus_id"))
+    if history:
+        paths = DocumentPath.objects.filter(
+            corpus_id=OuterRef("corpus_id"), is_deleted=False
+        )
+    # A shared row has no document FK. Match the set through the eligible
+    # copies so a grant on a copy elsewhere cannot supply this membership.
+    direct = Exists(paths.filter(document_id=OuterRef("document_id")))
+    shared = Exists(
+        paths.filter(
+            document__in=documents,
+            document__structural_annotation_set_id=OuterRef("structural_set_id"),
+        )
+    )
+    return Q(corpus__in=readable_rows(Corpus, user)) & (
+        direct | (Q(document__isnull=True) & shared)
+    )
 
 
 def _authored_or_published(user, *, scoped):

@@ -2548,7 +2548,14 @@ reading rule in the system. A row is retrievable when all four hold:
 | 3 | The **source** is visible | Results of a private analysis or extract stay private, even when the row is flagged public. |
 | 4 | The caller **wrote** it, or it is parser output, or it is published | Human rows belong to their author until published. |
 
-A missing object and a forbidden object both produce an empty result.
+A missing object and a forbidden object both produce an empty result. GraphQL
+checks corpus visibility before selecting its embedder or sending query text.
+Global and document-only searches keep standalone files. Once a file has path
+history, it needs a live path unless the caller explicitly requests history.
+A shared block bound to a corpus needs a readable copy in that same corpus.
+Block links and citations choose the same eligible copy by slug and primary
+key. Block context includes only visible endpoint IDs and text and requires a
+visible source.
 
 **Listing and searching differ today.** `filter_visible` and the corpus
 views follow "corpus READ covers its live documents". `filter_retrievable` adds
@@ -2588,11 +2595,11 @@ The agent note tools read them through `BaseService.filter_visible(Note, user)`
 with the acting user bound by the tool factory, so a visitor gets published
 notes only (`llms/tools/core_tools/notes.py::_readable_notes`).
 
-**Inputs from clients and models are bounded.** Metadata filter keys come
-from a fixed list (`CoreAnnotationVectorStore.METADATA_FILTERS`), page depth
-from `SEMANTIC_SEARCH_MAX_OFFSET`, and a tool's typed reference
-(`entity_type` + `entity_id`) is checked like every other model-supplied ID
-(`pydantic_ai_tools._check_target_permissions`).
+**Inputs from clients and models are bounded.** Semantic searches return an
+empty page above `SEMANTIC_SEARCH_MAX_OFFSET`. A null `topK` uses the field
+default before applying `SEMANTIC_SEARCH_MAX_RESULTS`. Metadata filter keys
+come from `CoreAnnotationVectorStore.METADATA_FILTERS`. The tool factory
+checks typed references through `pydantic_ai_tools._check_target_permissions`.
 
 **Tests.** `opencontractserver/tests/permissioning/test_retrieval_isolation.py`
 states each requirement as sentences about five people.
