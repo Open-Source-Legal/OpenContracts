@@ -75,8 +75,7 @@ updates:
         versions: [">=2.14"]
       - dependency-name: "torchvision"
         versions: [">=0.29"]
-      # optimum-intel (pinned commit in embedder/requirements.txt) caps
-      # transformers below 5.16; lift together with that pin (issue #2488).
+      # Optimum Intel 2.4.1 requires Transformers <5.16. Revisit on upgrade.
       - dependency-name: "transformers"
         versions: [">=5.16"]
 

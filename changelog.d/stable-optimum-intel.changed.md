@@ -1,0 +1,1 @@
+- The accelerated embedder now uses Optimum Intel 2.4.1 and includes both PyTorch and OpenVINO models so it can start offline.
