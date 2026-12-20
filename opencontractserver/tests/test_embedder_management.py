@@ -18,6 +18,7 @@ from django.test import RequestFactory, TestCase
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.pipeline.base.embedder import BaseEmbedder
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests.embedding_fixtures import PATH, fingerprint
 
 User = get_user_model()
 
@@ -548,16 +549,17 @@ class TestReEmbedCorpusTask(TestCase):
             corpus=self.corpus,
             creator=self.user,
         )
-        # Pre-create embedding for the target embedder
         Embedding.objects.create(
             annotation=ann,
-            embedder_path="new.Embedder",
+            embedder_path=PATH,
+            configuration=fingerprint(PATH),
+            vector_384=[0.1] * 384,
             creator=self.user,
         )
 
         from opencontractserver.tasks.corpus_tasks import reembed_corpus
 
-        result = reembed_corpus(self.corpus.pk, "new.Embedder")
+        result = reembed_corpus(self.corpus.pk, PATH)
 
         self.assertEqual(result["total_annotations"], 1)
         self.assertEqual(result["already_embedded"], 1)
@@ -966,11 +968,30 @@ class TestReEmbedCorpusResume(TestCase):
             is_current=True,
             creator=self.user,
         )
-        Annotation.objects.create(
+        return Annotation.objects.create(
             document=document,
             raw_text="unembedded text",
             creator=self.user,
         )
+
+    @patch("opencontractserver.tasks.corpus_tasks.reembed_corpus.delay")
+    def test_same_embedder_retries_stale_vectors_but_skips_current_ones(self, delay):
+        from opencontractserver.utils.ids import to_global_id
+
+        self.corpus.preferred_embedder = PATH
+        self.corpus.save()
+        annotation = self._add_unembedded_annotation()
+        variables = {
+            "corpusId": to_global_id("CorpusType", self.corpus.pk),
+            "newEmbedder": PATH,
+        }
+        annotation.add_embedding(PATH, [0.1] * 384, configuration=fingerprint(PATH))
+        self.assertTrue(self._execute(variables)["data"]["reEmbedCorpus"]["ok"])
+        delay.assert_not_called()
+
+        annotation.add_embedding(PATH, [0.1] * 384, configuration="old-model")
+        self.assertTrue(self._execute(variables)["data"]["reEmbedCorpus"]["ok"])
+        delay.assert_called_once_with(corpus_id=self.corpus.pk, new_embedder_path=PATH)
 
     @patch("opencontractserver.tasks.corpus_tasks.reembed_corpus.delay")
     @patch("opencontractserver.pipeline.utils.get_component_by_name")

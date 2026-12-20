@@ -401,7 +401,7 @@ class CorpusService(BaseService):
         ).distinct()
 
     @classmethod
-    def count_annotations_missing_embeddings(
+    def annotation_embedding_status(
         cls,
         corpus: Corpus,
         embedder_path: str,
@@ -409,32 +409,46 @@ class CorpusService(BaseService):
         dimension=None,
         configuration=None,
         annotations=None,
-    ) -> int:
-        """Count nonempty annotations without a matching embedding.
+    ) -> Any:
+        """Eligible annotations with a flag for a usable target vector.
 
-        Corpus migration matches the embedder path. Readiness additionally
-        supplies dimension and configuration to reject unverified vectors.
-        An optional queryset limits the check to a document's annotations.
+        Readiness supplies a document's annotations and resolved identity.
+        Corpus migration also considers images the target can embed.
         """
-        from opencontractserver.annotations.models import Embedding
+        from django.db.models import Q, Value
+
+        from opencontractserver.constants.search import DIM_TO_FIELD_MAP
         from opencontractserver.utils.embedding_identity import (
             embeddable_annotations,
+            embedding_target,
             valid_embeddings,
         )
 
-        embeddable = embeddable_annotations(
-            cls.annotations_in_corpus(corpus) if annotations is None else annotations
+        include_images = False
+        if dimension is None:
+            configuration, dimension, include_images = embedding_target(embedder_path)
+        eligible = embeddable_annotations(
+            cls.annotations_in_corpus(corpus) if annotations is None else annotations,
+            include_images=include_images,
         )
-        embeddings = (
-            Embedding.objects.filter(embedder_path=embedder_path)
-            if dimension is None
-            else valid_embeddings(embedder_path, dimension, configuration)
-        )
+        if not configuration or dimension not in DIM_TO_FIELD_MAP:
+            return eligible.alias(has_embedding=Value(False))
+
         # Scope vector_norm to these annotations, not the whole installation.
-        embedded = embeddings.filter(
-            annotation_id__in=embeddable.values_list("id", flat=True)
-        ).values_list("annotation_id", flat=True)
-        return embeddable.exclude(id__in=embedded).count()
+        embedded = (
+            valid_embeddings(embedder_path, dimension, configuration)
+            .filter(annotation_id__in=eligible.values("pk"))
+            .values("annotation_id")
+        )
+        return eligible.alias(has_embedding=Q(pk__in=embedded))
+
+    @classmethod
+    def count_annotations_missing_embeddings(
+        cls, corpus: Corpus, embedder_path: str, **kwargs
+    ) -> int:
+        """Count the same missing vectors that re-embedding will queue."""
+        eligible = cls.annotation_embedding_status(corpus, embedder_path, **kwargs)
+        return eligible.filter(has_embedding=False).values("pk").count()
 
     @classmethod
     def grant_creator_permissions(
