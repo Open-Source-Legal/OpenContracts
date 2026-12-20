@@ -397,6 +397,45 @@ class MutationReferencePermissions(TestCase):
         self.assertFalse(result["deleteColumn"]["ok"])
         self.assertTrue(fields.columns.exists())
 
+    def test_extract_cannot_move_away_from_its_corpus_bound_fieldset(self):
+        grant(self.editor, self.corpus, [P.READ])
+        fields = Fieldset.objects.create(
+            name="Bound", creator=self.editor, corpus=self.corpus
+        )
+        target = Corpus.objects.create(title="Target", creator=self.editor)
+        grant(self.editor, self.extract, [P.READ, P.UPDATE])
+
+        def update(corpus, fieldset=None):
+            return self.execute(
+                """mutation($id:ID!, $c:ID!, $f:ID) {
+                    updateExtract(id:$id, corpusId:$c, fieldsetId:$f) { ok }
+                }""",
+                id=to_global_id("ExtractType", self.extract.pk),
+                c=to_global_id("CorpusType", corpus.pk),
+                f=to_global_id("FieldsetType", fieldset.pk) if fieldset else None,
+            )["updateExtract"]["ok"]
+
+        self.assertFalse(update(target, fields))
+        self.assertTrue(update(self.corpus, fields))
+        self.assertFalse(update(target))
+        self.extract.refresh_from_db()
+        self.assertEqual(self.extract.corpus, self.corpus)
+        self.assertEqual(self.extract.fieldset, fields)
+
+    def test_extract_creator_cannot_start_with_a_revoked_fieldset(self):
+        extract = Extract.objects.create(
+            creator=self.editor, name="Pending", fieldset=self.extract.fieldset
+        )
+        with self.captureOnCommitCallbacks() as callbacks:
+            result = self.execute(
+                """mutation($id:ID!) { startExtract(extractId:$id) { ok } }""",
+                id=to_global_id("ExtractType", extract.pk),
+            )
+        self.assertFalse(result["startExtract"]["ok"])
+        self.assertFalse(callbacks)
+        extract.refresh_from_db()
+        self.assertIsNone(extract.started)
+
     def test_worker_rechecks_fieldset_before_processing(self):
         self.extract.documents.add(self.doc)
         grant(self.editor, self.extract, [P.UPDATE])
