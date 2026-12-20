@@ -82,6 +82,29 @@ class SingularNodeIDORBehaviorTests(TestCase):
         cls.attacker = User.objects.create_user(username="attacker", password="pw")
         cls.export = UserExport.objects.create(creator=cls.owner, name="private export")
 
+    def test_connection_rejects_unknown_or_mismatched_model_policy(self):
+        from types import SimpleNamespace
+
+        from config.graphql.core.relay import apply_type_get_queryset
+
+        info = SimpleNamespace(context=SimpleNamespace(user=self.owner))
+        rows = UserExport.objects.filter(pk=self.export.pk)
+        self.assertTrue(rows.exists())
+        for name in ("UnknownType", "DocumentType"):
+            with self.subTest(name=name), self.assertNumQueries(0):
+                scoped = apply_type_get_queryset(name, rows, info)
+                self.assertFalse(scoped.exists())
+
+    def test_unregistered_reference_cannot_fall_back_to_cached_relation(self):
+        from types import SimpleNamespace
+
+        from config.graphql.core.relay import resolve_visible_fk
+
+        info = SimpleNamespace(context=SimpleNamespace(user=self.attacker))
+        row = SimpleNamespace(export_id=self.export.pk, export=self.export)
+        with self.assertNumQueries(0):
+            self.assertIsNone(resolve_visible_fk(row, info, "export_id", "UnknownType"))
+
     def _fetch_userexport_as(self, user):
         return Client(schema).execute(
             """
