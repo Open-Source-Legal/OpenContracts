@@ -1,0 +1,1 @@
+- Exclude unidentified, invalid and superseded vectors from search, refresh edited notes, and prevent failed vector queries from returning unrelated matches. Backfill existing rows without fingerprints. Precomputed worker uploads now require a matching server-pinned model revision.

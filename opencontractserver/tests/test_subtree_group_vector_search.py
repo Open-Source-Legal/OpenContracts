@@ -38,6 +38,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 from opencontractserver.utils.embeddings import (
     RELATIONSHIP_SOURCE_TEXT_PREFETCH_ATTR,
     RELATIONSHIP_TARGET_TEXT_PREFETCH_ATTR,
@@ -307,7 +308,11 @@ class RelationshipVectorStoreTestCase(TestCase):
         # task in tests, so write the vector directly. This still
         # exercises the manager / FK / partial-unique path.
         embedder_path = get_default_embedder_path()
-        cls.subtree_rel.add_embedding(embedder_path, constant_vector(384, 0.4))
+        cls.subtree_rel.add_embedding(
+            embedder_path,
+            constant_vector(384, 0.4),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     def test_vector_hit_returns_block_metadata(self) -> None:
         """A search query whose vector aligns with the embedding returns it."""

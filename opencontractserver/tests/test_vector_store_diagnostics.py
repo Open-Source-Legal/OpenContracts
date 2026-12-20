@@ -43,6 +43,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     VectorSearchQuery,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 from opencontractserver.types.enums import ContentModality
 
 User = get_user_model()
@@ -97,7 +98,11 @@ class DiagnosticsAreGatedTests(TestCase):
             # store reads back; a made-up path stores the row and then matches
             # nothing, which makes every assertion below vacuously true.
             annotation.add_embedding(
-                get_default_embedder_path(), _constant_vector(384, 0.5)
+                get_default_embedder_path(),
+                _constant_vector(384, 0.5),
+                configuration=embedding_fixtures.fingerprint(
+                    get_default_embedder_path()
+                ),
             )
 
     def _search(self) -> list[int]:

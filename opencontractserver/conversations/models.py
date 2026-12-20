@@ -332,6 +332,12 @@ class ConversationQuerySet(SoftDeleteQuerySet):
         """
         from pgvector.django import CosineDistance
 
+        from opencontractserver.utils.embedding_identity import search_configurations
+        from opencontractserver.utils.embedding_validation import usable_vector
+
+        if not usable_vector(query_vector):
+            return self.none()
+
         dimension = len(query_vector)
         field_name = DIM_TO_FIELD_MAP.get(dimension)
         if not field_name:
@@ -342,13 +348,18 @@ class ConversationQuerySet(SoftDeleteQuerySet):
         base_qs = self.filter(
             **{
                 f"{self.EMBEDDING_RELATED_NAME}__embedder_path": embedder_path,
+                f"{self.EMBEDDING_RELATED_NAME}__configuration__in": search_configurations(
+                    embedder_path, dimension
+                ),
                 f"{vector_field}__isnull": False,
             }
         )
         annotated_qs = base_qs.annotate(
             similarity_score=CosineDistance(vector_field, query_vector)
         )
-        return annotated_qs.order_by("similarity_score")[:top_k]
+        return annotated_qs.filter(similarity_score__lte=2.0).order_by(
+            "similarity_score"
+        )[:top_k]
 
 
 class ChatMessageQuerySet(SoftDeleteQuerySet):
@@ -516,6 +527,12 @@ class ChatMessageQuerySet(SoftDeleteQuerySet):
         """
         from pgvector.django import CosineDistance
 
+        from opencontractserver.utils.embedding_identity import search_configurations
+        from opencontractserver.utils.embedding_validation import usable_vector
+
+        if not usable_vector(query_vector):
+            return self.none()
+
         dimension = len(query_vector)
         field_name = DIM_TO_FIELD_MAP.get(dimension)
         if not field_name:
@@ -526,13 +543,18 @@ class ChatMessageQuerySet(SoftDeleteQuerySet):
         base_qs = self.filter(
             **{
                 f"{self.EMBEDDING_RELATED_NAME}__embedder_path": embedder_path,
+                f"{self.EMBEDDING_RELATED_NAME}__configuration__in": search_configurations(
+                    embedder_path, dimension
+                ),
                 f"{vector_field}__isnull": False,
             }
         )
         annotated_qs = base_qs.annotate(
             similarity_score=CosineDistance(vector_field, query_vector)
         )
-        return annotated_qs.order_by("similarity_score")[:top_k]
+        return annotated_qs.filter(similarity_score__lte=2.0).order_by(
+            "similarity_score"
+        )[:top_k]
 
 
 # Custom manager for soft delete functionality

@@ -181,7 +181,9 @@ change. Parser service identities and embedding identities are required for
 `run`; pure TXT parsing and `--no-embeddings` need neither service identity.
 The expected vector dimension is `OC_EMBEDDING_DIMENSION` / `--embedding-dimension`
 (default 384). Partial or invalid embedding responses fail before checkpointing
-or upload. Only `--no-embeddings` requests server annotation fallback.
+or upload. The worker's `OC_EMBEDDING_IDENTITY` must match the
+[server model revision](worker_uploads.md). Only `--no-embeddings` requests
+server annotation fallback.
 
 Replanning changed, unaccepted bytes resets preparation retry exhaustion.
 Changes after submission produce `CONFLICT` and retain the original receipt or

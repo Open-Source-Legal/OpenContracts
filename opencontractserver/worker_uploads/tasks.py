@@ -649,46 +649,22 @@ def _store_embeddings(
     Determines the correct vector_* field based on embedding dimension,
     then bulk-creates Embedding records.
     """
-    embedder_path = embeddings_data.get("embedder_path", "")
-    if not embedder_path:
-        logger.warning("embeddings.embedder_path is empty, skipping embedding storage.")
-        return
+    from opencontractserver.worker_uploads.embeddings import verify_worker_embeddings
 
-    # A worker's model revision must match an operator-configured revision.
-    # Legacy/unidentified vectors remain usable by existing search, but cannot
-    # establish readiness until their provenance is verified or repaired.
-    configuration = ""
-    revision = getattr(settings, "EMBEDDING_MODEL_REVISIONS", {}).get(embedder_path)
-    if revision and embeddings_data.get("model_identity") == revision:
-        from opencontractserver.documents.readiness import effective_embedder
-
-        try:
-            path, _dimension, fingerprint = effective_embedder(path=embedder_path)
-            if path == embedder_path:
-                configuration = fingerprint
-        except Exception:
-            # Provenance is optional for receipt completion. Keep the vectors
-            # unverified when the server cannot assess their configuration.
-            logger.warning("Worker embedding provenance unavailable", exc_info=True)
-
-    # Document embedding. Go through the manager so a re-upload at a new
-    # dimension clears the stale sibling vector instead of leaving two
-    # vectors labelled with one configuration.
+    # Settings can change between staging and publication. Fail the upload
+    # transaction before overwriting any verified vector on a mismatch.
+    embedder_path, dimension, configuration = verify_worker_embeddings(embeddings_data)
+    field_name = DIM_TO_FIELD_MAP[dimension]
     doc_embedding = embeddings_data.get("document_embedding")
-    if doc_embedding:
-        if len(doc_embedding) in DIM_TO_FIELD_MAP:
-            Embedding.objects.store_embedding(
-                creator=user,
-                dimension=len(doc_embedding),
-                vector=doc_embedding,
-                embedder_path=embedder_path,
-                configuration=configuration,
-                document_id=corpus_doc.pk,
-            )
-        else:
-            logger.warning(
-                f"Unsupported embedding dimension {len(doc_embedding)}, skipping."
-            )
+    if doc_embedding is not None:
+        Embedding.objects.store_embedding(
+            creator=user,
+            dimension=dimension,
+            vector=doc_embedding,
+            embedder_path=embedder_path,
+            configuration=configuration,
+            document_id=corpus_doc.pk,
+        )
 
     # Annotation embeddings
     annot_embeddings = embeddings_data.get("annotation_embeddings", {})
@@ -702,14 +678,6 @@ def _store_embeddings(
             logger.warning(
                 f"Skipping embedding for unmapped annotation id "
                 f"{old_annot_id!r} (not in annotation_id_map)."
-            )
-            continue
-
-        field_name = DIM_TO_FIELD_MAP.get(len(vector))
-        if not field_name:
-            logger.warning(
-                f"Unsupported embedding dimension {len(vector)} for annotation "
-                f"{old_annot_id}, skipping."
             )
             continue
 

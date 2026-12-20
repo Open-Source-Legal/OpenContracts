@@ -36,6 +36,7 @@ from opencontractserver.tests.fixtures import (
     SAMPLE_PAWLS_FILE_ONE_PATH,
     SAMPLE_PDF_FILE_ONE_PATH,
 )
+from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import LabelType, PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -616,6 +617,7 @@ class SetDocLockStateTestCase(TestCase):
         mock_structural_embeddings,
     ):
         """A path created while locked is embedded once parsing has completed."""
+        use_legacy_document_paths()
         structural_set = StructuralAnnotationSet.objects.create(
             content_hash="lock-state-structural-set",
             creator=self.user,

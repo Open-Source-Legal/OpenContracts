@@ -1713,16 +1713,8 @@ class Note(BaseOCModel, HasEmbeddingMixin):
         # Determine whether this is a create vs update
         is_new = self.pk is None
 
-        # Fetch original content for diffing (only for existing instances and when we need revision)
-        original_content: str = ""
-        if not is_new and not self._state.adding and not skip_revision:
-            original_content = (
-                type(self)
-                .objects.filter(pk=self.pk)
-                .values_list("content", flat=True)
-                .first()
-                or ""
-            )
+        update_fields = kwargs.get("update_fields")
+        writes_content = update_fields is None or "content" in update_fields
 
         # Update timestamps
         if is_new:
@@ -1730,12 +1722,38 @@ class Note(BaseOCModel, HasEmbeddingMixin):
         self.modified = timezone.now()
 
         with transaction.atomic():
+            original_content = ""
+            if not is_new and writes_content:
+                original_content = (
+                    type(self)
+                    .objects.select_for_update()
+                    .filter(pk=self.pk)
+                    .values_list("content", flat=True)
+                    .first()
+                    or ""
+                )
+            changed = writes_content and original_content != (self.content or "")
+            if changed and not is_new:
+                self.embedding = None
+                if update_fields is not None:
+                    kwargs["update_fields"] = {*update_fields, "embedding"}
             super().save(*args, **kwargs)
 
-            # Auto-create a NoteRevision unless explicitly skipped
-            if not skip_revision and (
-                is_new or original_content != (self.content or "")
-            ):
+            if changed and not is_new:
+                from functools import partial
+
+                from opencontractserver.annotations.signals import (
+                    _dispatch_note_embedding,
+                )
+
+                Embedding.objects.filter(note_id=self.pk).delete()
+                if (self.content or "").strip():
+                    transaction.on_commit(
+                        partial(_dispatch_note_embedding, self.pk, self.corpus_id)
+                    )
+
+            # version_up manages its own revision, but must also invalidate vectors.
+            if not skip_revision and (is_new or changed):
                 from opencontractserver.annotations.models import (  # local import to avoid cycles
                     NoteRevision,
                 )
