@@ -4,7 +4,6 @@ import json
 import os
 import sqlite3
 import stat
-import sys
 from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
@@ -18,9 +17,7 @@ from django.test import SimpleTestCase
 
 from scripts.remote_ingest import checkpoints as cp
 from scripts.remote_ingest import oc_remote_ingest as cli
-
-sys.path.insert(0, str(Path(cli.__file__).parent))
-from enrichers import Enrichment, label_def, metadata_field  # noqa: E402
+from scripts.remote_ingest.enrichers import Enrichment, label_def, metadata_field
 
 
 class CountingParser:
@@ -199,7 +196,10 @@ class CheckpointTests(SimpleTestCase):
 
         with (
             patch.object(cli, "_Parser", return_value=self.parser),
-            patch("enrichers.load_enrichers", return_value=self.enrichers),
+            patch(
+                "scripts.remote_ingest.enrichers.load_enrichers",
+                return_value=self.enrichers,
+            ),
             patch.object(cli, "EmbedderClient", return_value=embedder),
             patch.object(cli, "TargetClient", return_value=client),
             patch.object(embedder.session, "post", side_effect=embed_post),
