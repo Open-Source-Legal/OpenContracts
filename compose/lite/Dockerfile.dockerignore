@@ -100,3 +100,6 @@ CLAUDE.md
 .playwright-mcp/
 node_modules/
 screenshots/
+
+# The Electron reference shell is not part of any image
+desktop/

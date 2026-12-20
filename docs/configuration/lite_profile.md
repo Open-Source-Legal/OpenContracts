@@ -45,7 +45,7 @@ Without `DJANGO_SUPERUSER_*`, create the administrator afterwards with
 | Standard stack | Lite profile | Where |
 |---|---|---|
 | PostgreSQL + pgvector | SQLite file (WAL), vectors as float32 BLOBs, cosine distance as a registered SQL function | `opencontractserver/lite/db/` |
-| Redis as Celery broker + worker and beat containers | Celery's in-memory broker, consumed by a worker on a thread pool in the same process, beat embedded | `opencontractserver/lite/worker.py` |
+| Redis as Celery broker + worker and beat containers | Celery's in-memory broker, consumed by a worker on a thread pool in the same process; beat runs on a thread too | `opencontractserver/lite/worker.py` |
 | Redis as channel layer | In-memory layer that can be sent to from the worker thread | `opencontractserver/lite/channel_layer.py` |
 | Redis as cache | Django's local-memory cache | `config/settings/lite.py` |
 | Docling / Warp-Ingest parser container | Warp-Ingest imported as a library | `pipeline/parsers/warp_ingest_local_parser.py` |
@@ -92,8 +92,10 @@ annotations), embedded and searchable about 8 seconds after upload.
 ### Background tasks
 
 `LITE_TASK_MODE=worker` (default) starts a Celery worker inside the server
-process. Chains, chords, countdowns, retries and the beat schedule behave as on
-a real broker, so no task code changes. `LITE_TASK_MODE=eager` runs tasks in
+process, and the beat scheduler on a thread next to it (not Celery's own
+embedded beat, which forks a child that cannot reach an in-memory broker).
+Chains, chords, countdowns, retries and periodic tasks behave as on a real
+broker, so no task code changes. `LITE_TASK_MODE=eager` runs tasks in
 the calling thread instead, for hosts that cannot start threads.
 
 Tasks queued but not yet started are lost if the process stops. The periodic
@@ -136,7 +138,7 @@ work as in the standard stack.
 | Host | Status | What it takes |
 |---|---|---|
 | **One container** | Works | `compose/lite/Dockerfile`, `lite.yml`. Healthy about 10 seconds after `docker run`; runs offline once built. |
-| **Desktop shell (Electron, Tauri)** | Backend ready; shell not written | Bundle a Python runtime with `requirements/lite.txt`, the NLTK data and the frontend build. Spawn `manage.py run_lite --port <free port>` with `OC_LITE_DATA_DIR` set to the app's user-data folder, wait for `/api/health/`, open a window on the port, and stop the child on quit. The profile uses no Unix-only facility, but has only been run on Linux so far. |
+| **Desktop shell (Electron)** | Reference shell works from a checkout; not packaged | [`desktop/`](https://github.com/Open-Source-Legal/OpenContracts/tree/main/desktop) spawns `manage.py run_lite` on a free port with `OC_LITE_DATA_DIR` in the app's user-data folder, waits for `/api/health/`, opens a window and stops the backend on quit. Still to do: bundle a Python runtime with `requirements/lite.txt`, installers and signing, and sign-in without typing the password each launch. Only run on Linux so far; the profile uses no Unix-only facility. |
 | **Browser only (WebAssembly)** | Not possible yet | See below. |
 
 ### What a browser-only build still needs

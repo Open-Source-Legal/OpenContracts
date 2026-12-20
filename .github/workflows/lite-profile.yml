@@ -18,6 +18,7 @@ on:
       - "opencontractserver/**/models.py"
       - "opencontractserver/**/migrations/**"
       - "opencontractserver/lite/**"
+      - "desktop/**"
       - "opencontractserver/shared/**"
       - "opencontractserver/pipeline/**"
       - "opencontractserver/llms/vector_stores/**"
@@ -67,6 +68,10 @@ jobs:
         run: |
           pip install -r requirements/lite.txt -r requirements/local.txt
           python -m nltk.downloader stopwords punkt
+
+      - name: Desktop shell unit tests
+        run: node --test
+        working-directory: desktop
 
       - name: Bootstrap a lite database
         run: python manage.py lite_bootstrap

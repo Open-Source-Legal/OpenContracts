@@ -20,6 +20,9 @@
     (Warp-Ingest as a library) and
     `pipeline/embedders/local_onnx_embedder.py::LocalOnnxEmbedder` (384-dimension
     ONNX model via `fastembed`).
+  - **Reference Electron shell** `desktop/` (`main.js`, `backend.js`): starts the
+    lite backend on a free port, shows it in a window, stops it on quit. Not
+    packaged.
   - **Single-container image** `compose/lite/Dockerfile` and `lite.yml`; the
     `Lite Profile` CI workflow runs the profile's tests and the search suites on
     SQLite.
