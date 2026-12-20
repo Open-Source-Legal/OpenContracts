@@ -105,6 +105,21 @@ class SingularNodeIDORBehaviorTests(TestCase):
         with self.assertNumQueries(0):
             self.assertIsNone(resolve_visible_fk(row, info, "export_id", "UnknownType"))
 
+    def test_model_registration_alone_does_not_authorize_node_or_reference(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from config.graphql.core import relay
+
+        name = "UnscopedExport"
+        entry = relay.TypeRegistryEntry(name, object, UserExport)
+        info = SimpleNamespace(context=SimpleNamespace(user=self.owner))
+        row = SimpleNamespace(export_id=self.export.pk)
+        with patch.dict(relay._TYPE_REGISTRY, {name: entry}), self.assertNumQueries(0):
+            with self.assertRaises(UserExport.DoesNotExist):
+                relay.get_node_from_global_id(info, to_global_id(name, self.export.pk))
+            self.assertIsNone(relay.resolve_visible_fk(row, info, "export_id", name))
+
     def _fetch_userexport_as(self, user):
         return Client(schema).execute(
             """
