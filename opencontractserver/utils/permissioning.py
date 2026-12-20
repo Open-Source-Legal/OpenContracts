@@ -24,13 +24,14 @@ from opencontractserver.shared.services.authorization.actions import (
     VERBS,
     expand_grants,
 )
-from opencontractserver.shared.services.authorization.standard import (  # noqa: F401
-    can_access as _default_user_can,
-)
+from opencontractserver.shared.services.authorization.standard import can_access
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.users.models import User as UserModel
+
+# Compatibility export used by UserCanMixin.
+_default_user_can = can_access
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
