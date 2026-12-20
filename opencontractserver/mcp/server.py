@@ -25,6 +25,8 @@ from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Callable
 
+from opencontractserver.shared.services import BaseService
+
 if TYPE_CHECKING:
     from opencontractserver.users.types import UserOrAnonymous
 
@@ -1471,7 +1473,9 @@ def get_scoped_resource_definitions(
     effective_user = user or AnonymousUser()
 
     try:
-        corpus = Corpus.objects.visible_to_user(effective_user).get(slug=corpus_slug)
+        corpus = BaseService.filter_visible(Corpus, effective_user).get(
+            slug=corpus_slug
+        )
     except Corpus.DoesNotExist:
         return resources
 
@@ -1501,7 +1505,7 @@ def get_scoped_resource_definitions(
 
     # Add thread resources
     threads = (
-        Conversation.objects.visible_to_user(effective_user)
+        BaseService.filter_visible(Conversation, effective_user)
         .filter(
             conversation_type=ConversationTypeChoices.THREAD,
             chat_with_corpus=corpus,
@@ -1584,7 +1588,7 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
 
         effective_user = user or AnonymousUser()
         return (
-            Corpus.objects.visible_to_user(effective_user)
+            BaseService.filter_visible(Corpus, effective_user)
             .filter(slug=corpus_slug)
             .exists()
         )
@@ -1945,7 +1949,7 @@ async def validate_corpus_slug(
     def _check() -> bool:
         effective_user = user or AnonymousUser()
         return (
-            Corpus.objects.visible_to_user(effective_user)
+            BaseService.filter_visible(Corpus, effective_user)
             .filter(slug=corpus_slug)
             .exists()
         )

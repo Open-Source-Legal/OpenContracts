@@ -902,9 +902,16 @@ class MessageTypeConnectionFieldTests(TestCase):
         self.assertEqual(reply_ids, {to_global_id("MessageType", reply.id)})
 
     def test_moderation_actions_and_notifications_connections(self):
-        # Message-level moderation action with no linked conversation:
-        # ModerationActionType.corpusId must fall back to null.
+        # Orphan actions require administrator access. The owner may only
+        # see the action attached to their corpus's conversation.
+        ModerationAction.objects.create(
+            message=self.message,
+            action_type=ModerationActionTypeChoices.DELETE_MESSAGE,
+            moderator=self.owner,
+            creator=self.owner,
+        )
         moderation_action = ModerationAction.objects.create(
+            conversation=self.conversation,
             message=self.message,
             action_type=ModerationActionTypeChoices.DELETE_MESSAGE,
             moderator=self.owner,
@@ -930,7 +937,9 @@ class MessageTypeConnectionFieldTests(TestCase):
             to_global_id("ModerationActionType", moderation_action.id),
         )
         self.assertFalse(mod_node["isAutomated"], "moderator is set")
-        self.assertIsNone(mod_node["corpusId"], "no conversation linked")
+        self.assertEqual(
+            mod_node["corpusId"], to_global_id("CorpusType", self.corpus.pk)
+        )
 
         notif_ids = {e["node"]["id"] for e in node["notifications"]["edges"]}
         self.assertIn(to_global_id("NotificationType", notification.id), notif_ids)

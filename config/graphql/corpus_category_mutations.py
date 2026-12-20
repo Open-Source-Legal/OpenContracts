@@ -33,12 +33,13 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.corpuses.services import CorpusCategoryService
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -127,8 +128,7 @@ def _mutate_CreateCorpusCategory(
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit is applied to an inner ``mutate`` so the calling
     # convention (root, info, ...) and the rate-limit cache group ("mutate")
@@ -139,7 +139,7 @@ def _mutate_CreateCorpusCategory(
     ):
         user = info.context.user
 
-        if not user.is_superuser:
+        if not site_admin(user):
             return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE, obj=None)
 
         result = CorpusCategoryService.create_category(
@@ -225,8 +225,7 @@ def _mutate_UpdateCorpusCategory(
     Port of UpdateCorpusCategory.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateCorpusCategory.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusCategory.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
@@ -242,7 +241,7 @@ def _mutate_UpdateCorpusCategory(
     ):
         user = info.context.user
 
-        if not user.is_superuser:
+        if not site_admin(user):
             return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE, obj=None)
 
         category_pk = _resolve_category_pk(id)
@@ -313,15 +312,14 @@ def _mutate_DeleteCorpusCategory(payload_cls, root, info, id):
     Port of DeleteCorpusCategory.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateCorpusCategory.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusCategory.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, id):
         user = info.context.user
 
-        if not user.is_superuser:
+        if not site_admin(user):
             return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE)
 
         category_pk = _resolve_category_pk(id)

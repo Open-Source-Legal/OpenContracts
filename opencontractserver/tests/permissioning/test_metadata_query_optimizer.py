@@ -89,8 +89,8 @@ class MetadataServiceTestCase(TestCase):
         self.corpus = Corpus.objects.create(
             title="Test Corpus", creator=self.owner, is_public=False
         )
-        self.corpus.add_document(document=self.doc1, user=self.owner)
-        self.corpus.add_document(document=self.doc2, user=self.owner)
+        self.doc1, _, _ = self.corpus.add_document(document=self.doc1, user=self.owner)
+        # Keep doc2 outside this corpus to exercise independent document READ.
         # Owner needs explicit permissions on corpus
         set_permissions_for_obj_to_user(self.owner, self.corpus, [PermissionTypes.CRUD])
 
@@ -98,7 +98,9 @@ class MetadataServiceTestCase(TestCase):
         self.public_corpus = Corpus.objects.create(
             title="Public Corpus", creator=self.owner, is_public=True
         )
-        self.public_corpus.add_document(document=self.public_doc, user=self.owner)
+        self.public_doc, _, _ = self.public_corpus.add_document(
+            document=self.public_doc, user=self.owner
+        )
         # Owner needs explicit permissions on public corpus too
         set_permissions_for_obj_to_user(
             self.owner, self.public_corpus, [PermissionTypes.CRUD]
@@ -652,12 +654,12 @@ class MetadataServiceTestCase(TestCase):
         self.assertFalse(has_perm)
         self.assertNotEqual(msg, "")
 
-        # Grant corpus UPDATE + doc READ → normal corpus-primary path allows it.
+        # Grant corpus READ and UPDATE + doc READ → normal corpus-primary path allows it.
         set_permissions_for_obj_to_user(
             self.superuser, self.doc1, [PermissionTypes.READ]
         )
         set_permissions_for_obj_to_user(
-            self.superuser, self.corpus, [PermissionTypes.UPDATE]
+            self.superuser, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
         has_perm, msg = MetadataService.check_metadata_mutation_permission(
             self.superuser, self.doc1.id, self.corpus.id, "UPDATE"
@@ -731,9 +733,11 @@ class MetadataServiceTestCase(TestCase):
         - Only need doc READ (not UPDATE) to edit metadata
         """
         user = User.objects.create_user(username="corpuseditor", password="test")
-        # Give READ on doc and UPDATE on corpus
+        # Give READ on both parents and UPDATE on the corpus.
         set_permissions_for_obj_to_user(user, self.doc1, [PermissionTypes.READ])
-        set_permissions_for_obj_to_user(user, self.corpus, [PermissionTypes.UPDATE])
+        set_permissions_for_obj_to_user(
+            user, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
+        )
 
         has_perm, msg = MetadataService.check_metadata_mutation_permission(
             user, self.doc1.id, self.corpus.id, "UPDATE"

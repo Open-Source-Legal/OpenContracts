@@ -1,14 +1,4 @@
-"""Metadata (Datacell) read-service — permission-filtered metadata queries.
-
-Relocated verbatim from the former ``extracts/query_optimizer.py``
-``MetadataQueryOptimizer`` class as Phase 3 of the service-layer
-centralization roadmap — see
-``docs/refactor_plans/2026-05-19-service-layer-centralization-design.md``.
-
-Behaviour is preserved exactly — this is a relocation, not a rewrite.
-Permission model (same as annotations): effective permission =
-``MIN(document_permission, corpus_permission)``.
-"""
+"""Document metadata queries using the shared in-corpus READ rule."""
 
 from __future__ import annotations
 
@@ -25,9 +15,8 @@ class MetadataService(BaseService):
     Optimized metadata (Datacell) queries with permission filtering.
 
     Permission model (same as annotations):
-    - Document permissions are primary (most restrictive)
-    - Corpus permissions are secondary
-    - Effective permission = MIN(document_permission, corpus_permission)
+    - Active membership can supply READ within a readable corpus.
+    - Inherited READ never supplies an independent write grant.
 
     Use this optimizer for:
     - Fetching metadata for single documents
@@ -39,96 +28,11 @@ class MetadataService(BaseService):
     def _compute_effective_permissions(
         cls, user, document_id: int, corpus_id: int
     ) -> tuple[bool, bool, bool, bool]:
-        """
-        Compute effective permissions based on document and corpus.
-
-        Returns: (can_read, can_create, can_update, can_delete).
-
-        Issue #1690: collapses 8 sequential ``user_can`` calls (one per
-        permission-type per object) into at most two
-        ``get_users_permissions_for_obj`` calls plus set-membership tests.
-        Tier-2 batching that shares a granted-set cache across the document
-        and corpus is deferred to issue #1691, which threads ``request``
-        into this code path.
-        """
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document
-        from opencontractserver.utils.permissioning import (
-            get_users_permissions_for_obj,
+        from opencontractserver.shared.services.authorization.annotations import (
+            parent_rights,
         )
 
-        # scoped admin access, 2026-05: admins computed like a normal user
-        # Anonymous users only have read access to public documents/corpuses
-        if user.is_anonymous:
-            try:
-                document = Document.objects.get(id=document_id)
-                corpus = Corpus.objects.get(id=corpus_id)
-                if document.is_public and corpus.is_public:
-                    return True, False, False, False
-            except (Document.DoesNotExist, Corpus.DoesNotExist):
-                pass
-            return False, False, False, False
-
-        def _crud_from_granted(
-            granted: set[str], model_name: str
-        ) -> tuple[bool, bool, bool, bool]:
-            return (
-                f"read_{model_name}" in granted,
-                f"create_{model_name}" in granted,
-                f"update_{model_name}" in granted,
-                f"remove_{model_name}" in granted,
-            )
-
-        # Check document permissions (primary)
-        try:
-            document = Document.objects.get(id=document_id)
-        except Document.DoesNotExist:
-            return False, False, False, False
-
-        # Creator short-circuit mirrors ``_default_user_can`` in
-        # ``utils/permissioning.py`` so behavior matches the legacy
-        # per-permission ``user_can`` chain even when explicit guardian
-        # rows aren't present on the instance. Skipping the guardian
-        # fetch for creators avoids ~6 queries per object on the owner
-        # hot path.
-        if document.creator_id == user.id:
-            doc_read, doc_create, doc_update, doc_delete = True, True, True, True
-        else:
-            doc_granted = get_users_permissions_for_obj(user=user, instance=document)
-            doc_read, doc_create, doc_update, doc_delete = _crud_from_granted(
-                doc_granted, "document"
-            )
-
-        # If no document read permission, no access
-        if not doc_read:
-            return False, False, False, False
-
-        # Check corpus permissions (secondary) and apply most restrictive
-        try:
-            corpus = Corpus.objects.get(id=corpus_id)
-        except Corpus.DoesNotExist:
-            return False, False, False, False
-
-        if corpus.creator_id == user.id:
-            corpus_read, corpus_create, corpus_update, corpus_delete = (
-                True,
-                True,
-                True,
-                True,
-            )
-        else:
-            corpus_granted = get_users_permissions_for_obj(user=user, instance=corpus)
-            corpus_read, corpus_create, corpus_update, corpus_delete = (
-                _crud_from_granted(corpus_granted, "corpus")
-            )
-
-        # Apply MIN logic: effective = MIN(doc_perm, corpus_perm)
-        return (
-            doc_read and corpus_read,
-            doc_create and corpus_create,
-            doc_update and corpus_update,
-            doc_delete and corpus_delete,
-        )
+        return parent_rights(user, document_id, corpus_id)[:4]
 
     @classmethod
     def _get_readable_document_ids_bulk(
@@ -143,55 +47,20 @@ class MetadataService(BaseService):
         Returns: Set of document IDs the user has read access to
         """
         from django.contrib.auth.models import Permission
-        from django.contrib.contenttypes.models import ContentType
-        from django.db.models import Q
 
-        from opencontractserver.documents.models import (
-            DocumentGroupObjectPermission,
-            DocumentUserObjectPermission,
-        )
+        from opencontractserver.shared.services.authorization.standard import readable
 
-        # Get the read_document permission ID
-        content_type = ContentType.objects.get(app_label="documents", model="document")
-        read_perm = Permission.objects.filter(
-            codename="read_document", content_type=content_type
-        ).first()
-
-        if not read_perm:
-            # Fallback to empty if permission doesn't exist
+        if not Permission.objects.filter(
+            content_type__app_label="documents",
+            content_type__model="document",
+            codename="read_document",
+        ).first():
             return set()
-
-        # Bulk query: documents the user has direct read permission on
-        user_permitted_ids = set(
-            DocumentUserObjectPermission.objects.filter(
-                permission_id=read_perm.id,
-                user_id=user.id,
-                content_object_id__in=document_ids,
-            ).values_list("content_object_id", flat=True)
-        )
-
-        # Bulk query: documents the user has read permission on via groups
-        user_group_ids = list(user.groups.values_list("id", flat=True))
-        if user_group_ids:
-            group_permitted_ids = set(
-                DocumentGroupObjectPermission.objects.filter(
-                    permission_id=read_perm.id,
-                    group_id__in=user_group_ids,
-                    content_object_id__in=document_ids,
-                ).values_list("content_object_id", flat=True)
-            )
-        else:
-            group_permitted_ids = set()
-
-        # Documents where user is creator or document is public
-        creator_public_ids = set(
+        return set(
             documents_queryset.filter(
-                Q(creator_id=user.id) | Q(is_public=True)
+                readable(documents_queryset.model, user), pk__in=document_ids
             ).values_list("id", flat=True)
         )
-
-        # Union all sources of read permission
-        return user_permitted_ids | group_permitted_ids | creator_public_ids
 
     @classmethod
     def get_corpus_metadata_columns(
@@ -300,7 +169,7 @@ class MetadataService(BaseService):
         all metadata for all requested documents in one database query.
 
         Permission model:
-        - Each document is checked against document + corpus permissions (MIN logic)
+        - Membership can supply READ after the corpus gate
         - Only datacells for documents the user can read are returned
 
         Args:
@@ -357,6 +226,15 @@ class MetadataService(BaseService):
                 user, document_ids, documents
             )
 
+        from opencontractserver.shared.services.authorization.corpuses import (
+            active_paths,
+        )
+
+        readable_doc_ids.update(
+            active_paths(corpus_id)
+            .filter(document_id__in=document_ids)
+            .values_list("document_id", flat=True)
+        )
         if not readable_doc_ids:
             return result
 
@@ -512,15 +390,19 @@ class MetadataService(BaseService):
         except Corpus.DoesNotExist:
             return False, "Corpus not found"
 
-        # Check document visibility using the query resolver pattern.
-        # IMPORTANT: We use visible_to_user() instead of the per-object user_can()
-        # check because corpus-scoped documents may not have explicit guardian
-        # permissions. visible_to_user() handles: creator access, is_public,
-        # guardian permissions, and corpus membership — the full visibility model.
-        doc_visible = (
-            Document.objects.visible_to_user(user).filter(id=document_id).exists()
+        from opencontractserver.shared.services.authorization.corpuses import (
+            documents_in_corpus,
         )
-        if not doc_visible:
+
+        if (
+            not documents_in_corpus(
+                Document.objects.visible_to_user(user, lightweight=True),
+                user,
+                corpus.pk,
+            )
+            .filter(pk=document_id)
+            .exists()
+        ):
             return False, "Document not found or not accessible"
 
         # Check corpus permission (UPDATE or DELETE based on operation).

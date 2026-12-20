@@ -34,7 +34,7 @@ import strawberry
 from django.contrib.auth import get_user_model
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -165,8 +165,7 @@ def _mutate_CreateCorpusFolderMutation(
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit is applied to an inner ``mutate`` so the calling
     # convention (root, info, ...) and the rate-limit cache group ("mutate")
@@ -318,8 +317,7 @@ def _mutate_UpdateCorpusFolderMutation(
     Port of UpdateCorpusFolderMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateCorpusFolderMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
@@ -449,8 +447,7 @@ def _mutate_MoveCorpusFolderMutation(
     Port of MoveCorpusFolderMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateCorpusFolderMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
@@ -545,8 +542,7 @@ def _mutate_DeleteCorpusFolderMutation(
     Port of DeleteCorpusFolderMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateCorpusFolderMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
@@ -626,8 +622,7 @@ def _mutate_MoveDocumentToFolderMutation(
     Port of MoveDocumentToFolderMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateCorpusFolderMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
@@ -744,8 +739,7 @@ def _mutate_MoveDocumentsToFolderMutation(
     Port of MoveDocumentsToFolderMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateCorpusFolderMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_CreateCorpusFolderMutation.
     @graphql_ratelimit(rate=RateLimits.WRITE_HEAVY)

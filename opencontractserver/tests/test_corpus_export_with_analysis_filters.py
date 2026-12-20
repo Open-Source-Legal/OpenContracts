@@ -252,6 +252,7 @@ class ExportCorpusWithAnalysesTestCase(TestCase):
         # string value interchangeably (the GraphQL/Celery boundaries deliver the
         # string); this test exercises the string form.
         lookups_corpus_only = build_label_lookups(
+            user=self.user,
             corpus_id=self.original_corpus_obj.id,
             analysis_ids=None,
             annotation_filter_mode="CORPUS_LABELSET_ONLY",
@@ -269,6 +270,7 @@ class ExportCorpusWithAnalysesTestCase(TestCase):
 
         # 2) Now check CORPUS_LABELSET_PLUS_ANALYSES for both A and B
         lookups_plus_analyses = build_label_lookups(
+            user=self.user,
             corpus_id=self.original_corpus_obj.id,
             analysis_ids=[self.analysis_a.id, self.analysis_b.id],
             annotation_filter_mode="CORPUS_LABELSET_PLUS_ANALYSES",
@@ -286,6 +288,7 @@ class ExportCorpusWithAnalysesTestCase(TestCase):
 
         # 3) ANALYSES_ONLY
         lookups_analyses_only = build_label_lookups(
+            user=self.user,
             corpus_id=self.original_corpus_obj.id,
             analysis_ids=[self.analysis_a.id, self.analysis_b.id],
             annotation_filter_mode="ANALYSES_ONLY",
@@ -304,6 +307,7 @@ class ExportCorpusWithAnalysesTestCase(TestCase):
             text_lbls,
             doc_lbls,
         ) = build_document_export(
+            user=self.user,
             label_lookups=lookups_corpus_only,
             doc_id=self.document.id,
             corpus_id=self.original_corpus_obj.id,
@@ -323,6 +327,7 @@ class ExportCorpusWithAnalysesTestCase(TestCase):
             text_lbls,
             doc_lbls,
         ) = build_document_export(
+            user=self.user,
             label_lookups=lookups_plus_analyses,
             doc_id=self.document.id,
             corpus_id=self.original_corpus_obj.id,
@@ -340,6 +345,7 @@ class ExportCorpusWithAnalysesTestCase(TestCase):
             text_lbls,
             doc_lbls,
         ) = build_document_export(
+            user=self.user,
             label_lookups=lookups_analyses_only,
             doc_id=self.document.id,
             corpus_id=self.original_corpus_obj.id,
@@ -413,6 +419,13 @@ class BuildLabelLookupsStringEnumEquivalenceTestCase(TestCase):
         self.document = Document.objects.create(
             title="Doc", creator=self.user, page_count=1
         )
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            creator=self.user,
+            path="/test.txt",
+            version_number=1,
+        )
         # Corpus annotation (no analysis) referencing referenced_label.
         Annotation.objects.create(
             document=self.document,
@@ -435,11 +448,13 @@ class BuildLabelLookupsStringEnumEquivalenceTestCase(TestCase):
         """A string mode and its enum member produce identical label lookups."""
         for mode in AnnotationFilterMode:
             from_enum = build_label_lookups(
+                user=self.user,
                 corpus_id=self.corpus.id,
                 analysis_ids=[self.analysis.id],
                 annotation_filter_mode=mode,
             )
             from_string = build_label_lookups(
+                user=self.user,
                 corpus_id=self.corpus.id,
                 analysis_ids=[self.analysis.id],
                 annotation_filter_mode=mode.value,
@@ -454,6 +469,7 @@ class BuildLabelLookupsStringEnumEquivalenceTestCase(TestCase):
         """Orphan labelset label is included for string input (the #1868 bug)."""
         for mode in ("CORPUS_LABELSET_ONLY", "CORPUS_LABELSET_PLUS_ANALYSES"):
             lookups = build_label_lookups(
+                user=self.user,
                 corpus_id=self.corpus.id,
                 analysis_ids=None,
                 annotation_filter_mode=mode,
@@ -465,6 +481,7 @@ class BuildLabelLookupsStringEnumEquivalenceTestCase(TestCase):
         """ANALYSES_ONLY keeps its narrow contract for both input forms."""
         for mode in ("ANALYSES_ONLY", AnnotationFilterMode.ANALYSES_ONLY):
             lookups = build_label_lookups(
+                user=self.user,
                 corpus_id=self.corpus.id,
                 analysis_ids=[self.analysis.id],
                 annotation_filter_mode=mode,
@@ -487,11 +504,13 @@ class BuildLabelLookupsStringEnumEquivalenceTestCase(TestCase):
         ``doc_name != ""``.
         """
         lookups = build_label_lookups(
+            user=self.user,
             corpus_id=self.corpus.id,
             analysis_ids=None,
             annotation_filter_mode="CORPUS_LABELSET_ONLY",
         )
         doc_name, _b64, doc_json, _text, _doc = build_document_export(
+            user=self.user,
             label_lookups=lookups,
             doc_id=self.document.id,
             corpus_id=self.corpus.id,
@@ -507,12 +526,14 @@ class BuildLabelLookupsStringEnumEquivalenceTestCase(TestCase):
         """A bogus mode string is rejected at the boundary, not silently defaulted."""
         with self.assertRaises(ValueError):
             build_label_lookups(
+                user=self.user,
                 corpus_id=self.corpus.id,
                 analysis_ids=None,
                 annotation_filter_mode="BOGUS_MODE",
             )
         with self.assertRaises(ValueError):
             build_document_export(
+                user=self.user,
                 label_lookups={"text_labels": {}, "doc_labels": {}},
                 doc_id=self.document.id,
                 corpus_id=self.corpus.id,

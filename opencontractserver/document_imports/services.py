@@ -510,7 +510,10 @@ def import_document_for_user(
         logger.error(f"[IMPORT] Error importing document: {e}")
         return ImportResult(document=None, error=f"Import failed due to error: {e}")
 
-    set_permissions_for_obj_to_user(effective_user, document, [PermissionTypes.CRUD])
+    if status in {"created", "updated"}:
+        set_permissions_for_obj_to_user(
+            effective_user, document, [PermissionTypes.CRUD]
+        )
     logger.info(
         f"[IMPORT] Document {document.id} ({status}) imported into corpus {corpus.id}"
     )
@@ -767,7 +770,7 @@ def import_corpus_export_for_user(
     When ``corpus_id`` is omitted, a placeholder corpus is created
     synchronously (so the caller has something to deep-link / show in their
     corpus list immediately), preserving the historical behavior. When it is
-    supplied, the shared corpus EDIT gate resolves the existing destination
+    supplied, the corpus EDIT and CREATE checks resolve the existing destination
     and no placeholder or additional permission rows are created. In either
     case the background task rewrites the destination's
     title/description/etc. from the import.
@@ -807,8 +810,10 @@ def import_corpus_export_for_user(
     corpus_obj: Corpus | None = None
     if corpus_id is not None:
         corpus_obj, corpus_error = _resolve_corpus_for_edit(user, corpus_id)
-        if corpus_obj is None:
-            return CorpusImportResult(corpus=None, error=corpus_error)
+        if corpus_obj is None or not corpus_obj.user_can(user, PermissionTypes.CREATE):
+            return CorpusImportResult(
+                corpus=None, error=corpus_error or CORPUS_NOT_FOUND_MSG
+            )
 
     storage_filename = f"corpus_import_{uuid.uuid4()}.zip"
     try:

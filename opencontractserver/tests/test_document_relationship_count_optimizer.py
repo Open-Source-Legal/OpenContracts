@@ -189,9 +189,7 @@ class GetRelationshipCountsByDocumentTestCase(TestCase):
         hidden document.
         """
         partial_user = User.objects.create_user(username="partial", password="x")
-        # Grant permission on doc_a (and the corpus) but explicitly NOT on
-        # doc_b. A↔B is the only relationship that touches doc_a, so its
-        # count must collapse to 0 under the AND visibility rule.
+        # Both endpoints are readable through active membership until B leaves.
         set_permissions_for_obj_to_user(
             partial_user, self.doc_a, [PermissionTypes.READ]
         )
@@ -199,6 +197,11 @@ class GetRelationshipCountsByDocumentTestCase(TestCase):
             partial_user, self.corpus, [PermissionTypes.READ]
         )
 
+        counts = DocumentRelationshipService.get_relationship_counts_by_document(
+            user=partial_user
+        )
+        self.assertEqual(counts.get(self.doc_a.pk), 1)
+        DocumentPath.objects.filter(document=self.doc_b).update(is_current=False)
         counts = DocumentRelationshipService.get_relationship_counts_by_document(
             user=partial_user,
         )

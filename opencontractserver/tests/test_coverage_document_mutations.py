@@ -251,6 +251,13 @@ class UpdateDocumentSummaryEdgeCaseTests(TestCase):
             description="Doc for summary coverage",
             is_public=True,
         )
+        DocumentPath.objects.create(
+            corpus=self.corpus,
+            document=self.document,
+            creator=self.user,
+            path="/summary",
+            version_number=1,
+        )
         set_permissions_for_obj_to_user(
             self.user, self.document, [PermissionTypes.CRUD]
         )

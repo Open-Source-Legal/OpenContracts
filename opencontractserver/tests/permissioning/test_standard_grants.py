@@ -63,3 +63,68 @@ class StandardGrantsTests(TestCase):
         group, _ = Group.objects.get_or_create(name=settings.DEFAULT_PERMISSIONS_GROUP)
         assign_perm("read_corpus", group, self.corpus)
         self.assertTrue(standard.is_published(self.corpus))
+
+    def test_document_membership_and_parent_rights_after_revocation(self):
+        from types import SimpleNamespace
+
+        from opencontractserver.annotations.models import Annotation, Note
+        from opencontractserver.documents.models import Document, DocumentPath
+        from opencontractserver.shared.services.authorization import (
+            annotations as policy,
+        )
+
+        doc = Document.objects.create(creator=self.owner, title="Member")
+        parent = dict(creator=self.owner, corpus=self.corpus, document=doc)
+        path = DocumentPath.objects.create(**parent, path="/doc", version_number=1)
+        row = Annotation.objects.create(**parent)
+        note = Note.objects.create(**parent, title="Note")
+        user, ctx = self.reader, SimpleNamespace()
+        manager = Annotation.objects
+        grant = set_permissions_for_obj_to_user
+        grant(user, self.corpus, [P.CRUD])
+        args = user, doc.pk, self.corpus.pk, ctx
+        self.assertEqual(policy.parent_rights(*args), policy.Rights(read=True))
+        self.assertFalse(policy.creation_paths(user, self.corpus.pk).exists())
+        self.assertFalse(policy.can_access_note(user, note, P.UPDATE))
+        self.assertTrue(policy.can_access_note(user, note, P.READ))
+        path.is_deleted = True
+        path.save()
+        self.assertEqual(policy.parent_rights(*args), policy.Rights())
+        path.is_deleted = False
+        path.save()
+        grant(user, doc, [P.CRUD])
+        self.assertTrue(policy.creation_paths(user, self.corpus.pk).exists())
+        self.assertTrue(policy.can_access_note(user, note, P.UPDATE))
+        rights = policy.row_rights(row, user, ctx)
+        self.assertTrue(rights.permits(P.UPDATE))
+        self.assertTrue(
+            policy.can_access_row(manager, user, row, P.UPDATE, request=ctx)
+        )
+        rows = policy.document_rows(Annotation, doc, self.corpus.pk, user)
+        projected = rows.annotate(**policy.project_rights(user, *rights)).get()
+        self.assertTrue(projected._can_update)
+        self.assertEqual(
+            policy.corpus_rows(Annotation, user, self.corpus.pk).get(), row
+        )
+        self.assertEqual(
+            policy.attached_corpus_annotations(user, self.corpus.pk).get(), row
+        )
+        self.assertFalse(policy.document_rows(Annotation, doc, None, user).exists())
+        grant(user, doc, [P.READ])
+        self.assertFalse(policy.row_rights(row, user, ctx).update)
+        self.assertFalse(
+            policy.can_access_row(manager, user, row, P.UPDATE, request=ctx)
+        )
+        self.assertFalse(policy.can_access_note(user, note, P.UPDATE))
+        self.assertFalse(policy.can_access_row(manager, AnonymousUser(), row, P.READ))
+        row.structural = True
+        self.assertFalse(policy.row_rights(row, self.owner, ctx).update)
+        self.assertFalse(policy.can_access_row(manager, self.owner, row, P.UPDATE))
+        shared = policy.row_rights(Annotation(structural=True), user, ctx)
+        self.assertTrue(shared.read)
+        self.assertFalse(shared.update)
+        self.assertFalse(policy.can_access_note(AnonymousUser(), note, P.UPDATE))
+        self.assertFalse(
+            policy.creation_paths(AnonymousUser(), self.corpus.pk).exists()
+        )
+        self.assertEqual(policy.parent_rights(user, doc.pk, -1), policy.Rights())

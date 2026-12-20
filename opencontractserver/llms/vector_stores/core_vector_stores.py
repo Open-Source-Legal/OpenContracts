@@ -35,6 +35,7 @@ from opencontractserver.pipeline.base.reranker import (
     safe_rerank,
 )
 from opencontractserver.shared.QuerySets import AnnotationQuerySet
+from opencontractserver.shared.services import BaseService
 from opencontractserver.types.protocols import VectorStoreProtocol
 from opencontractserver.utils.embedding_validation import usable_vector
 from opencontractserver.utils.embeddings import join_block_text_parts
@@ -441,7 +442,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             # ``IN (val, val, ...)`` literal — important for corpora with
             # tens of thousands of documents.
             visible_corpus_doc_ids_qs = (
-                Document.objects.visible_to_user(user)
+                BaseService.filter_visible(Document, user)
                 .filter(path_records__corpus_id=self.corpus_id)
                 .values("id")
                 .distinct()
@@ -612,7 +613,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # ``target_annotations__in=hit_ids`` filter is the small side of
         # the join — typical hit sets are <= ``similarity_top_k`` (≤200).
         groups = (
-            Relationship.objects.visible_to_user(user)
+            BaseService.filter_visible(Relationship, user)
             .filter(
                 relationship_label__text=OC_SUBTREE_GROUP_LABEL_NAME,
                 structural=True,
@@ -1385,7 +1386,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # This respects document permissions, is_public flag, and corpus membership
         user = User.objects.get(id=user_id)
         accessible_doc_ids = list(
-            Document.objects.visible_to_user(user)
+            BaseService.filter_visible(Document, user)
             .filter(is_current=True)
             .values_list("id", flat=True)
         )

@@ -137,6 +137,7 @@ export interface DocumentLayoutProps {
 
   /* ----- Annotation editing ----- */
   canEdit: boolean;
+  canCreate: boolean;
   activeSpanLabel: ReturnType<typeof useAnnotationControls>["activeSpanLabel"];
   setActiveSpanLabel: ReturnType<
     typeof useAnnotationControls

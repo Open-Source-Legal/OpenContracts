@@ -33,7 +33,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -121,8 +121,7 @@ def _mutate_CreateAuthorityKeyEquivalenceMutation(
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     result = AuthorityKeyEquivalenceService.create(
         info.context.user, from_key=from_key, to_key=to_key, note=note
     )
@@ -165,8 +164,7 @@ def _mutate_UpdateAuthorityKeyEquivalenceMutation(
     """
     # @login_required (graphql_jwt) — inlined; see
     # _mutate_CreateAuthorityKeyEquivalenceMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     pk = _decode_pk(id)
     if pk is None:
         return payload_cls(ok=False, message=DENIED, obj=None)
@@ -209,8 +207,7 @@ def _mutate_DeleteAuthorityKeyEquivalenceMutation(payload_cls, root, info, id):
     """
     # @login_required (graphql_jwt) — inlined; see
     # _mutate_CreateAuthorityKeyEquivalenceMutation.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     pk = _decode_pk(id)
     if pk is None:
         return payload_cls(ok=False, message=DENIED)

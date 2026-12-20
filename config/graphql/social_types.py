@@ -40,8 +40,9 @@ from config.graphql.core.relay import (
     make_connection_types,
     register_type,
     resolve_visible_fk,
+    visible_model_queryset,
 )
-from config.graphql.core.scalars import GenericScalar, JSONString
+from config.graphql.core.scalars import JSONString
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.notifications.models import Notification
@@ -186,6 +187,12 @@ class NotificationType(Node):
         return _resolve_NotificationType_data(self, info, **kwargs)
 
 
+def _get_queryset_NotificationType(queryset, info):
+    from opencontractserver.shared.services.authorization.discovery import for_recipient
+
+    return for_recipient(queryset, info.context.user)
+
+
 def _get_node_NotificationType(info, pk):
     """PORT: config.graphql.social_queries.SocialQueryMixin.resolve_notification
 
@@ -215,6 +222,7 @@ register_type(
     NotificationType,
     model=Notification,
     get_node=_get_node_NotificationType,
+    get_queryset=_get_queryset_NotificationType,
 )
 
 
@@ -285,32 +293,27 @@ class BadgeType(Node):
         default=None,
     )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_BadgeType(info, pk):
-    """Permission-aware node resolution for the singular ``badge(id:)`` field
-    (IDOR guard). Mirrors the graphene ``BaseService.filter_visible(Badge,
-    ...).get(id=pk)`` resolver (``get_or_none`` = filter_visible + get-or-None);
-    without it ``get_node_from_global_id`` would fall back to an UNFILTERED
-    ``.get(pk=pk)``.
-    """
+    """Resolve a single BadgeType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(Badge, pk, info.context.user, request=info.context)
 
 
-register_type("BadgeType", BadgeType, model=Badge, get_node=_get_node_BadgeType)
+register_type(
+    "BadgeType",
+    BadgeType,
+    model=Badge,
+    get_node=_get_node_BadgeType,
+    get_queryset=visible_model_queryset,
+)
 
 
 BadgeTypeConnection = make_connection_types(
@@ -350,17 +353,11 @@ class UserBadgeType(Node):
     ) -> None | (Annotated[CorpusType, strawberry.lazy("config.graphql.corpus_types")]):
         return resolve_visible_fk(self, info, "corpus_id", "CorpusType")
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_UserBadgeType(info, pk):
@@ -391,10 +388,20 @@ def _get_node_UserBadgeType(info, pk):
     return user_badge
 
 
+def _get_queryset_UserBadgeType(queryset, info):
+    from opencontractserver.badges.services import BadgeService
+
+    visible = BadgeService.get_visible_user_badges(
+        info.context.user, request=info.context
+    )
+    return queryset.filter(pk__in=visible.values("pk"))
+
+
 register_type(
     "UserBadgeType",
     UserBadgeType,
     model=UserBadge,
+    get_queryset=_get_queryset_UserBadgeType,
     get_node=_get_node_UserBadgeType,
 )
 

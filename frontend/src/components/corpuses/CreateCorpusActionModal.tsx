@@ -92,6 +92,7 @@ export interface CorpusActionData {
 }
 
 interface CreateCorpusActionModalProps {
+  isSuperuser?: boolean;
   corpusId: string;
   open: boolean;
   onClose: () => void;
@@ -106,7 +107,14 @@ type TriggerType =
 
 export const CreateCorpusActionModal: React.FC<
   CreateCorpusActionModalProps
-> = ({ corpusId, open, onClose, onSuccess, actionToEdit }) => {
+> = ({
+  corpusId,
+  open,
+  onClose,
+  onSuccess,
+  actionToEdit,
+  isSuperuser = false,
+}) => {
   const isEditMode = !!actionToEdit;
 
   const [name, setName] = React.useState("");
@@ -444,7 +452,7 @@ export const CreateCorpusActionModal: React.FC<
                 ? preAuthorizedTools
                 : undefined,
             disabled,
-            runOnAllCorpuses,
+            runOnAllCorpuses: isSuperuser && runOnAllCorpuses,
           },
         });
       } else {
@@ -500,7 +508,7 @@ export const CreateCorpusActionModal: React.FC<
                 : selectedDocumentTools
               : undefined,
             disabled,
-            runOnAllCorpuses,
+            runOnAllCorpuses: isSuperuser && runOnAllCorpuses,
           },
         });
       }
@@ -1227,23 +1235,25 @@ export const CreateCorpusActionModal: React.FC<
           </label>
         </FormField>
 
-        <FormField>
-          <label
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "0.5em",
-              cursor: "pointer",
-            }}
-          >
-            <input
-              type="checkbox"
-              checked={runOnAllCorpuses}
-              onChange={(e) => setRunOnAllCorpuses(e.target.checked)}
-            />
-            Run on All Corpuses
-          </label>
-        </FormField>
+        {isSuperuser && (
+          <FormField>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "0.5em",
+                cursor: "pointer",
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={runOnAllCorpuses}
+                onChange={(e) => setRunOnAllCorpuses(e.target.checked)}
+              />
+              Run on All Corpuses
+            </label>
+          </FormField>
+        )}
       </ModalBody>
       <ModalFooter>
         <Button

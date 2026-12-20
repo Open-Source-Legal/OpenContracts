@@ -305,6 +305,47 @@ class AnnotationMutationPermissionTestCase(TestCase):
             private_annotation.user_can(self.collaborator, PermissionTypes.DELETE)
         )
 
+    def test_edit_controls_require_matching_source_grants(self):
+        from opencontractserver.annotations.services import AnnotationService
+
+        document, _, _ = self.corpus.add_document(
+            document=Document.objects.create(title="Source", creator=self.owner),
+            user=self.owner,
+        )
+        set_permissions_for_obj_to_user(
+            self.collaborator, document, [PermissionTypes.CRUD]
+        )
+        row = Annotation.objects.create(
+            annotation_label=self.label,
+            document=document,
+            corpus=self.corpus,
+            created_by_extract=self.extract,
+            creator=self.owner,
+            page=1,
+            raw_text="Extract result",
+        )
+        for grant in (
+            PermissionTypes.READ,
+            PermissionTypes.UPDATE,
+            PermissionTypes.DELETE,
+        ):
+            set_permissions_for_obj_to_user(
+                self.collaborator, self.extract, [PermissionTypes.READ, grant]
+            )
+            projected = AnnotationService.get_document_annotations(
+                document.pk, self.collaborator, self.corpus.pk
+            ).get(pk=row.pk)
+            self.assertEqual(
+                projected._can_update,
+                row.user_can(self.collaborator, PermissionTypes.UPDATE),
+            )
+            self.assertEqual(
+                projected._can_delete,
+                row.user_can(self.collaborator, PermissionTypes.DELETE),
+            )
+            self.assertEqual(projected._can_update, grant == PermissionTypes.UPDATE)
+            self.assertEqual(projected._can_delete, grant == PermissionTypes.DELETE)
+
     def test_superuser_has_no_blanket_annotation_permissions(self):
         """A no-grant superuser is authorized like a normal user (scoped admin
         access, 2026-05): no blanket bypass on a private, non-structural

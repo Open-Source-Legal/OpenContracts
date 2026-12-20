@@ -6149,7 +6149,7 @@ class TestGetCorpusDocumentsVisibleToUser(TransactionTestCase):
         ids = set(qs.values_list("id", flat=True))
         self.assertEqual(ids, {self.visible_doc.id, self.private_doc.id})
 
-    def test_extraction_corpus_connection_requires_both_read_permissions(self):
+    def test_corpus_connection_requires_corpus_read_and_shows_all_active_members(self):
         set_permissions_for_obj_to_user(
             self.stranger, self.visible_doc, [PermissionTypes.READ]
         )
@@ -6182,7 +6182,24 @@ class TestGetCorpusDocumentsVisibleToUser(TransactionTestCase):
         )
         self.assertNotIn("errors", allowed)
         edges = allowed["data"]["corpus"]["documents"]["edges"]
-        self.assertEqual([edge["node"]["id"] for edge in edges], [doc_id])
+        private_id = to_global_id("DocumentType", self.private_doc.pk)
+        self.assertCountEqual(
+            [edge["node"]["id"] for edge in edges],
+            [doc_id, private_id, to_global_id("DocumentType", self.caml_doc.pk)],
+        )
+        direct = collaborator.execute(
+            "query($id: ID!) { document(id: $id) { id } }",
+            variable_values={"id": private_id},
+        )
+        self.assertIsNone(direct["data"]["document"])
+        listing = "query($id: String!) { documents(inCorpusWithId: $id) { edges { node { id } } } }"
+        scoped = collaborator.execute(listing, variable_values={"id": corpus_id})
+        self.assertCountEqual(
+            [e["node"]["id"] for e in scoped["data"]["documents"]["edges"]],
+            [doc_id, private_id],
+        )
+        denied = stranger.execute(listing, variable_values={"id": corpus_id})
+        self.assertEqual(denied["data"]["documents"]["edges"], [])
 
     def test_stranger_without_corpus_read_gets_empty(self):
         """A user without corpus READ gets an empty queryset regardless of

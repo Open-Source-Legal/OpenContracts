@@ -33,7 +33,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -119,8 +119,7 @@ def _mutate_MarkNotificationReadMutation(payload_cls, root, info, notification_i
     Port of MarkNotificationReadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, notification_id):
@@ -176,8 +175,7 @@ def _mutate_MarkNotificationUnreadMutation(payload_cls, root, info, notification
     Port of MarkNotificationUnreadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, notification_id):
@@ -233,8 +231,7 @@ def _mutate_MarkAllNotificationsReadMutation(payload_cls, root, info):
     Port of MarkAllNotificationsReadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info):
@@ -281,8 +278,7 @@ def _mutate_DeleteNotificationMutation(payload_cls, root, info, notification_id)
     Port of DeleteNotificationMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, notification_id):

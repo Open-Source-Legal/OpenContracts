@@ -16,7 +16,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import register_type
 from config.graphql.corpus_types import CorpusGroupType
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
@@ -116,8 +116,7 @@ def _mutate_CreateCorpusGroupMutation(
     is_public=False,
 ):
     """Port of CreateCorpusGroupMutation.mutate (issue #2056)."""
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(
@@ -237,8 +236,7 @@ def _mutate_UpdateCorpusGroupMutation(
     is_public=None,
 ):
     """Port of UpdateCorpusGroupMutation.mutate (issue #2056)."""
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(
@@ -376,8 +374,7 @@ def m_update_corpus_group(
 
 def _mutate_DeleteCorpusGroupMutation(payload_cls, root, info, corpus_group_id):
     """Port of DeleteCorpusGroupMutation.mutate (issue #2056)."""
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
     def mutate(root, info, corpus_group_id):

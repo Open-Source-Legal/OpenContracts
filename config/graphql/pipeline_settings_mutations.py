@@ -35,7 +35,7 @@ import strawberry
 from django.core.exceptions import ValidationError
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -43,6 +43,7 @@ from config.graphql.core.scalars import GenericScalar
 from config.graphql.pipeline_types import PipelineSettingsType
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.pipeline.base.settings_schema import get_secret_settings
+from opencontractserver.shared.services.authorization.roles import site_admin
 
 # All pipeline mutations use RateLimits.WRITE_LIGHT (30 requests/minute).
 # This is appropriate for superuser-only admin operations that are
@@ -490,8 +491,7 @@ def _mutate_UpdatePipelineSettingsMutation(
     # @login_required + @graphql_ratelimit(WRITE_LIGHT) — inlined because the
     # mutate stub takes ``payload_cls`` first, breaking the ``(root, info)``
     # calling convention the core decorators expect.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     _write_light_rate_gate(root, info)
 
     from opencontractserver.documents.models import PipelineSettings
@@ -500,7 +500,7 @@ def _mutate_UpdatePipelineSettingsMutation(
     user = info.context.user
 
     # SECURITY: Only superusers can update pipeline settings
-    if not user.is_superuser:
+    if not site_admin(user):
         return payload_cls(
             ok=False,
             message="Only superusers can update pipeline settings.",
@@ -1126,8 +1126,7 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
     """
     # @login_required + @graphql_ratelimit(WRITE_LIGHT) — inlined (see
     # _mutate_UpdatePipelineSettingsMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     _write_light_rate_gate(root, info)
 
     from django.conf import settings as django_settings
@@ -1137,7 +1136,7 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
     user = info.context.user
 
     # SECURITY: Only superusers can reset pipeline settings
-    if not user.is_superuser:
+    if not site_admin(user):
         return payload_cls(
             ok=False,
             message="Only superusers can reset pipeline settings.",
@@ -1240,8 +1239,7 @@ def _mutate_UpdateComponentSecretsMutation(
     """
     # @login_required + @graphql_ratelimit(WRITE_LIGHT) — inlined (see
     # _mutate_UpdatePipelineSettingsMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     _write_light_rate_gate(root, info)
 
     from opencontractserver.documents.models import PipelineSettings
@@ -1249,7 +1247,7 @@ def _mutate_UpdateComponentSecretsMutation(
     user = info.context.user
 
     # SECURITY: Only superusers can update secrets
-    if not user.is_superuser:
+    if not site_admin(user):
         return payload_cls(
             ok=False,
             message="Only superusers can update component secrets.",
@@ -1357,8 +1355,7 @@ def _mutate_DeleteComponentSecretsMutation(payload_cls, root, info, component_pa
     """
     # @login_required + @graphql_ratelimit(WRITE_LIGHT) — inlined (see
     # _mutate_UpdatePipelineSettingsMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     _write_light_rate_gate(root, info)
 
     from opencontractserver.documents.models import PipelineSettings
@@ -1366,7 +1363,7 @@ def _mutate_DeleteComponentSecretsMutation(payload_cls, root, info, component_pa
     user = info.context.user
 
     # SECURITY: Only superusers can delete secrets
-    if not user.is_superuser:
+    if not site_admin(user):
         return payload_cls(
             ok=False,
             message="Only superusers can delete component secrets.",
@@ -1430,8 +1427,7 @@ def _mutate_UpdateToolSecretsMutation(
     """
     # @login_required + @graphql_ratelimit(WRITE_LIGHT) — inlined (see
     # _mutate_UpdatePipelineSettingsMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     _write_light_rate_gate(root, info)
 
     from opencontractserver.constants.tools import TOOL_SETTINGS_PREFIX
@@ -1439,7 +1435,7 @@ def _mutate_UpdateToolSecretsMutation(
 
     user = info.context.user
 
-    if not user.is_superuser:
+    if not site_admin(user):
         return payload_cls(
             ok=False,
             message="Only superusers can update tool secrets.",
@@ -1598,8 +1594,7 @@ def _mutate_DeleteToolSecretsMutation(payload_cls, root, info, tool_key):
     """
     # @login_required + @graphql_ratelimit(WRITE_LIGHT) — inlined (see
     # _mutate_UpdatePipelineSettingsMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     _write_light_rate_gate(root, info)
 
     from opencontractserver.constants.tools import TOOL_SETTINGS_PREFIX
@@ -1607,7 +1602,7 @@ def _mutate_DeleteToolSecretsMutation(payload_cls, root, info, tool_key):
 
     user = info.context.user
 
-    if not user.is_superuser:
+    if not site_admin(user):
         return payload_cls(
             ok=False,
             message="Only superusers can delete tool secrets.",

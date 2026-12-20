@@ -90,12 +90,13 @@ class CoreRelationshipVectorStore(BaseVectorStore):
         - document_id / corpus_id provided but not visible to the user.
         """
         from opencontractserver.documents.models import Document
+        from opencontractserver.shared.services import BaseService
 
         user, user_invalid = self._resolve_user_sync()
         if user_invalid or self._check_idor_sync(user):
             return Relationship.objects.none()
 
-        qs = Relationship.objects.visible_to_user(user).filter(
+        qs = BaseService.filter_visible(Relationship, user).filter(
             relationship_label__text__in=label_texts
         )
 
