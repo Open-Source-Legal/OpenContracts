@@ -264,6 +264,11 @@ class CitationGraphContractTestCase(TransactionTestCase):
         self.doc.save(update_fields=["creator"])
         set_permissions_for_obj_to_user(self.user, self.doc, [])
 
+        # Revoking a direct grant alone leaves corpus READ intact.
+        DocumentPath.objects.filter(document=self.doc, corpus=self.corpus).update(
+            is_current=False
+        )
+
         self._drive(self._finalize_without_retrieving)
 
         self.report.refresh_from_db()
@@ -345,9 +350,12 @@ class CitationGraphContractTestCase(TransactionTestCase):
                     "corpus", "creator", "conversation"
                 ).get
             )(pk=self.report.pk)
-            with patch.object(
-                llms_api.agents, "for_corpus", side_effect=other_worker_factory
-            ), self.assertRaisesRegex(RuntimeError, "worker interrupted"):
+            with (
+                patch.object(
+                    llms_api.agents, "for_corpus", side_effect=other_worker_factory
+                ),
+                self.assertRaisesRegex(RuntimeError, "worker interrupted"),
+            ):
                 await _run_deep_research_async(other_report)
 
             # Appending reloads the shared scratchpad, including the other
