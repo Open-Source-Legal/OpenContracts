@@ -123,6 +123,14 @@ def _bulk_upload_status_from_task_result(
     )
 
 
+def _document_corpus_id(global_id):
+    if global_id is None:
+        return None
+    # Invalid supplied contexts must resolve to an empty scope.
+    pk = from_global_id(global_id)[1]
+    return int(pk) if pk.isdecimal() and len(pk) <= 18 else -1
+
+
 @graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_LIGHT"))
 def _resolve_Query_documents(root, info, **kwargs):
     """PORT: /home/user/oc-graphene-ref/config/ratelimit/decorators.py:57
@@ -145,6 +153,7 @@ def _resolve_Query_documents(root, info, **kwargs):
         info.context.user,
         request=info.context,
         lightweight=True,
+        corpus_id=_document_corpus_id(kwargs.get("in_corpus_with_id")),
         with_doc_label_annotations=requests_doc_type_labels(info._raw_info),
     )
 
@@ -232,6 +241,7 @@ def q_documents(
         info=info,
         args=kwargs,
         node_type_name="DocumentType",
+        document_corpus_id=_document_corpus_id(kwargs.get("in_corpus_with_id")),
         default_manager=Document._default_manager,
         filterset_class=setup_filterset(DocumentFilter),
         filter_args={
@@ -267,6 +277,23 @@ def _resolve_Query_document(root, info, **kwargs):
         cache = {}
         info.context._resolver_cache = cache
 
+    corpus_gid = kwargs.get("corpus_id")
+    if corpus_gid is not None:
+        from opencontractserver.shared.services.authorization.corpuses import (
+            documents_in_corpus,
+        )
+
+        # Never place a scoped result in the standalone lookup cache.
+        try:
+            return documents_in_corpus(
+                Document.objects.filter(pk=int(from_global_id(document_id)[1])),
+                info.context.user,
+                int(from_global_id(corpus_gid)[1]),
+                include_history=True,
+            ).first()
+        except (ValueError, TypeError, OverflowError):
+            return None
+
     doc_cache = cache.setdefault("document", {})
     if document_id in doc_cache:
         return doc_cache[document_id]
@@ -289,8 +316,11 @@ def q_document(
     id: Annotated[
         strawberry.ID | None, strawberry.argument(name="id")
     ] = strawberry.UNSET,
+    corpus_id: Annotated[
+        strawberry.ID | None, strawberry.argument(name="corpusId")
+    ] = strawberry.UNSET,
 ) -> None | (Annotated[DocumentType, strawberry.lazy("config.graphql.document_types")]):
-    kwargs = strip_unset({"id": id})
+    kwargs = strip_unset({"id": id, "corpus_id": corpus_id})
     return _resolve_Query_document(None, info, **kwargs)
 
 
@@ -310,6 +340,7 @@ def _resolve_Query_corpus_document_ids(root, info, in_corpus_with_id, **kwargs):
         info.context.user,
         request=info.context,
         lightweight=True,
+        corpus_id=_document_corpus_id(in_corpus_with_id),
     )
     filter_data: dict[str, Any] = {"in_corpus_with_id": in_corpus_with_id}
     for key in (
@@ -401,15 +432,17 @@ def _resolve_Query_document_stats(root, info, **kwargs):
     # aggregation; counts read scalar columns and don't traverse
     # relations, so paying for prefetches here would be pure waste.
     visible = BaseService.filter_visible(
-        Document, user, request=info.context, lightweight=True
+        Document,
+        user,
+        request=info.context,
+        lightweight=True,
+        corpus_id=_document_corpus_id(kwargs.get("in_corpus_with_id")),
     )
-    filtered = DocumentFilter(data=filter_data, queryset=visible).qs
+    filtered = DocumentFilter(
+        data=filter_data, queryset=visible, request=info.context
+    ).qs
 
-    # ``DocumentFilter.has_label_id`` joins ``doc_annotation`` (one row
-    # per matching annotation), which would inflate ``Count`` and — more
-    # importantly — ``Sum(page_count)`` because ``Sum(distinct=True)``
-    # sums distinct *values*, not distinct *rows*. Re-base the aggregate
-    # on an ``id__in`` subquery so each Document is counted exactly once.
+    # Count each document once even if several related rows match.
     counts = Document.objects.filter(id__in=filtered.values("id")).aggregate(
         total_docs=Count("id"),
         total_pages=Coalesce(Sum("page_count"), 0),

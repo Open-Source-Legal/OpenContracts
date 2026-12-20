@@ -58,7 +58,7 @@ def _resolve_Query_corpus_by_slugs(root, info, user_slug: str, corpus_slug: str)
 
     # Add count annotations for efficient documentCount/annotationCount
     # resolution without N+1 queries. Coalesce ensures 0 instead of NULL.
-    doc_sq, annot_sq = _corpus_count_subqueries()
+    doc_sq, annot_sq = _corpus_count_subqueries(info.context.user)
     qs = qs.annotate(
         _document_count=Coalesce(Subquery(doc_sq), 0),
         _annotation_count=Coalesce(Subquery(annot_sq), 0),
@@ -157,7 +157,12 @@ def _resolve_Query_document_in_corpus_by_slugs(
         path_filter["path_records__is_current"] = True
 
     doc = (
-        BaseService.filter_visible(Document, info.context.user, request=info.context)
+        BaseService.filter_visible(
+            Document,
+            info.context.user,
+            request=info.context,
+            corpus_id=corpus.pk if version_number is None else None,
+        )
         .filter(**path_filter)
         .order_by("pk")
         .first()

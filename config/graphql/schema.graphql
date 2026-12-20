@@ -4048,10 +4048,11 @@ type DocumentType implements Node {
   Flat list of distinct ``DOC_TYPE_LABEL`` annotation labels for this document — the corpus list view's per-card badges. Resolved from a single batched prefetch when the parent ``documents`` resolver opts in via ``requests_doc_type_labels``; falls back to one targeted SELECT per document otherwise. Skipping the Relay connection wrapper avoids the per-document COUNT + SELECT + FK descriptor storm the old ``docAnnotations`` shape forced.
   """
   docTypeLabels: [AnnotationLabelType!]
-  allStructuralAnnotations(annotationIds: [ID!]): [AnnotationType]
+  canCreateAnnotations(corpusId: ID!): Boolean!
+  allStructuralAnnotations(annotationIds: [ID!], corpusId: ID): [AnnotationType]
   allAnnotations(corpusId: ID, analysisId: ID, isStructural: Boolean): [AnnotationType]
   allRelationships(corpusId: ID, analysisId: ID, isStructural: Boolean): [RelationshipType]
-  allStructuralRelationships(relationshipIds: [ID!]): [RelationshipType]
+  allStructuralRelationships(relationshipIds: [ID!], corpusId: ID): [RelationshipType]
   allDocRelationships(corpusId: String): [DocumentRelationshipType]
 
   """Count of document relationships for this document in the given corpus"""
@@ -7828,7 +7829,7 @@ type Query {
   """
   discoverDiscussions(textSearch: String!, limit: Int = 25): [ConversationType]
   documents(offset: Int, before: String, after: String, first: Int, last: Int, description: String, description_Contains: String, id: ID, title: String, title_Contains: String, companySearch: String, hasPdf: Boolean, hasAnnotationsWithIds: String, inCorpusWithId: String, inFolderId: String, hasLabelWithTitle: String, hasLabelWithId: String, textSearch: String, includeCaml: Boolean): DocumentTypeConnection
-  document(id: ID): DocumentType
+  document(id: ID, corpusId: ID): DocumentType
 
   """
   Global IDs of every document matching the given corpus / folder / search filters, ignoring pagination. Powers the document grid's 'Select All' so a bulk remove acts on every matching document, not just the page the virtualized list happens to have loaded. The folder filter is descendant-aware and the same DocumentFilter that backs the paginated ``documents`` connection is applied, so the id set always matches the visible list under identical filters.
