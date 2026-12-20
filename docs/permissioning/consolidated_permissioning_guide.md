@@ -257,9 +257,8 @@ Ordinary inherited writes = Document action AND Corpus action
 
 For Private Annotations AND Relationships (created_by_analysis or created_by_extract):
 Source permission AND the parent rule for the requested action
-(The row's own creator is exempt from the source check — matching the
-queryset gates' Q(creator=user) disjunct and the relationship creator
-short-circuit.)
+The row author is exempt from the source check. Revoking parent access
+also revokes inherited access to the author's annotations and relationships.
 
 For Structural Annotations:
 Document READ Permission = Always Visible (READ-ONLY)
@@ -426,7 +425,7 @@ The two are pinned to agree for READ by the invariant suite (`test_authorization
 | **Extract** | Hybrid | Object permissions | Corpus READ required | Content filtered by doc permissions |
 | **Conversation (CHAT)** | Restrictive | Creator + explicit permissions + public | `is_public` flag | Personal agent chats; NO context inheritance |
 | **Conversation (THREAD)** | Context-based | Base rules + context inheritance | `is_public` flag | Collaborative discussions; inherits from corpus/document |
-| **ChatMessage** | Inherited (Conversation) + Moderator | Parent conversation visibility | Moderator access | See [ChatMessage Visibility](#chatmessage-visibility-moderator-access) |
+| **ChatMessage** | Inherited (Conversation) | Parent conversation visibility | Message author or explicit message READ | See [ChatMessage Visibility](#chatmessage-visibility) |
 | **UserBadge** | Privacy-filtered | Recipient's profile privacy | Corpus membership | Follows recipient's `is_profile_public` |
 | **User** | Privacy-controlled | `is_profile_public` | Corpus membership | Private users visible via shared corpus with > READ |
 | **Note** | Inherited (Doc+Corpus) | Document + corpus visibility | Creator / explicit grants | `NoteManager.user_can` / `NoteQuerySet.visible_to_user` (MIN of doc+corpus) |
@@ -514,7 +513,7 @@ Structural Override = IF structural THEN READ-ONLY (except superuser)
 Privacy Filter = IF created_by_analysis/extract THEN require source permission
 ```
 
-**Note**: The Relationship model (for annotation-to-annotation relationships) has the same privacy fields as Annotation — `created_by_analysis`, `created_by_extract`, `structural`, and `is_public` — and, since the 2026-06 permissioning audit, the same **enforcement**: `RelationshipManager.user_can` recurses into the source object and `RelationshipManager.visible_to_user` carries the matching privacy gate (see `opencontractserver/shared/Managers.py`; parity pinned by `RelationshipAuthorizationInvariantsTestCase`). The row's own **creator** passes the source privacy gate even without source access, mirrored by `Q(creator=user)` in the queryset gate. For annotations, document/corpus permission checks still apply after that source-privacy exemption.
+**Note**: The Relationship model (for annotation-to-annotation relationships) has the same privacy fields as Annotation — `created_by_analysis`, `created_by_extract`, `structural`, and `is_public` — and, since the 2026-06 permissioning audit, the same **enforcement**: `RelationshipManager.user_can` recurses into the source object and `RelationshipManager.visible_to_user` carries the matching privacy gate (see `opencontractserver/shared/Managers.py`; parity pinned by `RelationshipAuthorizationInvariantsTestCase`). The row's own **creator** passes the source privacy gate even without source access, mirrored by `Q(creator=user)` in the queryset gate. Document and corpus permission checks still apply to both types of row.
 
 ##### Annotation Images (`/api/annotations/<id>/images/`)
 
@@ -615,35 +614,12 @@ Moderation Check:
 
 **Implementation**: `ConversationQuerySet.visible_to_user()` in `opencontractserver/conversations/models.py`
 
-#### ChatMessage Visibility (Moderator Access)
+#### ChatMessage Visibility
 
-ChatMessages inherit visibility from their parent conversation via `Conversation.objects.visible_to_user()`. This means messages automatically inherit the bifurcated CHAT/THREAD permission logic. Additionally, moderator access is provided for corpus/document owners.
+A message is visible through a readable conversation. Authenticated users can also read messages they wrote or messages with a direct or group READ grant. The message policy excludes soft-deleted messages.
 
-```
-Visibility Check (ChatMessage.visible_to_user):
-  # Superusers are computed like a normal user (no is_superuser disjunct) —
-  # message visibility is scoped (scoped admin access, 2026-05). NOTE the
-  # moderator conditions below are the owner-based ones (creator/owns-corpus/
-  # owns-document), NOT the broader can_moderate (which includes superuser),
-  # so a superuser does NOT see all messages via this path.
-  can_see_message = message is in VISIBLE conversation (inherits bifurcated logic)
-                    OR user created the message
-                    OR user has explicit permission on the message
-                    OR user can moderate the conversation (owner-based, below)
+Corpus and document owners can read threads under the usual context rules. Ownership and moderation powers do not disclose another user's private chat. A message-only grant leaves the GraphQL `conversation` field null when the parent is private. Mutations check the relevant write permission separately.
 
-Moderator Conditions (for visibility):
-  can_moderate = conversation.creator == user
-                 OR user owns corpus (chat_with_corpus.creator == user)
-                 OR user owns document (chat_with_document.creator == user)
-```
-
-**Key Implementation Details:**
-- Located in `ChatMessageQuerySet.visible_to_user()` (`opencontractserver/conversations/models.py`)
-- **Primary visibility check**: Uses `Conversation.objects.visible_to_user()` to inherit bifurcated permissions
-- Moderators can see ALL messages in conversations they moderate, even without explicit message permissions
-- Mutations like UpdateMessage and DeleteMessage use this visibility check and additionally verify the user has edit/delete permissions (or is a moderator)
-
-**Example - Bifurcated Behavior:**
 ```python
 # Setup: Alice owns corpus, Bob has corpus READ permission
 corpus = Corpus.objects.create(title="Legal Docs", creator=alice)
@@ -666,10 +642,10 @@ visible_to_bob = ChatMessage.objects.visible_to_user(bob)
 assert thread_msg in visible_to_bob  # THREAD inherits corpus visibility
 assert chat_msg not in visible_to_bob  # CHAT is private to creator
 
-# Alice (corpus owner) can see ALL messages as moderator
+# Alice created both conversations.
 visible_to_alice = ChatMessage.objects.visible_to_user(alice)
-assert chat_msg in visible_to_alice  # Moderator access
-assert thread_msg in visible_to_alice  # Moderator access
+assert chat_msg in visible_to_alice
+assert thread_msg in visible_to_alice
 ```
 
 #### CorpusGroup (multi-corpus retrieval bundles)

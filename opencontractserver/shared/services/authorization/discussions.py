@@ -69,10 +69,11 @@ def conversations(rows, user):
 
 
 def messages(rows, user):
-    """Message grants of any kind and ownership are separate from moderator powers."""
+    """A private chat never inherits READ from its document or corpus."""
     from django.db.models import Q
 
     from opencontractserver.conversations.models import Conversation
+    from opencontractserver.types.enums import PermissionTypes as P
 
     from .standard import grant_ids
 
@@ -80,11 +81,8 @@ def messages(rows, user):
     if getattr(user, "is_authenticated", False):
         allowed |= (
             Q(creator=user)
-            | Q(pk__in=grant_ids(rows.model, user, action=None))
-            | Q(pk__in=grant_ids(rows.model, user, groups=True, action=None))
-            | Q(conversation__creator=user)
-            | Q(conversation__chat_with_corpus__creator=user)
-            | Q(conversation__chat_with_document__creator=user)
+            | Q(pk__in=grant_ids(rows.model, user, action=P.READ))
+            | Q(pk__in=grant_ids(rows.model, user, groups=True, action=P.READ))
         )
         rows = rows.distinct()
     return rows.filter(allowed, deleted_at__isnull=True).order_by("created")

@@ -92,15 +92,15 @@ const EmptyNote = styled.p`
 `;
 
 export interface MarkdownDocumentViewerProps {
-  /** Whether the viewer may create/edit annotations (raw mode only). */
-  canEdit: boolean;
+  /** Snapshot or standalone view. Row permissions govern individual actions. */
+  readOnly: boolean;
   canCreate: boolean;
   /** Initial mode; defaults to rendered because reading is the common case. */
   initialMode?: MarkdownViewMode;
 }
 
 export const MarkdownDocumentViewer: React.FC<MarkdownDocumentViewerProps> = ({
-  canEdit,
+  readOnly,
   canCreate,
   initialMode = "rendered",
 }) => {
@@ -151,10 +151,7 @@ export const MarkdownDocumentViewer: React.FC<MarkdownDocumentViewerProps> = ({
           )}
         </RenderedSurface>
       ) : (
-        <TxtAnnotatorWrapper
-          readOnly={!canCreate && !canEdit}
-          allowInput={canCreate}
-        />
+        <TxtAnnotatorWrapper readOnly={readOnly} allowInput={canCreate} />
       )}
     </Layout>
   );

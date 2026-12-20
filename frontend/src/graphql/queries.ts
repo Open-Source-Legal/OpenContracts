@@ -6912,7 +6912,7 @@ export interface CorpusActionExecutionNode {
     fieldset?: { id: string; name: string } | null;
     analyzer?: { id: string; analyzerId: string } | null;
     agentConfig?: { id: string; name: string } | null;
-  };
+  } | null;
   document: {
     id: string;
     title: string;

@@ -18,6 +18,23 @@ def active_paths(corpus_id):
     )
 
 
+def readable_paths(user, corpus_id, *, history=False):
+    """Current live paths need corpus READ. History also needs document READ."""
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document, DocumentPath
+
+    from .standard import readable
+
+    paths = DocumentPath.objects.filter(
+        corpus_id=corpus_id, corpus__in=Corpus.objects.filter(readable(Corpus, user))
+    )
+    if history:
+        return paths.filter(
+            document__in=Document.objects.filter(readable(Document, user))
+        )
+    return paths.filter(is_current=True, is_deleted=False)
+
+
 def check_publication(corpus, *, lock=False):
     """Preflight before enqueue, then repeat under locks at the public transition."""
     from opencontractserver.documents.models import Document, DocumentPath

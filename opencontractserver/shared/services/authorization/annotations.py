@@ -61,6 +61,57 @@ def corpus_for_request(corpus_id, context):
     return _fetch(Corpus.objects, corpus_id, context, "_corpus_instance_cache")
 
 
+def creation_paths(user, corpus_pk):
+    """Annotation creation requires independent document READ and corpus READ + CREATE."""
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document, DocumentPath
+
+    from .standard import authorized, readable
+
+    if not getattr(user, "is_authenticated", False):
+        return DocumentPath.objects.none()
+    return active_paths(corpus_pk).filter(
+        document__in=Document.objects.filter(readable(Document, user)),
+        corpus__in=Corpus.objects.filter(
+            readable(Corpus, user), authorized(Corpus, user, P.CREATE)
+        ),
+    )
+
+
+def can_use_label(user, corpus, label_pk):
+    """Allow a readable label or one supplied by the authorized corpus."""
+    from opencontractserver.annotations.models import AnnotationLabel
+
+    from .standard import readable
+
+    allowed = readable(AnnotationLabel, user)
+    if corpus.label_set_id is not None:
+        allowed |= Q(included_in_labelset=corpus.label_set_id)
+    try:
+        return AnnotationLabel.objects.filter(allowed, pk=label_pk).exists()
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def valid_endpoints(user, document, corpus, ids):
+    """A relationship may link visible annotations in its own document scope."""
+    from opencontractserver.annotations.models import Annotation
+
+    if document is None or corpus is None:
+        return False
+    scope = Q(document=document, corpus=corpus)
+    if document.structural_annotation_set_id is not None:
+        scope |= Q(
+            Q(corpus=corpus) | Q(corpus__isnull=True),
+            document__isnull=True,
+            structural=True,
+            structural_set_id=document.structural_annotation_set_id,
+        )
+    ids = set(ids)
+    visible = Annotation.objects.visible_to_user(user).filter(scope, pk__in=ids)
+    return visible.count() == len(ids)
+
+
 def creation_parents(
     user,
     corpus_pk: int | str,
@@ -68,25 +119,17 @@ def creation_parents(
     *,
     request=None,
 ):
-    """New annotations need independent document READ, corpus READ and CREATE, and a live path."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-    from opencontractserver.shared.services import BaseService
-
-    if not getattr(user, "is_authenticated", False):
+    """Load both authorized parents in one query, without document fan-outs."""
+    try:
+        path = (
+            creation_paths(user, corpus_pk)
+            .filter(document_id=document_pk)
+            .select_related("document", "corpus")
+            .first()
+        )
+    except (ValueError, TypeError, OverflowError):
         return None
-    document = BaseService.get_or_none(Document, document_pk, user, request=request)
-    corpus = BaseService.get_or_none(Corpus, corpus_pk, user, request=request)
-    if document is None or corpus is None:
-        return None
-
-    if BaseService.require_permission(corpus, user, P.CREATE, request=request):
-        return None
-
-    if not active_paths(corpus.pk).filter(document_id=document.pk).exists():
-        return None
-
-    return document, corpus
+    return (path.document, path.corpus) if path is not None else None
 
 
 def parent_rights(
@@ -179,6 +222,30 @@ def project_rights(user, read, create, update, delete, comment):
     )
 
 
+def row_rights(row, user, context):
+    """Effective grants for authorized rows returned without a queryset projection.
+
+    This includes mutation payloads. Guardian grants on an annotation do not
+    confer write permission on its parents.
+    """
+    if row.document_id is None:
+        # Shared structure was authorized through a scoped document listing.
+        if not row.structural:
+            return Rights()
+        admin = bool(getattr(user, "is_superuser", False))
+        return Rights(read=True, update=admin, delete=admin)
+    parents = parent_rights(user, row.document_id, row.corpus_id, context)
+    if row.structural:
+        admin = bool(getattr(user, "is_superuser", False))
+        return parents._replace(update=admin, delete=admin)
+    if row.created_by_analysis_id or row.created_by_extract_id:
+        return parents._replace(
+            update=parents.update and row.user_can(user, P.UPDATE, request=context),
+            delete=parents.delete and row.user_can(user, P.DELETE, request=context),
+        )
+    return parents
+
+
 def can_access_row(
     manager,
     user,
@@ -189,7 +256,7 @@ def can_access_row(
     include_group_permissions=True,
     request=None,
 ):
-    """A relationship author bypasses parents. An annotation author bypasses only the source."""
+    """Authors remain subject to parent permissions, including after revocation."""
     from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 
     user = resolve_user_for_user_can(user)
@@ -211,8 +278,6 @@ def can_access_row(
         P.PUBLISH,
         P.PERMISSION,
     )
-    if owner and relationship:
-        return True
 
     if not owner and not structural:
         for field in ("created_by_analysis", "created_by_extract"):
@@ -246,12 +311,23 @@ def document_rows(
 
     direct = Q(document_id=document.pk)
     if corpus_id is None:
-        direct &= Q(structural=True)
+        from opencontractserver.corpuses.models import Corpus
+
+        from .standard import readable
+
+        scope = Q(corpus__isnull=True) | Q(
+            corpus__in=Corpus.objects.filter(readable(Corpus, user))
+        )
+        direct &= Q(structural=True) & scope
     else:
+        scope = Q(corpus__isnull=True) | Q(corpus_id=corpus_id)
         direct &= Q(corpus_id=corpus_id)
     if document.structural_annotation_set_id:
         direct |= Q(
-            structural=True, structural_set_id=document.structural_annotation_set_id
+            scope,
+            document__isnull=True,
+            structural=True,
+            structural_set_id=document.structural_annotation_set_id,
         )
     rows = model.objects.filter(direct, source_visible(user))
     if structural is not None:
@@ -259,6 +335,48 @@ def document_rows(
     if not analysis_id:
         return rows.filter(analysis__isnull=True)
     return rows.filter(analysis__in=visible_analyses_for(user).filter(pk=analysis_id))
+
+
+def corpus_rows(model, user, corpus_id):
+    """Direct rows belong to this corpus. Shared structure needs a live member."""
+    from opencontractserver.documents.models import Document
+
+    from .corpuses import documents_in_corpus
+    from .sources import source_visible
+
+    documents = documents_in_corpus(Document.objects.all(), user, corpus_id)
+    qs = model.objects.filter(
+        Q(corpus_id=corpus_id, document_id__in=documents)
+        | Q(
+            Q(corpus_id=corpus_id) | Q(corpus__isnull=True),
+            structural=True,
+            document__isnull=True,
+            structural_set_id__in=documents.values("structural_annotation_set_id"),
+        )
+    )
+
+    return qs.filter(source_visible(user))
+
+
+def attached_corpus_annotations(user, corpus_id):
+    """Document badges/counts include legacy standalone rows only with direct READ."""
+    from opencontractserver.annotations.models import Annotation
+    from opencontractserver.documents.models import Document
+
+    from .sources import source_visible
+    from .standard import readable
+
+    return Annotation.objects.filter(
+        Q(corpus_id=corpus_id)
+        | Q(
+            corpus__isnull=True,
+            document__in=Document.objects.filter(readable(Document, user)),
+        ),
+        source_visible(user),
+        document__path_records__corpus_id=corpus_id,
+        document__path_records__is_current=True,
+        document__path_records__is_deleted=False,
+    )
 
 
 def browse_annotations(rows, user):
@@ -293,7 +411,7 @@ def browse_relationships(rows, user):
     from .sources import source_visible
 
     return without_deleted_documents(rows).filter(
-        owned_or_readable_parents(user), source_visible(user)
+        readable_parents(user), source_visible(user)
     )
 
 
@@ -311,8 +429,8 @@ def readable_feedback(model, user):
     return readable(model, user, include_groups=False) | Exists(annotation)
 
 
-def owned_or_readable_parents(user, *, include_groups=True):
-    """Notes and relationships allow their author or a reader of both parents."""
+def readable_parents(user, *, include_groups=True):
+    """A relationship requires current access to both parents."""
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
@@ -324,17 +442,16 @@ def owned_or_readable_parents(user, *, include_groups=True):
             readable(model, user, include_groups=include_groups)
         )
 
-    allowed = (Q(document__in=visible(Document)) | member_of_row_corpus()) & (
+    return (Q(document__in=visible(Document)) | member_of_row_corpus()) & (
         Q(corpus__isnull=True) | Q(corpus__in=visible(Corpus))
     )
-    if getattr(user, "is_authenticated", False):
-        allowed |= Q(creator=user)
-    return allowed
 
 
 def readable_notes(user, *, include_groups=True):
-    allowed = owned_or_readable_parents(user, include_groups=include_groups)
-    if not getattr(user, "is_authenticated", False):
+    allowed = readable_parents(user, include_groups=include_groups)
+    if getattr(user, "is_authenticated", False):
+        allowed |= Q(creator=user)
+    else:
         allowed &= Q(is_public=True)
     return allowed
 

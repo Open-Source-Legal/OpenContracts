@@ -44,6 +44,7 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import BigInt, GenericScalar
 from config.graphql.filters import AnnotationFilter
@@ -387,7 +388,7 @@ def _resolve_ConversationType_all_messages(root, info, **kwargs):
 
     Port of ConversationType.resolve_all_messages
     """
-    return root.chat_messages.all()
+    return visible_model_queryset(root.chat_messages.all(), info)
 
 
 def _resolve_ConversationType_user_vote(root, info, **kwargs):
@@ -1099,7 +1100,9 @@ def _resolve_MessageType_agent_configuration(root, info, **kwargs):
     Port of MessageType.resolve_agent_configuration
     """
     # Resolve agent_configuration field.
-    return root.agent_configuration
+    return resolve_visible_fk(
+        root, info, "agent_configuration_id", "AgentConfigurationType"
+    )
 
 
 def _resolve_MessageType_mentioned_resources(root, info, **kwargs):
@@ -1140,11 +1143,13 @@ class MessageType(Node):
     )
     created: datetime.datetime = strawberry.field(name="created", default=None)
     modified: datetime.datetime = strawberry.field(name="modified", default=None)
-    conversation: ConversationType = strawberry.field(
+
+    @strawberry.field(
         name="conversation",
         description="The conversation to which this chat message belongs",
-        default=None,
     )
+    def conversation(self, info: strawberry.Info) -> ConversationType | None:
+        return resolve_visible_fk(self, info, "conversation_id", "ConversationType")
 
     @strawberry.field(
         name="msgType", description="The type of message (SYSTEM, HUMAN, or LLM)"
@@ -1928,14 +1933,7 @@ class MessageType(Node):
 
 
 def _get_node_MessageType(info, pk):
-    """Permission-aware node resolution for the singular ``chatMessage(id:)``
-    field (IDOR guard). The graphene resolver was ``@login_required`` +
-    ``BaseService.get_or_none(ChatMessage, ...)``; ``get_or_none`` already
-    filters to caller-visible rows (anonymous/unauthorised callers get None →
-    standard not-found), so a forged ``base64("MessageType:<id>")`` can no
-    longer fetch arbitrary private conversation messages. Without this hook,
-    ``get_node_from_global_id`` falls back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single MessageType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -1948,6 +1946,7 @@ register_type(
     MessageType,
     model=ChatMessage,
     get_node=_get_node_MessageType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2053,7 +2052,22 @@ class ModerationActionType(Node):
         return _resolve_ModerationActionType_can_rollback(self, info, **kwargs)
 
 
-register_type("ModerationActionType", ModerationActionType, model=ModerationAction)
+def _get_queryset_ModerationActionType(queryset, info):
+    from opencontractserver.shared.services.authorization.discussions import (
+        moderation_history,
+    )
+
+    if not getattr(info.context.user, "is_authenticated", False):
+        return queryset.none()
+    return moderation_history(queryset, info.context.user)
+
+
+register_type(
+    "ModerationActionType",
+    ModerationActionType,
+    model=ModerationAction,
+    get_queryset=_get_queryset_ModerationActionType,
+)
 
 
 ModerationActionTypeConnection = make_connection_types(

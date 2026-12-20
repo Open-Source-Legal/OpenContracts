@@ -80,6 +80,8 @@ def assignments(rows, user):
     """The legacy assignment directory includes both sides of each assignment."""
     from .roles import site_admin
 
+    if not getattr(user, "is_authenticated", False):
+        return rows.none()
     if site_admin(user):
         return rows
     return rows.filter(Q(assignor=user) | Q(assignee=user))

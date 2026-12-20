@@ -55,6 +55,39 @@ def extract_details(user, corpus_id=None):
     return source_details(visible_extracts_for(user), user, "corpus", corpus_id)
 
 
+def analysis_details(user, corpus_id=None):
+    return source_details(
+        visible_analyses_for(user), user, "analyzed_corpus", corpus_id
+    )
+
+
+def analysis_rows(rows, user, *, corpus_id=None):
+    """Rows expose their non-null document and the output of exactly one source."""
+    from opencontractserver.documents.models import Document
+
+    return rows.filter(
+        Q(analysis__in=analysis_details(user, corpus_id), extract__isnull=True)
+        | Q(extract__in=extract_details(user, corpus_id), analysis__isnull=True),
+        document__in=Document.objects.filter(readable(Document, user)),
+    )
+
+
+def datacell_details(rows, user):
+    """Standalone cells expose a non-null document, plus a source or metadata schema."""
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+
+    manual = Q(extract__isnull=True) & (
+        Q(column__fieldset__corpus__isnull=True)
+        | Q(column__fieldset__corpus__in=Corpus.objects.filter(readable(Corpus, user)))
+    )
+    return rows.filter(
+        readable(rows.model, user),
+        manual | Q(extract__in=extract_details(user)),
+        document__in=Document.objects.filter(readable(Document, user)),
+    )
+
+
 def extract_annotation_ids(user, extract_id, document_id):
     from opencontractserver.extracts.models import Datacell
 

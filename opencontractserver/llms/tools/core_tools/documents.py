@@ -106,13 +106,17 @@ def search_corpus_documents(
     from opencontractserver.corpuses.services import CorpusDocumentService
 
     # Only active membership supplies READ. Trash still needs independent access.
-    visible_docs = CorpusDocumentService.get_corpus_documents(user, corpus)
+    visible_paths = Q(
+        is_deleted=False,
+        document__in=CorpusDocumentService.get_corpus_documents(user, corpus),
+    )
     if include_deleted:
-        visible_docs = (
-            visible_docs
-            | CorpusDocumentService.get_corpus_documents_visible_to_user(
+        # A live path and a deleted alias can point to the same document.
+        visible_paths |= Q(
+            is_deleted=True,
+            document__in=CorpusDocumentService.get_corpus_documents_visible_to_user(
                 user, corpus, include_deleted=True
-            )
+            ),
         )
 
     capped_limit = clamp_limit(
@@ -123,10 +127,8 @@ def search_corpus_documents(
     # corpus, so drive the listing off the current paths of the visible docs
     # (an empty visible set simply yields an empty result set).
     path_qs = DocumentPath.objects.filter(
-        corpus=corpus, is_current=True, document__in=visible_docs
+        visible_paths, corpus=corpus, is_current=True
     ).select_related("document", "folder")
-    if not include_deleted:
-        path_qs = path_qs.filter(is_deleted=False)
     if folder_id is not None:
         path_qs = path_qs.filter(folder_id=folder_id)
     if query and query.strip():

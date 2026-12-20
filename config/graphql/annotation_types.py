@@ -47,6 +47,7 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.filters import (
@@ -356,13 +357,18 @@ class AnnotationType(Node):
     ) -> None | Annotated[ExtractType, strawberry.lazy("config.graphql.extract_types")]:
         return resolve_visible_fk(self, info, "created_by_extract_id", "ExtractType")
 
-    corpus_action: None | (
-        Annotated[CorpusActionType, strawberry.lazy("config.graphql.agent_types")]
-    ) = strawberry.field(
+    @strawberry.field(
         name="corpusAction",
         description="If set, this annotation was created by a corpus action agent",
-        default=None,
     )
+    def corpus_action(
+        self, info: strawberry.Info
+    ) -> (
+        None
+        | Annotated[CorpusActionType, strawberry.lazy("config.graphql.agent_types")]
+    ):
+        return resolve_visible_fk(self, info, "corpus_action_id", "CorpusActionType")
+
     structural: bool = strawberry.field(name="structural", default=None)
 
     @strawberry.field(
@@ -1050,13 +1056,10 @@ def _get_queryset_AnnotationType(queryset, info):
     # so the join is added here regardless of which path produced the qs.
     fk_joins = ("annotation_label", "corpus")
 
-    # The query optimizer adds ``_can_*`` annotations and has already
-    # filtered for visibility — don't re-filter.
-    if (
-        hasattr(queryset, "query")
-        and queryset.query.annotations
-        and any(key.startswith("_can_") for key in queryset.query.annotations)
-    ):
+    # Document and corpus services already checked the exact scope. Global
+    # browse cannot resolve shared structural sets through corpus membership.
+    annotations = getattr(getattr(queryset, "query", None), "annotations", {})
+    if "_can_read" in annotations or "_authorized_annotation_corpus" in annotations:
         return queryset.select_related(*fk_joins)
 
     # Otherwise apply ``visible_to_user`` via the service layer
@@ -1418,11 +1421,7 @@ class AnnotationLabelType(Node):
 
 
 def _get_node_AnnotationLabelType(info, pk):
-    """Permission-aware node resolution for the singular ``annotationLabel(id:)``
-    field (IDOR guard). Returns None when absent OR not visible, matching the
-    graphene ``filter_visible`` resolver; without it ``get_node_from_global_id``
-    would fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single AnnotationLabelType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -1435,6 +1434,7 @@ register_type(
     AnnotationLabelType,
     model=AnnotationLabel,
     get_node=_get_node_AnnotationLabelType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -1673,11 +1673,7 @@ class LabelSetType(Node):
 
 
 def _get_node_LabelSetType(info, pk):
-    """Permission-aware node resolution for the singular ``labelset(id:)``
-    field (IDOR guard). Returns None when absent OR not visible, matching the
-    graphene ``filter_visible`` resolver; without it ``get_node_from_global_id``
-    would fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single LabelSetType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -1690,6 +1686,7 @@ register_type(
     LabelSetType,
     model=LabelSet,
     get_node=_get_node_LabelSetType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2069,14 +2066,7 @@ class RelationshipType(Node):
 
 
 def _get_node_RelationshipType(info, pk):
-    """Permission-aware node resolution for the singular ``relationship(id:)``
-    field (IDOR guard). Mirrors the graphene resolver's
-    ``BaseService.filter_visible(Relationship, ...).get(id=pk)``: returns None
-    when the object is absent OR not visible to the caller, which surfaces as
-    the standard not-found error and never leaks existence across the
-    permission boundary. Without this hook, ``get_node_from_global_id`` falls
-    back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single RelationshipType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -2089,6 +2079,7 @@ register_type(
     RelationshipType,
     model=Relationship,
     get_node=_get_node_RelationshipType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2341,9 +2332,13 @@ class NoteType(Node):
     ) -> None | Annotated[CorpusType, strawberry.lazy("config.graphql.corpus_types")]:
         return resolve_visible_fk(self, info, "corpus_id", "CorpusType")
 
-    document: Annotated[
-        DocumentType, strawberry.lazy("config.graphql.document_types")
-    ] = strawberry.field(name="document", default=None)
+    @strawberry.field(name="document")
+    def document(
+        self, info: strawberry.Info
+    ) -> (
+        None | Annotated[DocumentType, strawberry.lazy("config.graphql.document_types")]
+    ):
+        return resolve_visible_fk(self, info, "document_id", "DocumentType")
 
     @strawberry.field(name="annotation")
     def annotation(self, info: strawberry.Info) -> AnnotationType | None:
@@ -2497,7 +2492,16 @@ class NoteRevisionType(Node):
     created: datetime.datetime = strawberry.field(name="created", default=None)
 
 
-register_type("NoteRevisionType", NoteRevisionType, model=NoteRevision)
+def _get_queryset_NoteRevisionType(queryset, info):
+    return queryset.filter(note__in=BaseService.filter_visible(Note, info.context.user))
+
+
+register_type(
+    "NoteRevisionType",
+    NoteRevisionType,
+    model=NoteRevision,
+    get_queryset=_get_queryset_NoteRevisionType,
+)
 
 
 NoteRevisionTypeConnection = make_connection_types(

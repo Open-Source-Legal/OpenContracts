@@ -16,6 +16,7 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { toast } from "react-toastify";
 import { renderHook, act } from "../../../../test-utils/renderHook";
 import { MockedProvider, MockedResponse } from "@apollo/client/testing";
 import { Provider } from "jotai";
@@ -978,6 +979,47 @@ describe("AnnotationHooks", () => {
   });
 
   describe("useDeleteAnnotation", () => {
+    it("keeps annotations and relations untouched when deletion is denied", async () => {
+      const cleanup = vi.fn(() => ({
+        data: { removeRelationships: { ok: true } },
+      }));
+      const { result } = renderHook(
+        () => ({ del: useDeleteAnnotation(), state: usePdfAnnotations() }),
+        {
+          wrapper: buildWrapper({
+            initialAnnotations: [makeSpan("ann-A"), makeSpan("ann-B")],
+            initialRelations: [makeRelation("rel-1", ["ann-A"], ["ann-B"])],
+            mocks: [
+              {
+                request: {
+                  query: REQUEST_DELETE_ANNOTATION,
+                  variables: { annotationId: "ann-A" },
+                },
+                result: { data: { removeAnnotation: { ok: false } } },
+              },
+              {
+                request: {
+                  query: REQUEST_REMOVE_RELATIONSHIPS,
+                  variables: { relationshipIds: ["rel-1"] },
+                },
+                result: cleanup,
+              },
+            ],
+          }),
+        }
+      );
+
+      await act(async () => {
+        await result.current.del("ann-A");
+      });
+
+      expect(result.current.state.pdfAnnotations.annotations).toHaveLength(2);
+      expect(result.current.state.pdfAnnotations.relations).toHaveLength(1);
+      expect(cleanup).not.toHaveBeenCalled();
+      expect(toast.error).toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
     it("removes the annotation and the relations where it's the sole source/target", async () => {
       const annA = makeSpan("ann-A");
       const annB = makeSpan("ann-B");
@@ -1082,6 +1124,9 @@ describe("AnnotationHooks", () => {
         result.current.state.pdfAnnotations.annotations.map((a) => a.id).sort()
       ).toEqual(["ann-B", "ann-C"]);
       expect(result.current.state.pdfAnnotations.relations).toHaveLength(1);
+      expect(
+        result.current.state.pdfAnnotations.relations[0].sourceIds
+      ).toEqual(["ann-C"]);
     });
 
     it("short-circuits without a selected corpus/document", async () => {

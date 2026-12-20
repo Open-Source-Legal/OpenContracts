@@ -15,8 +15,7 @@ from django.db.models import Count, QuerySet
 
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.sources import (
-    source_details,
-    visible_analyses_for,
+    analysis_details,
 )
 
 if TYPE_CHECKING:
@@ -52,11 +51,7 @@ class AnalysisService(BaseService):
                 ``user_can`` so Tier-2 request-scoped permission caching applies.
         """
         try:
-            row = (
-                source_details(visible_analyses_for(user), user, "analyzed_corpus")
-                .filter(pk=analysis_id)
-                .first()
-            )
+            row = analysis_details(user).filter(pk=analysis_id).first()
         except (TypeError, ValueError, OverflowError):
             return False, None
         return row is not None, row
@@ -79,9 +74,7 @@ class AnalysisService(BaseService):
             context: Optional GraphQL context (``info.context``) threaded into
                 ``user_can`` so Tier-2 request-scoped permission caching applies.
         """
-        qs = source_details(
-            visible_analyses_for(user), user, "analyzed_corpus", corpus_id
-        )
+        qs = analysis_details(user, corpus_id)
         qs = (
             qs.select_related("analyzer", "analyzed_corpus", "creator")
             .prefetch_related("analyzed_documents")
@@ -99,36 +92,20 @@ class AnalysisService(BaseService):
         """
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.documents.models import Document
-        from opencontractserver.types.enums import PermissionTypes
 
-        # Start with all annotations in the analysis
-        qs = Annotation.objects.filter(analysis=analysis)
-
-        if document_id:
-            # Filter to specific document if requested
-            qs = qs.filter(document_id=document_id)
-
-            # Check document permission
-            # scoped admin access, 2026-05: admins computed like a normal user
-            try:
-                doc = Document.objects.get(id=document_id)
-                if not doc.user_can(user, PermissionTypes.READ):
-                    return Annotation.objects.none()
-            except Document.DoesNotExist:
-                return Annotation.objects.none()
+        # An analysis can reference annotations rooted in another private
+        # source. Require both source visibility and independent document READ.
+        documents = cls.filter_visible(Document, user, lightweight=True)
+        if document_id is not None:
+            documents = documents.filter(pk=document_id)
         else:
-            # Filter to only documents user can read
-            # scoped admin access, 2026-05: admins computed like a normal user
-            readable_doc_ids = list(
-                Document.objects.visible_to_user(user)
-                .filter(id__in=analysis.analyzed_documents.values("id"))
-                .values_list("id", flat=True)
+            documents = documents.filter(
+                pk__in=analysis.analyzed_documents.values("pk")
             )
-
-            if not readable_doc_ids:
-                return Annotation.objects.none()
-
-            qs = qs.filter(document_id__in=readable_doc_ids)
+        qs = cls.filter_visible(Annotation, user).filter(
+            analysis__in=analysis_details(user).filter(pk=analysis.pk),
+            document__in=documents,
+        )
 
         # Optimize query
         qs = (

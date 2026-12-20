@@ -44,6 +44,7 @@ def _apply_document_prefetches(
     user: Any,
     lightweight: bool = False,
     with_doc_label_annotations: bool = False,
+    corpus_id: int | str | None = None,
 ) -> QuerySet:
     """Apply Document-specific select_related/prefetch_related optimizations.
 
@@ -88,13 +89,18 @@ def _apply_document_prefetches(
 
         queryset = track_permission_prefetches(queryset, user.id)
 
-    if not lightweight:
-        from opencontractserver.annotations.models import Annotation
+    if not lightweight or with_doc_label_annotations:
+        from opencontractserver.annotations.models import DOC_TYPE_LABEL, Annotation
 
+        annotations = Annotation.objects.visible_to_user(user)
+        if corpus_id is not None:
+            annotations = annotations.filter(corpus_id=corpus_id)
+
+    if not lightweight:
         queryset = queryset.prefetch_related(
             Prefetch(
                 "doc_annotations",
-                queryset=Annotation.objects.select_related(
+                queryset=annotations.select_related(
                     "annotation_label", "corpus", "analysis", "creator"
                 ),
                 to_attr="_prefetched_doc_annotations",
@@ -105,12 +111,10 @@ def _apply_document_prefetches(
             "notes",
         )
     elif with_doc_label_annotations:
-        from opencontractserver.annotations.models import DOC_TYPE_LABEL, Annotation
-
         queryset = queryset.prefetch_related(
             Prefetch(
                 "doc_annotations",
-                queryset=Annotation.objects.filter(
+                queryset=annotations.filter(
                     annotation_label__label_type=DOC_TYPE_LABEL
                 ).select_related("annotation_label", "corpus"),
                 to_attr="_prefetched_doc_annotations",
@@ -371,6 +375,7 @@ class DocumentManager(BaseVisibilityManager):
             user,
             lightweight,
             with_doc_label_annotations=with_doc_label_annotations,
+            corpus_id=corpus_id,
         )
 
     def search_by_embedding(

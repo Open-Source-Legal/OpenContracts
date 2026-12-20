@@ -41,6 +41,7 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.filters import AnnotationFilter
@@ -459,6 +460,7 @@ register_type(
     ResearchReportType,
     model=ResearchReport,
     get_node=_get_node_ResearchReportType,
+    get_queryset=visible_model_queryset,
 )
 
 

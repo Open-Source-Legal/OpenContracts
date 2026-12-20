@@ -178,9 +178,8 @@ class ChatMessageQuerySet(SoftDeleteQuerySet):
     QuerySet for ChatMessage model with vector search capabilities.
     Combines soft-delete filtering with vector similarity search.
 
-    IMPORTANT: This queryset extends visibility to include moderator access.
-    Users who are moderators of a conversation (via can_moderate()) can see
-    all messages in that conversation, even without explicit message permissions.
+    Messages inherit the conversation's visibility. Message authors and
+    explicit READ grantees may also read an individual message.
     """
 
     EMBEDDING_RELATED_NAME = "embedding_set"

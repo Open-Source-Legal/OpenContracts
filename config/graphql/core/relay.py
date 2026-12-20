@@ -145,13 +145,27 @@ def type_name_for_instance(instance: Any) -> str | None:
     return None
 
 
+def visible_model_queryset(queryset: QuerySet, info: Any) -> QuerySet:
+    """Intersect a connection with the model manager's READ scope.
+
+    Some models only implement visibility on the manager. Preserve the incoming
+    relation, ordering and annotations even when that manager starts a new query.
+    """
+    from opencontractserver.shared.services.base import BaseService
+
+    visible = BaseService.filter_visible(
+        queryset.model, info.context.user, request=info.context
+    )
+    return queryset.filter(pk__in=visible.values("pk"))
+
+
 def apply_type_get_queryset(type_name: str, queryset: Any, info: Any) -> Any:
-    """Apply the registered per-type ``get_queryset`` hook (graphene-django's
-    ``DjangoObjectType.get_queryset``) if one exists."""
+    """Every model connection must explicitly declare how its rows are authorized."""
     entry = _TYPE_REGISTRY.get(type_name)
-    if entry is not None and entry.get_queryset is not None:
-        return entry.get_queryset(queryset, info)
-    return queryset
+    if entry is None or entry.get_queryset is None or entry.model is not queryset.model:
+        logger.error("Missing or mismatched queryset policy for %s", type_name)
+        return queryset.none()
+    return entry.get_queryset(queryset, info)
 
 
 # --------------------------------------------------------------------------- #
@@ -181,30 +195,8 @@ def get_node_from_global_id(
 ) -> Any:
     """Relay node fetch matching graphene-django's ``relay.Node.Field``.
 
-    Mirrors ``graphene_django.types.DjangoObjectType.get_node`` semantics —
-    the resolver graphene used for every ``relay.Node.Field(XType)`` in the
-    old schema:
-
-    * A type with a **custom ``get_node`` hook** (registered from a graphene
-      ``get_node`` override — e.g. ``CorpusType`` which ported
-      ``OpenContractsNode``'s permission-aware fetch, or ``ExtractType`` /
-      ``AnalysisType`` / ``ConversationType``) uses that hook.
-    * Otherwise the DEFAULT path applies the type's registered
-      ``get_queryset`` (the permission filter for types that define one; the
-      identity manager for types that don't) and fetches by pk — **exactly**
-      graphene-django's ``cls.get_queryset(model._default_manager, info)
-      .get(pk=id)``. This is deliberately NOT a blanket
-      ``BaseService.get_or_none``: graphene left types WITHOUT a
-      ``get_queryset`` resolving unfiltered by pk here, with per-field
-      resolvers enforcing visibility, and over-filtering this path silently
-      changed that contract (issue surfaced by
-      ``test_mentions.test_permission_enforcement_corpus``). Types whose
-      *singular* ``xxx(id:)`` lookup must stay permission-scoped instead
-      register an explicit ``get_node`` hook (the first bullet) — e.g.
-      ``MessageType`` now routes ``chatMessage(id:)`` through
-      ``BaseService.get_or_none`` (``_get_node_MessageType``), closing a
-      pre-existing unfiltered-``.get(pk)`` IDOR; ``test_singular_node_idor``
-      asserts every model-backed singular target carries such a hook.
+    A custom node policy takes precedence. Otherwise use exactly the same
+    visibility scope as connections. Missing policies deny access.
 
     Returns the instance, or raises the model's ``DoesNotExist`` with a
     unified (IDOR-safe) message. Malformed pks (a global id passed where a
@@ -576,6 +568,11 @@ def resolve_django_connection(
 
             raise ValidationError(filterset.form.errors.as_json())
 
+    if node_type_name == "DocumentType" and isinstance(iterable, QuerySet):
+        from config.graphql.custom_resolvers import project_document_capabilities
+
+        iterable = project_document_capabilities(iterable, info)
+
     relay_args = {
         key: value
         for key, value in args.items()
@@ -631,10 +628,7 @@ def resolve_visible_fk(
         return None
     entry = _TYPE_REGISTRY.get(node_type_name)
     if entry is None or entry.model is None:
-        # Unregistered / non-model target — fall back to the plain attribute.
-        return getattr(
-            root, fk_id_attr[:-3] if fk_id_attr.endswith("_id") else fk_id_attr, None
-        )
+        return None
     try:
         if entry.get_node_for_fk is not None:
             # FK-traversal-specific hook — safe to cache per-request even
@@ -651,8 +645,6 @@ def resolve_visible_fk(
                 node_type_name, entry.model._default_manager.get_queryset(), info
             )
             return queryset.filter(pk=fk_pk).first()
-        # No visibility hook on the target — parity with graphene's unfiltered
-        # default resolver.
-        return entry.model._default_manager.filter(pk=fk_pk).first()
+        return None
     except (ValueError, TypeError, OverflowError):
         return None

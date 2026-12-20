@@ -8,6 +8,7 @@ from django.db.models import (
     Prefetch,
     Q,
     QuerySet,
+    Value,
 )
 
 from opencontractserver.constants.annotations import (
@@ -392,37 +393,11 @@ class AnnotationService(BaseService):
             QuerySet of annotations with permission filtering applied
         """
         from opencontractserver.annotations.models import Annotation
-        from opencontractserver.documents.models import Document
-        from opencontractserver.shared.services.authorization.corpuses import (
-            documents_in_corpus,
+        from opencontractserver.shared.services.authorization.annotations import (
+            corpus_rows,
         )
 
-        documents = documents_in_corpus(Document.objects.all(), user, corpus_id)
-        qs = Annotation.objects.filter(
-            Q(corpus_id=corpus_id, document_id__in=documents)
-            | Q(
-                structural=True,
-                structural_set_id__in=documents.values("structural_annotation_set_id"),
-            )
-        )
-
-        # Apply privacy filtering for created_by_* fields. Applies to ALL
-        # users including superusers (scoped admin access, 2026-05): an admin
-        # only sees analysis-/extract-private annotations it can actually
-        # reach. The shared builders honour user- AND group-level guardian
-        # grants (parity with ``user_can``'s privacy recursion) and encode
-        # the anonymous rules (public analyses only; never extracts).
-        #
-        # Intentionally UNCONDITIONAL — no ``if not user.is_anonymous``
-        # guard. The old guard skipped privacy filtering entirely for
-        # anonymous viewers, leaking analysis-/extract-private annotations
-        # on public corpora (2026-06 audit). Anonymous handling lives inside
-        # the shared gate.
-        from opencontractserver.utils.source_visibility import (
-            apply_source_privacy_gate,
-        )
-
-        qs = apply_source_privacy_gate(qs, user)
+        qs = corpus_rows(Annotation, user, corpus_id)
 
         # Apply optional filters
         if structural is not None:
@@ -430,13 +405,9 @@ class AnnotationService(BaseService):
         if analysis_isnull is not None:
             qs = qs.filter(analysis__isnull=analysis_isnull)
 
-        # NOTE: intentionally returns an UNANNOTATED queryset — no
-        # pre-computed ``_can_*`` values (unlike ``get_document_annotations``,
-        # where one (doc, corpus) pair covers every row). A corpus-wide
-        # listing spans many documents with differing effective permissions,
-        # so per-row ``myPermissions`` falls back to
-        # ``AnnotatePermissionsForReadMixin``'s standard resolution.
-        return qs.distinct()
+        # Relay must retain this checked scope for shared sets. A non-selected
+        # alias survives queryset cloning without projecting any write grants.
+        return qs.alias(_authorized_annotation_corpus=Value(corpus_id)).distinct()
 
     @classmethod
     def structural_document_prefetch(

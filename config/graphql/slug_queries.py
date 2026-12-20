@@ -58,7 +58,7 @@ def _resolve_Query_corpus_by_slugs(root, info, user_slug: str, corpus_slug: str)
 
     # Add count annotations for efficient documentCount/annotationCount
     # resolution without N+1 queries. Coalesce ensures 0 instead of NULL.
-    doc_sq, annot_sq = _corpus_count_subqueries()
+    doc_sq, annot_sq = _corpus_count_subqueries(info.context.user)
     qs = qs.annotate(
         _document_count=Coalesce(Subquery(doc_sq), 0),
         _annotation_count=Coalesce(Subquery(annot_sq), 0),

@@ -584,7 +584,7 @@ class RelationshipServiceTestCase(TestCase):
         self.corpus = Corpus.objects.create(
             title="Test Corpus", creator=self.owner, is_public=False
         )
-        self.corpus.add_document(document=self.doc1, user=self.owner)
+        self.doc1, _, _ = self.corpus.add_document(document=self.doc1, user=self.owner)
 
         # Create labels
         self.token_label = AnnotationLabel.objects.create(
@@ -1898,6 +1898,18 @@ class DocumentPermissionFilterQueryCountTestCase(TestCase):
 
         from opencontractserver.analyzer.services import AnalysisService
 
+        # Independent document access does not disclose private analyses.
+        self.assertFalse(
+            AnalysisService.get_analysis_annotations(
+                self.analysis, self.reader
+            ).exists()
+        )
+        set_permissions_for_obj_to_user(
+            self.reader, self.corpus, [PermissionTypes.READ]
+        )
+        set_permissions_for_obj_to_user(
+            self.reader, self.analysis, [PermissionTypes.READ]
+        )
         with CaptureQueriesContext(connection) as captured:
             qs = AnalysisService.get_analysis_annotations(self.analysis, self.reader)
             returned_ids = sorted(qs.values_list("id", flat=True))

@@ -54,6 +54,34 @@ class TestSearchCorpusDocuments(TestCase):
         )
         self.invoice = _add_doc(self.corpus, self.user, "Invoice 2024.pdf")
 
+    def test_deleted_alias_requires_independent_read_even_with_live_path(self):
+        set_permissions_for_obj_to_user(
+            self.other_user, self.corpus, [PermissionTypes.READ]
+        )
+        DocumentPath.objects.create(
+            document=self.invoice,
+            corpus=self.corpus,
+            creator=self.user,
+            path="/private-alias.pdf",
+            folder=self.folder,
+            is_deleted=True,
+            version_number=1,
+        )
+
+        def aliases():
+            return search_corpus_documents(
+                corpus_id=self.corpus.pk,
+                user_id=self.other_user.pk,
+                include_deleted=True,
+                query="private-alias",
+            )
+
+        self.assertEqual(aliases(), [])
+        set_permissions_for_obj_to_user(
+            self.other_user, self.invoice, [PermissionTypes.READ]
+        )
+        self.assertEqual([row["path"] for row in aliases()], ["/private-alias.pdf"])
+
     def test_lists_all_documents_without_query(self):
         results = search_corpus_documents(
             corpus_id=self.corpus.id, user_id=self.user.id

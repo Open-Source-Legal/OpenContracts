@@ -42,6 +42,7 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import JSONString
 from config.graphql.filters import AnnotationFilter
@@ -126,9 +127,12 @@ class CorpusActionType(Node):
 
     disabled: bool = strawberry.field(name="disabled", default=None)
     run_on_all_corpuses: bool = strawberry.field(name="runOnAllCorpuses", default=None)
-    source_template: CorpusActionTemplateType | None = strawberry.field(
-        name="sourceTemplate", default=None
-    )
+
+    @strawberry.field(name="sourceTemplate")
+    def source_template(self, info: strawberry.Info) -> CorpusActionTemplateType | None:
+        return resolve_visible_fk(
+            self, info, "source_template_id", "CorpusActionTemplateType"
+        )
 
     @strawberry.field(
         name="executions",
@@ -508,7 +512,24 @@ class CorpusActionType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-register_type("CorpusActionType", CorpusActionType, model=CorpusAction)
+def _visible_corpus_action_rows(queryset, info):
+    """Actions and executions expose their non-null parent corpus."""
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.shared.services.base import BaseService
+
+    return visible_model_queryset(queryset, info).filter(
+        corpus__in=BaseService.filter_visible(
+            Corpus, info.context.user, request=info.context
+        )
+    )
+
+
+register_type(
+    "CorpusActionType",
+    CorpusActionType,
+    model=CorpusAction,
+    get_queryset=_visible_corpus_action_rows,
+)
 
 
 CorpusActionTypeConnection = make_connection_types(
@@ -554,11 +575,13 @@ class CorpusActionExecutionType(Node):
     )
     created: datetime.datetime = strawberry.field(name="created", default=None)
     modified: datetime.datetime = strawberry.field(name="modified", default=None)
-    corpus_action: CorpusActionType = strawberry.field(
+
+    @strawberry.field(
         name="corpusAction",
         description="The corpus action configuration that was executed",
-        default=None,
     )
+    def corpus_action(self, info: strawberry.Info) -> CorpusActionType | None:
+        return resolve_visible_fk(self, info, "corpus_action_id", "CorpusActionType")
 
     @strawberry.field(
         name="document",
@@ -652,11 +675,14 @@ class CorpusActionExecutionType(Node):
         kwargs = strip_unset({})
         return _resolve_CorpusActionExecutionType_affected_objects(self, info, **kwargs)
 
-    agent_result: AgentActionResultType | None = strawberry.field(
+    @strawberry.field(
         name="agentResult",
         description="Detailed agent result (for agent actions only)",
-        default=None,
     )
+    def agent_result(self, info: strawberry.Info) -> AgentActionResultType | None:
+        return resolve_visible_fk(
+            self, info, "agent_result_id", "AgentActionResultType"
+        )
 
     @strawberry.field(
         name="extract", description="Extract created (for fieldset actions only)"
@@ -716,7 +742,10 @@ class CorpusActionExecutionType(Node):
 
 
 register_type(
-    "CorpusActionExecutionType", CorpusActionExecutionType, model=CorpusActionExecution
+    "CorpusActionExecutionType",
+    CorpusActionExecutionType,
+    model=CorpusActionExecution,
+    get_queryset=_visible_corpus_action_rows,
 )
 
 
@@ -856,12 +885,7 @@ class AgentConfigurationType(Node):
 
 
 def _get_node_AgentConfigurationType(info, pk):
-    """Permission-aware node resolution for the singular ``agent(id:)`` field
-    (IDOR guard). Mirrors the graphene resolver's
-    ``AgentConfigurationService.get_agent_by_id(user, pk, request=...)`` — which
-    returns None for both not-found and not-permitted callers — instead of the
-    UNFILTERED ``.get(pk=pk)`` fallback in ``get_node_from_global_id``.
-    """
+    """Resolve a single AgentConfigurationType through its visibility policy."""
     if pk is None:
         return None
     from opencontractserver.agents.services import AgentConfigurationService
@@ -876,6 +900,7 @@ register_type(
     AgentConfigurationType,
     model=AgentConfiguration,
     get_node=_get_node_AgentConfigurationType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -917,11 +942,13 @@ class AgentActionResultType(Node):
     )
     created: datetime.datetime = strawberry.field(name="created", default=None)
     modified: datetime.datetime = strawberry.field(name="modified", default=None)
-    corpus_action: CorpusActionType = strawberry.field(
+
+    @strawberry.field(
         name="corpusAction",
         description="The corpus action that triggered this execution",
-        default=None,
     )
+    def corpus_action(self, info: strawberry.Info) -> CorpusActionType | None:
+        return resolve_visible_fk(self, info, "corpus_action_id", "CorpusActionType")
 
     @strawberry.field(
         name="document",
@@ -1121,7 +1148,12 @@ class AgentActionResultType(Node):
         return _resolve_AgentActionResultType_duration_seconds(self, info, **kwargs)
 
 
-register_type("AgentActionResultType", AgentActionResultType, model=AgentActionResult)
+register_type(
+    "AgentActionResultType",
+    AgentActionResultType,
+    model=AgentActionResult,
+    get_queryset=visible_model_queryset,
+)
 
 
 AgentActionResultTypeConnection = make_connection_types(
@@ -1193,8 +1225,18 @@ class CorpusActionTemplateType(Node):
     )
 
 
+def _get_queryset_CorpusActionTemplateType(queryset, info):
+    # Templates are a system catalog for authenticated users.
+    if not getattr(info.context.user, "is_authenticated", False):
+        return queryset.none()
+    return queryset
+
+
 register_type(
-    "CorpusActionTemplateType", CorpusActionTemplateType, model=CorpusActionTemplate
+    "CorpusActionTemplateType",
+    CorpusActionTemplateType,
+    model=CorpusActionTemplate,
+    get_queryset=_get_queryset_CorpusActionTemplateType,
 )
 
 

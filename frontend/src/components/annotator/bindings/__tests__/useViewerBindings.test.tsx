@@ -292,6 +292,27 @@ describe("useViewerBindings: props", () => {
     expect(latest.labelDisplay).toBe("always");
   });
 
+  it.each([true, false])(
+    "keeps DELETE independent of CREATE and UPDATE (readOnly=%s)",
+    (readOnly) => {
+      setup({ readOnly }, (store) => {
+        store.set(rawPermissionsAtom, ["read_document", "remove_document"]);
+        store.set(corpusStateAtom, (prev) => ({
+          ...prev,
+          myPermissions: [PermissionTypes.CAN_REMOVE],
+          annotationCreationDocumentId: null,
+        }));
+      });
+      const [edit, remove] = latest.annotationActions!;
+      const row = {
+        meta: tokenAnnotation("a", [PermissionTypes.CAN_REMOVE]),
+      } as never;
+      expect(latest.onCreateAnnotation).toBeUndefined();
+      expect(edit.isVisible!(row)).toBe(false);
+      expect(remove.isVisible!(row)).toBe(!readOnly);
+    }
+  );
+
   it("offers Edit and Delete by the annotation's own permissions", () => {
     setup();
     const [edit, remove] = latest.annotationActions!;

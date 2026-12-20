@@ -35,7 +35,6 @@ from typing import Annotated, Any, cast
 import strawberry
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
-from django.db.models import QuerySet
 from graphql import GraphQLError
 
 from config.graphql import enums
@@ -48,6 +47,7 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.custom_resolvers import resolve_doc_annotations_optimized
@@ -71,6 +71,7 @@ from opencontractserver.documents.models import (
     DocumentSummaryRevision,
     IngestionSource,
 )
+from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
@@ -100,9 +101,8 @@ def _current_path_for_corpus(document, info, corpus_pk):
     key = (document.id, str(corpus_pk))
     if key not in cache:
         cache[key] = (
-            DocumentPath.objects.filter(
-                document_id=document.id, corpus_id=corpus_pk, is_current=True
-            )
+            readable_paths(info.context.user, corpus_pk)
+            .filter(document_id=document.pk)
             .order_by("-created")
             .first()
         )
@@ -112,11 +112,13 @@ def _current_path_for_corpus(document, info, corpus_pk):
 def _dedupe_doc_type_labels(annotations: Any) -> list[Any]:
     # A document can carry multiple DOC_TYPE_LABEL annotations sharing the same
     # label; the badge UI shows each label once, so dedupe by label pk.
+    from opencontractserver.annotations.models import DOC_TYPE_LABEL
+
     seen: set[int] = set()
     labels: list[Any] = []
     for ann in annotations:
         label = ann.annotation_label
-        if label is None or label.pk in seen:
+        if label is None or label.label_type != DOC_TYPE_LABEL or label.pk in seen:
             continue
         seen.add(label.pk)
         labels.append(label)
@@ -236,20 +238,11 @@ def _resolve_DocumentType_processing_error(root, info):
 
 def _resolve_DocumentType_summary_revisions(root, info, corpus_id):
     """Returns all revisions for this document's summary in a specific corpus, ordered by version."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import DocumentSummaryRevision
-
     _, corpus_pk = from_global_id(corpus_id)
-    # Verify user can access the corpus before returning summary data.
-    if (
-        not BaseService.filter_visible(Corpus, info.context.user, request=info.context)
-        .filter(pk=corpus_pk)
-        .exists()
-    ):
-        return DocumentSummaryRevision.objects.none()
-    return DocumentSummaryRevision.objects.filter(
+    rows = DocumentSummaryRevision.objects.filter(
         document_id=root.pk, corpus_id=corpus_pk
-    ).order_by("version")
+    )
+    return _get_queryset_DocumentSummaryRevisionType(rows, info).order_by("version")
 
 
 def _resolve_DocumentType_doc_annotations(root, info, **kwargs):
@@ -258,30 +251,19 @@ def _resolve_DocumentType_doc_annotations(root, info, **kwargs):
 
 
 def _resolve_DocumentType_doc_type_labels(root, info):
-    from opencontractserver.annotations.models import DOC_TYPE_LABEL
-    from opencontractserver.annotations.services import AnnotationService
+    from opencontractserver.annotations.models import DOC_TYPE_LABEL, Annotation
 
-    prefetched = getattr(root, "_prefetched_doc_annotations", None)
-    if prefetched is not None:
-        # ``_apply_document_prefetches`` already filtered to DOC_TYPE_LABEL
-        # and ``select_related``-cached ``annotation_label``.
-        return _dedupe_doc_type_labels(prefetched)
-
-    # Fallback path: ``DocumentType`` accessed outside the corpus-list
-    # batch (e.g. ``node(id:)``). Push ``label_type == DOC_TYPE_LABEL``
-    # into SQL via the service queryset — ``structural=True`` is not
-    # usable because imported DOC_TYPE_LABEL annotations are created with
-    # ``Annotation.structural`` defaulting to False.
-    fallback_qs = (
-        AnnotationService.get_document_annotations(
-            document_id=root.id,
-            user=getattr(info.context, "user", None),
-            context=info.context,
+    annotations = getattr(root, "_prefetched_doc_annotations", None)
+    if annotations is None:
+        annotations = (
+            BaseService.filter_visible(
+                Annotation, info.context.user, request=info.context
+            )
+            .filter(document_id=root.pk, annotation_label__label_type=DOC_TYPE_LABEL)
+            .select_related("annotation_label")
         )
-        .filter(annotation_label__label_type=DOC_TYPE_LABEL)
-        .select_related("annotation_label")
-    )
-    return _dedupe_doc_type_labels(fallback_qs)
+    # The full document prefetch also contains span and token annotations.
+    return _dedupe_doc_type_labels(annotations)
 
 
 def _resolve_DocumentType_all_structural_annotations(
@@ -548,13 +530,17 @@ def _resolve_DocumentType_version_number(root, info, corpus_id):
 
 
 def _resolve_DocumentType_has_version_history(root, info):
-    """Check if document has a parent (i.e., multiple versions exist).
-
-    Uses ``parent_id`` rather than ``parent`` so the check costs zero
-    queries — reading ``self.parent`` would fetch the entire parent
-    ``Document`` row per document (an N+1 on list views).
-    """
-    return root.parent_id is not None
+    """Only disclose a prior version if the caller can read it."""
+    if root.parent_id is None:
+        return False
+    projected = getattr(root, "_has_visible_parent", None)
+    if projected is not None:
+        return projected
+    return (
+        BaseService.filter_visible(Document, info.context.user, lightweight=True)
+        .filter(pk=root.parent_id)
+        .exists()
+    )
 
 
 def _resolve_DocumentType_version_count(root, info):
@@ -686,9 +672,10 @@ def _resolve_DocumentType_path_history(root, info, corpus_id):
     # resolved from memory — avoids the per-node ``.parent`` query that
     # produced an N+1 over the history depth.
     path_records = list(
-        DocumentPath.objects.filter(
-            document__version_tree_id=root.version_tree_id, corpus_id=corpus_pk
-        ).order_by("created")
+        readable_paths(info.context.user, corpus_pk, history=True)
+        .filter(document__version_tree_id=root.version_tree_id)
+        .select_related("folder", "creator")
+        .order_by("created")
     )
     records_by_id = {pr.id: pr for pr in path_records}
 
@@ -698,16 +685,9 @@ def _resolve_DocumentType_path_history(root, info, corpus_id):
     move_count = 0
 
     for path_record in path_records:
-        # Resolve predecessor from the in-memory index (None for roots).
-        # Fall back to the ``.parent`` FK only for the rare legacy chain
-        # whose parent points at a record outside this version-tree slice
-        # (pre-isolation add_document replacements) — preserves exact action
-        # inference without reintroducing the per-node N+1 on normal data.
-        previous = None
-        if path_record.parent_id:
-            previous = records_by_id.get(path_record.parent_id)
-            if previous is None:
-                previous = path_record.parent
+        # A hidden predecessor must not influence the event or trigger an
+        # unfiltered lazy FK lookup.
+        previous = records_by_id.get(path_record.parent_id)
         # Single source of truth for action inference (shared with
         # ``versioning.get_path_history`` and ``DocumentPathType``).
         action = path_record.infer_action(previous)
@@ -772,32 +752,20 @@ def _resolve_DocumentType_corpus_versions(root, info, corpus_id):
     if cache_key in cache:
         return cache[cache_key]
 
-    # Subquery: only documents in this version tree the user can see.
-    visible_version_docs = (
-        BaseService.filter_visible(Document, info.context.user, request=info.context)
-        .filter(version_tree_id=root.version_tree_id)
-        .only("pk")
+    paths = readable_paths(info.context.user, corpus_pk, history=True).filter(
+        document__version_tree_id=root.version_tree_id
     )
 
     # delete_document() creates a tombstone (is_current=True, is_deleted=True)
     # but leaves the previous path record with is_deleted=False.
     # Exclude version_numbers that have a deleted current path.
-    deleted_version_numbers = DocumentPath.objects.filter(
-        corpus_id=corpus_pk,
-        document__version_tree_id=root.version_tree_id,
+    deleted_version_numbers = paths.filter(
         is_current=True,
         is_deleted=True,
     ).values("version_number")
 
-    # Non-deleted paths whose document passes visibility,
-    # excluding versions that are soft-deleted via tombstone.
-    # select_related("document") is needed only for slug access.
     path_records = (
-        DocumentPath.objects.filter(
-            document__in=visible_version_docs,
-            corpus_id=corpus_pk,
-            is_deleted=False,
-        )
+        paths.filter(is_deleted=False)
         .exclude(version_number__in=deleted_version_numbers)
         .select_related("document")
         .order_by("version_number", "-created")
@@ -2197,18 +2165,21 @@ class DocumentType(Node):
         info: strawberry.Info,
         corpus_id: Annotated[strawberry.ID, strawberry.argument(name="corpusId")],
     ) -> bool:
+        from config.graphql.custom_resolvers import creation_corpus_id
         from opencontractserver.shared.services.authorization.annotations import (
-            creation_parents,
+            creation_paths,
         )
 
+        pk = creation_corpus_id(corpus_id)
+        if pk is None:
+            return False
+        projected = getattr(self, f"_can_create_annotations_{pk}", None)
+        if projected is not None:
+            return projected
         return (
-            creation_parents(
-                info.context.user,
-                from_global_id(corpus_id)[1],
-                cast(Document, self).pk,
-                request=info.context,
-            )
-            is not None
+            creation_paths(info.context.user, pk)
+            .filter(document_id=cast(Document, self).pk)
+            .exists()
         )
 
     @strawberry.field(name="allStructuralAnnotations")
@@ -2866,8 +2837,17 @@ class DocumentAnalysisRowType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
+def _get_queryset_DocumentAnalysisRowType(queryset, info):
+    from opencontractserver.shared.services.authorization.sources import analysis_rows
+
+    return analysis_rows(queryset, info.context.user)
+
+
 register_type(
-    "DocumentAnalysisRowType", DocumentAnalysisRowType, model=DocumentAnalysisRow
+    "DocumentAnalysisRowType",
+    DocumentAnalysisRowType,
+    model=DocumentAnalysisRow,
+    get_queryset=_get_queryset_DocumentAnalysisRowType,
 )
 
 
@@ -2936,7 +2916,7 @@ def _get_queryset_DocumentRelationshipType(queryset, info):
     # Check if permissions were already handled by the relationship service.
     # The service adds _can_read, _can_create, etc. annotations.
     if hasattr(queryset, "query") and queryset.query.annotations:
-        if any(key.startswith("_can_") for key in queryset.query.annotations):
+        if "_can_read" in queryset.query.annotations:
             return queryset
 
     # Fall back to service-based permission filtering.
@@ -2948,7 +2928,7 @@ def _get_queryset_DocumentRelationshipType(queryset, info):
     user = info.context.user
     return DocumentRelationshipService.get_visible_relationships(
         user, request=info.context
-    )
+    ).filter(pk__in=queryset.values("pk"))
 
 
 register_type(
@@ -3129,22 +3109,12 @@ def _get_queryset_DocumentPathType(queryset, info):
         Document, info.context.user, request=info.context
     ).values("id")
 
-    if issubclass(type(queryset), QuerySet):
-        return queryset.filter(
-            corpus_id__in=visible_corpus_ids,
-            document_id__in=visible_document_ids,
-            is_current=True,
-            is_deleted=False,
-        )
-    elif "RelatedManager" in str(type(queryset)):
-        return queryset.all().filter(
-            corpus_id__in=visible_corpus_ids,
-            document_id__in=visible_document_ids,
-            is_current=True,
-            is_deleted=False,
-        )
-    else:
-        return queryset
+    return queryset.filter(
+        corpus_id__in=visible_corpus_ids,
+        document_id__in=visible_document_ids,
+        is_current=True,
+        is_deleted=False,
+    )
 
 
 register_type(
@@ -3205,18 +3175,11 @@ class IngestionSourceType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_queryset_IngestionSourceType(queryset, info):
-    """Only show sources owned by the current user, shared, or public."""
-    return BaseService.filter_visible(
-        IngestionSource, info.context.user, request=info.context
-    )
-
-
 register_type(
     "IngestionSourceType",
     IngestionSourceType,
     model=IngestionSource,
-    get_queryset=_get_queryset_IngestionSourceType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -3267,10 +3230,21 @@ class DocumentSummaryRevisionType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
+def _get_queryset_DocumentSummaryRevisionType(queryset, info):
+    from opencontractserver.corpuses.models import Corpus
+
+    user = info.context.user
+    return queryset.filter(
+        document__in=BaseService.filter_visible(Document, user, lightweight=True),
+        corpus__in=BaseService.filter_visible(Corpus, user),
+    )
+
+
 register_type(
     "DocumentSummaryRevisionType",
     DocumentSummaryRevisionType,
     model=DocumentSummaryRevision,
+    get_queryset=_get_queryset_DocumentSummaryRevisionType,
 )
 
 

@@ -56,9 +56,7 @@ class DocumentActionsService(BaseService):
             - extracts: list of Extract objects
             - analysis_rows: list of DocumentAnalysisRow objects
         """
-        from opencontractserver.analyzer.services import AnalysisService
         from opencontractserver.corpuses.models import CorpusAction
-        from opencontractserver.documents.models import DocumentAnalysisRow
         from opencontractserver.extracts.services import ExtractService
 
         result: dict[str, list[Any]] = {
@@ -86,16 +84,7 @@ class DocumentActionsService(BaseService):
         # Filter to extracts that include this document
         result["extracts"] = list(visible_extracts.filter(documents=document_id))
 
-        # Get analysis rows
-        # Filter to analyses user can see, then get their rows for this document
-        visible_analyses = AnalysisService.get_visible_analyses(
-            user, corpus_id=corpus_id, context=request
-        )
-        result["analysis_rows"] = list(
-            DocumentAnalysisRow.objects.filter(
-                document_id=document_id, analysis__in=visible_analyses
-            ).select_related("analysis", "analysis__analyzer")
-        )
+        result["analysis_rows"] = list(cls._analysis_rows(user, document_id, corpus_id))
 
         return result
 
@@ -183,18 +172,23 @@ class DocumentActionsService(BaseService):
         Returns:
             QuerySet of DocumentAnalysisRow objects
         """
-        from opencontractserver.analyzer.services import AnalysisService
         from opencontractserver.documents.models import DocumentAnalysisRow
 
         if not parent_rights(user, document_id, corpus_id, request).read:
             return DocumentAnalysisRow.objects.none()
 
-        # Get visible analyses
-        visible_analyses = AnalysisService.get_visible_analyses(
-            user, corpus_id=corpus_id, context=request
+        return cls._analysis_rows(user, document_id, corpus_id)
+
+    @staticmethod
+    def _analysis_rows(user, document_id, corpus_id):
+        from opencontractserver.documents.models import DocumentAnalysisRow
+        from opencontractserver.shared.services.authorization.sources import (
+            analysis_rows,
         )
 
-        # Get rows for this document from visible analyses
-        return DocumentAnalysisRow.objects.filter(
-            document_id=document_id, analysis__in=visible_analyses
-        ).select_related("analysis", "analysis__analyzer")
+        rows = DocumentAnalysisRow.objects.filter(
+            document_id=document_id, analysis__isnull=False
+        )
+        return analysis_rows(rows, user, corpus_id=corpus_id).select_related(
+            "analysis", "analysis__analyzer"
+        )

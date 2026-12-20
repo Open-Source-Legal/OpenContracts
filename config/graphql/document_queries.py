@@ -438,13 +438,11 @@ def _resolve_Query_document_stats(root, info, **kwargs):
         lightweight=True,
         corpus_id=_document_corpus_id(kwargs.get("in_corpus_with_id")),
     )
-    filtered = DocumentFilter(data=filter_data, queryset=visible).qs
+    filtered = DocumentFilter(
+        data=filter_data, queryset=visible, request=info.context
+    ).qs
 
-    # ``DocumentFilter.has_label_id`` joins ``doc_annotation`` (one row
-    # per matching annotation), which would inflate ``Count`` and — more
-    # importantly — ``Sum(page_count)`` because ``Sum(distinct=True)``
-    # sums distinct *values*, not distinct *rows*. Re-base the aggregate
-    # on an ``id__in`` subquery so each Document is counted exactly once.
+    # Count each document once even if several related rows match.
     counts = Document.objects.filter(id__in=filtered.values("id")).aggregate(
         total_docs=Count("id"),
         total_pages=Coalesce(Sum("page_count"), 0),

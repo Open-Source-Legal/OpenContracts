@@ -36,7 +36,7 @@ export const DocumentViewerTestWrapper: React.FC<
     <DocumentViewer
       fileType={fileType}
       viewState={viewState}
-      canEdit={canEdit}
+      readOnly={!canEdit}
       canCreate={canEdit}
       containerWidth={containerWidth}
       containerRefCallback={() => {}}

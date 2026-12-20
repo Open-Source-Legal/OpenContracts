@@ -50,7 +50,6 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.filters import AnnotationFilter
 from opencontractserver.agents.models import AgentConfiguration
-from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import (
     Corpus,
     CorpusAction,
@@ -157,30 +156,15 @@ def _resolve_CorpusType_folders(root, info):
 
 
 def _resolve_CorpusType_annotations(root, info, **kwargs):
-    """
-    Custom resolver for annotations field that properly computes permissions.
-    Uses AnnotationService to ensure permission flags are set.
-    """
-    from opencontractserver.annotations.models import Annotation
     from opencontractserver.annotations.services import AnnotationService
 
-    user = getattr(info.context, "user", None)
-
-    # Get all document IDs in this corpus via DocumentPath. Corpus READ is
-    # already gated by the parent query that resolved ``root`` — see the
-    # equivalent note in ``_resolve_CorpusType_documents`` below. The internal
-    # helper avoids the deprecated user-facing wrapper's runtime warning.
-    document_ids = root._get_active_documents().values_list("id", flat=True)
-
-    # Collect annotations for all documents with proper permission computation
-    all_annotations = Annotation.objects.none()
-    for doc_id in document_ids:
-        annotations = AnnotationService.get_document_annotations(
-            document_id=doc_id, user=user, corpus_id=root.id
+    return AnnotationService.get_corpus_annotations(
+        root.pk, info.context.user, analysis_isnull=True, context=info.context
+    ).prefetch_related(
+        AnnotationService.structural_document_prefetch(
+            user=info.context.user, corpus_id=root.pk
         )
-        all_annotations = all_annotations | annotations
-
-    return all_annotations.distinct()
+    )
 
 
 def _resolve_CorpusType_all_annotation_summaries(root, info, **kwargs):
@@ -188,7 +172,11 @@ def _resolve_CorpusType_all_annotation_summaries(root, info, **kwargs):
     analysis_id = kwargs.get("analysis_id", None)
     label_types = kwargs.get("label_types", None)
 
-    annotation_set = root.annotations.all()
+    from opencontractserver.annotations.services import AnnotationService
+
+    annotation_set = AnnotationService.get_corpus_annotations(
+        root.pk, info.context.user, context=info.context
+    )
 
     if label_types and isinstance(label_types, list):
         logger.info(f"Filter to label_types: {label_types}")
@@ -219,7 +207,12 @@ def _resolve_CorpusType_documents(root, info, **kwargs):
 
 
 def _resolve_CorpusType_applied_analyzer_ids(root, info):
-    return list(root.analyses.all().values_list("analyzer_id", flat=True).distinct())
+    from opencontractserver.analyzer.services import AnalysisService
+
+    analyses = AnalysisService.get_visible_analyses(
+        info.context.user, corpus_id=root.pk
+    )
+    return list(analyses.order_by().values_list("analyzer_id", flat=True).distinct())
 
 
 def _resolve_CorpusType_description_revisions(root, info):
@@ -322,12 +315,11 @@ def _resolve_CorpusType_annotation_count(root, info):
     """
     if hasattr(root, "_annotation_count") and root._annotation_count is not None:
         return root._annotation_count
-    from opencontractserver.documents.models import DocumentPath
+    from opencontractserver.shared.services.authorization.annotations import (
+        attached_corpus_annotations,
+    )
 
-    doc_ids = DocumentPath.objects.filter(
-        corpus=root, is_current=True, is_deleted=False
-    ).values_list("document_id", flat=True)
-    return Annotation.objects.filter(document_id__in=doc_ids).count()
+    return attached_corpus_annotations(info.context.user, root.pk).distinct().count()
 
 
 @strawberry.type(name="CorpusType")
@@ -1966,7 +1958,13 @@ class CorpusCategoryType(Node):
         return _resolve_CorpusCategoryType_corpus_count(self, info, **kwargs)
 
 
-register_type("CorpusCategoryType", CorpusCategoryType, model=CorpusCategory)
+# Corpus categories are a public system taxonomy.
+register_type(
+    "CorpusCategoryType",
+    CorpusCategoryType,
+    model=CorpusCategory,
+    get_queryset=lambda rows, info: rows,
+)
 
 
 CorpusCategoryTypeConnection = make_connection_types(

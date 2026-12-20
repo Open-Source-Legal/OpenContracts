@@ -87,11 +87,20 @@ class RelationshipService(BaseService):
             analysis_id=analysis_id,
         )
 
+        # Use the same endpoint scope for filters and returned edges. This
+        # preserves shared structural rows and excludes private source data.
+        visible_annotations = AnnotationService.get_document_annotations(
+            document_id,
+            user,
+            corpus_id=corpus_id,
+            analysis_id=analysis_id,
+            check_current_version=document.is_current,
+            context=context,
+        )
         if pages:
-            # Filter relationships where source or target annotations are on specified pages
+            on_pages = visible_annotations.filter(page__in=pages)
             qs = qs.filter(
-                Q(source_annotations__page__in=pages)
-                | Q(target_annotations__page__in=pages)
+                Q(source_annotations__in=on_pages) | Q(target_annotations__in=on_pages)
             ).distinct()
 
         if extract_id is not None:
@@ -99,9 +108,9 @@ class RelationshipService(BaseService):
                 extract_annotation_ids,
             )
 
-            datacell_annotation_ids = extract_annotation_ids(
-                user, extract_id, document_id
-            )
+            datacell_annotation_ids = visible_annotations.filter(
+                pk__in=extract_annotation_ids(user, extract_id, document_id)
+            ).values("pk")
             if strict_extract_mode:
                 # Both source and target must be in extract
                 qs = qs.filter(
@@ -115,26 +124,10 @@ class RelationshipService(BaseService):
                     | Q(target_annotations__id__in=datacell_annotation_ids)
                 )
 
-        endpoints: list[str | Prefetch] = [
-            "source_annotations__annotation_label",
-            "target_annotations__annotation_label",
+        endpoints = [
+            Prefetch(field, queryset=visible_annotations)
+            for field in ("source_annotations", "target_annotations")
         ]
-        if not document.is_current:
-            # Historical viewers need their original endpoints. The general
-            # annotation connection hides superseded paths, so prefetch with
-            # the same document/corpus/privacy gate as the historical viewer.
-            visible_annotations = AnnotationService.get_document_annotations(
-                document_id,
-                user,
-                corpus_id=corpus_id,
-                analysis_id=analysis_id,
-                check_current_version=False,
-                context=context,
-            )
-            endpoints = [
-                Prefetch(field, queryset=visible_annotations)
-                for field in ("source_annotations", "target_annotations")
-            ]
 
         # Optimize with prefetches and annotate with computed permissions
         qs = (
@@ -210,38 +203,12 @@ class RelationshipService(BaseService):
         Corpus READ supplies access to current member documents.
         Separate analysis and extract restrictions still apply.
         """
-        from opencontractserver.annotations.models import (
-            Relationship,
-            StructuralAnnotationSet,
-        )
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.corpuses.services import CorpusDocumentService
-        from opencontractserver.utils.source_visibility import (
-            apply_source_privacy_gate,
+        from opencontractserver.annotations.models import Relationship
+        from opencontractserver.shared.services.authorization.annotations import (
+            corpus_rows,
         )
 
-        try:
-            corpus = Corpus.objects.visible_to_user(user).get(id=corpus_id)
-        except Corpus.DoesNotExist:
-            return Relationship.objects.none()
-
-        doc_ids = CorpusDocumentService.get_corpus_documents(
-            user=user, corpus=corpus, include_deleted=False
-        ).values_list("id", flat=True)
-
-        set_ids = StructuralAnnotationSet.objects.filter(
-            documents__in=doc_ids
-        ).values_list("id", flat=True)
-
-        qs = Relationship.objects.filter(
-            Q(corpus_id=corpus_id)
-            | Q(document_id__in=doc_ids)
-            | Q(structural=True, structural_set_id__in=set_ids)
-        )
-        # Privacy gate (2026-06 audit): MCP runs with a user context, so
-        # analysis-/extract-private relationships must not surface here any
-        # more than in the document-view listing.
-        qs = apply_source_privacy_gate(qs, user)
+        qs = corpus_rows(Relationship, user, corpus_id)
         if structural is not None:
             qs = qs.filter(structural=structural)
         return qs.distinct()

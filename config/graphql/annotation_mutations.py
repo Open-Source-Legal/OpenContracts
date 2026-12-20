@@ -69,7 +69,9 @@ from opencontractserver.constants.annotations import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.annotations import (
-    creation_parents as _resolve_annotation_parents,
+    can_use_label,
+    creation_parents,
+    valid_endpoints,
 )
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
@@ -193,9 +195,7 @@ def _create_geographic_annotation(
     if not raw_text or not raw_text.strip():
         return False, "raw_text must not be empty", None
 
-    parents = _resolve_annotation_parents(
-        user, corpus_pk, document_pk, request=info.context
-    )
+    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
     if parents is None:
         return False, _ANNOTATION_PARENT_NOT_FOUND_MSG, None
     document, corpus = parents
@@ -254,13 +254,6 @@ def _create_geographic_annotation(
             data=annotation_data,
         )
         annotation.save()
-        set_permissions_for_obj_to_user(
-            user,
-            annotation,
-            [PermissionTypes.CRUD],
-            is_new=True,
-            request=info.context,
-        )
 
     return True, message, annotation
 
@@ -549,10 +542,8 @@ def _mutate_AddAnnotation(
                 ok=False, annotation=None, message=_format_link_url_error(exc)
             )
 
-    parents = _resolve_annotation_parents(
-        user, corpus_pk, document_pk, request=info.context
-    )
-    if parents is None:
+    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
+    if parents is None or not can_use_label(user, parents[1], label_pk):
         return payload_cls(
             ok=False,
             annotation=None,
@@ -576,13 +567,6 @@ def _mutate_AddAnnotation(
         link_url=link_url or None,
     )
     annotation.save()
-    set_permissions_for_obj_to_user(
-        user,
-        annotation,
-        [PermissionTypes.CRUD],
-        is_new=True,
-        request=info.context,
-    )
 
     return payload_cls(ok=True, message="Annotation created", annotation=annotation)
 
@@ -695,9 +679,7 @@ def _mutate_AddUrlAnnotation(
             ok=False, annotation=None, message=_format_link_url_error(exc)
         )
 
-    parents = _resolve_annotation_parents(
-        user, corpus_pk, document_pk, request=info.context
-    )
+    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
     if parents is None:
         return payload_cls(
             ok=False,
@@ -733,13 +715,6 @@ def _mutate_AddUrlAnnotation(
             link_url=link_url,
         )
         annotation.save()
-        set_permissions_for_obj_to_user(
-            user,
-            annotation,
-            [PermissionTypes.CRUD],
-            is_new=True,
-            request=info.context,
-        )
 
     return payload_cls(ok=True, message="URL annotation created", annotation=annotation)
 
@@ -1218,10 +1193,8 @@ def _mutate_AddDocTypeAnnotation(
 
     user = info.context.user
 
-    parents = _resolve_annotation_parents(
-        user, corpus_pk, document_pk, request=info.context
-    )
-    if parents is None:
+    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
+    if parents is None or not can_use_label(user, parents[1], annotation_label_pk):
         return payload_cls(
             ok=False,
             annotation=None,
@@ -1234,13 +1207,6 @@ def _mutate_AddDocTypeAnnotation(
         document_id=document.pk,
         annotation_label_id=annotation_label_pk,
         creator=user,
-    )
-    set_permissions_for_obj_to_user(
-        user,
-        annotation,
-        [PermissionTypes.CRUD],
-        is_new=True,
-        request=info.context,
     )
 
     return payload_cls(ok=True, message="Annotation created", annotation=annotation)
@@ -1422,67 +1388,24 @@ def _mutate_AddRelationship(
         # undecodable input AND ``ValueError`` from the ``int()`` cast.
         return payload_cls(ok=False, relationship=None, message=not_found_msg)
 
-    # Filter annotations through the service-layer visibility filter so
-    # unauthorized or non-existent IDs collapse into the same "missing"
-    # branch. Comparing counts catches both cases without echoing IDs
-    # back to the caller.
-    source_annotations = BaseService.filter_visible(
-        Annotation, user, request=info.context
-    ).filter(id__in=source_pks)
-    target_annotations = BaseService.filter_visible(
-        Annotation, user, request=info.context
-    ).filter(id__in=target_pks)
-    if source_annotations.count() != len(
-        set(source_pks)
-    ) or target_annotations.count() != len(set(target_pks)):
+    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
+    if parents is None or not can_use_label(user, parents[1], relationship_label_pk):
         return payload_cls(ok=False, relationship=None, message=not_found_msg)
 
-    # IDOR-safe corpus fetch + CREATE gate via the service layer.
-    corpus = BaseService.get_or_none(Corpus, corpus_pk, user, request=info.context)
-    if corpus is None or BaseService.require_permission(
-        corpus, user, PermissionTypes.CREATE, request=info.context
-    ):
-        return payload_cls(ok=False, relationship=None, message=not_found_msg)
-
-    # Document visibility check: without this, a caller with CREATE on
-    # `corpus` could create a Relationship pointing at any document_id
-    # they happen to guess — including documents in a corpus they cannot
-    # see. Collapse the failure into the same not-found message to keep
-    # the IDOR surface flat with the source/target/corpus checks above.
-    if (
-        not BaseService.filter_visible(Document, user, request=info.context)
-        .filter(pk=document_pk)
-        .exists()
-    ):
-        return payload_cls(ok=False, relationship=None, message=not_found_msg)
-
-    # Relationship label visibility check: closes the residual oracle
-    # where a caller could probe private ``AnnotationLabel`` IDs by
-    # supplying them and observing whether the create succeeds vs.
-    # raises an FK constraint. Same not-found message.
-    if (
-        not BaseService.filter_visible(AnnotationLabel, user, request=info.context)
-        .filter(pk=relationship_label_pk)
-        .exists()
-    ):
+    document, corpus = parents
+    if not valid_endpoints(user, document, corpus, source_pks + target_pks):
         return payload_cls(ok=False, relationship=None, message=not_found_msg)
 
     try:
-        relationship = Relationship.objects.create(
-            creator=user,
-            relationship_label_id=relationship_label_pk,
-            corpus_id=corpus_pk,
-            document_id=document_pk,
-        )
-        set_permissions_for_obj_to_user(
-            user,
-            relationship,
-            [PermissionTypes.CRUD],
-            is_new=True,
-            request=info.context,
-        )
-        relationship.target_annotations.set(target_annotations)
-        relationship.source_annotations.set(source_annotations)
+        with transaction.atomic():
+            relationship = Relationship.objects.create(
+                creator=user,
+                relationship_label_id=relationship_label_pk,
+                corpus_id=corpus_pk,
+                document_id=document_pk,
+            )
+            relationship.target_annotations.set(target_pks)
+            relationship.source_annotations.set(source_pks)
     except Exception:
         # Don't surface ORM or constraint messages to the caller — they
         # leak schema/existence information. Log server-side instead.
@@ -1673,63 +1596,27 @@ def _mutate_UpdateRelationship(
                 message=not_found_msg,
             )
 
-        # Filter annotations through the service-layer visibility filter
-        # so unauthorized IDs are dropped at the DB layer instead of
-        # after a per-row permission check.
-        def _load_visible_annotations(global_ids):
-            pks = {from_global_id(g)[1] for g in global_ids}
-            return (
-                list(
-                    BaseService.filter_visible(
-                        Annotation, user, request=info.context
-                    ).filter(id__in=pks)
-                ),
-                pks,
-            )
+        def endpoint_ids(ids):
+            return {int(from_global_id(gid)[1]) for gid in ids or []}
 
-        # Add source annotations. The visibility filter already enforces
-        # READ — every returned annotation is by definition readable, so
-        # no per-row permission re-check is needed. Compare resolved PKs
-        # against requested PKs as sets so the equivalence is unambiguous
-        # under duplicate input IDs.
-        if add_source_ids:
-            source_annotations, source_pks = _load_visible_annotations(add_source_ids)
-            if {str(a.pk) for a in source_annotations} != source_pks:
-                return payload_cls(
-                    ok=False,
-                    relationship=None,
-                    message=not_found_msg,
-                )
-            relationship.source_annotations.add(*source_annotations)
+        add_sources = endpoint_ids(add_source_ids)
+        add_targets = endpoint_ids(add_target_ids)
+        remove_sources = endpoint_ids(remove_source_ids)
+        remove_targets = endpoint_ids(remove_target_ids)
+        if not valid_endpoints(
+            user,
+            relationship.document,
+            relationship.corpus,
+            add_sources | add_targets | remove_sources | remove_targets,
+        ):
+            return payload_cls(ok=False, relationship=None, message=not_found_msg)
 
-        # Add target annotations (same READ-via-visibility guarantee).
-        if add_target_ids:
-            target_annotations, target_pks = _load_visible_annotations(add_target_ids)
-            if {str(a.pk) for a in target_annotations} != target_pks:
-                return payload_cls(
-                    ok=False,
-                    relationship=None,
-                    message=not_found_msg,
-                )
-            relationship.target_annotations.add(*target_annotations)
-
-        # Removal is gated by UPDATE on the relationship itself (already
-        # checked above). Restrict removal to annotations actually attached
-        # to this relationship to avoid leaking the existence of unrelated
-        # annotation IDs the caller may not be able to see.
-        if remove_source_ids:
-            source_pks = [from_global_id(sid)[1] for sid in remove_source_ids]
-            relationship.source_annotations.remove(
-                *relationship.source_annotations.filter(id__in=source_pks)
-            )
-
-        if remove_target_ids:
-            target_pks = [from_global_id(tid)[1] for tid in remove_target_ids]
-            relationship.target_annotations.remove(
-                *relationship.target_annotations.filter(id__in=target_pks)
-            )
-
-        relationship.save()
+        with transaction.atomic():
+            relationship.source_annotations.add(*add_sources)
+            relationship.target_annotations.add(*add_targets)
+            relationship.source_annotations.remove(*remove_sources)
+            relationship.target_annotations.remove(*remove_targets)
+            relationship.save()
 
         return payload_cls(
             ok=True,
@@ -1737,12 +1624,12 @@ def _mutate_UpdateRelationship(
             message="Relationship updated successfully",
         )
 
-    except Exception as e:
-        logger.error(f"Error updating relationship: {e}")
+    except (TypeError, ValueError, OverflowError):
+        return payload_cls(ok=False, relationship=None, message=not_found_msg)
+    except Exception:
+        logger.exception("Error updating relationship")
         return payload_cls(
-            ok=False,
-            relationship=None,
-            message=f"Error updating relationship: {str(e)}",
+            ok=False, relationship=None, message="Error updating relationship."
         )
 
 
@@ -1808,39 +1695,50 @@ def _mutate_UpdateRelations(payload_cls, root, info, relationships):
     user = info.context.user
     # Unified error message prevents IDOR enumeration of relationship IDs
     not_found_msg = "Relationship not found or you do not have permission to access it"
-    for relationship in relationships:
-        pk = from_global_id(relationship.id)[1]
-        source_pks = list(
-            map(
-                lambda graphene_id: from_global_id(graphene_id)[1],
-                relationship.source_ids,
-            )
-        )
-        target_pks = list(
-            map(
-                lambda graphene_id: from_global_id(graphene_id)[1],
-                relationship.target_ids,
-            )
-        )
-        relationship_label_pk = from_global_id(relationship.relationship_label_id)[1]
-        corpus_pk = from_global_id(relationship.corpus_id)[1]
-        document_pk = from_global_id(relationship.document_id)[1]
+    changes = []
+    for item in relationships or []:
+        try:
+            pk = int(from_global_id(item.id)[1])
+            source_pks = [int(from_global_id(gid)[1]) for gid in item.source_ids]
+            target_pks = [int(from_global_id(gid)[1]) for gid in item.target_ids]
+            label_pk = int(from_global_id(item.relationship_label_id)[1])
+            corpus_pk = int(from_global_id(item.corpus_id)[1])
+            document_pk = int(from_global_id(item.document_id)[1])
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return payload_cls(ok=False, message=not_found_msg)
 
         relationship = BaseService.get_or_none(
             Relationship, pk, user, request=info.context
         )
-        if relationship is None or BaseService.require_permission(
-            relationship, user, PermissionTypes.UPDATE, request=info.context
+        # UPDATE cannot move a relationship to a different permission scope.
+        # Validate the entire batch before changing the first row.
+        if (
+            relationship is None
+            or relationship.document_id != document_pk
+            or relationship.corpus_id != corpus_pk
+            or BaseService.require_permission(
+                relationship, user, PermissionTypes.UPDATE, request=info.context
+            )
+            or (
+                label_pk != relationship.relationship_label_id
+                and not can_use_label(user, relationship.corpus, label_pk)
+            )
+            or not valid_endpoints(
+                user,
+                relationship.document,
+                relationship.corpus,
+                source_pks + target_pks,
+            )
         ):
             return payload_cls(ok=False, message=not_found_msg)
+        changes.append((relationship, label_pk, source_pks, target_pks))
 
-        relationship.relationship_label_id = relationship_label_pk
-        relationship.document_id = document_pk
-        relationship.corpus_id = corpus_pk
-        relationship.save()
-
-        relationship.target_annotations.set(target_pks)
-        relationship.source_annotations.set(source_pks)
+    with transaction.atomic():
+        for relationship, label_pk, source_pks, target_pks in changes:
+            relationship.relationship_label_id = label_pk
+            relationship.save()
+            relationship.target_annotations.set(target_pks)
+            relationship.source_annotations.set(source_pks)
 
     return payload_cls(ok=True, message="Success")
 
