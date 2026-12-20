@@ -15,6 +15,14 @@
   characters of any annotation. Typed references (`entity_type` + `entity_id`)
   are now checked like every other model-supplied ID
   (`llms/tools/pydantic_ai_tools.py::_check_target_permissions`).
+- **Agent note tools ignored who was asking.** `get_document_notes` and
+  `search_document_notes` returned every note on a document, so a visitor
+  chatting with a public document read unpublished notes, and a reader of a
+  standalone document read notes from a corpus they could not open. The tools
+  now take the acting user from the tool factory and read through
+  `BaseService.filter_visible(Note, user)`
+  (`llms/tools/core_tools/notes.py::_readable_notes`). Calling them with no
+  user now means "a visitor"; nine existing tests were updated to pass one.
 - **MCP `list_relationships` showed the text of hidden endpoints.** A readable
   relationship carried the text of an annotation from a private analysis.
   `RelationshipService.get_corpus_relationships` now returns endpoints through

@@ -2550,9 +2550,9 @@ reading rule in the system. A row is retrievable when all four hold:
 
 A missing object and a forbidden object both produce an empty result.
 
-**Listing and searching differ on purpose.** `filter_visible` and the corpus
+**Listing and searching differ today.** `filter_visible` and the corpus
 views follow "corpus READ covers its live documents". `filter_retrievable` adds
-requirement 1. A reader with a corpus grant and no document grant sees a
+requirement 1, which predates that rule. A reader with a corpus grant and no document grant sees a
 passage in the corpus view and does not get it from a search. Every search
 result is also a row the same person can list; the reverse is not true.
 Pinned by `SearchNeverFindsMoreThanAListShows` and
@@ -2573,12 +2573,20 @@ MCP passage search and `list_*` tools, deep-research `find_citable_passages`
 (`AnnotationService.get_corpus_annotations`), and GraphQL `discover*` and
 mention search (`filter_visible`).
 
-**Kept as found, worth a decision.** Requirement 4 is applied in two ways
-today. Published human rows reach signed-in callers in cross-corpus search
+**Kept as found, worth a decision.** Requirement 1 makes search stricter
+than the corpus view it sits beside. Dropping it inside a corpus scope is a
+change to `retrieval.source_documents` and to
+`test_ravi_can_still_list_what_he_cannot_search`. Requirement 4 is applied in
+two ways today. Published human rows reach signed-in callers in cross-corpus search
 only. Inside one corpus or document, a signed-in caller gets parser output and
 their own rows. `retrieval._authored_or_published` holds both in one place, so
 unifying them is a one-line change with one test to update
 (`test_published_comments_reach_signed_in_people_across_corpora_only`).
+
+**Notes** have their own readers (`authorization/annotations.py::readable_notes`).
+The agent note tools read them through `BaseService.filter_visible(Note, user)`
+with the acting user bound by the tool factory, so a visitor gets published
+notes only (`llms/tools/core_tools/notes.py::_readable_notes`).
 
 **Inputs from clients and models are bounded.** Metadata filter keys come
 from a fixed list (`CoreAnnotationVectorStore.METADATA_FILTERS`), page depth

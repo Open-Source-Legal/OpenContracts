@@ -37,6 +37,7 @@ from opencontractserver.annotations.models import (
     RELATIONSHIP_LABEL,
     Annotation,
     AnnotationLabel,
+    Note,
     Relationship,
     StructuralAnnotationSet,
 )
@@ -58,7 +59,12 @@ from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.llms.agents.core_agents import (
     _aget_conversation_visible_to_user,
 )
+from opencontractserver.llms.tools.core_tools.notes import (
+    get_notes_for_document_corpus,
+    search_document_notes,
+)
 from opencontractserver.llms.tools.pydantic_ai_tools import _check_target_permissions
+from opencontractserver.llms.tools.tool_factory import build_inject_params_for_context
 from opencontractserver.llms.tools.tool_registry import ToolFunctionRegistry
 from opencontractserver.llms.vector_stores.core_relationship_vector_store import (
     CoreRelationshipVectorStore,
@@ -472,6 +478,67 @@ class EverySurfaceUsesTheSameScope(DealRoom):
                 link(self.dana, entity_type, entity_id)
         with self.assertRaises(PermissionError):
             link(self.sam, "corpus", self.room.pk)
+
+
+class NotesFollowTheirReaders(DealRoom):
+    """Agent note tools show a note only to someone who may read it."""
+
+    ROOM_NOTE = "Counter at four percent"
+
+    def setUp(self):
+        super().setUp()
+        Note.objects.create(
+            document=self.lease,
+            corpus=self.room,
+            creator=self.olivia,
+            title="Negotiation",
+            content=self.ROOM_NOTE,
+        )
+
+    def notes(self, user, document, corpus=None):
+        found = get_notes_for_document_corpus(
+            document.pk, corpus.pk if corpus else None, getattr(user, "pk", None)
+        )
+        return {note["content"] for note in found}
+
+    def test_dana_reads_the_note_in_the_room_she_was_given(self):
+        self.assertEqual(self.notes(self.dana, self.lease, self.room), {self.ROOM_NOTE})
+
+    def test_sam_holds_the_lease_and_not_the_room_the_note_lives_in(self):
+        self.assertEqual(self.notes(self.sam, self.lease), set())
+        found = search_document_notes(self.lease.pk, "percent", user_id=self.sam.pk)
+        self.assertEqual(found, [])
+
+    def test_a_visitor_reads_published_notes_only(self):
+        library = Corpus.objects.create(
+            title="Library", creator=self.olivia, is_public=True
+        )
+        book = Document.objects.create(
+            title="Book", creator=self.olivia, is_public=True
+        )
+        for title, published in (("Reading guide", True), ("Editor's draft", False)):
+            Note.objects.create(
+                document=book,
+                corpus=library,
+                creator=self.olivia,
+                title=title,
+                content=title,
+                is_public=published,
+            )
+        self.assertEqual(self.notes(None, book, library), {"Reading guide"})
+        self.assertEqual(
+            self.notes(self.olivia, book, library), {"Reading guide", "Editor's draft"}
+        )
+
+    def test_the_model_cannot_choose_whose_notes_it_reads(self):
+        """The factory binds the acting user, including "nobody", and hides it."""
+        for name in ("get_document_notes", "search_document_notes"):
+            tool = ToolFunctionRegistry.get().to_core_tool(name)
+            assert tool is not None
+            bound = build_inject_params_for_context(tool, user_id=None)
+            with self.subTest(tool=name):
+                self.assertIn("user_id", bound)
+                self.assertIsNone(bound["user_id"])
 
 
 class CallersCannotWidenASearch(DealRoom):
