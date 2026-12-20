@@ -27,7 +27,7 @@ User = get_user_model()
 
 
 def package_corpus_for_export(
-    corpus: Corpus, v2_format: bool = False
+    corpus: Corpus, *, user, v2_format: bool = False
 ) -> OpenContractCorpusType | OpenContractCorpusV2Type | None:
     try:
 
@@ -40,6 +40,12 @@ def package_corpus_for_export(
             Path(corpus.icon.name).name if corpus.icon and corpus.icon.name else ""
         )
 
+        labelset = corpus.label_set
+        labelset_id = (
+            str(labelset.pk)
+            if labelset and labelset.user_can(user, PermissionTypes.READ)
+            else ""
+        )
         if v2_format:
             v2_export: OpenContractCorpusV2Type = {
                 "id": corpus.id,
@@ -47,8 +53,8 @@ def package_corpus_for_export(
                 "description": corpus.description,
                 "icon_name": icon_basename,
                 "icon_data": base64_encoded_icon,
-                "creator": corpus.creator.email,
-                "label_set": str(corpus.label_set.id) if corpus.label_set else "",
+                "creator": corpus.creator.slug or "" if corpus.creator else "",
+                "label_set": labelset_id,
                 "slug": corpus.slug,
                 "post_processors": corpus.post_processors or [],
                 "preferred_embedder": corpus.preferred_embedder,
@@ -64,8 +70,8 @@ def package_corpus_for_export(
             "description": corpus.description,
             "icon_name": icon_basename,
             "icon_data": base64_encoded_icon,
-            "creator": corpus.creator.email,
-            "label_set": str(corpus.label_set.id) if corpus.label_set else "",
+            "creator": corpus.creator.slug or "" if corpus.creator else "",
+            "label_set": labelset_id,
         }
         return v1_export
 
@@ -75,10 +81,23 @@ def package_corpus_for_export(
 
 
 def package_label_set_for_export(
-    labelset: LabelSet,
+    corpus: Corpus,
+    *,
+    user,
 ) -> OpenContractsLabelSetType | None:
     try:
-
+        labelset = corpus.label_set
+        if labelset is None or not labelset.user_can(user, PermissionTypes.READ):
+            # Re-import needs a container for visible labels even if the
+            # source vocabulary's own metadata is unavailable.
+            return {
+                "id": 0,
+                "title": f"{corpus.title} LabelSet",
+                "description": "",
+                "icon_name": "",
+                "icon_data": "",
+                "creator": "",
+            }
         if labelset.icon:
             base64_encoded_icon = base64.b64encode(labelset.icon.read()).decode("utf-8")
         else:
@@ -96,7 +115,7 @@ def package_label_set_for_export(
             "description": labelset.description,
             "icon_name": icon_basename,
             "icon_data": base64_encoded_icon,
-            "creator": labelset.creator.email,
+            "creator": labelset.creator.slug or "" if labelset.creator else "",
         }
         return export
 
