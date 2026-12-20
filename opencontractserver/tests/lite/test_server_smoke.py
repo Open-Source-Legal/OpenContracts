@@ -169,11 +169,15 @@ class LiteServerSmokeTests(SimpleTestCase):
                 {"id": document_id},
             )["document"]
             if document["processingStatus"] == "FAILED":
-                self.fail(f"processing failed: {document}\n{self._server_log()}")
+                raise AssertionError(
+                    f"processing failed: {document}\n{self._server_log()}"
+                )
             if not document["backendLock"]:
                 return document
             time.sleep(0.5)
-        self.fail(f"document never finished processing:\n{self._server_log()}")
+        raise AssertionError(
+            f"document never finished processing:\n{self._server_log()}"
+        )
 
     def test_upload_is_parsed_embedded_and_searchable(self):
         corpus_id = self.graphql(

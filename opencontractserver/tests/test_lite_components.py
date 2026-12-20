@@ -324,12 +324,13 @@ class LocalOnnxEmbedderTests(TestCase):
         local_onnx_embedder._models.clear()
         self.addCleanup(local_onnx_embedder._models.clear)
         self.loaded: list = []
+        loaded = self.loaded
 
         class TextEmbedding:
-            def __init__(inner, model_name, cache_dir=None):
-                self.loaded.append((model_name, cache_dir))
+            def __init__(self, model_name, cache_dir=None):
+                loaded.append((model_name, cache_dir))
 
-            def embed(inner, texts):
+            def embed(self, texts):
                 import numpy as np
 
                 for text in texts:

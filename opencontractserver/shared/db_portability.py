@@ -92,10 +92,12 @@ class VectorField(PgVectorField):
     """
 
     if TYPE_CHECKING:
-        # A model attribute holding this field reads and writes vectors.
-        def __get__(self, instance: Any, owner: Any) -> Any: ...
 
-        def __set__(self, instance: Any, value: Any) -> None: ...
+        def __get__(self, instance: Any, owner: Any) -> Any:
+            """Reading the model attribute yields the stored vector."""
+
+        def __set__(self, instance: Any, value: Any) -> None:
+            """Any vector-like value (or None) may be assigned."""
 
     def deconstruct(self):
         name, _path, args, kwargs = super().deconstruct()
