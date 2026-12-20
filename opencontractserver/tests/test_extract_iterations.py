@@ -380,6 +380,48 @@ class CompareExtractsResolverTestCase(TestCase):
             creator=self.user,
         )
 
+    def test_shared_iteration_hides_private_parents_and_fieldset_usage(self):
+        from django.utils import timezone
+
+        reader = User.objects.create_user(username="iteration-reader")
+        client = Client(schema, context_value=_Ctx(reader))
+        grant = set_permissions_for_obj_to_user
+        grant(reader, self.b, [PermissionTypes.READ])
+        self.a.started = timezone.now()
+        self.a.save(update_fields=["started"])
+        self.b.model_config = {"model": "new"}
+        self.b.save(update_fields=["model_config"])
+
+        def details():
+            result = client.execute(
+                """query($id:ID!) {
+                    extract(id:$id) {
+                        parentExtract { id fullIterationList { id } }
+                        fieldset { id inUse }
+                        corpusAction { id }
+                        iterationAxis
+                    }
+                }""",
+                variables={"id": to_global_id("ExtractType", self.b.pk)},
+            )
+            self.assertIsNone(result.get("errors"))
+            return result["data"]["extract"]
+
+        hidden = details()
+        self.assertIsNone(hidden["parentExtract"])
+        self.assertIsNone(hidden["iterationAxis"])
+        self.assertIsNone(hidden["fieldset"])
+        grant(reader, self.fieldset, [PermissionTypes.READ])
+        self.assertFalse(details()["fieldset"]["inUse"])
+        grant(reader, self.a, [PermissionTypes.READ])
+        visible = details()
+        self.assertTrue(visible["fieldset"]["inUse"])
+        self.assertEqual(visible["iterationAxis"], "MODEL")
+        self.assertEqual(
+            visible["parentExtract"]["fullIterationList"],
+            [{"id": to_global_id("ExtractType", self.b.pk)}],
+        )
+
     def test_compare_extracts_returns_aligned_diff(self):
         gid_a = to_global_id("ExtractType", self.a.id)
         gid_b = to_global_id("ExtractType", self.b.id)

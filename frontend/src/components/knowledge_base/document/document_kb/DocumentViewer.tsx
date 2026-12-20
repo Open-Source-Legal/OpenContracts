@@ -79,8 +79,8 @@ export interface DocumentViewerProps {
   fileType: string;
   /** Current load state for the document body (PDF/PAWLS/DOCX/text) */
   viewState: ViewState;
-  /** Whether annotations can be created/edited */
-  canEdit: boolean;
+  canCreate: boolean;
+  readOnly: boolean;
   /** Measured width of the viewer container, used for fit-to-width zoom */
   containerWidth: number | null;
   /** Ref callback that publishes the container element to atoms + zoom hooks */
@@ -106,7 +106,8 @@ export interface DocumentViewerProps {
 export const DocumentViewer: React.FC<DocumentViewerProps> = ({
   fileType,
   viewState,
-  canEdit,
+  readOnly,
+  canCreate,
   containerWidth,
   containerRefCallback,
   createAnnotationHandler,
@@ -122,7 +123,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           viewState={viewState}
         >
           <PdfAnnotatorWrapper
-            readOnly={!canEdit}
+            readOnly={readOnly}
             containerWidth={containerWidth}
             createAnnotation={createAnnotationHandler}
             createUrlAnnotation={createUrlAnnotationHandler}
@@ -144,7 +145,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           errorDescription="Could not load the Markdown document."
           viewState={viewState}
         >
-          <MarkdownDocumentViewer canEdit={canEdit} />
+          <MarkdownDocumentViewer readOnly={readOnly} canCreate={canCreate} />
         </ViewerStatus>
       </ViewerContainer>
     );
@@ -159,7 +160,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           errorDescription="Could not load the text file."
           viewState={viewState}
         >
-          <TxtAnnotatorWrapper readOnly={!canEdit} allowInput={canEdit} />
+          <TxtAnnotatorWrapper readOnly={readOnly} allowInput={canCreate} />
         </ViewerStatus>
       </ViewerContainer>
     );
@@ -175,7 +176,7 @@ export const DocumentViewer: React.FC<DocumentViewerProps> = ({
           viewState={viewState}
         >
           <DocxAnnotatorWrapper
-            readOnly={!canEdit}
+            readOnly={readOnly}
             createAnnotation={createAnnotationHandler}
           />
         </ViewerStatus>

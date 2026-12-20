@@ -68,7 +68,9 @@ class ExportCorpusTestCase(TestCase):
         the expected label counts."""
         self.original_corpus_obj.refresh_from_db()
 
-        label_lookups = build_label_lookups(corpus_id=self.original_corpus_obj.id)
+        label_lookups = build_label_lookups(
+            user=self.user, corpus_id=self.original_corpus_obj.id
+        )
 
         assert "text_labels" in label_lookups
         # build_label_lookups now includes every label that lives in the
@@ -84,6 +86,7 @@ class ExportCorpusTestCase(TestCase):
 
         for doc in self.original_corpus_obj._get_active_documents():
             result = build_document_export(
+                user=self.user,
                 label_lookups=label_lookups,
                 doc_id=doc.id,
                 corpus_id=self.original_corpus_obj.id,
@@ -96,7 +99,9 @@ class ExportCorpusTestCase(TestCase):
     def test_exported_values_match_types(self):
         """Test that exported values from build_document_export match the
         expected Pydantic / TypedDict data shapes."""
-        label_lookups = build_label_lookups(corpus_id=self.original_corpus_obj.id)
+        label_lookups = build_label_lookups(
+            user=self.user, corpus_id=self.original_corpus_obj.id
+        )
 
         for doc in self.original_corpus_obj._get_active_documents():
             (
@@ -106,6 +111,7 @@ class ExportCorpusTestCase(TestCase):
                 text_labels,
                 doc_labels,
             ) = build_document_export(
+                user=self.user,
                 label_lookups=label_lookups,
                 doc_id=doc.id,
                 corpus_id=self.original_corpus_obj.id,
@@ -145,7 +151,9 @@ class ExportCorpusTestCase(TestCase):
         """Validate that each exported document contains all required
         top-level keys and that nested structures (annotations, PAWLS
         pages, bounding boxes) conform to the expected schema."""
-        label_lookups = build_label_lookups(corpus_id=self.original_corpus_obj.id)
+        label_lookups = build_label_lookups(
+            user=self.user, corpus_id=self.original_corpus_obj.id
+        )
 
         for doc in self.original_corpus_obj._get_active_documents():
             (
@@ -155,6 +163,7 @@ class ExportCorpusTestCase(TestCase):
                 text_labels,
                 doc_labels,
             ) = build_document_export(
+                user=self.user,
                 label_lookups=label_lookups,
                 doc_id=doc.id,
                 corpus_id=self.original_corpus_obj.id,
@@ -263,7 +272,9 @@ class ExportCorpusTestCase(TestCase):
         - Annotation bounding boxes match (within tolerance)
         - Document-level labels match
         """
-        label_lookups = build_label_lookups(corpus_id=self.original_corpus_obj.id)
+        label_lookups = build_label_lookups(
+            user=self.user, corpus_id=self.original_corpus_obj.id
+        )
 
         # The fixture has exactly one document
         fixture_doc_key = list(self.import_data["annotated_docs"].keys())[0]
@@ -281,6 +292,7 @@ class ExportCorpusTestCase(TestCase):
             text_labels,
             doc_labels,
         ) = build_document_export(
+            user=self.user,
             label_lookups=label_lookups,
             doc_id=docs[0].id,
             corpus_id=self.original_corpus_obj.id,
@@ -427,7 +439,9 @@ class ExportCorpusTestCase(TestCase):
         """Verify that the set of label *names* in the export matches the
         set of label names actually used in the import fixture's
         annotations."""
-        label_lookups = build_label_lookups(corpus_id=self.original_corpus_obj.id)
+        label_lookups = build_label_lookups(
+            user=self.user, corpus_id=self.original_corpus_obj.id
+        )
 
         # Gather label names referenced by fixture annotations
         fixture_doc_key = list(self.import_data["annotated_docs"].keys())[0]

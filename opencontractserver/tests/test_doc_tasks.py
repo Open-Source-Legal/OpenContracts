@@ -38,6 +38,7 @@ from opencontractserver.tests.fixtures import (
 )
 from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import LabelType, PermissionTypes
+from opencontractserver.users.models import UserExport
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -109,6 +110,15 @@ class DocParserTestCase(TestCase):
             )
             self.corpus.save()
 
+        self.export = UserExport.objects.create(creator=self.user, name="Test")
+        DocumentPath.objects.create(
+            corpus=self.corpus,
+            document=self.doc,
+            creator=self.user,
+            path="/test.pdf",
+            version_number=1,
+        )
+
     def test_set_doc_lock_state(self) -> None:
         """
         Test setting the document lock state.
@@ -140,7 +150,8 @@ class DocParserTestCase(TestCase):
             },
         }
         result = burn_doc_annotations.apply(
-            args=(label_lookups, self.doc.id, self.corpus.id)
+            args=(label_lookups, self.doc.id, self.corpus.id),
+            kwargs={"export_id": self.export.pk},
         ).get()
         self.assertEqual(len(result), 5)
 
@@ -229,7 +240,8 @@ class DocParserTestCase(TestCase):
         }
 
         result = burn_doc_annotations.apply(
-            args=(label_lookups, self.doc.id, self.corpus.id)
+            args=(label_lookups, self.doc.id, self.corpus.id),
+            kwargs={"export_id": self.export.pk},
         ).get()
 
         # Verify 5-tuple structure
@@ -308,7 +320,10 @@ class DocParserTestCase(TestCase):
             },
         )
 
-        result = convert_doc_to_funsd.apply(args=(self.user.id, self.doc.id, 1)).get()
+        result = convert_doc_to_funsd.apply(
+            args=(self.user.id, self.doc.id, self.corpus.id),
+            kwargs={"export_id": self.export.pk},
+        ).get()
 
         self.assertEqual(len(result), 3)
         self.assertEqual(result[0], self.doc.id)
@@ -344,7 +359,8 @@ class DocParserTestCase(TestCase):
         )
 
         result = convert_doc_to_funsd.apply(
-            args=(self.user.id, self.doc.id, self.corpus.id)
+            args=(self.user.id, self.doc.id, self.corpus.id),
+            kwargs={"export_id": self.export.pk},
         ).get()
 
         annotation_map = result[1]
@@ -363,7 +379,8 @@ class DocParserTestCase(TestCase):
         empty list of page images.
         """
         result = convert_doc_to_funsd.apply(
-            args=(self.user.id, self.doc.id, self.corpus.id)
+            args=(self.user.id, self.doc.id, self.corpus.id),
+            kwargs={"export_id": self.export.pk},
         ).get()
 
         self.assertEqual(len(result), 3)
@@ -386,9 +403,18 @@ class DocParserTestCase(TestCase):
             backend_lock=False,
         )
 
+        DocumentPath.objects.create(
+            corpus=self.corpus,
+            document=bare_doc,
+            creator=self.user,
+            path="/bare.pdf",
+            version_number=1,
+        )
         with self.assertRaises(ValueError) as cm:
             convert_doc_to_funsd.apply(
-                args=(self.user.id, bare_doc.id, self.corpus.id), throw=True
+                kwargs={"export_id": self.export.pk},
+                args=(self.user.id, bare_doc.id, self.corpus.id),
+                throw=True,
             ).get()
         self.assertIn("missing", str(cm.exception))
 
@@ -777,14 +803,17 @@ class EmbeddingDispatchFailureTests(SimpleTestCase):
             _queue_embeddings_for_unlocked_document,
         )
 
-        with patch(
-            "opencontractserver.tasks.embeddings_task."
-            "calculate_embedding_for_doc_text.delay",
-            side_effect=RuntimeError("broker down"),
-        ), patch(
-            "opencontractserver.tasks.corpus_tasks."
-            "ensure_embeddings_for_corpus.delay",
-            side_effect=RuntimeError("broker down"),
+        with (
+            patch(
+                "opencontractserver.tasks.embeddings_task."
+                "calculate_embedding_for_doc_text.delay",
+                side_effect=RuntimeError("broker down"),
+            ),
+            patch(
+                "opencontractserver.tasks.corpus_tasks."
+                "ensure_embeddings_for_corpus.delay",
+                side_effect=RuntimeError("broker down"),
+            ),
         ):
             # Must not raise despite both dispatches failing.
             _queue_embeddings_for_unlocked_document(
@@ -796,13 +825,16 @@ class EmbeddingDispatchFailureTests(SimpleTestCase):
             _queue_embeddings_for_unlocked_document,
         )
 
-        with patch(
-            "opencontractserver.tasks.embeddings_task."
-            "calculate_embedding_for_doc_text.delay"
-        ) as doc_delay, patch(
-            "opencontractserver.tasks.corpus_tasks."
-            "ensure_embeddings_for_corpus.delay"
-        ) as structural_delay:
+        with (
+            patch(
+                "opencontractserver.tasks.embeddings_task."
+                "calculate_embedding_for_doc_text.delay"
+            ) as doc_delay,
+            patch(
+                "opencontractserver.tasks.corpus_tasks."
+                "ensure_embeddings_for_corpus.delay"
+            ) as structural_delay,
+        ):
             _queue_embeddings_for_unlocked_document(
                 doc_id=1, corpus_ids=[2], structural_set_id=None
             )

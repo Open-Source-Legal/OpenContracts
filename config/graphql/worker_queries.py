@@ -41,6 +41,7 @@ from config.graphql.worker_types import (
     WorkerDocumentUploadPageType,
     WorkerDocumentUploadQueryType,
 )
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.worker_uploads.services import (
     CorpusAccessTokenService,
     WorkerAccountService,
@@ -69,7 +70,7 @@ def _resolve_Query_worker_accounts(root, info, name_contains=None, is_active=Non
         is_active=is_active,
         request=info.context,
     )
-    is_superuser = bool(getattr(user, "is_superuser", False))
+    is_superuser = site_admin(user)
 
     return [
         WorkerAccountQueryType(

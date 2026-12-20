@@ -36,6 +36,7 @@ from opencontractserver.constants.embeddings import OPENAI_EMBEDDER_PATH as OPEN
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import (
     Document,
+    DocumentPath,
     DocumentProcessingStatus,
     PipelineSettings,
 )
@@ -1280,6 +1281,13 @@ class IngestionRunBudgetTests(TransactionTestCase):
 
         run = self.new_run("1")
         doc = self.document(run)
+        DocumentPath.objects.create(
+            document=doc,
+            corpus=self.corpus,
+            creator=self.user,
+            path="/budget",
+            version_number=1,
+        )
         analyzer = Analyzer.objects.create(
             description="Chargeable analyzer",
             creator=self.user,
@@ -1334,6 +1342,15 @@ class IngestionRunBudgetTests(TransactionTestCase):
             )
             ordinary = Document.objects.create(
                 title="Ordinary", creator=self.user, processing_started=timezone.now()
+            )
+            # The control must be an active member so that only the ingestion
+            # budget distinguishes its dispatch from the run-backed document.
+            DocumentPath.objects.create(
+                document=ordinary,
+                corpus=self.corpus,
+                creator=self.user,
+                path="/ordinary",
+                version_number=1,
             )
             process_corpus_action(
                 corpus_id=self.corpus.pk,

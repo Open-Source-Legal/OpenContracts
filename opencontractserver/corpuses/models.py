@@ -652,38 +652,12 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         ).exists()
 
     def user_can_moderate(self, user: UserModel | AnonymousUser | None) -> bool:
-        """
-        Check whether ``user`` may view/act on moderation surfaces for this corpus.
+        """View the moderator directory. Actions require a specific power."""
+        from opencontractserver.shared.services.authorization.corpuses import (
+            can_view_moderators,
+        )
 
-        Canonical replacement for the inline
-        ``user.is_superuser or corpus.creator == user or
-        corpus.moderators.filter(user=user).exists()`` pattern in moderation
-        resolvers (see ``config/graphql/conversation_queries.py``).
-
-        Returns ``True`` iff:
-            * ``user`` is a superuser, OR
-            * ``user`` is the corpus creator, OR
-            * ``user`` is a designated moderator (any row in
-              :class:`~opencontractserver.conversations.models.CorpusModerator`,
-              regardless of the ``permissions`` list).
-
-        Anonymous / unauthenticated / ``None`` users always get ``False``.
-
-        NOTE: This is intentionally more permissive than
-        :meth:`Conversation.can_moderate`, which additionally requires the
-        ``CorpusModerator.permissions`` list to be non-empty. Reconciling
-        the two is a behavior change tracked separately from the
-        consolidation work in #1450.
-        """
-        if user is None:
-            return False
-        if not getattr(user, "is_authenticated", False):
-            return False
-        if user.is_superuser:
-            return True
-        if self.creator_id == user.pk:
-            return True
-        return self.moderators.filter(user=user).exists()
+        return can_view_moderators(user, self)
 
     def clean(self) -> None:
         """Validate the model before saving.
@@ -2523,6 +2497,8 @@ class CorpusActionExecution(BaseOCModel):
         document_ids: list[int],
         trigger: str,
         user_id: int,
+        *,
+        target_corpus_id: int | None = None,
     ) -> list[CorpusActionExecution]:
         """
         Efficiently queue multiple executions in a single INSERT.
@@ -2544,7 +2520,11 @@ class CorpusActionExecution(BaseOCModel):
             cls(
                 corpus_action=corpus_action,
                 document_id=doc_id,
-                corpus_id=corpus_action.corpus_id,
+                corpus_id=(
+                    target_corpus_id
+                    if target_corpus_id is not None
+                    else corpus_action.corpus_id
+                ),
                 action_type=action_type,
                 status=cls.Status.QUEUED,
                 trigger=trigger,

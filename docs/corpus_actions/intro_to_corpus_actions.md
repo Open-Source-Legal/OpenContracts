@@ -221,9 +221,18 @@ mutation CreateAgentAction {
 
 ### Permissions
 
-- User must have **UPDATE** permission on the corpus
-- User must have **READ** permission on the fieldset (if using fieldset)
-- User must have **READ** permission on the agent configuration (if using agent)
+- Creating an action requires **CRUD** on the corpus and **READ** on the
+  selected fieldset, analyzer or agent configuration. A resource tied to one
+  corpus can only run there.
+- Automatic actions require an active installer who still has **READ** and
+  **UPDATE** on the corpus and access to the configured resource. Only active
+  site administrators can install or maintain actions that run on all corpuses.
+- Batch runs require **READ** on the action and **READ** and **UPDATE** on
+  the corpus. Only current documents the runner can read independently count
+  toward a batch. Agent workers recheck access before running queued jobs.
+- Uploading a document does not grant access to the accumulating extract.
+  For new extracts, the action installer owns local results and the target
+  corpus owner owns results from an action that runs on all corpuses.
 
 ### Error Handling
 

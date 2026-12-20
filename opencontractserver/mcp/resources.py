@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import AnonymousUser
 
+from opencontractserver.shared.services import BaseService
 from opencontractserver.utils.files import read_field_file_text
 
 if TYPE_CHECKING:
@@ -26,7 +27,7 @@ def get_corpus_resource(corpus_slug: str, user: UserOrAnonymous | None = None) -
     from opencontractserver.corpuses.models import Corpus
 
     user = user or AnonymousUser()
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     # Get label set info if available
     label_set_data = None
@@ -76,7 +77,7 @@ def get_document_resource(
 
     user = user or AnonymousUser()
 
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
@@ -135,7 +136,7 @@ def get_annotation_resource(
 
     user = user or AnonymousUser()
 
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
@@ -195,10 +196,10 @@ def get_thread_resource(
     from .formatters import format_message_with_replies
 
     user = user or AnonymousUser()
-    corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
     thread = (
-        Conversation.objects.visible_to_user(user)
+        BaseService.filter_visible(Conversation, user)
         .filter(
             conversation_type=ConversationTypeChoices.THREAD,
             chat_with_corpus=corpus,
@@ -224,7 +225,7 @@ def get_thread_resource(
     if include_messages:
         # Build hierarchical message structure with prefetch
         messages = list(
-            ChatMessage.objects.visible_to_user(user)
+            BaseService.filter_visible(ChatMessage, user)
             .filter(conversation=thread, parent_message__isnull=True)
             .prefetch_related("replies__replies")
             .order_by("created_at")

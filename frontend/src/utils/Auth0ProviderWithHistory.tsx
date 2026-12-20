@@ -1,6 +1,6 @@
 import {
   Auth0Provider,
-  Auth0ProviderOptions,
+  Auth0ProviderWithConfigOptions,
   useAuth0,
 } from "@auth0/auth0-react";
 import React, { useEffect } from "react";
@@ -8,7 +8,10 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { safeReturnTo } from "./authRedirect";
 import { ModernLoadingDisplay } from "../components/widgets/ModernLoadingDisplay";
 
-interface Props extends Omit<Auth0ProviderOptions, "onRedirectCallback"> {
+interface Props extends Omit<
+  Auth0ProviderWithConfigOptions,
+  "onRedirectCallback"
+> {
   children: React.ReactNode;
 }
 
@@ -63,7 +66,7 @@ export const Auth0ProviderWithHistory: React.FC<Props> = ({
 
   return (
     <Auth0Provider
-      {...(rest as Auth0ProviderOptions)}
+      {...rest}
       onRedirectCallback={onRedirectCallback}
       cacheLocation="memory"
     >

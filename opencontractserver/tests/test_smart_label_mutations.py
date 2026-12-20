@@ -342,7 +342,7 @@ class SmartLabelMutationTestCase(TestCase):
         self.assertIsNone(result.get("errors"))
         data = result["data"]["smartLabelSearchOrCreate"]
         self.assertFalse(data["ok"])
-        self.assertEqual(data["message"], "Corpus not found")
+        self.assertEqual(data["message"], "Corpus not found or permission denied.")
 
     def test_smart_label_list_mutation(self):
         """Test the SmartLabelListMutation."""

@@ -21,14 +21,13 @@ this module fills in the remaining gaps left uncovered after that migration:
   and the invalid-filterset-data path.
 * ``resolve_django_list`` — the per-type visibility hook applied to a list
   field's queryset.
-* The two remaining ``resolve_visible_fk`` branches: an unregistered target
-  type (falls back to the plain attribute) and a registered-but-hookless
-  target type (falls back to the target model's unfiltered manager).
+* Unregistered and unguarded foreign keys fail closed.
 """
 
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.test import TestCase
@@ -41,6 +40,7 @@ from config.graphql.core.relay import (
     _resolve_page_count,
     _resolve_total_count,
     get_node_from_global_id,
+    get_registry_entry,
     make_connection_types,
     resolve_django_connection,
     resolve_django_list,
@@ -64,10 +64,6 @@ from opencontractserver.users.models import User
 from opencontractserver.utils.ids import offset_to_cursor, to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
-# A name deliberately absent from the type registry, used whenever a test
-# wants ``apply_type_get_queryset`` to take its identity no-op path instead
-# of engaging a real type's permission filter (i.e. to isolate the relay/
-# pagination arithmetic from permission-filtering concerns).
 _UNREGISTERED_TYPE_NAME = "CoverageUnregisteredNodeType"
 
 
@@ -297,6 +293,18 @@ class ResolveDjangoConnectionCoverageTests(TestCase):
     def _ordered_queryset(self):
         return Corpus.objects.filter(pk__in=[c.pk for c in self.corpora]).order_by("id")
 
+    def test_missing_or_mismatched_connection_policy_denies_rows(self) -> None:
+        for name in (_UNREGISTERED_TYPE_NAME, "UserType"):
+            with self.subTest(name=name), self.assertLogs(level="ERROR"):
+                result = resolve_django_connection(
+                    resolved=self._ordered_queryset(),
+                    info=_Info(self.owner),
+                    args={},
+                    node_type_name=name,
+                )
+                self.assertEqual(result.edges, [])
+                self.assertEqual(result.length, 0)
+
     def test_offset_and_after_cursor_combine_for_pagination(self) -> None:
         """graphene-django's 1-based ``offset`` argument composes with an
         ``after`` cursor rather than replacing it — resuming from
@@ -306,7 +314,7 @@ class ResolveDjangoConnectionCoverageTests(TestCase):
             resolved=self._ordered_queryset(),
             info=_Info(self.owner),
             args={"offset": 2, "after": offset_to_cursor(0)},
-            node_type_name=_UNREGISTERED_TYPE_NAME,
+            node_type_name="CorpusType",
         )
         returned_ids = [edge.node.id for edge in result.edges]
         self.assertEqual(returned_ids, ordered_ids[3:])
@@ -317,7 +325,7 @@ class ResolveDjangoConnectionCoverageTests(TestCase):
             resolved=self._ordered_queryset(),
             info=_Info(self.owner),
             args={"last": 3},
-            node_type_name=_UNREGISTERED_TYPE_NAME,
+            node_type_name="CorpusType",
             max_limit=10,
         )
         returned_ids = [edge.node.id for edge in result.edges]
@@ -332,7 +340,7 @@ class ResolveDjangoConnectionCoverageTests(TestCase):
                 resolved=self._ordered_queryset(),
                 info=_Info(self.owner),
                 args={"last": 999},
-                node_type_name=_UNREGISTERED_TYPE_NAME,
+                node_type_name="CorpusType",
                 max_limit=10,
             )
 
@@ -431,21 +439,24 @@ class ResolveVisibleFkFallbackTests(TestCase):
     def setUpTestData(cls) -> None:
         cls.owner = User.objects.create_user(username="rvfft_owner", password="pw")
 
-    def test_unregistered_target_type_falls_back_to_the_plain_attribute(
+    def test_unregistered_target_type_denies_access(
         self,
     ) -> None:
         row = _Row(foo_id=123, foo="plain-attribute-value")
         result = resolve_visible_fk(
             row, _Info(self.owner), "foo_id", "TotallyUnregisteredFkNodeType"
         )
-        self.assertEqual(result, "plain-attribute-value")
+        self.assertIsNone(result)
 
-    def test_registered_target_without_visibility_hooks_uses_default_manager(
-        self,
-    ) -> None:
-        """``UserType`` is registered (so the FK isn't simply left alone)
-        but declares no ``get_queryset``/``get_node``/``get_node_for_fk`` —
-        parity with graphene's unfiltered default FK resolver."""
+    def test_registered_target_without_visibility_hooks_denies_access(self) -> None:
         row = _Row(creator_id=self.owner.pk)
-        result = resolve_visible_fk(row, _Info(self.owner), "creator_id", "UserType")
-        self.assertEqual(result, self.owner)
+        entry = get_registry_entry("UserType")
+        assert entry is not None
+        with patch.object(entry, "get_queryset", None):
+            self.assertIsNone(
+                resolve_visible_fk(row, _Info(self.owner), "creator_id", "UserType")
+            )
+            with self.assertLogs(level="ERROR"), self.assertRaises(User.DoesNotExist):
+                get_node_from_global_id(
+                    _Info(self.owner), to_global_id("UserType", self.owner.pk)
+                )

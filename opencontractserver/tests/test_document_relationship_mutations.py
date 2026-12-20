@@ -1489,7 +1489,7 @@ class DocumentRelationshipInheritedPermissionTestCase(TestCase):
         )
 
     def test_partial_document_permission_blocks_visibility(self):
-        """Test that missing permission on ONE document blocks relationship visibility."""
+        """Loss of the only read path to either endpoint hides the relationship."""
         from opencontractserver.documents.services import DocumentRelationshipService
 
         # Create a user with permission on source_doc but NOT target_doc
@@ -1500,9 +1500,12 @@ class DocumentRelationshipInheritedPermissionTestCase(TestCase):
         set_permissions_for_obj_to_user(
             partial_user, self.corpus, [PermissionTypes.READ]
         )
-        # No permission on target_doc
-
-        # Should not be able to see the relationship
+        self.assertTrue(
+            DocumentRelationshipService.get_visible_relationships(user=partial_user)
+            .filter(pk=self.relationship.pk)
+            .exists()
+        )
+        DocumentPath.objects.filter(document=self.target_doc).update(is_deleted=True)
         result = DocumentRelationshipService.get_visible_relationships(
             user=partial_user
         )

@@ -13,6 +13,7 @@ from opencontractserver.conversations.models import (
     ChatMessageQuerySet,
     Conversation,
 )
+from opencontractserver.shared.services import BaseService
 from opencontractserver.utils.embeddings import (
     agenerate_embeddings_from_text,
     generate_embeddings_from_text,
@@ -201,7 +202,7 @@ class CoreConversationVectorStore:
         # Use standard visible_to_user() pattern for permission filtering
         # This handles: superuser bypass, public conversations, creator conversations,
         # guardian object permissions (explicitly shared), and soft-delete filtering
-        queryset = Conversation.objects.visible_to_user(user)
+        queryset = BaseService.filter_visible(Conversation, user)
 
         # Apply additional context filters
         if self.document_id is not None:
@@ -270,7 +271,7 @@ class CoreConversationVectorStore:
 
         # Use standard visible_to_user() pattern (wrapped for async)
         queryset = await sync_to_async(
-            lambda: Conversation.objects.visible_to_user(user)
+            lambda: BaseService.filter_visible(Conversation, user)
         )()
 
         # Apply additional context filters
@@ -437,7 +438,7 @@ class CoreChatMessageVectorStore:
 
         # Get visible conversations using standard visible_to_user() pattern
         # This ensures messages are filtered by conversation permissions
-        visible_conversations = Conversation.objects.visible_to_user(user)
+        visible_conversations = BaseService.filter_visible(Conversation, user)
 
         # Start with messages in visible conversations only
         queryset = ChatMessage.objects.filter(
@@ -522,7 +523,7 @@ class CoreChatMessageVectorStore:
 
         # Get visible conversations using standard visible_to_user() pattern (async)
         visible_conversations = await sync_to_async(
-            lambda: Conversation.objects.visible_to_user(user)
+            lambda: BaseService.filter_visible(Conversation, user)
         )()
 
         # Start with messages in visible conversations only

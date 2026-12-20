@@ -47,6 +47,7 @@ from config.graphql.ingestion_admin_types import (
     AdminWorkerUploadPageType,
     AdminWorkerUploadType,
 )
+from opencontractserver.shared.services.authorization.roles import site_admin
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +59,7 @@ _FORBIDDEN_MSG = "You do not have permission to access this resource."
 def _require_superuser(info) -> None:
     """Raise ``GraphQLError`` unless the requesting user is a superuser."""
     user = info.context.user
-    if not getattr(user, "is_superuser", False):
+    if not site_admin(user):
         raise GraphQLError(_FORBIDDEN_MSG)
 
 

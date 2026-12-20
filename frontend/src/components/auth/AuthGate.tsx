@@ -65,7 +65,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           scope: "openid profile email",
         },
         timeoutInSeconds: 10,
-      })
+      }).then((token) => token ?? "")
     );
   }, [enabled, getAccessTokenSilently, audience]);
 
@@ -83,13 +83,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         // for isLoading avoids the old parallel silent-login flow and latch.
         const token = enabled
           ? isAuthenticated && !sdkError
-            ? await getAccessTokenSilently({
+            ? ((await getAccessTokenSilently({
                 authorizationParams: {
                   audience: audience || undefined,
                   scope: "openid profile email",
                 },
                 timeoutInSeconds: 10,
-              })
+              })) ?? "")
             : ""
           : loadLocalAuthSession() || "";
         if (!isCurrent()) return;

@@ -63,6 +63,7 @@ from opencontractserver.corpuses.models import Corpus, CorpusAction
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
+from opencontractserver.shared.services import BaseService
 from opencontractserver.tasks.corpus_tasks import process_analyzer
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.types.enums import JobStatus, PermissionTypes
@@ -294,13 +295,13 @@ def list_fieldsets(
 
     user = get_user_or_none(user_id)
     # IDOR: same message whether the corpus is missing or hidden.
-    if not Corpus.objects.visible_to_user(user).filter(pk=corpus_id).exists():
+    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     capped_limit = _clamp_limit(limit, DEFAULT_LIST_LIMIT)
 
     queryset = (
-        Fieldset.objects.visible_to_user(user)
+        BaseService.filter_visible(Fieldset, user)
         .filter(Q(corpus__isnull=True) | Q(corpus_id=corpus_id))
         .prefetch_related(
             Prefetch(
@@ -397,16 +398,16 @@ def start_extract(
     if user is None:
         raise PermissionError(f"User {user_id} not found.")
 
-    corpus = Corpus.objects.visible_to_user(user).filter(pk=corpus_id).first()
+    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
     if corpus is None:
         raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
 
-    if not corpus.user_can(user, PermissionTypes.UPDATE):
+    if not BaseService.user_has(corpus, user, PermissionTypes.UPDATE):
         raise PermissionError(
             f"User {user_id} lacks UPDATE permission on corpus {corpus_id}."
         )
 
-    fieldset = Fieldset.objects.visible_to_user(user).filter(pk=fieldset_id).first()
+    fieldset = BaseService.filter_visible(Fieldset, user).filter(pk=fieldset_id).first()
     if fieldset is None:
         raise PermissionError(f"User {user_id} cannot access fieldset {fieldset_id}.")
 
@@ -514,13 +515,13 @@ def list_recent_extracts(
     """Return the most recent Extracts on this corpus visible to the user."""
 
     user = get_user_or_none(user_id)
-    if not Corpus.objects.visible_to_user(user).filter(pk=corpus_id).exists():
+    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     capped_limit = _clamp_limit(limit, DEFAULT_RECENT_LIMIT)
 
     queryset = (
-        Extract.objects.visible_to_user(user)
+        BaseService.filter_visible(Extract, user)
         .filter(corpus_id=corpus_id)
         .select_related("fieldset")
         .annotate(document_count=Count("documents"))
@@ -569,13 +570,13 @@ def list_analyzers(
     """List Analyzers visible to the user that can be applied to this corpus."""
 
     user = get_user_or_none(user_id)
-    if not Corpus.objects.visible_to_user(user).filter(pk=corpus_id).exists():
+    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     capped_limit = _clamp_limit(limit, DEFAULT_LIST_LIMIT)
 
     queryset = (
-        Analyzer.objects.visible_to_user(user).filter(disabled=False)
+        BaseService.filter_visible(Analyzer, user).filter(disabled=False)
         # ``-created`` mirrors ``list_fieldsets`` so the discovery surface
         # is consistent. Previous ``order_by("id")`` was lexicographic
         # over CharField IDs like ``"gremlin.v2.analyzer"`` — deterministic
@@ -639,16 +640,16 @@ def start_analysis(
     if user is None:
         raise PermissionError(f"User {user_id} not found.")
 
-    corpus = Corpus.objects.visible_to_user(user).filter(pk=corpus_id).first()
+    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
     if corpus is None:
         raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
 
-    if not corpus.user_can(user, PermissionTypes.UPDATE):
+    if not BaseService.user_has(corpus, user, PermissionTypes.UPDATE):
         raise PermissionError(
             f"User {user_id} lacks UPDATE permission on corpus {corpus_id}."
         )
 
-    analyzer = Analyzer.objects.visible_to_user(user).filter(pk=analyzer_id).first()
+    analyzer = BaseService.filter_visible(Analyzer, user).filter(pk=analyzer_id).first()
     if analyzer is None:
         raise PermissionError(f"User {user_id} cannot access analyzer {analyzer_id}.")
 
@@ -755,13 +756,13 @@ def list_recent_analyses(
     """Return the most recent Analyses on this corpus visible to the user."""
 
     user = get_user_or_none(user_id)
-    if not Corpus.objects.visible_to_user(user).filter(pk=corpus_id).exists():
+    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
         raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     capped_limit = _clamp_limit(limit, DEFAULT_RECENT_LIMIT)
 
     queryset = (
-        Analysis.objects.visible_to_user(user)
+        BaseService.filter_visible(Analysis, user)
         .filter(analyzed_corpus_id=corpus_id)
         .select_related("analyzer")
         .annotate(document_count=Count("analyzed_documents"))

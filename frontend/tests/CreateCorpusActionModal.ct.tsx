@@ -281,6 +281,7 @@ test.describe("CreateCorpusActionModal", () => {
   }) => {
     const component = await mount(
       <CreateCorpusActionModalTestWrapper
+        isSuperuser={true}
         mocks={baseCreateModeMocks}
         corpusId={TEST_CORPUS_ID}
       />
@@ -352,6 +353,7 @@ test.describe("CreateCorpusActionModal", () => {
   }) => {
     const component = await mount(
       <CreateCorpusActionModalTestWrapper
+        isSuperuser={true}
         mocks={baseCreateModeMocks}
         corpusId={TEST_CORPUS_ID}
         actionToEdit={{

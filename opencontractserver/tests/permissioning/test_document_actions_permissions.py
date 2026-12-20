@@ -966,12 +966,7 @@ class TestDocumentActionsNonexistentCorpus(TestCase):
             is_public=False,
         )
 
-    def test_nonexistent_corpus_id_still_returns_document_results(self):
-        """
-        GIVEN: A valid document but non-existent corpus ID
-        WHEN: Querying for document actions
-        THEN: Should still return document-level results (extracts, analysis rows)
-        """
+    def test_nonexistent_corpus_denies_all_document_results(self):
         actions = DocumentActionsService.get_document_actions(
             user=self.owner,
             document_id=self.document.id,
@@ -980,6 +975,5 @@ class TestDocumentActionsNonexistentCorpus(TestCase):
 
         # Should return empty corpus_actions but not fail
         self.assertEqual(actions["corpus_actions"], [])
-        # Document-level results still returned (may be empty if no extracts/rows)
-        self.assertIsInstance(actions["extracts"], list)
-        self.assertIsInstance(actions["analysis_rows"], list)
+        self.assertEqual(actions["extracts"], [])
+        self.assertEqual(actions["analysis_rows"], [])
