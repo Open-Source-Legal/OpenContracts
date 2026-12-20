@@ -252,8 +252,11 @@ def generate_embeddings_from_text(
             from opencontractserver.utils.embedding_validation import usable_vector
 
             vector = embedder_instance.embed_text(text)
-            if not usable_vector(vector, embedder_instance.vector_size):
-                return None, None
+            if vector is None or not usable_vector(
+                vector, embedder_instance.vector_size
+            ):
+                # Preserve provider attribution for callers such as Corpus.embed_text.
+                return embedder_path, None
             return embedder_path, vector
         except Exception as e:
             logger.error(
