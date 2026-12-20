@@ -1873,6 +1873,18 @@ class DocumentPermissionFilterQueryCountTestCase(TestCase):
 
         from opencontractserver.analyzer.services import AnalysisService
 
+        # Independent document access does not disclose private analyses.
+        self.assertFalse(
+            AnalysisService.get_analysis_annotations(
+                self.analysis, self.reader
+            ).exists()
+        )
+        set_permissions_for_obj_to_user(
+            self.reader, self.corpus, [PermissionTypes.READ]
+        )
+        set_permissions_for_obj_to_user(
+            self.reader, self.analysis, [PermissionTypes.READ]
+        )
         with CaptureQueriesContext(connection) as captured:
             qs = AnalysisService.get_analysis_annotations(self.analysis, self.reader)
             returned_ids = sorted(qs.values_list("id", flat=True))
@@ -1905,6 +1917,19 @@ class DocumentPermissionFilterQueryCountTestCase(TestCase):
         """
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
+
+        set_permissions_for_obj_to_user(
+            self.reader, self.corpus, [PermissionTypes.READ]
+        )
+        for document_id in (None, self.readable_docs[0].pk):
+            self.assertFalse(
+                ExtractService.get_extract_datacells(
+                    self.extract, self.reader, document_id
+                ).exists()
+            )
+        set_permissions_for_obj_to_user(
+            self.reader, self.extract, [PermissionTypes.READ]
+        )
 
         with CaptureQueriesContext(connection) as captured:
             qs = ExtractService.get_extract_datacells(self.extract, self.reader)
