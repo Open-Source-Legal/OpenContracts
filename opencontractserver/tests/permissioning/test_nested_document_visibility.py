@@ -10,7 +10,9 @@ from config.graphql.schema import schema
 from opencontractserver.agents.models import AgentActionResult
 from opencontractserver.annotations.models import (
     DOC_TYPE_LABEL,
+    Annotation,
     AnnotationLabel,
+    Relationship,
 )
 from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusActionTrigger
 from opencontractserver.documents.models import (
@@ -86,6 +88,46 @@ class NestedDocumentVisibilityTests(TestCase):
         self.grant(action)
         result = self.document(fields)["agentActionResults"]["edges"]
         self.assertEqual(result[0]["node"]["corpusAction"]["name"], "Private")
+
+    def test_relationship_batch_rejects_cross_document_endpoints_and_moves(self):
+        self.grant(self.doc, P.UPDATE)
+        self.grant(self.other, P.UPDATE)
+        self.grant(self.corpus, P.UPDATE)
+        relationship = Relationship.objects.create(
+            creator=self.owner,
+            document=self.doc,
+            corpus=self.corpus,
+            relationship_label=self.label,
+        )
+        first, second = (
+            Annotation.objects.create(
+                creator=self.owner,
+                document=doc,
+                corpus=self.corpus,
+                annotation_label=self.label,
+            )
+            for doc in (self.doc, self.other)
+        )
+        valid = {
+            "id": to_global_id("RelationshipType", relationship.pk),
+            "documentId": self.d,
+            "corpusId": self.c,
+            "relationshipLabelId": to_global_id("AnnotationLabelType", self.label.pk),
+            "sourceIds": [to_global_id("AnnotationType", first.pk)],
+            "targetIds": [],
+        }
+        mutation = """mutation($rows:[RelationInputType]) {
+            updateRelationships(relationships:$rows) { ok }
+        }"""
+        for change in (
+            {"documentId": to_global_id("DocumentType", self.other.pk)},
+            {"targetIds": [to_global_id("AnnotationType", second.pk)]},
+        ):
+            result = self.query(mutation, rows=[valid, {**valid, **change}])
+            self.assertFalse(result["updateRelationships"]["ok"])
+            self.assertFalse(relationship.source_annotations.exists())
+        self.assertTrue(self.query(mutation, rows=[valid])["updateRelationships"]["ok"])
+        self.assertTrue(relationship.source_annotations.filter(pk=first.pk).exists())
 
     def test_creation_is_projected_once_per_page_and_corpus(self):
         self.grant(self.corpus, P.CREATE)

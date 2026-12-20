@@ -491,6 +491,16 @@ class TestAddRelationshipDocumentIDOR(TestCase):
             self.attacker, self.attacker_doc, [PermissionTypes.CRUD]
         )
 
+        from opencontractserver.documents.models import DocumentPath
+
+        self.path = DocumentPath.objects.create(
+            creator=self.attacker,
+            document=self.attacker_doc,
+            corpus=self.attacker_corpus,
+            path="/doc",
+            version_number=1,
+        )
+
         # Victim's private document — attacker has zero visibility on it.
         self.victim_doc = Document.objects.create(
             title="Victim Private Doc",
@@ -563,6 +573,15 @@ class TestAddRelationshipDocumentIDOR(TestCase):
         self.assertFalse(
             Relationship.objects.filter(document_id=self.victim_doc.id).exists()
         )
+
+    def test_rejects_visible_document_without_live_membership(self):
+        self.path.is_deleted = True
+        self.path.save()
+        variables = self._base_variables(
+            to_global_id("DocumentType", self.attacker_doc.pk)
+        )
+        result = _gql(self.gql_client, self.mutation, self.attacker, variables)
+        self.assertFalse(result["data"]["addRelationship"]["ok"])
 
     def test_allows_relationship_on_visible_document(self):
         """Sanity: when document_id is visible to the caller, the mutation
