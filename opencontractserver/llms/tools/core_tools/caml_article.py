@@ -46,6 +46,7 @@ from opencontractserver.constants.document_processing import (
     MARKDOWN_MIME_TYPE,
 )
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
 from ._helpers import _db_sync_to_async
@@ -193,7 +194,7 @@ def _assert_corpus_visible_to_user(corpus_id: int, author_id: int) -> None:
 
     from opencontractserver.corpuses.models import Corpus
 
-    if not Corpus.objects.visible_to_user(user).filter(pk=corpus_id).exists():
+    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
         raise ValueError(not_found)
 
 
@@ -480,7 +481,7 @@ def _apply_caml_article_edit(
         # single ``user_can`` call below.  The check runs inside the locked
         # transaction so a permission revocation between the initial load and
         # the write cannot slip through.
-        if not locked_doc.user_can(user, PermissionTypes.UPDATE):
+        if not BaseService.user_has(locked_doc, user, PermissionTypes.UPDATE):
             raise ValueError(
                 f"User {user.pk} cannot modify the Readme.CAML for corpus {corpus_id}."
             )

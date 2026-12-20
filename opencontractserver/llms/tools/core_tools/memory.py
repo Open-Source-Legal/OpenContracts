@@ -1,5 +1,7 @@
 """Tools for reading and updating per-corpus agent memory documents."""
 
+from opencontractserver.shared.services import BaseService
+
 from ._helpers import _db_sync_to_async
 
 
@@ -38,7 +40,7 @@ async def aget_corpus_memory(
 
     try:
         corpus = await _db_sync_to_async(
-            lambda: Corpus.objects.visible_to_user(user).get(pk=corpus_id)
+            lambda: BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
         )()
     except Corpus.DoesNotExist as exc:
         raise ValueError(
@@ -119,7 +121,7 @@ async def asuggest_memory_update(
 
     try:
         corpus = await _db_sync_to_async(
-            lambda: Corpus.objects.visible_to_user(user).get(pk=corpus_id)
+            lambda: BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
         )()
     except Corpus.DoesNotExist as exc:
         raise ValueError(
@@ -129,7 +131,9 @@ async def asuggest_memory_update(
     # visible_to_user only checks read access; writing to memory requires CRUD.
     from opencontractserver.types.enums import PermissionTypes
 
-    has_write = await _db_sync_to_async(corpus.user_can)(user, PermissionTypes.CRUD)
+    has_write = await _db_sync_to_async(BaseService.user_has)(
+        corpus, user, PermissionTypes.CRUD
+    )
     if not has_write:
         raise PermissionError(
             f"User does not have write permission on corpus {corpus_id}."
