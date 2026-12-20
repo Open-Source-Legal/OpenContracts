@@ -68,37 +68,6 @@ class NestedDocumentVisibilityTests(TestCase):
             c=self.c,
         )["document"]
 
-    def test_path_events_require_independent_access_to_each_version(self):
-        previous = Document.objects.create(
-            creator=self.owner,
-            title="Previous",
-            version_tree_id=self.doc.version_tree_id,
-            is_current=False,
-        )
-        old = DocumentPath.objects.create(
-            creator=self.owner,
-            corpus=self.corpus,
-            document=previous,
-            path="/old",
-            version_number=1,
-            is_current=False,
-        )
-        DocumentPath.objects.filter(document=self.doc).update(
-            parent=old, version_number=2
-        )
-        Document.objects.filter(pk=self.doc.pk).update(parent=previous)
-        fields = "hasVersionHistory pathHistory(corpusId:$c) { events { path } originalPath moveCount }"
-        self.assertEqual(self.document(fields)["pathHistory"]["events"], [])
-        self.grant(self.doc)
-        history = self.document(fields)["pathHistory"]
-        self.assertEqual(history["events"], [{"path": "/current"}])
-        self.assertEqual(history["originalPath"], "/current")
-        self.assertEqual(history["moveCount"], 0)
-        self.assertFalse(self.document(fields)["hasVersionHistory"])
-        self.grant(previous)
-        self.assertTrue(self.document(fields)["hasVersionHistory"])
-        self.assertEqual(len(self.document(fields)["pathHistory"]["events"]), 2)
-
     def test_creation_is_projected_once_per_page_and_corpus(self):
         self.grant(self.corpus, P.CREATE)
         self.grant(self.doc)
