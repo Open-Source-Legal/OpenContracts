@@ -11,6 +11,7 @@ from django.test import TestCase
 
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.documents.models import Document
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -48,10 +49,7 @@ class TestEmbeddingSearch(TestCase):
           - 2 Annotations (anno1, anno2) each on different Documents
           - 2 Notes (note1, note2) each on different Documents
 
-        Then we store embeddings using the new .add_embedding() API:
-          - doc1, anno1, note1: embedder_path="openai/text-embedding-ada-002"
-          - doc2, anno2, note2: some with "openai/text-embedding-ada-002"
-            and some with "some-other-embedder" to verify embedder-based filtering.
+        Store verified vectors from two providers to exercise provider filtering.
         """
         # Create a test user first
         self.user = User.objects.create_user(
@@ -97,41 +95,52 @@ class TestEmbeddingSearch(TestCase):
         # We'll consistently use dimension=384 embeddings.
         dim_384 = 384
 
-        # Store embeddings on doc1 using the "openai" embedder
+        # Store embeddings on doc1 using the primary embedder
         self.doc1.add_embedding(
-            embedder_path="openai/text-embedding-ada-002",
+            embedder_path=embedding_fixtures.PATH,
             vector=random_vector(dim_384),
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
-        # Store two embeddings on doc2: one with "openai", and one with "some-other"
+        # Store two embeddings on doc2: one with primary, and one with alternate
         self.doc2.add_embedding(
-            embedder_path="openai/text-embedding-ada-002",
+            embedder_path=embedding_fixtures.PATH,
             vector=random_vector(dim_384),
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
         self.doc2.add_embedding(
-            embedder_path="some-other-embedder",
+            embedder_path=embedding_fixtures.ALTERNATE_PATH,
             vector=random_vector(dim_384),
+            configuration=embedding_fixtures.fingerprint(
+                embedding_fixtures.ALTERNATE_PATH
+            ),
         )
 
-        # Embeddings for anno1 & anno2, both with "openai" (just as an example).
+        # Embeddings for anno1 & anno2, both with primary (just as an example).
         self.anno1.add_embedding(
-            embedder_path="openai/text-embedding-ada-002",
+            embedder_path=embedding_fixtures.PATH,
             vector=random_vector(dim_384),
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
         self.anno2.add_embedding(
-            embedder_path="openai/text-embedding-ada-002",
+            embedder_path=embedding_fixtures.PATH,
             vector=random_vector(dim_384),
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
-        # Embedding for note1 with "openai"
+        # Embedding for note1 with primary
         self.note1.add_embedding(
-            embedder_path="openai/text-embedding-ada-002",
+            embedder_path=embedding_fixtures.PATH,
             vector=random_vector(dim_384),
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
-        # Embedding for note2 with "some-other"
+        # Embedding for note2 with alternate
         self.note2.add_embedding(
-            embedder_path="some-other-embedder",
+            embedder_path=embedding_fixtures.ALTERNATE_PATH,
             vector=random_vector(dim_384),
+            configuration=embedding_fixtures.fingerprint(
+                embedding_fixtures.ALTERNATE_PATH
+            ),
         )
 
     def test_revision_change_filters_before_limit_and_rollback_restores(self):
@@ -142,16 +151,14 @@ class TestEmbeddingSearch(TestCase):
         vector = constant_vector()
         fingerprint = embedding_configuration(TestEmbedder())
         self.anno1.add_embedding(path, vector, configuration=fingerprint)
-        self.anno2.add_embedding(path, vector)
+        self.anno2.embedding_set.filter(embedder_path=path).update(configuration="")
 
         def hits():
             return {
                 a.pk for a in Annotation.objects.all().search_by_embedding(vector, path)
             }
 
-        self.assertEqual(hits(), {self.anno1.pk, self.anno2.pk})
-        with self.settings(EMBEDDING_SEARCH_ALLOW_LEGACY=False):
-            self.assertEqual(hits(), {self.anno1.pk})
+        self.assertEqual(hits(), {self.anno1.pk})
         with self.settings(EMBEDDING_MODEL_REVISIONS={path: "v2"}):
             self.assertEqual(hits(), set())
             current = embedding_configuration(TestEmbedder())
@@ -162,6 +169,14 @@ class TestEmbeddingSearch(TestCase):
             self.anno2.add_embedding(path, vector, configuration=current)
             self.assertEqual(hits(), {self.anno2.pk})
         self.assertEqual(hits(), {self.anno1.pk})
+
+    def test_unresolvable_provider_never_matches_blank_or_stamped_rows(self):
+        path = "unknown.provider"
+        self.anno1.add_embedding(path, constant_vector())
+        self.anno2.add_embedding(path, constant_vector(), configuration="obsolete")
+        self.assertEqual(
+            Annotation.objects.search_by_embedding(constant_vector(), path), []
+        )
 
     def test_note_edit_invalidates_every_path_and_rejects_stale_publication(self):
         from unittest.mock import patch
@@ -203,19 +218,19 @@ class TestEmbeddingSearch(TestCase):
         # We'll create a 384-dim query vector
         query_vec = constant_vector(dimension=384, value=0.1)
 
-        # Searching with the "openai" embedder should return doc1 and doc2
-        results_openai = Document.objects.search_by_embedding(
+        # Searching with the primary embedder should return doc1 and doc2
+        primary_hits = Document.objects.search_by_embedding(
             query_vector=query_vec,
-            embedder_path="openai/text-embedding-ada-002",
+            embedder_path=embedding_fixtures.PATH,
             top_k=10,
         )
-        self.assertIn(self.doc1, results_openai)
-        self.assertIn(self.doc2, results_openai)
+        self.assertIn(self.doc1, primary_hits)
+        self.assertIn(self.doc2, primary_hits)
 
-        # Searching with "some-other-embedder" should return doc2 but not doc1
+        # Searching with embedding_fixtures.ALTERNATE_PATH should return doc2 but not doc1
         results_other = Document.objects.search_by_embedding(
             query_vector=query_vec,
-            embedder_path="some-other-embedder",
+            embedder_path=embedding_fixtures.ALTERNATE_PATH,
             top_k=10,
         )
         self.assertIn(self.doc2, results_other)
@@ -231,7 +246,7 @@ class TestEmbeddingSearch(TestCase):
         try:
             results = Annotation.objects.search_by_embedding(
                 query_vector=query_vec,
-                embedder_path="openai/text-embedding-ada-002",
+                embedder_path=embedding_fixtures.PATH,
                 top_k=10,
             )
             self.assertIn(self.anno1, results)
@@ -247,19 +262,19 @@ class TestEmbeddingSearch(TestCase):
         query_vec = constant_vector(dimension=384, value=0.3)
 
         try:
-            # Searching for "openai" path
-            results_openai = Note.objects.search_by_embedding(
+            # Searching for primary path
+            primary_hits = Note.objects.search_by_embedding(
                 query_vector=query_vec,
-                embedder_path="openai/text-embedding-ada-002",
+                embedder_path=embedding_fixtures.PATH,
                 top_k=10,
             )
-            self.assertIn(self.note1, results_openai)
-            self.assertNotIn(self.note2, results_openai)
+            self.assertIn(self.note1, primary_hits)
+            self.assertNotIn(self.note2, primary_hits)
 
-            # Searching for "some-other-embedder"
+            # Searching for embedding_fixtures.ALTERNATE_PATH
             results_other = Note.objects.search_by_embedding(
                 query_vector=query_vec,
-                embedder_path="some-other-embedder",
+                embedder_path=embedding_fixtures.ALTERNATE_PATH,
                 top_k=10,
             )
             self.assertIn(self.note2, results_other)

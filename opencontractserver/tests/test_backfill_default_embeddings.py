@@ -17,6 +17,7 @@ from django.test import TestCase
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Embedding
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -44,6 +45,32 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
             text="Test Label",
             creator=cls.user,
         )
+
+    def test_backfill_replaces_unidentified_stale_and_invalid_vectors_once(self):
+        doc = self._create_document()
+        path = embedding_fixtures.PATH
+        current = embedding_fixtures.fingerprint(path)
+        for configuration, dimension, value in (
+            ("", 384, 0.1),
+            ("old", 384, 0.1),
+            (current, 768, 0.1),
+            (current, 384, 0.0),
+            (current, 384, 0.1),
+        ):
+            self._create_annotation(doc).add_embedding(
+                path, [value] * dimension, configuration=configuration
+            )
+        with patch(
+            "opencontractserver.annotations.management.commands.backfill_default_embeddings.get_default_embedder_path",
+            return_value=path,
+        ):
+            out = StringIO()
+            call_command("backfill_default_embeddings", "--dry-run", stdout=out)
+            self.assertIn("Would queue 4 embedding tasks", out.getvalue())
+            call_command("backfill_default_embeddings", "--sync", stdout=out)
+            out = StringIO()
+            call_command("backfill_default_embeddings", "--dry-run", stdout=out)
+            self.assertIn("Found 0 annotations", out.getvalue())
 
     def _create_document(self, title="Test Doc"):
         """Helper to create a document and add to corpus.
@@ -80,7 +107,7 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     def test_command_no_annotations_no_errors(self, _mock_path):
         """Command should succeed with no annotations to process."""
@@ -94,7 +121,7 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
@@ -121,12 +148,13 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
         mock_calc_embedding.delay.assert_called_once_with(
             annotation_id=annotation.id,
             corpus_id=self.corpus.id,
+            embedder_path=embedding_fixtures.PATH,
         )
 
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
@@ -144,9 +172,10 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
         # Create an existing embedding for this annotation
         Embedding.objects.create(
             annotation=annotation,
-            embedder_path="test.embedder.path",
-            vector_768=[0.1] * 768,
+            embedder_path=embedding_fixtures.PATH,
+            vector_384=[0.1] * 384,
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(embedding_fixtures.PATH),
         )
 
         out = StringIO()
@@ -162,7 +191,7 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     def test_command_dry_run_no_changes(self, _mock_path):
         """Dry run should not make any changes."""
@@ -182,7 +211,7 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
@@ -204,7 +233,7 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
@@ -230,7 +259,7 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
@@ -270,12 +299,13 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
         mock_calc_embedding.delay.assert_called_once_with(
             annotation_id=annotation1.id,
             corpus_id=self.corpus.id,
+            embedder_path=embedding_fixtures.PATH,
         )
 
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
@@ -306,12 +336,13 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
         mock_calc_embedding.delay.assert_called_once_with(
             annotation_id=annotation1.id,
             corpus_id=self.corpus.id,
+            embedder_path=embedding_fixtures.PATH,
         )
 
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
@@ -342,12 +373,13 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
         mock_calc_embedding.delay.assert_called_once_with(
             annotation_id=annotation_with_text.id,
             corpus_id=self.corpus.id,
+            embedder_path=embedding_fixtures.PATH,
         )
 
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
@@ -368,6 +400,7 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
         mock_calc_embedding.assert_called_once_with(
             annotation_id=annotation.id,
             corpus_id=self.corpus.id,
+            embedder_path=embedding_fixtures.PATH,
         )
         # delay() should not be called
         self.assertFalse(
@@ -377,7 +410,7 @@ class TestBackfillDefaultEmbeddingsCommand(TestCase):
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"
         ".get_default_embedder_path",
-        return_value="test.embedder.path",
+        return_value=embedding_fixtures.PATH,
     )
     @patch(
         "opencontractserver.annotations.management.commands.backfill_default_embeddings"

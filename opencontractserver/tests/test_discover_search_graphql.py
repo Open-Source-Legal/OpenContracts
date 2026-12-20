@@ -26,6 +26,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 from opencontractserver.utils.permissioning import (
     PermissionTypes,
     set_permissions_for_obj_to_user,
@@ -359,7 +360,11 @@ class DiscoverSemanticArmTest(TestCase):
         # Store an embedding for the annotation and make the query embed to the
         # same vector so cosine distance is ~0.
         self.vector = [0.5] * 384
-        self.annotation.add_embedding(self.embedder_path, self.vector)
+        self.annotation.add_embedding(
+            self.embedder_path,
+            self.vector,
+            configuration=embedding_fixtures.fingerprint(self.embedder_path),
+        )
 
         self.graphene_client = Client(schema, context_value=TestContext(self.user))
         # Clear the process-global query-vector LRU so the in-test patch is hit

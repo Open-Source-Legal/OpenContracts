@@ -27,6 +27,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     VectorSearchResult,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -117,9 +118,21 @@ class TestHybridSearch(TestCase):
         # Attach embeddings so vector arm can find them.
         dim = 384
         embedder_path = get_default_embedder_path()
-        cls.anno_alpha.add_embedding(embedder_path, constant_vector(dim, 0.1))
-        cls.anno_beta.add_embedding(embedder_path, constant_vector(dim, 0.2))
-        cls.anno_gamma.add_embedding(embedder_path, constant_vector(dim, 0.3))
+        cls.anno_alpha.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.1),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        cls.anno_beta.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.2),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        cls.anno_gamma.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.3),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     def _make_store(self) -> CoreAnnotationVectorStore:
         return CoreAnnotationVectorStore(
@@ -360,8 +373,16 @@ class TestSearchModeDispatch(TestCase):
 
         dim = 384
         embedder_path = get_default_embedder_path()
-        cls.anno_alpha.add_embedding(embedder_path, constant_vector(dim, 0.1))
-        cls.anno_beta.add_embedding(embedder_path, constant_vector(dim, 0.2))
+        cls.anno_alpha.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.1),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
+        cls.anno_beta.add_embedding(
+            embedder_path,
+            constant_vector(dim, 0.2),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     def _make_store(self) -> CoreAnnotationVectorStore:
         return CoreAnnotationVectorStore(
@@ -751,6 +772,7 @@ class TestSearchByEmbeddingRefactor(TestCase):
             ann.add_embedding(
                 embedder_path,
                 directional_vector(384, active_dims_list[i]),
+                configuration=embedding_fixtures.fingerprint(embedder_path),
             )
 
     def test_search_by_embedding_returns_list(self):
@@ -851,15 +873,19 @@ class TestSequentialScanFallback(TestCase):
             )
 
         # Store a 2048-dim embedding (above HNSW limit of 1536)
-        embedder_path = get_default_embedder_path()
-        cls.annotation.add_embedding(embedder_path, constant_vector(2048, 0.5))
+        embedder_path = embedding_fixtures.PATH_2048
+        cls.annotation.add_embedding(
+            embedder_path,
+            constant_vector(2048, 0.5),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
+        )
 
     def test_high_dim_search_returns_results(self):
         """Queries with dim > 1536 should still return results via sequential scan."""
         query_vec = constant_vector(2048, 0.5)
         results = Annotation.objects.search_by_embedding(
             query_vector=query_vec,
-            embedder_path=get_default_embedder_path(),
+            embedder_path=embedding_fixtures.PATH_2048,
             top_k=10,
         )
         self.assertIsInstance(results, list)
@@ -873,7 +899,7 @@ class TestSequentialScanFallback(TestCase):
         with self.assertLogs("opencontractserver.shared.mixins", level="WARNING") as cm:
             Annotation.objects.search_by_embedding(
                 query_vector=query_vec,
-                embedder_path=get_default_embedder_path(),
+                embedder_path=embedding_fixtures.PATH_2048,
                 top_k=10,
             )
         self.assertTrue(

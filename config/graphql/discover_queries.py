@@ -221,7 +221,7 @@ def _semantic_ids(
     try:
         from opencontractserver.utils.embedding_identity import search_identity
 
-        fingerprint, dimension, _ = search_identity(embedder_path)
+        fingerprint, dimension = search_identity(embedder_path)
         if not fingerprint:
             return []
         vector = _cached_query_vector(query_text, embedder_path, fingerprint, dimension)

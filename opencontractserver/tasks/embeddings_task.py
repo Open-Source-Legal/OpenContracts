@@ -76,6 +76,11 @@ def _create_text_embedding(
         f"with embedder {embedder_path} (text length={len(text)})"
     )
 
+    # Inference without an identity cannot produce a searchable row and
+    # could overwrite a previously verified result.
+    configuration = embedding_configuration(embedder)
+    if not configuration:
+        return False
     # Ingest is bulk work; see MicroserviceEmbedder._get_service_config.
     vector = embedder.embed_text(text, use_bulk_pool=True)
 
@@ -90,7 +95,6 @@ def _create_text_embedding(
         logger.error("Invalid embedding for %s %s", obj_type, obj_id)
         return False
 
-    configuration = embedding_configuration(embedder)
     if isinstance(obj, Note):
         # Do inference outside the lock. An edit may have committed while
         # the provider was running, in which case the new job owns the row.
@@ -158,6 +162,9 @@ def _create_embedding_for_annotation(
             f"Using multimodal embedding for annotation {annotation.id} "
             f"with embedder {embedder_path} (modalities={modalities})"
         )
+        configuration = embedding_configuration(embedder)
+        if not configuration:
+            return False
         try:
             vector = generate_multimodal_embedding(annotation, embedder)
 
@@ -175,7 +182,7 @@ def _create_embedding_for_annotation(
 
             # Store the embedding - add_embedding handles duplicates via store_embedding
             embedding = annotation.add_embedding(
-                embedder_path, vector, configuration=embedding_configuration(embedder)
+                embedder_path, vector, configuration=configuration
             )
 
             if embedding:
@@ -611,6 +618,10 @@ def _batch_embed_items(
         return
 
     configuration = embedding_configuration(embedder)
+    if not configuration:
+        result["failed"] += len(items)
+        result["errors"].append("Cannot fingerprint the embedding configuration")
+        return
     # Carve into sub-batches up front so we can fan them out concurrently.
     chunks: list[list[tuple[Any, str]]] = [
         items[i : i + api_batch_size] for i in range(0, len(items), api_batch_size)
@@ -1130,6 +1141,9 @@ def _embed_relationship(
         embedder_path,
         len(text),
     )
+    configuration = embedding_configuration(embedder)
+    if not configuration:
+        return False
     vector = embedder.embed_text(text, use_bulk_pool=True)
     if vector is None or not usable_vector(vector, embedder.vector_size):
         logger.error(
@@ -1140,7 +1154,7 @@ def _embed_relationship(
         return False
 
     embedding = relationship.add_embedding(
-        embedder_path, vector, configuration=embedding_configuration(embedder)
+        embedder_path, vector, configuration=configuration
     )
     if embedding is None:
         logger.error(

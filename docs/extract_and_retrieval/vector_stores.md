@@ -375,22 +375,29 @@ This layered architecture provides a robust foundation for vector search capabil
 
 This design pattern is applied throughout OpenContracts to create a comprehensive, framework-agnostic foundation for AI-powered document analysis.
 
-## Model rollouts and legacy embeddings
+## Model rollouts and search eligibility
 
-Search requires a matching embedder path, vector column and configuration
-fingerprint for versioned rows. A zero vector has no cosine similarity and
-is never eligible. A failed vector query returns an empty list. Hybrid
-queries can still return full-text matches.
+Vector search requires a nonzero vector with the current provider path,
+dimension and nonempty configuration fingerprint. Rows with missing or
+superseded fingerprints stay in storage and are excluded from search. A failed
+vector-only query returns no hits. Hybrid search can still return full-text
+matches.
 
-Rows written before fingerprints were introduced have an empty configuration.
-They remain searchable by default for unpinned models. To require verified
-rows everywhere, backfill those rows and set
-`EMBEDDING_SEARCH_ALLOW_LEGACY=false`. A model revision supplied through
-`EMBEDDING_MODEL_REVISIONS` or the microservice's `embedding_model_revision`
-excludes legacy rows for that model even during compatibility mode.
+Before deploying a changed model, update its revision and plan for reduced
+vector coverage during re-embedding. Preview and backfill default-provider
+annotation vectors with the following commands.
 
-Before changing a model in place, pin the revision and plan a backfill.
-Check coverage by path, dimension and configuration using `valid_embeddings`.
-Search coverage will fall while rows are being replaced. A rollback restores
-eligibility for matching rows that still exist. Overwritten rows need a
-backfill using the previous model. Each parent has one slot per provider path.
+```bash
+python manage.py backfill_default_embeddings --dry-run
+python manage.py backfill_default_embeddings
+```
+
+Use `--corpus-id` or `--document-id` to narrow the operation. The command
+queues tasks by default. After workers drain, rerun the preview to check
+coverage. For document vectors and corpus-specific passages, request
+[document readiness repair](../../scripts/remote_ingest/README.md).
+Other parent types need regeneration through their own embedding pipelines.
+
+Do not copy a new fingerprint onto an existing vector. Each parent has one
+slot per provider path. A rollback restores eligibility for old rows only if
+they still match the active model. Overwritten rows require fresh inference.
