@@ -646,10 +646,7 @@ def import_conversations(
         conv_map = {}
 
         for conv_data in conversations_data:
-            # Get creator user
-            creator_email = conv_data.get("creator_email", "")
-            creator = User.objects.filter(email=creator_email).first() or user_obj
-
+            # Archive email addresses cannot designate a local owner.
             # Determine corpus vs document linkage
             chat_with_corpus = (
                 corpus if conv_data.get("chat_with_corpus", True) else None
@@ -668,7 +665,7 @@ def import_conversations(
                 is_public=conv_data.get("is_public", False),
                 is_locked=conv_data.get("is_locked", False),
                 is_pinned=conv_data.get("is_pinned", False),
-                creator=creator,
+                creator=user_obj,
             )
 
             # Patch auto_now_add / auto_now timestamps using QuerySet.update()
@@ -701,10 +698,6 @@ def import_conversations(
                 logger.warning(f"Conversation {conv_export_id} not found")
                 continue
 
-            # Get creator
-            creator_email = msg_data.get("creator_email", "")
-            creator = User.objects.filter(email=creator_email).first() or user_obj
-
             message = ChatMessage.objects.create(
                 conversation=conversation,
                 content=msg_data.get("content", ""),
@@ -712,7 +705,7 @@ def import_conversations(
                 state=msg_data.get("state", "completed"),
                 agent_type=msg_data.get("agent_type"),
                 data=msg_data.get("data"),
-                creator=creator,
+                creator=user_obj,
             )
 
             # Patch auto_now_add timestamp
@@ -733,7 +726,11 @@ def import_conversations(
             if parent_id:
                 child_message = msg_map.get(msg_data["id"])
                 parent = msg_map.get(parent_id)
-                if child_message and parent:
+                if (
+                    child_message
+                    and parent
+                    and child_message.conversation_id == parent.conversation_id
+                ):
                     child_message.parent_message = parent
                     messages_to_update.append(child_message)
         if messages_to_update:
@@ -747,14 +744,14 @@ def import_conversations(
             if not vote_message:
                 continue
 
-            creator_email = vote_data.get("creator_email", "")
-            creator = User.objects.filter(email=creator_email).first() or user_obj
-
-            vote = MessageVote.objects.create(
+            # At most one vote per importing account and message.
+            vote, created = MessageVote.objects.get_or_create(
                 message=vote_message,
-                vote_type=vote_data.get("vote_type", "upvote"),
-                creator=creator,
+                creator=user_obj,
+                defaults={"vote_type": vote_data.get("vote_type", "upvote")},
             )
+            if not created:
+                continue
 
             # Patch auto_now_add timestamp.
             # Note: MessageVote uses .objects (not .all_objects) because it has
