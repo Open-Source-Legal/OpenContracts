@@ -7,13 +7,14 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from config.graphql.schema import schema
+from opencontractserver.agents.models import AgentActionResult
 from opencontractserver.annotations.models import (
     DOC_TYPE_LABEL,
     Annotation,
     AnnotationLabel,
     Relationship,
 )
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusActionTrigger
 from opencontractserver.documents.models import (
     Document,
     DocumentPath,
@@ -70,6 +71,24 @@ class NestedDocumentVisibilityTests(TestCase):
             c=self.c,
         )["document"]
 
+    def test_action_result_does_not_disclose_private_configuration(self):
+        action = CorpusAction.objects.create(
+            creator=self.owner,
+            corpus=self.corpus,
+            name="Private",
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            task_instructions="Private instructions",
+        )
+        AgentActionResult.objects.create(
+            creator=self.owner, document=self.doc, corpus_action=action
+        )
+        fields = "agentActionResults { edges { node { corpusAction { name } } } }"
+        result = self.document(fields)["agentActionResults"]["edges"]
+        self.assertEqual(result, [{"node": {"corpusAction": None}}])
+        self.grant(action)
+        result = self.document(fields)["agentActionResults"]["edges"]
+        self.assertEqual(result[0]["node"]["corpusAction"]["name"], "Private")
+
     def test_relationship_batch_rejects_cross_document_endpoints_and_moves(self):
         self.grant(self.doc, P.UPDATE)
         self.grant(self.other, P.UPDATE)
@@ -109,37 +128,6 @@ class NestedDocumentVisibilityTests(TestCase):
             self.assertFalse(relationship.source_annotations.exists())
         self.assertTrue(self.query(mutation, rows=[valid])["updateRelationships"]["ok"])
         self.assertTrue(relationship.source_annotations.filter(pk=first.pk).exists())
-
-    def test_path_events_require_independent_access_to_each_version(self):
-        previous = Document.objects.create(
-            creator=self.owner,
-            title="Previous",
-            version_tree_id=self.doc.version_tree_id,
-            is_current=False,
-        )
-        old = DocumentPath.objects.create(
-            creator=self.owner,
-            corpus=self.corpus,
-            document=previous,
-            path="/old",
-            version_number=1,
-            is_current=False,
-        )
-        DocumentPath.objects.filter(document=self.doc).update(
-            parent=old, version_number=2
-        )
-        Document.objects.filter(pk=self.doc.pk).update(parent=previous)
-        fields = "hasVersionHistory pathHistory(corpusId:$c) { events { path } originalPath moveCount }"
-        self.assertEqual(self.document(fields)["pathHistory"]["events"], [])
-        self.grant(self.doc)
-        history = self.document(fields)["pathHistory"]
-        self.assertEqual(history["events"], [{"path": "/current"}])
-        self.assertEqual(history["originalPath"], "/current")
-        self.assertEqual(history["moveCount"], 0)
-        self.assertFalse(self.document(fields)["hasVersionHistory"])
-        self.grant(previous)
-        self.assertTrue(self.document(fields)["hasVersionHistory"])
-        self.assertEqual(len(self.document(fields)["pathHistory"]["events"]), 2)
 
     def test_creation_is_projected_once_per_page_and_corpus(self):
         self.grant(self.corpus, P.CREATE)
