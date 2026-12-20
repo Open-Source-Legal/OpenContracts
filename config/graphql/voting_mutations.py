@@ -33,7 +33,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -46,6 +46,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusVoteService
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.auth import is_authenticated_user
@@ -230,8 +231,7 @@ def _mutate_VoteMessageMutation(payload_cls, root, info, message_id, vote_type):
     Port of VoteMessageMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="60/m")
     def mutate(root, info, message_id, vote_type):
@@ -262,7 +262,7 @@ def _mutate_VoteMessageMutation(payload_cls, root, info, message_id, vote_type):
                 )
 
             # Prevent users from voting on their own messages
-            if chat_message.creator == user:
+            if is_creator(user, chat_message):
                 return VoteMessageMutation(
                     ok=False, message="You cannot vote on your own messages", obj=None
                 )
@@ -332,8 +332,7 @@ def _mutate_RemoveVoteMutation(payload_cls, root, info, message_id):
     Port of RemoveVoteMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="60/m")
     def mutate(root, info, message_id):
@@ -398,8 +397,7 @@ def _mutate_VoteConversationMutation(
     Port of VoteConversationMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="60/m")
     def mutate(root, info, conversation_id, vote_type):
@@ -432,7 +430,7 @@ def _mutate_VoteConversationMutation(
                 )
 
             # Prevent users from voting on their own threads
-            if conversation.creator == user:
+            if is_creator(user, conversation):
                 return VoteConversationMutation(
                     ok=False,
                     message="You cannot vote on your own threads",
@@ -507,8 +505,7 @@ def _mutate_RemoveConversationVoteMutation(payload_cls, root, info, conversation
     Port of RemoveConversationVoteMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="60/m")
     def mutate(root, info, conversation_id):

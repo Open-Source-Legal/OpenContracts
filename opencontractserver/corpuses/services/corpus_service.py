@@ -19,8 +19,9 @@ Part of issue #1716, service-layer centralization Phase 2B — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
 
@@ -311,6 +312,15 @@ class CorpusService(BaseService):
             return ServiceResult.success(f"Corpus is already {status}")
 
         if is_public:
+            from opencontractserver.shared.services.authorization.corpuses import (
+                check_publication,
+            )
+
+            try:
+                check_publication(corpus)
+            except ValidationError as conflict:
+                return ServiceResult.failure(str(conflict.message))
+
             # Cascade public visibility to all child objects (documents,
             # annotations, analyses, ...) via the existing async task.
             # Imported locally to avoid a circular import: the tasks module
@@ -406,9 +416,10 @@ class CorpusService(BaseService):
         Resolve the target identity only when there are stored rows to validate.
         """
         from opencontractserver.annotations.models import Embedding
+        from opencontractserver.constants.search import DIM_TO_FIELD_MAP
         from opencontractserver.utils.embedding_identity import (
             embeddable_annotations,
-            embedding_configuration,
+            search_identity,
             valid_embeddings,
         )
 
@@ -422,19 +433,9 @@ class CorpusService(BaseService):
         if dimension is None:
             if not candidates.exists():
                 return embeddable
-            from opencontractserver.documents.models import PipelineSettings
-            from opencontractserver.pipeline.base.embedder import BaseEmbedder
-            from opencontractserver.pipeline.utils import get_component_by_name
-
-            pipeline = PipelineSettings.get_instance(use_cache=False)
-            embedder_class = cast(
-                type[BaseEmbedder], get_component_by_name(embedder_path)
-            )
-            embedder = embedder_class(
-                component_settings=pipeline.get_full_component_settings(embedder_path)
-            )
-            dimension = embedder.vector_size
-            configuration = embedding_configuration(embedder)
+            configuration, dimension = search_identity(embedder_path)
+        if not configuration or dimension not in DIM_TO_FIELD_MAP:
+            return embeddable
         embedded = (
             valid_embeddings(embedder_path, dimension, configuration)
             .filter(pk__in=candidates.values_list("pk", flat=True))

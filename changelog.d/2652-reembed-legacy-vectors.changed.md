@@ -1,0 +1,1 @@
+- On the next `reEmbedCorpus` run, vectors with outdated or missing configuration fingerprints are re-embedded, even when the corpus already uses the selected embedder. Paid embedding providers can charge for this work. Check the corpus size and provider pricing before running it.

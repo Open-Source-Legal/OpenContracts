@@ -55,39 +55,9 @@ Users can autocomplete/mention a corpus if they have **at least one of**:
 
 **Rationale**: Mentioning a corpus implies drawing attention to it for collaborative purposes. Read-only viewers shouldn't be mentioning corpuses in discussions since they can't contribute to them.
 
-#### Backend Implementation
+#### Backend implementation
 
-```python
-def resolve_search_corpuses_for_mention(self, info, text_search=None, **kwargs):
-    """
-    Search corpuses for @ mention autocomplete.
-    SECURITY: Only returns corpuses where user can meaningfully contribute.
-    """
-    user = info.context.user
-
-    # Get corpuses user has write permission to
-    from guardian.shortcuts import get_objects_for_user
-
-    writable_corpuses = get_objects_for_user(
-        user,
-        ['corpuses.create_corpus', 'corpuses.update_corpus', 'corpuses.delete_corpus'],
-        klass=Corpus,
-        accept_global_perms=False,
-        any_perm=True  # Has ANY of these permissions
-    )
-
-    # Combine: creator OR writable OR public
-    qs = Corpus.objects.filter(
-        Q(creator=user) | Q(id__in=writable_corpuses) | Q(is_public=True)
-    ).distinct()
-
-    if text_search:
-        qs = qs.filter(
-            Q(title__icontains=text_search) | Q(description__icontains=text_search)
-        )
-
-    return qs.order_by("-modified")
-```
+Use `mentionable_corpuses(user)` in [the shared mention policy](../../opencontractserver/shared/services/authorization/mentions.py). Superusers need the same object access as other users. The query excludes both global grants and the Guardian superuser shortcut.
 
 #### Rendering for Viewers
 
@@ -110,65 +80,9 @@ Users can autocomplete/mention a document if they have **at least one of**:
 
 **Rationale**: Similar to corpuses, mentioning a document implies collaborative context. However, public documents are included to allow discussion/reference in open forums.
 
-#### Backend Implementation
+#### Backend implementation
 
-```python
-def resolve_search_documents_for_mention(self, info, text_search=None, **kwargs):
-    """
-    Search documents for @ mention autocomplete.
-    SECURITY: Only returns documents where user can meaningfully contribute.
-    """
-    user = info.context.user
-
-    # Get documents user has write permission to
-    from guardian.shortcuts import get_objects_for_user
-
-    writable_documents = get_objects_for_user(
-        user,
-        ['documents.create_document', 'documents.update_document', 'documents.delete_document'],
-        klass=Document,
-        accept_global_perms=False,
-        any_perm=True
-    )
-
-    # Get corpuses user has write permission to
-    writable_corpuses = get_objects_for_user(
-        user,
-        ['corpuses.create_corpus', 'corpuses.update_corpus', 'corpuses.delete_corpus'],
-        klass=Corpus,
-        accept_global_perms=False,
-        any_perm=True
-    )
-
-    # Build complex filter
-    # 1. User is creator
-    # 2. User has write permission on document
-    # 3. Document is in a writable corpus
-    # 4. Document is public AND (no corpus OR public corpus OR user has corpus access)
-    qs = Document.objects.filter(
-        Q(creator=user) |
-        Q(id__in=writable_documents) |
-        Q(corpus_set__in=writable_corpuses) |
-        (
-            Q(is_public=True) &
-            (
-                Q(corpus_set__isnull=True) |
-                Q(corpus_set__is_public=True) |
-                Q(corpus_set__id__in=Corpus.objects.visible_to_user(user))
-            )
-        )
-    ).distinct()
-
-    if text_search:
-        qs = qs.filter(
-            Q(title__icontains=text_search) | Q(description__icontains=text_search)
-        )
-
-    # Prefetch corpus relationship for efficient mention format generation
-    qs = qs.prefetch_related("corpus_set", "corpus_set__creator")
-
-    return qs.order_by("-modified")
-```
+Use `mentionable_documents(user)` in [the shared mention policy](../../opencontractserver/shared/services/authorization/mentions.py). Superusers need the same object access as other users. The query excludes both global grants and the Guardian superuser shortcut.
 
 #### Rendering for Viewers
 

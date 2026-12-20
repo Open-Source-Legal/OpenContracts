@@ -53,6 +53,7 @@ ADD_ANNOTATION_MUTATION = """
             message
             annotation {
                 id
+                myPermissions
             }
         }
     }
@@ -74,6 +75,7 @@ ADD_DOC_TYPE_ANNOTATION_MUTATION = """
             message
             annotation {
                 id
+                myPermissions
             }
         }
     }
@@ -117,7 +119,8 @@ class AddAnnotationIDORTests(TestCase):
         )
 
         self.label = AnnotationLabel.objects.create(
-            text="Attacker Label",
+            text="Shared Label",
+            is_public=True,
             label_type=TOKEN_LABEL,
             creator=self.attacker,
         )
@@ -183,6 +186,19 @@ class AddAnnotationIDORTests(TestCase):
             Annotation.objects.filter(document=self.victim_doc).count(), before
         )
 
+    def test_cannot_attach_an_unrelated_private_label(self):
+        self.label.is_public = False
+        self.label.save()
+        for create, field in (
+            (self._add_annotation, "addAnnotation"),
+            (self._add_doc_type_annotation, "addDocTypeAnnotation"),
+        ):
+            result = create(self.victim)
+            self.assertFalse(result["data"][field]["ok"])
+        self.assertFalse(
+            Annotation.objects.filter(annotation_label=self.label).exists()
+        )
+
     def test_owner_can_add_annotation(self):
         """Sanity: the owner with CRUD on corpus/doc still succeeds."""
         result = self._add_annotation(self.victim)
@@ -209,6 +225,29 @@ class AddAnnotationIDORTests(TestCase):
         self.assertEqual(
             Annotation.objects.filter(document=self.victim_doc).count(), before + 1
         )
+
+    def test_create_only_payload_has_inherited_permissions(self):
+        set_permissions_for_obj_to_user(
+            self.attacker, self.victim_doc, [PermissionTypes.READ]
+        )
+        set_permissions_for_obj_to_user(
+            self.attacker,
+            self.victim_corpus,
+            [PermissionTypes.READ, PermissionTypes.CREATE],
+        )
+        for create, field in (
+            (self._add_annotation, "addAnnotation"),
+            (self._add_doc_type_annotation, "addDocTypeAnnotation"),
+        ):
+            with self.subTest(field=field):
+                result = create(self.attacker)
+                self.assertNotIn("errors", result)
+                payload = result["data"][field]
+                self.assertTrue(payload["ok"], payload["message"])
+                grants = payload["annotation"]["myPermissions"]
+                self.assertIn("read_annotation", grants)
+                self.assertNotIn("remove_annotation", grants)
+                self.assertNotIn("update_annotation", grants)
 
     def test_read_only_collaborator_cannot_add_annotation(self):
         """READ-only access on the parents must not unlock CREATE on the child."""

@@ -2258,7 +2258,7 @@ class CorpusForkExportImportParityTest(TestCase):
         # on either path through this helper.
         with build_corpus_v2_zip(
             corpus_pk=source.id,
-            user_for_visibility=None,
+            user_for_visibility=self.user,
             include_conversations=True,
         ) as zip_bytes:
             self.assertIsInstance(zip_bytes, SpooledTemporaryFile)

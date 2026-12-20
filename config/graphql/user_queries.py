@@ -32,7 +32,6 @@ import warnings
 from typing import Annotated
 
 import strawberry
-from django.db.models import Q
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import login_required
@@ -42,6 +41,7 @@ from config.graphql.core.relay import (
     resolve_django_connection,
 )
 from config.graphql.filters import AssignmentFilter, ExportFilter
+from opencontractserver.shared.services.authorization.discovery import assignments
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.users.models import Assignment, UserExport, UserImport
 
@@ -270,11 +270,7 @@ def _resolve_Query_assignments(root, info, **kwargs):
     warnings.warn("Assignment feature is deprecated and not in use", DeprecationWarning)
 
     user = info.context.user
-    if user.is_superuser:
-        return Assignment.objects.all()
-    else:
-        # User can see assignments they created or were assigned to
-        return Assignment.objects.filter(Q(assignor=user) | Q(assignee=user))
+    return assignments(Assignment.objects.all(), user)
 
 
 def q_assignments(

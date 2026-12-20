@@ -714,7 +714,9 @@ class UpdateCorpusActionMutationTestCase(TestCase):
         )
 
     def test_update_simple_fields(self):
-        """Test updating name, trigger, disabled, and run_on_all_corpuses."""
+        """An administrator may change the global setting."""
+        self.user.is_superuser = True
+        self.user.save(update_fields=["is_superuser"])
         variables = {
             "id": to_global_id("CorpusActionType", self.fieldset_action.id),
             "name": "Updated Name",

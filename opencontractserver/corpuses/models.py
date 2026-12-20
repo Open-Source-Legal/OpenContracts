@@ -550,149 +550,80 @@ class Corpus(InstanceUserCanMixin, TreeNode):
 
         self.modified = timezone.now()
 
-        # Detect is_public changes so we can propagate to documents.
-        # Only check when updating an existing corpus and is_public might change.
-        #
-        # Race condition note: there is a TOCTOU window between the SELECT
-        # (old_is_public lookup) and the UPDATE (super().save()).  A concurrent
-        # save() could change is_public between these two calls, potentially
-        # causing a missed propagation.  This is acceptable because corpus
-        # visibility changes are low-frequency admin operations, and the
-        # propagation is idempotent so a retry or subsequent save corrects it.
-        _propagate_public = False
-        if self.pk:
-            update_fields = kwargs.get("update_fields")
-            if update_fields is None or "is_public" in update_fields:
-                old_is_public = (
-                    Corpus.objects.filter(pk=self.pk)
-                    .values_list("is_public", flat=True)
-                    .first()
+        update_fields = kwargs.get("update_fields")
+        if not self.pk or (
+            update_fields is not None and "is_public" not in update_fields
+        ):
+            super().save(*args, **kwargs)
+            return
+
+        from opencontractserver.shared.services.authorization.corpuses import (
+            active_paths,
+            check_publication,
+        )
+
+        with transaction.atomic():
+            previous = (
+                Corpus.objects.select_for_update()
+                .filter(pk=self.pk)
+                .values_list("is_public", flat=True)
+                .first()
+            )
+            changed = previous is not None and previous != self.is_public
+            doc_ids: list[int] = []
+            if changed:
+                doc_ids = (
+                    check_publication(self, lock=True)
+                    if self.is_public
+                    else list(
+                        active_paths(self.pk).values_list("document_id", flat=True)
+                    )
                 )
-                if old_is_public is not None and old_is_public != self.is_public:
-                    _propagate_public = True
+            super().save(*args, **kwargs)
+            if changed and doc_ids:
+                self._propagate_public_status_to_documents(doc_ids)
 
-        super().save(*args, **kwargs)
-
-        if _propagate_public:
-            self._propagate_public_status_to_documents()
-
-    def _propagate_public_status_to_documents(self) -> None:
-        """Propagate this corpus's is_public flag to its documents.
-
-        When a corpus becomes public, all its documents become public —
-        EXCEPT documents that also live in another *private* corpus owned
-        by a different user. Publicizing those would leak material the
-        actor never had authority to share. Such docs are skipped and a
-        warning is logged. (I-1 fix.)
-
-        When a corpus becomes private, documents are set private ONLY if
-        they are not in any other public corpus (preserving visibility
-        for documents shared across multiple corpora).
-
-        Document creators (other than the actor) are notified for every
-        publicized document so they can audit the change.
-
-        This maintains the permissioning guide's rule: both document AND
-        corpus must have is_public=True for anonymous access.
-        """
+    def _propagate_public_status_to_documents(self, doc_ids: list[int]) -> None:
+        """Apply a validated visibility transition inside the corpus save transaction."""
         from opencontractserver.documents.models import Document, DocumentPath
         from opencontractserver.notifications.models import (
             Notification,
             NotificationTypeChoices,
         )
 
-        doc_ids = list(
-            DocumentPath.objects.filter(
-                corpus=self, is_current=True, is_deleted=False
-            ).values_list("document_id", flat=True)
-        )
-
-        if not doc_ids:
-            return
-
         if self.is_public:
-            # Wrap the cross-owner snapshot + update + notification fan-out
-            # in a single transaction so a concurrent publicize cannot slip
-            # in between the snapshot and the update and cause a stale
-            # notification for a document that didn't actually transition
-            # in this call. Computing cross_owner_blocked_ids INSIDE the
-            # atomic block also closes the narrow race where a document is
-            # added to a new cross-owner private corpus between the
-            # membership check and the update.
-            with transaction.atomic():
-                # Identify documents that also live in a private corpus
-                # owned by someone OTHER than this corpus's creator.
-                # Publicizing those would expose material the actor never
-                # had authority to share, so they are excluded.
-                #
-                # NOTE: this SELECT is not protected by ``SELECT FOR
-                # UPDATE`` — a concurrent ``DocumentPath`` insert that
-                # links a document to a different cross-owner private
-                # corpus between this snapshot and the
-                # ``Document.objects.select_for_update()`` update below
-                # could in theory escape the block. Closing that window
-                # would require an explicit lock on the ``DocumentPath``
-                # rows as well; the residual window is negligible in
-                # practice (the publicize and the cross-owner-add must
-                # interleave on millisecond boundaries) and the read-
-                # committed snapshot still catches every membership
-                # established before the atomic block opens.
-                cross_owner_blocked_ids = set(
-                    DocumentPath.objects.filter(
-                        document_id__in=doc_ids,
-                        corpus__is_public=False,
-                        is_current=True,
-                        is_deleted=False,
-                    )
-                    .exclude(corpus=self)
-                    .exclude(corpus__creator=self.creator)
-                    .values_list("document_id", flat=True)
-                )
-                if cross_owner_blocked_ids:
-                    logger.warning(
-                        "Corpus %s public flip skipped %d documents that "
-                        "are also members of a private corpus owned by a "
-                        "different user.",
-                        self.pk,
-                        len(cross_owner_blocked_ids),
-                    )
+            transitioning = list(
+                Document.objects.select_for_update()
+                .filter(id__in=doc_ids, is_public=False)
+                .values("id", "creator_id", "title")
+            )
+            Document.objects.filter(id__in=doc_ids, is_public=False).update(
+                is_public=True
+            )
 
-                publicize_ids = [d for d in doc_ids if d not in cross_owner_blocked_ids]
-                if not publicize_ids:
-                    return
-
-                transitioning = list(
-                    Document.objects.select_for_update()
-                    .filter(id__in=publicize_ids, is_public=False)
-                    .values("id", "creator_id", "title")
+            notifications = [
+                Notification(
+                    recipient_id=row["creator_id"],
+                    notification_type=(NotificationTypeChoices.DOCUMENT_PUBLICIZED),
+                    actor=self.creator,
+                    data={
+                        "document_id": row["id"],
+                        "document_title": row["title"],
+                        "corpus_id": self.pk,
+                        "corpus_title": self.title,
+                    },
                 )
-                Document.objects.filter(id__in=publicize_ids, is_public=False).update(
-                    is_public=True
+                for row in transitioning
+                if row["creator_id"] and row["creator_id"] != self.creator_id
+            ]
+            if notifications:
+                # Cap each INSERT batch so a corpus with thousands of
+                # cross-owner documents does not blow up a single SQL
+                # statement.
+                Notification.objects.bulk_create(
+                    notifications,
+                    batch_size=NOTIFICATION_BULK_CREATE_BATCH_SIZE,
                 )
-
-                notifications = [
-                    Notification(
-                        recipient_id=row["creator_id"],
-                        notification_type=(NotificationTypeChoices.DOCUMENT_PUBLICIZED),
-                        actor=self.creator,
-                        data={
-                            "document_id": row["id"],
-                            "document_title": row["title"],
-                            "corpus_id": self.pk,
-                            "corpus_title": self.title,
-                        },
-                    )
-                    for row in transitioning
-                    if row["creator_id"] and row["creator_id"] != self.creator_id
-                ]
-                if notifications:
-                    # Cap each INSERT batch so a corpus with thousands of
-                    # cross-owner documents does not blow up a single SQL
-                    # statement.
-                    Notification.objects.bulk_create(
-                        notifications,
-                        batch_size=NOTIFICATION_BULK_CREATE_BATCH_SIZE,
-                    )
         else:
             # Corpus became private → revoke public only for documents
             # NOT in any other public corpus
@@ -721,38 +652,12 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         ).exists()
 
     def user_can_moderate(self, user: UserModel | AnonymousUser | None) -> bool:
-        """
-        Check whether ``user`` may view/act on moderation surfaces for this corpus.
+        """View the moderator directory. Actions require a specific power."""
+        from opencontractserver.shared.services.authorization.corpuses import (
+            can_view_moderators,
+        )
 
-        Canonical replacement for the inline
-        ``user.is_superuser or corpus.creator == user or
-        corpus.moderators.filter(user=user).exists()`` pattern in moderation
-        resolvers (see ``config/graphql/conversation_queries.py``).
-
-        Returns ``True`` iff:
-            * ``user`` is a superuser, OR
-            * ``user`` is the corpus creator, OR
-            * ``user`` is a designated moderator (any row in
-              :class:`~opencontractserver.conversations.models.CorpusModerator`,
-              regardless of the ``permissions`` list).
-
-        Anonymous / unauthenticated / ``None`` users always get ``False``.
-
-        NOTE: This is intentionally more permissive than
-        :meth:`Conversation.can_moderate`, which additionally requires the
-        ``CorpusModerator.permissions`` list to be non-empty. Reconciling
-        the two is a behavior change tracked separately from the
-        consolidation work in #1450.
-        """
-        if user is None:
-            return False
-        if not getattr(user, "is_authenticated", False):
-            return False
-        if user.is_superuser:
-            return True
-        if self.creator_id == user.pk:
-            return True
-        return self.moderators.filter(user=user).exists()
+        return can_view_moderators(user, self)
 
     def clean(self) -> None:
         """Validate the model before saving.
@@ -2592,6 +2497,8 @@ class CorpusActionExecution(BaseOCModel):
         document_ids: list[int],
         trigger: str,
         user_id: int,
+        *,
+        target_corpus_id: int | None = None,
     ) -> list[CorpusActionExecution]:
         """
         Efficiently queue multiple executions in a single INSERT.
@@ -2613,7 +2520,11 @@ class CorpusActionExecution(BaseOCModel):
             cls(
                 corpus_action=corpus_action,
                 document_id=doc_id,
-                corpus_id=corpus_action.corpus_id,
+                corpus_id=(
+                    target_corpus_id
+                    if target_corpus_id is not None
+                    else corpus_action.corpus_id
+                ),
                 action_type=action_type,
                 status=cls.Status.QUEUED,
                 trigger=trigger,

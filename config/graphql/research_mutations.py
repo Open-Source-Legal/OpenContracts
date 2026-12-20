@@ -33,7 +33,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -105,8 +105,7 @@ def _mutate_StartResearchReport(
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     corpus_pk = _decode_global_pk(corpus_id)
     if corpus_pk is None:
@@ -202,8 +201,7 @@ def _mutate_CancelResearchReport(payload_cls, root, info, id):
     Port of CancelResearchReport.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartResearchReport.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     pk = _decode_global_pk(id)
     if pk is None:

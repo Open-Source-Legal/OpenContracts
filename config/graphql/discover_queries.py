@@ -144,13 +144,15 @@ def _query_vector(query_text: str, embedder_path: str | None) -> list | None:
 
 
 @functools.lru_cache(maxsize=DISCOVER_QUERY_VECTOR_CACHE_SIZE)
-def _cached_query_vector(query_text: str, embedder_path: str) -> list | None:
+def _cached_query_vector(
+    query_text: str, embedder_path: str, configuration: str, dimension: int | None
+) -> list:
     """Per-process memoised wrapper around :func:`_query_vector`.
 
     Discover's "All" tab fires all five category resolvers as five independent
     HTTP requests (Apollo uses a non-batching link), each of which would embed
     the *same* query string with the same default embedder. Embedding is
-    deterministic for a given ``(query_text, embedder_path)``, so caching the
+    deterministic within a model configuration, so caching the
     result lets those requests share one embedding call instead of five.
 
     Caveats (acceptable for a best-effort arm): there is no TTL, so a vector
@@ -160,8 +162,10 @@ def _cached_query_vector(query_text: str, embedder_path: str) -> list | None:
     failures do not pin attacker-controlled query strings in worker memory.
     Tests reset the cache in ``setUp`` (``_cached_query_vector.cache_clear()``).
     """
+    from opencontractserver.utils.embedding_validation import usable_vector
+
     vector = _query_vector(query_text, embedder_path)
-    if not vector:
+    if vector is None or not usable_vector(vector, dimension):
         raise _UncacheableQueryVector
     return vector
 
@@ -215,7 +219,12 @@ def _semantic_ids(
         # than relying on the cache) so we never seed the LRU with a null key.
         return []
     try:
-        vector = _cached_query_vector(query_text, embedder_path)
+        from opencontractserver.utils.embedding_identity import search_identity
+
+        fingerprint, dimension = search_identity(embedder_path)
+        if not fingerprint:
+            return []
+        vector = _cached_query_vector(query_text, embedder_path, fingerprint, dimension)
     except _UncacheableQueryVector:
         return []
     try:

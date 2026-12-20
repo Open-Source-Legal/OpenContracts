@@ -36,7 +36,7 @@ from django.db import DatabaseError, transaction
 from django.utils import timezone
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import PermissionDenied, require_authenticated
 from config.graphql.core.mutations import drf_deletion, drf_mutation
 from config.graphql.core.relay import (
     register_type,
@@ -61,13 +61,21 @@ from opencontractserver.corpuses.services.branding import (
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.versioning import calculate_content_version
 from opencontractserver.extracts.models import Fieldset
+from opencontractserver.shared.services import get_for_user_or_none
+from opencontractserver.shared.services.authorization import (
+    corpus_actions as action_access,
+)
+from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    site_admin,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks import fork_corpus
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.corpus_collector import collect_corpus_objects
 from opencontractserver.utils.ids import from_global_id, to_global_id
 from opencontractserver.utils.permissioning import (
-    get_for_user_or_none,
     set_permissions_for_obj_to_user,
 )
 
@@ -383,8 +391,7 @@ def _mutate_StartCorpusFork(
     # @login_required (graphql_jwt) — inlined because mutate stubs take
     # ``payload_cls`` as their first positional argument, which does not
     # match core.auth's ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     ok = False
     message = ""
@@ -521,8 +528,7 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
     Port of ReEmbedCorpus.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.pipeline.base.embedder import BaseEmbedder
     from opencontractserver.pipeline.utils import get_component_by_name
@@ -538,7 +544,7 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
     # IDOR protection: same response for missing pk, hidden pk, and
     # caller-is-not-creator.
     corpus = get_for_user_or_none(Corpus, corpus_pk, user)
-    if corpus is None or corpus.creator != user:
+    if corpus is None or not is_creator(user, corpus):
         return payload_cls(ok=False, message="Corpus not found")
 
     # Validate the new embedder exists in the registry and is an embedder
@@ -568,10 +574,13 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
     # that state unrecoverable — every retry answered "no re-embedding needed"
     # with ok=True while the corpus stayed half-migrated and its tail stayed
     # invisible to vector search, silently and permanently.
-    outstanding = CorpusService.count_annotations_missing_embeddings(
-        corpus, new_embedder
+    resuming = corpus.preferred_embedder == new_embedder
+    outstanding = (
+        CorpusService.count_annotations_missing_embeddings(corpus, new_embedder)
+        if resuming
+        else 0
     )
-    if corpus.preferred_embedder == new_embedder and not outstanding:
+    if resuming and not outstanding:
         return payload_cls(
             ok=True,
             message="Corpus already uses this embedder. No re-embedding needed.",
@@ -597,7 +606,6 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
         )
     )
 
-    resuming = corpus.preferred_embedder == new_embedder
     return payload_cls(
         ok=True,
         message=(
@@ -637,8 +645,7 @@ def _mutate_SetCorpusVisibility(payload_cls, root, info, corpus_id, is_public):
     Port of SetCorpusVisibility.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit is applied to an inner ``mutate`` so the calling
     # convention (root, info, ...) and the rate-limit cache group ("mutate")
@@ -934,8 +941,7 @@ def _mutate_UpdateCorpusDescription(payload_cls, root, info, corpus_id, new_cont
     Port of UpdateCorpusDescription.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.corpuses.models import Corpus
 
@@ -1027,8 +1033,7 @@ def _mutate_DeleteCorpusMutation(payload_cls, root, info, id):
     Port of DeleteCorpusMutation.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
@@ -1077,8 +1082,7 @@ def _mutate_AddDocumentsToCorpus(payload_cls, root, info, corpus_id, document_id
     Port of AddDocumentsToCorpus.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.corpuses.services import CorpusDocumentService
 
@@ -1153,8 +1157,7 @@ def _mutate_RemoveDocumentsFromCorpus(
     Port of RemoveDocumentsFromCorpus.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.corpuses.services import CorpusDocumentService
 
@@ -1250,8 +1253,7 @@ def _mutate_CreateCorpusAction(
     Port of CreateCorpusAction.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.agents.models import AgentConfiguration
 
@@ -1276,6 +1278,13 @@ def _mutate_CreateCorpusAction(
             return payload_cls(
                 ok=False,
                 message=no_permission_msg,
+                obj=None,
+            )
+
+        if run_on_all_corpuses and not site_admin(user):
+            return payload_cls(
+                ok=False,
+                message="Only site administrators can configure actions for all corpuses.",
                 obj=None,
             )
 
@@ -1421,6 +1430,19 @@ def _mutate_CreateCorpusAction(
                     message="The selected agent configuration is not active",
                     obj=None,
                 )
+
+        resource = fieldset or analyzer or agent_config
+        if (run_on_all_corpuses and create_agent_inline) or (
+            resource is not None
+            and not action_access.can_use_resource(
+                user, resource, corpus.pk, global_action=run_on_all_corpuses
+            )
+        ):
+            return payload_cls(
+                ok=False,
+                message="Resource unavailable for this action scope.",
+                obj=None,
+            )
 
         # Create inline agent if requested (wrapped in transaction with action creation)
         if create_agent_inline:
@@ -1663,8 +1685,7 @@ def _mutate_UpdateCorpusAction(
     Port of UpdateCorpusAction.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     from opencontractserver.agents.models import AgentConfiguration
 
@@ -1676,14 +1697,28 @@ def _mutate_UpdateCorpusAction(
         corpus_action = BaseService.get_or_none(
             CorpusAction, action_pk, user, request=info.context
         )
-        if corpus_action is None:
+        if corpus_action is None or not action_access.can_manage(
+            user, corpus_action.corpus, request=info.context
+        ):
             raise CorpusAction.DoesNotExist
 
         # Check if user is the creator
-        if corpus_action.creator.id != user.id:
+        if not is_creator(user, corpus_action):
             return payload_cls(
                 ok=False,
                 message="You can only update your own corpus actions",
+                obj=None,
+            )
+
+        global_action = (
+            corpus_action.run_on_all_corpuses
+            if run_on_all_corpuses is None
+            else run_on_all_corpuses
+        )
+        if global_action and not site_admin(user):
+            return payload_cls(
+                ok=False,
+                message="Only site administrators can configure actions for all corpuses.",
                 obj=None,
             )
 
@@ -1765,6 +1800,12 @@ def _mutate_UpdateCorpusAction(
             if pre_authorized_tools is not None:
                 corpus_action.pre_authorized_tools = pre_authorized_tools
 
+        if not action_access.configuration_allowed(corpus_action):
+            return payload_cls(
+                ok=False,
+                message="Resource unavailable for this action scope.",
+                obj=None,
+            )
         corpus_action.save()
 
         return payload_cls(
@@ -1894,6 +1935,17 @@ def m_delete_corpus_action(
         strawberry.argument(name="id", description="ID of the corpus action to delete"),
     ] = strawberry.UNSET,
 ) -> DeleteCorpusAction | None:
+    require_authenticated(info)
+    user = info.context.user
+    action = BaseService.get_or_none(
+        CorpusAction, from_global_id(id)[1], user, request=info.context
+    )
+    if (
+        action is None
+        or not action_access.can_manage(user, action.corpus, request=info.context)
+        or (action.run_on_all_corpuses and not site_admin(user))
+    ):
+        return DeleteCorpusAction(ok=False, message="Corpus action not found.")
     kwargs = strip_unset({"id": id})
     return drf_deletion(
         payload_cls=DeleteCorpusAction,
@@ -1912,10 +1964,10 @@ def _mutate_RunCorpusAction(
 
     Port of RunCorpusAction.mutate
     """
-    # @user_passes_test(lambda user: user.is_superuser) (graphql_jwt) —
+    # @user_passes_test(site_admin) (graphql_jwt) —
     # inlined; see _mutate_StartCorpusFork for why decorators can't be
     # applied to mutate stubs directly.
-    if not info.context.user.is_superuser:
+    if not site_admin(info.context.user):
         raise PermissionDenied()
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
@@ -1924,7 +1976,6 @@ def _mutate_RunCorpusAction(
         from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
 
         from opencontractserver.corpuses.models import CorpusActionExecution
-        from opencontractserver.documents.models import DocumentPath
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
         from opencontractserver.utils.ids import from_global_id
 
@@ -1934,20 +1985,19 @@ def _mutate_RunCorpusAction(
         _, action_pk = from_global_id(corpus_action_id)
         _, doc_pk = from_global_id(document_id)
 
-        # Superuser-only: the @user_passes_test decorator above guarantees only
-        # superusers reach this point, so raw .objects.get() is intentional and
-        # bypasses visible_to_user() filtering by design. Defence-in-depth check
-        # uses an explicit raise (not ``assert``) so it survives ``python -O``
-        # which strips assertions.
-        if not user.is_superuser:
+        if not site_admin(user):
             raise DjangoPermissionDenied(
                 "RunCorpusAction requires superuser privileges."
             )
 
-        # Validate action exists
-        try:
-            action = CorpusAction.objects.get(pk=action_pk)
-        except CorpusAction.DoesNotExist:
+        action = BaseService.get_or_none(
+            CorpusAction, action_pk, user, request=info.context
+        )
+        if (
+            action is None
+            or action.disabled
+            or not action_access.can_start(user, action, request=info.context)
+        ):
             return payload_cls(ok=False, message="Corpus action not found.")
 
         # Must be an agent action
@@ -1958,14 +2008,11 @@ def _mutate_RunCorpusAction(
             )
 
         # Validate document exists and belongs to the action's corpus
-        try:
-            document = Document.objects.get(pk=doc_pk)
-        except Document.DoesNotExist:
-            return payload_cls(ok=False, message="Document not found.")
-
-        if not DocumentPath.objects.filter(
-            document=document, corpus=action.corpus
-        ).exists():
+        document = BaseService.get_or_none(Document, doc_pk, user, request=info.context)
+        if (
+            document is None
+            or not active_paths(action.corpus_id).filter(document=document).exists()
+        ):
             return payload_cls(
                 ok=False,
                 message="Document is not in this action's corpus.",
@@ -2039,8 +2086,7 @@ def _mutate_StartCorpusActionBatchRun(payload_cls, root, info, corpus_action_id:
     Port of StartCorpusActionBatchRun.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_HEAVY)
@@ -2112,8 +2158,7 @@ def _mutate_AddTemplateToCorpus(
     Port of AddTemplateToCorpus.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     try:
         user = info.context.user
@@ -2201,8 +2246,7 @@ def _mutate_SetupCorpusIntelligence(payload_cls, root, info, corpus_id: str):
     Port of SetupCorpusIntelligence.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_HEAVY)
@@ -2250,8 +2294,7 @@ def _mutate_ToggleCorpusMemory(payload_cls, root, info, corpus_id, enabled):
     Port of ToggleCorpusMemory.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_LIGHT)
@@ -2327,8 +2370,7 @@ def _mutate_CreateArtifact(
     Port of CreateArtifact.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
@@ -2418,8 +2460,7 @@ def _mutate_UpdateArtifact(
     Port of UpdateArtifact.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
@@ -2498,8 +2539,7 @@ def _mutate_SetArtifactImage(payload_cls, root, info, slug, base64_png):
     Port of SetArtifactImage.mutate
     """
     # @login_required (graphql_jwt) — inlined; see _mutate_StartCorpusFork.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)

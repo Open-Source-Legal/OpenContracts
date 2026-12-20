@@ -103,17 +103,20 @@ class NonPDFExportTestCase(TestCase):
 
         # Create a PDF document
         pdf_doc = self.create_document(file_type="application/pdf")
-        self.corpus.add_document(document=pdf_doc, user=self.user)
+        pdf_doc, _, _ = self.corpus.add_document(document=pdf_doc, user=self.user)
 
         # Add annotation
         self.add_annotation_to_doc(pdf_doc, self.text_label)
 
         # Build label lookups
-        label_lookups = build_label_lookups(corpus_id=self.corpus.id)
+        label_lookups = build_label_lookups(user=self.user, corpus_id=self.corpus.id)
 
         # Export the document
         doc_name, base64_pdf, doc_json, text_labels, doc_labels = build_document_export(
-            label_lookups=label_lookups, doc_id=pdf_doc.id, corpus_id=self.corpus.id
+            user=self.user,
+            label_lookups=label_lookups,
+            doc_id=pdf_doc.id,
+            corpus_id=self.corpus.id,
         )
 
         # For PDFs, we should get the PDF bytes (though they might fail if not a real PDF)
@@ -127,7 +130,7 @@ class NonPDFExportTestCase(TestCase):
 
         # Create a text document
         text_doc = self.create_document(file_type="text/plain")
-        self.corpus.add_document(document=text_doc, user=self.user)
+        text_doc, _, _ = self.corpus.add_document(document=text_doc, user=self.user)
 
         # Add annotations
         self.add_annotation_to_doc(text_doc, self.text_label)
@@ -140,11 +143,14 @@ class NonPDFExportTestCase(TestCase):
         )
 
         # Build label lookups
-        label_lookups = build_label_lookups(corpus_id=self.corpus.id)
+        label_lookups = build_label_lookups(user=self.user, corpus_id=self.corpus.id)
 
         # Export the document
         doc_name, base64_pdf, doc_json, text_labels, doc_labels = build_document_export(
-            label_lookups=label_lookups, doc_id=text_doc.id, corpus_id=self.corpus.id
+            user=self.user,
+            label_lookups=label_lookups,
+            doc_id=text_doc.id,
+            corpus_id=self.corpus.id,
         )
 
         # For non-PDFs, the base64_pdf now carries the raw file bytes
@@ -170,17 +176,20 @@ class NonPDFExportTestCase(TestCase):
         docx_doc = self.create_document(
             file_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         )
-        self.corpus.add_document(document=docx_doc, user=self.user)
+        docx_doc, _, _ = self.corpus.add_document(document=docx_doc, user=self.user)
 
         # Add annotation
         self.add_annotation_to_doc(docx_doc, self.text_label)
 
         # Build label lookups
-        label_lookups = build_label_lookups(corpus_id=self.corpus.id)
+        label_lookups = build_label_lookups(user=self.user, corpus_id=self.corpus.id)
 
         # Export the document
         doc_name, base64_pdf, doc_json, text_labels, doc_labels = build_document_export(
-            label_lookups=label_lookups, doc_id=docx_doc.id, corpus_id=self.corpus.id
+            user=self.user,
+            label_lookups=label_lookups,
+            doc_id=docx_doc.id,
+            corpus_id=self.corpus.id,
         )
 
         # For non-PDFs, the base64_pdf now carries the raw file bytes
@@ -201,17 +210,20 @@ class NonPDFExportTestCase(TestCase):
 
         # Create a document without a pdf_file
         doc = self.create_document(file_type="text/plain", has_pdf_file=False)
-        self.corpus.add_document(document=doc, user=self.user)
+        doc, _, _ = self.corpus.add_document(document=doc, user=self.user)
 
         # Add annotation
         self.add_annotation_to_doc(doc, self.text_label)
 
         # Build label lookups
-        label_lookups = build_label_lookups(corpus_id=self.corpus.id)
+        label_lookups = build_label_lookups(user=self.user, corpus_id=self.corpus.id)
 
         # Export the document
         doc_name, base64_pdf, doc_json, text_labels, doc_labels = build_document_export(
-            label_lookups=label_lookups, doc_id=doc.id, corpus_id=self.corpus.id
+            user=self.user,
+            label_lookups=label_lookups,
+            doc_id=doc.id,
+            corpus_id=self.corpus.id,
         )
 
         # Should still work with empty PDF bytes.  build_document_export

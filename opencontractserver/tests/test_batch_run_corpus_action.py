@@ -80,9 +80,11 @@ class _BatchRunFixtureMixin:
             title="Batch Run Corpus", creator=self.owner
         )
 
-        # Collaborator gets UPDATE on the corpus — the new mutation gate.
+        # Batch execution requires corpus READ + UPDATE and readable inputs.
         set_permissions_for_obj_to_user(
-            self.collaborator, self.corpus, [PermissionTypes.UPDATE]
+            self.collaborator,
+            self.corpus,
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
         )
 
         # Five active docs in the corpus.
@@ -91,6 +93,9 @@ class _BatchRunFixtureMixin:
             doc = Document.objects.create(title=f"Batch Doc {i}", creator=self.owner)
             _add_doc_to_corpus(self.corpus, doc, self.owner)
             self.docs.append(doc)
+            set_permissions_for_obj_to_user(
+                self.collaborator, doc, [PermissionTypes.READ]
+            )
 
         # Lightweight agent action (task_instructions only — no agent_config).
         self.agent_action = CorpusAction.objects.create(
@@ -99,6 +104,10 @@ class _BatchRunFixtureMixin:
             trigger=CorpusActionTrigger.ADD_DOCUMENT,
             task_instructions="Read this document and update its description.",
             creator=self.owner,
+        )
+
+        set_permissions_for_obj_to_user(
+            self.collaborator, self.agent_action, [PermissionTypes.READ]
         )
 
         # Fieldset action — negative-case fixture.

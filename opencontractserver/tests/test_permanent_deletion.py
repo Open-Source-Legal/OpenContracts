@@ -40,6 +40,7 @@ from opencontractserver.documents.versioning import (
     permanently_delete_document,
     restore_document,
 )
+from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -480,6 +481,7 @@ class TestRuleQ1DocumentCleanup(TestCase):
 
     def test_document_preserved_when_other_corpus_has_reference(self):
         """Test that Document is preserved when another corpus references it."""
+        use_legacy_document_paths()
         # Create document in first corpus
         doc, _, _ = import_document(
             corpus=self.corpus,
@@ -528,6 +530,7 @@ class TestRuleQ1DocumentCleanup(TestCase):
 
     def test_document_preserved_when_standalone_path_exists(self):
         """Test Document preserved when any path exists in any corpus."""
+        use_legacy_document_paths()
         # Create document
         doc, _, _ = import_document(
             corpus=self.corpus,

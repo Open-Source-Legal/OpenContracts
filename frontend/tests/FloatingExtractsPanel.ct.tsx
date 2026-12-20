@@ -202,16 +202,18 @@ test.describe("FloatingExtractsPanel", () => {
     expect(componentExists).toBeGreaterThan(0);
   });
 
-  test("collapsed button has gradient background", async ({ mount, page }) => {
-    await mount(<FloatingExtractsPanelTestWrapper visible={true} />);
-
-    const collapsedButton = page.locator("button").first();
-    const styles = await collapsedButton.evaluate((el) =>
-      window.getComputedStyle(el)
+  test("collapsed button has gradient background", async ({ mount }) => {
+    const panel = await mount(
+      <FloatingExtractsPanelTestWrapper visible={true} />
     );
-
-    // Should have gradient background
-    expect(styles.background).toContain("gradient");
+    await panel.getByRole("button", { name: "Minimize" }).click();
+    await expect(panel.getByRole("button", { name: "Minimize" })).toHaveCount(
+      0
+    );
+    await expect(panel.getByRole("button")).toHaveCSS(
+      "background-image",
+      /gradient/
+    );
   });
 
   test("read-only: passes readOnly prop to ExtractTraySelector", async ({

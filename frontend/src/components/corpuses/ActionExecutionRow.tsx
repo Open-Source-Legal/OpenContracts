@@ -299,8 +299,8 @@ export const ActionExecutionRow: React.FC<ActionExecutionRowProps> = ({
         onKeyDown={(e) => e.key === "Enter" && setExpanded(!expanded)}
       >
         <StatusDot $color={status.color} $bgColor={status.bgColor} />
-        <ActionName title={execution.corpusAction.name}>
-          {execution.corpusAction.name}
+        <ActionName title={execution.corpusAction?.name}>
+          {execution.corpusAction?.name ?? "Unavailable action"}
         </ActionName>
         <DocumentName title={targetName || "Unknown"}>
           {execution.document?.title ? (

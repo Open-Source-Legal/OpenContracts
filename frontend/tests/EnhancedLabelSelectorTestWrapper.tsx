@@ -10,7 +10,10 @@ import {
   corpusStateAtom,
   type CorpusState,
 } from "../src/components/annotator/context/CorpusAtom";
-import { selectedDocumentAtom } from "../src/components/annotator/context/DocumentAtom";
+import {
+  rawPermissionsAtom,
+  selectedDocumentAtom,
+} from "../src/components/annotator/context/DocumentAtom";
 import { pdfAnnotationsAtom } from "../src/components/annotator/context/AnnotationAtoms";
 import {
   PdfAnnotations,
@@ -118,6 +121,7 @@ const HydrateAtoms: React.FC<{
 
   const corpusState: CorpusState = {
     selectedCorpus: corpus,
+    annotationCreationDocumentId: opts.readOnly ? null : mockDocumentTxt.id,
     myPermissions: opts.readOnly
       ? [PermissionTypes.CAN_READ]
       : [PermissionTypes.CAN_READ, PermissionTypes.CAN_UPDATE],
@@ -142,6 +146,10 @@ const HydrateAtoms: React.FC<{
 
   useHydrateAtoms([
     [selectedDocumentAtom, mockDocumentTxt],
+    [
+      rawPermissionsAtom,
+      opts.readOnly ? ["read_document"] : ["read_document", "update_document"],
+    ],
     [corpusStateAtom, corpusState],
     [pdfAnnotationsAtom, new PdfAnnotations([], [], existingDocTypes)],
   ] as any);

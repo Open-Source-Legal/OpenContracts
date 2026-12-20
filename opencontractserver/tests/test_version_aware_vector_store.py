@@ -21,6 +21,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
     VectorSearchQuery,
 )
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -73,6 +74,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Import v2 (becomes current)
@@ -95,6 +97,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Create vector store (defaults to current only)
@@ -144,6 +147,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Import v2
@@ -165,6 +169,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Create vector store with old versions included
@@ -217,6 +222,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Search before delete
@@ -278,6 +284,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         delete_document(self.corpus, "/deleted.pdf", self.user)
@@ -326,6 +333,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Move document
@@ -379,6 +387,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Import v2
@@ -402,6 +411,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Search with document context
@@ -449,6 +459,7 @@ class TestVersionAwareVectorStore(TestCase):
                 embedder_path=TEST_EMBEDDER_PATH,
                 vector_384=mock_embeddings(),
                 creator=self.user,
+                configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
             )
 
             # Delete all documents
@@ -500,6 +511,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Import same content to corpus 2 (corpus-isolated copy with provenance)
@@ -524,6 +536,7 @@ class TestVersionAwareVectorStore(TestCase):
             embedder_path=TEST_EMBEDDER_PATH,
             vector_384=mock_embeddings(),
             creator=self.user,
+            configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
         )
 
         # Delete from corpus 1
@@ -579,6 +592,7 @@ class TestVersionAwareVectorStore(TestCase):
                     embedder_path=TEST_EMBEDDER_PATH,
                     vector_384=mock_embeddings(),
                     creator=self.user,
+                    configuration=embedding_fixtures.fingerprint(TEST_EMBEDDER_PATH),
                 )
 
         # Time the search with version filtering

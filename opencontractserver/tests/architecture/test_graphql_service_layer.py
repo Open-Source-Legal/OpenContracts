@@ -384,6 +384,9 @@ def test_nullable_resource_links_do_not_use_default_fk_resolution():
     from pathlib import Path
 
     independent_types = {
+        "ConversationType",
+        "CorpusActionType",
+        "AgentActionResultType",
         "AnalysisType",
         "ExtractType",
         "AnalyzerType",
@@ -432,6 +435,9 @@ def test_independent_fk_targets_have_permission_hooks():
 
     assert schema is not None  # Populate the registry using the served schema.
     for name in (
+        "ConversationType",
+        "CorpusActionType",
+        "AgentActionResultType",
         "AnalysisType",
         "ExtractType",
         "AnalyzerType",

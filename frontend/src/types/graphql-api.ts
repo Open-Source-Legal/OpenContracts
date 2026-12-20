@@ -220,7 +220,7 @@ export type AssignmentType = Node & {
   __typename?: "AssignmentType";
   id: Scalars["ID"];
   name?: Maybe<Scalars["String"]>;
-  document: DocumentType;
+  document: Maybe<DocumentType>;
   corpus?: Maybe<CorpusType>;
   resultingAnnotations: AnnotationTypeConnection;
   resultingRelationships: RelationshipTypeConnection;
@@ -442,6 +442,7 @@ export type CorpusTypeEdge = {
 };
 
 export type RawDocumentType = Node & {
+  canCreateAnnotations?: boolean;
   __typename?: "DocumentType";
   id: Scalars["ID"];
   slug?: Scalars["String"];
@@ -1163,7 +1164,7 @@ export type AnalysisType = Node & {
   callbackToken: Scalars["UUID"];
   receivedCallbackFile?: Maybe<Scalars["String"]>;
   analyzedCorpus: CorpusType;
-  corpusAction?: CorpusActionType;
+  corpusAction?: Maybe<CorpusActionType>;
   importLog?: Maybe<Scalars["String"]>;
   analyzedDocuments: DocumentTypeConnection;
   analysisStarted?: Maybe<Scalars["DateTime"]>;
@@ -1417,7 +1418,7 @@ export interface FieldsetType extends Node {
 
 export interface ColumnType extends Node {
   name: string;
-  fieldset?: FieldsetType;
+  fieldset?: FieldsetType | null;
   query?: string;
   matchText?: string;
   mustContainText?: string;
@@ -1453,14 +1454,14 @@ export type DatacellTypeEdge = {
 export interface ExtractType extends Node {
   corpus: CorpusType;
   name: string;
-  fieldset: FieldsetType;
+  fieldset: FieldsetType | null;
   creator: UserType;
   created: string;
   started?: Maybe<string>;
   finished?: Maybe<string>;
   error?: Maybe<string>;
   documents?: DocumentType[];
-  corpusAction?: CorpusActionType;
+  corpusAction?: Maybe<CorpusActionType>;
   extractedDatacells?: DatacellTypeConnection;
   /**
    * Datacells visible to the current user. Accepts optional `limit`/`offset`
@@ -1500,7 +1501,7 @@ export interface ExtractType extends Node {
 
 export interface DatacellType extends Node {
   extract: ExtractType;
-  column: ColumnType;
+  column: ColumnType | null;
   document: DocumentType;
   data: any;
   dataDefinition: string;
@@ -1763,7 +1764,7 @@ export type MentionedResourceType = {
 export type ChatMessageType = Node & {
   __typename?: "ChatMessageType";
   id: Scalars["ID"];
-  conversation: ConversationType;
+  conversation: Maybe<ConversationType>;
   msgType: Scalars["String"];
   agentType?: Maybe<AgentTypeEnum>;
   agentConfiguration?: Maybe<AgentConfigurationType>;
@@ -1824,7 +1825,7 @@ export type NoteType = Node & {
   content: string;
   parent?: Maybe<NoteType>;
   annotation?: Maybe<ServerAnnotationType>;
-  document: DocumentType;
+  document: Maybe<DocumentType>;
   isPublic: boolean;
   creator: UserType;
   created: string; // DateTime

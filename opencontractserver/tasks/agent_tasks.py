@@ -22,6 +22,9 @@ from opencontractserver.conversations.models import (
     MessageStateChoices,
     MessageTypeChoices,
 )
+from opencontractserver.shared.services.authorization.corpus_actions import (
+    claim_agent_job,
+)
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import CorpusAction
@@ -444,21 +447,18 @@ def run_agent_corpus_action(
     from django.utils import timezone
 
     from opencontractserver.agents.models import AgentActionResult
-    from opencontractserver.corpuses.models import CorpusActionExecution
 
     logger.info(
         f"[AgentCorpusAction] Starting: action={corpus_action_id}, "
         f"doc={document_id}, user={user_id}, execution={execution_id}"
     )
 
-    # Mark execution as started if tracking
-    execution = None
-    if execution_id:
-        try:
-            execution = CorpusActionExecution.objects.get(id=execution_id)
-            execution.mark_started()
-        except CorpusActionExecution.DoesNotExist:
-            logger.warning(f"[AgentCorpusAction] Execution {execution_id} not found")
+    job = claim_agent_job(
+        corpus_action_id, user_id, execution_id, document_id=document_id, manual=force
+    )
+    if job is None:
+        return {"status": "skipped"}
+    execution, target_id = job
 
     try:
         result = asyncio.run(
@@ -467,6 +467,7 @@ def run_agent_corpus_action(
                 document_id=document_id,
                 user_id=user_id,
                 force=force,
+                target_corpus_id=target_id,
             )
         )
 
@@ -805,6 +806,8 @@ async def _run_agent_corpus_action_async(
     document_id: int,
     user_id: int,
     force: bool = False,
+    *,
+    target_corpus_id: int,
 ) -> dict:
     """Async implementation of agent corpus action execution."""
     from channels.db import database_sync_to_async
@@ -820,6 +823,14 @@ async def _run_agent_corpus_action_async(
         id=corpus_action_id
     )
 
+    if target_corpus_id != action.corpus_id:
+        from opencontractserver.corpuses.models import Corpus
+
+        if not action.run_on_all_corpuses:
+            raise PermissionError("Action is outside the authorized corpus.")
+        # Use the triggering corpus for the prompt and tools. The action
+        # instance is local to this invocation and is never saved.
+        action.corpus = await Corpus.objects.aget(pk=target_corpus_id)
     document = await Document.objects.aget(id=document_id)
 
     logger.info(
@@ -1006,21 +1017,21 @@ def run_agent_thread_action(
     """
     import traceback
 
-    from opencontractserver.corpuses.models import CorpusActionExecution
-
     logger.info(
         f"[AgentThreadAction] Starting: action={corpus_action_id}, "
         f"conversation={conversation_id}, message={message_id}, user={user_id}"
     )
 
-    # Mark execution as started
-    execution = None
-    if execution_id:
-        try:
-            execution = CorpusActionExecution.objects.get(id=execution_id)
-            execution.mark_started()
-        except CorpusActionExecution.DoesNotExist:
-            logger.warning(f"[AgentThreadAction] Execution {execution_id} not found")
+    job = claim_agent_job(
+        corpus_action_id,
+        user_id,
+        execution_id,
+        conversation_id=conversation_id,
+        message_id=message_id,
+    )
+    if job is None:
+        return {"status": "skipped"}
+    execution, _ = job
 
     try:
         result = asyncio.run(
@@ -1090,11 +1101,20 @@ async def _run_agent_thread_action_async(
     action = await CorpusAction.objects.select_related("agent_config", "corpus").aget(
         id=corpus_action_id
     )
-    conversation = await Conversation.objects.aget(id=conversation_id)
+    conversation = await Conversation.objects.select_related("chat_with_corpus").aget(
+        id=conversation_id
+    )
+    target = conversation.chat_with_corpus
+    if target is None or (
+        target.pk != action.corpus_id and not action.run_on_all_corpuses
+    ):
+        raise PermissionError("Thread is outside the authorized corpus.")
 
     message = None
-    if message_id:
-        message = await ChatMessage.objects.aget(id=message_id)
+    if message_id is not None:
+        message = await ChatMessage.objects.aget(
+            id=message_id, conversation_id=conversation_id
+        )
 
     logger.info(
         f"[AgentThreadAction] Executing '{action.name}' on thread "
@@ -1195,7 +1215,7 @@ async def _run_agent_thread_action_async(
         # Create agent with corpus context and moderation tools
         # Note: We use for_corpus since thread actions are corpus-scoped
         agent = await agents.for_corpus(
-            corpus=action.corpus,
+            corpus=target,
             user_id=user_id,
             system_prompt=system_prompt,
             tools=cast("list[Any]", tools),

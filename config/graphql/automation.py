@@ -29,6 +29,7 @@ from strawberry.extensions import SchemaExtension
 from opencontractserver.enrichment.services.authority_permissions import (
     is_authority_admin,
 )
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.users.services.automation_credentials import (
     DENIED,
     Scope,
@@ -177,10 +178,10 @@ def _check(
             # Interactive readers retain their existing resolver permissions.
             # Automation pipeline administration is explicitly superuser-only,
             # including otherwise-public registry metadata.
-            if (
-                scope in (Scope.PIPELINE_READ, Scope.PIPELINE_CONFIGURE)
-                and not user.is_superuser
-            ):
+            if scope in (
+                Scope.PIPELINE_READ,
+                Scope.PIPELINE_CONFIGURE,
+            ) and not site_admin(user):
                 raise PermissionDenied(DENIED)
             if name == "installAuthorityPack":
                 require_scope(user, Scope.CORPUS_CREATE)

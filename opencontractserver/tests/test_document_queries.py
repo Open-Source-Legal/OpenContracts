@@ -132,6 +132,22 @@ class CorpusDocumentIdsQueryTestCase(TestCase):
         )
         self.folder_doc_gid = to_global_id("DocumentType", folder_doc.id)
 
+    def test_missing_annotation_filters_are_consistent_across_queries(self):
+        label = to_global_id("AnnotationLabelType", 0)
+        annotation = to_global_id("AnnotationType", 0)
+        result = self.graphene_client.execute(
+            """query($c:String!, $label:String!, $ann:String!) {
+                documents(inCorpusWithId:$c, hasLabelWithTitle:"Missing") { totalCount }
+                documentStats(inCorpusWithId:$c, hasLabelWithId:$label) { totalDocs }
+                corpusDocumentIds(inCorpusWithId:$c, hasAnnotationsWithIds:$ann)
+            }""",
+            variables={"c": self.corpus_gid, "label": label, "ann": annotation},
+        )
+        self.assertIsNone(result.get("errors"))
+        self.assertEqual(result["data"]["documents"]["totalCount"], 0)
+        self.assertEqual(result["data"]["documentStats"]["totalDocs"], 0)
+        self.assertEqual(result["data"]["corpusDocumentIds"], [])
+
     def test_returns_all_corpus_documents_at_root(self):
         result = self.graphene_client.execute(
             self.QUERY,

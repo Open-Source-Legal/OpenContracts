@@ -63,16 +63,14 @@ class DocumentReadinessView(APIView):
             if path is None:
                 raise NotFound()
             return path.corpus
-        # A document may hold a current path in several corpora at once.
-        # Without an explicit choice, observe the newest path so repeated
-        # calls report the same corpus instead of whichever row Postgres
-        # happens to return first.
+        # Prefer the newest path if the document has multiple aliases.
         path = paths.order_by("-created", "-pk").first()
         return path.corpus if path else None
 
     def _context(self, request, document_id):
         document = get_object_or_404(Document, pk=document_id)
-        require_access(request, document, PermissionTypes.READ)
+        if request.method != "GET" or "corpus" not in request.query_params:
+            require_access(request, document, PermissionTypes.READ)
         corpus = self._corpus(request, document)
         if corpus:
             require_access(request, corpus, PermissionTypes.READ)
@@ -95,7 +93,7 @@ class CorpusReadinessView(APIView):
     def get(self, request, corpus_id):
         corpus = get_object_or_404(Corpus, pk=corpus_id)
         require_access(request, corpus, PermissionTypes.READ)
-        documents = CorpusDocumentService.get_corpus_documents_visible_to_user(
+        documents = CorpusDocumentService.get_corpus_documents(
             request.user, corpus, request=request
         )
         return corpus_page(request, documents, corpus)
