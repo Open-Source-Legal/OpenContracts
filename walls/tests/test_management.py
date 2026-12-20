@@ -14,11 +14,14 @@ from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import TestCase, override_settings
 
-import walls
-from walls import checks, guardian_alias
+from walls import __version__, checks, get_version, guardian_alias
 from walls.conf import settings as walls_settings
 from walls.management import create_anonymous_user
-from walls.models import GroupObjectPermission, UserObjectPermission
+from walls.models import (
+    GroupObjectPermission,
+    UserObjectPermission,
+    UserObjectPermissionBase,
+)
 from walls.shortcuts import assign_perm
 from walls.testapp.models import Memo, Note, Tag
 from walls.tests.base import WallsTestCase, package_defaults
@@ -80,7 +83,7 @@ class SettingsTests(TestCase):
         with self.assertRaises(AttributeError):
             walls_settings.NOT_A_SETTING
         self.assertIn("ENFORCE_WALLS", dir(walls_settings))
-        self.assertEqual(walls.get_version(), walls.__version__)
+        self.assertEqual(get_version(), __version__)
 
     def test_custom_content_type_function(self):
         with override_settings(
@@ -100,14 +103,12 @@ class SettingsTests(TestCase):
             self.assertEqual(
                 [issue.id for issue in checks.check_settings(None)], ["walls.W001"]
             )
-        with (
-            self.modify_settings(INSTALLED_APPS={"append": "guardian"})
-            if False
-            else mock.patch.object(
-                checks.settings,
-                "INSTALLED_APPS",
-                [*checks.settings.INSTALLED_APPS, "guardian"],
-            )
+        # Patched rather than overridden: a real override would make Django
+        # try to import the (uninstalled) guardian app.
+        with mock.patch.object(
+            checks.settings,
+            "INSTALLED_APPS",
+            [*checks.settings.INSTALLED_APPS, "guardian"],
         ):
             self.assertEqual(
                 [issue.id for issue in checks.check_settings(None)], ["walls.W002"]
@@ -336,14 +337,12 @@ class GuardianAliasTests(TestCase):
         guardian_alias.install()  # idempotent
         import guardian
         from guardian.conf import settings as guardian_settings
-        from guardian.models import UserObjectPermissionBase
+        from guardian.models import UserObjectPermissionBase as via_guardian
         from guardian.shortcuts import assign_perm as guardian_assign_perm
 
-        import walls.models
-
-        self.assertIs(guardian, walls)
+        self.assertIs(guardian, sys.modules["walls"])
         self.assertIs(guardian_assign_perm, assign_perm)
-        self.assertIs(UserObjectPermissionBase, walls.models.UserObjectPermissionBase)
+        self.assertIs(via_guardian, UserObjectPermissionBase)
         self.assertIs(guardian_settings, walls_settings)
         with self.assertRaises(ImportError):
             importlib.import_module("guardian.no_such_module")
