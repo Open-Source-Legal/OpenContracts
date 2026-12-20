@@ -190,7 +190,7 @@ type CorpusActionExecutionType implements Node {
   modified: DateTime!
 
   """The corpus action configuration that was executed"""
-  corpusAction: CorpusActionType!
+  corpusAction: CorpusActionType
 
   """The message that triggered this execution (for NEW_MESSAGE trigger)"""
   message: MessageType
@@ -365,7 +365,7 @@ type AgentActionResultType implements Node {
   modified: DateTime!
 
   """The corpus action that triggered this execution"""
-  corpusAction: CorpusActionType!
+  corpusAction: CorpusActionType
 
   """Message that triggered this agent action (for NEW_MESSAGE trigger)"""
   triggeringMessage: MessageType
@@ -1198,7 +1198,7 @@ type NoteType implements Node {
   backendLock: Boolean!
   parent: NoteType
   corpus: CorpusType
-  document: DocumentType!
+  document: DocumentType
   annotation: AnnotationType
   isPublic: Boolean!
   creator: UserType!
@@ -4839,7 +4839,7 @@ type ExtractType implements Node {
   isPublic: Boolean!
   creator: UserType!
   modified: DateTime!
-  fieldset: FieldsetType!
+  fieldset: FieldsetType
   created: DateTime!
   started: DateTime
   finished: DateTime
@@ -5007,7 +5007,7 @@ type ColumnType implements Node {
   creator: UserType!
   created: DateTime!
   modified: DateTime!
-  fieldset: FieldsetType!
+  fieldset: FieldsetType
   extractIsList: Boolean!
   validationConfig: GenericScalar
 
@@ -5081,7 +5081,7 @@ type DatacellType implements Node {
   created: DateTime!
   modified: DateTime!
   extract: ExtractType
-  column: ColumnType!
+  column: ColumnType
   document: DocumentType!
   data: GenericScalar
   started: DateTime

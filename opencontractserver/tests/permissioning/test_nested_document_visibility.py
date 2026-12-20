@@ -7,11 +7,12 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from config.graphql.schema import schema
+from opencontractserver.agents.models import AgentActionResult
 from opencontractserver.annotations.models import (
     DOC_TYPE_LABEL,
     AnnotationLabel,
 )
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusActionTrigger
 from opencontractserver.documents.models import (
     Document,
     DocumentPath,
@@ -67,6 +68,24 @@ class NestedDocumentVisibilityTests(TestCase):
             d=self.d,
             c=self.c,
         )["document"]
+
+    def test_action_result_does_not_disclose_private_configuration(self):
+        action = CorpusAction.objects.create(
+            creator=self.owner,
+            corpus=self.corpus,
+            name="Private",
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            task_instructions="Private instructions",
+        )
+        AgentActionResult.objects.create(
+            creator=self.owner, document=self.doc, corpus_action=action
+        )
+        fields = "agentActionResults { edges { node { corpusAction { name } } } }"
+        result = self.document(fields)["agentActionResults"]["edges"]
+        self.assertEqual(result, [{"node": {"corpusAction": None}}])
+        self.grant(action)
+        result = self.document(fields)["agentActionResults"]["edges"]
+        self.assertEqual(result[0]["node"]["corpusAction"]["name"], "Private")
 
     def test_creation_is_projected_once_per_page_and_corpus(self):
         self.grant(self.corpus, P.CREATE)

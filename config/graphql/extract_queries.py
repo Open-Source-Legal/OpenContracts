@@ -57,6 +57,7 @@ from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dyna
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.constants.extracts import EXTRACT_LIST_MAX_PAGE_SIZE
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.services.authorization.sources import fieldset_details
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
@@ -453,8 +454,16 @@ def _resolve_Query_compare_extracts(root, info, extract_a_id, extract_b_id):
     if not (a_ok and b_ok and extract_a and extract_b):
         return None
 
-    cells_a = ExtractService.get_extract_datacells(extract_a, user, document_id=None)
-    cells_b = ExtractService.get_extract_datacells(extract_b, user, document_id=None)
+    # Comparisons expose column names and changes to their configuration.
+    fields = {extract_a.fieldset_id, extract_b.fieldset_id}
+    if fieldset_details(user).filter(pk__in=fields).count() != len(fields):
+        return None
+    cells_a = ExtractService.get_extract_datacells(extract_a, user).filter(
+        _column_visible=True
+    )
+    cells_b = ExtractService.get_extract_datacells(extract_b, user).filter(
+        _column_visible=True
+    )
 
     diffs = diff_extracts(extract_a, extract_b, cells_a=cells_a, cells_b=cells_b)
     return ExtractDiffType(
