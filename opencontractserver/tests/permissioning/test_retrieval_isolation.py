@@ -24,12 +24,16 @@ missing.
 import hashlib
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
+from config.graphql.discover_queries import _cached_query_vector
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
@@ -556,8 +560,6 @@ class CallersCannotWidenASearch(DealRoom):
             store.search(probe)
 
     def test_a_deep_page_cannot_make_one_request_rank_everything(self):
-        from unittest.mock import patch
-
         client = Client(schema, context_value=SimpleNamespace(user=self.olivia))
         with patch.object(
             CoreAnnotationVectorStore, "global_search", return_value=[]
@@ -625,6 +627,39 @@ class ConversationsAreStorageToo(DealRoom):
 
         self.assertEqual(threads("Rent questions"), ["Rent questions"])
         self.assertEqual(threads("nightingale"), [])
+
+
+class DiscoverReadsOnlyWhatItShows(DealRoom):
+    """A document search shows titles. It must not load every annotation."""
+
+    def test_finding_documents_loads_no_annotations_notes_or_relationships(self):
+        for document in (self.lease, self.side_letter):
+            document.add_embedding(
+                self.embedder,
+                VECTOR,
+                configuration=embedding_fixtures.fingerprint(self.embedder),
+            )
+        _cached_query_vector.cache_clear()
+        self.addCleanup(_cached_query_vector.cache_clear)
+        client = Client(schema, context_value=SimpleNamespace(user=self.olivia))
+        with patch(
+            "config.graphql.discover_queries._query_vector", return_value=VECTOR
+        ), CaptureQueriesContext(connection) as queries:
+            result = client.execute(
+                '{ discoverDocuments(textSearch: "lease") { title creator { slug } } }'
+            )
+        self.assertIsNone(result.get("errors"), result.get("errors"))
+        titles = {row["title"] for row in result["data"]["discoverDocuments"]}
+        self.assertEqual(titles, {"Lease", "Side letter"})
+        loaded = " ".join(query["sql"] for query in queries)
+        for table in (
+            "annotations_annotation",
+            "annotations_note",
+            "annotations_relationship",
+            "documents_documentanalysisrow",
+        ):
+            with self.subTest(table=table):
+                self.assertNotIn(f'FROM "{table}"', loaded)
 
 
 class TheRuleItself(DealRoom):

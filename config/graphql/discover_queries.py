@@ -228,7 +228,10 @@ def _semantic_ids(
     except _UncacheableQueryVector:
         return []
     try:
-        results = visible_qs.search_by_embedding(  # type: ignore[attr-defined]
+        # Only primary keys leave this function, so the caller's prefetches
+        # would be loaded for every candidate and then thrown away.
+        candidates = visible_qs.prefetch_related(None)
+        results = candidates.search_by_embedding(  # type: ignore[attr-defined]
             vector, embedder_path, top_k=fetch_k
         )
     except Exception:  # noqa: BLE001 - semantic arm is best-effort
@@ -331,7 +334,12 @@ def _resolve_Query_discover_documents(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Document, user, request=info.context)
+    # ``lightweight``: a result card shows the title, description and creator.
+    # The default queryset would also load every annotation, note, relationship
+    # and analysis row of each candidate document.
+    visible = BaseService.filter_visible(
+        Document, user, request=info.context, lightweight=True
+    )
     text_q = Q(title__icontains=text) | Q(description__icontains=text)
     text_ids = _text_ids(visible, text_q, "modified", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
