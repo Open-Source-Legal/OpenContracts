@@ -383,7 +383,7 @@ def _document_connection_fields(info):
                         yield from _selection_set_iter(node, fragments)
 
 
-def creation_corpus_id(global_id: str | None) -> int | None:
+def document_scope_corpus_id(global_id: str | None) -> int | None:
     if not isinstance(global_id, str):
         return None
     type_name, pk = from_global_id(global_id)
@@ -420,7 +420,7 @@ def project_document_capabilities(rows, info):
         for arg in child.arguments or ():
             if arg.name.value != "corpusId":
                 continue
-            corpus_id = creation_corpus_id(_argument_string_value(arg, variables))
+            corpus_id = document_scope_corpus_id(_argument_string_value(arg, variables))
             if corpus_id is not None:
                 projections[f"_can_create_annotations_{corpus_id}"] = Exists(
                     creation_paths(info.context.user, corpus_id).filter(
