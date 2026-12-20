@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 import django
 from django.contrib.auth import get_user_model
@@ -136,189 +136,11 @@ class ConversationQuerySet(SoftDeleteQuerySet):
     def visible_to_user(
         self, user: "UserModel | AnonymousUser | None" = None
     ) -> "ConversationQuerySet":
-        """
-        Returns queryset filtered to conversations visible to the user.
-
-        Bifurcated logic based on conversation_type:
-
-        CHAT type (restrictive - personal agent chats):
-        - Creator can see their own chats
-        - Users with explicit guardian permission can see
-        - Public chats are visible to all
-
-        THREAD type (context-based - collaborative discussions):
-        - All CHAT rules apply, PLUS:
-        - If only chat_with_corpus is set: user must have READ on corpus
-        - If only chat_with_document is set: user must have READ on document
-        - If BOTH are set: user must have READ on corpus AND document (AND logic)
-
-        Note on performance: This method executes subqueries for visible corpus/document
-        IDs on each call. For list queries in GraphQL resolvers, consider using
-        ConversationService which provides request-level caching.
-
-        Args:
-            user: The user to filter visibility for. None is treated as anonymous.
-
-        Returns:
-            QuerySet of visible conversations, ordered by -created (newest first).
-        """
-        from django.apps import apps
-        from django.db.models import Q
-
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document
-
-        # Handle None user as anonymous
-        if user is None:
-            user = AnonymousUser()
-
-        # Start with current queryset (already has soft-delete filtering)
-        queryset = self
-
-        # Superusers are computed like any other user (scoped admin access, 2026-05) — no blanket bypass.
-
-        # Anonymous users: can ONLY view THREADs (never CHATs)
-        # Per consolidated_permissioning_guide.md line 604: "Anonymous Users: Can only view threads on public resources"
-        if user.is_anonymous:
-            # Base: directly public THREADs only (anonymous cannot see CHATs at all)
-            anon_base = Q(
-                is_public=True, conversation_type=ConversationTypeChoices.THREAD
-            )
-
-            # Context inheritance for THREADs on public corpuses/documents
-            # Anonymous users can see threads linked to public corpuses/documents.
-            # The thread's own is_public flag provides DIRECT visibility (via anon_base),
-            # while context inheritance provides visibility through the resource.
-            # Per permissioning guide: "threads on public resources" means the
-            # corpus/document is public, not the thread itself.
-            public_corpus_ids = Corpus.objects.filter(is_public=True).values_list(
-                "id", flat=True
-            )
-            public_doc_ids = Document.objects.filter(is_public=True).values_list(
-                "id", flat=True
-            )
-
-            # Thread on public corpus only - inherits visibility from corpus
-            anon_corpus_context = Q(
-                conversation_type=ConversationTypeChoices.THREAD,
-                chat_with_corpus_id__in=public_corpus_ids,
-                chat_with_document__isnull=True,
-            )
-            # Thread on public document only - inherits visibility from document
-            anon_doc_context = Q(
-                conversation_type=ConversationTypeChoices.THREAD,
-                chat_with_document_id__in=public_doc_ids,
-                chat_with_corpus__isnull=True,
-            )
-            # Thread on both corpus and document - MIN permission rule:
-            # need BOTH corpus AND document to be public
-            anon_both_context = Q(
-                conversation_type=ConversationTypeChoices.THREAD,
-                chat_with_corpus_id__in=public_corpus_ids,
-                chat_with_document_id__in=public_doc_ids,
-            )
-
-            anon_filter = (
-                anon_base | anon_corpus_context | anon_doc_context | anon_both_context
-            )
-            return queryset.filter(anon_filter).distinct().order_by("-created")
-
-        # Get explicitly permitted conversation IDs via guardian (user- AND
-        # group-level READ grants). ``ConversationManager.user_can(READ)``
-        # routes back through this queryset, so the filter IS the check — but
-        # non-READ writes delegate to ``_default_user_can``, which honours group
-        # grants by default. Consulting only the USER object-permission table
-        # here therefore made a group-only READ grant entirely non-functional:
-        # invisible in lists AND denied by ``user_can(READ)`` (issue #1986
-        # item 3 — the same filter/check group-grant gap PR #1985 closed for
-        # annotations / relationships / extracts).
-        model_name = self.model._meta.model_name
-        app_label = self.model._meta.app_label
-
-        try:
-            permission_model_name = f"{model_name}userobjectpermission"
-            permission_model_type = apps.get_model(app_label, permission_model_name)
-            permitted_ids = permission_model_type.objects.filter(
-                permission__codename=f"read_{model_name}", user_id=user.id
-            ).values_list("content_object_id", flat=True)
-        except LookupError:
-            permitted_ids = []
-
-        # Group-level READ grants, resolved in their own ``try`` so a missing
-        # group table never discards the already-resolved user-level grants.
-        # The lazy ``values_list`` keeps both lookups as SQL subqueries
-        # (no extra round-trips).
-        try:
-            group_permission_model_name = f"{model_name}groupobjectpermission"
-            group_permission_model_type = apps.get_model(
-                app_label, group_permission_model_name
-            )
-            group_permitted_ids = group_permission_model_type.objects.filter(
-                permission__codename=f"read_{model_name}",
-                group_id__in=user.groups.values_list("id", flat=True),
-            ).values_list("content_object_id", flat=True)
-        except LookupError:
-            group_permitted_ids = []
-
-        # Base conditions: apply to BOTH CHAT and THREAD types
-        base_conditions = (
-            Q(creator_id=user.id)
-            | Q(is_public=True)
-            | Q(id__in=permitted_ids)
-            | Q(id__in=group_permitted_ids)
+        from opencontractserver.shared.services.authorization.discussions import (
+            conversations,
         )
 
-        # CHAT type: base conditions only (restrictive)
-        chat_filter = (
-            Q(conversation_type=ConversationTypeChoices.CHAT) & base_conditions
-        )
-
-        # THREAD type: base conditions + context inheritance
-        # Get visible corpus and document IDs for this user.
-        # Note: These are lazy QuerySets - they become subqueries in the final SQL,
-        # not separate database queries. The database optimizer handles them efficiently.
-        # For CHAT-only filters, the OR logic short-circuits these in the query plan.
-        visible_corpus_ids = Corpus.objects.visible_to_user(user).values_list(
-            "id", flat=True
-        )
-        visible_doc_ids = Document.objects.visible_to_user(user).values_list(
-            "id", flat=True
-        )
-
-        # Context inheritance conditions:
-        # - Each case uses AND logic internally (must have ALL required permissions)
-        # - Cases are combined with OR (ANY matching case grants access)
-        #
-        # Case 1: Only corpus set - user must have READ on corpus
-        corpus_only_context = Q(chat_with_corpus_id__in=visible_corpus_ids) & Q(
-            chat_with_document__isnull=True
-        )
-
-        # Case 2: Only document set - user must have READ on document
-        doc_only_context = Q(chat_with_document_id__in=visible_doc_ids) & Q(
-            chat_with_corpus__isnull=True
-        )
-
-        # Case 3: Both set - user must have READ on BOTH corpus AND document
-        both_context = Q(chat_with_corpus_id__in=visible_corpus_ids) & Q(
-            chat_with_document_id__in=visible_doc_ids
-        )
-
-        # Note: Threads with neither corpus nor document set (orphan threads)
-        # rely on base conditions only and are NOT covered by context_conditions
-
-        # Combine context conditions with OR (any matching context grants access)
-        context_conditions = corpus_only_context | doc_only_context | both_context
-
-        # THREAD type: base conditions OR context inheritance
-        thread_filter = Q(conversation_type=ConversationTypeChoices.THREAD) & (
-            base_conditions | context_conditions
-        )
-
-        # Combine CHAT and THREAD filters
-        return (
-            queryset.filter(chat_filter | thread_filter).distinct().order_by("-created")
-        )
+        return conversations(self, user)
 
     def search_by_embedding(
         self,
@@ -356,9 +178,8 @@ class ChatMessageQuerySet(SoftDeleteQuerySet):
     QuerySet for ChatMessage model with vector search capabilities.
     Combines soft-delete filtering with vector similarity search.
 
-    IMPORTANT: This queryset extends visibility to include moderator access.
-    Users who are moderators of a conversation (via can_moderate()) can see
-    all messages in that conversation, even without explicit message permissions.
+    Messages inherit the conversation's visibility. Message authors and
+    explicit READ grantees may also read an individual message.
     """
 
     EMBEDDING_RELATED_NAME = "embedding_set"
@@ -366,143 +187,11 @@ class ChatMessageQuerySet(SoftDeleteQuerySet):
     def visible_to_user(
         self, user: "UserModel | AnonymousUser | None" = None
     ) -> "ChatMessageQuerySet":
-        """
-        Returns queryset filtered to messages visible to the user.
-
-        A user can see a message if ANY of (superusers are computed like any
-        other user — scoped admin access, 2026-05, no blanket bypass):
-        1. Message is in a visible conversation (inherits bifurcated CHAT/THREAD logic)
-        2. User created the message
-        3. User has explicit permission on the message
-        4. User can moderate the conversation (the OWNER-based conditions
-           only — conversation/corpus/document creator — NOT the broader
-           ``can_moderate``, which includes superusers)
-
-        The primary visibility check (case 1) leverages Conversation.objects.visible_to_user()
-        which implements bifurcated permissions:
-        - CHAT: creator + explicit permissions + public
-        - THREAD: CHAT rules + context inheritance from corpus/document
-
-        The moderator access (case 4) is retained for additional access to allow
-        corpus/document owners to see all messages for moderation purposes, even
-        if they wouldn't normally see the conversation.
-        """
-        from django.db.models import Q
-
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document
-
-        # Handle None user as anonymous
-        if user is None:
-            user = AnonymousUser()
-
-        # Start with current queryset (already has soft-delete filtering)
-        queryset = self.filter(deleted_at__isnull=True)
-
-        # Superusers are computed like any other user (scoped admin access, 2026-05) — no blanket bypass.
-
-        # Anonymous users see messages only in conversations THEY can see.
-        # Delegating to ``Conversation.objects.visible_to_user`` keeps the
-        # CHAT/THREAD bifurcation the single source of truth (issue #1986
-        # item 2): for an anonymous viewer that is public THREADs plus context
-        # inheritance on public corpuses/documents, and NEVER a CHAT. The
-        # previous ``conversation__is_public=True`` shortcut both leaked a
-        # public *CHAT*'s messages (the conversation itself stays hidden via
-        # ``ConversationQuerySet.visible_to_user``, so the messages were the
-        # odd surface out) and missed messages in context-inherited
-        # public-resource threads. This mirrors the authenticated branch
-        # below, which already routes message visibility through conversation
-        # visibility.
-        if user.is_anonymous:
-            visible_conversation_ids = Conversation.objects.visible_to_user(
-                user
-            ).values_list("id", flat=True)
-            return queryset.filter(
-                conversation_id__in=visible_conversation_ids
-            ).order_by("created")
-
-        # Primary visibility: messages in visible conversations
-        # This inherits the bifurcated CHAT/THREAD permission logic
-        # Note: Conversation is defined in this same module, no import needed
-        visible_conversation_ids = Conversation.objects.visible_to_user(
-            user
-        ).values_list("id", flat=True)
-        conversation_visible = Q(conversation_id__in=visible_conversation_ids)
-
-        # Additional conditions for explicit message-level access (user- AND
-        # group-level guardian grants). Adding the group branch mirrors the
-        # conversation queryset's group-grant fix (issue #1986 item 3) so a
-        # message shared via a Django group is visible in lists, not only to
-        # direct user grantees. Both branches preserve the existing
-        # any-message-permission shape (a grant of any codename implies READ).
-        from django.apps import apps
-
-        try:
-            permission_model = apps.get_model(
-                "conversations", "chatmessageuserobjectpermission"
-            )
-            has_permission = Q(
-                id__in=permission_model.objects.filter(user=user).values_list(
-                    "content_object_id", flat=True
-                )
-            )
-        except LookupError:
-            has_permission = Q(pk__in=[])
-
-        try:
-            group_permission_model = apps.get_model(
-                "conversations", "chatmessagegroupobjectpermission"
-            )
-            has_group_permission = Q(
-                id__in=group_permission_model.objects.filter(
-                    group_id__in=user.groups.values_list("id", flat=True)
-                ).values_list("content_object_id", flat=True)
-            )
-        except LookupError:
-            has_group_permission = Q(pk__in=[])
-
-        base_conditions = (
-            Q(creator=user)  # User created the message
-            | has_permission  # User has explicit user-level permission
-            | has_group_permission  # User has a group-level permission
+        from opencontractserver.shared.services.authorization.discussions import (
+            messages,
         )
 
-        # Moderator conditions: user can moderate the conversation
-        # This provides additional access beyond conversation visibility
-        # for corpus/document owners who need to moderate discussions
-        #
-        # Includes:
-        # - Conversation creator
-        # - Corpus owner (for corpus-linked threads)
-        # - Document owner (for document-linked threads)
-
-        owned_corpus_ids = Corpus.objects.filter(creator=user).values_list(
-            "id", flat=True
-        )
-        owned_document_ids = Document.objects.filter(creator=user).values_list(
-            "id", flat=True
-        )
-
-        moderator_conditions = (
-            Q(conversation__creator=user)  # Thread creator
-            | Q(conversation__chat_with_corpus_id__in=owned_corpus_ids)  # Corpus owner
-            | Q(
-                conversation__chat_with_document_id__in=owned_document_ids
-            )  # Document owner
-        )
-
-        # Combine all conditions with OR:
-        # - Message in visible conversation, OR
-        # - User created the message or has explicit permission, OR
-        # - User is a moderator
-        # Order by created timestamp for chronological message display
-        return (
-            queryset.filter(
-                conversation_visible | base_conditions | moderator_conditions
-            )
-            .distinct()
-            .order_by("created")
-        )
+        return messages(self, user)
 
     def search_by_embedding(
         self,
@@ -576,7 +265,32 @@ class SoftDeleteManager(BaseVisibilityManager):
 
 
 # Specialized managers for Conversation and ChatMessage with vector search support
-class ConversationManager(SoftDeleteManager):
+class DiscussionManager(SoftDeleteManager):
+    """Use the list policy for READ and direct grants for writes."""
+
+    def user_can(
+        self,
+        user,
+        instance,
+        permission,
+        *,
+        include_group_permissions=True,
+        request=None,
+    ):
+        from opencontractserver.types.enums import PermissionTypes
+
+        if permission == PermissionTypes.READ:
+            return self.visible_to_user(user).filter(pk=instance.pk).exists()
+        return super().user_can(
+            user,
+            instance,
+            permission,
+            include_group_permissions=include_group_permissions,
+            request=request,
+        )
+
+
+class ConversationManager(DiscussionManager):
     """Manager for Conversation model that uses ConversationQuerySet."""
 
     def get_queryset(self):
@@ -600,41 +314,6 @@ class ConversationManager(SoftDeleteManager):
         """
         return self.get_queryset().visible_to_user(user)
 
-    def user_can(
-        self,
-        user,
-        instance,
-        permission,
-        *,
-        include_group_permissions: bool = True,
-        request: Any = None,
-    ) -> bool:
-        """Single-object authorization check for ``Conversation``.
-
-        For **READ**, route through ``visible_to_user(user).filter(pk=...).
-        exists()`` so the CHAT/THREAD bifurcation
-        (``ConversationQuerySet.visible_to_user`` at lines 128-288) is the
-        single source of truth — anonymous-can-only-see-public-THREADs,
-        THREAD-context-inheritance, etc. all stay encoded in one place.
-
-        For **non-READ**, delegate to ``_default_user_can`` so the
-        is_public-grants-only-READ asymmetry holds: writing to a
-        conversation still requires creator status or explicit guardian
-        permission, and ``is_public=True`` does NOT grant writes.
-        """
-        from opencontractserver.types.enums import PermissionTypes
-        from opencontractserver.utils.permissioning import _default_user_can
-
-        if permission == PermissionTypes.READ:
-            return self.visible_to_user(user).filter(pk=instance.pk).exists()
-        return _default_user_can(
-            user,
-            instance,
-            permission,
-            include_group_permissions=include_group_permissions,
-            request=request,
-        )
-
     def search_by_embedding(self, query_vector, embedder_path, top_k=10):
         """
         Convenience method to perform vector search:
@@ -645,7 +324,7 @@ class ConversationManager(SoftDeleteManager):
         )
 
 
-class ChatMessageManager(SoftDeleteManager):
+class ChatMessageManager(DiscussionManager):
     """Manager for ChatMessage model that uses ChatMessageQuerySet."""
 
     def get_queryset(self):
@@ -668,40 +347,6 @@ class ChatMessageManager(SoftDeleteManager):
         underlying queryset has no heavy prefetches.
         """
         return self.get_queryset().visible_to_user(user)
-
-    def user_can(
-        self,
-        user,
-        instance,
-        permission,
-        *,
-        include_group_permissions: bool = True,
-        request: Any = None,
-    ) -> bool:
-        """Single-object authorization check for ``ChatMessage``.
-
-        For **READ**, defer to ``visible_to_user(user).filter(pk=...).
-        exists()`` so the moderator branch
-        (``ChatMessageQuerySet.visible_to_user`` lines 403-425 — corpus
-        owner / document owner / conversation creator) and the
-        conversation-inheritance branch are the single source of truth.
-
-        For **non-READ**, delegate to ``_default_user_can`` (creator OR
-        guardian; ChatMessage has no ``is_public`` field, so the default
-        branch correctly denies anonymous and non-grantee writes).
-        """
-        from opencontractserver.types.enums import PermissionTypes
-        from opencontractserver.utils.permissioning import _default_user_can
-
-        if permission == PermissionTypes.READ:
-            return self.visible_to_user(user).filter(pk=instance.pk).exists()
-        return _default_user_can(
-            user,
-            instance,
-            permission,
-            include_group_permissions=include_group_permissions,
-            request=request,
-        )
 
     def search_by_embedding(self, query_vector, embedder_path, top_k=10):
         """
@@ -927,52 +572,13 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
                     "document-in-corpus discussions."
                 )
 
-    def can_moderate(self, user) -> bool:
-        """
-        Check if a user can moderate this conversation.
+    def can_moderate(self, user, action: str | None = None) -> bool:
+        """Check a moderation action, or membership for read-only history."""
+        from opencontractserver.shared.services.authorization.discussions import (
+            can_moderate,
+        )
 
-        Moderation is granted if user is ANY of:
-        - Superuser
-        - Conversation creator
-        - Corpus owner (if chat_with_corpus is set)
-        - Document owner (if chat_with_document is set)
-        - Designated corpus moderator with permissions
-
-        For THREAD type with both corpus AND document set, having moderation
-        rights on EITHER grants moderation access (OR logic, not AND).
-        """
-        # Superusers can always moderate
-        if user.is_superuser:
-            return True
-
-        # Conversation creator can always moderate
-        if self.creator == user:
-            return True
-
-        # Check corpus-based moderation rights
-        if self.chat_with_corpus:
-            # Corpus owner can moderate
-            if self.chat_with_corpus.creator == user:
-                return True
-
-            # Check if user is a designated corpus moderator
-            try:
-                moderator = CorpusModerator.objects.get(
-                    corpus=self.chat_with_corpus, user=user
-                )
-                if bool(moderator.permissions):
-                    return True
-            except CorpusModerator.DoesNotExist:
-                pass
-
-        # Check document-based moderation rights
-        if self.chat_with_document:
-            # Document owner can moderate
-            if self.chat_with_document.creator == user:
-                return True
-
-        # No moderation rights found
-        return False
+        return can_moderate(self, user, action)
 
     def lock(self, moderator, reason: str = "") -> "ModerationAction":
         """
@@ -984,7 +590,7 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         """
         from django.utils import timezone
 
-        if not self.can_moderate(moderator):
+        if not self.can_moderate(moderator, "lock"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to lock this conversation"
             )
@@ -1011,7 +617,7 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        if not self.can_moderate(moderator):
+        if not self.can_moderate(moderator, "unlock"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to unlock this conversation"
             )
@@ -1040,7 +646,7 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         """
         from django.utils import timezone
 
-        if not self.can_moderate(moderator):
+        if not self.can_moderate(moderator, "pin"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to pin this conversation"
             )
@@ -1067,7 +673,7 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        if not self.can_moderate(moderator):
+        if not self.can_moderate(moderator, "unpin"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to unpin this conversation"
             )
@@ -1096,7 +702,7 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         """
         from django.utils import timezone
 
-        if not self.can_moderate(moderator):
+        if not self.can_moderate(moderator, "soft_delete_thread"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to delete this conversation"
             )
@@ -1121,7 +727,7 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        if not self.can_moderate(moderator):
+        if not self.can_moderate(moderator, "restore_thread"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to restore this conversation"
             )
@@ -1283,7 +889,7 @@ class ChatMessage(BaseOCModel, HasEmbeddingMixin):
         """
         from django.utils import timezone
 
-        if not self.conversation.can_moderate(moderator):
+        if not self.conversation.can_moderate(moderator, "soft_delete_message"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to delete this message"
             )
@@ -1309,7 +915,7 @@ class ChatMessage(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        if not self.conversation.can_moderate(moderator):
+        if not self.conversation.can_moderate(moderator, "restore_message"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to restore this message"
             )
