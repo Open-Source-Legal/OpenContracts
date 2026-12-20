@@ -46,6 +46,7 @@ from opencontractserver.corpuses.services import (
 )
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
@@ -1400,6 +1401,7 @@ class TestBulkSoftDeletePrimitive(_CorpusObjsServiceFolderTestBase):
         """A doc with an active path in a SECOND public corpus keeps
         ``is_public`` when trashed from the first — the ``still_in_public``
         safety-net branch (mirrors ``Corpus.remove_document``)."""
+        use_legacy_document_paths()
         corpus_a = Corpus.objects.create(
             title="Public A", creator=self.owner, is_public=True
         )

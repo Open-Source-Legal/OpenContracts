@@ -121,8 +121,10 @@ def unpack_label_set_from_export(
     label_set = None
     try:
         icon_data = data["icon_data"] or ""
+        # A null name means no icon, as an empty one does: Django refuses to
+        # save a file whose name is None, and the label set would be lost.
         icon_file = turn_base64_encoded_file_to_django_content_file(
-            base64_string=icon_data, filename=data["icon_name"]
+            base64_string=icon_data, filename=data["icon_name"] or ""
         )
 
         if isinstance(user, int):
@@ -166,7 +168,8 @@ def unpack_corpus_from_export(
         icon_data_str = data["icon_data"] or ""
         icon_base64_string = icon_data_str.encode("utf-8")
         icon_data = base64.decodebytes(icon_base64_string)
-        icon_file = ContentFile(icon_data, name=data["icon_name"])
+        # A null name means no icon, as in unpack_label_set_from_export.
+        icon_file = ContentFile(icon_data, name=data["icon_name"] or "")
 
         # V2-only fields live on OpenContractCorpusV2Type. Detect the V2
         # variant via duck-typing on a representative key so the typed dict

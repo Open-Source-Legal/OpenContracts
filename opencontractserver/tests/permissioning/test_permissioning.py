@@ -911,6 +911,32 @@ class SetPermissionsIsNewTests(TestCase):
     def setUpTestData(cls):
         cls.user = User.objects.create_user(username="is_new_test_user", password="pw")
 
+    def test_replacement_rolls_back_on_failed_revocation(self):
+        from unittest.mock import patch
+
+        from opencontractserver.utils import permissioning
+
+        owner = User.objects.create_user(username="grant_owner")
+        corpus = Corpus.objects.create(title="Shared", creator=owner)
+        set_permissions_for_obj_to_user(self.user, corpus, [PermissionTypes.CRUD])
+        remove = permissioning.remove_perm
+
+        def fail_midway(name, user, instance):
+            if name == "corpuses.update_corpus":
+                raise RuntimeError("removal failed")
+            return remove(name, user, instance)
+
+        with (
+            patch.object(permissioning, "remove_perm", fail_midway),
+            self.assertRaisesRegex(RuntimeError, "removal failed"),
+        ):
+            set_permissions_for_obj_to_user(
+                self.user, corpus, [PermissionTypes.PUBLISH]
+            )
+        fresh = Corpus.objects.get(pk=corpus.pk)
+        self.assertTrue(fresh.user_can(self.user, PermissionTypes.CRUD))
+        self.assertFalse(fresh.user_can(self.user, PermissionTypes.PUBLISH))
+
     def test_is_new_skips_remove_perm_calls(self):
         """When called with ``is_new=True`` on a fresh object, the function
         must NOT issue any ``remove_perm`` calls.

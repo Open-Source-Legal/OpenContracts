@@ -35,6 +35,40 @@ into the per-cell index for text slices and grounding. A redelivery replaces
 the previous attempt's status, log, value and sources. Identical grounded
 spans reuse their annotation rows; rows nothing references any more are deleted.
 
+## What else the server takes from it
+
+Tabula Razer also owns a few general-purpose helpers. It needs them to run on
+its own, and the server uses the same implementation so the two cannot drift.
+The decision (issue #2625) is to keep one implementation there and make the
+dependency explicit here:
+
+- **One server module re-exports each helper**, and the rest of the server
+  imports from that module, never from `oc_extract`.
+- **Only the modules below may import `oc_extract`**
+  (`opencontractserver/shared/package_boundary_audit.py::OC_EXTRACT`,
+  enforced by `tests/architecture/test_package_boundaries.py`).
+- **The behaviour the server depends on is pinned to the installed release**
+  by `tests/test_oc_extract_contract.py`, so a pin bump that changes it fails
+  in this repository and is reviewed.
+
+| Helper | Owner | Server module | Used by | Pinned here |
+|---|---|---|---|---|
+| `fence_user_content`, `UNTRUSTED_CONTENT_NOTICE` | Tabula Razer (`oc_extract.prompts`) | `utils/prompt_sanitization.py` | agents, research, corpus branding, agent tasks | exact fence shape, tag escaping, the notice word for word |
+| `requires_responses_api` | Tabula Razer (`oc_extract.llm`) | `llms/model_factory.py` (adds the provider check) | every agent model | the `gpt-5.6` family, delimiter-anchored; no other family |
+| `is_anthropic_model` | Tabula Razer (`oc_extract.llm`) | `utils/llm.py` | the structured-response agent | provider prefix and bare `claude` names |
+| `STRUCTURED_OUTPUT_RETRIES`, `TOOL_LOOP_THRESHOLD`, `EXTRACT_AGENT_REQUEST_LIMIT`, `EXTRACT_DEFAULT_TEMPERATURE`, `NONE_RESULT_*` | Tabula Razer (`oc_extract.constants`) | `constants/llm.py` | the structured-response agent | values, and the `failure_mode=` strings operators search for |
+| `DEFAULT_EXTRACT_MODEL` | Tabula Razer (`oc_extract.constants`) | `constants/extraction.py` | model resolution | value |
+| `parse_output_type` | Tabula Razer (`oc_extract.output_types`) | `utils/etl.py::parse_model_or_primitive` | custom extractors (`docs/walkthrough/advanced/write-your-own-extractors.md`); no server caller | `tests/test_etl_utils.py` |
+
+The extraction seam itself is `tasks/data_extract_tasks.py`,
+`extracts/services/cell_document.py` and `utils/extraction_grounding.py`.
+
+The cost of this choice is that a change to one of these helpers needs a
+Tabula Razer release even when extraction is untouched. If that starts to
+happen often, or a third consumer appears, move them to a small shared package
+that both depend on; the seam modules above are then the only imports to
+change.
+
 ## The API contract
 
 A source implements `oc_extract/sources/base.py::DocumentSource`:

@@ -14,7 +14,7 @@ from opencontractserver.annotations.models import (
     Relationship,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document, DocumentAnalysisRow
+from opencontractserver.documents.models import DocumentAnalysisRow
 from opencontractserver.extracts.models import Datacell, Extract, Fieldset
 
 User = get_user_model()
@@ -108,13 +108,7 @@ def make_corpus_public(corpus_id: int | str) -> MakePublicReturnType:
             corpus.save()
             logger.info(f"Locked and set corpus {corpus_id} as public")
 
-        # Make documents public. Privileged admin op (no user kwarg);
-        # uses the internal ``_get_active_documents()`` helper to skip the
-        # deprecation warning emitted by the user-context wrapper.
-        docs = corpus._get_active_documents()
-        updated_docs = Document.objects.filter(id__in=docs).update(is_public=True)
-        logger.info(f"Made {updated_docs} documents public")
-
+        # Corpus.save() already validated and published the locked document set.
         # !!DANGER!! - Make ALL labels for this corpus public
         if corpus.label_set:
             corpus.label_set.is_public = True

@@ -93,14 +93,17 @@ def install_labels_for_analyzer(
                     creating_user_id, label_set_obj, [PermissionTypes.CRUD]
                 )
 
-        # If there's icon data, we need to unpack it and create a ContentFile
-        if label_set["icon_data"] is not None:
+        # If there's a named icon, we need to unpack it and create a ContentFile.
+        # Analyzers suggest label sets with a null or empty icon name; icon data
+        # without a name cannot be stored, so it is skipped.
+        icon_name = label_set["icon_name"]
+        if label_set["icon_data"] is not None and icon_name:
             icon_content_file = turn_base64_encoded_file_to_django_content_file(
-                base64_string=label_set["icon_data"], filename=label_set["icon_name"]
+                base64_string=label_set["icon_data"], filename=icon_name
             )
 
             with transaction.atomic():
-                label_set_obj.icon.save(label_set["icon_name"], icon_content_file)
+                label_set_obj.icon.save(icon_name, icon_content_file)
 
     # Combine all the received labels into a list we can iterate over
     combined_labels: list[AnnotationLabelPythonType] = [*doc_labels, *text_labels]

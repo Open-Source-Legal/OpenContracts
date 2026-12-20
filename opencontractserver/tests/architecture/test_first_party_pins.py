@@ -35,6 +35,7 @@ plasmapdf==0.2.1  # https://github.com/Jsv4/plasmapdf
 # tabula-razer==9.9.9 is only a comment
 tabula-razer==0.1.0b2
 doc-chipper[pdf,thumbnails,text]==0.3.1
+contract-data-model==0.1.0
 """
 HOOK = """\
         additional_dependencies:
@@ -42,6 +43,7 @@ HOOK = """\
           - plasmapdf==0.2.1
           - tabula-razer==0.1.0b2
           - doc-chipper==0.3.1
+          - contract-data-model==0.1.0
 """
 
 
@@ -53,6 +55,7 @@ class RequirementsTests(SimpleTestCase):
                 "plasmapdf": "==0.2.1",
                 "tabula-razer": "==0.1.0b2",
                 "doc-chipper": "==0.3.1",
+                "contract-data-model": "==0.1.0",
             },
         )
         self.assertEqual(scan_requirements(REQUIREMENTS), [])
@@ -87,6 +90,7 @@ class HookTests(SimpleTestCase):
                 "plasmapdf": "==0.2.1",
                 "tabula-razer": "==0.1.0b2",
                 "doc-chipper": "==0.3.1",
+                "contract-data-model": "==0.1.0",
             },
         )
         self.assertEqual(scan_hook(HOOK, pins), [])

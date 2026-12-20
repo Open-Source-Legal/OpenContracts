@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-from functools import reduce
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import django
@@ -11,7 +10,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.db import transaction  # noqa: F401 - preserve the existing module alias
 from guardian.shortcuts import assign_perm, remove_perm
 
-from config.graphql.permissioning.permission_annotator.middleware import combine
 from opencontractserver.shared.grant_cache import (  # noqa: F401 - legacy import alias
     PermissionGrantCache as _InstancePermsCache,
 )
@@ -22,6 +20,11 @@ from opencontractserver.shared.grant_cache import (
 from opencontractserver.shared.prefetch_attrs import (
     permission_prefetch,
 )
+from opencontractserver.shared.services.authorization.actions import (
+    VERBS,
+    expand_grants,
+)
+from opencontractserver.shared.services.authorization.standard import can_access
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -37,6 +40,24 @@ logger = logging.getLogger(__name__)
 _T_Model = TypeVar("_T_Model", bound=django.db.models.Model)
 
 
+def _default_user_can(
+    user_val: int | str | UserModel | AnonymousUser | None,
+    instance: django.db.models.Model,
+    permission: PermissionTypes,
+    *,
+    include_group_permissions: bool = True,
+    request: Any = None,
+) -> bool:
+    """Compatibility entry point for UserCanMixin."""
+    return can_access(
+        user_val,
+        instance,
+        permission,
+        include_group_permissions=include_group_permissions,
+        request=request,
+    )
+
+
 def set_permissions_for_obj_to_user(
     user_val: int | str | UserModel,
     instance: django.db.models.Model,
@@ -50,9 +71,7 @@ def set_permissions_for_obj_to_user(
     **REPLACE** current permissions with specified permissions. Pass empty list to permissions to completely
     de-provision a user's permissions.
 
-    This doesn't affect permissions provided from other avenues besides object-level permissions. For example, if
-    they're a superuser, they'll still have permissions. Also, if an object is public, they'll still have read
-    permissions (assuming they're part of the read public objects group).
+    Public READ, creator access and grants through groups are independent.
 
     Args:
         is_new: When True, skip the upfront ``remove_perm`` sweep — safe and
@@ -82,47 +101,15 @@ def set_permissions_for_obj_to_user(
     model_name = instance._meta.model_name
     app_name = instance._meta.app_label
 
-    requested = set(permissions)
-    crud = {
-        PermissionTypes.CREATE,
-        PermissionTypes.READ,
-        PermissionTypes.UPDATE,
-        PermissionTypes.DELETE,
-    }
-    grants = {
-        PermissionTypes.CREATE: "create",
-        PermissionTypes.READ: "read",
-        PermissionTypes.UPDATE: "update",
-        PermissionTypes.DELETE: "remove",
-        PermissionTypes.PERMISSION: "permission",
-        PermissionTypes.COMMENT: "comment",
-        PermissionTypes.PUBLISH: "publish",
-    }
-    if PermissionTypes.ALL in requested:
-        requested.update(grants)
-    elif PermissionTypes.CRUD in requested:
-        requested.update(crud)
-
-    # Replacement and invalidation must finish before commit callbacks run.
+    requested = expand_grants(permissions)
     with permission_grant_change(instance, user.id, request=request):
+        # Failure to revoke any grant must abort the entire replacement.
         if not is_new:
-            # Preserve the existing removal order and missing-permission behavior.
-            for action in (
-                "create",
-                "read",
-                "update",
-                "remove",
-                "comment",
-                "permission",
-                "publish",
-            ):
-                try:
-                    remove_perm(f"{app_name}.{action}_{model_name}", user, instance)
-                except Exception:
-                    pass
-        for permission, action in grants.items():
-            if permission in requested:
-                assign_perm(f"{app_name}.{action}_{model_name}", user, instance)
+            for verb in VERBS.values():
+                remove_perm(f"{app_name}.{verb}_{model_name}", user, instance)
+        for action, verb in VERBS.items():
+            if action in requested:
+                assign_perm(f"{app_name}.{verb}_{model_name}", user, instance)
 
 
 def get_users_group_ids(user_instance: UserModel) -> list[str | int]:
@@ -146,15 +133,11 @@ def get_permission_id_to_name_map_for_model(
     app_label = instance._meta.app_label
 
     model_type = ContentType.objects.get(app_label=app_label, model=model_name)
-    this_model_permission_objs = list(
+    return dict(
         Permission.objects.filter(content_type_id=model_type.id).values_list(
             "id", "codename"
         )
     )
-    this_model_permission_id_map: dict[int, str] = reduce(
-        combine, this_model_permission_objs, {}
-    )
-    return this_model_permission_id_map
 
 
 @cached_permission_grants
@@ -298,280 +281,12 @@ def get_users_permissions_for_obj(
     return model_permissions_for_user
 
 
-def _default_user_can(
-    user_val: int | str | UserModel | AnonymousUser | None,
-    instance: django.db.models.Model,
-    permission: PermissionTypes,
-    *,
-    include_group_permissions: bool = True,
-    request: Any = None,
-) -> bool:
-    """Centralized default-branch authorization body.
-
-    Single source of truth for "does this user have ``permission`` on
-    ``instance``?" for any model that uses the standard rules. Both
-    ``BaseVisibilityManager.user_can`` and ``PermissionedTreeQuerySet.user_can``
-    delegate here, which keeps the filter (``visible_to_user``) and check
-    (``user_can``) decisions provably aligned.
-
-    Naming note: the leading underscore marks this as implementation-private
-    to the permission subsystem (callers go through ``Manager.user_can`` /
-    ``obj.user_can``), NOT as file-private. ``Managers.py``, ``QuerySets.py``,
-    and ``UserCanMixin`` deliberately import it. Per-model overrides that
-    need the default rules MUST delegate here rather than re-implementing
-    them, so filter/check stay aligned.
-
-    Rules:
-        - ``None`` / ``AnonymousUser`` / unauthenticated → False, except READ
-          on ``instance.is_public=True`` which returns True.
-        - Superuser → True for every permission.
-        - Authenticated, non-superuser:
-            * For READ: True iff ``is_public`` or ``creator_id == user.id`` or
-              the user has the corresponding guardian codename (user perms,
-              optionally group perms).
-            * For non-READ: True iff ``creator_id == user.id`` or the user
-              has the corresponding guardian codename. ``is_public`` does NOT
-              grant write permissions — preserves the read/write asymmetry
-              enforced today by the deleted ``FolderService.check_corpus_*``
-              helpers.
-            * For ``CRUD``: requires all four base perms (CREATE, READ,
-              UPDATE, DELETE). ``is_public`` is folded in locally as a
-              synthetic ``read_<model>`` so a user with explicit write
-              grants on a public corpus passes CRUD — preserves the same
-              semantics as a series of individual ``user_can`` calls.
-            * For ``ALL``: requires all seven perms (same ``is_public``
-              fold-in as CRUD).
-            * Creator short-circuit applies BEFORE compound checks, so the
-              corpus creator passes ``CRUD`` / ``ALL`` without needing
-              explicit guardian grants (mirrors the deleted FolderService
-              behavior; pinned by
-              ``test_creator_passes_compound_perms_without_explicit_grants``).
-        - ``EDIT`` is treated as an alias for ``UPDATE``.
-
-    Per-model overrides (e.g. ``AnnotationManager.user_can``) MUST add their
-    own structural / privacy / inheritance rules before delegating here,
-    and MUST forward ``request`` through so the optimization composes.
-
-    Caching layers (issue #1640):
-
-    1. ``permission_cache_scope`` (request-scoped boolean cache, dormant
-       until Phase B activates it via middleware). Wraps the cold path so
-       the same ``(user, instance, permission)`` tuple is computed at most
-       once per scope.
-    2. ``PermissionQueryOptimizer`` (Tier 2 active cache, opt-in via the
-       optional ``request`` kwarg). When ``request is not None`` the
-       granted-set lookup goes through the optimizer so multiple
-       instances of the same model in one request share a cache.
-    3. ``get_users_permissions_for_obj`` instance-memoized cache (Tier 1,
-       always-on). Same-instance repeat checks short-circuit at the
-       guardian-lookup boundary.
-
-    The three layers compose: scope → optimizer → per-instance.
-    """
-    if user_val is None:
-        return False
-
-    # AnonymousUser is the common unauthenticated case (set by Django auth
-    # middleware) — handle it explicitly so the int/str ID resolution below
-    # doesn't run on an AnonymousUser sentinel.
-    if isinstance(user_val, AnonymousUser):
-        if permission == PermissionTypes.READ and getattr(instance, "is_public", False):
-            return True
-        return False
-
-    # Centralised int/str → User resolver, shared with per-model
-    # ``user_can`` overrides so each branch resolves identically.
-    from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
-
-    user = resolve_user_for_user_can(user_val)
-    if user is None:
-        return False
-
-    # Defensive guard for exotic user-like objects that aren't AnonymousUser
-    # but still report ``is_authenticated == False`` (e.g. a test double, an
-    # external SSO shim, or a future custom auth backend). The AnonymousUser
-    # path above is the common case; this catches the long tail.
-    if not getattr(user, "is_authenticated", False):
-        if permission == PermissionTypes.READ and getattr(instance, "is_public", False):
-            return True
-        return False
-
-    # Superusers are computed like any other user (scoped admin access,
-    # 2026-05) — no blanket bypass. The default standard-object check
-    # (Corpus/Document/etc.) below applies to admins too: is_public READ,
-    # creator, and explicit guardian grants.
-
-    if permission == PermissionTypes.READ and getattr(instance, "is_public", False):
-        return True
-
-    if (
-        hasattr(instance, "creator_id")
-        and instance.creator_id is not None
-        and instance.creator_id == user.id
-    ):
-        return True
-
-    model_name = instance._meta.model_name
-    app_label = instance._meta.app_label
-
-    # Request-scoped boolean cache lookup. Dormant outside
-    # ``permission_cache_scope`` (the default ``_perm_cache`` is ``None``
-    # and ``cached_user_can`` returns ``MISS``). The early returns above
-    # (None/anonymous, superuser, is_public+READ, creator) are already
-    # O(1) and bypass the cache — only the guardian-derived answer is
-    # worth caching.
-    from opencontractserver.shared.permission_cache import (
-        MISS,
-        cached_user_can,
-        store_user_can,
-    )
-
-    # ``_meta.model_name`` / ``_meta.app_label`` are typed as ``str | None`` in
-    # the Django stubs but are always populated on concrete model instances —
-    # cast to ``str`` to satisfy the cache function signatures.
-    app_label_str: str = str(app_label)
-    model_name_str: str = str(model_name)
-
-    cached = cached_user_can(
-        user.id,
-        app_label_str,
-        model_name_str,
-        instance.pk,
-        permission.value,
-        include_group_permissions,
-    )
-    if cached is not MISS:
-        return cached
-
-    if request is not None:
-        # Tier 2: route through the request-scoped optimizer so multiple
-        # instances of the same model in one request share a cache. Lazy
-        # import keeps the early ``shared.Models`` ⇄ ``users.models``
-        # startup chain free of the optimizer module.
-        from opencontractserver.utils.permission_optimizer import (
-            get_request_optimizer,
-        )
-
-        granted = get_request_optimizer(request).get_granted(
-            user,
-            instance,
-            include_group_permissions=include_group_permissions,
-        )
-    else:
-        granted = get_users_permissions_for_obj(
-            user=user,
-            instance=instance,
-            include_group_permissions=include_group_permissions,
-        )
-
-    def _cache_and_return(result: bool) -> bool:
-        store_user_can(
-            user.id,
-            app_label_str,
-            model_name_str,
-            instance.pk,
-            permission.value,
-            include_group_permissions,
-            result,
-        )
-        return result
-
-    if permission == PermissionTypes.READ:
-        return _cache_and_return(f"read_{model_name}" in granted)
-    if permission == PermissionTypes.CREATE:
-        return _cache_and_return(f"create_{model_name}" in granted)
-    if permission in (PermissionTypes.UPDATE, PermissionTypes.EDIT):
-        return _cache_and_return(f"update_{model_name}" in granted)
-    if permission == PermissionTypes.DELETE:
-        return _cache_and_return(f"remove_{model_name}" in granted)
-    if permission == PermissionTypes.COMMENT:
-        return _cache_and_return(f"comment_{model_name}" in granted)
-    if permission == PermissionTypes.PUBLISH:
-        return _cache_and_return(f"publish_{model_name}" in granted)
-    if permission == PermissionTypes.PERMISSION:
-        return _cache_and_return(f"permission_{model_name}" in granted)
-    if permission in (PermissionTypes.CRUD, PermissionTypes.ALL):
-        # Belt-and-suspenders: ``get_users_permissions_for_obj`` *already*
-        # injects ``read_<model>`` into ``granted`` when ``is_public=True``,
-        # so today this fold-in is a no-op. We keep it explicit at the
-        # call site because the dependency is otherwise invisible: if
-        # that helper is ever refactored to drop the synthetic READ
-        # grant, the CRUD/ALL branch here MUST keep working so
-        # public-corpus + explicit-write-grants still passes the
-        # compound check. Removing this line would silently break
-        # ``test_crud_satisfied_by_public_read_plus_explicit_writes``.
-        if getattr(instance, "is_public", False):
-            granted = granted | {f"read_{model_name}"}
-        if permission == PermissionTypes.CRUD:
-            required = {
-                f"create_{model_name}",
-                f"read_{model_name}",
-                f"update_{model_name}",
-                f"remove_{model_name}",
-            }
-        else:  # ALL
-            required = {
-                f"create_{model_name}",
-                f"read_{model_name}",
-                f"update_{model_name}",
-                f"remove_{model_name}",
-                f"comment_{model_name}",
-                f"publish_{model_name}",
-                f"permission_{model_name}",
-            }
-        return _cache_and_return(required.issubset(granted))
-    return False
-
-
 def get_for_user_or_none(
     model_cls: type[_T_Model],
     pk: Any,
     user: UserModel | AnonymousUser | None,
 ) -> _T_Model | None:
-    """IDOR-safe object lookup for non-corpus-scoped models.
+    """Compatibility entry point for callers using the model's default manager."""
+    from opencontractserver.shared.services.authorization import lookup
 
-    Returns the instance iff it exists AND ``user`` can READ it, otherwise
-    ``None``. The single ``None`` return collapses "pk doesn't exist" and
-    "pk exists but caller lacks READ" into one indistinguishable response
-    so call sites can render a single unified error message — preventing
-    enumeration via timing or differential error text (CLAUDE.md "IDOR
-    Prevention").
-
-    Garbage pk input (non-integer string on an integer-pk model, ``None``,
-    or anything else the ORM rejects with ``ValueError`` / ``TypeError``)
-    also returns ``None`` rather than raising; callers receive untrusted
-    ids from GraphQL and must not surface a 500 on malformed input.
-
-    Caller responsibility: this helper enforces ONLY the READ gate. If the
-    mutation requires UPDATE / DELETE / PERMISSION, layer the additional
-    check (via ``user_can``) AFTER the helper returns and emit the same
-    unified ``"<resource> not found or
-    you don't have permission to <verb> it."`` message on failure so the
-    UPDATE-vs-READ branches stay indistinguishable to the caller.
-
-    For DOCUMENT lookups in a CORPUS context, prefer
-    :meth:`opencontractserver.corpuses.services.corpus_documents.CorpusDocumentService.get_corpus_document_by_id`
-    instead — it enforces corpus READ as the gate (the more restrictive
-    check) and is the canonical service-layer entry point for the
-    "is this document in this corpus, for this user" question. Phase D
-    deliberately does NOT introduce a parallel doc-by-pk lookup helper
-    that would race against the service.
-    """
-
-    if pk is None:
-        return None
-    manager = model_cls._default_manager
-    if not hasattr(manager, "visible_to_user"):
-        raise TypeError(
-            f"{model_cls.__name__}._default_manager "
-            f"({type(manager).__name__}) does not implement visible_to_user(). "
-            "Use BaseVisibilityManager or implement visible_to_user before "
-            "calling get_for_user_or_none()."
-        )
-    try:
-        return manager.visible_to_user(user).filter(pk=pk).first()
-    except (ValueError, TypeError):
-        # Untrusted ids — guard against the ORM raising on a malformed pk
-        # type so the IDOR contract ("return None on bad input") holds
-        # for every garbage value, not just non-existent ones.
-        return None
+    return lookup(model_cls._default_manager, pk, user)

@@ -58,6 +58,12 @@ class ReadinessUnavailable(PublicError):
 
 
 def effective_embedder(corpus=None, *, path=None):
+    path, embedder, configuration = configured_embedder(corpus, path=path)
+    return path, embedder.vector_size, configuration
+
+
+def configured_embedder(corpus=None, *, path=None):
+    """Resolve the provider and fingerprint from the same settings snapshot."""
     pipeline = PipelineSettings.get_instance(use_cache=False)
     path = (
         path
@@ -85,7 +91,7 @@ def effective_embedder(corpus=None, *, path=None):
     configuration = embedding_configuration(embedder)
     if not configuration:
         raise ReadinessUnavailable("embedder_configuration_unavailable")
-    return path, embedder.vector_size, configuration
+    return path, embedder, configuration
 
 
 def generation(document, configuration):

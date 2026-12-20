@@ -15,6 +15,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     VectorSearchResult,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.tests import embedding_fixtures
 
 User = get_user_model()
 
@@ -154,14 +155,17 @@ class TestCoreAnnotationVectorStore(TestCase):
         cls.anno1.add_embedding(
             embedder_path,
             constant_vector(dim, 0.1),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
         )
         cls.anno2.add_embedding(
             embedder_path,
             constant_vector(dim, 0.2),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
         )
         cls.anno3.add_embedding(
             embedder_path,
             constant_vector(dim, 0.3),
+            configuration=embedding_fixtures.fingerprint(embedder_path),
         )
         # no embedding for anno4
 
@@ -374,10 +378,12 @@ class TestCoreAnnotationVectorStore(TestCase):
         new_annotation_in_corpus.add_embeddings(
             get_default_embedder_path(),
             vectors_for_batch,
+            configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
         annotation_other_corpus.add_embeddings(
             get_default_embedder_path(),
             vectors_for_batch,
+            configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
 
         # Instantiate a vector store restricted to self.corpus
