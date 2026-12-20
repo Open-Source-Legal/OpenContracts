@@ -24,7 +24,7 @@ from django.utils import timezone
 
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
 from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusActionTrigger
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
 
 User = get_user_model()
@@ -47,6 +47,13 @@ class TestRunAgentCorpusActionAsync(TestCase):
         self.document = Document.objects.create(
             title="Test Document",
             description="Test description",
+            creator=self.user,
+        )
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
             creator=self.user,
         )
         self.agent_config = AgentConfiguration.objects.create(
@@ -217,11 +224,12 @@ class TestRunAgentCorpusActionAsync(TestCase):
             document_id=self.document.id,
             user_id=self.user.id,
             force=False,
+            target_corpus_id=self.corpus.pk,
         )
 
     @patch(ASYNC_FUNC_PATH)
-    def test_task_passes_execution_id(self, mock_async_func):
-        """Test that execution_id is passed through to the async function."""
+    def test_missing_execution_does_not_run(self, mock_async_func):
+        """An explicit tracking reference must resolve to the queued job."""
         mock_async_func.return_value = {
             "status": "completed",
             "result_id": 1,
@@ -233,9 +241,7 @@ class TestRunAgentCorpusActionAsync(TestCase):
             args=[self.corpus_action.id, self.document.id, self.user.id, execution_id]
         )
 
-        # The task should pass execution_id, but the async function signature
-        # currently only takes 3 args. This test verifies the task handles it.
-        mock_async_func.assert_called_once()
+        mock_async_func.assert_not_called()
 
 
 class TestRunAgentCorpusActionTask(TestCase):
@@ -247,6 +253,13 @@ class TestRunAgentCorpusActionTask(TestCase):
         self.corpus = Corpus.objects.create(title="Test Corpus", creator=self.user)
         self.document = Document.objects.create(
             title="Test Document",
+            creator=self.user,
+        )
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
             creator=self.user,
         )
         self.agent_config = AgentConfiguration.objects.create(
@@ -283,6 +296,7 @@ class TestRunAgentCorpusActionTask(TestCase):
             document_id=self.document.id,
             user_id=self.user.id,
             force=False,
+            target_corpus_id=self.corpus.pk,
         )
 
     @patch(ASYNC_FUNC_PATH)
@@ -339,6 +353,13 @@ class TestAgentCorpusActionEdgeCases(TestCase):
         self.corpus = Corpus.objects.create(title="Test Corpus", creator=self.user)
         self.document = Document.objects.create(
             title="Test Document",
+            creator=self.user,
+        )
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
             creator=self.user,
         )
 
@@ -436,6 +457,13 @@ class TestCorpusActionExecutionTracking(TestCase):
         self.corpus = Corpus.objects.create(title="Test Corpus", creator=self.user)
         self.document = Document.objects.create(
             title="Test Document",
+            creator=self.user,
+        )
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            path="/test",
+            version_number=1,
             creator=self.user,
         )
         self.agent_config = AgentConfiguration.objects.create(
