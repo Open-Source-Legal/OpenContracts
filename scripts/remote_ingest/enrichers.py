@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import importlib
 import re
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from re import Pattern
@@ -389,6 +390,10 @@ def _metadata_value_error(entry: dict) -> str | None:
 def load_enrichers(specs: Iterable[str]) -> list[tuple[str, Enricher]]:
     """Resolve ``module.path:callable`` specs into callables. Raises a clear
     error if a spec is malformed or the attribute is not callable."""
+    # Existing worker plugins import "enrichers" alongside the CLI. Register
+    # the alias only when loading plugins so both sides use the same class
+    # without making lightweight commands import the parser dependencies.
+    sys.modules.setdefault("enrichers", sys.modules[__name__])
     loaded: list[tuple[str, Enricher]] = []
     for spec in specs:
         spec = spec.strip()

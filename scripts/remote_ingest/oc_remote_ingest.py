@@ -2036,9 +2036,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # Worker plugins have historically imported "enrichers" alongside this
-    # script. Keep the same Enrichment class for the plugin and its type check.
-    from scripts.remote_ingest import enrichers
-
-    sys.modules.setdefault("enrichers", enrichers)
     sys.exit(main())

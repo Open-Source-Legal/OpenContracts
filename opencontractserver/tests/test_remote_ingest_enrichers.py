@@ -11,6 +11,8 @@ validation guard that stops a buggy enricher from shipping a broken annotation.
 import runpy
 import sys
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from django.test import SimpleTestCase
@@ -311,7 +313,7 @@ class MetadataFieldTests(SimpleTestCase):
 
 
 class ExampleEnricherTests(SimpleTestCase):
-    def test_worker_script_keeps_legacy_plugin_class_identity(self):
+    def test_help_does_not_load_plugins(self):
         # Exercise the direct entry point in isolation from the test runner.
         with (
             patch.dict(sys.modules),
@@ -323,7 +325,20 @@ class ExampleEnricherTests(SimpleTestCase):
             with self.assertRaises(SystemExit) as stopped:
                 runpy.run_path(cli.__file__, run_name="__main__")
             self.assertEqual(stopped.exception.code, 0)
-            self.assertIs(sys.modules["enrichers"].Enrichment, E.Enrichment)
+            self.assertNotIn("enrichers", sys.modules)
+
+    def test_legacy_plugin_uses_the_same_enrichment_class(self):
+        with TemporaryDirectory() as folder, patch.dict(sys.modules):
+            sys.modules.pop("enrichers", None)
+            Path(folder, "legacy_plugin.py").write_text(
+                "from enrichers import Enrichment\n"
+                "def enrich(ctx):\n"
+                "    return Enrichment(title='legacy')\n"
+            )
+            with patch.object(sys, "path", [folder, *sys.path]):
+                plugins = E.load_enrichers(["legacy_plugin:enrich"])
+                result = E.run_enrichers(plugins, _ctx(_export([])))
+                self.assertEqual(result.title, "legacy")
 
     def test_filename_metadata(self):
         ctx = _ctx(
