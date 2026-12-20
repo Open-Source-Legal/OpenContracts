@@ -3,11 +3,7 @@
  *
  * Covers issue #1269: every branch of every permission check is exercised.
  *
- * Note on semantics: the backend enforces
- *   Effective Permission = MIN(document, corpus)
- * but the frontend predicate tested here is intentionally more permissive
- * (OR). See `annotationPermissions.ts` for the rationale. Tests document the
- * actual predicate so drift is detected.
+ * Editing requires both grants, including when only the document is shared.
  */
 import { describe, it, expect } from "vitest";
 import {
@@ -82,7 +78,6 @@ describe("canEditAnnotationsInCorpus", () => {
   });
 
   describe("permission truth table (corpus x document)", () => {
-    // The predicate short-circuits on corpus, then falls back to document.
     // Each row exercises one combination of the two grant flags.
     const rows = [
       {
@@ -92,16 +87,16 @@ describe("canEditAnnotationsInCorpus", () => {
         expected: false,
       },
       {
-        name: "no corpus grant, doc grants CAN_UPDATE -> allowed (fallback)",
+        name: "no corpus grant, doc grants CAN_UPDATE -> denied",
         canUpdateCorpus: false,
         documentPermissions: [PermissionTypes.CAN_UPDATE],
-        expected: true,
+        expected: false,
       },
       {
-        name: "corpus grants CAN_UPDATE, doc has no grant -> allowed",
+        name: "corpus grants CAN_UPDATE, doc has no grant -> denied",
         canUpdateCorpus: true,
         documentPermissions: [],
-        expected: true,
+        expected: false,
       },
       {
         name: "both corpus and doc grant CAN_UPDATE -> allowed",
@@ -129,7 +124,7 @@ describe("canEditAnnotationsInCorpus", () => {
       const result = canEditAnnotationsInCorpus({
         readOnly: false,
         corpusId: "corpus-1",
-        canUpdateCorpus: false,
+        canUpdateCorpus: true,
         documentPermissions: [
           PermissionTypes.CAN_READ,
           PermissionTypes.CAN_COMMENT,
@@ -144,7 +139,7 @@ describe("canEditAnnotationsInCorpus", () => {
       const result = canEditAnnotationsInCorpus({
         readOnly: false,
         corpusId: "corpus-1",
-        canUpdateCorpus: false,
+        canUpdateCorpus: true,
         documentPermissions: [
           PermissionTypes.CAN_READ,
           PermissionTypes.CAN_UPDATE,

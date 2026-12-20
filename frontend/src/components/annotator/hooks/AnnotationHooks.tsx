@@ -614,57 +614,6 @@ export function useDeleteAnnotation() {
     UpdateRelationInputType
   >(REQUEST_UPDATE_RELATIONS);
 
-  const calcRelationsChangeByAnnotationDeletion = useCallback(
-    (
-      annotationId: string
-    ): {
-      relationsToDelete: RelationGroup[];
-      relationsToUpdate: RelationGroup[];
-    } => {
-      const implicatedRelations = pdfAnnotations.relations.filter(
-        (relation) =>
-          relation.sourceIds.includes(annotationId) ||
-          relation.targetIds.includes(annotationId)
-      );
-
-      const relationsToDelete = implicatedRelations.filter((relation) => {
-        const newSourceIds = relation.sourceIds.filter(
-          (id) => id !== annotationId
-        );
-        const newTargetIds = relation.targetIds.filter(
-          (id) => id !== annotationId
-        );
-        return newSourceIds.length === 0 || newTargetIds.length === 0;
-      });
-
-      const relationsToUpdate = implicatedRelations
-        .filter(
-          (relation) =>
-            !relationsToDelete.map((r) => r.id).includes(relation.id)
-        )
-        .map((relation) => {
-          const newSourceIds = relation.sourceIds.filter(
-            (id) => id !== annotationId
-          );
-          const newTargetIds = relation.targetIds.filter(
-            (id) => id !== annotationId
-          );
-          return new RelationGroup(
-            newSourceIds,
-            newTargetIds,
-            relation.label,
-            relation.id
-          );
-        });
-
-      return {
-        relationsToDelete,
-        relationsToUpdate,
-      };
-    },
-    [pdfAnnotations.relations]
-  );
-
   const handleDeleteAnnotation = useCallback(
     async (annotationId: string) => {
       if (!selectedCorpus || !selectedDocument) {
@@ -672,28 +621,70 @@ export function useDeleteAnnotation() {
         return;
       }
 
-      const { relationsToDelete, relationsToUpdate } =
-        calcRelationsChangeByAnnotationDeletion(annotationId);
-
-      const deletionPromises: Promise<any>[] = [
-        deleteAnnotationMutation({
+      try {
+        const { data } = await deleteAnnotationMutation({
           variables: { annotationId },
-        }),
-      ];
+        });
+        if (!data?.removeAnnotation?.ok) {
+          toast.error("Failed to delete annotation");
+          return;
+        }
+      } catch (error) {
+        toast.error("Failed to delete annotation");
+        console.error(error);
+        return;
+      }
 
-      if (relationsToDelete.length > 0) {
-        deletionPromises.push(
-          deleteRelationsMutation({
+      // Only touch relationships once the server has accepted the deletion.
+      // The annotation is gone even if a separate cleanup request fails.
+      const relationsToDelete: RelationGroup[] = [];
+      const relationsToUpdate: RelationGroup[] = [];
+      const deleted = pdfAnnotations.annotations.find(
+        (a) => a.id === annotationId
+      );
+      if (deleted) {
+        for (const relation of pdfAnnotations.relations) {
+          if (
+            !relation.sourceIds.includes(annotationId) &&
+            !relation.targetIds.includes(annotationId)
+          )
+            continue;
+          const updated = relation.updateForAnnotationDeletion(deleted);
+          if (updated) relationsToUpdate.push(updated);
+          else relationsToDelete.push(relation);
+        }
+      }
+
+      setPdfAnnotations((prev) => {
+        const removed = prev.annotations.find((a) => a.id === annotationId);
+        if (!removed) return prev;
+        return new PdfAnnotations(
+          prev.annotations.filter((a) => a.id !== annotationId),
+          prev.relations.flatMap((r) =>
+            r.sourceIds.includes(annotationId) ||
+            r.targetIds.includes(annotationId)
+              ? (r.updateForAnnotationDeletion(removed) ?? [])
+              : r
+          ),
+          prev.docTypes,
+          true
+        );
+      });
+
+      try {
+        if (relationsToDelete.length > 0) {
+          const { data } = await deleteRelationsMutation({
             variables: {
               relationshipIds: relationsToDelete.map((r) => r.id),
             },
-          })
-        );
-      }
+          });
+          if (!data?.removeRelationships?.ok) {
+            throw new Error("Relationship deletion rejected");
+          }
+        }
 
-      if (relationsToUpdate.length > 0) {
-        deletionPromises.push(
-          updateRelationsMutation({
+        if (relationsToUpdate.length > 0) {
+          const { data } = await updateRelationsMutation({
             variables: {
               relationships: relationsToUpdate.map((relation) => ({
                 id: relation.id,
@@ -704,31 +695,15 @@ export function useDeleteAnnotation() {
                 documentId: selectedDocument.id,
               })),
             },
-          })
-        );
-      }
+          });
+          if (!data?.updateRelationships?.ok) {
+            throw new Error("Relationship update rejected");
+          }
+        }
 
-      try {
-        await Promise.all(deletionPromises);
-
-        setPdfAnnotations((prev) => {
-          const updatedAnnotations = prev.annotations.filter(
-            (a) => a.id !== annotationId
-          );
-          const updatedRelations = prev.relations.filter(
-            (r) => !relationsToDelete.map((rel) => rel.id).includes(r.id)
-          );
-          return new PdfAnnotations(
-            updatedAnnotations,
-            updatedRelations,
-            prev.docTypes,
-            true
-          );
-        });
-
-        toast.success("Annotation and related relations deleted successfully");
+        toast.success("Annotation deleted");
       } catch (error) {
-        toast.error("Failed to delete annotation");
+        toast.error("Annotation deleted, but relationship cleanup failed");
         console.error(error);
       }
     },
@@ -738,7 +713,7 @@ export function useDeleteAnnotation() {
       deleteAnnotationMutation,
       deleteRelationsMutation,
       updateRelationsMutation,
-      calcRelationsChangeByAnnotationDeletion,
+      pdfAnnotations,
       setPdfAnnotations,
     ]
   );

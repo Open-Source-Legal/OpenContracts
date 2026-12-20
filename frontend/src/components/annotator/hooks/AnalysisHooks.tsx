@@ -406,7 +406,7 @@ export const useAnalysisManager = () => {
 
       // Set new datacell data and columns
       setDataCells(filteredDatacells);
-      setColumns(datacellsData.extract.fieldset.fullColumnList || []);
+      setColumns(datacellsData.extract.fieldset?.fullColumnList || []);
 
       // Process annotations from filtered datacells
       const processedAnnotations = filteredDatacells
