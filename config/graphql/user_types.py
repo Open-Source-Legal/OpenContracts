@@ -43,8 +43,9 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
-from config.graphql.core.scalars import GenericScalar, JSONString
+from config.graphql.core.scalars import JSONString
 from config.graphql.filters import AnnotationFilter
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
 from opencontractserver.constants.auth import (  # noqa: E402
@@ -53,6 +54,7 @@ from opencontractserver.constants.auth import (  # noqa: E402
 from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
 from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.discovery import assignments
 from opencontractserver.shared.services.base import BaseService  # noqa: E402
 from opencontractserver.users.models import Assignment, User, UserExport, UserImport
 
@@ -4430,17 +4432,11 @@ class UserType(Node):
             node_type_name="ResearchReportType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(
         name="displayName",
@@ -4511,7 +4507,14 @@ class UserType(Node):
         return _resolve_UserType_can_import_corpus(self, info, **kwargs)
 
 
-register_type("UserType", UserType, model=User)
+def _get_queryset_UserType(queryset, info):
+    from opencontractserver.users.services import UserService
+
+    visible = UserService.get_visible_users(info.context.user, request=info.context)
+    return queryset.filter(pk__in=visible.values("pk"))
+
+
+register_type("UserType", UserType, model=User, get_queryset=_get_queryset_UserType)
 
 
 UserTypeConnection = make_connection_types(
@@ -4525,9 +4528,13 @@ class AssignmentType(Node):
     def name(self, info: strawberry.Info) -> str | None:
         return coerce_str(getattr(self, "name", None))
 
-    document: Annotated[
-        DocumentType, strawberry.lazy("config.graphql.document_types")
-    ] = strawberry.field(name="document", default=None)
+    @strawberry.field(name="document")
+    def document(
+        self, info: strawberry.Info
+    ) -> (
+        None | Annotated[DocumentType, strawberry.lazy("config.graphql.document_types")]
+    ):
+        return resolve_visible_fk(self, info, "document_id", "DocumentType")
 
     @strawberry.field(name="corpus")
     def corpus(
@@ -4700,30 +4707,15 @@ class AssignmentType(Node):
     created: datetime.datetime = strawberry.field(name="created", default=None)
     modified: datetime.datetime = strawberry.field(name="modified", default=None)
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_AssignmentType(info, pk):
-    """Permission-aware node resolution for the singular ``assignment(id:)``
-    field (IDOR guard). The Assignment feature is DEPRECATED and the model has
-    no ``visible_to_user`` manager, so this mirrors the graphene resolver's
-    explicit gate: superusers may fetch any assignment; other authenticated
-    users may fetch only assignments where they are the assignor or assignee;
-    everyone else gets None (same not-found error whether the row is absent or
-    forbidden). Without this hook, ``get_node_from_global_id`` falls back to an
-    UNFILTERED ``.get(pk=pk)``.
-    """
-    from django.db.models import Q
+    """Resolve a single AssignmentType through its visibility policy."""
 
     user = getattr(info.context, "user", None)
     if user is None or not getattr(user, "is_authenticated", False):
@@ -4732,11 +4724,7 @@ def _get_node_AssignmentType(info, pk):
         pk_int = int(pk)
     except (TypeError, ValueError):
         return None
-    if user.is_superuser:
-        return Assignment.objects.filter(pk=pk_int).first()
-    return Assignment.objects.filter(
-        Q(pk=pk_int) & (Q(assignor=user) | Q(assignee=user))
-    ).first()
+    return assignments(Assignment.objects.all(), user).filter(pk=pk_int).first()
 
 
 register_type(
@@ -4744,6 +4732,7 @@ register_type(
     AssignmentType,
     model=Assignment,
     get_node=_get_node_AssignmentType,
+    get_queryset=lambda rows, info: assignments(rows, info.context.user),
 )
 
 
@@ -4786,17 +4775,11 @@ class UserFeedbackType(Node):
             self, info, "commented_annotation_id", "AnnotationType"
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_queryset_UserFeedbackType(queryset, info):
@@ -4897,25 +4880,15 @@ class UserExportType(Node):
     is_public: bool = strawberry.field(name="isPublic", default=None)
     creator: UserType = strawberry.field(name="creator", default=None)
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_UserExportType(info, pk):
-    """Permission-aware node resolution for the singular ``userexport(id:)``
-    field (IDOR guard). Mirrors the graphene ``BaseService.get_or_none(
-    UserExport, ...)`` resolver; without it ``get_node_from_global_id`` would
-    fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single UserExportType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -4928,6 +4901,7 @@ register_type(
     UserExportType,
     model=UserExport,
     get_node=_get_node_UserExportType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -4975,25 +4949,15 @@ class UserImportType(Node):
     is_public: bool = strawberry.field(name="isPublic", default=None)
     creator: UserType = strawberry.field(name="creator", default=None)
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_UserImportType(info, pk):
-    """Permission-aware node resolution for the singular ``userimport(id:)``
-    field (IDOR guard). Mirrors the graphene ``BaseService.get_or_none(
-    UserImport, ...)`` resolver; without it ``get_node_from_global_id`` would
-    fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single UserImportType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -5006,6 +4970,7 @@ register_type(
     UserImportType,
     model=UserImport,
     get_node=_get_node_UserImportType,
+    get_queryset=visible_model_queryset,
 )
 
 

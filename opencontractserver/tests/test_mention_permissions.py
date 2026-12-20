@@ -193,8 +193,8 @@ class CorpusMentionPermissionTestCase(TestCase):
             "Anonymous users should not be able to mention any corpus",
         )
 
-    def test_superuser_can_mention_all(self):
-        """Superusers can mention all corpuses."""
+    def test_superuser_needs_corpus_write(self):
+        """Administrator status does not grant private corpus discovery."""
         superuser = User.objects.create_superuser(
             username="super", password="test", email="super@test.com"
         )
@@ -214,11 +214,14 @@ class CorpusMentionPermissionTestCase(TestCase):
         )
 
         corpus_ids = [c.id for c in results]
-        self.assertIn(
-            self.private_corpus.id, corpus_ids, "Superuser should see private corpus"
+        self.assertNotIn(self.private_corpus.id, corpus_ids)
+        self.assertIn(self.public_corpus.id, corpus_ids)
+        set_permissions_for_obj_to_user(
+            superuser, self.private_corpus, [PermissionTypes.UPDATE]
         )
         self.assertIn(
-            self.public_corpus.id, corpus_ids, "Superuser should see public corpus"
+            self.private_corpus,
+            query._resolve_Query_search_corpuses_for_mention(None, MockInfo()),
         )
 
     def test_create_permission_allows_mention(self):
@@ -560,8 +563,8 @@ class DocumentMentionPermissionTestCase(TestCase):
             "Anonymous users should not be able to mention any document",
         )
 
-    def test_superuser_can_mention_all_documents(self):
-        """Superusers can mention all documents."""
+    def test_superuser_needs_document_or_parent_write(self):
+        """Administrator status does not grant private document discovery."""
         superuser = User.objects.create_superuser(
             username="super", password="test", email="super@test.com"
         )
@@ -581,16 +584,15 @@ class DocumentMentionPermissionTestCase(TestCase):
         )
 
         doc_ids = [d.id for d in results]
-        self.assertIn(
-            self.private_doc_in_private_corpus.id,
-            doc_ids,
-            "Superuser should see all documents",
+        self.assertNotIn(self.private_doc_in_private_corpus.id, doc_ids)
+        self.assertNotIn(self.standalone_private_doc.id, doc_ids)
+        self.assertIn(self.standalone_public_doc.id, doc_ids)
+        set_permissions_for_obj_to_user(
+            superuser, self.private_corpus, [PermissionTypes.UPDATE]
         )
-        self.assertIn(
-            self.standalone_private_doc.id,
-            doc_ids,
-            "Superuser should see all documents",
-        )
+        granted = query._resolve_Query_search_documents_for_mention(None, MockInfo())
+        self.assertIn(self.private_doc_in_private_corpus, granted)
+        self.assertNotIn(self.standalone_private_doc, granted)
 
 
 class MentionIDORProtectionTestCase(TestCase):

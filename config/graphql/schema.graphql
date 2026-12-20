@@ -7120,7 +7120,7 @@ type UserTypeEdge {
 type AssignmentType implements Node {
   """The ID of the object"""
   id: ID!
-  document: DocumentType!
+  document: DocumentType
   assignor: UserType!
   assignee: UserType
   completedAt: DateTime
