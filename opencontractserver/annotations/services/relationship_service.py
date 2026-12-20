@@ -203,7 +203,7 @@ class RelationshipService(BaseService):
         Corpus READ supplies access to current member documents.
         Separate analysis and extract restrictions still apply.
         """
-        from opencontractserver.annotations.models import Relationship
+        from opencontractserver.annotations.models import Annotation, Relationship
         from opencontractserver.shared.services.authorization.annotations import (
             corpus_rows,
         )
@@ -211,4 +211,11 @@ class RelationshipService(BaseService):
         qs = corpus_rows(Relationship, user, corpus_id)
         if structural is not None:
             qs = qs.filter(structural=structural)
-        return qs.distinct()
+        # Returned edges use the same scope as the rows. A readable
+        # relationship must not carry the text of an endpoint that its
+        # reader cannot see, such as a private analysis result.
+        endpoints = corpus_rows(Annotation, user, corpus_id)
+        return qs.prefetch_related(
+            Prefetch("source_annotations", queryset=endpoints),
+            Prefetch("target_annotations", queryset=endpoints),
+        ).distinct()

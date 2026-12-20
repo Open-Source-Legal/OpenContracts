@@ -1237,13 +1237,18 @@ class CoreCorpusAgentFactory:
 
 
 async def _aget_conversation_visible_to_user(
-    cid: int, user_id: Optional[int]
+    cid: int, user_id: Optional[int], **scope: Any
 ) -> Optional[Conversation]:
-    """Resolve a conversation row only if it is visible to ``user_id``.
+    """Resolve a conversation only if ``user_id`` may continue it here.
 
-    Returns None if the row doesn't exist OR belongs to a different user the
-    caller cannot see — both cases collapse to the same observable outcome so
-    a caller can't enumerate other users' conversation ids by id-only probing.
+    Resuming appends messages, so reading the conversation is not enough. It
+    must also be unlocked and belong to ``scope``, the document or corpus this
+    agent is bound to. Otherwise one context's retrieved sources would be
+    written into another context's history.
+
+    Returns None if the row doesn't exist OR fails any of those checks — the
+    cases collapse to the same observable outcome so a caller can't enumerate
+    other users' conversation ids by id-only probing.
 
     Anonymous callers (``user_id is None``) cannot load existing
     conversations through this helper; create_for_* funnels them into the
@@ -1260,7 +1265,11 @@ async def _aget_conversation_visible_to_user(
             user = user_model.objects.get(pk=user_id)
         except user_model.DoesNotExist:
             return None
-        return BaseService.filter_visible(Conversation, user).filter(id=cid).first()
+        return (
+            BaseService.filter_visible(Conversation, user)
+            .filter(id=cid, is_locked=False, **scope)
+            .first()
+        )
 
     return await sync_to_async(_lookup)()
 
@@ -1356,7 +1365,9 @@ class CoreConversationManager:
             # primary key. Falls back to "create new" if the id is unknown to
             # this user — same observable behaviour as DoesNotExist, so
             # callers can't distinguish "doesn't exist" from "not yours".
-            conversation = await _aget_conversation_visible_to_user(cid, user_id)
+            conversation = await _aget_conversation_visible_to_user(
+                cid, user_id, chat_with_document=document
+            )
             if conversation is None:
                 logger.warning(
                     f"Conversation {cid} not visible to user {user_id}, "
@@ -1433,7 +1444,9 @@ class CoreConversationManager:
                     "after truthy `conversation_id or config.conversation_id` check"
                 )
             # See create_for_document for rationale on the visibility gate.
-            conversation = await _aget_conversation_visible_to_user(cid, user_id)
+            conversation = await _aget_conversation_visible_to_user(
+                cid, user_id, chat_with_corpus=corpus
+            )
             if conversation is None:
                 logger.warning(
                     f"Conversation {cid} not visible to user {user_id}, "

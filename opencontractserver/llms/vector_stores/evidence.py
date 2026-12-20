@@ -4,8 +4,7 @@ from dataclasses import dataclass
 
 from django.contrib.auth.models import AnonymousUser
 
-from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import DocumentPath
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
     VectorSearchResult,
@@ -42,17 +41,14 @@ def structural_sources(
         return {}
     corpus_id = int(store.corpus_id) if store.corpus_id is not None else None
     document_id = int(store.document_id) if store.document_id is not None else None
-    # Match vector retrieval's independent document grant. The annotation
-    # card prefetch also accepts corpus-only access, so it can pick a different
-    # copy than the one that made this hit eligible for retrieval.
-    actor = user or AnonymousUser()
-    documents = BaseService.filter_visible(Document, actor, lightweight=True).filter(
-        structural_annotation_set_id__in=ids
-    )
-    if document_id is not None:
-        documents = documents.filter(pk=document_id)
-    if store.only_current_versions:
-        documents = documents.filter(is_current=True)
+    # The copy that made a hit searchable. The annotation card prefetch also
+    # accepts corpus-only access, so it can pick a different copy.
+    documents = BaseService.retrieval_documents(
+        user or AnonymousUser(),
+        corpus_id=corpus_id,
+        document_id=document_id,
+        history=store.history,
+    ).filter(structural_annotation_set_id__in=ids)
     sources: dict[int, EvidenceSource] = {}
     if corpus_id is None:
         for doc in documents:
@@ -63,7 +59,6 @@ def structural_sources(
         paths = (
             DocumentPath.objects.filter(
                 corpus_id=corpus_id,
-                corpus__in=BaseService.filter_visible(Corpus, actor),
                 is_deleted=False,
                 is_current=True,
                 document_id__in=documents.values_list("pk", flat=True),

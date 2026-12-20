@@ -132,6 +132,11 @@ DOCUMENT_RELATIONSHIP_QUERY_MAX_LIMIT = 500
 # Maximum number of results returned by semantic search queries.
 SEMANTIC_SEARCH_MAX_RESULTS = 200
 
+# Deepest page a semantic search may start at. A search ranks
+# ``limit + offset`` rows before slicing, so an unbounded offset lets one
+# request rank and rerank every row the caller can read.
+SEMANTIC_SEARCH_MAX_OFFSET = 1000
+
 # Character cap for the concatenated block-of-context text that
 # ``CoreAnnotationVectorStore`` attaches to a vector hit and that the
 # relationship-embedding pipeline feeds to the embedder. Capped well below

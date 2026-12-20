@@ -48,7 +48,10 @@ from config.graphql.social_types import (
 )
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import Annotation, Note
-from opencontractserver.constants.annotations import SEMANTIC_SEARCH_MAX_RESULTS
+from opencontractserver.constants.annotations import (
+    SEMANTIC_SEARCH_MAX_OFFSET,
+    SEMANTIC_SEARCH_MAX_RESULTS,
+)
 from opencontractserver.constants.search import FTS_CONFIG
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -691,11 +694,8 @@ def _resolve_Query_semantic_search(
     - Text filters (label_text, raw_text_contains) narrow down results
     - Filters are applied BEFORE vector search for efficiency
 
-    PERMISSION MODEL (follows consolidated_permissioning_guide.md):
-    - Uses Document.objects.visible_to_user() for document access control
-    - Structural annotations are always visible if document is accessible
-    - Non-structural annotations follow: visible if public OR owned by user
-    - Corpus permissions are respected via document visibility
+    PERMISSION MODEL: the search scope is ``BaseService.filter_retrievable``
+    (rule in ``shared/services/authorization/retrieval.py``).
 
     Args:
         info: GraphQL execution info
@@ -726,8 +726,9 @@ def _resolve_Query_semantic_search(
     # all related objects are eagerly loaded and no additional queries are
     # made when accessing annotation.document, annotation.corpus, or
     # annotation.annotation_label in the filter loops or result types below.
-    # Cap limit to prevent abuse
+    # Cap both ends of the page: the store ranks ``limit + offset`` rows.
     limit = min(limit, SEMANTIC_SEARCH_MAX_RESULTS)
+    offset = min(max(offset, 0), SEMANTIC_SEARCH_MAX_OFFSET)
 
     # Convert global IDs to database IDs
     corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
@@ -735,36 +736,9 @@ def _resolve_Query_semantic_search(
 
     user = info.context.user
 
-    # -------------------------------------------------------------------------
-    # SECURITY: Verify user has access to requested document/corpus (IDOR prevention)
-    # Uses visible_to_user() which returns empty queryset if no access.
-    # We return empty results for both "not found" and "no permission" cases
-    # to prevent enumeration attacks.
-    # -------------------------------------------------------------------------
-    if document_pk:
-        if (
-            not BaseService.filter_visible(Document, user, request=info.context)
-            .filter(id=document_pk)
-            .exists()
-        ):
-            # Document doesn't exist or user lacks permission - return empty results
-            return []
-
-    if corpus_pk:
-        if (
-            not BaseService.filter_visible(Corpus, user, request=info.context)
-            .filter(id=corpus_pk)
-            .exists()
-        ):
-            # Corpus doesn't exist or user lacks permission - return empty results
-            return []
-
-    # Build metadata filters for hybrid search
-    metadata_filters = {}
-    if label_text:
-        metadata_filters["annotation_label"] = label_text
-    if raw_text_contains:
-        metadata_filters["raw_text"] = raw_text_contains
+    # No permission check here on purpose. The store's scope
+    # (``BaseService.filter_retrievable``) returns nothing for a missing or
+    # forbidden corpus or document, so both look the same to the caller.
 
     # If document_id or corpus_id provided, use the instance-based search
     # which respects corpus-specific embedders
@@ -792,7 +766,6 @@ def _resolve_Query_semantic_search(
                 scoped_embedder_path = corpus_embedder
 
         # Use instance-based CoreAnnotationVectorStore for scoped search
-        # Permission already verified above
         vector_store = CoreAnnotationVectorStore(
             user_id=user.id,
             corpus_id=corpus_pk,
@@ -1003,10 +976,9 @@ def _resolve_Query_semantic_search_relationships(
 ) -> Any:
     """Run vector search against the embedded Relationship surface.
 
-    Mirrors ``resolve_semantic_search`` for scoping and permissioning
-    but targets ``Relationship`` rows instead of annotations. The
-    underlying store applies the same ``visible_to_user`` filters so
-    IDOR rules are identical.
+    Mirrors ``resolve_semantic_search`` but targets ``Relationship`` rows.
+    Both stores read the same scope (``BaseService.filter_retrievable``),
+    so a missing or forbidden corpus or document yields an empty list.
     """
     from opencontractserver.llms.vector_stores.core_relationship_vector_store import (  # noqa: E501
         CoreRelationshipVectorStore,
@@ -1015,30 +987,12 @@ def _resolve_Query_semantic_search_relationships(
     from opencontractserver.pipeline.utils import get_default_embedder_path
 
     limit = min(limit, SEMANTIC_SEARCH_MAX_RESULTS)
+    offset = min(max(offset, 0), SEMANTIC_SEARCH_MAX_OFFSET)
 
     corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
     document_pk = int(from_global_id(document_id)[1]) if document_id else None
 
     user = info.context.user
-
-    # IDOR check: same pattern as ``resolve_semantic_search``. Returning
-    # ``[]`` for both "not found" and "no permission" prevents
-    # enumeration attacks via differing error messages.
-    if document_pk:
-        if (
-            not BaseService.filter_visible(Document, user, request=info.context)
-            .filter(id=document_pk)
-            .exists()
-        ):
-            return []
-
-    if corpus_pk:
-        if (
-            not BaseService.filter_visible(Corpus, user, request=info.context)
-            .filter(id=corpus_pk)
-            .exists()
-        ):
-            return []
 
     # Resolve embedder: corpus-scoped queries use the corpus's frozen
     # ``preferred_embedder`` so the query vector is in the same space

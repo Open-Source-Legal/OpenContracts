@@ -45,6 +45,7 @@ from config.graphql.core.relay import (
     resolve_django_connection,
 )
 from config.graphql.filters import ConversationFilter, ModerationActionFilter
+from opencontractserver.constants.annotations import SEMANTIC_SEARCH_MAX_RESULTS
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -217,7 +218,7 @@ def _resolve_Query_search_conversations(
     # Create search query
     search_query = VectorSearchQuery(
         query_text=query,
-        similarity_top_k=top_k,
+        similarity_top_k=min(top_k, SEMANTIC_SEARCH_MAX_RESULTS),
     )
 
     # Perform search (sync in GraphQL context)
@@ -332,7 +333,7 @@ def _resolve_Query_search_messages(
     # Create search query
     search_query = VectorSearchQuery(
         query_text=query,
-        similarity_top_k=top_k,
+        similarity_top_k=min(top_k, SEMANTIC_SEARCH_MAX_RESULTS),
     )
 
     # Perform search (sync in GraphQL context)

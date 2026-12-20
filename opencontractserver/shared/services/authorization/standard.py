@@ -79,6 +79,18 @@ def readable(model, user, *, include_groups=True):
     return authorized(model, user, P.READ, include_groups=include_groups)
 
 
+def readable_rows(model, user, *, include_groups=True):
+    """Readable rows of ``model``, for use as a permission subquery.
+
+    A tree model's default manager orders every query with a recursive walk of
+    its whole table. A subquery pays for that walk and uses none of it, so the
+    cost of each permission check would grow with the number of corpora.
+    """
+    rows = model.objects.filter(readable(model, user, include_groups=include_groups))
+    plain = getattr(rows, "without_tree_fields", None)
+    return plain() if plain else rows
+
+
 def can_access(
     user_val: int | str | UserModel | AnonymousUser | None,
     instance: Model,

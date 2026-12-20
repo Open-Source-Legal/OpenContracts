@@ -508,7 +508,13 @@ def _resolve_Query_discover_discussions(
         deleted_at__isnull=True,
     )
 
-    text_q = Q(title__icontains=text) | Q(chat_messages__content__icontains=text)
+    # Both conditions sit in one Q so they bind the same message row. A
+    # removed message keeps its text, so matching it would let any reader of
+    # the thread test for words a moderator took down.
+    text_q = Q(title__icontains=text) | Q(
+        chat_messages__content__icontains=text,
+        chat_messages__deleted_at__isnull=True,
+    )
     text_ids = _text_ids(visible, text_q, "created", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
     ids = _rrf([text_ids, semantic_ids], limit)
