@@ -74,20 +74,12 @@ class StandardGrantsTests(TestCase):
         )
 
         doc = Document.objects.create(creator=self.owner, title="Member")
-        path = DocumentPath.objects.create(
-            creator=self.owner,
-            corpus=self.corpus,
-            document=doc,
-            path="/doc",
-            version_number=1,
-        )
-        row = Annotation.objects.create(
-            creator=self.owner, document=doc, corpus=self.corpus
-        )
-        note = Note.objects.create(
-            creator=self.owner, document=doc, corpus=self.corpus, title="Note"
-        )
+        parent = dict(creator=self.owner, corpus=self.corpus, document=doc)
+        path = DocumentPath.objects.create(**parent, path="/doc", version_number=1)
+        row = Annotation.objects.create(**parent)
+        note = Note.objects.create(**parent, title="Note")
         user, ctx = self.reader, SimpleNamespace()
+        manager = Annotation.objects
         grant = set_permissions_for_obj_to_user
         grant(user, self.corpus, [P.CRUD])
         args = user, doc.pk, self.corpus.pk, ctx
@@ -106,7 +98,7 @@ class StandardGrantsTests(TestCase):
         rights = policy.row_rights(row, user, ctx)
         self.assertTrue(rights.permits(P.UPDATE))
         self.assertTrue(
-            policy.can_access_row(Annotation.objects, user, row, P.UPDATE, request=ctx)
+            policy.can_access_row(manager, user, row, P.UPDATE, request=ctx)
         )
         rows = policy.document_rows(Annotation, doc, self.corpus.pk, user)
         projected = rows.annotate(**policy.project_rights(user, *rights)).get()
@@ -121,12 +113,16 @@ class StandardGrantsTests(TestCase):
         grant(user, doc, [P.READ])
         self.assertFalse(policy.row_rights(row, user, ctx).update)
         self.assertFalse(
-            policy.can_access_row(Annotation.objects, user, row, P.UPDATE, request=ctx)
+            policy.can_access_row(manager, user, row, P.UPDATE, request=ctx)
         )
         self.assertFalse(policy.can_access_note(user, note, P.UPDATE))
-        self.assertFalse(
-            policy.can_access_row(Annotation.objects, AnonymousUser(), row, P.READ)
-        )
+        self.assertFalse(policy.can_access_row(manager, AnonymousUser(), row, P.READ))
+        row.structural = True
+        self.assertFalse(policy.row_rights(row, self.owner, ctx).update)
+        self.assertFalse(policy.can_access_row(manager, self.owner, row, P.UPDATE))
+        shared = policy.row_rights(Annotation(structural=True), user, ctx)
+        self.assertTrue(shared.read)
+        self.assertFalse(shared.update)
         self.assertFalse(policy.can_access_note(AnonymousUser(), note, P.UPDATE))
         self.assertFalse(
             policy.creation_paths(AnonymousUser(), self.corpus.pk).exists()
