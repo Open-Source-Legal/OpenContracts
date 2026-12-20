@@ -52,8 +52,7 @@ from scripts.remote_ingest.admission import (  # noqa: E402
 )
 
 if TYPE_CHECKING:  # avoid importing enrichers (needs Django path) at module load
-    from enrichers import MetadataOverlay
-
+    from scripts.remote_ingest.enrichers import MetadataOverlay
     from scripts.remote_ingest.parsers import LocalParsers
 
 logger = logging.getLogger("oc_remote_ingest")
@@ -1150,7 +1149,7 @@ def _process_one(
             normalize_and_validate_export,
         )
 
-        from enrichers import (
+        from scripts.remote_ingest.enrichers import (
             EnricherContext,
             MetadataOverlay,
             apply_enrichment,
@@ -1378,7 +1377,7 @@ def cmd_run(cfg: Config) -> int:
             raise ValueError(
                 "--enricher-identity is required with --enricher; include configuration/data versions"
             )
-        from enrichers import load_enrichers
+        from scripts.remote_ingest.enrichers import load_enrichers
 
         enrichers = load_enrichers(cfg.enrichers)
         logger.info(
@@ -2037,4 +2036,9 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Worker plugins have historically imported "enrichers" alongside this
+    # script. Keep the same Enrichment class for the plugin and its type check.
+    from scripts.remote_ingest import enrichers
+
+    sys.modules.setdefault("enrichers", enrichers)
     sys.exit(main())

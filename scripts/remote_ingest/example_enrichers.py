@@ -28,7 +28,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from enrichers import (
+from scripts.remote_ingest.enrichers import (
     DOC_TYPE_LABEL,
     TOKEN_LABEL,
     EnricherContext,
