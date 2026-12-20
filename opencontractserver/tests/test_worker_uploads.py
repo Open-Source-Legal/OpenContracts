@@ -36,6 +36,7 @@ from opencontractserver.tests.embedding_fixtures import PATH as WORKER_EMBEDDER
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.worker_uploads.auth import WORKER_AUTH_PREFIX
+from opencontractserver.worker_uploads.embeddings import verify_worker_embeddings
 from opencontractserver.worker_uploads.models import (
     CorpusAccessToken,
     UploadStatus,
@@ -679,19 +680,22 @@ class TestWorkerUploadSerializer(TestCase):
                 "document_embedding": [0.1] * 500,
             }
         )
+        with self.assertRaisesRegex(ValueError, "unsupported dimension"):
+            verify_worker_embeddings(meta["embeddings"])
         valid, errors = self._validate(meta)
         self.assertFalse(valid)
-        self.assertIn("unsupported dimension", str(errors).lower())
+        self.assertEqual(errors["metadata"], ["Invalid embeddings payload."])
 
     def test_precomputed_vectors_require_matching_provenance(self):
         payload = {"embedder_path": WORKER_EMBEDDER, "document_embedding": [0.1] * 384}
         for identity in (None, "", "wrong"):
             with self.subTest(identity=identity):
-                valid, errors = self._validate(
-                    _make_metadata(embeddings={**payload, "model_identity": identity})
-                )
+                embeddings = {**payload, "model_identity": identity}
+                with self.assertRaisesRegex(ValueError, "model_identity"):
+                    verify_worker_embeddings(embeddings)
+                valid, errors = self._validate(_make_metadata(embeddings=embeddings))
                 self.assertFalse(valid)
-                self.assertIn("model_identity", str(errors))
+                self.assertEqual(errors["metadata"], ["Invalid embeddings payload."])
         with override_settings(EMBEDDING_MODEL_REVISIONS={}):
             valid, _ = self._validate(
                 _make_metadata(embeddings={**payload, "model_identity": "deployed-v2"})
