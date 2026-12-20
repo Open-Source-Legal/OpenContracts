@@ -1,0 +1,105 @@
+"""Exercise the nested GraphQL surface with corpus READ and no document grant."""
+
+from types import SimpleNamespace
+
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+
+from config.graphql.schema import schema
+from opencontractserver.annotations.models import (
+    DOC_TYPE_LABEL,
+    AnnotationLabel,
+)
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+)
+from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+
+
+class NestedDocumentVisibilityTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="nested-owner")
+        self.reader = User.objects.create_user(username="nested-reader")
+        self.corpus = Corpus.objects.create(title="Shared", creator=self.owner)
+        self.doc = self.add_document("current")
+        self.other = self.add_document("other")
+        self.c = to_global_id("CorpusType", self.corpus.pk)
+        self.d = to_global_id("DocumentType", self.doc.pk)
+        self.grant(self.corpus)
+        self.label = AnnotationLabel.objects.create(
+            creator=self.owner, text="Public badge", label_type=DOC_TYPE_LABEL
+        )
+
+    def add_document(self, title):
+        doc = Document.objects.create(creator=self.owner, title=title)
+        DocumentPath.objects.create(
+            document=doc,
+            corpus=self.corpus,
+            creator=self.owner,
+            path=f"/{title}",
+            version_number=1,
+        )
+        return doc
+
+    def grant(self, obj, *actions):
+        set_permissions_for_obj_to_user(self.reader, obj, [P.READ, *actions])
+
+    def query(self, query, **variables):
+        result = schema.execute_sync(
+            query,
+            variable_values=variables,
+            context_value=SimpleNamespace(user=self.reader),
+        )
+        self.assertIsNone(result.errors)
+        return result.data
+
+    def document(self, fields):
+        return self.query(
+            "query($d: ID!, $c: ID!) { document(id:$d, corpusId:$c) { "
+            + fields
+            + " } }",
+            d=self.d,
+            c=self.c,
+        )["document"]
+
+    def test_creation_is_projected_once_per_page_and_corpus(self):
+        self.grant(self.corpus, P.CREATE)
+        self.grant(self.doc)
+        private = Corpus.objects.create(title="Private", creator=self.reader)
+
+        def page(size):
+            with CaptureQueriesContext(connection) as queries:
+                result = self.query(
+                    """
+                    query($scope:String!, $c:ID!, $other:ID!, $first:Int!) {
+                        documents(inCorpusWithId:$scope, first:$first) {
+                            edges { node { id ...Capabilities } }
+                        }
+                    }
+                    fragment Capabilities on DocumentType {
+                        hasVersionHistory
+                        can: canCreateAnnotations(corpusId:$c)
+                        unrelated: canCreateAnnotations(corpusId:$other)
+                    }
+                """,
+                    scope=self.c,
+                    c=self.c,
+                    other=to_global_id("CorpusType", private.pk),
+                    first=size,
+                )
+            return [edge["node"] for edge in result["documents"]["edges"]], len(queries)
+
+        page(1)
+        _, small = page(1)
+        docs, large = page(2)
+        self.assertEqual(len(docs), 2)
+        self.assertEqual(large, small)
+        for doc in docs:
+            self.assertEqual(doc["can"], doc["id"] == self.d)
+            self.assertFalse(doc["unrelated"])

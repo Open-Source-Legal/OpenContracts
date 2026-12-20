@@ -60,7 +60,6 @@ from config.graphql.filters import (
 )
 from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
 from opencontractserver.constants.annotations import OC_RESERVED_LABEL_PREFIX
-from opencontractserver.constants.document_processing import MARKDOWN_MIME_TYPE
 from opencontractserver.constants.stats import (
     CORPUS_DOCUMENT_GRAPH_MAX_NODES,
     CORPUS_INTELLIGENCE_LABEL_DISTRIBUTION_TOP_N,
@@ -77,7 +76,7 @@ from opencontractserver.utils.ids import from_global_id, to_global_id
 logger = logging.getLogger(__name__)
 
 
-def _corpus_count_subqueries() -> tuple[Any, Any]:
+def _corpus_count_subqueries(user=None) -> tuple[Any, Any]:
     """
     Build subqueries for efficient document and annotation counting on Corpus
     querysets. Used by resolve_corpuses and resolve_corpus_by_slugs to annotate
@@ -85,7 +84,6 @@ def _corpus_count_subqueries() -> tuple[Any, Any]:
     """
     from django.db.models import Count, OuterRef
 
-    from opencontractserver.annotations.models import Annotation
     from opencontractserver.corpuses.models import CAML_ARTICLE_DOCUMENT_PATH_Q
     from opencontractserver.documents.models import DocumentPath
 
@@ -102,12 +100,12 @@ def _corpus_count_subqueries() -> tuple[Any, Any]:
         .annotate(count=Count("document_id", distinct=True))
         .values("count")
     )
+    from opencontractserver.shared.services.authorization.annotations import (
+        attached_corpus_annotations,
+    )
+
     annotation_count_sq = (
-        Annotation.objects.filter(
-            document__path_records__corpus_id=OuterRef("id"),
-            document__path_records__is_current=True,
-            document__path_records__is_deleted=False,
-        )
+        attached_corpus_annotations(user, OuterRef("id"))
         .values("document__path_records__corpus_id")
         .annotate(count=Count("id", distinct=True))
         .values("count")
@@ -141,7 +139,7 @@ def _resolve_Query_corpuses(root, info, **kwargs):
     """
     from opencontractserver.annotations.models import AnnotationLabel
 
-    doc_sq, annot_sq = _corpus_count_subqueries()
+    doc_sq, annot_sq = _corpus_count_subqueries(info.context.user)
 
     # Subqueries for label counts (via corpus.label_set_id)
     # Note: 'included_in_labelset' is the related_query_name for filtering
@@ -698,35 +696,21 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
             # Get visible document IDs in this corpus (for filtering annotations)
             # Uses DocumentPath to respect folder structure and versioning
             # Note: path_records is the related_name for Document FK in DocumentPath
-            visible_doc_ids = (
-                BaseService.filter_visible(Document, user, request=info.context)
-                .filter(
-                    path_records__corpus=corpus,
-                    path_records__is_current=True,
-                    path_records__is_deleted=False,
-                )
-                .values_list("id", flat=True)
-            )
+            visible_doc_ids = BaseService.filter_visible(
+                Document, user, request=info.context, corpus_id=corpus.pk
+            ).values_list("id", flat=True)
 
             # total_docs: Count of visible documents with active paths in corpus
             total_docs = visible_doc_ids.count()
 
-            # total_annotations: Annotations inherit permissions from document + corpus
-            # Since user has corpus permission, filter by visible documents
-            # Include both document-attached and structural annotations
-            # Note: structural_set.documents is the reverse FK from Document to StructuralAnnotationSet
-            total_annotations = corpus.annotations.filter(
-                Q(document_id__in=visible_doc_ids)
-                | Q(
-                    structural_set__documents__in=visible_doc_ids,
-                    structural=True,
-                )
-            ).count()
+            from opencontractserver.annotations.services import AnnotationService
 
-            # total_comments: Comments on visible annotations
+            annotations = AnnotationService.get_corpus_annotations(
+                corpus.pk, user, context=info.context
+            )
+            total_annotations = annotations.count()
             total_comments = UserFeedback.objects.filter(
-                commented_annotation__corpus=corpus,
-                commented_annotation__document_id__in=visible_doc_ids,
+                commented_annotation__in=annotations
             ).count()
 
             # total_analyses: Uses hybrid permission model (analysis perm + corpus perm)
@@ -970,11 +954,7 @@ def _resolve_Query_corpus_intelligence_aggregates(root, info, corpus_id):
     # ``__in`` clauses below push a subquery to SQL rather than materialising
     # every id into a Python ``IN (1,2,...,N)`` literal (matters at 1k+ docs).
     visible_docs = BaseService.filter_visible(
-        Document, user, request=info.context
-    ).filter(
-        path_records__corpus=corpus,
-        path_records__is_current=True,
-        path_records__is_deleted=False,
+        Document, user, request=info.context, corpus_id=corpus.pk
     )
     visible_doc_ids = visible_docs.values_list("id", flat=True)
     total_documents = visible_doc_ids.count()
