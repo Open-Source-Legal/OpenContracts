@@ -181,6 +181,42 @@ class CorpusActionScopeTests(TestCase):
         execution.refresh_from_db()
         self.assertEqual(execution.status, CorpusActionExecution.Status.SKIPPED)
 
+    def test_delivery_does_not_reopen_an_execution_after_access_returns(self):
+        doc = self.document(self.owner)
+        with patch(AGENT_TASKS + "run_agent_corpus_action.delay") as delay:
+            process_corpus_action.run(self.corpus.pk, [doc.pk], self.owner.pk)
+        job = delay.call_args.kwargs
+        execution = CorpusActionExecution.objects.get()
+        paths = DocumentPath.objects.filter(document=doc, corpus=self.corpus)
+        paths.update(is_deleted=True)
+        with patch(
+            AGENT_TASKS + "_run_agent_corpus_action_async", return_value={}
+        ) as worker:
+            run_agent_corpus_action.run(**job)
+            execution.refresh_from_db()
+            self.assertEqual(execution.status, CorpusActionExecution.Status.SKIPPED)
+            paths.update(is_deleted=False)
+            run_agent_corpus_action.run(**job)
+            worker.assert_not_called()
+        execution.refresh_from_db()
+        self.assertEqual(execution.status, CorpusActionExecution.Status.SKIPPED)
+
+    def test_failed_execution_can_retry_once_and_completed_delivery_is_ignored(self):
+        doc = self.document(self.owner)
+        with patch(AGENT_TASKS + "run_agent_corpus_action.delay") as delay:
+            process_corpus_action.run(self.corpus.pk, [doc.pk], self.owner.pk)
+        job = delay.call_args.kwargs
+        execution = CorpusActionExecution.objects.get()
+        execution.mark_failed("Temporary failure")
+        with patch(
+            AGENT_TASKS + "_run_agent_corpus_action_async", return_value={}
+        ) as worker:
+            run_agent_corpus_action.run(**job)
+            run_agent_corpus_action.run(**job)
+            worker.assert_called_once()
+        execution.refresh_from_db()
+        self.assertEqual(execution.status, CorpusActionExecution.Status.COMPLETED)
+
     def test_global_action_tracks_target_and_stops_after_demotion(self):
         self.owner.is_superuser = True
         self.owner.save()
