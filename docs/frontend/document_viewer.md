@@ -72,12 +72,6 @@ annotator still registers its annotation elements in `AnnotationRefsAtoms`.
 
 ## Pitfalls
 
-- **Slots run inside the library's Jotai Provider.** The library keeps its
-  state in a private Jotai store and provides it with Jotai's `Provider`;
-  OpenContracts uses the same `jotai` package, so atom hooks in slot content
-  (`renderSelectionMenu`, `renderAnnotationActions`, …) would read the
-  library's store. `useViewerBindings` wraps the menu in a `Provider` with
-  OpenContracts' store; do the same for any new slot that reads atoms.
 - **The viewer's root scrolls**, not `#pdf-container`: the container is a
   frame with `$frame` that only gives height. Scroll
   `#pdf-container [data-rca-root]` in tests.

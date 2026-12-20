@@ -149,3 +149,26 @@ changes.
 - The harness forces celery eager mode for ingestion and extraction so
   results are available synchronously.  The runner restores the previous
   celery config when it returns.
+
+## Compare evidence at a fixed character budget
+
+Run the same dataset, sampling settings, parser and embedder with each of
+`--search-mode fts`, `--search-mode vector` and `--search-mode hybrid`.
+For example, from a configured Django environment, use the following command.
+
+```bash
+python manage.py run_benchmark --path fixtures/benchmarks/legalbench_rag_micro \
+  --user benchmark --retrieval-only --corpus-wide --no-paper-sampling \
+  --top-k 32 --character-budget 2000 --search-mode hybrid --disable-reranking
+```
+
+Omit `--disable-reranking` to include the configured default reranker.
+Record the actual provider and model revision alongside the results. These
+switches affect the standalone probe only. Each run creates benchmark data.
+
+The probe scores spans in rank order until it exhausts the character budget
+or reaches the hit limit. Repeated or off-target passages consume budget.
+The final span is clipped at the remaining character count. Original
+annotations and citation offsets stay intact. This measures passage text,
+excluding prompt metadata and block context. It is a character cap, not a
+token count. Omit the budget for the original top-k comparison.

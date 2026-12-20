@@ -1,0 +1,1 @@
+- Updated the PDF and DOCX viewer to 0.1.5. The selection menu now reads the active label and permissions directly from OpenContracts.

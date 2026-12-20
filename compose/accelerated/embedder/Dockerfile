@@ -36,25 +36,22 @@ RUN set -eux; \
     pip install --no-cache-dir -r /opt/accel/requirements-torch.txt --index-url "${IDX}"
 
 # Service deps + OpenVINO-backed sentence-transformers (covers Intel GPU/NPU/CPU).
-# Git is only needed to install the temporary Optimum source pin (#2488).
 # Retain the selected accelerator wheels when resolving service dependencies.
 COPY embedder/requirements.txt /opt/accel/requirements.txt
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends git \
-    && pip install --no-cache-dir -r /opt/accel/requirements.txt \
+RUN pip install --no-cache-dir -r /opt/accel/requirements.txt \
        --constraint /opt/accel/requirements-torch.txt \
-    && pip check \
-    && apt-get purge -y --auto-remove git \
-    && rm -rf /var/lib/apt/lists/*
+    && pip check
 
 ENV EMBEDDING_MODEL=multi-qa-MiniLM-L6-cos-v1 \
     TOKENIZER_MODEL=sentence-transformers/multi-qa-MiniLM-L6-cos-v1 \
     HF_HOME=/models/hf
 
-# Pre-export the model to OpenVINO IR at BUILD time (CPU; no device needed) so
-# the torch->IR export + weight download are baked in, not paid on every boot.
+# Cache both backends for offline startup. Loading a prebuilt OpenVINO
+# model from the Hub does not download the weights PyTorch needs.
 RUN python3 -c "import os; from sentence_transformers import SentenceTransformer; \
-m=SentenceTransformer(os.environ['EMBEDDING_MODEL'], backend='openvino'); \
+name = os.environ['EMBEDDING_MODEL']; \
+SentenceTransformer(name, device='cpu'); \
+m = SentenceTransformer(name, backend='openvino'); \
 m.save_pretrained('/models/ov-embedder'); print('exported OpenVINO IR')"
 
 # Detector + entrypoint (shared, single source at the build-context root).

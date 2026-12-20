@@ -31,6 +31,7 @@ from opencontractserver.constants.search import (
 from opencontractserver.llms.vector_stores.base_vector_store import BaseVectorStore
 from opencontractserver.pipeline.base.reranker import (
     BaseReranker,
+    RerankResult,
     safe_arerank,
     safe_rerank,
 )
@@ -218,6 +219,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         modalities: Optional[list[str]] = None,
         reranker: Optional[BaseReranker] = None,
         rerank_oversample_factor: int = RERANK_OVERSAMPLE_FACTOR,
+        use_default_reranker: bool = True,
     ):
         # Embedder resolution + corpus/embedder_path validation lives in BaseVectorStore.
         super().__init__(
@@ -236,6 +238,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # on every search call. Lazy resolution keeps store construction
         # cheap even on the hot path.
         self._reranker_override: Optional[BaseReranker] = reranker
+        self.use_default_reranker = use_default_reranker
         self.rerank_oversample_factor = max(1, int(rerank_oversample_factor))
         _logger.debug(f"Configured embedder path: {self.embedder_path}")
 
@@ -397,7 +400,9 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             #
             doc_filters = Q(document_id=self.document_id)
 
-            if document.structural_annotation_set_id:
+            if document.structural_annotation_set_id and (
+                not self.only_current_versions or document.is_current
+            ):
                 # Include structural annotations from the shared set.
                 # These annotations were preserved by the version filter above
                 # (lines 190-196) and are now scoped to this specific document.
@@ -409,6 +414,8 @@ class CoreAnnotationVectorStore(BaseVectorStore):
                     f"Including structural annotations from set {document.structural_annotation_set_id}"
                 )
 
+            if self.corpus_id is not None:
+                doc_filters &= Q(corpus_id=self.corpus_id) | Q(corpus__isnull=True)
             active_filters &= doc_filters
 
         elif self.corpus_id is not None:
@@ -441,22 +448,24 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             # nested ``IN (SELECT ...)`` rather than a Python-materialised
             # ``IN (val, val, ...)`` literal — important for corpora with
             # tens of thousands of documents.
-            visible_corpus_doc_ids_qs = (
-                BaseService.filter_visible(Document, user)
-                .filter(path_records__corpus_id=self.corpus_id)
-                .values("id")
-                .distinct()
+            documents = BaseService.filter_visible(Document, user, lightweight=True)
+            if self.only_current_versions:
+                documents = documents.filter(is_current=True)
+            # All conditions must hold on the same document and path. A
+            # deleted readable copy cannot authorize a different live copy.
+            paths = DocumentPath.objects.filter(corpus_id=self.corpus_id)
+            if self.check_corpus_deletion:
+                paths = paths.filter(is_current=True, is_deleted=False)
+            documents = documents.filter(pk__in=paths.values("document_id"))
+            active_filters &= (
+                Q(corpus_id=self.corpus_id) | Q(corpus__isnull=True)
+            ) & Q(
+                structural=True,
+                document__isnull=True,
+                structural_set_id__in=documents.values("structural_annotation_set_id"),
+            ) | Q(
+                structural=False, corpus_id=self.corpus_id
             )
-            visible_corpus_set_ids = (
-                StructuralAnnotationSet.objects.filter(
-                    documents__in=visible_corpus_doc_ids_qs
-                )
-                .values("id")
-                .distinct()
-            )
-            active_filters &= Q(
-                structural=True, structural_set_id__in=visible_corpus_set_ids
-            ) | Q(structural=False, corpus_id=self.corpus_id)
 
         # ------------------------------------------------------------------ #
         # Apply accumulated document/corpus scope filters if any were added
@@ -734,6 +743,8 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         """
         if self._reranker_override is not None:
             return self._reranker_override
+        if not self.use_default_reranker:
+            return None
         # Lazy import to avoid pulling the Django model at module import time
         # and to support hot-reloading after settings changes in tests.
         from opencontractserver.pipeline.utils import get_default_reranker_instance
@@ -755,6 +766,27 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         return max(requested_top_k, min(oversampled, RERANK_MAX_CANDIDATES))
 
     @staticmethod
+    def _merge_reranked(
+        results: list[VectorSearchResult], output: list[RerankResult] | None, top_k: int
+    ) -> list[VectorSearchResult]:
+        """Keep the ranked prefix, then fill gaps in original retrieval order.
+
+        A backend can return only a subset, and BaseReranker bounds the window.
+        Scores from different stages aren't comparable. Never sort across them.
+        """
+        if not output:
+            return results[:top_k]
+        from dataclasses import replace
+
+        ranked = [
+            replace(results[item.index], similarity_score=item.score) for item in output
+        ]
+        if len(ranked) < top_k:
+            used = {item.index for item in output}
+            ranked.extend(hit for i, hit in enumerate(results) if i not in used)
+        return ranked[:top_k]
+
+    @staticmethod
     def _rerank_results(
         results: list["VectorSearchResult"],
         query_text: Optional[str],
@@ -769,16 +801,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         passages = [getattr(r.annotation, "raw_text", "") or "" for r in results]
         rerank_output = safe_rerank(reranker, query_text, passages, top_k=top_k)
-        if rerank_output is None:
-            return results[:top_k]
-
-        reordered: list[VectorSearchResult] = []
-        for r in rerank_output:
-            src = results[r.index]
-            reordered.append(
-                VectorSearchResult(annotation=src.annotation, similarity_score=r.score)
-            )
-        return reordered
+        return CoreAnnotationVectorStore._merge_reranked(results, rerank_output, top_k)
 
     def _apply_rerank(
         self,
@@ -805,16 +828,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         passages = [getattr(r.annotation, "raw_text", "") or "" for r in results]
         rerank_output = await safe_arerank(reranker, query_text, passages, top_k=top_k)
-        if rerank_output is None:
-            return results[:top_k]
-
-        reordered: list[VectorSearchResult] = []
-        for r in rerank_output:
-            src = results[r.index]
-            reordered.append(
-                VectorSearchResult(annotation=src.annotation, similarity_score=r.score)
-            )
-        return reordered
+        return CoreAnnotationVectorStore._merge_reranked(results, rerank_output, top_k)
 
     @staticmethod
     def _degrade_mode(mode: SearchMode, has_text: bool, log_prefix: str) -> SearchMode:
@@ -1334,10 +1348,9 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         strategy).
 
         PERMISSION MODEL (follows consolidated_permissioning_guide.md):
-        - Uses Document.objects.visible_to_user(user) for document access control
-        - Structural annotations are always visible if document is accessible
-        - Non-structural annotations follow: visible if public OR owned by user
-        - Corpus permissions are respected via document visibility
+        - Require a current readable document and a readable annotation.
+        - Preserve corpus, deletion and source restrictions for all results.
+        - Further restrict non-structural annotations to public or owned rows.
 
         Args:
             user_id: ID of the user performing the search
@@ -1382,38 +1395,37 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         default_embedder_path = get_default_embedder_path()
 
-        # Get all documents visible to user using the canonical visible_to_user pattern
-        # This respects document permissions, is_public flag, and corpus membership
         user = User.objects.get(id=user_id)
-        accessible_doc_ids = list(
-            BaseService.filter_visible(Document, user)
+        documents = (
+            BaseService.filter_visible(Document, user, lightweight=True)
             .filter(is_current=True)
-            .values_list("id", flat=True)
+            .order_by()
         )
-
-        if not accessible_doc_ids:
+        if not documents.exists():
             _logger.info("User has no accessible documents for global search")
             return []
 
-        _logger.debug(
-            f"User {user_id} has access to {len(accessible_doc_ids)} documents"
-        )
-
-        # Build annotation queryset - filter to accessible documents
-        # This implicitly respects corpus permissions since Document.visible_to_user
-        # already considers corpus membership and permissions
-        base_queryset = Annotation.objects.select_related(
-            "annotation_label", "document", "corpus"
-        ).filter(
-            Q(document_id__in=accessible_doc_ids)
-            | Q(
-                structural=True,
-                structural_set__documents__in=accessible_doc_ids,
+        # Keep eligibility in SQL. Many visible copies can reference one set.
+        # A membership test contributes each annotation only once before LIMIT
+        # and reciprocal rank fusion, regardless of the number of copies.
+        sets = documents.filter(structural_annotation_set_id__isnull=False)
+        # A readable document alone cannot authorize rows in private corpora
+        # or from private sources. Only unbound structural rows can use a copy.
+        base_queryset = (
+            BaseService.filter_visible(Annotation, user)
+            .select_related("annotation_label", "document", "corpus")
+            .filter(
+                Q(document_id__in=documents.values("pk"))
+                | Q(
+                    document__isnull=True,
+                    structural=True,
+                    structural_set_id__in=sets.values("structural_annotation_set_id"),
+                )
             )
         )
 
         # Apply visibility rules per consolidated_permissioning_guide.md:
-        # - Structural annotations: ALWAYS visible if document is readable (READ-ONLY)
+        # - Structural annotations: no additional ownership filter
         # - Non-structural annotations: visible if public OR owned by user
         visibility_q = (
             Q(structural=True)

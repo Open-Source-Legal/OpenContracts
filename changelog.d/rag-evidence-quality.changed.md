@@ -1,0 +1,1 @@
+- Include scoped document and version details for structural search hits, retain evidence beyond the reranker window, and compare retrieval modes under a shared character budget.

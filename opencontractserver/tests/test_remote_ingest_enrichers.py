@@ -8,22 +8,18 @@ helpers (token anchoring, annotation_json shape), the enrichment merge, and the
 validation guard that stops a buggy enricher from shipping a broken annotation.
 """
 
-import os
+import runpy
 import sys
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-# The enrichment modules live under scripts/remote_ingest (they run inside the
-# worker image, not the Django app), so add that dir to the path for import.
-_REMOTE_INGEST = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "scripts",
-    "remote_ingest",
-)
-if _REMOTE_INGEST not in sys.path:
-    sys.path.insert(0, _REMOTE_INGEST)
+from django.test import SimpleTestCase
 
-import enrichers as E  # noqa: E402
-import example_enrichers as EX  # noqa: E402
-from django.test import SimpleTestCase  # noqa: E402
+from scripts.remote_ingest import enrichers as E
+from scripts.remote_ingest import example_enrichers as EX
+from scripts.remote_ingest import oc_remote_ingest as cli
 
 
 def _page(tokens, width=612.0, height=792.0, index=0):
@@ -317,6 +313,33 @@ class MetadataFieldTests(SimpleTestCase):
 
 
 class ExampleEnricherTests(SimpleTestCase):
+    def test_help_does_not_load_plugins(self):
+        # Exercise the direct entry point in isolation from the test runner.
+        with (
+            patch.dict(sys.modules),
+            patch.object(sys, "path", sys.path.copy()),
+            patch.object(sys, "argv", [cli.__file__, "--help"]),
+            patch.object(sys, "stdout", StringIO()),
+        ):
+            sys.modules.pop("enrichers", None)
+            with self.assertRaises(SystemExit) as stopped:
+                runpy.run_path(cli.__file__, run_name="__main__")
+            self.assertEqual(stopped.exception.code, 0)
+            self.assertNotIn("enrichers", sys.modules)
+
+    def test_legacy_plugin_uses_the_same_enrichment_class(self):
+        with TemporaryDirectory() as folder, patch.dict(sys.modules):
+            sys.modules.pop("enrichers", None)
+            Path(folder, "legacy_plugin.py").write_text(
+                "from enrichers import Enrichment\n"
+                "def enrich(ctx):\n"
+                "    return Enrichment(title='legacy')\n"
+            )
+            with patch.object(sys, "path", [folder, *sys.path]):
+                plugins = E.load_enrichers(["legacy_plugin:enrich"])
+                result = E.run_enrichers(plugins, _ctx(_export([])))
+                self.assertEqual(result.title, "legacy")
+
     def test_filename_metadata(self):
         ctx = _ctx(
             _export([_page([_tok(0, 0, 10, 10, "x")])]),
