@@ -1,10 +1,12 @@
 """Check the shared predicates directly, before consumers switch to them."""
 
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, Group
-from django.test import TestCase
+from django.db import OperationalError, connection, transaction
+from django.test import TestCase, TransactionTestCase
 from guardian.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus
@@ -128,3 +130,34 @@ class StandardGrantsTests(TestCase):
             policy.creation_paths(AnonymousUser(), self.corpus.pk).exists()
         )
         self.assertEqual(policy.parent_rights(user, doc.pk, -1), policy.Rights())
+
+
+class ConcurrentGrantReplacementTests(TransactionTestCase):
+    def test_replacements_serialize_even_when_there_are_no_grants_to_lock(self):
+        owner = User.objects.create_user(username="grant-creator")
+        reader = User.objects.create_user(username="grant-recipient")
+        corpus = Corpus.objects.create(creator=owner, title="Shared")
+
+        def replace_with_update():
+            try:
+                with transaction.atomic():
+                    with connection.cursor() as cursor:
+                        cursor.execute("SET LOCAL lock_timeout = '500ms'")
+                    set_permissions_for_obj_to_user(reader, corpus, [P.UPDATE])
+            finally:
+                connection.close()
+
+        # The first grant is uncommitted. Without a shared lock, the second
+        # sweep misses it and both requests' grants survive the two commits.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with transaction.atomic():
+                set_permissions_for_obj_to_user(reader, corpus, [P.READ])
+                second = executor.submit(replace_with_update)
+                with self.assertRaises(OperationalError) as error:
+                    second.result(timeout=10)
+                self.assertIn("lock timeout", str(error.exception))
+            executor.submit(replace_with_update).result(timeout=10)
+
+        fresh = Corpus.objects.get(pk=corpus.pk)
+        self.assertFalse(fresh.user_can(reader, P.READ))
+        self.assertTrue(fresh.user_can(reader, P.UPDATE))
