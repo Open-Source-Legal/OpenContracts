@@ -17,6 +17,12 @@ from opencontractserver.utils.permissioning import (
 
 
 class ExtractSourceScopeTests(TestCase):
+    owner: User
+    reader: User
+    corpus: Corpus
+    fields: Fieldset
+    extract: Extract
+
     @classmethod
     def setUpTestData(cls):
         cls.owner = User.objects.create_user(username="extract_owner")
@@ -82,4 +88,5 @@ class ExtractSourceScopeTests(TestCase):
             ExtractService.check_extract_permission,
             AnalysisService.check_analysis_permission,
         ):
-            self.assertEqual(service(self.owner, "invalid"), (False, None))
+            result = service(self.owner, "invalid")  # type: ignore[arg-type]
+            self.assertEqual(result, (False, None))
