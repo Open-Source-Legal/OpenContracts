@@ -10,12 +10,18 @@ from django.utils import timezone
 
 from opencontractserver.documents.models import DocumentAnalysisRow
 from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.extracts.services import ExtractService
 from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
 from opencontractserver.notifications.signals import (
     broadcast_notification_via_websocket,
+)
+from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.sources import (
+    extract_details,
+    fieldset_details,
 )
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import get_task_by_name
@@ -89,6 +95,36 @@ def mark_extract_complete(extract_id):
         logger.warning(f"Failed to create extract completion notification: {e}")
 
 
+def dispatch_extract_cells(extract_id: int | str, tasks: list) -> None:
+    """Run an extract's cell tasks, then mark it complete however they end.
+
+    Celery skips a chord's body when any header task fails and calls the
+    body's ``link_error`` callbacks instead. Linking ``mark_extract_complete``
+    there means a cell task that raises (an invalid column, a crash before the
+    cell settles, a custom column task) cannot leave the extract running
+    forever. It runs once, after every header task has returned.
+    """
+    from celery import current_app
+
+    if not tasks:
+        logger.warning(f"No extraction tasks to run for extract {extract_id}")
+        mark_extract_complete(extract_id)
+        return
+    if current_app.conf.task_always_eager:
+        # Chords do not run under eager mode, so execute the cells in turn.
+        logger.info(f"EAGER MODE: Running {len(tasks)} extraction tasks synchronously")
+        for i, task in enumerate(tasks, 1):
+            try:
+                task.apply()
+            except Exception as e:
+                logger.error(f"    Task {i} failed with error: {e}", exc_info=True)
+        mark_extract_complete(extract_id)
+        return
+    complete = mark_extract_complete.si(extract_id)
+    chord(group(*tasks))(complete.on_error(mark_extract_complete.si(extract_id)))
+    logger.info(f"Queued {len(tasks)} extraction tasks for extract {extract_id}")
+
+
 @shared_task
 def run_extract(extract_id: Optional[str | int], user_id: str | int):
     logger.info(f"Run extract for extract {extract_id}")
@@ -104,12 +140,17 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
     # Re-validate permissions at task execution time (defense-in-depth).
     User = get_user_model()
     try:
-        requesting_user = User.objects.get(pk=user_id)
+        requesting_user = User.objects.get(pk=user_id, is_active=True)
     except User.DoesNotExist:
         logger.error(f"User {user_id} not found — aborting extract {extract_id}")
         return
 
-    if not extract.user_can(requesting_user, PermissionTypes.UPDATE):
+    if (
+        not BaseService.user_has(extract, requesting_user, PermissionTypes.UPDATE)
+        or not extract_details(requesting_user)
+        .filter(pk=extract.pk, fieldset__in=fieldset_details(requesting_user))
+        .exists()
+    ):
         logger.error(
             f"User {user_id} lacks permission for extract {extract_id} — aborting"
         )
@@ -125,7 +166,9 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
     logger.info(f"Using fieldset: {fieldset.name} (ID: {fieldset.id})")
 
     logger.info(f"Retrieving document IDs for extract {extract.id}")
-    document_ids = extract.documents.all().values_list("id", flat=True)
+    document_ids = ExtractService.filter_documents_in_scope(
+        requesting_user, extract.corpus, extract.documents.all()
+    ).values_list("id", flat=True)
     logger.info(f"Found {len(document_ids)} documents to process: {list(document_ids)}")
 
     # Pull the iteration's captured model from extract.model_config so it can
@@ -188,34 +231,6 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
 
                 tasks.append(task_func.si(cell.pk, **task_kwargs))  # type: ignore[attr-defined]
 
-    # Execute the tasks
-    if tasks:
-        # Check if we're in eager mode (test/synchronous execution)
-        from celery import current_app
-
-        if current_app.conf.task_always_eager:
-            # In eager mode, chord doesn't work properly, so execute tasks manually
-            logger.info(
-                f"EAGER MODE: Running {len(tasks)} extraction tasks synchronously"
-            )
-            for i, task in enumerate(tasks, 1):
-                logger.info(f"  Executing task {i}/{len(tasks)}...")
-                try:
-                    result = task.apply()
-                    logger.info(f"    Task {i} completed successfully: {result}")
-                except Exception as e:
-                    logger.error(f"    Task {i} failed with error: {e}", exc_info=True)
-            # Then mark complete
-            logger.info("All tasks executed, marking extract as complete")
-            mark_extract_complete(extract_id)
-        else:
-            # Normal async execution with chord
-            chord(group(*tasks))(mark_extract_complete.si(extract_id))
-            logger.info(
-                f"ASYNC MODE: Queued {len(tasks)} extraction tasks for background execution"
-            )
-    else:
-        logger.warning(f"No extraction tasks to run for extract {extract.id}")
-        mark_extract_complete(extract_id)
+    dispatch_extract_cells(extract_id, tasks)
 
     logger.info(f"Extract processing initiated for extract {extract.id}")

@@ -34,13 +34,14 @@ import strawberry
 from django.db import transaction
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.validation_utils import validate_color
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services.authorization.corpuses import can_extend_labels
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -139,8 +140,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first,
     # breaking the ``(root, info)`` convention core.auth expects).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     user = info.context.user
     labels = []
     labelset = None
@@ -164,7 +164,9 @@ def _mutate_SmartLabelSearchOrCreateMutation(
     try:
         # Get corpus
         corpus_pk = from_global_id(corpus_id)[1]
-        corpus = Corpus.objects.get(pk=corpus_pk)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, request=info.context)
+        if corpus is None:
+            raise Corpus.DoesNotExist
 
         # Check user has permission to update corpus
         permission_error = BaseService.require_permission(
@@ -226,6 +228,15 @@ def _mutate_SmartLabelSearchOrCreateMutation(
                 message = f"Found {len(labels)} matching label(s)"
 
             elif create_if_not_found:
+                if not can_extend_labels(user, corpus, request=info.context):
+                    return payload_cls(
+                        ok=False,
+                        message="Label set not found or permission denied.",
+                        labels=[],
+                        labelset=None,
+                        labelset_created=False,
+                        label_created=False,
+                    )
                 # Create new label
                 new_label = AnnotationLabel.objects.create(
                     text=search_term,
@@ -271,7 +282,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
 
     except Corpus.DoesNotExist:
         ok = False
-        message = "Corpus not found"
+        message = "Corpus not found or permission denied."
     except Exception as e:
         ok = False
         message = f"Error: {str(e)}"
@@ -282,7 +293,14 @@ def _mutate_SmartLabelSearchOrCreateMutation(
         ok=ok,
         message=message,
         labels=labels,
-        labelset=labelset,
+        labelset=(
+            labelset
+            if labelset
+            and BaseService.user_has(
+                labelset, user, PermissionTypes.READ, request=info.context
+            )
+            else None
+        ),
         labelset_created=labelset_created,
         label_created=label_created,
     )
@@ -373,8 +391,7 @@ def _mutate_SmartLabelListMutation(
     Port of SmartLabelListMutation.mutate
     """
     # @login_required — inlined (mutate stub takes ``payload_cls`` first).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     user = info.context.user
     labels = []
     has_labelset = False
@@ -403,7 +420,7 @@ def _mutate_SmartLabelListMutation(
         # BaseService bool helper instead of touching Tier-0 directly).
         can_create_labels = BaseService.user_has(
             corpus, user, PermissionTypes.UPDATE, request=info.context
-        )
+        ) and can_extend_labels(user, corpus, request=info.context)
 
         # Check labelset
         if corpus.label_set:

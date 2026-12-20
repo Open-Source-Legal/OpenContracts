@@ -6,14 +6,14 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.test import TestCase
 from django.test.utils import override_settings
+from doc_chipper.parsers.text_chunkers import (
+    PARAGRAPH_CHUNK_LABEL,
+    SLIDING_WINDOW_CHUNK_LABEL,
+)
 
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.parsers.oc_text_parser import TxtParser
-from opencontractserver.pipeline.parsers.text_chunkers import (
-    PARAGRAPH_CHUNK_LABEL,
-    SLIDING_WINDOW_CHUNK_LABEL,
-)
 from opencontractserver.tasks.doc_tasks import ingest_doc
 from opencontractserver.tests.fixtures import SAMPLE_TXT_FILE_ONE_PATH
 from opencontractserver.types.enums import PermissionTypes
@@ -145,10 +145,8 @@ class TxtIngestorTestCase(TestCase):
     def test_resolve_chunkers_falls_back_on_empty_override(self):
         """An empty ``chunkers=[]`` override must fall back to DEFAULT_CHUNKERS
         rather than silently producing a document with zero annotations."""
-        from opencontractserver.pipeline.parsers.oc_text_parser import (
-            DEFAULT_CHUNKERS,
-        )
-        from opencontractserver.pipeline.parsers.text_chunkers import SentenceChunker
+        from doc_chipper.parsers.oc_text_parser import DEFAULT_CHUNKERS
+        from doc_chipper.parsers.text_chunkers import SentenceChunker
 
         parser = TxtParser()
         resolved = parser._resolve_chunkers(override=[])

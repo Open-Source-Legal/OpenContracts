@@ -6,7 +6,7 @@ watchfiles==1.3.0  # https://github.com/samuelcolvin/watchfiles
 # Testing
 # ------------------------------------------------------------------------------
 
-mypy==2.4.0  # https://github.com/python/mypy
+mypy==2.4.1  # https://github.com/python/mypy
 django-stubs==6.1.2  # https://github.com/typeddjango/django-stubs
 pytest==9.2.0  # https://github.com/pytest-dev/pytest
 pytest-cov==7.1.0  # https://github.com/pytest-dev/pytest-cov
@@ -30,7 +30,7 @@ django-silk==5.6.0
 # ------------------------------------------------------------------------------
 flake8==7.5.0 # https://github.com/PyCQA/flake8
 flake8-isort==7.1.0  # https://github.com/gforcada/flake8-isort
-coverage==7.17.0  # https://github.com/nedbat/coveragepy
+coverage==7.18.0  # https://github.com/nedbat/coveragepy
 black==26.10.1  # https://github.com/psf/black
 pre-commit==4.7.0  # https://github.com/pre-commit/pre-commit
 
@@ -64,7 +64,7 @@ ipython>=9.18.1 # not directly required, pinned by Snyk to avoid a vulnerability
 requests>=2.34.2,<3 # not directly required, pinned by Snyk to avoid a vulnerability
 setuptools>=84.2.1 # not directly required, pinned by Snyk to avoid a vulnerability
 sqlparse>=0.6.1 # not directly required, pinned by Snyk to avoid a vulnerability
-tornado>=6.6.1 # not directly required, pinned by Snyk to avoid a vulnerability
+tornado>=6.6.2 # not directly required, pinned by Snyk to avoid a vulnerability
 urllib3>=2.8.0 # not directly required, pinned by Snyk to avoid a vulnerability
 zipp>=4.1.2 # not directly required, pinned by Snyk to avoid a vulnerability
 pillow>=13.0.0 # not directly required, pinned by Snyk to avoid a vulnerability

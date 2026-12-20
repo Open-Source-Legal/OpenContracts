@@ -6,7 +6,6 @@ using TransactionTestCase, ensuring that the Extract models and related objects
 
 import logging
 
-import vcr
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase
 
@@ -16,10 +15,9 @@ from opencontractserver.tasks.data_extract_tasks import (
     doc_extract_query_task,
 )
 from opencontractserver.tests.base import TransactionFixtureTestCase
+from opencontractserver.tests.cell_model import cell_answer
 
 logger = logging.getLogger(__name__)
-vcr_log = logging.getLogger("vcr")
-vcr_log.setLevel(logging.WARNING)
 
 User = get_user_model()
 
@@ -46,13 +44,8 @@ class TestDocExtractQueryTask(TransactionTestCase):
         self.doc = Document.objects.create(
             title="Test Document", creator=self.user, file_type="text/plain"
         )
-        self.corpus.add_document(document=self.doc, user=self.user)
+        self.doc, _, _ = self.corpus.add_document(document=self.doc, user=self.user)
 
-    @vcr.use_cassette(
-        "fixtures/vcr_cassettes/test_doc_extract_query_task_synchronously.yaml",
-        record_mode="once",
-        filter_headers=["authorization"],
-    )
     def test_doc_extract_query_task_synchronously(self) -> None:
         """
         Ensures that doc_extract_query_task can be called with a valid Datacell (and
@@ -95,9 +88,10 @@ class TestDocExtractQueryTask(TransactionTestCase):
         )
 
         # Invoke the Celery task synchronously
-        doc_extract_query_task.si(
-            cell_id=datacell.id, similarity_top_k=3, max_token_length=1000
-        ).apply()
+        with cell_answer(lambda prompt: self.doc.title):
+            doc_extract_query_task.si(
+                cell_id=datacell.id, similarity_top_k=3, max_token_length=1000
+            ).apply().get()
 
         # Refresh datacell from database
         datacell.refresh_from_db()
@@ -170,11 +164,6 @@ class TestDocExtractQueryTaskDirect(TransactionFixtureTestCase):
 
         logger.info("Fixture data set up complete for TestDocExtractQueryTaskDirect.")
 
-    @vcr.use_cassette(
-        "fixtures/vcr_cassettes/test_doc_extract_query_task_directly.yaml",
-        record_mode="once",
-        filter_headers=["authorization"],
-    )
     def test_doc_extract_query_task_directly(self) -> None:
         """
         Tests doc_extract_query_task by creating new Datacells for each document
@@ -194,7 +183,8 @@ class TestDocExtractQueryTaskDirect(TransactionFixtureTestCase):
             )
 
             # Call the task synchronously
-            doc_extract_query_task.si(cell.id).apply()
+            with cell_answer(lambda prompt: doc.title):
+                doc_extract_query_task.si(cell.id).apply().get()
 
             # Reload the Datacell from DB
             cell.refresh_from_db()

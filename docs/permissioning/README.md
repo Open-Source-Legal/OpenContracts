@@ -2,7 +2,7 @@
 
 ## Overview
 
-OpenContracts implements a hierarchical permission system where corpus-level permissions override document-level permissions when a document is viewed within a corpus context. This enables fine-grained access control while supporting both collaborative corpus work and standalone document viewing.
+Corpus READ includes the current, non-deleted documents in that corpus. Standalone reads, writes, private sources and chats retain their own checks. See [where to change a permission](./consolidated_permissioning_guide.md#where-to-change-a-permission).
 
 ## Documentation Index
 
@@ -64,7 +64,7 @@ Complete testing strategy and utilities:
 
 ## Key Principles
 
-- **Corpus Priority**: Corpus permissions override document permissions
+- An active path supplies document READ within a readable corpus.
 - **Progressive Enhancement**: Features enabled based on available permissions
 - **Fail Secure**: Default to most restrictive permissions when uncertain
 - **Server-Side Enforcement**: Client checks are UX-only; all security is server-side

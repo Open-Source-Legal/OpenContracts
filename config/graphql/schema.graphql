@@ -190,7 +190,7 @@ type CorpusActionExecutionType implements Node {
   modified: DateTime!
 
   """The corpus action configuration that was executed"""
-  corpusAction: CorpusActionType!
+  corpusAction: CorpusActionType
 
   """The message that triggered this execution (for NEW_MESSAGE trigger)"""
   message: MessageType
@@ -365,7 +365,7 @@ type AgentActionResultType implements Node {
   modified: DateTime!
 
   """The corpus action that triggered this execution"""
-  corpusAction: CorpusActionType!
+  corpusAction: CorpusActionType
 
   """Message that triggered this agent action (for NEW_MESSAGE trigger)"""
   triggeringMessage: MessageType
@@ -1069,6 +1069,12 @@ type RelationshipType implements Node {
     """Ordering"""
     orderBy: String
   ): AnnotationTypeConnection!
+
+  """IDs of every readable source annotation, unpaged."""
+  sourceAnnotationIds: [ID!]!
+
+  """IDs of every readable target annotation, unpaged."""
+  targetAnnotationIds: [ID!]!
   assignmentSet(offset: Int, before: String, after: String, first: Int, last: Int): AssignmentTypeConnection!
   myPermissions: GenericScalar
   isPublished: Boolean
@@ -1192,7 +1198,7 @@ type NoteType implements Node {
   backendLock: Boolean!
   parent: NoteType
   corpus: CorpusType
-  document: DocumentType!
+  document: DocumentType
   annotation: AnnotationType
   isPublic: Boolean!
   creator: UserType!
@@ -2320,7 +2326,7 @@ type MessageType implements Node {
   modified: DateTime!
 
   """The conversation to which this chat message belongs"""
-  conversation: ConversationType!
+  conversation: ConversationType
 
   """Parent message for threaded replies"""
   parentMessage: MessageType
@@ -4042,10 +4048,11 @@ type DocumentType implements Node {
   Flat list of distinct ``DOC_TYPE_LABEL`` annotation labels for this document — the corpus list view's per-card badges. Resolved from a single batched prefetch when the parent ``documents`` resolver opts in via ``requests_doc_type_labels``; falls back to one targeted SELECT per document otherwise. Skipping the Relay connection wrapper avoids the per-document COUNT + SELECT + FK descriptor storm the old ``docAnnotations`` shape forced.
   """
   docTypeLabels: [AnnotationLabelType!]
-  allStructuralAnnotations(annotationIds: [ID!]): [AnnotationType]
+  canCreateAnnotations(corpusId: ID!): Boolean!
+  allStructuralAnnotations(annotationIds: [ID!], corpusId: ID): [AnnotationType]
   allAnnotations(corpusId: ID, analysisId: ID, isStructural: Boolean): [AnnotationType]
   allRelationships(corpusId: ID, analysisId: ID, isStructural: Boolean): [RelationshipType]
-  allStructuralRelationships(relationshipIds: [ID!]): [RelationshipType]
+  allStructuralRelationships(relationshipIds: [ID!], corpusId: ID): [RelationshipType]
   allDocRelationships(corpusId: String): [DocumentRelationshipType]
 
   """Count of document relationships for this document in the given corpus"""
@@ -4832,7 +4839,7 @@ type ExtractType implements Node {
   isPublic: Boolean!
   creator: UserType!
   modified: DateTime!
-  fieldset: FieldsetType!
+  fieldset: FieldsetType
   created: DateTime!
   started: DateTime
   finished: DateTime
@@ -5000,7 +5007,7 @@ type ColumnType implements Node {
   creator: UserType!
   created: DateTime!
   modified: DateTime!
-  fieldset: FieldsetType!
+  fieldset: FieldsetType
   extractIsList: Boolean!
   validationConfig: GenericScalar
 
@@ -5074,7 +5081,7 @@ type DatacellType implements Node {
   created: DateTime!
   modified: DateTime!
   extract: ExtractType
-  column: ColumnType!
+  column: ColumnType
   document: DocumentType!
   data: GenericScalar
   started: DateTime
@@ -7114,7 +7121,7 @@ type UserTypeEdge {
 type AssignmentType implements Node {
   """The ID of the object"""
   id: ID!
-  document: DocumentType!
+  document: DocumentType
   assignor: UserType!
   assignee: UserType
   completedAt: DateTime
@@ -7822,7 +7829,7 @@ type Query {
   """
   discoverDiscussions(textSearch: String!, limit: Int = 25): [ConversationType]
   documents(offset: Int, before: String, after: String, first: Int, last: Int, description: String, description_Contains: String, id: ID, title: String, title_Contains: String, companySearch: String, hasPdf: Boolean, hasAnnotationsWithIds: String, inCorpusWithId: String, inFolderId: String, hasLabelWithTitle: String, hasLabelWithId: String, textSearch: String, includeCaml: Boolean): DocumentTypeConnection
-  document(id: ID): DocumentType
+  document(id: ID, corpusId: ID): DocumentType
 
   """
   Global IDs of every document matching the given corpus / folder / search filters, ignoring pagination. Powers the document grid's 'Select All' so a bulk remove acts on every matching document, not just the page the virtualized list happens to have loaded. The folder filter is descendant-aware and the same DocumentFilter that backs the paginated ``documents`` connection is applied, so the id set always matches the visible list under identical filters.

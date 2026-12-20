@@ -12,11 +12,13 @@ from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from typing import Any
 
+import doc_chipper
 from django.conf import settings
 from plasmapdf.models.PdfDataLayer import build_translation_layer
 
 from opencontractserver.document_imports.services import detect_mime_type
 from opencontractserver.pipeline.base.base_component import PipelineComponentBase
+from opencontractserver.pipeline.base.doc_chipper import DocChipperParser
 from opencontractserver.pipeline.base.file_types import FileTypeEnum
 from opencontractserver.pipeline.base.settings_schema import (
     create_settings_instance,
@@ -25,7 +27,7 @@ from opencontractserver.pipeline.base.settings_schema import (
 )
 from opencontractserver.pipeline.utils import get_component_by_name
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
-from scripts.remote_ingest.checkpoints import implementation_digest
+from scripts.remote_ingest.checkpoints import fingerprint, implementation_digest
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,21 @@ ENTRY_POINTS = {
     TXT: "parse_text",
 }
 DEFAULT_EMBEDDER = "opencontractserver.pipeline.embedders.sent_transformer_microservice.MicroserviceEmbedder"
+
+
+def implementation_identity(component: type[PipelineComponentBase]) -> list[str]:
+    """Digests of the code that turns source bytes into this parser's export."""
+    digests = [
+        implementation_digest(component),
+        implementation_digest(normalize_and_validate_export),
+        implementation_digest(build_translation_layer),
+        implementation_digest(expand_pawls_pages),
+    ]
+    if issubclass(component, DocChipperParser):
+        # The parse runs in Doc Chipper, which no source file hashed above
+        # reflects: its release is the implementation.
+        digests.append(fingerprint({"doc-chipper": doc_chipper.__version__}))
+    return digests
 
 
 def canonical_mime(mime: str | None) -> str:
@@ -234,12 +251,7 @@ class LocalParsers:
                 "parser_name": parser.title,
                 "parser_version": "1.0",
                 "operator_identity": identities.get(path) or identity,
-                "implementation": [
-                    implementation_digest(component),
-                    implementation_digest(normalize_and_validate_export),
-                    implementation_digest(build_translation_layer),
-                    implementation_digest(expand_pawls_pages),
-                ],
+                "implementation": implementation_identity(component),
             }
             logger.info("%s ready for %s", parser.title, mime)
         if (overrides.keys() | identities.keys()) - selected_paths:

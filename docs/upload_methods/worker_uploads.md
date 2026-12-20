@@ -94,7 +94,16 @@ The upload is a `multipart/form-data` POST with two fields:
 | `text_labels` | object | Label definitions for text annotations |
 | `labelled_text` | array | Text annotations (same format as corpus export annotations) |
 | `relationships` | array | Annotation-to-annotation relationships |
-| `embeddings` | object | Pre-computed vectors with `embedder_path`, optional `document_embedding`, and `annotation_embeddings` map |
+| `embeddings` | object | Precomputed vectors with `embedder_path`, `model_identity`, and a `document_embedding` or `annotation_embeddings` map or both |
+
+For precomputed vectors, the worker's `model_identity` must exactly match
+the server's model revision. Set `embedding_model_revision` for the built-in
+microservice or configure the embedder class path in
+`EMBEDDING_MODEL_REVISIONS`. The component setting takes precedence.
+Every vector must be finite, nonzero and match the provider dimension.
+Invalid payloads receive HTTP 400. The server checks again before publication,
+so a model change can fail a pending upload. Omit `embeddings` to use the
+server's ingestion policy.
 
 ## Upload Lifecycle
 

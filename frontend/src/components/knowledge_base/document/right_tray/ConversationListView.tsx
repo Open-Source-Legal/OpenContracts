@@ -106,7 +106,7 @@ export const DocumentConversationListView: React.FC<
       transition={{ duration: 0.3 }}
     >
       <FilterContainer>
-        <AnimatePresence exitBeforeEnter initial={false}>
+        <AnimatePresence mode="wait" initial={false}>
           {showSearch ? (
             <ExpandingInput
               key="search-input"

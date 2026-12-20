@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Dropdown, IconButton } from "@os-legal/ui";
 import { Trash2 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, Variants } from "framer-motion";
 import styled from "styled-components";
 import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 
@@ -30,7 +30,7 @@ const containerVariants = {
   },
 };
 
-const fieldVariants = {
+const fieldVariants: Variants = {
   hidden: {
     opacity: 0,
     x: -20,

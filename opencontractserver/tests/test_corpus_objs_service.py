@@ -17,6 +17,7 @@ The two ``check_user_upload_quota`` / ``validate_file_type`` test classes test
 methods that live on ``DocumentService`` rather than the corpus services.
 """
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser
@@ -24,6 +25,9 @@ from django.db import IntegrityError, connection
 from django.test import TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
+from config.graphql.schema import schema
+from config.graphql.testing import Client
+from oc_extract.sources.graphql import CORPUS_DOCUMENTS_QUERY
 from opencontractserver.constants.document_processing import (
     MAX_PATH_CREATE_RETRIES,
     MAX_PATH_DISAMBIGUATION_SUFFIX,
@@ -42,8 +46,10 @@ from opencontractserver.corpuses.services import (
 )
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 
@@ -1395,6 +1401,7 @@ class TestBulkSoftDeletePrimitive(_CorpusObjsServiceFolderTestBase):
         """A doc with an active path in a SECOND public corpus keeps
         ``is_public`` when trashed from the first — the ``still_in_public``
         safety-net branch (mirrors ``Corpus.remove_document``)."""
+        use_legacy_document_paths()
         corpus_a = Corpus.objects.create(
             title="Public A", creator=self.owner, is_public=True
         )
@@ -6141,6 +6148,58 @@ class TestGetCorpusDocumentsVisibleToUser(TransactionTestCase):
         )
         ids = set(qs.values_list("id", flat=True))
         self.assertEqual(ids, {self.visible_doc.id, self.private_doc.id})
+
+    def test_corpus_connection_requires_corpus_read_and_shows_all_active_members(self):
+        set_permissions_for_obj_to_user(
+            self.stranger, self.visible_doc, [PermissionTypes.READ]
+        )
+        doc_id = to_global_id("DocumentType", self.visible_doc.id)
+        corpus_id = to_global_id("CorpusType", self.corpus.id)
+        stranger = Client(schema, context_value=SimpleNamespace(user=self.stranger))
+        collaborator = Client(
+            schema, context_value=SimpleNamespace(user=self.collaborator)
+        )
+
+        directly_visible = stranger.execute(
+            "query($id: ID!) { document(id: $id) { id } }",
+            variable_values={"id": doc_id},
+        )
+        self.assertEqual(directly_visible["data"]["document"]["id"], doc_id)
+        variables = {"corpusId": corpus_id, "first": 10}
+        denied = stranger.execute(CORPUS_DOCUMENTS_QUERY, variable_values=variables)
+        self.assertEqual(denied["data"], {"corpus": None})
+        absent = stranger.execute(
+            CORPUS_DOCUMENTS_QUERY,
+            variable_values={
+                **variables,
+                "corpusId": to_global_id("CorpusType", 10**9),
+            },
+        )
+        self.assertEqual(denied, absent)
+
+        allowed = collaborator.execute(
+            CORPUS_DOCUMENTS_QUERY, variable_values=variables
+        )
+        self.assertNotIn("errors", allowed)
+        edges = allowed["data"]["corpus"]["documents"]["edges"]
+        private_id = to_global_id("DocumentType", self.private_doc.pk)
+        self.assertCountEqual(
+            [edge["node"]["id"] for edge in edges],
+            [doc_id, private_id, to_global_id("DocumentType", self.caml_doc.pk)],
+        )
+        direct = collaborator.execute(
+            "query($id: ID!) { document(id: $id) { id } }",
+            variable_values={"id": private_id},
+        )
+        self.assertIsNone(direct["data"]["document"])
+        listing = "query($id: String!) { documents(inCorpusWithId: $id) { edges { node { id } } } }"
+        scoped = collaborator.execute(listing, variable_values={"id": corpus_id})
+        self.assertCountEqual(
+            [e["node"]["id"] for e in scoped["data"]["documents"]["edges"]],
+            [doc_id, private_id],
+        )
+        denied = stranger.execute(listing, variable_values={"id": corpus_id})
+        self.assertEqual(denied["data"]["documents"]["edges"], [])
 
     def test_stranger_without_corpus_read_gets_empty(self):
         """A user without corpus READ gets an empty queryset regardless of

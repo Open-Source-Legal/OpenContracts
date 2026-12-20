@@ -104,3 +104,19 @@ def test_parser_options_pin_backend_and_tolerate_page_errors():
     assert options["pool_size"] == 1
     assert options["parse_timeout"] == 1500.0
     assert options["num_workers"] == 4
+
+
+@pytest.mark.parametrize(
+    "setting,value",
+    [
+        ("LITEPARSE_POOL_SIZE", "0"),
+        ("LITEPARSE_OCR_WORKERS", "-2"),
+        ("LITEPARSE_MAX_UPLOAD_MB", "-1"),
+        ("LITEPARSE_MAX_PAGES", "0"),
+        ("LITEPARSE_PARSE_TIMEOUT_SECONDS", "nan"),
+        ("LITEPARSE_PARSE_TIMEOUT_SECONDS", "inf"),
+    ],
+)
+def test_invalid_limits_fail_startup(setting, value):
+    with pytest.raises(ValueError, match=setting):
+        load_config({**_BASE_ENV, setting: value})

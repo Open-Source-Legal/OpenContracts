@@ -78,9 +78,10 @@ The earlier version of this report claimed `78.4% on privacy_qa`,
    `JuniperPharmaceuticalsInc_…` had paragraphs containing only U+200B
    characters which the embedder microservice tokenized to empty input,
    computed mean-of-empty → NaN, returned None, killed the ingest. Fixed
-   by `_INVISIBLE_CHARS_RE` in `text_chunkers.py` — drops invisible-only
-   paragraphs at chunking time. Regression test in
-   `test_text_chunkers.test_zero_width_only_paragraphs_are_dropped`.
+   by `_INVISIBLE_CHARS_RE` in Doc Chipper's
+   `doc_chipper/parsers/text_chunkers.py` — drops invisible-only paragraphs
+   at chunking time. Its regression test,
+   `test_zero_width_only_paragraphs_are_dropped`, lives in that repository.
 
 Net effect after the methodology fixes: Config B (paper-faithful
 chunker + paper-faithful embedder) reproduces the paper to within 0.5 pts

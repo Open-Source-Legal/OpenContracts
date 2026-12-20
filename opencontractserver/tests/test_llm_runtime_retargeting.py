@@ -131,19 +131,10 @@ class ExtractModelResolutionTests(RetargetingTestCase):
         self.assertEqual(self._resolve(corpus_id=None), RETARGET_SPEC)
 
     def test_temperature_guard_tracks_the_retargeted_family(self):
-        """Retargeting to Claude must also flip the temperature guard.
-
-        ``_resolve_extract_temperature`` returns ``None`` for Anthropic so
-        the downstream ``temperature=0`` override engages (issue #1381). That
-        only works if the family it inspects is the *resolved* model, not the
-        hardcoded constant.
-        """
-        from opencontractserver.tasks.data_extract_tasks import (
-            _resolve_extract_temperature,
-        )
+        from oc_extract.llm import resolve_temperature
 
         self.set_install_default(RETARGET_SPEC)
-        self.assertIsNone(_resolve_extract_temperature(self._resolve()))
+        self.assertEqual(resolve_temperature(self._resolve(), None), 0.0)
 
 
 # ---------------------------------------------------------------------------

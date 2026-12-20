@@ -88,6 +88,23 @@ class MicroserviceIngestionRunTests(TransactionTestCase):
         )
         self.assertEqual(self.corpus.preferred_embedder, MICRO)
 
+    def test_precomputed_worker_vectors_use_the_component_model_revision(self):
+        from opencontractserver.worker_uploads.embeddings import (
+            verify_worker_embeddings,
+        )
+
+        payload = {
+            "embedder_path": MICRO,
+            "document_embedding": [0.1] * 384,
+            "model_identity": SERVICE_SETTINGS["embedding_model_revision"],
+        }
+        with override_settings(EMBEDDING_MODEL_REVISIONS={MICRO: "old-revision"}):
+            path, size, configuration = verify_worker_embeddings(payload)
+            self.assertEqual((path, size), (MICRO, 384))
+            self.assertTrue(configuration)
+            with self.assertRaisesRegex(ValueError, "model_identity"):
+                verify_worker_embeddings({**payload, "model_identity": "old-revision"})
+
     def test_public_settings_and_run_apis_enable_default_service_with_zero_ceiling(
         self,
     ):

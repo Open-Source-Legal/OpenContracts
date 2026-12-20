@@ -46,7 +46,7 @@ The same import task handles both — the detection happens internally.
 
 ### Top-Level `data.json` Shape
 
-The authoritative TypedDict is `OpenContractsExportDataJsonV2Type` in `opencontractserver/types/dicts.py`. At a high level it carries three groups of fields:
+The authoritative TypedDict is `OpenContractsExportDataJsonV2Type`, declared in the [`contract-data-model`](https://github.com/Open-Source-Legal/contract-data-model) package and re-exported by `opencontractserver/types/dicts.py`. At a high level it carries three groups of fields:
 
 **V1-compatible fields (always present):**
 

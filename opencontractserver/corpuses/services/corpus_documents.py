@@ -4,16 +4,8 @@
 access: membership checks, corpus-scoped document reads, and document-in-corpus
 writes (upload / add / remove).
 
-Document read access exposes TWO deliberate, separately-named semantics
-(issue #1682 — no hidden semantic flips):
-
-* ``get_corpus_documents`` is **corpus-as-gate**: corpus READ unlocks every
-  document with an active path in that corpus. The documented default for
-  pipeline-facing callers (MCP, discovery, badge / analysis tasks).
-* ``get_corpus_documents_visible_to_user`` enforces
-  **MIN(document_permission, corpus_permission)**: a private document inside a
-  public (or merely shared) corpus stays hidden from a user without
-  document-level READ. User-facing surfaces use this variant.
+Use get_corpus_documents for ordinary corpus views. Operations requiring
+independent document access use get_corpus_documents_visible_to_user.
 
 Split out of the former ``corpus_objs_service.py`` monolith — see
 ``docs/refactor_plans/2026-05-21-service-layer-phase2-corpus-services-plan.md``
@@ -27,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.db.models import QuerySet
 
+from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -188,7 +181,7 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
         return cls._build_corpus_documents_queryset(
@@ -218,18 +211,9 @@ class CorpusDocumentService(BaseService):
 
             Effective Permission = MIN(document_permission, corpus_permission)
 
-        A private document inside a public — or merely shared — corpus is
-        therefore hidden from a user who lacks document-level access,
-        matching the permission model documented in
-        ``docs/permissioning/consolidated_permissioning_guide.md`` and the
-        ``CLAUDE.md`` Permission System section.
-
-        Use this for user-facing surfaces that must not leak private
-        documents through a corpus the user can merely read (e.g. the
-        GraphQL ``CorpusType.documents`` field). Use
-        :meth:`get_corpus_documents` for corpus-as-gate surfaces (MCP,
-        discovery, badge / analysis pipelines) where corpus READ is the
-        intended single gate.
+        Use this only for operations requiring independent document access,
+        such as selecting inputs for processing. Ordinary in-corpus views use
+        get_corpus_documents.
 
         Args:
             user: Requesting user
@@ -252,7 +236,7 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
         # Corpus READ confirmed (the corpus side of MIN). Now intersect with
@@ -415,7 +399,7 @@ class CorpusDocumentService(BaseService):
         )
         from opencontractserver.documents.models import Document
 
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
         return cls._build_corpus_documents_queryset(corpus, include_caml=True).filter(
@@ -472,7 +456,7 @@ class CorpusDocumentService(BaseService):
         from opencontractserver.documents.document_service import DocumentService
 
         # Check corpus write permission first
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return (
                 None,
                 "",
@@ -555,7 +539,7 @@ class CorpusDocumentService(BaseService):
             Requires corpus UPDATE permission AND document READ permission
         """
         # Check corpus write permission
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return (
                 None,
                 "",
@@ -630,7 +614,7 @@ class CorpusDocumentService(BaseService):
         from opencontractserver.documents.models import Document
 
         # Check corpus write permission
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return (
                 0,
                 [],
@@ -694,7 +678,7 @@ class CorpusDocumentService(BaseService):
             Requires corpus UPDATE permission
         """
         # Check corpus write permission
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -741,7 +725,7 @@ class CorpusDocumentService(BaseService):
             Requires corpus UPDATE permission
         """
         # Check corpus write permission
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return 0, "Permission denied: You do not have write access to this corpus"
 
         # Get documents that are actually in this corpus.

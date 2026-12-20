@@ -115,10 +115,7 @@ def fork_corpus(
 
     try:
         shell = Corpus.objects.get(pk=new_corpus_id)
-        # Validate the user exists up-front so we fail loudly before
-        # running an expensive export.  The import path looks the user up
-        # again by ID; we don't need to hold a reference here.
-        User.objects.get(pk=user_id)
+        requester = User.objects.get(pk=user_id, is_active=True)
     except (Corpus.DoesNotExist, User.DoesNotExist) as e:
         logger.error("fork_corpus could not load shell or user: %s", e)
         return None
@@ -185,7 +182,7 @@ def fork_corpus(
         with (
             build_corpus_v2_zip(
                 corpus_pk=int(source_pk),
-                user_for_visibility=None,  # fork inherits all conversations
+                user_for_visibility=requester,
                 include_conversations=True,
                 include_action_trail=False,
             ) as zip_bytes,

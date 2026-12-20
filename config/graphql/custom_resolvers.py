@@ -372,6 +372,64 @@ def _selection_set_iter(
                 yield from _selection_set_iter(fragment, fragments)
 
 
+def _document_connection_fields(info):
+    """Yield selections under edges.node, including aliases and fragments."""
+    fragments = getattr(info, "fragments", {}) or {}
+    for field in getattr(info, "field_nodes", None) or ():
+        for edges in _selection_set_iter(field, fragments):
+            if edges.name.value == "edges":
+                for node in _selection_set_iter(edges, fragments):
+                    if node.name.value == "node":
+                        yield from _selection_set_iter(node, fragments)
+
+
+def document_scope_corpus_id(global_id: str | None) -> int | None:
+    if not isinstance(global_id, str):
+        return None
+    type_name, pk = from_global_id(global_id)
+    if type_name == "CorpusType" and pk.isascii() and pk.isdecimal() and len(pk) <= 19:
+        value = int(pk)
+        if 0 < value <= 2**63 - 1:
+            return value
+    return None
+
+
+def project_document_capabilities(rows, info):
+    """Batch the requested creation decisions in the document page SELECT."""
+    from django.db.models import Exists, OuterRef
+
+    from opencontractserver.shared.services.authorization.annotations import (
+        creation_paths,
+    )
+
+    raw = getattr(info, "_raw_info", info)
+    variables = getattr(raw, "variable_values", {}) or {}
+    projections = {}
+    for child in _document_connection_fields(raw):
+        if child.name.value == "hasVersionHistory":
+            from opencontractserver.documents.models import Document
+            from opencontractserver.shared.services.base import BaseService
+
+            projections["_has_visible_parent"] = Exists(
+                BaseService.filter_visible(
+                    Document, info.context.user, lightweight=True
+                ).filter(pk=OuterRef("parent_id"))
+            )
+        if child.name.value != "canCreateAnnotations":
+            continue
+        for arg in child.arguments or ():
+            if arg.name.value != "corpusId":
+                continue
+            corpus_id = document_scope_corpus_id(_argument_string_value(arg, variables))
+            if corpus_id is not None:
+                projections[f"_can_create_annotations_{corpus_id}"] = Exists(
+                    creation_paths(info.context.user, corpus_id).filter(
+                        document_id=OuterRef("pk")
+                    )
+                )
+    return rows.annotate(**projections) if projections else rows
+
+
 def requests_doc_type_labels(info) -> bool:
     """
     Return ``True`` when the current GraphQL operation asks for either:
@@ -398,29 +456,15 @@ def requests_doc_type_labels(info) -> bool:
     """
     from opencontractserver.annotations.models import DOC_TYPE_LABEL
 
-    fragments = getattr(info, "fragments", {}) or {}
     variables = getattr(info, "variable_values", {}) or {}
-
-    for field_node in info.field_nodes or ():
-        # Connection: documents → edges → node → docTypeLabels / docAnnotations
-        for edges in _selection_set_iter(field_node, fragments):
-            if edges.name.value != "edges":
-                continue
-            for node in _selection_set_iter(edges, fragments):
-                if node.name.value != "node":
-                    continue
-                for child in _selection_set_iter(node, fragments):
-                    name = child.name.value
-                    if name == "docTypeLabels":
-                        # Flat-list field is unconditional; no arg check.
+    for child in _document_connection_fields(info):
+        if child.name.value == "docTypeLabels":
+            return True
+        if child.name.value == "docAnnotations":
+            for arg in child.arguments or ():
+                if arg.name.value == "annotationLabel_LabelType":
+                    if _argument_string_value(arg, variables) == DOC_TYPE_LABEL:
                         return True
-                    if name != "docAnnotations":
-                        continue
-                    for arg in child.arguments or ():
-                        if arg.name.value != "annotationLabel_LabelType":
-                            continue
-                        if _argument_string_value(arg, variables) == DOC_TYPE_LABEL:
-                            return True
     return False
 
 

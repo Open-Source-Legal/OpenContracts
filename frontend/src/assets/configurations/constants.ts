@@ -1130,3 +1130,7 @@ export const WANTED_AUTHORITIES_MAX_ROWS = 5;
 // Defaults for the automation credential mint form.
 export const AUTOMATION_CREDENTIAL_DEFAULT_DAYS = 30;
 export const AUTOMATION_CREDENTIAL_NAME_MAX_LENGTH = 100;
+
+/** The `message` a mutation returns when it did everything asked; anything
+ * else on an `ok` result reports a partial outcome worth showing. */
+export const MUTATION_SUCCESS_MESSAGE = "Success";

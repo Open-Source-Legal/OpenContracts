@@ -12,6 +12,7 @@ Transform any collection of documents into spreadsheet-like data grids with:
 - **Type-safe extraction** supporting primitives and complex types
 - **Distributed processing** using Celery for scalability
 - **Constraint enforcement** through intelligent prompting
+- **Standalone runs** with [Tabula Razer](standalone_extraction.md) read from an OpenContracts-compatible API or bundle and write one JSONL file per field.
 
 ### Real-time Corpus Queries
 Interactive Q&A over document collections with:

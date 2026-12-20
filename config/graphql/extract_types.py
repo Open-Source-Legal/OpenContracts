@@ -38,10 +38,12 @@ from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
 from config.graphql.core.relay import (
     Node,
+    apply_type_get_queryset,
     make_connection_types,
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.filters import AnnotationFilter
@@ -50,6 +52,13 @@ from opencontractserver.constants.extracts import MAX_FULL_DATACELL_LIST_LIMIT
 from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.sources import (
+    analysis_details,
+    cell_columns,
+    datacell_details,
+    extract_details,
+    fieldset_details,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -407,17 +416,11 @@ class AnalyzerType(Node):
             node_type_name="AnalysisType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="analyzerId")
     def analyzer_id(self, info: strawberry.Info) -> str | None:
@@ -441,11 +444,7 @@ class AnalyzerType(Node):
 
 
 def _get_node_AnalyzerType(info, pk):
-    """Permission-aware node resolution for the singular ``analyzer(id:)`` field
-    (IDOR guard). Mirrors the graphene ``BaseService.get_or_none(Analyzer, ...)``
-    resolver; without it ``get_node_from_global_id`` would fall back to an
-    UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single AnalyzerType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -454,7 +453,11 @@ def _get_node_AnalyzerType(info, pk):
 
 
 register_type(
-    "AnalyzerType", AnalyzerType, model=Analyzer, get_node=_get_node_AnalyzerType
+    "AnalyzerType",
+    AnalyzerType,
+    model=Analyzer,
+    get_node=_get_node_AnalyzerType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -539,17 +542,11 @@ class GremlinEngineType_WRITE(Node):
             return None
         return coerce_str(getattr(self, "api_key", None))
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_GremlinEngineType_WRITE(info, pk):
@@ -563,6 +560,7 @@ register_type(
     GremlinEngineType_WRITE,
     model=GremlinEngine,
     get_node=_get_node_GremlinEngineType_WRITE,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -655,7 +653,7 @@ def _resolve_ExtractType_iteration_axis(root, info):
 
     Port of ExtractType.resolve_iteration_axis
     """
-    parent = root.parent_extract
+    parent = resolve_visible_fk(root, info, "parent_extract_id", "ExtractType")
     if parent is None:
         return None
     # Compare cheap signals first. Sets compared by PK to avoid hitting
@@ -677,10 +675,9 @@ def _resolve_ExtractType_full_iteration_list(root, info):
 
     Port of ExtractType.resolve_full_iteration_list
     """
-    # Permission filter is handled by ExtractService for the
-    # individual iteration view; here we return all direct children
-    # (FK is set, parent is visible by definition).
-    return root.iterations.all().order_by("created", "id")
+    return apply_type_get_queryset("ExtractType", root.iterations.all(), info).order_by(
+        "created", "id"
+    )
 
 
 @strawberry.type(name="ExtractType")
@@ -744,7 +741,12 @@ class ExtractType(Node):
     def name(self, info: strawberry.Info) -> str:
         return coerce_str(getattr(self, "name", None))
 
-    fieldset: FieldsetType = strawberry.field(name="fieldset", default=None)
+    @strawberry.field(name="fieldset")
+    def fieldset(self, info: strawberry.Info) -> FieldsetType | None:
+        if hasattr(self, "_fieldset_visible"):
+            return self.fieldset if self._fieldset_visible else None
+        return resolve_visible_fk(self, info, "fieldset_id", "FieldsetType")
+
     created: datetime.datetime = strawberry.field(name="created", default=None)
     started: datetime.datetime | None = strawberry.field(name="started", default=None)
     finished: datetime.datetime | None = strawberry.field(name="finished", default=None)
@@ -753,9 +755,14 @@ class ExtractType(Node):
     def error(self, info: strawberry.Info) -> str | None:
         return coerce_str(getattr(self, "error", None))
 
-    corpus_action: None | (
-        Annotated[CorpusActionType, strawberry.lazy("config.graphql.agent_types")]
-    ) = strawberry.field(name="corpusAction", default=None)
+    @strawberry.field(name="corpusAction")
+    def corpus_action(
+        self, info: strawberry.Info
+    ) -> (
+        None
+        | Annotated[CorpusActionType, strawberry.lazy("config.graphql.agent_types")]
+    ):
+        return resolve_visible_fk(self, info, "corpus_action_id", "CorpusActionType")
 
     @strawberry.field(
         name="parentExtract",
@@ -1147,17 +1154,11 @@ class ExtractType(Node):
             node_type_name="DatacellType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="fullDatacellList")
     def full_datacell_list(
@@ -1246,7 +1247,15 @@ def _get_node_ExtractType(info, pk):
     return extract if has_perm else None
 
 
-register_type("ExtractType", ExtractType, model=Extract, get_node=_get_node_ExtractType)
+register_type(
+    "ExtractType",
+    ExtractType,
+    model=Extract,
+    get_node=_get_node_ExtractType,
+    get_queryset=lambda rows, info: rows.filter(
+        pk__in=extract_details(info.context.user)
+    ),
+)
 
 
 ExtractTypeConnection = make_connection_types(
@@ -1259,7 +1268,11 @@ def _resolve_FieldsetType_in_use(root, info):
 
     Returns True if the fieldset is used in any extract that has started.
     """
-    return root.extracts.filter(started__isnull=False).exists()
+    return (
+        apply_type_get_queryset("ExtractType", root.extracts.all(), info)
+        .filter(started__isnull=False)
+        .exists()
+    )
 
 
 def _resolve_FieldsetType_full_column_list(root, info):
@@ -1500,17 +1513,11 @@ class FieldsetType(Node):
             node_type_name="ExtractType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(
         name="inUse",
@@ -1535,20 +1542,20 @@ class FieldsetType(Node):
 
 
 def _get_node_FieldsetType(info, pk):
-    """Permission-aware node resolution for the singular ``fieldset(id:)``
-    field (IDOR guard). Returns None when absent OR not visible, matching the
-    graphene ``BaseService.get_or_none`` resolver; without it
-    ``get_node_from_global_id`` would fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single FieldsetType through its visibility policy."""
     if pk is None:
         return None
-    return BaseService.get_or_none(
-        Fieldset, pk, info.context.user, request=info.context
-    )
+    return fieldset_details(info.context.user).filter(pk=pk).first()
 
 
 register_type(
-    "FieldsetType", FieldsetType, model=Fieldset, get_node=_get_node_FieldsetType
+    "FieldsetType",
+    FieldsetType,
+    model=Fieldset,
+    get_node=_get_node_FieldsetType,
+    get_queryset=lambda rows, info: rows.filter(
+        pk__in=fieldset_details(info.context.user)
+    ),
 )
 
 
@@ -1577,7 +1584,9 @@ class ColumnType(Node):
     def name(self, info: strawberry.Info) -> str:
         return coerce_str(getattr(self, "name", None))
 
-    fieldset: FieldsetType = strawberry.field(name="fieldset", default=None)
+    @strawberry.field(name="fieldset")
+    def fieldset(self, info: strawberry.Info) -> FieldsetType | None:
+        return resolve_visible_fk(self, info, "fieldset_id", "FieldsetType")
 
     @strawberry.field(name="query")
     def query(self, info: strawberry.Info) -> str | None:
@@ -1680,31 +1689,27 @@ class ColumnType(Node):
             node_type_name="DatacellType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_ColumnType(info, pk):
-    """Permission-aware node resolution for the singular ``column(id:)`` field
-    (IDOR guard). Returns None when absent OR not visible, matching the graphene
-    ``BaseService.get_or_none`` resolver; without it ``get_node_from_global_id``
-    would fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single ColumnType through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(Column, pk, info.context.user, request=info.context)
 
 
-register_type("ColumnType", ColumnType, model=Column, get_node=_get_node_ColumnType)
+register_type(
+    "ColumnType",
+    ColumnType,
+    model=Column,
+    get_node=_get_node_ColumnType,
+    get_queryset=visible_model_queryset,
+)
 
 
 ColumnTypeConnection = make_connection_types(
@@ -1717,7 +1722,7 @@ def _resolve_DatacellType_full_source_list(root, info):
 
     Port of DatacellType.resolve_full_source_list
     """
-    return root.sources.all()
+    return apply_type_get_queryset("AnnotationType", root.sources.all(), info)
 
 
 @strawberry.type(name="DatacellType")
@@ -1737,7 +1742,16 @@ class DatacellType(Node):
     def extract(self, info: strawberry.Info) -> ExtractType | None:
         return resolve_visible_fk(self, info, "extract_id", "ExtractType")
 
-    column: ColumnType = strawberry.field(name="column", default=None)
+    @strawberry.field(name="column")
+    def column(self, info: strawberry.Info) -> ColumnType | None:
+        if hasattr(self, "_column_visible"):
+            return self.column if self._column_visible else None
+        return (
+            cell_columns(info.context.user)
+            .filter(pk=getattr(self, "column_id", None))
+            .first()
+        )
+
     document: Annotated[
         DocumentType, strawberry.lazy("config.graphql.document_types")
     ] = strawberry.field(name="document", default=None)
@@ -1929,17 +1943,11 @@ class DatacellType(Node):
             node_type_name="DocumentAnalysisRowType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="fullSourceList")
     def full_source_list(
@@ -1959,21 +1967,22 @@ class DatacellType(Node):
 
 
 def _get_node_DatacellType(info, pk):
-    """Permission-aware node resolution for the singular ``datacell(id:)`` field
-    (IDOR guard). The graphene resolver used ``BaseService.get_or_none(Datacell,
-    ...)``; returns None when absent OR not visible so extraction results no
-    longer leak across corpora/documents the caller cannot access. Without this
-    hook, ``get_node_from_global_id`` falls back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single DatacellType through its visibility policy."""
     if pk is None:
         return None
-    return BaseService.get_or_none(
-        Datacell, pk, info.context.user, request=info.context
+    return (
+        datacell_details(Datacell.objects.all(), info.context.user)
+        .filter(pk=pk)
+        .first()
     )
 
 
 register_type(
-    "DatacellType", DatacellType, model=Datacell, get_node=_get_node_DatacellType
+    "DatacellType",
+    DatacellType,
+    model=Datacell,
+    get_node=_get_node_DatacellType,
+    get_queryset=lambda rows, info: datacell_details(rows, info.context.user),
 )
 
 
@@ -2030,9 +2039,14 @@ class AnalysisType(Node):
     ) -> None | (Annotated[CorpusType, strawberry.lazy("config.graphql.corpus_types")]):
         return resolve_visible_fk(self, info, "analyzed_corpus_id", "CorpusType")
 
-    corpus_action: None | (
-        Annotated[CorpusActionType, strawberry.lazy("config.graphql.agent_types")]
-    ) = strawberry.field(name="corpusAction", default=None)
+    @strawberry.field(name="corpusAction")
+    def corpus_action(
+        self, info: strawberry.Info
+    ) -> (
+        None
+        | Annotated[CorpusActionType, strawberry.lazy("config.graphql.agent_types")]
+    ):
+        return resolve_visible_fk(self, info, "corpus_action_id", "CorpusActionType")
 
     @strawberry.field(name="importLog")
     def import_log(self, info: strawberry.Info) -> str | None:
@@ -2667,17 +2681,11 @@ class AnalysisType(Node):
             },
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
     @strawberry.field(name="fullAnnotationList")
     def full_annotation_list(
@@ -2715,7 +2723,13 @@ def _get_node_AnalysisType(info, pk):
 
 
 register_type(
-    "AnalysisType", AnalysisType, model=Analysis, get_node=_get_node_AnalysisType
+    "AnalysisType",
+    AnalysisType,
+    model=Analysis,
+    get_node=_get_node_AnalysisType,
+    get_queryset=lambda rows, info: rows.filter(
+        pk__in=analysis_details(info.context.user)
+    ),
 )
 
 
@@ -2791,25 +2805,15 @@ class GremlinEngineType_READ(Node):
             node_type_name="AnalyzerType",
         )
 
-    @strawberry.field(name="myPermissions")
-    def my_permissions(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_my_permissions(self, info)
+    my_permissions = core_permissions.my_permissions_field()
 
-    @strawberry.field(name="isPublished")
-    def is_published(self, info: strawberry.Info) -> bool | None:
-        return core_permissions.resolve_is_published(self, info)
+    is_published = core_permissions.is_published_field()
 
-    @strawberry.field(name="objectSharedWith")
-    def object_shared_with(self, info: strawberry.Info) -> GenericScalar | None:
-        return core_permissions.resolve_object_shared_with(self, info)
+    object_shared_with = core_permissions.object_shared_with_field()
 
 
 def _get_node_GremlinEngineType_READ(info, pk):
-    """Permission-aware node resolution for the singular ``gremlinEngine(id:)``
-    field (IDOR guard). Mirrors the graphene ``BaseService.get_or_none(
-    GremlinEngine, ...)`` resolver; without it ``get_node_from_global_id`` would
-    fall back to an UNFILTERED ``.get(pk=pk)``.
-    """
+    """Resolve a single GremlinEngineType_READ through its visibility policy."""
     if pk is None:
         return None
     return BaseService.get_or_none(
@@ -2822,6 +2826,7 @@ register_type(
     GremlinEngineType_READ,
     model=GremlinEngine,
     get_node=_get_node_GremlinEngineType_READ,
+    get_queryset=visible_model_queryset,
 )
 
 

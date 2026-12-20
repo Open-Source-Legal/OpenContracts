@@ -27,7 +27,7 @@ User = get_user_model()
 
 
 def package_corpus_for_export(
-    corpus: Corpus, v2_format: bool = False
+    corpus: Corpus, *, user, v2_format: bool = False
 ) -> OpenContractCorpusType | OpenContractCorpusV2Type | None:
     try:
 
@@ -40,6 +40,12 @@ def package_corpus_for_export(
             Path(corpus.icon.name).name if corpus.icon and corpus.icon.name else ""
         )
 
+        labelset = corpus.label_set
+        labelset_id = (
+            str(labelset.pk)
+            if labelset and labelset.user_can(user, PermissionTypes.READ)
+            else ""
+        )
         if v2_format:
             v2_export: OpenContractCorpusV2Type = {
                 "id": corpus.id,
@@ -47,8 +53,8 @@ def package_corpus_for_export(
                 "description": corpus.description,
                 "icon_name": icon_basename,
                 "icon_data": base64_encoded_icon,
-                "creator": corpus.creator.email,
-                "label_set": str(corpus.label_set.id) if corpus.label_set else "",
+                "creator": corpus.creator.slug or "" if corpus.creator else "",
+                "label_set": labelset_id,
                 "slug": corpus.slug,
                 "post_processors": corpus.post_processors or [],
                 "preferred_embedder": corpus.preferred_embedder,
@@ -64,8 +70,8 @@ def package_corpus_for_export(
             "description": corpus.description,
             "icon_name": icon_basename,
             "icon_data": base64_encoded_icon,
-            "creator": corpus.creator.email,
-            "label_set": str(corpus.label_set.id) if corpus.label_set else "",
+            "creator": corpus.creator.slug or "" if corpus.creator else "",
+            "label_set": labelset_id,
         }
         return v1_export
 
@@ -75,10 +81,23 @@ def package_corpus_for_export(
 
 
 def package_label_set_for_export(
-    labelset: LabelSet,
+    corpus: Corpus,
+    *,
+    user,
 ) -> OpenContractsLabelSetType | None:
     try:
-
+        labelset = corpus.label_set
+        if labelset is None or not labelset.user_can(user, PermissionTypes.READ):
+            # Re-import needs a container for visible labels even if the
+            # source vocabulary's own metadata is unavailable.
+            return {
+                "id": 0,
+                "title": f"{corpus.title} LabelSet",
+                "description": "",
+                "icon_name": "",
+                "icon_data": "",
+                "creator": "",
+            }
         if labelset.icon:
             base64_encoded_icon = base64.b64encode(labelset.icon.read()).decode("utf-8")
         else:
@@ -96,7 +115,7 @@ def package_label_set_for_export(
             "description": labelset.description,
             "icon_name": icon_basename,
             "icon_data": base64_encoded_icon,
-            "creator": labelset.creator.email,
+            "creator": labelset.creator.slug or "" if labelset.creator else "",
         }
         return export
 
@@ -121,8 +140,10 @@ def unpack_label_set_from_export(
     label_set = None
     try:
         icon_data = data["icon_data"] or ""
+        # A null name means no icon, as an empty one does: Django refuses to
+        # save a file whose name is None, and the label set would be lost.
         icon_file = turn_base64_encoded_file_to_django_content_file(
-            base64_string=icon_data, filename=data["icon_name"]
+            base64_string=icon_data, filename=data["icon_name"] or ""
         )
 
         if isinstance(user, int):
@@ -166,7 +187,8 @@ def unpack_corpus_from_export(
         icon_data_str = data["icon_data"] or ""
         icon_base64_string = icon_data_str.encode("utf-8")
         icon_data = base64.decodebytes(icon_base64_string)
-        icon_file = ContentFile(icon_data, name=data["icon_name"])
+        # A null name means no icon, as in unpack_label_set_from_export.
+        icon_file = ContentFile(icon_data, name=data["icon_name"] or "")
 
         # V2-only fields live on OpenContractCorpusV2Type. Detect the V2
         # variant via duck-typing on a representative key so the typed dict
@@ -198,8 +220,13 @@ def unpack_corpus_from_export(
             if "allow_comments" in v2_data:
                 v2_fields["allow_comments"] = v2_data["allow_comments"]
 
-        if corpus_id:
-            corpus = Corpus.objects.get(id=corpus_id)
+        if corpus_id is not None:
+            from opencontractserver.shared.services.authorization.corpuses import (
+                import_destinations,
+            )
+
+            actor = User.objects.get(pk=user) if isinstance(user, int) else user
+            corpus = import_destinations(actor, annotated=True).get(pk=corpus_id)
             corpus.icon = icon_file
             corpus.title = data["title"]
             corpus.description = data["description"]
@@ -229,7 +256,8 @@ def unpack_corpus_from_export(
                     **base_fields,
                 )
 
-        set_permissions_for_obj_to_user(user, corpus, [PermissionTypes.ALL])
+            # Replacing the contents of an existing corpus never changes grants.
+            set_permissions_for_obj_to_user(user, corpus, [PermissionTypes.ALL])
 
     except Exception as e:
         logger.error(f"unpack_corpus_from_export() - Unable to unpack corpus: {e}")

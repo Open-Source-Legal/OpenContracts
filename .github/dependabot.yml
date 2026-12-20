@@ -114,3 +114,10 @@ updates:
       tiptap:
         patterns:
           - "@tiptap/*"
+      # @os-legal/caml and @os-legal/caml-react are released together, and
+      # the `resolutions` entry for @os-legal/caml must follow the same
+      # release. See docs/development/dependency_pinning.md.
+      os-legal-caml:
+        patterns:
+          - "@os-legal/caml"
+          - "@os-legal/caml-react"

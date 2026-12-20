@@ -467,6 +467,7 @@ class TestEmbeddingTask(unittest.TestCase):
         mock_embedder_instance.is_multimodal = False
         mock_embedder_instance.supports_images = False
         test_vector = [0.1, 0.2, 0.3]
+        mock_embedder_instance.vector_size = len(test_vector)
         mock_embedder_instance.embed_text.return_value = test_vector
 
         mock_embedder_class = MagicMock(return_value=mock_embedder_instance)
@@ -541,6 +542,7 @@ class TestEmbeddingTask(unittest.TestCase):
         mock_default_embedder_instance.is_multimodal = False
         mock_default_embedder_instance.supports_images = False
         default_vector = [0.1, 0.2, 0.3]
+        mock_default_embedder_instance.vector_size = len(default_vector)
         mock_default_embedder_instance.embed_text.return_value = default_vector
         mock_default_embedder_class = MagicMock(
             return_value=mock_default_embedder_instance
@@ -552,6 +554,7 @@ class TestEmbeddingTask(unittest.TestCase):
         mock_corpus_embedder_instance.is_multimodal = False
         mock_corpus_embedder_instance.supports_images = False
         corpus_vector = [0.4, 0.5, 0.6]
+        mock_corpus_embedder_instance.vector_size = len(corpus_vector)
         mock_corpus_embedder_instance.embed_text.return_value = corpus_vector
         mock_corpus_embedder_class = MagicMock(
             return_value=mock_corpus_embedder_instance
@@ -628,6 +631,7 @@ class TestEmbeddingTask(unittest.TestCase):
         mock_embedder_instance.is_multimodal = False
         mock_embedder_instance.supports_images = False
         test_vector = [0.7, 0.8, 0.9]
+        mock_embedder_instance.vector_size = len(test_vector)
         mock_embedder_instance.embed_text.return_value = test_vector
 
         mock_embedder_class = MagicMock(return_value=mock_embedder_instance)
@@ -676,6 +680,7 @@ class TestMultimodalEmbeddingTask(unittest.TestCase):
         mock_embedder.supports_images = True
 
         test_vector = [0.5] * 768
+        mock_embedder.vector_size = len(test_vector)
         mock_multimodal_embed.return_value = test_vector
 
         result = _create_embedding_for_annotation(
@@ -713,6 +718,7 @@ class TestMultimodalEmbeddingTask(unittest.TestCase):
         mock_embedder.supports_images = False
 
         test_vector = [0.1] * 768
+        mock_embedder.vector_size = len(test_vector)
         mock_embedder.embed_text.return_value = test_vector
 
         result = _create_embedding_for_annotation(
@@ -789,6 +795,7 @@ class TestMultimodalEmbeddingTask(unittest.TestCase):
         mock_embedder.supports_images = True
 
         test_vector = [0.5] * 768
+        mock_embedder.vector_size = len(test_vector)
         mock_multimodal_embed.return_value = test_vector
 
         result = _create_embedding_for_annotation(
@@ -829,6 +836,7 @@ class TestMultimodalEmbeddingTask(unittest.TestCase):
         mock_embedder.supports_images = True
 
         test_vector = [0.2] * 768
+        mock_embedder.vector_size = len(test_vector)
         mock_embedder.embed_text.return_value = test_vector
 
         # Make multimodal embedding fail
@@ -871,6 +879,7 @@ class TestMultimodalEmbeddingTask(unittest.TestCase):
         mock_embedder.supports_images = True
 
         test_vector = [0.3] * 768
+        mock_embedder.vector_size = len(test_vector)
         mock_embedder.embed_text.return_value = test_vector
 
         result = _create_embedding_for_annotation(
@@ -902,6 +911,7 @@ class TestMultimodalEmbeddingTask(unittest.TestCase):
         mock_embedder.supports_images = True
 
         test_vector = [0.4] * 768
+        mock_embedder.vector_size = len(test_vector)
         mock_embedder.embed_text.return_value = test_vector
 
         result = _create_embedding_for_annotation(
@@ -1554,6 +1564,7 @@ class TestEmbedRelationship(unittest.TestCase):
         mock_rel.id = 3
         mock_rel.add_embedding.return_value = None
         mock_embedder = MagicMock()
+        mock_embedder.vector_size = 4
         mock_embedder.embed_text.return_value = [0.1] * 4
 
         result = _embed_relationship(
@@ -1577,6 +1588,7 @@ class TestEmbedRelationship(unittest.TestCase):
         mock_embedding.pk = 99
         mock_rel.add_embedding.return_value = mock_embedding
         mock_embedder = MagicMock()
+        mock_embedder.vector_size = 4
         mock_embedder.embed_text.return_value = [0.2] * 4
 
         result = _embed_relationship(
@@ -1600,7 +1612,8 @@ class TestEmbedRelationship(unittest.TestCase):
         mock_rel.id = 5
         mock_rel.add_embedding.return_value = MagicMock(pk=1)
         mock_embedder = MagicMock()
-        mock_embedder.embed_text.return_value = [0.0] * 4
+        mock_embedder.vector_size = 4
+        mock_embedder.embed_text.return_value = [0.1] * 4
 
         result = _embed_relationship(mock_rel, mock_embedder, "embedder.path")
 
@@ -1620,7 +1633,8 @@ class TestEmbedRelationship(unittest.TestCase):
         mock_rel.id = 6
         mock_rel.add_embedding.return_value = MagicMock(pk=1)
         mock_embedder = MagicMock()
-        mock_embedder.embed_text.return_value = [0.0] * 4
+        mock_embedder.vector_size = 4
+        mock_embedder.embed_text.return_value = [0.1] * 4
 
         result = _embed_relationship(
             mock_rel,
@@ -1708,6 +1722,7 @@ class TestCalculateEmbeddingsForRelationshipBatch(unittest.TestCase):
         mock_synth.side_effect = lambda rel: f"relationship text {rel.pk}"
 
         mock_embedder = MagicMock()
+        mock_embedder.vector_size = 384
         mock_embedder.embed_max_concurrent_sub_batches = 1
         mock_embedder.api_batch_size = 100
         mock_embedder.embed_texts_batch.return_value = [
@@ -1760,6 +1775,7 @@ class TestCalculateEmbeddingsForRelationshipBatch(unittest.TestCase):
         mock_synth.side_effect = ["one", "   ", "three", "four"]
 
         mock_embedder = MagicMock()
+        mock_embedder.vector_size = 384
         mock_embedder.embed_max_concurrent_sub_batches = 1
         mock_embedder.api_batch_size = 2
         mock_embedder.embed_texts_batch.side_effect = [

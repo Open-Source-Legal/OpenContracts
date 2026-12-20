@@ -485,7 +485,7 @@ class TestCorpusAnnotationsQueryEdgeCases(TestCase):
         self.assertIn(self.user_annotation, result)
 
     def test_user_with_corpus_access_but_no_document_access(self):
-        """User with corpus access but no visible documents sees nothing."""
+        """Current members supply both ordinary and shared structural annotations."""
         # Create a user with corpus access but no document access
         limited_user = User.objects.create_user(
             username="limited", email="limited@test.com", password="test123"
@@ -500,8 +500,9 @@ class TestCorpusAnnotationsQueryEdgeCases(TestCase):
             user=limited_user,
         )
 
-        # No visible documents = no annotations
-        self.assertEqual(result.count(), 0)
+        self.assertCountEqual(
+            result, [self.user_annotation, self.structural_annotation]
+        )
 
 
 class TestSearchCorpusAnnotationText(TestCase):

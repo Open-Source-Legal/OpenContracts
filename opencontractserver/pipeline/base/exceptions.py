@@ -5,23 +5,6 @@ These exceptions provide structured error handling with metadata about
 whether errors are transient (retryable) or permanent.
 """
 
-from opencontractserver.constants.document_processing import (
-    TRANSIENT_HTTP_CLIENT_ERROR_STATUSES,
-)
-
-
-def is_transient_http_status(status_code: int) -> bool:
-    """
-    Whether an HTTP error status from a pipeline service may succeed on retry.
-
-    4xx means the request itself was rejected, so retrying cannot help, except
-    for the capacity/timing statuses in ``TRANSIENT_HTTP_CLIENT_ERROR_STATUSES``
-    (408, 429). 5xx and anything else are transient.
-    """
-    if 400 <= status_code < 500:
-        return status_code in TRANSIENT_HTTP_CLIENT_ERROR_STATUSES
-    return True
-
 
 class DocumentParsingError(Exception):
     """
@@ -82,30 +65,6 @@ class FileConversionError(Exception):
     def __init__(self, message: str, is_transient: bool = True):
         """
         Initialize the FileConversionError.
-
-        Args:
-            message: Human-readable error description.
-            is_transient: If True, the error might succeed on retry (default: True).
-                         If False, retrying will not help.
-        """
-        super().__init__(message)
-        self.is_transient = is_transient
-
-
-class DocumentThumbnailError(Exception):
-    """
-    Raised when thumbnail generation fails.
-
-    This exception is separate from parsing errors since thumbnail generation
-    is typically less critical and may have different retry behavior.
-
-    Attributes:
-        is_transient: Whether the error might succeed on retry.
-    """
-
-    def __init__(self, message: str, is_transient: bool = True):
-        """
-        Initialize the DocumentThumbnailError.
 
         Args:
             message: Human-readable error description.

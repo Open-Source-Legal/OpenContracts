@@ -55,6 +55,9 @@ class ConversationMutationsTestCase(TestCase):
             description="Test document for threads",
             creator=self.user,
         )
+        self.document, _, _ = self.corpus.add_document(
+            document=self.document, user=self.user
+        )
         set_permissions_for_obj_to_user(
             self.user, self.document, [PermissionTypes.CRUD, PermissionTypes.READ]
         )

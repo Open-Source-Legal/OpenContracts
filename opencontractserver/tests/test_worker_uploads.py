@@ -32,9 +32,11 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.tests.embedding_fixtures import PATH as WORKER_EMBEDDER
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.worker_uploads.auth import WORKER_AUTH_PREFIX
+from opencontractserver.worker_uploads.embeddings import verify_worker_embeddings
 from opencontractserver.worker_uploads.models import (
     CorpusAccessToken,
     UploadStatus,
@@ -47,6 +49,7 @@ from opencontractserver.worker_uploads.serializers import (
 )
 
 User = get_user_model()
+PINNED = {WORKER_EMBEDDER: "deployed-v2"}
 
 pytestmark = pytest.mark.django_db
 
@@ -611,6 +614,7 @@ class TestWorkerUploadEndpoint(TestCase):
 # ============================================================================
 
 
+@override_settings(EMBEDDING_MODEL_REVISIONS=PINNED)
 class TestWorkerUploadSerializer(TestCase):
     """Test serializer validation, especially embedding dimension checks."""
 
@@ -647,7 +651,11 @@ class TestWorkerUploadSerializer(TestCase):
 
     def test_embeddings_doc_embedding_not_list_rejected(self):
         meta = _make_metadata(
-            embeddings={"embedder_path": "test", "document_embedding": "bad"}
+            embeddings={
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
+                "document_embedding": "bad",
+            }
         )
         valid, _ = self._validate(meta)
         self.assertFalse(valid)
@@ -655,7 +663,8 @@ class TestWorkerUploadSerializer(TestCase):
     def test_embeddings_doc_embedding_non_numeric_rejected(self):
         meta = _make_metadata(
             embeddings={
-                "embedder_path": "test",
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
                 "document_embedding": ["a", "b", "c"] + [0.0] * 381,
             }
         )
@@ -666,19 +675,54 @@ class TestWorkerUploadSerializer(TestCase):
         """500-float vector should be rejected (not a supported dimension)."""
         meta = _make_metadata(
             embeddings={
-                "embedder_path": "test",
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
                 "document_embedding": [0.1] * 500,
             }
         )
+        with self.assertRaisesRegex(ValueError, "unsupported dimension"):
+            verify_worker_embeddings(meta["embeddings"])
         valid, errors = self._validate(meta)
         self.assertFalse(valid)
-        self.assertIn("unsupported dimension", str(errors).lower())
+        self.assertEqual(errors["metadata"], ["Invalid embeddings payload."])
+
+    def test_precomputed_vectors_require_matching_provenance(self):
+        payload = {"embedder_path": WORKER_EMBEDDER, "document_embedding": [0.1] * 384}
+        for identity in (None, "", "wrong"):
+            with self.subTest(identity=identity):
+                embeddings = {**payload, "model_identity": identity}
+                with self.assertRaisesRegex(ValueError, "model_identity"):
+                    verify_worker_embeddings(embeddings)
+                valid, errors = self._validate(_make_metadata(embeddings=embeddings))
+                self.assertFalse(valid)
+                self.assertEqual(errors["metadata"], ["Invalid embeddings payload."])
+        with override_settings(EMBEDDING_MODEL_REVISIONS={}):
+            valid, _ = self._validate(
+                _make_metadata(embeddings={**payload, "model_identity": "deployed-v2"})
+            )
+            self.assertFalse(valid)
+
+    def test_invalid_sibling_rejects_entire_precomputed_payload(self):
+        for vector in ([0.1] * 768, [0.0] * 384, [float("inf")] * 384, [True] * 384):
+            with self.subTest(first=vector[0]):
+                valid, _ = self._validate(
+                    _make_metadata(
+                        embeddings={
+                            "embedder_path": WORKER_EMBEDDER,
+                            "model_identity": "deployed-v2",
+                            "document_embedding": [0.2] * 384,
+                            "annotation_embeddings": {"a": vector},
+                        }
+                    )
+                )
+                self.assertFalse(valid)
 
     def test_embeddings_supported_dimension_accepted(self):
         """384-float vector should be accepted."""
         meta = _make_metadata(
             embeddings={
-                "embedder_path": "test",
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
                 "document_embedding": [0.1] * 384,
             }
         )
@@ -688,7 +732,8 @@ class TestWorkerUploadSerializer(TestCase):
     def test_annotation_embeddings_non_dict_rejected(self):
         meta = _make_metadata(
             embeddings={
-                "embedder_path": "test",
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
                 "annotation_embeddings": "not a dict",
             }
         )
@@ -698,7 +743,8 @@ class TestWorkerUploadSerializer(TestCase):
     def test_annotation_embedding_unsupported_dimension(self):
         meta = _make_metadata(
             embeddings={
-                "embedder_path": "test",
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
                 "annotation_embeddings": {"a1": [0.1] * 500},
             }
         )
@@ -708,7 +754,8 @@ class TestWorkerUploadSerializer(TestCase):
     def test_annotation_embedding_not_list_rejected(self):
         meta = _make_metadata(
             embeddings={
-                "embedder_path": "test",
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
                 "annotation_embeddings": {"a1": "bad"},
             }
         )
@@ -718,7 +765,8 @@ class TestWorkerUploadSerializer(TestCase):
     def test_annotation_embedding_non_numeric_rejected(self):
         meta = _make_metadata(
             embeddings={
-                "embedder_path": "test",
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
                 "annotation_embeddings": {"a1": ["x"] * 384},
             }
         )
@@ -830,9 +878,8 @@ class TestBatchProcessor(TestCase):
         self.assertEqual(source.processing_finished, corpus_doc.processing_finished)
         self.assertIsNotNone(corpus_doc.processing_finished)
 
-    def test_unavailable_embedding_provenance_does_not_fail_the_upload_receipt(self):
+    def test_unavailable_provider_at_publication_fails_the_staged_upload(self):
         from opencontractserver.documents.models import PipelineSettings
-        from opencontractserver.documents.readiness import assess_document
         from opencontractserver.worker_uploads.tasks import process_pending_uploads
 
         path = "opencontractserver.pipeline.embedders.test_embedder.TestEmbedder"
@@ -850,13 +897,10 @@ class TestBatchProcessor(TestCase):
         with override_settings(EMBEDDING_MODEL_REVISIONS={path: "deployed-v2"}):
             result = process_pending_uploads.apply().get()
             upload.refresh_from_db()
-            self.assertEqual(result["succeeded"], 1)
-            self.assertEqual(upload.status, UploadStatus.COMPLETED)
-            embedding = Embedding.objects.get(document=upload.result_document)
-            self.assertEqual(embedding.configuration, "")
-            readiness = assess_document(upload.result_document, self.corpus)
-            self.assertEqual(readiness["state"], "unavailable")
-            self.assertIn("embedder_unavailable", readiness["reasons"])
+            self.assertEqual(result["failed"], 1)
+            self.assertEqual(upload.status, UploadStatus.FAILED)
+            self.assertIsNone(upload.result_document_id)
+            self.assertFalse(Embedding.objects.filter(embedder_path=path).exists())
 
     def test_created_document_owned_by_corpus_creator(self):
         """Documents created by worker uploads are owned by the corpus creator."""
@@ -929,6 +973,7 @@ class TestBatchProcessor(TestCase):
         # The filename stored in the pdf_file field should be sanitized
         self.assertNotIn("..", doc.pdf_file.name)
 
+    @override_settings(EMBEDDING_MODEL_REVISIONS=PINNED)
     def test_embeddings_stored(self):
         """Pre-computed embeddings are stored in the Embedding table."""
         from opencontractserver.worker_uploads.tasks import process_pending_uploads
@@ -955,7 +1000,8 @@ class TestBatchProcessor(TestCase):
                 }
             ],
             embeddings={
-                "embedder_path": "test/embedder-384",
+                "embedder_path": WORKER_EMBEDDER,
+                "model_identity": "deployed-v2",
                 "document_embedding": [0.1] * 384,
                 "annotation_embeddings": {
                     "annot-1": [0.2] * 384,
@@ -979,7 +1025,7 @@ class TestBatchProcessor(TestCase):
         # Check document embedding was stored
         doc_embeddings = Embedding.objects.filter(
             document=upload.result_document,
-            embedder_path="test/embedder-384",
+            embedder_path=WORKER_EMBEDDER,
         )
         self.assertEqual(doc_embeddings.count(), 1)
         self.assertIsNotNone(doc_embeddings.first().vector_384)
@@ -987,9 +1033,13 @@ class TestBatchProcessor(TestCase):
         # Check annotation embedding was stored
         annot_embeddings = Embedding.objects.filter(
             annotation__document=upload.result_document,
-            embedder_path="test/embedder-384",
+            embedder_path=WORKER_EMBEDDER,
         )
         self.assertEqual(annot_embeddings.count(), 1)
+        self.assertTrue(annot_embeddings.get().configuration)
+        self.assertEqual(
+            doc_embeddings.get().configuration, annot_embeddings.get().configuration
+        )
 
     def test_process_upload_with_target_folder_path(self):
         """Uploads with target_folder_path create folders and assign the document."""
@@ -1065,24 +1115,23 @@ class TestBatchProcessor(TestCase):
         self.assertEqual(upload.status, UploadStatus.FAILED)
         self.assertIn("inactive", upload.error_message)
 
-    def test_embeddings_with_empty_embedder_path_skipped(self):
-        """Embeddings with empty embedder_path are skipped by _store_embeddings."""
+    def test_staged_payload_is_revalidated_before_storage(self):
         from opencontractserver.worker_uploads.tasks import _store_embeddings
 
-        # Test the internal function directly since the serializer now
-        # rejects empty embedder_path at upload time. This guard remains
-        # for robustness if metadata is modified post-staging.
-        _store_embeddings(
-            embeddings_data={
-                "embedder_path": "",
-                "document_embedding": [0.1] * 384,
-            },
-            corpus_doc=None,
-            annot_id_map={},
-            user=self.admin,
-        )
-        # No embeddings created (empty embedder_path triggers early return)
-        self.assertEqual(Embedding.objects.filter(embedder_path="").count(), 0)
+        payload = {
+            "embedder_path": WORKER_EMBEDDER,
+            "model_identity": "deployed-v2",
+            "document_embedding": [0.1] * 384,
+        }
+        with override_settings(EMBEDDING_MODEL_REVISIONS=PINNED):
+            WorkerDocumentUploadSerializer().validate_metadata(
+                json.dumps(_make_metadata(embeddings=payload))
+            )
+        with override_settings(
+            EMBEDDING_MODEL_REVISIONS={WORKER_EMBEDDER: "deployed-v3"}
+        ), self.assertRaisesRegex(ValueError, "model_identity"):
+            _store_embeddings(payload, None, {}, self.admin)
+        self.assertFalse(Embedding.objects.exists())
 
     def test_staging_file_cleanup_failure_does_not_break(self):
         """Failure to delete staging file after processing doesn't crash."""
@@ -1743,8 +1792,8 @@ def _structural_metadata(with_embeddings: bool = False, **overrides):
     )
     if with_embeddings:
         meta["embeddings"] = {
-            "embedder_path": "opencontractserver.pipeline.embedders."
-            "sent_transformer_microservice.MicroserviceEmbedder",
+            "embedder_path": WORKER_EMBEDDER,
+            "model_identity": "deployed-v2",
             "document_embedding": list(_VEC),
             "annotation_embeddings": {"c0_sec-1": list(_VEC), "c0_txt-1": list(_VEC)},
         }
@@ -2037,6 +2086,7 @@ class TestWorkerUploadFidelity(TestCase):
         upload, _ = self._process(upload)
         self.assertEqual(upload.status, UploadStatus.FAILED)
 
+    @override_settings(EMBEDDING_MODEL_REVISIONS=PINNED)
     def test_supplied_embeddings_suppress_server_dispatch(self):
         upload = self._stage(_structural_metadata(with_embeddings=True))
 

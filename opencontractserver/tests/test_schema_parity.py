@@ -26,7 +26,9 @@ from graphql import (
     GraphQLScalarType,
     GraphQLUnionType,
     build_schema,
+    parse,
     print_ast,
+    validate,
 )
 from graphql.utilities import get_default_value_ast
 
@@ -59,6 +61,27 @@ class SchemaParityTestCase(SimpleTestCase):
     """The served schema must be shape-identical to the golden SDL."""
 
     maxDiff = None
+
+    def test_tabula_razer_queries_match_served_schema(self) -> None:
+        from config.graphql.schema import schema
+        from oc_extract.sources import graphql as tabula_razer
+
+        for query in (
+            tabula_razer.FIELDSET_QUERY,
+            tabula_razer.EXTRACT_QUERY,
+            tabula_razer.CORPUS_DOCUMENTS_QUERY,
+            tabula_razer.CORPUS_ACCESS_QUERY,
+            tabula_razer.DOCUMENT_TEXT_QUERY,
+            tabula_razer.DOCUMENT_PAWLS_QUERY,
+            tabula_razer.ANNOTATIONS_QUERY,
+            tabula_razer.RELATIONSHIPS_QUERY,
+            *tabula_razer.RELATIONSHIP_ENDPOINTS_QUERIES.values(),
+            tabula_razer.DOCUMENT_RELATIONSHIPS_QUERY,
+            tabula_razer.SEMANTIC_SEARCH_QUERY,
+        ):
+            operation = parse(query)
+            with self.subTest(query=query.strip().splitlines()[0]):
+                self.assertEqual(validate(schema._schema, operation), [])
 
     def test_schema_matches_golden_sdl(self) -> None:
         golden = build_schema(GOLDEN_PATH.read_text())

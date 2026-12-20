@@ -354,13 +354,16 @@ class TestSyntheticConversion(SimpleTestCase):
     def test_partial_page_errors_warn_and_convert(self):
         payload = _payload(
             [([_item([_word("ok", 10, 10)])], [_block("paragraph", [0])])],
+            total_pages=2,
             page_errors=[{"page_num": 2, "message": "bad page"}],
         )
         with self.assertLogs(
             "opencontractserver.pipeline.parsers.liteparse_conversion", "WARNING"
         ) as logs:
             export = _convert(payload)
-        self.assertIn("bad page", "\n".join(logs.output))
+        self.assertIn("page 2", "\n".join(logs.output))
+        self.assertNotIn("bad page", "\n".join(logs.output))
+        self.assertEqual(export["page_count"], 2)
         self.assertEqual(len(export["labelled_text"]), 1)
 
     def test_errored_page_keeps_later_pages_aligned(self):
@@ -406,3 +409,31 @@ class TestSyntheticConversion(SimpleTestCase):
         self.assertEqual(
             [a["rawText"] for a in export["labelled_text"]], ["owned", "orphan"]
         )
+
+    def test_bad_page_metadata_is_a_permanent_error(self):
+        page: tuple[list, list] = ([], [])
+        for payload in (
+            _payload([]),
+            _payload([page], total_pages=10**9),
+            _payload([page], page_nums=[False]),
+            _payload([page], page_nums=[2]),
+            _payload([page, page], page_nums=[1, 1]),
+            _payload([page], page_errors=[None], total_pages=2),
+            _payload([([{}], [])]),
+            {**_payload([page]), "schema_version": True},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(
+                DocumentParsingError
+            ) as ctx:
+                _convert(payload)
+            self.assertFalse(ctx.exception.is_transient)
+
+    def test_skipped_rules_do_not_consume_words_and_listed_tokens_are_unique(self):
+        item = _item([_word("Unique", 10, 10)])
+        blocks = [
+            _block("rule", [0]),
+            _block("paragraph", [0, 0]),
+            _block("paragraph", [0]),
+        ]
+        export = _convert(_payload([([item], blocks)]))
+        self.assertEqual([a["rawText"] for a in export["labelled_text"]], ["Unique"])

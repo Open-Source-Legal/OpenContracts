@@ -1,25 +1,16 @@
 """Permission-annotation field resolvers (``myPermissions`` /
 ``isPublished`` / ``objectSharedWith``).
 
-Faithful port of
-``config.graphql.permissioning.permission_annotator.mixins
-.AnnotatePermissionsForReadMixin`` — the resolvers operate on the Django
-model instance (the GraphQL root object) and keep the same per-request
-caching contract the graphene middleware provided: the per-model
-permission map is memoised on ``info.context.permission_annotations``.
-Under graphene that map was eagerly populated by
-``PermissionAnnotatingMiddleware`` on every resolved model field; here it
-is populated lazily on first use, which preserves observable behaviour
-(same data, same query count for requests that read these fields) without
-a per-field middleware.
+Permission metadata is cached per actor and model on the request. Inherited
+rows use the parent and source policy, including in mutation payloads.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from django.conf import settings
+import strawberry
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
@@ -33,6 +24,12 @@ from opencontractserver.shared.prefetch_attrs import (
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 User = get_user_model()
+
+# Strawberry builds the wire scalar dynamically around Python object.
+if TYPE_CHECKING:
+    GenericScalar = object
+else:
+    from config.graphql.core.scalars import GenericScalar
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +130,22 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
             permissions.add(f"publish_{model_name}")
         return list(permissions)
 
+    if model_name in ("annotation", "relationship"):
+        from opencontractserver.shared.services.authorization.actions import (
+            INHERITED,
+            VERBS,
+        )
+        from opencontractserver.shared.services.authorization.annotations import (
+            row_rights,
+        )
+
+        rights = row_rights(instance, user, context)
+        return [
+            f"{VERBS[action]}_{model_name}"
+            for action in INHERITED
+            if rights.permits(action)
+        ]
+
     # Guardian-less models (creator-based, e.g. AnnotationLabel).
     if user is not None and not hasattr(
         instance, f"{model_name}userobjectpermission_set"
@@ -211,78 +224,62 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
 
 
 def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]:
-    """Port of ``AnnotatePermissionsForReadMixin.resolve_object_shared_with``.
+    """Only users allowed to manage sharing may enumerate collaborators."""
+    from opencontractserver.shared.services.base import BaseService
+    from opencontractserver.types.enums import PermissionTypes
 
-    NOTE: the graphene implementation looked up
-    ``permission_annotations.get("this_model_permission_id_map", {})`` on the
-    *outer* per-model map (keyed by ``app.model``), so the id→codename map was
-    always empty and any actually-shared object raised ``KeyError`` inside the
-    loop. That quirk is preserved deliberately — fixing it here would change
-    observable API behaviour relative to the graphene baseline.
-    """
-    values: list[dict[str, Any]] = []
-    anon_id = get_anonymous_user_id(info)
-    context = info.context
-
-    if context is not None and hasattr(context, "user"):
-        user = context.user
-        if anon_id is not None and user.id == anon_id:
-            return []
-
-    model_name = instance._meta.model_name
-    if not hasattr(instance, f"{model_name}userobjectpermission_set"):
+    user = getattr(info.context, "user", None)
+    grants = getattr(
+        instance, f"{instance._meta.model_name}userobjectpermission_set", None
+    )
+    if (
+        grants is None
+        or user is None
+        or not user.is_authenticated
+        or user.pk == get_anonymous_user_id(info)
+        or not hasattr(type(instance).objects, "user_can")
+        or not BaseService.user_has(instance, user, PermissionTypes.PERMISSION)
+    ):
         return []
 
-    try:
-        # Ensure the per-model annotation exists (the graphene middleware
-        # populated it for every resolved model field).
-        _annotations_for_model(info, instance)
-        permission_annotations = context.permission_annotations
-        this_model_permission_id_map = permission_annotations.get(
-            "this_model_permission_id_map", {}
+    collaborators: dict[int, dict[str, Any]] = {}
+    for user_id, slug, codename in grants.values_list(
+        "user_id", "user__slug", "permission__codename"
+    ):
+        entry = collaborators.setdefault(
+            user_id, {"id": user_id, "slug": slug, "permissions": []}
         )
-        user_permission_map: dict[int, dict[str, Any]] = {}
-        this_user_perms = getattr(instance, f"{model_name}userobjectpermission_set")
-
-        for perm in this_user_perms.select_related("user").all():
-            if perm.user_id in user_permission_map:
-                user_permission_map[perm.user_id]["permissions"][
-                    this_model_permission_id_map[perm.permission_id]
-                ] = this_model_permission_id_map[perm.permission_id]
-            else:
-                seed_permission = {
-                    this_model_permission_id_map[
-                        perm.permission_id
-                    ]: this_model_permission_id_map[perm.permission_id]
-                }
-                user_permission_map[perm.user_id] = {
-                    "id": perm.user_id,
-                    "slug": perm.user.slug,
-                    "permissions": seed_permission,
-                }
-
-        for value in user_permission_map.values():
-            values.append(
-                {
-                    "id": value["id"],
-                    "slug": value["slug"],
-                    "permissions": list(value["permissions"].values()),
-                }
-            )
-
-    except AttributeError as ae:
-        logger.error(f"resolve_shared_with - Attribute Error: {ae}")
-
-    return values
+        entry["permissions"].append(codename)
+    return list(collaborators.values())
 
 
 def resolve_is_published(instance: Any, info: Any) -> bool:
     """Port of ``AnnotatePermissionsForReadMixin.resolve_is_published``."""
-    from guardian.shortcuts import get_groups_with_perms
+    from opencontractserver.shared.services.authorization.standard import is_published
 
-    # ``attach_perms=False`` (the default) always returns a ``QuerySet[Group]``,
-    # but the stub's return type is the ``attach_perms=True`` ``dict`` union too.
-    groups = get_groups_with_perms(instance, attach_perms=False)
-    return (
-        groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1  # type: ignore[union-attr]
-    )
+    return is_published(instance)
+
+
+# Each type needs a fresh StrawberryField. Keep the typed resolver and wire
+# name together here so the per-type schema order and nullability stay stable.
+
+
+def my_permissions_field():
+    def my_permissions(root: Any, info: strawberry.Info) -> GenericScalar | None:
+        return resolve_my_permissions(root, info)
+
+    return strawberry.field(name="myPermissions", resolver=my_permissions)
+
+
+def is_published_field():
+    def is_published(root: Any, info: strawberry.Info) -> bool | None:
+        return resolve_is_published(root, info)
+
+    return strawberry.field(name="isPublished", resolver=is_published)
+
+
+def object_shared_with_field():
+    def object_shared_with(root: Any, info: strawberry.Info) -> GenericScalar | None:
+        return resolve_object_shared_with(root, info)
+
+    return strawberry.field(name="objectSharedWith", resolver=object_shared_with)

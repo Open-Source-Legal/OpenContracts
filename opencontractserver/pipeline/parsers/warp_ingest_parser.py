@@ -23,47 +23,31 @@ REST shape.
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Optional, cast
+from typing import Optional
 
-import requests
 from django.core.files.storage import default_storage
-from requests.exceptions import RequestException
+from doc_chipper.constants import BYTES_PER_MEGABYTE
+from doc_chipper.parsers.warp_ingest_parser import (
+    WarpIngestParser as ChipperWarpIngestParser,
+)
 
 from opencontractserver.constants.document_processing import (
+    PDF_MIME_TYPE,
     WARP_INGEST_PARSER_REQUEST_TIMEOUT_SECONDS,
 )
+from opencontractserver.pipeline.base.doc_chipper import DocChipperParser
 from opencontractserver.pipeline.base.exceptions import DocumentParsingError
 from opencontractserver.pipeline.base.file_types import FileTypeEnum
-from opencontractserver.pipeline.base.parser import BaseParser
 from opencontractserver.pipeline.base.settings_schema import (
     PipelineSetting,
     SettingType,
 )
 from opencontractserver.types.dicts import OpenContractDocExport
-from opencontractserver.utils.cloud import maybe_add_cloud_run_auth
-from opencontractserver.utils.parser_service_http import (
-    decode_parser_service_json,
-    parser_service_request_error,
-    safe_pdf_filename,
-)
 
 logger = logging.getLogger(__name__)
 
-# Header Warp-Ingest reads the API key from. We send the key here (rather than
-# ``Authorization: Bearer <key>``, which Warp-Ingest also accepts) so the
-# ``Authorization`` header stays free for a Google Cloud Run IAM id_token when
-# the service runs behind Cloud Run IAM (see ``maybe_add_cloud_run_auth``).
-WARP_INGEST_API_KEY_HEADER = "X-API-Key"
 
-# render_format the client requests: Warp-Ingest emits an OpenContractDocExport
-# directly under the ``result`` key for this value.
-WARP_INGEST_RENDER_FORMAT = "opencontracts"
-
-# Service name used in classified error messages.
-WARP_INGEST_SERVICE_NAME = "Warp-Ingest"
-
-
-class WarpIngestParser(BaseParser):
+class WarpIngestParser(DocChipperParser):
     """Parse PDFs via a Warp-Ingest microservice and return an OpenContractDocExport.
 
     Settings are loaded from the ``PipelineSettings`` database singleton (seeded
@@ -191,32 +175,12 @@ class WarpIngestParser(BaseParser):
             },
         )
 
-    def __init__(self, **kwargs):
-        """Initialize the Warp-Ingest REST parser with settings from PipelineSettings."""
-        super().__init__(**kwargs)  # Loads settings via PipelineComponentBase
-        s = self.settings if self.settings is not None else self.Settings()
-
-        self.service_url = s.service_url
-        self.api_key = s.api_key
-        self.request_timeout = s.request_timeout
-        self.use_cloud_run_iam_auth = s.use_cloud_run_iam_auth
-        self.apply_ocr = s.apply_ocr
-        self.disable_ocr = s.disable_ocr
-        self.semantic_units = s.semantic_units
-        self.include_images = s.include_images
-        self.max_file_size_mb = s.max_file_size_mb
-
-        logger.info(
-            f"WarpIngestParser initialized with service URL: {self.service_url}, "
-            f"apply_ocr={self.apply_ocr}, disable_ocr={self.disable_ocr}, "
-            f"semantic_units={self.semantic_units}, include_images={self.include_images}, "
-            f"max_file_size_mb={self.max_file_size_mb}"
-        )
+    chipper_class = ChipperWarpIngestParser
 
     def _parse_document_impl(
         self, user_id: int, doc_id: int, **all_kwargs
     ) -> Optional[OpenContractDocExport]:
-        """Send a PDF to the Warp-Ingest microservice and return the parsed export.
+        """Read the PDF from storage and send it to the Warp-Ingest service.
 
         Args:
             user_id: The ID of the user parsing the document.
@@ -224,14 +188,8 @@ class WarpIngestParser(BaseParser):
             **all_kwargs: Effective settings + call-time overrides
                 (``apply_ocr``, ``disable_ocr``, ``semantic_units``,
                 ``include_images``).
-
-        Returns:
-            OpenContractDocExport with structural annotations, relationships and
-            PAWLS tokens produced by Warp-Ingest.
         """
         from opencontractserver.documents.models import Document
-
-        logger.info(f"WarpIngestParser - Parsing doc {doc_id} for user {user_id}")
 
         document = Document.objects.get(pk=doc_id)
 
@@ -247,11 +205,13 @@ class WarpIngestParser(BaseParser):
         # POSTed in one request (no chunking), so reject oversized files using
         # the storage size metadata *before* reading the bytes in — an
         # over-limit file is never buffered at all. Fails permanently (no retry).
-        file_size_mb = default_storage.size(document.pdf_file.name) / (1024 * 1024)
-        if file_size_mb > self.max_file_size_mb:
+        settings = self.settings if self.settings is not None else self.Settings()
+        max_file_size_mb = settings.max_file_size_mb
+        file_size_mb = default_storage.size(document.pdf_file.name) / BYTES_PER_MEGABYTE
+        if file_size_mb > max_file_size_mb:
             raise DocumentParsingError(
                 f"PDF for document {doc_id} is {file_size_mb:.1f} MB, exceeding "
-                f"the {self.max_file_size_mb} MB Warp-Ingest limit. Adjust "
+                f"the {max_file_size_mb} MB Warp-Ingest limit. Adjust "
                 f"WARP_INGEST_MAX_FILE_SIZE_MB to raise it.",
                 is_transient=False,
             )
@@ -267,131 +227,6 @@ class WarpIngestParser(BaseParser):
         self, pdf_bytes: bytes, *, title: str = "", doc_id: int = 0, **all_kwargs
     ) -> OpenContractDocExport:
         """Parse raw PDF bytes without reading a Document or storage fields."""
-        # Resolve per-call overrides on top of the component settings.
-        apply_ocr = all_kwargs.get("apply_ocr", self.apply_ocr)
-        disable_ocr = all_kwargs.get("disable_ocr", self.disable_ocr)
-        semantic_units = all_kwargs.get("semantic_units", self.semantic_units)
-        include_images = all_kwargs.get("include_images", self.include_images)
-
-        # Warp-Ingest returns 422 when both are set; fail fast with a clear,
-        # non-transient message instead of round-tripping to the service.
-        if apply_ocr and disable_ocr:
-            raise DocumentParsingError(
-                f"WarpIngestParser misconfigured for document {doc_id}: "
-                "apply_ocr and disable_ocr are mutually exclusive.",
-                is_transient=False,
-            )
-
-        if len(pdf_bytes) > self.max_file_size_mb * 1024 * 1024:
-            raise DocumentParsingError(
-                f"PDF exceeds the {self.max_file_size_mb} MB Warp-Ingest limit. "
-                "Adjust WARP_INGEST_MAX_FILE_SIZE_MB to raise it.",
-                is_transient=False,
-            )
-
-        # A ``.pdf`` filename + explicit content type satisfy Warp-Ingest's
-        # media-type check (it returns 415 for non-PDF uploads).
-        filename = self._safe_pdf_filename(title, doc_id)
-
-        params = {
-            "render_format": WARP_INGEST_RENDER_FORMAT,
-            # Serialize as lowercase strings so FastAPI's bool coercion is
-            # unambiguous ("true"/"false").
-            "apply_ocr": str(apply_ocr).lower(),
-            "disable_ocr": str(disable_ocr).lower(),
-            "semantic_units": str(semantic_units).lower(),
-            "include_images": str(include_images).lower(),
-        }
-
-        headers: dict[str, str | bytes] = {}
-        if self.api_key:
-            headers[WARP_INGEST_API_KEY_HEADER] = self.api_key
-        # Attach a Cloud Run IAM id_token when the service runs behind Cloud Run
-        # IAM (or when forced). This sets ``Authorization``; the API key rides on
-        # its own ``X-API-Key`` header so the two never collide.
-        headers = maybe_add_cloud_run_auth(
-            self.service_url, headers, force=self.use_cloud_run_iam_auth
+        return self.parse_bytes_with_doc_chipper(
+            pdf_bytes, mime_type=PDF_MIME_TYPE, title=title, doc_id=doc_id, **all_kwargs
         )
-
-        logger.info(
-            f"Sending PDF (doc {doc_id}) to Warp-Ingest parser service: "
-            f"{self.service_url}"
-        )
-        try:
-            response = requests.post(
-                self.service_url,
-                params=params,
-                files={"file": (filename, pdf_bytes, "application/pdf")},
-                # ``requests`` types headers as MutableMapping[str, str | bytes];
-                # cast widens our narrower dict for the call (see docling parser).
-                headers=cast(Any, headers),
-                timeout=self.request_timeout,
-            )
-            response.raise_for_status()
-        except RequestException as e:
-            raise parser_service_request_error(
-                e,
-                service_name=WARP_INGEST_SERVICE_NAME,
-                service_url=self.service_url,
-                timeout=self.request_timeout,
-                doc_id=doc_id,
-            ) from e
-
-        payload = decode_parser_service_json(
-            response, service_name=WARP_INGEST_SERVICE_NAME, doc_id=doc_id
-        )
-
-        export = self._extract_export(payload, doc_id)
-
-        logger.info(
-            f"Successfully processed document {doc_id} through Warp-Ingest service "
-            f"({export.get('page_count')} pages, "
-            f"{len(export.get('labelled_text', []))} annotations, "
-            f"{len(export.get('relationships', []))} relationships)"
-        )
-        return export
-
-    # Multipart filename sanitizer (shared with the other whole-PDF REST
-    # clients); kept as a class attribute so call sites and tests use one name.
-    _safe_pdf_filename = staticmethod(safe_pdf_filename)
-
-    @staticmethod
-    def _extract_export(response_data: Any, doc_id: int) -> OpenContractDocExport:
-        """Pull the OpenContractDocExport out of a Warp-Ingest response.
-
-        Warp-Ingest wraps the export as ``{"page_dim": ..., "num_pages": ...,
-        "result": <OpenContractDocExport>}`` for ``render_format=opencontracts``.
-        We read ``result`` but fall back to the top-level body if a future API
-        revision returns the export unwrapped. Either way we run a lightweight
-        sanity check that the payload *resembles* an export — i.e. carries at
-        least one recognized export key (``content`` / ``pawls_file_content`` /
-        ``labelled_text``) — so an obviously-wrong body (e.g. an error envelope
-        with only ``page_dim``/``num_pages``) surfaces as a clear parse error
-        instead of a silently empty document. It is deliberately shallow:
-        ``save_parsed_data`` reads every field via ``.get()`` with defaults, so
-        it tolerates a partial export; this guard only distinguishes "an export"
-        from "not an export at all".
-
-        The export already uses the OpenContracts field names (snake_case
-        top-level keys, camelCase ``annotationLabel``/``rawText`` within
-        annotations), so no key normalization is required.
-        """
-        if not isinstance(response_data, dict):
-            raise DocumentParsingError(
-                f"Warp-Ingest returned a non-object response for document {doc_id}",
-                is_transient=False,
-            )
-
-        export = response_data.get("result", response_data)
-
-        if not isinstance(export, dict) or not any(
-            key in export for key in ("content", "pawls_file_content", "labelled_text")
-        ):
-            snippet = str(response_data)[:500]
-            raise DocumentParsingError(
-                f"Warp-Ingest response for document {doc_id} is missing the "
-                f"OpenContracts export payload. Response: {snippet}",
-                is_transient=False,
-            )
-
-        return cast(OpenContractDocExport, export)

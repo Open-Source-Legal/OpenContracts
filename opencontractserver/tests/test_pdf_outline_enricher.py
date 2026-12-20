@@ -16,7 +16,6 @@ from opencontractserver.constants.annotations import OC_SECTION_LABEL
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.enrichers.pdf_outline_enricher import (
     PdfOutlineEnricher,
-    _walk_outline,
 )
 from opencontractserver.tests.fixtures.pdf_generator import create_pdf_with_outline
 from opencontractserver.types.dicts import OpenContractDocExport, PawlsPagePythonType
@@ -423,37 +422,6 @@ class PdfOutlineEnricherTests(TestCase):
             self.assertLess(ref["tokenIndex"], token_count)
 
 
-class _FakeDest:
-    """Stand-in for a pypdf ``Destination`` carrying a plain title."""
-
-    def __init__(self, title: str):
-        self.title = title
-
-
-class _BadTitleDest:
-    """A ``Destination`` whose ``.title`` access raises (malformed object)."""
-
-    @property
-    def title(self) -> str:
-        raise RuntimeError("malformed destination title")
-
-
-class _FakeReader:
-    """Resolves destination page numbers from an identity map.
-
-    Items absent from the map raise — mimicking pypdf's behaviour for a
-    bookmark whose destination cannot be resolved to a page.
-    """
-
-    def __init__(self, page_for: dict[int, int]):
-        self._page_for = page_for
-
-    def get_destination_page_number(self, item) -> int:
-        if id(item) in self._page_for:
-            return self._page_for[id(item)]
-        raise ValueError("unresolvable destination")
-
-
 class PdfOutlineHelperTests(SimpleTestCase):
     """Unit tests for the module-level helper functions."""
 
@@ -484,38 +452,3 @@ class PdfOutlineHelperTests(SimpleTestCase):
             "ab", ["abc", "extraordinarilylongtokenword", "tail"], 0.99
         )
         self.assertIsNone(result)
-
-    def test_walk_outline_skips_bare_nested_lists(self):
-        """A bare nested list with no preceding Destination is skipped."""
-        outline: list = [[] for _ in range(3)]
-        nodes = _walk_outline(_FakeReader({}), outline, "enr_", 50, 10)
-        self.assertEqual(nodes, [])
-
-    def test_walk_outline_skips_duplicate_entries(self):
-        """The same Destination object appearing twice is only emitted once."""
-        dest = _FakeDest("Heading")
-        outline = [dest, dest]
-        reader = _FakeReader({id(dest): 0})
-        nodes = _walk_outline(reader, outline, "enr_", 50, 10)
-        self.assertEqual(len(nodes), 1)
-        self.assertEqual(nodes[0].title, "Heading")
-
-    def test_walk_outline_drops_malformed_title(self):
-        """A Destination whose title access raises is dropped, not fatal."""
-        bad = _BadTitleDest()
-        nodes = _walk_outline(_FakeReader({id(bad): 0}), [bad], "enr_", 50, 10)
-        self.assertEqual(nodes, [])
-
-    def test_walk_outline_drops_unresolvable_destination(self):
-        """A bookmark whose destination page cannot be resolved is dropped."""
-        dest = _FakeDest("Heading")
-        # Empty page map -> get_destination_page_number raises.
-        nodes = _walk_outline(_FakeReader({}), [dest], "enr_", 50, 10)
-        self.assertEqual(nodes, [])
-
-    def test_walk_outline_aborts_on_item_cap(self):
-        """A pathological outline is bounded by the processed-item cap."""
-        # max_entries=2 -> item_cap = 2 * 4 = 8; 9 non-emitting items trip it.
-        outline: list = [[] for _ in range(9)]
-        nodes = _walk_outline(_FakeReader({}), outline, "enr_", 2, 10)
-        self.assertEqual(nodes, [])

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 
 from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.extractor import Candidate
+from opencontractserver.utils.span_projection import fold_lookalikes
 
 logger = logging.getLogger(__name__)
 
@@ -234,7 +235,10 @@ class ReferenceResolver:
         doc_text: str,
         sections: list[SectionAnno] | None = None,
     ) -> Resolution:
-        heading = (cand.normalized_data.get("heading") or "").strip()
+        # The heading comes from the txt extract; OC_SECTION raw text comes
+        # from the parser. They can disagree on look-alikes such as ``’``, so
+        # compare folded (``fold_lookalikes`` keeps offsets).
+        heading = fold_lookalikes(cand.normalized_data.get("heading") or "").strip()
         res = Resolution(
             candidate=cand,
             source_document_id=source_doc_id,
@@ -243,19 +247,20 @@ class ReferenceResolver:
         )
         # 1. Prefer an OC_SECTION annotation whose text matches the heading.
         for sec in sections or []:
-            if (sec.raw_text or "").strip().lower() == heading.lower():
+            if fold_lookalikes(sec.raw_text or "").strip().lower() == heading.lower():
                 res.target_annotation_id = sec.id
                 res.resolution_status = C.STATUS_RESOLVED
                 return res
         # 2. Fallback: locate the heading text within the document.
         if heading:
-            idx = doc_text.lower().find(heading.lower(), cand.end)
+            search_text = fold_lookalikes(doc_text).lower()
+            idx = search_text.find(heading.lower(), cand.end)
             if idx == -1:
                 # Backward reference (e.g. "as defined in 'Heading' above"):
                 # match the nearest *preceding* occurrence, not the first in
                 # the document — a duplicate heading in an earlier exhibit
                 # would otherwise mis-resolve to an unrelated section.
-                idx = doc_text.lower().rfind(heading.lower(), 0, cand.start)
+                idx = search_text.rfind(heading.lower(), 0, cand.start)
             if idx != -1:
                 res.target_offset = idx
                 res.resolution_status = C.STATUS_RESOLVED

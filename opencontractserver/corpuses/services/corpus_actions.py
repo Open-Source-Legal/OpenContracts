@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from django.db import IntegrityError, transaction
 
 from opencontractserver.constants.corpus_actions import BATCH_RUN_MAX_DOCS
+from opencontractserver.shared.services.authorization.corpus_actions import can_start
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -63,13 +64,6 @@ class CorpusActionService(BaseService):
         except CorpusAction.DoesNotExist:
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
 
-        if not cls.user_has(
-            action.corpus, user, PermissionTypes.UPDATE, request=request
-        ):
-            # Collapse "no permission" into the same not-found error as
-            # missing-action to avoid leaking action existence.
-            return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
-
         return cls.batch_run_action(user, action, request=request)
 
     @classmethod
@@ -81,12 +75,7 @@ class CorpusActionService(BaseService):
         request: Any = None,
         allow_partial: bool = False,
     ) -> ServiceResult[BatchRunSummary]:
-        """Trusted-caller variant of :meth:`batch_run_on_corpus`.
-
-        ``action`` is already fetched and the caller has verified write
-        permission on its corpus (intelligence setup gates at CRUD before
-        calling) — this skips the redundant re-fetch + permission re-check the
-        pk-based public entry point performs.
+        """Check the caller for both direct and template-driven runs.
 
         With ``allow_partial=True``, an eligible set larger than
         ``BATCH_RUN_MAX_DOCS`` queues the first ``BATCH_RUN_MAX_DOCS``
@@ -99,8 +88,13 @@ class CorpusActionService(BaseService):
             CorpusActionExecution,
             CorpusActionTrigger,
         )
+        from opencontractserver.corpuses.services.corpus_documents import (
+            CorpusDocumentService,
+        )
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
 
+        if not can_start(user, action, request=request):
+            return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
         corpus = action.corpus
         if not action.is_agent_action:
             return ServiceResult.failure(
@@ -118,7 +112,9 @@ class CorpusActionService(BaseService):
         # real fix is a partial unique index on (corpus_action, document) WHERE status IN ('queued','running').
         with transaction.atomic():
             active_doc_ids = set(
-                corpus._get_active_documents().values_list("id", flat=True)
+                CorpusDocumentService.get_corpus_documents_visible_to_user(
+                    user, corpus, request=request
+                ).values_list("id", flat=True)
             )
             total_active = len(active_doc_ids)
             already_run_ids = cls._already_run_document_ids(action)

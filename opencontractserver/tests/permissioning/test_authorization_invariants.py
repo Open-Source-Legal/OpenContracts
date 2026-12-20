@@ -926,6 +926,39 @@ class NoteAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCase):
         ]
         self._matrix_instances = [self.private_note]
 
+    def test_corpus_only_read_is_scoped_to_live_membership(self):
+        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.extracts.services.metadata import MetadataService
+
+        user = self.stranger
+        corpus, doc = self.private_corpus, self.private_doc
+        set_permissions_for_obj_to_user(user, corpus, [PermissionTypes.READ])
+        self.assertFalse(self.private_note.user_can(user, PermissionTypes.READ))
+        path = DocumentPath.objects.create(
+            document=doc,
+            corpus=corpus,
+            creator=self.creator,
+            path="/note.pdf",
+            version_number=1,
+        )
+        self.assertTrue(self.private_note.user_can(user, PermissionTypes.READ))
+        self.assertTrue(
+            self.model_cls.objects.visible_to_user(user)
+            .filter(pk=self.private_note.pk)
+            .exists()
+        )
+        self.assertFalse(self.private_note.user_can(user, PermissionTypes.UPDATE))
+        self.assertEqual(
+            MetadataService._compute_effective_permissions(user, doc.pk, corpus.pk),
+            (True, False, False, False),
+        )
+        path.is_deleted = True
+        path.save()
+        self.assertFalse(self.private_note.user_can(user, PermissionTypes.READ))
+        self.assertFalse(
+            any(MetadataService._compute_effective_permissions(user, doc.pk, corpus.pk))
+        )
+
     def test_doc_visible_corpus_invisible_means_note_invisible(self):
         """MIN: if corpus visibility fails, note is invisible even when doc visible."""
         # Stranger has no access to either. Strip shared_reader's corpus access.

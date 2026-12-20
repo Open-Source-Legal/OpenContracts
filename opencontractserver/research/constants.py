@@ -134,8 +134,8 @@ RESEARCH_RECOVERY_FINDINGS_DIGEST = 20
 # positives (every body-paragraph citation) and miss the real headers. The
 # label is the precise signal. ``Title`` / ``Section Header`` / ``Heading`` /
 # ``Page Header`` are the LlamaParse layout heading labels
-# (``LlamaParseParser.ELEMENT_TYPE_MAPPING``); ``OC_SECTION`` is the canonical
-# cross-parser section label.
+# (Doc Chipper's ``LlamaParseParser.ELEMENT_TYPE_MAPPING``); ``OC_SECTION`` is the
+# canonical cross-parser section label.
 RESEARCH_HEADER_ANCHOR_LABELS: frozenset[str] = frozenset(
     {
         OC_SECTION_LABEL,  # "OC_SECTION" — canonical section layer (issue #2180)

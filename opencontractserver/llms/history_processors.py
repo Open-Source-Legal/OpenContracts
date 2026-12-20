@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -35,6 +37,9 @@ from pydantic_ai.messages import (
     ToolCallPart,
     ToolReturnPart,
 )
+from pydantic_ai.models import Model, ModelRequestParameters, StreamedResponse
+from pydantic_ai.models.wrapper import WrapperModel
+from pydantic_ai.settings import ModelSettings
 from pydantic_ai.tools import RunContext
 
 from opencontractserver.constants.context_guardrails import (
@@ -279,9 +284,28 @@ async def shrink_old_artifacts_processor(
     ctx: RunContext,
     messages: list[ModelMessage],
 ) -> list[ModelMessage]:
+    """pydantic-ai ``ProcessHistory`` entry point; reads its config off ``ctx.deps``."""
+    cfg, model_name, system_prompt = _resolve_config(ctx)
+    return shrink_old_artifacts(
+        messages,
+        config=cfg,
+        model_name=model_name,
+        system_prompt=system_prompt,
+        on_shrink=getattr(getattr(ctx, "deps", None), "on_in_run_shrink", None),
+    )
+
+
+def shrink_old_artifacts(
+    messages: list[ModelMessage],
+    *,
+    config: CompactionConfig,
+    model_name: str,
+    system_prompt: str = "",
+    on_shrink: Callable[[InRunShrinkEvent], None] | None = None,
+) -> list[ModelMessage]:
     """Threshold-gated in-run history shrink. See module docstring."""
     try:
-        cfg, model_name, system_prompt = _resolve_config(ctx)
+        cfg = config
 
         if not cfg.in_run_enabled:
             return messages
@@ -373,10 +397,9 @@ async def shrink_old_artifacts_processor(
             event.context_window,
         )
 
-        callback = getattr(getattr(ctx, "deps", None), "on_in_run_shrink", None)
-        if callable(callback):
+        if callable(on_shrink):
             try:
-                callback(event)
+                on_shrink(event)
             except Exception:
                 logger.exception(
                     "[history_processors] on_in_run_shrink callback raised"
@@ -389,3 +412,68 @@ async def shrink_old_artifacts_processor(
         # Log and return original messages unchanged.
         logger.exception("[history_processors] processor raised; returning unchanged")
         return messages
+
+
+def _latest_instructions(messages: list[ModelMessage]) -> str:
+    for message in reversed(messages):
+        if isinstance(message, ModelRequest) and message.instructions:
+            return message.instructions
+    return ""
+
+
+class CompactingModel(WrapperModel):
+    """Apply the in-run shrink to every request the wrapped model sends.
+
+    For agents OpenContracts does not construct, where
+    :func:`~opencontractserver.llms.agents.pydantic_ai_factory.make_pydantic_ai_agent`
+    cannot install the ``ProcessHistory`` capability: the Tabula Razer cell
+    engine builds its own ``pydantic_ai.Agent``. The run keeps its full
+    history; only what each request sends is compacted. ``model_name`` is
+    the spec used to size the context window (the wrapped model's own name
+    may be a bare or test name the window table does not know).
+    """
+
+    def __init__(
+        self,
+        wrapped: Model,
+        *,
+        model_name: str,
+        config: CompactionConfig | None = None,
+    ) -> None:
+        super().__init__(wrapped)
+        self._window_model_name = model_name
+        self._compaction = config or CompactionConfig()
+
+    def _shrink(self, messages: list[ModelMessage]) -> list[ModelMessage]:
+        return shrink_old_artifacts(
+            messages,
+            config=self._compaction,
+            model_name=self._window_model_name,
+            system_prompt=_latest_instructions(messages),
+        )
+
+    async def request(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        return await super().request(
+            self._shrink(messages), model_settings, model_request_parameters
+        )
+
+    @asynccontextmanager
+    async def request_stream(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+        run_context: RunContext[Any] | None = None,
+    ) -> AsyncIterator[StreamedResponse]:
+        async with super().request_stream(
+            self._shrink(messages),
+            model_settings,
+            model_request_parameters,
+            run_context,
+        ) as stream:
+            yield stream

@@ -208,7 +208,7 @@ agree by `opencontractserver/tests/permissioning/test_authorization_invariants.p
 | Corpus | Guardian (direct) | — | `read_corpus` via `corpususerobjectpermission` |
 | CorpusGroup | Guardian (direct) | — | `read_corpusgroup` via `corpusgroupuserobjectpermission`; member corpora additionally gated per-user at read time (`CorpusGroupService.get_group_corpora_visible_to_user`) |
 | Document | Guardian (direct) | — | `read_document` via `documentuserobjectpermission` |
-| Annotation | None (inherited) | Document + Corpus | `MIN(document_permission, corpus_permission)` |
+| Annotation | None (inherited) | Document + Corpus | Active corpus membership supplies READ. Writes retain both checks. |
 | Relationship | None (inherited) | Document + Corpus | Same as Annotation |
 | Note | None (inherited) | Document + Corpus | Same as Annotation |
 | Analysis | Hybrid | Own + Corpus | Own guardian permissions + corpus visibility |
@@ -217,16 +217,11 @@ agree by `opencontractserver/tests/permissioning/test_authorization_invariants.p
 
 ## Key patterns
 
-### `MIN(document, corpus)` Permission Inheritance
-Annotations, relationships, and notes have no individual guardian permissions.
-Visibility is determined by the intersection of document and corpus visibility.
-Implementation: `opencontractserver/shared/QuerySets.py` (AnnotationQuerySet, NoteQuerySet).
+### Document access in a corpus
 
-### Guardian Permission Table Lookup
-For models with direct guardian permissions, query the
-`{model}userobjectpermission` table directly instead of using
-`get_objects_for_user` for better performance. Implementation:
-`opencontractserver/shared/Managers.py`, `opencontractserver/shared/QuerySets.py`.
+Use `CorpusDocumentService.get_corpus_documents` or `BaseService.filter_visible(Document, user, corpus_id=pk)` for current corpus members. Both require corpus READ. Omit the context for standalone search. A supplied but missing corpus must deny. Use `get_corpus_documents_visible_to_user` for operations that explicitly require both grants.
+
+[The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `standard.readable` for ordinary queryset predicates. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
 
 ### Request-Level Caching
 `ConversationService` and other Tier-1 services cache corpus and document
@@ -280,6 +275,8 @@ non-superusers. Implementation: `opencontractserver/shared/QuerySets.py`
 (AnnotationQuerySet visibility_filter).
 
 ## Enforcement
+
+CI also runs `test_authorization_consumers.py` against GraphQL, MCP, discovery, LLM tools, vector stores, REST views, socket consumers and tasks. It flags direct manager checks, Guardian imports, object permission tables and common inline actor checks. The explicit `CorpusReferenceService.visible_to_user` exception is a domain service that checks both endpoints. E001 remains scoped to GraphQL.
 
 See [`docs/development/architecture_invariants.md`](../development/architecture_invariants.md)
 for the invariant index and the pattern for adding new ones.

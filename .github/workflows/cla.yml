@@ -1,55 +1,92 @@
 name: "CLA Assistant"
 
+# Contributor License Agreement gate. The logic lives in
+# .github/scripts/cla/cla.js (tests: cla.test.js, run by cla-scripts.yml).
+#
+# Why this does not use `pull_request_target` (and no longer uses the
+# archived contributor-assistant/github-action):
+#   GitHub blocks the `pull_request_target` event on public repositories by
+#   default unless an Actions policy (Settings → Actions → Policies) allows
+#   it. From 2026-12-04 every run of the previous version of this workflow
+#   ended in `startup_failure` with "GitHub restricts `pull_request_target`
+#   on public repositories by default" (first: run 47346184256). Nothing in
+#   this repository changed. That action read the PR number from the event
+#   payload and only knew how to re-run `pull_request_target` runs, so it
+#   could not be driven from any other trigger. It is also archived upstream.
+#
+# How it works now:
+#   * cla-trigger.yml runs on `pull_request` and does nothing but exist, so
+#     that its completion emits a `workflow_run` event. A fork can edit that
+#     file in its PR; it decides nothing.
+#   * This workflow runs on that `workflow_run` and on PR comments
+#     (`issue_comment`: the sign phrase or `recheck`). Both events run the
+#     DEFAULT BRANCH's copy of this file with a write-capable token, and the
+#     job checks out only the default branch's .github/scripts/cla. Pull
+#     request code is never checked out or executed; commit authors and
+#     comment bodies are read through the API as data.
+#   * The result is the commit status `CLA` on the PR head SHA. Only a
+#     base-context workflow can set it, so a fork cannot forge it, unlike the
+#     result of a job that runs on `pull_request`. This job's own check run is
+#     attached to the default branch, not the PR, so it fails only on errors,
+#     never merely because someone has not signed.
+#   * Signatures are committed to signatures/version1/cla.json on the
+#     unprotected `cla-signatures` branch, in the same format as before.
+#
+# Trade-off: when GitHub holds a fork's `pull_request` run for maintainer
+# approval, the `CLA` status may not appear until that run is approved.
+# Commenting `recheck` on the PR evaluates it immediately.
+#
+# Because `workflow_run` and `issue_comment` only ever use default-branch
+# workflow files, changes to this file or the script take effect after merge.
+
 on:
+  workflow_run:
+    workflows: ["CLA Trigger"]
+    types: [completed]
   issue_comment:
     types: [created]
-  pull_request_target:
-    types: [opened, closed, synchronize]
 
-# Explicit permissions, in case the repo's default GITHUB_TOKEN permissions are read-only.
 permissions:
-  actions: write
-  contents: write # signatures are committed to the `cla-signatures` branch below
+  contents: write # commit signatures to the `cla-signatures` branch
+  issues: write # comment on and lock pull request conversations
   pull-requests: write
-  statuses: write
+  statuses: write # the `CLA` commit status on the PR head
 
 jobs:
   CLAAssistant:
+    # `contains` and `==` are case-insensitive in expressions; cla.js applies
+    # the exact sign-phrase rule.
+    if: >-
+      github.event_name == 'workflow_run' ||
+      (github.event.issue.pull_request &&
+       github.event.comment.user.login != 'github-actions[bot]' &&
+       (github.event.comment.body == 'recheck' ||
+        contains(github.event.comment.body, 'hereby')))
     runs-on: ubuntu-latest
+    # One evaluation at a time per pull request; a newer one replaces a
+    # pending older one, and each run re-reads everything. Writes to the
+    # shared signatures file from different PRs are guarded by its blob SHA.
+    concurrency:
+      group: >-
+        cla-${{ github.event_name == 'issue_comment'
+        && format('pr-{0}', github.event.issue.number)
+        || format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch) }}
+      cancel-in-progress: false
     steps:
-      - name: "CLA Assistant"
-        if: >
-          (github.event.comment.body == 'recheck' ||
-           github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA') ||
-          github.event_name == 'pull_request_target'
-        # Pinned by commit SHA (tag v2.6.1), not a moving tag/branch ref — this
-        # project is archived/read-only upstream, so treat the action itself as
-        # a frozen dependency. https://github.com/contributor-assistant/github-action
-        uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check out the CLA script (default branch only)
+        uses: actions/checkout@v7.0.1
         with:
-          path-to-signatures: "signatures/version1/cla.json"
-          path-to-document: "https://github.com/Open-Source-Legal/OpenContracts/blob/main/CLA.md"
-          # `main` is a protected branch (required PR reviews), and this action
-          # signs contributors by committing directly to `branch` — protected
-          # branches reject that push. Signatures live on a dedicated,
-          # unprotected `cla-signatures` branch instead. One-time setup: create
-          # an empty `cla-signatures` branch on the remote before this workflow
-          # can commit a signature for the first time.
-          branch: "cla-signatures"
-          # Automated dependency-bump PRs (Dependabot) aren't a human agreeing
-          # to anything — exempt them rather than block routine bumps.
-          #
-          # `claude` is the commit identity Claude Code's cloud/background
-          # agent uses when it pushes directly to `claude/*` branches (see
-          # CLAUDE.md's "Never credit Claude" rule — that governs interactive
-          # sessions; this is the separate cloud-agent identity). Copyright in
-          # those commits vests in whoever directed the tool — the repo
-          # maintainer, who has already signed (see signatures/version1/cla.json
-          # on the cla-signatures branch) — not in the automation account
-          # itself, so it isn't a third party asserting authorship and doesn't
-          # need its own signature. Exact username, no wildcard: a `claude*`
-          # pattern would also allowlist any future unrelated `claude-...`
-          # account on this legal gate.
-          allowlist: dependabot[bot],claude
+          sparse-checkout: .github/scripts/cla
+          persist-credentials: false
+
+      - name: Check the CLA
+        # Pinned by commit SHA: this step holds a write-capable token.
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          retries: 3
+          # 409 = the signatures file changed underneath us; cla.js re-reads
+          # it instead of resending the same write.
+          retry-exempt-status-codes: 400,401,403,404,409,422
+          script: |
+            const cla = require('./.github/scripts/cla/cla.js')
+            await cla.run({ github, context, core })

@@ -2,12 +2,9 @@
 
 The corpus-home data story (composition / timeline / value) is built from the
 per-document structured profile produced by the default ``Collection Profile``
-fieldset action (document type, counterparty, effective date, total value). This
-service reads those datacells **corpus-as-gate** — the source corpus must be
-READ-visible, and then every cell for that corpus's profile extract is read
-(mirroring ``GovernanceGraphService``, which gates on the corpus and then reads
-its reference rows corpus-as-gate). That keeps a public corpus's data story
-anonymous-visible without flipping ``is_public`` on each individual datacell.
+fieldset action (document type, counterparty, effective date, total value).
+The summary uses only readable extracts and fieldsets. Each row also needs a
+readable document that is still present in both the extract and the corpus.
 
 LLM extraction is noisy — a "date" column routinely comes back as a sentence of
 reasoning, labels arrive wrapped in markdown ``**bold**``, and a numeric column
@@ -24,7 +21,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.extracts.models import Datacell
+from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.sources import (
+    extract_details,
+    fieldset_details,
+)
 from opencontractserver.shared.services.base import BaseService
 
 # The default profile fieldset + its columns. This is the single source of truth
@@ -92,7 +94,7 @@ PROFILE_COLUMN_SPECS: list[dict[str, str]] = [
 
 
 def get_or_create_default_profile_fieldset(creator: Any):
-    """Idempotently return the shared ``Collection Profile`` fieldset + columns.
+    """Return the installer's own profile fieldset and default columns.
 
     Returns ``(fieldset, created)``. Safe to call on every setup — a missing
     column is added, an existing one is left untouched.
@@ -101,12 +103,13 @@ def get_or_create_default_profile_fieldset(creator: Any):
 
     fieldset, created = Fieldset.objects.get_or_create(
         name=DEFAULT_PROFILE_FIELDSET_NAME,
+        creator=creator,
+        corpus=None,
         defaults={
             "description": (
                 "Per-document profile (type, counterparty, effective date, value) "
                 "powering the corpus-home data story."
             ),
-            "creator": creator,
         },
     )
     for i, spec in enumerate(PROFILE_COLUMN_SPECS):
@@ -279,24 +282,12 @@ class CorpusDataStoryService(BaseService):
         if corpus is None:
             return None
 
-        # Corpus-as-gate: the corpus READ above is the gate, so cells are read
-        # without per-row user filtering. NOTE: this is intentionally NOT
-        # equivalent to per-document visibility — a private document inside a
-        # readable corpus (e.g. a cross-owner doc that
-        # ``_propagate_public_status_to_documents`` skipped) will still surface
-        # its profile here, unlike ``CorpusType.documents``. Acceptable for this
-        # aggregate surface; do not copy this pattern where per-doc privacy matters.
-        #
-        # Pin to a single canonical extract. Setup ``get_or_create``s exactly one
-        # Collection-Profile extract per corpus, but guard against historical
-        # duplicates by taking the most recent rather than silently mixing cells
-        # across extracts (which would let a stale prior run win per document).
-        # ``corpus_action__isnull=False`` pins to the action-owned accumulating
-        # extract so a manually-created Extract that merely reuses the
-        # "Collection Profile" fieldset cannot shadow it.
+        # Filter before choosing the most recent profile. A hidden extract
+        # cannot supply or displace the reader's visible results.
         profile_extract = (
-            Extract.objects.filter(
-                corpus_id=corpus_pk,
+            extract_details(user, corpus_pk)
+            .filter(
+                fieldset__in=fieldset_details(user),
                 fieldset__name=DEFAULT_PROFILE_FIELDSET_NAME,
                 corpus_action__isnull=False,
             )
@@ -306,9 +297,14 @@ class CorpusDataStoryService(BaseService):
         if profile_extract is None:
             return DataStory(total_documents=0, profiles=[])
 
+        documents = profile_extract.documents.visible_to_user(
+            user, lightweight=True
+        ).filter(pk__in=active_paths(corpus_pk).values("document_id"))
         cells = (
             Datacell.objects.filter(
-                extract_id=profile_extract.id,
+                extract=profile_extract,
+                column__fieldset_id=profile_extract.fieldset_id,
+                document__in=documents,
                 completed__isnull=False,
             )
             .select_related("column", "document")

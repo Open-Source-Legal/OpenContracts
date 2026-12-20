@@ -33,7 +33,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -151,8 +151,7 @@ def _mutate_CreateAuthorityNamespaceMutation(
     # @login_required — inlined because mutate stubs take ``payload_cls`` as
     # their first positional argument, which does not match core.auth's
     # ``(root, info, ...)`` calling convention.
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     # A non-empty corpus id must decode; a truthy-but-undecodable value is a
     # caller error, not a silent fall-through to "global namespace".
     corpus_pk = None
@@ -253,8 +252,7 @@ def _mutate_UpdateAuthorityNamespaceMutation(
     Port of UpdateAuthorityNamespaceMutation.mutate
     """
     # @login_required — inlined (see _mutate_CreateAuthorityNamespaceMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     pk = _decode_pk(id)
     if pk is None:
         return payload_cls(ok=False, message=DENIED, obj=None)
@@ -341,8 +339,7 @@ def _mutate_SetAuthorityNamespaceAliasesMutation(payload_cls, root, info, id, al
     Port of SetAuthorityNamespaceAliasesMutation.mutate
     """
     # @login_required — inlined (see _mutate_CreateAuthorityNamespaceMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     pk = _decode_pk(id)
     if pk is None:
         return payload_cls(ok=False, message=DENIED, obj=None)
@@ -377,8 +374,7 @@ def _mutate_DeleteAuthorityNamespaceMutation(payload_cls, root, info, id):
     Port of DeleteAuthorityNamespaceMutation.mutate
     """
     # @login_required — inlined (see _mutate_CreateAuthorityNamespaceMutation).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
     pk = _decode_pk(id)
     if pk is None:
         return payload_cls(ok=False, message=DENIED)

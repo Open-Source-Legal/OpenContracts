@@ -7,6 +7,7 @@ refuse to start instead of failing later on some scanned upload.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -21,8 +22,7 @@ MODEL_NAME = "ocria-nano"
 # one worker, 300 pages, mem_limit 6g (~64% at the limit). See
 # docs/pipelines/liteparse_parser.md before raising any of the three.
 #
-# A request beyond pool_size waits for a free worker; that wait is NOT bounded
-# by the parse timeout below.
+# The HTTP layer admits at most pool_size requests at once.
 DEFAULT_POOL_SIZE = 1
 # Per-parse deadline, kept below OpenContracts' LITEPARSE_PARSER_REQUEST_TIMEOUT_SECONDS
 # (1800) so a single stalled parse reports 504 before the client gives up.
@@ -55,9 +55,12 @@ def _number(environ: Mapping[str, str], name: str, default: Any, cast: type) -> 
     if raw is None or raw.strip() == "":
         return default
     try:
-        return cast(raw)
+        value = cast(raw)
     except ValueError as e:
-        raise ValueError(f"{name} must be a {cast.__name__}, got {raw!r}") from e
+        raise ValueError(f"{name} must be a {cast.__name__}") from e
+    if value <= 0 or (isinstance(value, float) and not math.isfinite(value)):
+        raise ValueError(f"{name} must be finite and positive")
+    return value
 
 
 def load_config(environ: Mapping[str, str]) -> ServiceConfig:

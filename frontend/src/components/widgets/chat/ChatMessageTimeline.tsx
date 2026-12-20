@@ -241,7 +241,7 @@ export const StreamingThoughtTicker: React.FC<StreamingThoughtTickerProps> = ({
       <StreamingThoughtIcon $type={displayType}>
         {getTimelineIcon(displayType)}
       </StreamingThoughtIcon>
-      <AnimatePresence exitBeforeEnter initial={false}>
+      <AnimatePresence mode="wait" initial={false}>
         <StreamingThoughtText
           key={key}
           initial={{ opacity: 0, y: 4 }}

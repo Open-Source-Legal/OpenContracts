@@ -66,10 +66,8 @@ GOTENBERG_CONVERTER_PATH = (
     "gotenberg_converter.GotenbergFileConverter"
 )
 
-# Patch target: the module-level ``requests`` import inside the converter.
-GOTENBERG_REQUESTS_POST = (
-    "opencontractserver.pipeline.file_converters.gotenberg_converter.requests.post"
-)
+# Patch target: the request is made by Doc Chipper's Gotenberg client.
+GOTENBERG_REQUESTS_POST = "doc_chipper.converters.gotenberg_converter.requests.post"
 
 FAKE_PDF_BYTES = b"%PDF-1.4 fake converted pdf"
 
@@ -299,7 +297,8 @@ class GotenbergFileConverterTestCase(TestCase):
         args, kwargs = mock_post.call_args
         self.assertTrue(args[0].endswith("/forms/libreoffice/convert"))
         self.assertEqual(kwargs["files"], {"files": ("contract.doc", b"doc bytes")})
-        self.assertEqual(kwargs["timeout"], converter.request_timeout)
+        assert converter.settings is not None
+        self.assertEqual(kwargs["timeout"], converter.settings.request_timeout)
 
     @patch(GOTENBERG_REQUESTS_POST)
     def test_conversion_preserves_hash_verified_publisher_source_mime(self, mock_post):

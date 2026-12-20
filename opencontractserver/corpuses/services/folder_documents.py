@@ -27,8 +27,8 @@ from opencontractserver.corpuses.services.corpus_documents import (
     CorpusDocumentService,
 )
 from opencontractserver.corpuses.services.paths import CorpusPathService
+from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus, CorpusFolder
@@ -80,7 +80,7 @@ class FolderDocumentService(BaseService):
         except Corpus.DoesNotExist:
             return Document.objects.none()
 
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
         # Build filters for DocumentPath
@@ -124,30 +124,8 @@ class FolderDocumentService(BaseService):
         Returns:
             Set of document IDs in the folder
         """
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import DocumentPath
-
-        # Get corpus and check permission
-        try:
-            corpus = Corpus.objects.get(id=corpus_id)
-        except Corpus.DoesNotExist:
-            return set()
-
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
-            return set()
-
-        # Build filters for DocumentPath
-        path_filters = Q(corpus_id=corpus_id, is_current=True, is_deleted=False)
-        if folder_id is None:
-            path_filters &= Q(folder__isnull=True)
-        else:
-            path_filters &= Q(folder_id=folder_id)
-
-        return set(
-            DocumentPath.objects.filter(path_filters).values_list(
-                "document_id", flat=True
-            )
-        )
+        rows = cls.get_folder_documents(user, corpus_id, folder_id, request=request)
+        return set(rows.values_list("pk", flat=True))
 
     @classmethod
     def get_folder_document_count(
@@ -172,7 +150,7 @@ class FolderDocumentService(BaseService):
         Returns:
             Document count, 0 if no access
         """
-        if not folder.corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, folder.corpus, request=request):
             return 0
 
         if include_descendants:
@@ -222,7 +200,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -376,7 +354,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.shared.utils import sanitize_corpus_filename
 
         # Permission check
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -525,7 +503,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not corpus.user_can(user, PermissionTypes.UPDATE, request=request):
+        if not access.can_change_contents(user, corpus, request=request):
             return 0, "Permission denied: You do not have write access to this corpus"
 
         # Validate folder belongs to corpus
@@ -710,7 +688,7 @@ class FolderDocumentService(BaseService):
         """
         from opencontractserver.documents.models import DocumentPath
 
-        if not corpus.user_can(user, PermissionTypes.READ, request=request):
+        if not access.can_read_contents(user, corpus, request=request):
             return None
 
         # Use ``.first()`` rather than ``.get()``: no DB constraint guarantees a

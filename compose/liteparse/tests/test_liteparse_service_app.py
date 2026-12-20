@@ -114,7 +114,7 @@ def test_parse_error_maps_to_422():
     parser = FakeParser(error=liteparse.ParseError("encrypted document"))
     response = _post(_client(parser))
     assert response.status_code == 422
-    assert "encrypted document" in response.json()["detail"]
+    assert "encrypted document" not in response.json()["detail"]
 
 
 def test_parse_timeout_maps_to_504():
@@ -165,3 +165,42 @@ def test_worker_failure_prefixes_match_installed_liteparse():
     source = inspect.getsource(pool)
     for prefix in WORKER_FAILURE_PREFIXES:
         assert prefix in source, prefix
+
+
+def test_rejects_invalid_uploads_before_multipart_processing():
+    client = _client(max_upload_mb=1)
+    assert client.post("/parse").status_code == 401
+    headers = {"X-API-Key": "secret"}
+    assert (
+        client.post("/parse", headers=headers, content=b"x" * 1200000).status_code
+        == 413
+    )
+    assert (
+        client.post("/parse", headers=headers, content=iter([b"chunk"])).status_code
+        == 411
+    )
+
+
+def test_busy_worker_rejects_concurrent_upload_and_releases_capacity():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    started, finish = Event(), Event()
+
+    class WaitingParser(FakeParser):
+        def parse(self, file_data):
+            started.set()
+            assert finish.wait(10)
+            return super().parse(file_data)
+
+    client = _client(WaitingParser())
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        first = executor.submit(_post, client)
+        try:
+            assert started.wait(5)
+            assert _post(client).status_code == 429
+            assert client.get("/health").status_code == 200
+        finally:
+            finish.set()
+        assert first.result(timeout=5).status_code == 200
+    assert _post(client).status_code == 200

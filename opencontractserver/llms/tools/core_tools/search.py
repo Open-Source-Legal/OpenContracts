@@ -6,6 +6,7 @@ from uuid import uuid4
 from opencontractserver.documents.models import Document
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.files import read_field_file_text
+from opencontractserver.utils.span_projection import fold_lookalikes
 
 from ._helpers import _db_sync_to_async
 
@@ -79,12 +80,14 @@ def search_exact_text_as_sources(
 
         pdf_layer = build_translation_layer(pawls_tokens)
         doc_text = pdf_layer.doc_text
+        search_text = fold_lookalikes(doc_text)
 
         # Find all matches for each search string
         for search_str in search_strings:
+            needle = fold_lookalikes(search_str)
             start_idx = 0
             while True:
-                pos = doc_text.find(search_str, start_idx)
+                pos = search_text.find(needle, start_idx)
                 if pos == -1:
                     break
 
@@ -143,12 +146,14 @@ def search_exact_text_as_sources(
         # UnicodeDecodeError. Match positions are computed against this same
         # string, so the substitution stays internally consistent.
         doc_text = read_field_file_text(doc.txt_extract_file, errors="replace")
+        search_text = fold_lookalikes(doc_text)
 
         # Find all matches for each search string
         for search_str in search_strings:
+            needle = fold_lookalikes(search_str)
             start_idx = 0
             while True:
-                pos = doc_text.find(search_str, start_idx)
+                pos = search_text.find(needle, start_idx)
                 if pos == -1:
                     break
 

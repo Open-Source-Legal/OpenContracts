@@ -2,7 +2,7 @@
 
 `LiteParseParser` is an optional PDF parser backed by an in-repo microservice that runs
 LlamaIndex's [LiteParse](https://github.com/run-llama/liteparse) (Apache-2.0) with the
-[OCRia-nano-1](https://huggingface.co/llamaindex/OCRia-nano-1) OCR and layout models.
+[OCRia-nano](https://huggingface.co/llamaindex/OCRia-nano) OCR and layout models.
 
 - **Text-layer pages** use the PDF's own text (PDFium); nothing is OCR'd and a page parses in
   roughly 0.1 s.
@@ -15,24 +15,15 @@ LlamaIndex's [LiteParse](https://github.com/run-llama/liteparse) (Apache-2.0) wi
 
 ## Licence — read this first
 
-The OCRia-nano weights are **not** covered by OpenContracts' MIT licence. They ship under
-the "OCRia-nano-1 Model License" (Open RAIL-M based). The weights are free for non-production
-research and evaluation (academic/non-profit research, teaching, benchmarking, and internal R&D
-that doesn't reach a product or production workflow), personal use, and organisations under
-$2M annual revenue **and** $2M total funding. You need a
-commercial licence above those thresholds, and at any size for a document
-parsing/OCR/extraction product that competes with LlamaParse or LlamaCloud. Read the full
-licence on the model card.
+The OCRia-nano weights have a [separate model licence](https://huggingface.co/llamaindex/OCRia-nano/blob/main/LICENSE).
+Review the terms for the pinned release before building, using or distributing the image.
+Attachment A covers restrictions related to gross revenue, funding and competing services.
+The licence defines research purposes and lists exceptions. Check that your planned use is
+covered or obtain the necessary permissions from LlamaIndex.
 
-Because of this, the service is **opt-in** and **built locally**:
-
-- It is not in the default stack, not in `compose/compose.images.yml`, and no image is
-  published.
-- The image build fails (printing `compose/liteparse/OCRIA_NANO_LICENSE_NOTICE.txt`) unless
-  you set `OCRIA_NANO_ACCEPT_LICENSE=yes`. Whoever builds it downloads the weights and accepts
-  the licence.
-- Pushing your own build to a *private* registry for your own deployment (e.g. Cloud Run) is
-  fine. Publishing it is not. Licence compliance is the deployer's responsibility.
+The service is opt-in. OpenContracts leaves it out of the default stack and does not publish
+an image. The local image build prints `compose/liteparse/OCRIA_NANO_LICENSE_NOTICE.txt`
+and stops before downloading weights unless you set `OCRIA_NANO_ACCEPT_LICENSE=yes`.
 
 ## Enable it
 
@@ -59,7 +50,7 @@ Use `production.yml` the same way. Django and Celery reach the service at
 - **API key on both sides:** `local.yml` feeds the django/celeryworker containers and the
   service from the same host variable (default `abc123`, local use only). In production the
   service reads the host's `LITEPARSE_API_KEY`, while Django reads `.envs/.production/.django`.
-  Set the same value in both places, or every parse fails with a 401.
+  Set the same secret in both places. The production service refuses to start without a key.
 
 ## Memory and concurrency
 
@@ -75,11 +66,9 @@ longer scans, raise `LITEPARSE_MAX_PAGES` and `mem_limit` together, using the ru
 
 - **Long text-layer PDFs:** `LITEPARSE_MAX_PAGES` counts every page, so a long text-layer PDF
   that would fit comfortably is rejected too.
-- **Queueing:** a request beyond `LITEPARSE_POOL_SIZE` waits for a free worker, and that wait is
-  *not* bounded by `LITEPARSE_PARSE_TIMEOUT_SECONDS`. The N-th queued request waits roughly
-  (N−1) × the parse time, which is about 75 s for a 300-page scan on 8 CPUs. With many Celery
-  slots parsing large scans at once, a queued request can exceed the Django client's
-  `LITEPARSE_PARSER_TIMEOUT` (1800 s) and be retried.
+- **Concurrent uploads** are limited to `LITEPARSE_POOL_SIZE`. When all workers are busy,
+  the service returns a retryable 429 before buffering another PDF. The client sends one
+  multipart file with a known Content-Length. Chunked uploads are rejected with 411.
 
 The service refuses to start if the pinned model isn't installed. Without this check,
 text-layer PDFs would keep parsing and scanned ones would fail later. Versions are pinned in

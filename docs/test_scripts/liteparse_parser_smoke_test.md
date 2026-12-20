@@ -9,9 +9,11 @@ call.
 
 ## Prerequisites
 
-- Docker. The test stack project used below is `ocredact`
-  (`test.yml` + `~/.claude/oc-tools/oc-test-override.yml`); any stack works if you substitute
-  its network and run command.
+- Docker Compose and an isolated test stack. Run from the repository root.
+  Start PostgreSQL and Redis with
+  `docker compose -p liteparse-smoke -f test.yml up -d --wait postgres redis`.
+  Use a clean host where the test stack's container names are available.
+- Before step 2, review the model licence and confirm you are authorized to accept it.
 - Fixtures: `opencontractserver/tests/fixtures/needs_ocr.pdf` (scanned page) and
   `opencontractserver/tests/fixtures/sample.pdf` (text layer + tables).
 
@@ -19,11 +21,11 @@ call.
 
 1. The licence gate refuses an unaccepted build:
    ```bash
-   env -u OCRIA_NANO_ACCEPT_LICENSE docker compose -f local.yml --profile liteparse build liteparse
+   docker build --build-arg OCRIA_NANO_ACCEPT_LICENSE= compose/liteparse
    ```
 2. Build with the licence accepted:
    ```bash
-   OCRIA_NANO_ACCEPT_LICENSE=yes docker compose -f local.yml --profile liteparse build liteparse
+   docker build --build-arg OCRIA_NANO_ACCEPT_LICENSE=yes -t opencontractserver_local_liteparse compose/liteparse
    ```
 3. The service refuses to start without the model:
    ```bash
@@ -31,14 +33,14 @@ call.
    ```
 4. Start it on the test stack's network under the `liteparse` alias:
    ```bash
-   docker run -d --rm --name ocreg-liteparse --network ocredact_default --network-alias liteparse \
+   docker run -d --rm --name ocreg-liteparse --network liteparse-smoke_default --network-alias liteparse \
      -e LITEPARSE_API_KEY=abc123 opencontractserver_local_liteparse
    docker inspect -f '{{.State.Health.Status}}' ocreg-liteparse
    ```
 5. Seed the parser's settings from the environment, then parse both fixtures directly and
    ingest one as a `Document`. Celery is eager in test settings, so ingestion runs on save.
    ```bash
-   docker compose -f test.yml -f ~/.claude/oc-tools/oc-test-override.yml -p ocredact run --rm -T \
+   docker compose -f test.yml -p liteparse-smoke run --rm --no-deps --build -T \
      -e LITEPARSE_API_KEY=abc123 django sh -c \
      "python manage.py migrate --noinput -v0 && \
       python manage.py migrate_pipeline_settings --component opencontractserver.pipeline.parsers.liteparse_parser.LiteParseParser && \
@@ -89,5 +91,5 @@ call.
 
 ```bash
 docker stop ocreg-liteparse
-docker compose -f test.yml -f ~/.claude/oc-tools/oc-test-override.yml -p ocredact down
+docker compose -f test.yml -p liteparse-smoke down
 ```

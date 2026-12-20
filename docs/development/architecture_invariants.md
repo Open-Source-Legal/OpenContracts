@@ -117,13 +117,47 @@ called from `PipelineComponentBase.__init_subclass__` and
 where the scanner is blind. `AgentConfig.api_key` is `repr=False` for the same
 reason.
 
+### A split-out package is imported only at its seam (tests only)
+
+**Rule.** Each package split out of OpenContracts has a *seam*: the modules
+that may import it. Everything else uses those modules, so an upgrade is
+checked in one place and the rest of the code depends on OpenContracts' own
+types, errors and settings.
+
+| Package | Import | Seam |
+|---|---|---|
+| Doc Chipper | `doc_chipper` | every module under `opencontractserver/pipeline/`, plus `scripts/remote_ingest/parsers.py` |
+| Tabula Razer | `oc_extract` | nine listed modules: the extraction task and its two helpers, and one re-exporting module for each helper the server shares with the engine |
+| Contract Data Model | `contract_data_model` | `opencontractserver/types/dicts.py` and `opencontractserver/types/enums.py`, which re-export it |
+
+**Scope.** Every module under `opencontractserver/`, `config/` and `scripts/`
+except `opencontractserver/tests/`. Function-local imports count.
+
+**Where it fires.**
+`opencontractserver/tests/architecture/test_package_boundaries.py`
+(`SimpleTestCase`). No Django system check: the scan reads the whole tree.
+
+**Source of truth.** `opencontractserver/shared/package_boundary_audit.py` —
+`PackageBoundary`, the `DOC_CHIPPER`, `OC_EXTRACT` and `CONTRACT_DATA_MODEL`
+boundaries with a reason for each listed module, `audit_imports`,
+`format_violation`.
+
+**How to fix a violation.** Import from the seam: the pipeline adapter for Doc
+Chipper, the re-exporting server module for a Tabula Razer helper
+(`docs/extract_and_retrieval/standalone_extraction.md` lists them),
+`opencontractserver.types.dicts` or `opencontractserver.types.enums` for a
+Contract Data Model type. If a module really must name the package, add it to
+that boundary's `seam_files` with the reason. The test also fails on a listed
+module that no longer imports the package, and, for Tabula Razer and Contract
+Data Model, on any importer that is not listed.
+
 ## Adding a new architecture invariant
 
 The Phase-6 invariant is the pattern. To add another:
 
 1. **Write the scanner** in `opencontractserver/shared/`
-   (`architecture_audit.py` and `log_redaction_audit.py` are the two
-   today). Pure Python — no Django imports — so it can run from
+   (`architecture_audit.py`, `log_redaction_audit.py`,
+   `package_boundary_audit.py` and `first_party_pins_audit.py` today). Pure Python — no Django imports — so it can run from
    `AppConfig.ready()`, a pre-commit hook or a management command, and the
    test module only *runs* it.
 2. **Add a `format_violation`-style helper** so the failure message

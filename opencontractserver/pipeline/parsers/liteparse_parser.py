@@ -36,13 +36,13 @@ from opencontractserver.pipeline.base.settings_schema import (
 from opencontractserver.pipeline.parsers.liteparse_conversion import (
     liteparse_response_to_export,
 )
-from opencontractserver.types.dicts import OpenContractDocExport
-from opencontractserver.utils.cloud import maybe_add_cloud_run_auth
-from opencontractserver.utils.parser_service_http import (
+from opencontractserver.pipeline.parsers.liteparse_http import (
     decode_parser_service_json,
     parser_service_request_error,
     safe_pdf_filename,
 )
+from opencontractserver.types.dicts import OpenContractDocExport
+from opencontractserver.utils.cloud import maybe_add_cloud_run_auth
 
 logger = logging.getLogger(__name__)
 
@@ -146,7 +146,7 @@ class LiteParseParser(BaseParser):
         self.max_file_size_mb = s.max_file_size_mb
 
         logger.info(
-            f"LiteParseParser initialized with service URL: {self.service_url}, "
+            "LiteParseParser initialized with "
             f"max_file_size_mb={self.max_file_size_mb}"
         )
 
@@ -176,7 +176,7 @@ class LiteParseParser(BaseParser):
             )
 
         with default_storage.open(document.pdf_file.name, "rb") as f:
-            pdf_bytes = f.read()
+            pdf_bytes = f.read(self.max_file_size_mb * _BYTES_PER_MB + 1)
 
         return self.parse_pdf_bytes(
             pdf_bytes, title=document.title or "", doc_id=doc_id, **all_kwargs
@@ -200,9 +200,7 @@ class LiteParseParser(BaseParser):
             self.service_url, headers, force=self.use_cloud_run_iam_auth
         )
 
-        logger.info(
-            f"Sending PDF (doc {doc_id}) to LiteParse service: {self.service_url}"
-        )
+        logger.info("Sending document %s to LiteParse", doc_id)
         try:
             response = requests.post(
                 self.service_url,
@@ -216,16 +214,21 @@ class LiteParseParser(BaseParser):
                 # ``requests`` types headers as MutableMapping[str, str | bytes].
                 headers=cast(Any, headers),
                 timeout=self.request_timeout,
+                allow_redirects=False,
             )
+            # Never forward the PDF or API key to a redirected endpoint.
+            if 300 <= response.status_code < 400:
+                raise DocumentParsingError(
+                    "LiteParse endpoint returned a redirect", is_transient=False
+                )
             response.raise_for_status()
         except RequestException as e:
             raise parser_service_request_error(
                 e,
                 service_name=LITEPARSE_SERVICE_NAME,
-                service_url=self.service_url,
                 timeout=self.request_timeout,
                 doc_id=doc_id,
-            ) from e
+            ) from None
 
         payload = decode_parser_service_json(
             response, service_name=LITEPARSE_SERVICE_NAME, doc_id=doc_id

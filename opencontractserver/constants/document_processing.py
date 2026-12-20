@@ -32,6 +32,10 @@ DOCX_MIME_TYPE = (
 # MIME type for PDF documents.
 PDF_MIME_TYPE = "application/pdf"
 
+# ``Document.file_type`` values of a PDF: the MIME type and
+# ``FileTypeEnum.PDF``. The parser accepts both (``pipeline/base/parser.py``).
+PDF_FILE_TYPES = frozenset({PDF_MIME_TYPE, "pdf"})
+
 # Fallback MIME type recorded for convertible uploads whose format cannot be
 # sniffed or guessed from the filename (e.g. exotic legacy word-processor
 # formats). The pre-parse converter step keys off the file EXTENSION, not this
@@ -53,13 +57,6 @@ GOTENBERG_CONVERTER_REQUEST_TIMEOUT_SECONDS = 300
 # it is intentionally NOT published to the host (would collide with the
 # frontend dev server's 3000 mapping).
 DEFAULT_GOTENBERG_SERVICE_URL = "http://gotenberg:3000"
-
-# 4xx statuses a parsing/conversion service returns for its own capacity or
-# timing, not for a bad document: 408 Request Timeout and 429 Too Many
-# Requests (e.g. an autoscaled service at its instance limit). Retrying these
-# can succeed, so ``is_transient_http_status`` treats them as transient while
-# every other 4xx stays permanent.
-TRANSIENT_HTTP_CLIENT_ERROR_STATUSES = frozenset({408, 429})
 
 # File types that are stored as txt_extract_file (plain text, no parsing needed).
 # Shared between versioning.py and corpus models.py — single source of truth.
@@ -196,8 +193,7 @@ WARP_INGEST_PARSER_REQUEST_TIMEOUT_SECONDS = 3600
 # the service's own per-parse deadline (``LITEPARSE_PARSE_TIMEOUT_SECONDS``,
 # default 1500 in ``compose/liteparse/liteparse_service/runtime.py``) so a
 # single stalled parse surfaces as the service's 504 rather than a client
-# timeout. That deadline does not cover time spent waiting for a free service
-# worker; see docs/pipelines/liteparse_parser.md ("Memory and concurrency").
+# timeout. When all workers are busy the service returns 429 immediately.
 # Single source for the Django setting default (``LITEPARSE_PARSER_TIMEOUT``)
 # and the ``LiteParseParser`` dataclass fallback.
 LITEPARSE_PARSER_REQUEST_TIMEOUT_SECONDS = 1800
@@ -342,14 +338,6 @@ DEFAULT_MAX_CONCURRENT_CHUNKS = 3
 # max_concurrent_chunks must never silently change which documents fan out.
 DEFAULT_MAX_CHORD_TASKS = 10
 
-# Per-chunk retry limit (within the parser, before raising to Celery).
-DEFAULT_CHUNK_RETRY_LIMIT = 1
-
-# Maximum backoff sleep (seconds) between per-chunk retries.
-# Caps the exponential backoff (5s * 2^attempt) so that increasing
-# chunk_retry_limit doesn't block Celery workers excessively.
-MAX_CHUNK_RETRY_BACKOFF_SECONDS = 30
-
 # Storage namespace prefix for transient per-document chunk-parse artifacts
 # (input chunk PDFs and output result JSON exchanged across the Celery fan-out).
 CHUNK_SCRATCH_PREFIX = "chunk_scratch"
@@ -380,18 +368,6 @@ MAX_PATH_CREATE_RETRIES = 5
 # Used in both user-facing error strings and log messages when
 # disambiguate_path() detects a naming conflict.
 PATH_CONFLICT_MSG = "Path conflict"
-
-# Text-chunker defaults used by SentenceChunker / SlidingWindowChunker
-# (see opencontractserver/pipeline/parsers/text_chunkers.py).
-DEFAULT_SENTENCE_CHUNKER_MODEL = "en_core_web_lg"
-DEFAULT_SLIDING_WINDOW_SIZE = 1000
-DEFAULT_SLIDING_WINDOW_OVERLAP = 200
-
-# Hard cap on how far the word-boundary snapper in _split_long_span will
-# walk past window_size looking for whitespace. Protects against pathological
-# inputs (e.g. a 10MB log line with no spaces) that would otherwise make the
-# inner scan O(n²) relative to the span length.
-MAX_WORD_BOUNDARY_SCAN_CHARS = 512
 
 # ---------------------------------------------------------------------------
 # Privacy-filter PII detection client

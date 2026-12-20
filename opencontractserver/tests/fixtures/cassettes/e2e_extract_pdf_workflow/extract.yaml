@@ -1,3 +1,4 @@
+# The two recorded title answers are encoded as typed final_result calls for Tabula Razer.
 interactions:
 - request:
     body: "{\"messages\":[{\"role\":\"system\",\"content\":\"IMPORTANT: Sections delimited
@@ -1866,17 +1867,7 @@ interactions:
     uri: https://api.openai.com/v1/chat/completions
   response:
     body:
-      string: "{\n  \"id\": \"chatcmpl-DaWu4HZI5weUkmxdtDvKvzdl5VzzX\",\n  \"object\":
-        \"chat.completion\",\n  \"created\": 1777598660,\n  \"model\": \"gpt-4o-mini-2024-07-18\",\n
-        \ \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\":
-        \"assistant\",\n        \"content\": \"TITLE 1-GENERAL PROVISIONS\",\n        \"refusal\":
-        null,\n        \"annotations\": []\n      },\n      \"logprobs\": null,\n
-        \     \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\":
-        10457,\n    \"completion_tokens\": 10,\n    \"total_tokens\": 10467,\n    \"prompt_tokens_details\":
-        {\n      \"cached_tokens\": 9088,\n      \"audio_tokens\": 0\n    },\n    \"completion_tokens_details\":
-        {\n      \"reasoning_tokens\": 0,\n      \"audio_tokens\": 0,\n      \"accepted_prediction_tokens\":
-        0,\n      \"rejected_prediction_tokens\": 0\n    }\n  },\n  \"service_tier\":
-        \"default\",\n  \"system_fingerprint\": \"fp_63adf8f155\"\n}\n"
+      string: "{\n  \"id\": \"chatcmpl-DaWu4HZI5weUkmxdtDvKvzdl5VzzX\",\n  \"object\": \"chat.completion\",\n  \"created\": 1777598660,\n  \"model\": \"gpt-4o-mini-2024-07-18\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": null,\n        \"refusal\": null,\n        \"annotations\": [],\n        \"tool_calls\": [\n          {\n            \"id\": \"call_fixture_title\",\n            \"type\": \"function\",\n            \"function\": {\n              \"name\": \"final_result\",\n              \"arguments\": \"{\\\"response\\\": \\\"TITLE 1-GENERAL PROVISIONS\\\"}\"\n            }\n          }\n        ]\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"tool_calls\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 10457,\n    \"completion_tokens\": 10,\n    \"total_tokens\": 10467,\n    \"prompt_tokens_details\": {\n      \"cached_tokens\": 9088,\n      \"audio_tokens\": 0\n    },\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0,\n      \"audio_tokens\": 0,\n      \"accepted_prediction_tokens\": 0,\n      \"rejected_prediction_tokens\": 0\n    }\n  },\n  \"service_tier\": \"default\",\n  \"system_fingerprint\": \"fp_63adf8f155\"\n}"
     headers:
       CF-Cache-Status:
       - DYNAMIC
@@ -1901,7 +1892,7 @@ interactions:
       alt-svc:
       - h3=":443"; ma=86400
       content-length:
-      - '842'
+      - '1108'
       openai-organization:
       - user-54labie7aicgek5urzpgydpm
       openai-processing-ms:
@@ -3930,17 +3921,7 @@ interactions:
     uri: https://api.openai.com/v1/chat/completions
   response:
     body:
-      string: "{\n  \"id\": \"chatcmpl-DaWuOJNhgWQqg80uo49ITmR6uEjP6\",\n  \"object\":
-        \"chat.completion\",\n  \"created\": 1777598680,\n  \"model\": \"gpt-4o-mini-2024-07-18\",\n
-        \ \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\":
-        \"assistant\",\n        \"content\": \"Eton Agreement 1777598556658\",\n        \"refusal\":
-        null,\n        \"annotations\": []\n      },\n      \"logprobs\": null,\n
-        \     \"finish_reason\": \"stop\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\":
-        17936,\n    \"completion_tokens\": 10,\n    \"total_tokens\": 17946,\n    \"prompt_tokens_details\":
-        {\n      \"cached_tokens\": 0,\n      \"audio_tokens\": 0\n    },\n    \"completion_tokens_details\":
-        {\n      \"reasoning_tokens\": 0,\n      \"audio_tokens\": 0,\n      \"accepted_prediction_tokens\":
-        0,\n      \"rejected_prediction_tokens\": 0\n    }\n  },\n  \"service_tier\":
-        \"default\",\n  \"system_fingerprint\": \"fp_5652201947\"\n}\n"
+      string: "{\n  \"id\": \"chatcmpl-DaWuOJNhgWQqg80uo49ITmR6uEjP6\",\n  \"object\": \"chat.completion\",\n  \"created\": 1777598680,\n  \"model\": \"gpt-4o-mini-2024-07-18\",\n  \"choices\": [\n    {\n      \"index\": 0,\n      \"message\": {\n        \"role\": \"assistant\",\n        \"content\": null,\n        \"refusal\": null,\n        \"annotations\": [],\n        \"tool_calls\": [\n          {\n            \"id\": \"call_fixture_title\",\n            \"type\": \"function\",\n            \"function\": {\n              \"name\": \"final_result\",\n              \"arguments\": \"{\\\"response\\\": \\\"Eton Agreement 1777598556658\\\"}\"\n            }\n          }\n        ]\n      },\n      \"logprobs\": null,\n      \"finish_reason\": \"tool_calls\"\n    }\n  ],\n  \"usage\": {\n    \"prompt_tokens\": 17936,\n    \"completion_tokens\": 10,\n    \"total_tokens\": 17946,\n    \"prompt_tokens_details\": {\n      \"cached_tokens\": 0,\n      \"audio_tokens\": 0\n    },\n    \"completion_tokens_details\": {\n      \"reasoning_tokens\": 0,\n      \"audio_tokens\": 0,\n      \"accepted_prediction_tokens\": 0,\n      \"rejected_prediction_tokens\": 0\n    }\n  },\n  \"service_tier\": \"default\",\n  \"system_fingerprint\": \"fp_5652201947\"\n}"
     headers:
       CF-Cache-Status:
       - DYNAMIC
@@ -3965,7 +3946,7 @@ interactions:
       alt-svc:
       - h3=":443"; ma=86400
       content-length:
-      - '841'
+      - '1107'
       openai-organization:
       - user-54labie7aicgek5urzpgydpm
       openai-processing-ms:

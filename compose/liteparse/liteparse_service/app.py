@@ -14,9 +14,11 @@ import os
 import time
 from contextlib import asynccontextmanager
 from importlib.metadata import version as package_version
+from threading import BoundedSemaphore
 from typing import Any
 
-from fastapi import FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
 from liteparse import ParseError, ParseTimeoutError
 
 from .projection import SCHEMA_VERSION, is_truncated, project_result
@@ -64,6 +66,31 @@ def create_app(
 
     app = FastAPI(title="OpenContracts LiteParse service", lifespan=lifespan)
     upload_limit = config.max_upload_mb * _BYTES_PER_MB
+    available = BoundedSemaphore(config.pool_size)
+
+    @app.middleware("http")
+    async def admit_upload(request: Request, call_next):
+        # FastAPI spools multipart bodies before calling a File endpoint.
+        # Authenticate and reserve capacity before reading any file data.
+        if request.method != "POST":
+            return await call_next(request)
+        if not _authorized(request.headers.get("x-api-key"), config.api_key):
+            return JSONResponse(
+                {"detail": "Invalid or missing API key"}, status_code=401
+            )
+        # The client sends one length-delimited file. Allow bounded space
+        # for multipart framing and enforce the exact PDF size below.
+        length = request.headers.get("content-length", "")
+        if "transfer-encoding" in request.headers or not length.isdecimal():
+            return JSONResponse({"detail": "Content-Length required"}, status_code=411)
+        if len(length) > 20 or int(length) > upload_limit + 65536:
+            return JSONResponse({"detail": "Upload too large"}, status_code=413)
+        if not available.acquire(blocking=False):
+            return JSONResponse({"detail": "All workers busy"}, status_code=429)
+        try:
+            return await call_next(request)
+        finally:
+            available.release()
 
     @app.get("/health")
     def health() -> dict:
@@ -77,13 +104,7 @@ def create_app(
     # Sync handler: FastAPI runs it in its threadpool, and LiteParse's worker
     # pool hands each concurrent call its own worker process.
     @app.post("/parse")
-    def parse(
-        file: UploadFile = File(...),
-        x_api_key: str | None = Header(default=None),
-    ) -> dict:
-        if not _authorized(x_api_key, config.api_key):
-            raise HTTPException(status_code=401, detail="Invalid or missing API key")
-
+    def parse(file: UploadFile = File(...)) -> dict:
         data = file.file.read(upload_limit + 1)
         if len(data) > upload_limit:
             raise HTTPException(
@@ -105,9 +126,11 @@ def create_app(
         except ParseError as e:
             if str(e).startswith(WORKER_FAILURE_PREFIXES):
                 raise HTTPException(
-                    status_code=503, detail=f"LiteParse worker unavailable: {e}"
+                    status_code=503, detail="LiteParse worker unavailable"
                 ) from e
-            raise HTTPException(status_code=422, detail=f"LiteParse failed: {e}") from e
+            raise HTTPException(
+                status_code=422, detail="LiteParse rejected the document"
+            ) from e
 
         if is_truncated(result):
             raise HTTPException(

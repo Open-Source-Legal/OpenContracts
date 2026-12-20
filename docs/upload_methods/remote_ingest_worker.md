@@ -153,7 +153,10 @@ TXT emits stable `txt-N` IDs; other parser IDs are preserved.
 `parser_name` is the selected component's title. `parser_version="1.0"` preserves
 the normal structural-set provenance convention: it is **not a discovered
 service/model version**. `LocalParsers.identity(mime)` exposes a defensive copy
-of the class path, effective settings and implementation fingerprints.
+of the class path, effective settings and implementation fingerprints. For a
+parser that runs on Doc Chipper the fingerprints include the Doc Chipper
+release (`scripts/remote_ingest/parsers.py::implementation_identity`), so
+upgrading the pin invalidates that parser's parse checkpoints.
 That in-memory snapshot includes secrets: do not log or persist it. Callers may
 supply different title/description envelopes; PDF `content` is reconstructed
 exactly as normal persistence does. Settings synchronization, file conversion and
@@ -178,7 +181,9 @@ change. Parser service identities and embedding identities are required for
 `run`; pure TXT parsing and `--no-embeddings` need neither service identity.
 The expected vector dimension is `OC_EMBEDDING_DIMENSION` / `--embedding-dimension`
 (default 384). Partial or invalid embedding responses fail before checkpointing
-or upload. Only `--no-embeddings` requests server annotation fallback.
+or upload. The worker's `OC_EMBEDDING_IDENTITY` must match the
+[server model revision](worker_uploads.md). Only `--no-embeddings` requests
+server annotation fallback.
 
 Replanning changed, unaccepted bytes resets preparation retry exhaustion.
 Changes after submission produce `CONFLICT` and retain the original receipt or

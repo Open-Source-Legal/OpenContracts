@@ -6,7 +6,7 @@ These are pure Python tests with no Django dependencies.
 
 from django.test import SimpleTestCase
 
-from opencontractserver.utils.text_alignment import (
+from oc_extract.grounding import (
     MatchType,
     _has_anchor_ngram,
     align_text_to_document,
@@ -137,7 +137,7 @@ class TestAlignTextToDocument(SimpleTestCase):
 
     def test_fuzzy_skipped_for_large_documents(self):
         """Fuzzy matching should be skipped for documents exceeding the size limit."""
-        from opencontractserver.constants.extraction import MAX_DOC_LENGTH_FOR_FUZZY
+        from oc_extract.constants import MAX_DOC_LENGTH_FOR_FUZZY
 
         # Create a document just over the threshold
         doc = "x" * (MAX_DOC_LENGTH_FOR_FUZZY + 1)
@@ -176,9 +176,7 @@ class TestFuzzyHardening(SimpleTestCase):
         self.assertTrue(_has_anchor_ngram(query, doc))
 
     def test_align_skips_fuzzy_when_query_exceeds_max_length(self):
-        from opencontractserver.constants.extraction import (
-            MAX_QUERY_LENGTH_FOR_FUZZY,
-        )
+        from oc_extract.constants import MAX_QUERY_LENGTH_FOR_FUZZY
 
         # Build a query whose words don't appear in the doc, longer than
         # MAX_QUERY_LENGTH_FOR_FUZZY. Even with a small doc, fuzzy must

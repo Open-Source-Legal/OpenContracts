@@ -12,24 +12,25 @@ These tests verify:
 from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
-import requests
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.test import TestCase
 from django.utils import timezone
 
-from opencontractserver.documents.models import Document, DocumentProcessingStatus
+from opencontractserver.documents.models import (
+    Document,
+    DocumentProcessingStatus,
+    PipelineSettings,
+)
 from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
-from opencontractserver.pipeline.base.exceptions import (
-    DocumentParsingError,
-    is_transient_http_status,
-)
+from opencontractserver.pipeline.base.exceptions import DocumentParsingError
 from opencontractserver.tasks.doc_tasks import (
     _mark_document_failed,
+    ingest_doc,
     mark_doc_failed_on_chain_error,
     reconcile_stuck_documents,
     retry_document_processing,
@@ -63,25 +64,6 @@ class TestDocumentParsingError(TestCase):
         """Test that DocumentParsingError is a proper Exception subclass."""
         error = DocumentParsingError("Test")
         self.assertIsInstance(error, Exception)
-
-
-class TestIsTransientHttpStatus(TestCase):
-    """A busy service (408/429) is retryable; other 4xx are not."""
-
-    def test_busy_statuses_are_transient(self):
-        for status in (408, 429):
-            with self.subTest(status=status):
-                self.assertTrue(is_transient_http_status(status))
-
-    def test_other_client_errors_are_permanent(self):
-        for status in (400, 401, 403, 404, 413, 415, 422):
-            with self.subTest(status=status):
-                self.assertFalse(is_transient_http_status(status))
-
-    def test_server_errors_are_transient(self):
-        for status in (500, 502, 503, 504):
-            with self.subTest(status=status):
-                self.assertTrue(is_transient_http_status(status))
 
 
 class TestMarkDocumentFailed(TestCase):
@@ -190,6 +172,53 @@ class TestMarkDocumentFailed(TestCase):
         ).count()
 
         self.assertEqual(notification_count, 0)
+
+
+class TestIngestDocWithoutAUsableParser(TestCase):
+    """A document no parser can take fails for good, with nothing to retry."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="noparser", password="12345678")
+        self.addCleanup(PipelineSettings.clear_cache)
+
+    def _ingest(self, file_type: str) -> tuple[dict, Document]:
+        # backend_lock keeps the upload signal from starting ingestion.
+        document = Document.objects.create(
+            creator=self.user,
+            title="Unparseable",
+            file_type=file_type,
+            backend_lock=True,
+            pdf_file=ContentFile(b"%PDF-1.4", name="doc.pdf"),
+        )
+        with patch.object(ingest_doc, "retry") as retry:
+            result = ingest_doc.si(user_id=self.user.id, doc_id=document.id).apply()
+        retry.assert_not_called()
+        document.refresh_from_db()
+        return result.get(), document
+
+    def test_a_file_type_with_no_parser_fails_the_document(self):
+        result, document = self._ingest("application/x-no-parser-for-this")
+
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["doc_id"], document.id)
+        self.assertIn("No parser defined", result["error"])
+        self.assertEqual(document.processing_status, DocumentProcessingStatus.FAILED)
+        self.assertIn("No parser defined", document.processing_error)
+
+    def test_a_configured_parser_that_cannot_be_loaded_fails_the_document(self):
+        settings_obj = PipelineSettings.get_instance(use_cache=False)
+        settings_obj.preferred_parsers = {
+            **(settings_obj.preferred_parsers or {}),
+            "application/pdf": "opencontractserver.pipeline.parsers.gone.GoneParser",
+        }
+        settings_obj.save()
+        PipelineSettings.clear_cache()
+
+        result, document = self._ingest("application/pdf")
+
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("Failed to load parser", result["error"])
+        self.assertEqual(document.processing_status, DocumentProcessingStatus.FAILED)
 
 
 class TestRetryDocumentProcessing(TestCase):
@@ -301,173 +330,6 @@ class TestDocumentProcessingStatusTransitions(TestCase):
         """Test that processing error fields default to empty strings."""
         self.assertEqual(self.doc.processing_error, "")
         self.assertEqual(self.doc.processing_error_traceback, "")
-
-
-class TestDoclingParserExceptions(TestCase):
-    """Tests for Docling parser exception handling."""
-
-    def setUp(self):
-        """Set up test environment."""
-        with transaction.atomic():
-            self.user = User.objects.create_user(
-                username="testuser", password="12345678"
-            )
-
-        self.doc = Document.objects.create(
-            title="Test Document",
-            description="Test Description",
-            file_type="application/pdf",
-            creator=self.user,
-        )
-
-        # Create a mock PDF file
-        pdf_content = b"%PDF-1.7\n%%EOF\n"
-        self.doc.pdf_file.save("test.pdf", ContentFile(pdf_content))
-
-    @patch(
-        "opencontractserver.pipeline.base.chunked_parser.get_pdf_page_count",
-        return_value=1,
-    )
-    @patch("opencontractserver.pipeline.parsers.docling_parser_rest.requests.post")
-    @patch("opencontractserver.pipeline.base.chunked_parser.default_storage")
-    def test_timeout_raises_transient_error(
-        self, mock_storage, mock_post, _mock_page_count
-    ):
-        """Test that timeout errors raise transient DocumentParsingError."""
-        from requests.exceptions import Timeout
-
-        from opencontractserver.pipeline.parsers.docling_parser_rest import (
-            DoclingParser,
-        )
-
-        mock_post.side_effect = Timeout("Connection timed out")
-        mock_storage.open.return_value.__enter__ = MagicMock(
-            return_value=MagicMock(read=MagicMock(return_value=b"%PDF-1.7\n%%EOF\n"))
-        )
-        mock_storage.open.return_value.__exit__ = MagicMock(return_value=False)
-
-        parser = DoclingParser()
-        parser.chunk_retry_limit = 0
-
-        with self.assertRaises(DocumentParsingError) as context:
-            parser.parse_document(self.user.id, self.doc.id)
-
-        self.assertTrue(context.exception.is_transient)
-
-    @patch(
-        "opencontractserver.pipeline.base.chunked_parser.get_pdf_page_count",
-        return_value=1,
-    )
-    @patch("opencontractserver.pipeline.parsers.docling_parser_rest.requests.post")
-    @patch("opencontractserver.pipeline.base.chunked_parser.default_storage")
-    def test_connection_error_raises_transient_error(
-        self, mock_storage, mock_post, _mock_page_count
-    ):
-        """Test that connection errors raise transient DocumentParsingError."""
-        from requests.exceptions import ConnectionError
-
-        from opencontractserver.pipeline.parsers.docling_parser_rest import (
-            DoclingParser,
-        )
-
-        mock_post.side_effect = ConnectionError("Failed to connect")
-        mock_storage.open.return_value.__enter__ = MagicMock(
-            return_value=MagicMock(read=MagicMock(return_value=b"%PDF-1.7\n%%EOF\n"))
-        )
-        mock_storage.open.return_value.__exit__ = MagicMock(return_value=False)
-
-        parser = DoclingParser()
-        parser.chunk_retry_limit = 0
-
-        with self.assertRaises(DocumentParsingError) as context:
-            parser.parse_document(self.user.id, self.doc.id)
-
-        self.assertTrue(context.exception.is_transient)
-
-    def _mock_http_error_response(
-        self, mock_post, mock_storage, *, status_code: int, body: str
-    ) -> None:
-        """Wire mock_post so response.raise_for_status() raises an HTTPError
-        carrying a response with the given status code and body."""
-        err_response = MagicMock()
-        err_response.status_code = status_code
-        err_response.text = body
-        http_error = requests.exceptions.HTTPError(f"{status_code} Server Error")
-        http_error.response = err_response
-
-        mock_response = MagicMock()
-        mock_response.raise_for_status.side_effect = http_error
-        mock_post.return_value = mock_response
-
-        mock_storage.open.return_value.__enter__ = MagicMock(
-            return_value=MagicMock(read=MagicMock(return_value=b"%PDF-1.7\n%%EOF\n"))
-        )
-        mock_storage.open.return_value.__exit__ = MagicMock(return_value=False)
-
-    @patch(
-        "opencontractserver.pipeline.base.chunked_parser.get_pdf_page_count",
-        return_value=1,
-    )
-    @patch("opencontractserver.pipeline.parsers.docling_parser_rest.requests.post")
-    @patch("opencontractserver.pipeline.base.chunked_parser.default_storage")
-    def test_500_conversion_failure_is_permanent(
-        self, mock_storage, mock_post, _mock_page_count
-    ):
-        """A 500 whose body is a docling ConversionStatus.FAILURE (malformed
-        PDF) must be classified non-transient so it fails fast instead of
-        storming the parser service with retries."""
-        from opencontractserver.pipeline.parsers.docling_parser_rest import (
-            DoclingParser,
-        )
-
-        self._mock_http_error_response(
-            mock_post,
-            mock_storage,
-            status_code=500,
-            body=(
-                "docling.exceptions.ConversionError: Conversion failed for: "
-                "doc_5252_chunk0.pdf with status: ConversionStatus.FAILURE. "
-                "Errors: Page 1: could not find the page-dimensions"
-            ),
-        )
-
-        parser = DoclingParser()
-        parser.chunk_retry_limit = 3  # would retry if (wrongly) transient
-
-        with self.assertRaises(DocumentParsingError) as context:
-            parser.parse_document(self.user.id, self.doc.id)
-
-        self.assertFalse(context.exception.is_transient)
-
-    @patch(
-        "opencontractserver.pipeline.base.chunked_parser.get_pdf_page_count",
-        return_value=1,
-    )
-    @patch("opencontractserver.pipeline.parsers.docling_parser_rest.requests.post")
-    @patch("opencontractserver.pipeline.base.chunked_parser.default_storage")
-    def test_500_generic_infra_error_stays_transient(
-        self, mock_storage, mock_post, _mock_page_count
-    ):
-        """A plain 5xx with no docling content-failure marker stays transient
-        (infrastructure error -> retry is appropriate)."""
-        from opencontractserver.pipeline.parsers.docling_parser_rest import (
-            DoclingParser,
-        )
-
-        self._mock_http_error_response(
-            mock_post,
-            mock_storage,
-            status_code=503,
-            body="<html>502 Bad Gateway</html>",
-        )
-
-        parser = DoclingParser()
-        parser.chunk_retry_limit = 0
-
-        with self.assertRaises(DocumentParsingError) as context:
-            parser.parse_document(self.user.id, self.doc.id)
-
-        self.assertTrue(context.exception.is_transient)
 
 
 class TestMarkDocFailedOnChainError(TestCase):

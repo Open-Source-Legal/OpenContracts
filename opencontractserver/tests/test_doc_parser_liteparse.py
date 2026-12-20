@@ -99,6 +99,18 @@ class TestLiteParseParser(TestCase):
         self.assertEqual(body, b"%PDF-1.7 mock")
         self.assertEqual(content_type, "application/pdf")
         self.assertEqual(kwargs["timeout"], self.parser.request_timeout)
+        self.assertFalse(kwargs["allow_redirects"])
+        mock_open.return_value.__enter__.return_value.read.assert_called_once_with(
+            self.parser.max_file_size_mb * 1024 * 1024 + 1
+        )
+
+    @patch(_POST_PATH)
+    def test_redirect_is_rejected_without_forwarding_the_upload(self, mock_post):
+        mock_post.return_value.status_code = 307
+        with self.assertRaises(DocumentParsingError) as ctx:
+            self.parser.parse_pdf_bytes(b"%PDF-test")
+        self.assertFalse(ctx.exception.is_transient)
+        self.assertFalse(mock_post.call_args.kwargs["allow_redirects"])
 
     @patch(_POST_PATH)
     @patch(_STORAGE_PATH)

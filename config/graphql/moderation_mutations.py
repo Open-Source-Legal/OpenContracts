@@ -33,7 +33,7 @@ from typing import Annotated
 import strawberry
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import PermissionDenied
+from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
@@ -42,6 +42,7 @@ from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
     CorpusModerator,
+    ModeratorPermissionChoices,
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.utils.ids import from_global_id
@@ -58,7 +59,7 @@ logger = logging.getLogger(__name__)
 # ``__name__``) stays "mutate", exactly as in the graphene layer.
 
 
-def get_conversation_with_moderation_check(conversation_id, user):
+def get_conversation_with_moderation_check(conversation_id, user, action):
     """
     Get conversation with moderation verification (IDOR-safe).
 
@@ -77,7 +78,7 @@ def get_conversation_with_moderation_check(conversation_id, user):
     try:
         pk = from_global_id(conversation_id)[1]
         conversation = Conversation.objects.get(pk=pk)
-        if not conversation.can_moderate(user):
+        if not conversation.can_moderate(user, action):
             # User doesn't have permission - same message as DoesNotExist
             return None, "Conversation not found"
         return conversation, None
@@ -251,8 +252,7 @@ def _mutate_LockThreadMutation(payload_cls, root, info, conversation_id, reason=
     Port of LockThreadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="20/m")
     def mutate(root, info, conversation_id, reason=""):
@@ -265,7 +265,7 @@ def _mutate_LockThreadMutation(payload_cls, root, info, conversation_id, reason=
 
             # Get conversation with IDOR-safe permission check
             conversation, error = get_conversation_with_moderation_check(
-                conversation_id, user
+                conversation_id, user, "lock"
             )
             if error:
                 # Either not found or no permission - same message
@@ -312,8 +312,7 @@ def _mutate_UnlockThreadMutation(payload_cls, root, info, conversation_id, reaso
     Port of UnlockThreadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="20/m")
     def mutate(root, info, conversation_id, reason=""):
@@ -326,7 +325,7 @@ def _mutate_UnlockThreadMutation(payload_cls, root, info, conversation_id, reaso
 
             # Get conversation with IDOR-safe permission check
             conversation, error = get_conversation_with_moderation_check(
-                conversation_id, user
+                conversation_id, user, "unlock"
             )
             if error:
                 # Either not found or no permission - same message
@@ -373,8 +372,7 @@ def _mutate_PinThreadMutation(payload_cls, root, info, conversation_id, reason="
     Port of PinThreadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="20/m")
     def mutate(root, info, conversation_id, reason=""):
@@ -387,7 +385,7 @@ def _mutate_PinThreadMutation(payload_cls, root, info, conversation_id, reason="
 
             # Get conversation with IDOR-safe permission check
             conversation, error = get_conversation_with_moderation_check(
-                conversation_id, user
+                conversation_id, user, "pin"
             )
             if error:
                 # Either not found or no permission - same message
@@ -434,8 +432,7 @@ def _mutate_UnpinThreadMutation(payload_cls, root, info, conversation_id, reason
     Port of UnpinThreadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="20/m")
     def mutate(root, info, conversation_id, reason=""):
@@ -448,7 +445,7 @@ def _mutate_UnpinThreadMutation(payload_cls, root, info, conversation_id, reason
 
             # Get conversation with IDOR-safe permission check
             conversation, error = get_conversation_with_moderation_check(
-                conversation_id, user
+                conversation_id, user, "unpin"
             )
             if error:
                 # Either not found or no permission - same message
@@ -495,8 +492,7 @@ def _mutate_DeleteThreadMutation(payload_cls, root, info, conversation_id, reaso
     Port of DeleteThreadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="10/m")
     def mutate(root, info, conversation_id, reason=None):
@@ -510,7 +506,7 @@ def _mutate_DeleteThreadMutation(payload_cls, root, info, conversation_id, reaso
             conversation = Conversation.objects.get(pk=thread_pk)
 
             # IDOR-safe: same error for not found and no permission
-            if not conversation.can_moderate(user):
+            if not conversation.can_moderate(user, "soft_delete_thread"):
                 return DeleteThreadMutation(
                     ok=False,
                     message="Thread not found or access denied",
@@ -561,8 +557,7 @@ def _mutate_RestoreThreadMutation(
     Port of RestoreThreadMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="10/m")
     def mutate(root, info, conversation_id, reason=None):
@@ -577,7 +572,7 @@ def _mutate_RestoreThreadMutation(
             conversation = Conversation.all_objects.get(pk=thread_pk)
 
             # IDOR-safe: same error for not found and no permission
-            if not conversation.can_moderate(user):
+            if not conversation.can_moderate(user, "restore_thread"):
                 return RestoreThreadMutation(
                     ok=False,
                     message="Thread not found or access denied",
@@ -628,8 +623,7 @@ def _mutate_AddModeratorMutation(
     Port of AddModeratorMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="20/m")
     def mutate(root, info, corpus_id, user_id, permissions):
@@ -658,12 +652,7 @@ def _mutate_AddModeratorMutation(
                 return AddModeratorMutation(ok=False, message="User not found")
 
             # Validate permissions
-            valid_permissions = [
-                "lock_threads",
-                "pin_threads",
-                "delete_messages",
-                "delete_threads",
-            ]
+            valid_permissions = ModeratorPermissionChoices.values
             for perm in permissions:
                 if perm not in valid_permissions:
                     return AddModeratorMutation(
@@ -727,8 +716,7 @@ def _mutate_RemoveModeratorMutation(payload_cls, root, info, corpus_id, user_id)
     Port of RemoveModeratorMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="20/m")
     def mutate(root, info, corpus_id, user_id):
@@ -801,8 +789,7 @@ def _mutate_UpdateModeratorPermissionsMutation(
     Port of UpdateModeratorPermissionsMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="20/m")
     def mutate(root, info, corpus_id, user_id, permissions):
@@ -835,12 +822,7 @@ def _mutate_UpdateModeratorPermissionsMutation(
                 )
 
             # Validate permissions
-            valid_permissions = [
-                "lock_threads",
-                "pin_threads",
-                "delete_messages",
-                "delete_threads",
-            ]
+            valid_permissions = ModeratorPermissionChoices.values
             for perm in permissions:
                 if perm not in valid_permissions:
                     return UpdateModeratorPermissionsMutation(
@@ -904,8 +886,7 @@ def _mutate_RollbackModerationActionMutation(
     Port of RollbackModerationActionMutation.mutate
     """
     # @login_required — inlined (see module NOTE above).
-    if not info.context.user.is_authenticated:
-        raise PermissionDenied()
+    require_authenticated(info)
 
     @graphql_ratelimit(rate="10/m")
     def mutate(root, info, action_id, reason=None):
@@ -997,7 +978,7 @@ def _mutate_RollbackModerationActionMutation(
                 rollback_action=None,
             )
 
-        if not permission_conversation.can_moderate(user):
+        if not permission_conversation.can_moderate(user, method_name):
             return RollbackModerationActionMutation(
                 ok=False,
                 message="You don't have permission to rollback this action",

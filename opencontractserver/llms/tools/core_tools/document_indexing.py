@@ -7,6 +7,7 @@ from typing_extensions import NotRequired, TypedDict
 
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.files import read_field_file_text
+from opencontractserver.utils.span_projection import fold_lookalikes
 
 from ._helpers import _db_sync_to_async
 
@@ -207,16 +208,20 @@ def create_document_index(
             visited.add(current)
             current = parent_map[current]
 
-    # Validate exact strings and build (pos, end_idx) pairs.
+    # Validate exact strings and build (pos, end_idx) pairs. Matching folds
+    # look-alikes such as ``’`` on both sides (offsets are unchanged): the
+    # model quotes text that may fold them differently from this layer.
+    search_text = fold_lookalikes(doc_text)
     spans: list[tuple[int, int]] = []
     for entry in entries:
         exact_str = str(entry["exact_string"])
-        pos = doc_text.find(exact_str)
+        needle = fold_lookalikes(exact_str)
+        pos = search_text.find(needle)
         if pos == -1:
             raise ValueError(
                 f"Exact string not found in document: {repr(exact_str[:80])}"
             )
-        if doc_text.find(exact_str, pos + 1) != -1:
+        if search_text.find(needle, pos + 1) != -1:
             logger.warning(
                 "exact_string %r appears multiple times in document "
                 "id=%d; anchoring to first occurrence.",

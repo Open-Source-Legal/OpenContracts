@@ -487,12 +487,16 @@ Then use the printed session key directly in curl or Playwright route intercepti
 - **PDF/DOCX Viewer (react-contract-annotate bindings)**: `docs/frontend/document_viewer.md`
 - **PAWLs Format (v1/v2)**: `docs/architecture/pawls-format.md`
 - **Parser Pipeline**: `docs/pipelines/pipeline_overview.md`
+- **Doc Chipper (ingestion pipeline library)**: `docs/pipelines/doc_chipper.md`
 - **LLM Framework**: `docs/architecture/llms/README.md`
 - **Collaboration System**: `docs/commenting_system/README.md`
 - **Auth Pattern (detailed)**: `frontend/src/docs/AUTHENTICATION_PATTERN.md`
 - **Documentation Screenshots**: `docs/development/screenshots.md`
 - **Query Permission Patterns**: `docs/architecture/query_permission_patterns.md`
 - **OS-Legal-Style Migration Guide**: `docs/frontend/os-legal-style-migration-guide.md`
+- **Pinning first-party packages** (`doc-chipper`, `tabula-razer`, `plasmapdf`, `contract-data-model`, `@os-legal/*`, `docxodus` are exact-pinned; what must be bumped together): `docs/development/dependency_pinning.md`
+- **Data model JSON types** (PAWLS, annotations, exports): declared in [`contract-data-model`](https://github.com/Open-Source-Legal/contract-data-model), which Doc Chipper, Tabula Razer and PlasmaPDF share. Import them from `opencontractserver/types/dicts.py` / `enums.py` (the seam); change a shape in that repository, then bump the pin.
+- **Standalone Extraction Package** ([Tabula Razer](https://github.com/Open-Source-Legal/tabula-razer) owns the shared prompt, output type, diagnostics, and grounding code). See `docs/extract_and_retrieval/standalone_extraction.md`.
 
 ## Branch Strategy
 

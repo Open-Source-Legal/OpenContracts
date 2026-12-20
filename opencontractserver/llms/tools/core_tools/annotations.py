@@ -7,6 +7,7 @@ from typing_extensions import NotRequired, TypedDict
 
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.files import read_field_file_text
+from opencontractserver.utils.span_projection import fold_lookalikes
 
 from ._helpers import _db_sync_to_async
 
@@ -372,7 +373,10 @@ def add_annotations_from_exact_strings(
             )
         prepared.append((label_text, exact_str, annotation_data))
 
-    # Common creation loop (works for both PDF and text).
+    # Common creation loop (works for both PDF and text). Matching folds
+    # look-alikes such as ``’`` on both sides (offsets are unchanged): the
+    # model quotes text that may fold them differently from this layer.
+    search_text = fold_lookalikes(doc_text)
     with transaction.atomic():
         for label_text, exact_str, annotation_data in prepared:
             label_obj = corpus.ensure_label_and_labelset(
@@ -381,9 +385,10 @@ def add_annotations_from_exact_strings(
                 label_type=label_type_const,
             )
 
+            needle = fold_lookalikes(exact_str)
             start_idx = 0
             while True:
-                pos = doc_text.find(exact_str, start_idx)
+                pos = search_text.find(needle, start_idx)
                 if pos == -1:
                     break
 

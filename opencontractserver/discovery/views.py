@@ -25,6 +25,7 @@ from opencontractserver.constants.discovery import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.services import BaseService
 
 try:
     from opencontractserver.mcp.config import RATE_LIMIT_REQUESTS
@@ -72,7 +73,7 @@ def _get_public_corpus_queryset():
     """
     anonymous = AnonymousUser()
     return (
-        Corpus.objects.visible_to_user(anonymous)
+        BaseService.filter_visible(Corpus, anonymous)
         .annotate(
             active_document_count=Count(
                 "document_paths",
@@ -882,7 +883,7 @@ def _search_within_corpus(
     from opencontractserver.corpuses.services import CorpusDocumentService
 
     try:
-        corpus = Corpus.objects.visible_to_user(user).get(slug=corpus_slug)
+        corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
     except Corpus.DoesNotExist:
         return JsonResponse({"error": "Corpus not found."}, status=404)
 
@@ -955,7 +956,7 @@ def _search_global(query: str, limit: int, user) -> JsonResponse:
 
     # Search corpuses by title/description
     matching_corpuses = list(
-        Corpus.objects.visible_to_user(user)
+        BaseService.filter_visible(Corpus, user)
         .filter(Q(title__icontains=query) | Q(description__icontains=query))
         .order_by("-created")[:corpus_limit]
     )
@@ -977,7 +978,7 @@ def _search_global(query: str, limit: int, user) -> JsonResponse:
     if doc_limit > 0:
         # Re-query all public corpus IDs (not just title-matched ones)
         # so documents in any public corpus are discoverable
-        public_corpus_ids = Corpus.objects.visible_to_user(user).values_list(
+        public_corpus_ids = BaseService.filter_visible(Corpus, user).values_list(
             "id", flat=True
         )
         # Don't chain ``.only(...)``: DocumentManager unconditionally
@@ -985,7 +986,7 @@ def _search_global(query: str, limit: int, user) -> JsonResponse:
         # GraphQL list views need), which makes deferring those FK columns
         # raise FieldError.
         matching_docs = list(
-            Document.objects.visible_to_user(user, lightweight=True)
+            BaseService.filter_visible(Document, user, lightweight=True)
             .filter(
                 path_records__corpus_id__in=public_corpus_ids,
                 path_records__is_current=True,

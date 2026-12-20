@@ -129,14 +129,25 @@ def _page_block_tokens(
     page_num: int,
 ) -> list[list[int]]:
     """Token indices for each block on a page, in block order."""
-    listed = [_listed_tokens(b, item_tokens, page_num) for b in blocks]
+    listed = [
+        (
+            []
+            if b["kind"] in LITEPARSE_SKIPPED_BLOCK_KINDS
+            else _listed_tokens(b, item_tokens, page_num)
+        )
+        for b in blocks
+    ]
     claimed = {i for indices in listed for i in indices}
+    assigned: set[int] = set()
     result: list[list[int]] = []
     for block, own in zip(blocks, listed):
-        if block["kind"] in LITEPARSE_TABLE_BLOCK_KINDS:
+        if block["kind"] in LITEPARSE_SKIPPED_BLOCK_KINDS:
+            result.append([])
+        elif block["kind"] in LITEPARSE_TABLE_BLOCK_KINDS:
             result.append(_words_in_boxes(block, tokens))
         elif block["text_item_indices"]:
-            result.append(own)
+            result.append([i for i in dict.fromkeys(own) if i not in assigned])
+            assigned.update(own)
         else:
             orphans = [i for i in _words_in_boxes(block, tokens) if i not in claimed]
             claimed.update(orphans)
@@ -219,25 +230,42 @@ def _validate(payload: Any, doc_id: int) -> dict:
             is_transient=False,
         )
     version = payload.get("schema_version")
-    if version != LITEPARSE_RESPONSE_SCHEMA_VERSION:
+    if type(version) is not int or version != LITEPARSE_RESPONSE_SCHEMA_VERSION:
         raise DocumentParsingError(
             f"LiteParse service response schema {version!r} does not match the "
             f"expected {LITEPARSE_RESPONSE_SCHEMA_VERSION} for document {doc_id}; "
             "rebuild the liteparse image from this OpenContracts version",
             is_transient=False,
         )
-    page_errors = payload.get("page_errors") or []
-    for error in page_errors:
-        logger.warning(
-            "LiteParse could not parse page %s of document %s: %s",
-            error.get("page_num"),
-            doc_id,
-            error.get("message"),
-        )
-    if not payload.get("pages") and page_errors:
+    pages = payload.get("pages")
+    page_errors = payload.get("page_errors", [])
+    total = payload.get("total_pages")
+    if not isinstance(pages, list) or not pages:
         raise DocumentParsingError(
             f"LiteParse could not parse any page of document {doc_id}",
             is_transient=False,
+        )
+    # Require a complete, unique partition into parsed and failed pages.
+    # Check counts before allocating any placeholders for missing pages.
+    if (
+        not isinstance(page_errors, list)
+        or type(total) is not int
+        or total != len(pages) + len(page_errors)
+    ):
+        raise DocumentParsingError("Invalid LiteParse page count", is_transient=False)
+    seen: set[int] = set()
+    for entry in pages + page_errors:
+        number = entry.get("page_num") if isinstance(entry, dict) else None
+        if type(number) is not int or not 1 <= number <= total or number in seen:
+            raise DocumentParsingError(
+                "Invalid LiteParse page index", is_transient=False
+            )
+        seen.add(number)
+    for error in page_errors:
+        logger.warning(
+            "LiteParse could not parse page %s of document %s",
+            error["page_num"],
+            doc_id,
         )
     return payload
 
@@ -248,8 +276,17 @@ def liteparse_response_to_export(
     """Convert one LiteParse service response into an ``OpenContractDocExport``."""
     payload = _validate(payload, doc_id)
 
+    try:
+        return _convert_pages(payload, title, doc_id)
+    except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+        raise DocumentParsingError(
+            f"Malformed LiteParse page data for document {doc_id}", is_transient=False
+        ) from None
+
+
+def _convert_pages(payload: dict, title: str, doc_id: int) -> OpenContractDocExport:
     pages = payload["pages"]
-    page_count = max([payload.get("total_pages") or 0] + [p["page_num"] for p in pages])
+    page_count = payload["total_pages"]
     by_index = {p["page_num"] - 1: p for p in pages}
     pawls_pages: list[PawlsPagePythonType] = []
     annotations: list[OpenContractsAnnotationPythonType] = []

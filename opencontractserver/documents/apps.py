@@ -36,6 +36,15 @@ class DocumentsConfig(AppConfig):
 
             warm_storage_backend()
 
+            # DOC CHIPPER ##############################################################################################
+            # Parsers that run on Doc Chipper store extracted images through
+            # this deployment's storage, under its configured size limits.
+            from opencontractserver.pipeline.base.doc_chipper import (
+                configure_doc_chipper,
+            )
+
+            configure_doc_chipper()
+
             # BACKWARD COMPATIBILITY LAYER REMOVED - Issue #654 Phase 2 ###############################################
             # The custom M2M manager has been removed. All code must now use:
             # - corpus.add_document(document=doc, user=user) instead of corpus.documents.add(doc)

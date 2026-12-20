@@ -363,7 +363,7 @@ Key consumers read through `expand_pawls_pages()`. Run `grep -r expand_pawls_pag
 |----------|------|
 | LLM agent tools | `opencontractserver/llms/tools/core_tools/` |
 | Image tools | `opencontractserver/llms/tools/image_tools.py` |
-| PDF token extraction | `opencontractserver/utils/pdf_token_extraction.py` |
+| Reading a stored layer and its images | `opencontractserver/utils/pawls_images.py` |
 | Frontend REST fetch | `frontend/src/components/annotator/api/rest.ts` |
 | Any code loading `pawls_parse_file` | Via `expand_pawls_pages(json.load(f))` |
 
