@@ -152,6 +152,47 @@ class ResolveMyPermissionsCoverageTestCase(TestCase):
         result = resolve_my_permissions(self.corpus, _Info(_Ctx(anon)))
         self.assertEqual(result, [])
 
+    def test_unprojected_annotation_uses_live_parent_permissions(self):
+        doc = Document.objects.create(creator=self.owner, title="Shared document")
+        row = Annotation.objects.create(
+            document=doc, corpus=self.corpus, creator=self.owner
+        )
+        info = _Info(_Ctx(self.viewer))
+        grant = set_permissions_for_obj_to_user
+        grant(self.viewer, doc, [PermissionTypes.READ, PermissionTypes.UPDATE])
+        grant(self.viewer, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE])
+        self.assertIn("update_annotation", resolve_my_permissions(row, info))
+        grant(self.viewer, self.corpus, [PermissionTypes.READ])
+        flags = resolve_my_permissions(row, info)
+        self.assertIn("read_annotation", flags)
+        self.assertNotIn("update_annotation", flags)
+
+    def test_connection_policy_preserves_the_selected_subquery(self):
+        from config.graphql.core.relay import visible_model_queryset
+
+        other = Corpus.objects.create(title="Own", creator=self.viewer)
+        info = _Info(_Ctx(self.viewer))
+        candidates = Corpus.objects.filter(pk__in=[self.corpus.pk, other.pk])
+        self.assertEqual(list(visible_model_queryset(candidates, info)), [other])
+        self.assertFalse(
+            visible_model_queryset(candidates.exclude(pk=other.pk), info).exists()
+        )
+
+    def test_shared_strawberry_fields_have_independent_resolvers(self):
+        from config.graphql.core import permissions
+
+        info = _Info(_Ctx(self.viewer))
+        for factory, expected in (
+            (permissions.my_permissions_field, []),
+            (permissions.object_shared_with_field, []),
+            (permissions.is_published_field, False),
+        ):
+            field = factory()
+            self.assertIsNot(field, factory())
+            self.assertEqual(
+                field.base_resolver.wrapped_func(self.corpus, info), expected
+            )
+
     def test_precomputed_optimizer_flags_map_to_full_permission_set(self):
         # An Annotation must belong to a document or a structural set.
         doc = Document.objects.create(creator=self.owner, title="RMP Coverage Doc")
