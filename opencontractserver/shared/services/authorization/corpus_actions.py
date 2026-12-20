@@ -1,5 +1,6 @@
 """Authorizations for configuring actions and processing their events."""
 
+from django.db import transaction
 from django.db.models import Q
 
 from opencontractserver.types.enums import PermissionTypes as P
@@ -106,7 +107,8 @@ def thread_in_scope(user, corpus_id, conversation_id, message_id=None):
     return thread, message
 
 
-def agent_job(
+@transaction.atomic
+def claim_agent_job(
     action_id,
     user_id,
     execution_id,
@@ -116,7 +118,12 @@ def agent_job(
     message_id=None,
     manual=False,
 ):
-    """Recheck the exact queued job and current authority before running the agent."""
+    """Claim an authorized delivery before returning control to the worker.
+
+    Hold the execution lock only through the transition to RUNNING. Celery
+    retries may restart a failed attempt, but duplicate deliveries must not
+    restart running, completed or skipped executions.
+    """
     from django.contrib.auth import get_user_model
 
     from opencontractserver.corpuses.models import (
@@ -129,8 +136,13 @@ def agent_job(
     execution = None
     if execution_id is not None:
         execution = (
-            CorpusActionExecution.objects.filter(
+            CorpusActionExecution.objects.select_for_update(of=("self",))
+            .filter(
                 pk=execution_id,
+                status__in=(
+                    CorpusActionExecution.Status.QUEUED,
+                    CorpusActionExecution.Status.FAILED,
+                ),
                 creator_id=user_id,
                 corpus_action_id=action_id,
                 document_id=document_id,
@@ -169,7 +181,7 @@ def agent_job(
             )
         if allowed and target.user_can(user, P.READ):
             if document_id is not None:
-                if (
+                in_scope = (
                     active_paths(target.pk)
                     .filter(
                         document_id=document_id,
@@ -178,12 +190,15 @@ def agent_job(
                         ),
                     )
                     .exists()
-                ):
-                    return execution, target.pk
-            elif (
-                thread_in_scope(user, target.pk, conversation_id, message_id)[0]
-                is not None
-            ):
+                )
+            else:
+                thread, _ = thread_in_scope(
+                    user, target.pk, conversation_id, message_id
+                )
+                in_scope = thread is not None
+            if in_scope:
+                if execution is not None:
+                    execution.mark_started()
                 return execution, target.pk
     if (
         execution is not None

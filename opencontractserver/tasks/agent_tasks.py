@@ -22,7 +22,9 @@ from opencontractserver.conversations.models import (
     MessageStateChoices,
     MessageTypeChoices,
 )
-from opencontractserver.shared.services.authorization.corpus_actions import agent_job
+from opencontractserver.shared.services.authorization.corpus_actions import (
+    claim_agent_job,
+)
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import CorpusAction
@@ -451,14 +453,12 @@ def run_agent_corpus_action(
         f"doc={document_id}, user={user_id}, execution={execution_id}"
     )
 
-    job = agent_job(
+    job = claim_agent_job(
         corpus_action_id, user_id, execution_id, document_id=document_id, manual=force
     )
     if job is None:
         return {"status": "skipped"}
     execution, target_id = job
-    if execution:
-        execution.mark_started()
 
     try:
         result = asyncio.run(
@@ -1022,7 +1022,7 @@ def run_agent_thread_action(
         f"conversation={conversation_id}, message={message_id}, user={user_id}"
     )
 
-    job = agent_job(
+    job = claim_agent_job(
         corpus_action_id,
         user_id,
         execution_id,
@@ -1032,8 +1032,6 @@ def run_agent_thread_action(
     if job is None:
         return {"status": "skipped"}
     execution, _ = job
-    if execution:
-        execution.mark_started()
 
     try:
         result = asyncio.run(
