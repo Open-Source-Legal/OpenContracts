@@ -462,16 +462,35 @@ class CorpusIntelligenceSetupService(BaseService):
             CorpusDocumentService,
         )
         from opencontractserver.corpuses.services.data_story import (
+            DEFAULT_PROFILE_FIELDSET_NAME,
             PROFILE_ACTION_NAME,
             get_or_create_default_profile_fieldset,
         )
         from opencontractserver.extracts.models import Datacell, Extract
+        from opencontractserver.shared.services.authorization.corpus_actions import (
+            can_manage,
+            can_start,
+        )
         from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
         from opencontractserver.utils.permissioning import (
             set_permissions_for_obj_to_user,
         )
 
         try:
+            if not can_manage(user, corpus, request=request):
+                return
+            # A second installer must not duplicate an existing profile or
+            # start filling another installer's schema by matching its name.
+            if (
+                CorpusAction.objects.filter(
+                    corpus=corpus,
+                    fieldset__name=DEFAULT_PROFILE_FIELDSET_NAME,
+                    trigger=CorpusActionTrigger.ADD_DOCUMENT,
+                )
+                .exclude(fieldset__creator=user)
+                .exists()
+            ):
+                return
             fieldset, _ = get_or_create_default_profile_fieldset(user)
 
             action, action_created = CorpusAction.objects.get_or_create(
@@ -484,6 +503,9 @@ class CorpusIntelligenceSetupService(BaseService):
                 set_permissions_for_obj_to_user(
                     user, action, [PermissionTypes.CRUD], request=request
                 )
+
+            if action.disabled or not can_start(user, action, request=request):
+                return
 
             # The single accumulating extract — keyed on
             # ``(corpus, fieldset, corpus_action)``, the same canonical key
@@ -510,6 +532,12 @@ class CorpusIntelligenceSetupService(BaseService):
                     request=request,
                     is_new=True,
                 )
+
+            elif not all(
+                cls.user_has(extract, user, permission, request=request)
+                for permission in (PermissionTypes.READ, PermissionTypes.UPDATE)
+            ):
+                return
 
             # One-time backfill of the documents already in the corpus. New docs
             # added later flow through the add_document action, not here, so we
