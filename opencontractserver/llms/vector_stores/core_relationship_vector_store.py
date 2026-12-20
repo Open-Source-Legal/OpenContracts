@@ -14,7 +14,6 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 from django.db.models import Q
-from pgvector.django import CosineDistance
 
 from opencontractserver.annotations.models import (
     Relationship,
@@ -29,6 +28,7 @@ from opencontractserver.constants.search import (
     VALID_EMBEDDING_DIMS,
 )
 from opencontractserver.llms.vector_stores.base_vector_store import BaseVectorStore
+from opencontractserver.shared.db_portability import CosineDistance
 from opencontractserver.utils.embedding_identity import search_configurations
 from opencontractserver.utils.embedding_validation import usable_vector
 from opencontractserver.utils.embeddings import join_block_text_parts

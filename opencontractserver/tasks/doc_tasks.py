@@ -452,16 +452,21 @@ def set_doc_lock_state(*args, locked: bool, doc_id: int):
         # One row per corpus the document is live in: its owner (notified
         # below) and who put the document there (the newest live path's
         # creator), whom that corpus's actions run as.
-        corpus_data = list(
+        # Newest live path per corpus. Deduplicated here rather than with
+        # DISTINCT ON, which only PostgreSQL has; a document has a handful of
+        # live paths at most.
+        newest_path_per_corpus: dict = {}
+        for row in (
             DocumentPath.objects.filter(
                 document=document,
                 is_current=True,
                 is_deleted=False,
             )
             .order_by("corpus_id", "-created")
-            .distinct("corpus_id")
             .values("corpus_id", "corpus__creator_id", "creator_id")
-        )
+        ):
+            newest_path_per_corpus.setdefault(row["corpus_id"], row)
+        corpus_data = list(newest_path_per_corpus.values())
 
         # Create document processing notifications (Issue #624)
         # Notify both document creator and corpus owners

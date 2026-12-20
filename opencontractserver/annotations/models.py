@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any, Union, cast
 
 import django
 from django.contrib.auth import get_user_model
-from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVectorField
 from django.core.exceptions import ValidationError
@@ -27,10 +26,11 @@ from django.utils.translation import gettext_lazy as _
 # using django-tree-queries down the road but shouldn't affect each other on
 # separate models.
 from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
-from pgvector.django import HnswIndex, VectorField
+from pgvector.django import HnswIndex
 
 from opencontractserver.constants.search import HNSW_EF_CONSTRUCTION, HNSW_M
 from opencontractserver.enrichment import constants as enrichment_constants
+from opencontractserver.shared.db_portability import ArrayField, VectorField
 from opencontractserver.shared.defaults import (
     jsonfield_default_value,
 )

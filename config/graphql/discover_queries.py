@@ -32,7 +32,6 @@ import logging
 from typing import Annotated, Any
 
 import strawberry
-from django.contrib.postgres.search import SearchQuery
 from django.db.models import Q, QuerySet
 from django.db.models.functions import Left
 
@@ -41,12 +40,13 @@ from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dyna
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.constants.annotations import SEMANTIC_SEARCH_MAX_RESULTS
 from opencontractserver.constants.search import (
+    ANNOTATION_TEXT_FIELDS,
     DISCOVER_CORPUS_CONTENT_OVERSAMPLE,
     DISCOVER_DEFAULT_LIMIT,
     DISCOVER_OVERSAMPLE,
     DISCOVER_QUERY_VECTOR_CACHE_SIZE,
     DISCOVER_TEXT_SEARCH_MAX_LENGTH,
-    FTS_CONFIG,
+    NOTE_TEXT_FIELDS,
     RRF_K,
 )
 from opencontractserver.conversations.models import (
@@ -55,6 +55,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.db_portability import full_text_q
 from opencontractserver.shared.services.base import BaseService
 
 logger = logging.getLogger(__name__)
@@ -282,7 +283,7 @@ def _resolve_Query_discover_annotations(
     text_q = (
         Q(annotation_label__text__icontains=text)
         | Q(raw_text__icontains=text)
-        | Q(search_vector=SearchQuery(text, config=FTS_CONFIG))
+        | full_text_q(text, text_fields=ANNOTATION_TEXT_FIELDS)
     )
     text_ids = _text_ids(visible, text_q, "created", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
@@ -376,7 +377,7 @@ def _resolve_Query_discover_notes(
     text_q = (
         Q(title__icontains=text)
         | Q(content__icontains=text)
-        | Q(search_vector=SearchQuery(text, config=FTS_CONFIG))
+        | full_text_q(text, text_fields=NOTE_TEXT_FIELDS)
     )
     text_ids = _text_ids(visible, text_q, "modified", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
@@ -454,7 +455,7 @@ def _resolve_Query_discover_corpuses(
         BaseService.filter_visible(Annotation, user, request=info.context)
         .filter(
             Q(raw_text__icontains=text)
-            | Q(search_vector=SearchQuery(text, config=FTS_CONFIG))
+            | full_text_q(text, text_fields=ANNOTATION_TEXT_FIELDS)
         )
         .order_by()
         .values_list("corpus_id", flat=True)[

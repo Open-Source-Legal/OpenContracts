@@ -31,7 +31,6 @@ import logging as _logging
 from typing import Annotated, Any
 
 import strawberry
-from django.contrib.postgres.search import SearchQuery
 from django.db.models import Q
 from django.db.models.functions import Left
 
@@ -49,9 +48,10 @@ from config.graphql.social_types import (
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.constants.annotations import SEMANTIC_SEARCH_MAX_RESULTS
-from opencontractserver.constants.search import FTS_CONFIG
+from opencontractserver.constants.search import ANNOTATION_TEXT_FIELDS
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.db_portability import full_text_q
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
@@ -278,11 +278,10 @@ def _resolve_Query_search_annotations_for_mention(
         #   3. search_vector        — full-text search; keeps stemming and
         #      ranking (e.g. "running" finds "ran"), which raw substring
         #      matching cannot. Populated from raw_text by a DB trigger.
-        search_query = SearchQuery(text_search, config=FTS_CONFIG)
         qs = qs.filter(
             Q(annotation_label__text__icontains=text_search)
             | Q(raw_text__icontains=text_search)
-            | Q(search_vector=search_query)
+            | full_text_q(text_search, text_fields=ANNOTATION_TEXT_FIELDS)
         )
 
     # Select related for efficient queries

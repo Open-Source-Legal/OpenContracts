@@ -55,6 +55,10 @@ def _admission_lock(token, client_key):
     ``ATOMIC_REQUESTS`` an account-wide lock would be held until the whole
     request commits, serializing every upload behind one blob write.
     """
+    if connection.vendor != "postgresql":
+        # SQLite (lite profile) has one writer at a time: its write
+        # transactions are already serialized, so there is nothing to lock.
+        return
     digest = hashlib.sha256(
         f"{token.worker_account_id}:{token.corpus_id}:{client_key}".encode()
     ).digest()
