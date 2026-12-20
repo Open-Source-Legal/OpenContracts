@@ -45,3 +45,12 @@ def normalize_embedding_vector(
         vector = vector[0]
     validate_embedding_vector(vector, dimension)
     return vector
+
+
+def usable_vector(vector: Any, dimension: int | None = None) -> bool:
+    """Cosine similarity requires finite, nonzero vectors of the requested size."""
+    try:
+        validate_embedding_vector(vector, dimension)
+    except ValueError:
+        return False
+    return any(vector) and max(map(abs, vector)) <= 3.4028234663852886e38

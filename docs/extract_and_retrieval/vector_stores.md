@@ -374,3 +374,23 @@ This layered architecture provides a robust foundation for vector search capabil
 - **Performance**: Direct integration with Django ORM and pgvector
 
 This design pattern is applied throughout OpenContracts to create a comprehensive, framework-agnostic foundation for AI-powered document analysis.
+
+## Model rollouts and legacy embeddings
+
+Search requires a matching embedder path, vector column and configuration
+fingerprint for versioned rows. A zero vector has no cosine similarity and
+is never eligible. A failed vector query returns an empty list. Hybrid
+queries can still return full-text matches.
+
+Rows written before fingerprints were introduced have an empty configuration.
+They remain searchable by default for unpinned models. To require verified
+rows everywhere, backfill those rows and set
+`EMBEDDING_SEARCH_ALLOW_LEGACY=false`. A model revision supplied through
+`EMBEDDING_MODEL_REVISIONS` or the microservice's `embedding_model_revision`
+excludes legacy rows for that model even during compatibility mode.
+
+Before changing a model in place, pin the revision and plan a backfill.
+Check coverage by path, dimension and configuration using `valid_embeddings`.
+Search coverage will fall while rows are being replaced. A rollback restores
+eligibility for matching rows that still exist. Overwritten rows need a
+backfill using the previous model. Each parent has one slot per provider path.

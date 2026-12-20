@@ -936,6 +936,9 @@ WORKER_UPLOAD_BATCH_SIZE = int(env("WORKER_UPLOAD_BATCH_SIZE", default="50"))
 
 # Deployed model revisions for services whose URL/class can stay unchanged.
 # Included in readiness provenance; remote workers supply the matching identity.
+# Disable after backfilling pre-fingerprint rows. A pinned revision always
+# requires an exact fingerprint, even during a rolling upgrade.
+EMBEDDING_SEARCH_ALLOW_LEGACY = env.bool("EMBEDDING_SEARCH_ALLOW_LEGACY", default=True)
 EMBEDDING_MODEL_REVISIONS = env.json("EMBEDDING_MODEL_REVISIONS", default={})
 
 # Authority-section batches drained per process_pending_section_batches run.

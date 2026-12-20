@@ -127,6 +127,33 @@ class TestHybridSearch(TestCase):
             corpus_id=self.corpus.id,
         )
 
+    def test_failed_query_does_not_become_browse(self):
+        store = self._make_store()
+        with patch.object(
+            store, "_generate_query_embedding", return_value=None
+        ), patch.object(store, "_agenerate_query_embedding", return_value=None):
+            for vector in (
+                None,
+                [1.0],
+                [0.0] * 384,
+                [float("nan")] * 384,
+                [float("inf")] * 384,
+            ):
+                query = VectorSearchQuery(
+                    query_text="indemnification", query_embedding=vector, mode="vector"
+                )
+                self.assertEqual(store.search(query), [])
+                self.assertEqual(async_to_sync(store.async_search)(query), [])
+                query.mode = "hybrid"
+                for hits in (
+                    store.search(query),
+                    async_to_sync(store.async_search)(query),
+                ):
+                    self.assertEqual(
+                        [hit.annotation.pk for hit in hits], [self.anno_alpha.pk]
+                    )
+        self.assertTrue(store.search(VectorSearchQuery(mode="vector")))
+
     @patch(
         "opencontractserver.llms.vector_stores.base_vector_store"
         ".generate_embeddings_from_text"
@@ -501,6 +528,19 @@ class TestSearchModeDispatch(TestCase):
     # ``async_search``), so it needs its own coverage.
     # --------------------------------------------------------------------
 
+    def test_global_bad_provider_response_preserves_only_lexical_arm(self):
+        with patch(
+            "opencontractserver.pipeline.utils.get_embedder_instance"
+        ) as provider:
+            provider.return_value.vector_size = 384
+            provider.return_value.embed_text.side_effect = [
+                [0.5] * 768,
+                RuntimeError("unavailable"),
+            ]
+            generate = CoreAnnotationVectorStore._generate_global_query_vector
+            self.assertEqual(generate("vector", "question", "test"), ("vector", None))
+            self.assertEqual(generate("hybrid", "question", "test"), ("fts", None))
+
     def test_global_search_mode_vector_skips_fts(self) -> None:
         """global_search(mode='vector') must not invoke the FTS arm."""
         with patch.object(CoreAnnotationVectorStore, "_run_fts_query") as mock_fts:
@@ -650,6 +690,8 @@ class TestSearchModeDispatch(TestCase):
         """Successful embedding preserves the input mode and returns the vector."""
 
         class _OkEmbedder:
+            vector_size = 384
+
             def embed_text(self, _text: str) -> list[float]:
                 return constant_vector(384, 0.5)
 

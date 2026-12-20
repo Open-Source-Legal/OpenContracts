@@ -88,3 +88,47 @@ def embeddable_annotations(annotations):
     return annotations.exclude(
         Q(raw_text__isnull=True) | Q(raw_text__regex=BLANK_TEXT_SQL_PATTERN)
     )
+
+
+def search_identity(path: str) -> tuple[str, int | None, bool]:
+    """Resolve the exact provider, never a fallback with a different identity."""
+    from opencontractserver.pipeline.base.embedder import BaseEmbedder
+    from opencontractserver.pipeline.utils import (
+        get_component_by_name,
+        get_embedder_instance,
+    )
+
+    legacy = (
+        settings.EMBEDDING_SEARCH_ALLOW_LEGACY
+        and not settings.EMBEDDING_MODEL_REVISIONS.get(path)
+    )
+    try:
+        cls = get_component_by_name(path)
+    except (ValueError, ImportError):
+        # Historical rows may refer to a plugin that is no longer installed.
+        return "", None, legacy
+
+    try:
+        if not issubclass(cls, BaseEmbedder):
+            return "", None, False
+        instance = get_embedder_instance(cls)
+        pinned = instance.get_component_settings().get("embedding_model_revision")
+        return (
+            embedding_configuration(instance),
+            instance.vector_size,
+            legacy and not pinned,
+        )
+    except Exception:
+        logger.warning(
+            "Could not resolve embedding settings for %s", path, exc_info=True
+        )
+        return "", None, False
+
+
+def search_configurations(path: str, dimension: int) -> list[str]:
+    """Use on the same JOIN as the path and vector column, before LIMIT."""
+    fingerprint, size, legacy = search_identity(path)
+    allowed = [""] if legacy else []
+    if fingerprint and size == dimension:
+        allowed.append(fingerprint)
+    return allowed

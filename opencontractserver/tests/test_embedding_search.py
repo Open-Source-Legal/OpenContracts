@@ -134,6 +134,67 @@ class TestEmbeddingSearch(TestCase):
             vector=random_vector(dim_384),
         )
 
+    def test_revision_change_filters_before_limit_and_rollback_restores(self):
+        from opencontractserver.pipeline.embedders.test_embedder import TestEmbedder
+        from opencontractserver.utils.embedding_identity import embedding_configuration
+
+        path = f"{TestEmbedder.__module__}.TestEmbedder"
+        vector = constant_vector()
+        fingerprint = embedding_configuration(TestEmbedder())
+        self.anno1.add_embedding(path, vector, configuration=fingerprint)
+        self.anno2.add_embedding(path, vector)
+
+        def hits():
+            return {
+                a.pk for a in Annotation.objects.all().search_by_embedding(vector, path)
+            }
+
+        self.assertEqual(hits(), {self.anno1.pk, self.anno2.pk})
+        with self.settings(EMBEDDING_SEARCH_ALLOW_LEGACY=False):
+            self.assertEqual(hits(), {self.anno1.pk})
+        with self.settings(EMBEDDING_MODEL_REVISIONS={path: "v2"}):
+            self.assertEqual(hits(), set())
+            current = embedding_configuration(TestEmbedder())
+            self.anno2.add_embedding(
+                path, constant_vector(value=0), configuration=current
+            )
+            self.assertEqual(hits(), set())
+            self.anno2.add_embedding(path, vector, configuration=current)
+            self.assertEqual(hits(), {self.anno2.pk})
+        self.assertEqual(hits(), {self.anno1.pk})
+
+    def test_note_edit_invalidates_every_path_and_rejects_stale_publication(self):
+        from unittest.mock import patch
+
+        from opencontractserver.pipeline.embedders.test_embedder import TestEmbedder
+        from opencontractserver.tasks.embeddings_task import _create_text_embedding
+
+        note = self.note1
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            note.title = "Changed title"
+            note.save(update_fields=["title"])
+        self.assertFalse(callbacks)
+        self.assertTrue(note.embedding_set.exists())
+        with patch(
+            "opencontractserver.annotations.signals._dispatch_note_embedding"
+        ) as dispatch, self.captureOnCommitCallbacks(execute=True):
+            note.version_up(new_content="New obligations", author=self.user)
+            dispatch.assert_not_called()
+        dispatch.assert_called_once_with(note.pk, note.corpus_id)
+        self.assertFalse(note.embedding_set.exists())
+        self.assertFalse(
+            _create_text_embedding(
+                note, TestEmbedder(), "other", "Superseded", "note", note.pk
+            )
+        )
+        self.assertFalse(note.embedding_set.exists())
+        note.add_embedding("other", constant_vector())
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            note.content = ""
+            note.save(update_fields=["content"])
+        self.assertFalse(callbacks)
+        self.assertFalse(note.embedding_set.exists())
+
     def test_document_embedding_search(self) -> None:
         """
         Ensures Document.objects.search_by_embedding() returns

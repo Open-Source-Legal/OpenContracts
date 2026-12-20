@@ -1,0 +1,1 @@
+- Exclude invalid and superseded embeddings from search, refresh edited notes, and prevent failed vector queries from returning unrelated matches. Pinning a model revision requires re-embedding legacy rows.

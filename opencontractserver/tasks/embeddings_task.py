@@ -7,6 +7,7 @@ import requests
 from celery import shared_task
 from celery.utils.log import get_task_logger
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Prefetch
 
 from opencontractserver.annotations.models import Annotation, Note, Relationship
@@ -26,6 +27,7 @@ from opencontractserver.pipeline.utils import (
 from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.types.enums import ContentModality
 from opencontractserver.utils.embedding_identity import embedding_configuration
+from opencontractserver.utils.embedding_validation import usable_vector
 from opencontractserver.utils.embeddings import (
     RELATIONSHIP_SOURCE_TEXT_PREFETCH_ATTR,
     RELATIONSHIP_TARGET_TEXT_PREFETCH_ATTR,
@@ -84,10 +86,30 @@ def _create_text_embedding(
         )
         return False
 
-    # Store the embedding - add_embedding handles duplicates via store_embedding
-    embedding = obj.add_embedding(
-        embedder_path, vector, configuration=embedding_configuration(embedder)
-    )
+    if not usable_vector(vector, embedder.vector_size):
+        logger.error("Invalid embedding for %s %s", obj_type, obj_id)
+        return False
+
+    configuration = embedding_configuration(embedder)
+    if isinstance(obj, Note):
+        # Do inference outside the lock. An edit may have committed while
+        # the provider was running, in which case the new job owns the row.
+        with transaction.atomic():
+            current = (
+                Note.objects.select_for_update()
+                .filter(pk=obj_id)
+                .values_list("content", flat=True)
+                .first()
+            )
+            if current != text:
+                return False
+            embedding = obj.add_embedding(
+                embedder_path, vector, configuration=configuration
+            )
+    else:
+        embedding = obj.add_embedding(
+            embedder_path, vector, configuration=configuration
+        )
 
     if embedding:
         logger.info(
@@ -139,7 +161,7 @@ def _create_embedding_for_annotation(
         try:
             vector = generate_multimodal_embedding(annotation, embedder)
 
-            if vector is None:
+            if vector is None or not usable_vector(vector, embedder.vector_size):
                 logger.error(
                     f"Embedding could not be generated for annotation {annotation.id} "
                     f"using embedder {embedder_path}."
@@ -631,7 +653,13 @@ def _batch_embed_items(
 
     def _embed_one(chunk):
         texts_only = [text for _, text in chunk]
-        return chunk, embedder.embed_texts_batch(texts_only, use_bulk_pool=True)
+        vectors = embedder.embed_texts_batch(texts_only, use_bulk_pool=True)
+        if vectors is not None:
+            # Preserve positional failures so good siblings can still publish.
+            vectors = [
+                v if usable_vector(v, embedder.vector_size) else None for v in vectors
+            ]
+        return chunk, vectors
 
     # Map future -> chunk index for logging/sub-batch numbering.
     #
@@ -1103,9 +1131,9 @@ def _embed_relationship(
         len(text),
     )
     vector = embedder.embed_text(text, use_bulk_pool=True)
-    if vector is None:
+    if vector is None or not usable_vector(vector, embedder.vector_size):
         logger.error(
-            "Embedder %s returned None for relationship %s",
+            "Embedder %s returned an invalid vector for relationship %s",
             embedder_path,
             relationship.id,
         )

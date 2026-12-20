@@ -249,7 +249,11 @@ def generate_embeddings_from_text(
             embedder_instance = get_embedder_instance(embedder_class, embedder_path)
 
             logger.debug(f"Embedding text with {embedder_class.__name__}")
+            from opencontractserver.utils.embedding_validation import usable_vector
+
             vector = embedder_instance.embed_text(text)
+            if not usable_vector(vector, embedder_instance.vector_size):
+                return None, None
             return embedder_path, vector
         except Exception as e:
             logger.error(
