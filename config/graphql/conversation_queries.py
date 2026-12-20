@@ -45,6 +45,7 @@ from config.graphql.core.relay import (
     resolve_django_connection,
 )
 from config.graphql.filters import ConversationFilter, ModerationActionFilter
+from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -162,6 +163,8 @@ def q_conversations(
     )
 
 
+# Embeds the query on every call, and visitors may call it.
+@graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_MEDIUM"))
 def _resolve_Query_search_conversations(
     root,
     info,
@@ -290,6 +293,7 @@ def q_search_conversations(
     )
 
 
+@graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_MEDIUM"))
 @login_required
 def _resolve_Query_search_messages(
     root, info, query, corpus_id=None, conversation_id=None, msg_type=None, top_k=10

@@ -666,6 +666,9 @@ def q_search_notes_for_mention(
     )
 
 
+# Each call embeds the query and may rerank, so it gets a tighter budget
+# than the text lookups above. Outermost, so unauthenticated bursts count.
+@graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_MEDIUM"))
 @login_required
 def _resolve_Query_semantic_search(
     root,
@@ -991,6 +994,9 @@ def q_semantic_search(
     return _resolve_Query_semantic_search(None, info, **kwargs)
 
 
+# Each call embeds the query and may rerank, so it gets a tighter budget
+# than the text lookups above. Outermost, so unauthenticated bursts count.
+@graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_MEDIUM"))
 @login_required
 def _resolve_Query_semantic_search_relationships(
     root,

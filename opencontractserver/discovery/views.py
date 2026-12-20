@@ -17,6 +17,8 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.views.decorators.cache import cache_page
 from django.views.decorators.http import require_GET
 
+from config.ratelimit.decorators import view_ratelimit
+from config.ratelimit.rates import RateLimits
 from config.telemetry import record_event
 from opencontractserver.constants.discovery import (
     DISCOVERY_CACHE_SECONDS,
@@ -36,6 +38,10 @@ logger = logging.getLogger(__name__)
 
 # Standardized human-readable rate limit string for all discovery endpoints
 RATE_LIMIT_DISPLAY = f"{RATE_LIMIT_REQUESTS} requests/minute per IP"
+
+# Budget for ``/api/search/``, which can embed a query on every request.
+# Read once at import, because ``view_ratelimit`` takes a fixed rate.
+SEARCH_API_RATE = RateLimits.READ_MEDIUM
 
 
 def _record_discovery_event(endpoint: str, request: HttpRequest) -> None:
@@ -511,6 +517,8 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "- corpus (string, optional): Corpus slug to scope the search",
         "- limit (int, optional, default 10, max 50): Number of results",
         "",
+        f"Rate limit: `{SEARCH_API_RATE}` per IP. HTTP 429 when exceeded.",
+        "",
         "Example:",
         "```bash",
         f"curl '{base_url}/api/search/?q=indemnification&corpus=my-corpus&limit=5'",
@@ -832,6 +840,7 @@ def well_known_oauth_protected_resource(
 # Public search API  (GET /api/search/)
 # ---------------------------------------------------------------------------
 @require_GET
+@view_ratelimit(rate=SEARCH_API_RATE, block=True, group="discovery_search_api")
 def search_api(request: HttpRequest) -> JsonResponse:
     """RESTful search endpoint for crawlers and lightweight integrations.
 
