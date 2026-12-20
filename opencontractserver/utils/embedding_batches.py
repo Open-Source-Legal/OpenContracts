@@ -64,7 +64,7 @@ def bulk_store_vectors(chunk, vectors, path: str, configuration: str) -> bool:
     parent = "annotation_id" if model is Annotation else "relationship_id"
     rows = {}
     for (obj, _), vector in zip(chunk, vectors):
-        if type(obj) is not model or obj.pk in rows or vector is None:
+        if type(obj) is not model or obj.pk in rows or not isinstance(vector, list):
             return False
         field = DIM_TO_FIELD_MAP.get(len(vector))
         if not field or obj.creator_id is None:

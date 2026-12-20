@@ -1,8 +1,7 @@
 """Database and provider regression tests for batch ingestion."""
 
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-import httpx
 import openai
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, connection
@@ -82,16 +81,30 @@ class BatchWritesTest(TestCase):
         self.assertEqual(result["succeeded"], 2)
         self.assertEqual(Embedding.objects.filter(embedder_path=self.path).count(), 2)
 
+    def test_malformed_vector_does_not_discard_valid_sibling(self):
+        first, second = self.rows[:2]
+        with patch.object(
+            Provider, "embed_texts_batch", return_value=[0.5, [0.5] * 384]
+        ):
+            result = calculate_embeddings_for_annotation_batch.run(
+                [first.pk, second.pk], embedder_path=self.path
+            )
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["succeeded"], 1)
+        self.assertIn(f"Annotation {first.pk}:", result["errors"][0])
+        self.assertEqual(
+            Embedding.objects.get(embedder_path=self.path).annotation_id, second.pk
+        )
+
     def test_exhausted_sdk_transient_errors_reach_celery(self):
-        request = httpx.Request("POST", "https://example.invalid")
         provider = Provider()
         for exc in (
             openai.RateLimitError(
-                "busy", response=httpx.Response(429, request=request), body=None
+                "busy", response=MagicMock(status_code=429), body=None
             ),
-            openai.APITimeoutError(request=request),
+            openai.APITimeoutError(request=MagicMock()),
             openai.APIStatusError(
-                "down", response=httpx.Response(503, request=request), body=None
+                "down", response=MagicMock(status_code=503), body=None
             ),
         ):
             with self.subTest(exc=type(exc)), patch.object(
