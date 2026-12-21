@@ -669,6 +669,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # Build kwargs for agent factory
         agent_kwargs: dict[str, Any] = {
             "user_id": self.user_id,
+            # This is the user's own interactive chat, so their agent may
+            # carry their personal memory of the corpus. The factory still
+            # withholds it when the conversation is shared or public.
+            "personal_memory": True,
         }
 
         if self.conversation_id:

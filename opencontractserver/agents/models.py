@@ -434,3 +434,35 @@ class AgentActionResultGroupObjectPermission(GroupObjectPermissionBase):
     """Permissions for AgentActionResult objects at the group level."""
 
     content_object = models.ForeignKey("AgentActionResult", on_delete=models.CASCADE)
+
+
+class CorpusUserMemory(models.Model):
+    """What one user's agent has learned from that user's own chats on one corpus.
+
+    Private by construction: a row has exactly one reader, the agent in its
+    ``user``'s own private chat. It is never public, never shared and never a
+    corpus document, so it cannot be listed, searched or exported with the
+    corpus, and the admin does not show or edit its text. The shared, corpus-wide
+    memory is a separate thing (``Corpus.memory_document``) that only people
+    with write access add to on purpose.
+    """
+
+    corpus = models.ForeignKey(
+        "corpuses.Corpus", on_delete=models.CASCADE, related_name="user_memories"
+    )
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="corpus_memories"
+    )
+    content = models.TextField(blank=True, default="")
+    created = models.DateTimeField(auto_now_add=True)
+    modified = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["corpus", "user"], name="one_memory_per_user_per_corpus"
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"Memory of user {self.user_id} on corpus {self.corpus_id}"
