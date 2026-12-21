@@ -290,6 +290,20 @@ class WarpIngestLocalParserTests(TestCase):
         self.assertIn("requirements/lite.txt", str(caught.exception))
         self.assertFalse(caught.exception.is_transient)
 
+    def test_document_parse_reads_storage_through_the_size_guard(self):
+        module, calls = _fake_warp_ingest(_export())
+        with mock.patch.dict(
+            sys.modules, {"warp_ingest.ingestor.pdf_ingestor": module}
+        ), mock.patch(
+            "opencontractserver.pipeline.parsers.warp_ingest_local_parser."
+            "read_pdf_within_limit",
+            return_value=(b"%PDF-stored", "Title"),
+        ) as read:
+            export = WarpIngestLocalParser()._parse_document_impl(user_id=1, doc_id=42)
+        self.assertEqual(export, _export())
+        read.assert_called_once_with(42, 200)
+        self.assertEqual(calls[0][1], b"%PDF-stored")
+
     def test_oversized_pdf_is_refused_before_it_is_read(self):
         document = mock.Mock(title="Big")
         document.pdf_file.name = "big.pdf"

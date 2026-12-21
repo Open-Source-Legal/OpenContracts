@@ -25,6 +25,7 @@ on:
       - "opencontractserver/tests/lite/**"
       - "opencontractserver/tests/test_db_portability.py"
       - "opencontractserver/tests/test_lite_components.py"
+      - "opencontractserver/tests/test_lite_bootstrap.py"
       - "config/graphql/search_queries.py"
       - "config/graphql/discover_queries.py"
       - ".github/workflows/lite-profile.yml"
@@ -82,6 +83,7 @@ jobs:
             opencontractserver/tests/lite \
             opencontractserver/tests/test_db_portability.py \
             opencontractserver/tests/test_lite_components.py \
+            opencontractserver/tests/test_lite_bootstrap.py \
             opencontractserver/tests/test_embedding_search.py \
             opencontractserver/tests/test_embedding_manager.py \
             opencontractserver/tests/test_conversation_search.py \

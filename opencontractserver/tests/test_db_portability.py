@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from django.apps import apps
@@ -20,6 +21,7 @@ from django.db import connection
 from django.db.migrations.autodetector import MigrationAutodetector
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.state import ProjectState
+from django.db.models import F, JSONField, Q
 from django.db.utils import ConnectionHandler
 from django.test import SimpleTestCase, TestCase
 
@@ -242,6 +244,71 @@ class SqliteCompilationTests(SimpleTestCase):
         )
         self.assertNotIn("::", sql)
         self.assertIn(array_to_json(["TEXT"]), params)
+
+
+class SqliteFullTextCompilationTests(SimpleTestCase):
+    """The SQLite branches of the full-text helpers, compiled from any suite."""
+
+    def setUp(self):
+        self.sqlite = _lite_connection()
+        patcher = mock.patch.object(db_portability, "is_sqlite", return_value=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_full_text_q_requires_every_term_in_some_text_field(self):
+        sql, params = _sql(
+            Note.objects.filter(
+                full_text_q("Renewal of the term", text_fields=("title", "content"))
+            ),
+            self.sqlite,
+        )
+        self.assertNotIn("plainto_tsquery", sql)
+        self.assertEqual(sql.count(" LIKE "), 4)  # 2 terms x 2 fields
+        self.assertIn(" AND ", sql)
+        self.assertCountEqual(params, ["%renewal%", "%renewal%", "%term%", "%term%"])
+
+    def test_full_text_q_with_only_stop_words_matches_nothing(self):
+        query = full_text_q("of the", text_fields=("raw_text",))
+        self.assertEqual(query, Q(pk__in=[]))
+
+    def test_any_term_ranking_counts_matched_terms(self):
+        ranked = rank_any_term_matches(
+            Annotation.objects.all(), "termination notice", text_fields=("raw_text",)
+        )
+        sql, params = _sql(ranked, self.sqlite)
+        self.assertNotIn("ts_rank", sql)
+        self.assertEqual(sql.count("CASE WHEN"), 2)
+        self.assertIn(" OR ", sql)
+        self.assertIn("ORDER BY", sql)
+        self.assertIn("%termination%", params)
+        self.assertIn("%notice%", params)
+
+    def test_any_term_ranking_with_only_stop_words_is_empty(self):
+        ranked = rank_any_term_matches(
+            Annotation.objects.all(), "the of", text_fields=("raw_text",)
+        )
+        self.assertTrue(ranked.query.is_empty())
+
+
+class SqliteArrayLookupEdgeTests(SimpleTestCase):
+    def test_expression_right_hand_sides_are_refused_on_sqlite(self):
+        sqlite = _lite_connection()
+        queryset = Annotation.objects.filter(
+            content_modalities__contains=F("content_modalities")
+        )
+        with self.assertRaisesMessage(NotImplementedError, "plain values"):
+            _sql(queryset, sqlite)
+
+    def test_is_sqlite_reads_the_vendor_of_the_alias(self):
+        self.assertEqual(db_portability.is_sqlite(), connection.vendor == "sqlite")
+
+    def test_array_base_field_conversion_is_applied_to_stored_json(self):
+        """A base field with its own from_db_value still converts each item."""
+        field = ArrayField(JSONField())
+        sqlite = _lite_connection()
+        self.assertEqual(
+            field.from_db_value('["{\\"a\\": 1}"]', None, sqlite), [{"a": 1}]
+        )
 
 
 class FullTextFallbackTests(SimpleTestCase):
