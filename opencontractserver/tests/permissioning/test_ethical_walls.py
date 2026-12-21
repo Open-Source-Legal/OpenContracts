@@ -34,6 +34,7 @@ from opencontractserver.llms.vector_stores.core_conversation_vector_stores impor
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.shared.services.authorization import ethical_walls
+from opencontractserver.shared.services.authorization.annotations import document_rows
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
@@ -149,6 +150,13 @@ class ScreenTests(EthicalWallCase):
             self.assert_reach(self.conflicted, self.matter, False, permission)
             self.assert_reach(self.conflicted, self.document, False, permission)
             self.assert_reach(self.colleague, self.matter, True, permission)
+
+    def test_a_full_grant_does_not_survive_the_wall(self):
+        """Every permission at once (``P.ALL``) is checked against the wall too."""
+        for row in (self.matter, self.other_matter):
+            set_permissions_for_obj_to_user(self.conflicted, row, [P.ALL])
+        self.assertFalse(self.matter.user_can(self.conflicted, P.ALL))
+        self.assertTrue(self.other_matter.user_can(self.conflicted, P.ALL))
 
     def test_documents_filed_later_are_covered_by_the_cascade(self):
         late = Document.objects.create(title="Late filing", creator=self.owner)
@@ -354,6 +362,17 @@ class DocumentWallTests(EthicalWallCase):
             with self.subTest(row=type(row).__name__):
                 self.assert_reach(self.conflicted, row, False)
                 self.assert_reach(self.colleague, row, True)
+
+    def test_the_annotation_rule_refuses_the_document_on_its_own(self):
+        """``document_rows`` holds without a service's permission gate before it."""
+
+        def listed(user, document, annotation):
+            rows = document_rows(Annotation, document, self.matter.pk, user)
+            return rows.filter(pk=annotation.pk).exists()
+
+        self.assertFalse(listed(self.conflicted, self.document, self.annotation))
+        self.assertTrue(listed(self.colleague, self.document, self.annotation))
+        self.assertTrue(listed(self.conflicted, self.sibling, self.sibling_annotation))
 
     def test_the_rest_of_the_corpus_stays_reachable(self):
         for row in (self.matter, self.sibling, self.sibling_annotation, self.thread):
