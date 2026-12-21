@@ -25,12 +25,12 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization import ethical_walls
-from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
 )
 from opencontractserver.shared.services.authorization.standard import authorized
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from walls import barriers
@@ -168,12 +168,14 @@ class ScreenTests(EthicalWallCase):
 
     def test_search_cannot_retrieve_from_a_walled_matter(self):
         """Retrieval scope (what a search may hand back as text) honours walls."""
-        for scope in ({}, {"corpus_id": self.matter.pk}, {"document_id": self.document.pk}):
+        for scope in (
+            {},
+            {"corpus_id": self.matter.pk},
+            {"document_id": self.document.pk},
+        ):
             with self.subTest(scope=scope):
                 self.assertFalse(
-                    BaseService.filter_retrievable(
-                        Annotation, self.conflicted, **scope
-                    )
+                    BaseService.filter_retrievable(Annotation, self.conflicted, **scope)
                     .filter(pk=self.annotation.pk)
                     .exists()
                 )
