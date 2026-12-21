@@ -96,6 +96,54 @@ class ConversationService(BaseService):
             user, request=request
         )
 
+    @staticmethod
+    def is_private_chat_of(conversation_id: int, user_id: int) -> bool:
+        """Whether a conversation is a chat that only ``user_id`` can read.
+
+        True when the user created it, it is an agent chat (not a discussion
+        thread), it is not public and nobody else has been granted access.
+        What an agent says there reaches no one but that user.
+        """
+        from opencontractserver.conversations.models import (
+            Conversation,
+            ConversationGroupObjectPermission,
+            ConversationTypeChoices,
+            ConversationUserObjectPermission,
+        )
+
+        owned = Conversation.objects.filter(
+            pk=conversation_id,
+            creator_id=user_id,
+            conversation_type=ConversationTypeChoices.CHAT,
+            is_public=False,
+        ).exists()
+        if not owned:
+            return False
+        shared_with_users = (
+            ConversationUserObjectPermission.objects.filter(
+                content_object_id=conversation_id
+            )
+            .exclude(user_id=user_id)
+            .exists()
+        )
+        shared_with_groups = ConversationGroupObjectPermission.objects.filter(
+            content_object_id=conversation_id
+        ).exists()
+        return not (shared_with_users or shared_with_groups)
+
+    @staticmethod
+    def has_messages_from_others(conversation: Any) -> bool:
+        """Whether anyone but the conversation's creator has written in it.
+
+        Agent replies are recorded against the user the agent answered, so a
+        chat only its creator has used has no other author.
+        """
+        return (
+            conversation.chat_messages.filter(deleted_at__isnull=True)
+            .exclude(creator_id=conversation.creator_id)
+            .exists()
+        )
+
     @classmethod
     def get_threads_for_corpus(
         cls, user: Optional[Any], corpus_id: int, *, request: Optional[Any] = None

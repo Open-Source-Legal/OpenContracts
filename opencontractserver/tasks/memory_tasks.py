@@ -29,6 +29,7 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_MAX_INSIGHTS_PER_CURATION,
     MEMORY_SUMMARISE_SYSTEM_PROMPT,
     MEMORY_SUMMARISE_USER_PROMPT,
+    PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION,
 )
 from opencontractserver.shared.services import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -65,8 +66,9 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
     from channels.db import database_sync_to_async
 
     from opencontractserver.agents.memory import (
+        apply_curation,
         build_curation_prompt,
-        merge_curation_into_memory,
+        plan_curation,
         read_memory_content,
         update_memory_content,
     )
@@ -74,6 +76,7 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
         Conversation,
         ConversationTypeChoices,
     )
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.llms.agents.pydantic_ai_factory import (
         make_pydantic_ai_agent,
     )
@@ -100,6 +103,27 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
     if conversation.conversation_type != ConversationTypeChoices.CHAT:
         return {"status": "skipped", "reason": "not_chat_type"}
 
+    # Atomically claim this conversation to prevent duplicate dispatches.
+    # If another task already set memory_curated=True, the claim fails.
+    async def _claim() -> bool:
+        return bool(
+            await database_sync_to_async(
+                lambda: Conversation.objects.filter(
+                    pk=conversation.pk, memory_curated=False
+                ).update(memory_curated=True)
+            )()
+        )
+
+    async def _never_curate(reason: str) -> dict:
+        """Skip a chat that can never feed memory, and stop re-dispatching it.
+
+        The periodic checker picks the oldest uncurated chats first, so a chat
+        left unmarked here would be dispatched again on every run and crowd
+        newer chats out of the batch.
+        """
+        await _claim()
+        return {"status": "skipped", "reason": reason}
+
     # The chat feeds its owner's own memory of this corpus, and no one else's.
     # Someone who has since lost the corpus keeps nothing new about it.
     owner = conversation.creator
@@ -107,7 +131,16 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
         corpus, owner, PermissionTypes.READ
     )
     if not can_read:
-        return {"status": "skipped", "reason": "no_corpus_access"}
+        return await _never_curate("no_corpus_access")
+
+    # A chat that someone else has written in is not only its owner's words.
+    # Anyone who can see a shared chat can continue it, so distilling it would
+    # let them write into the owner's memory.
+    has_other_authors = await database_sync_to_async(
+        lambda: ConversationService.has_messages_from_others(conversation)
+    )()
+    if has_other_authors:
+        return await _never_curate("not_only_owner")
 
     # 2. Load messages and check minimum threshold BEFORE claiming.
     # This avoids permanently marking short conversations as curated,
@@ -131,14 +164,7 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
     if len(messages) < MEMORY_CURATION_MIN_MESSAGES:
         return {"status": "skipped", "reason": "too_few_messages"}
 
-    # Atomically claim this conversation to prevent duplicate dispatches.
-    # If another task already set memory_curated=True, updated will be 0.
-    updated = await database_sync_to_async(
-        lambda: Conversation.objects.filter(
-            pk=conversation.pk, memory_curated=False
-        ).update(memory_curated=True)
-    )()
-    if not updated:
+    if not await _claim():
         return {"status": "skipped", "reason": "already_claimed"}
 
     # Helper to release the claim on error so the task can be retried.
@@ -272,15 +298,22 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
     try:
         # Try to parse as JSON
         curation_data = json.loads(raw_output)
-        collection_patterns = curation_data.get("collection_patterns", [])
-        query_patterns = curation_data.get("query_patterns", [])
-        refinements = curation_data.get("refinements", [])
+        if not isinstance(curation_data, dict):
+            raise TypeError("curation output is not a JSON object")
 
-        updated_content = merge_curation_into_memory(
-            current_content=current_memory,
-            collection_patterns=collection_patterns,
-            query_patterns=query_patterns,
-            refinements=refinements,
+        # The plan is what the code allows of the proposal: bounded in size
+        # and count, whatever the model returned.
+        plan = plan_curation(
+            current_memory,
+            curation_data.get("collection_patterns"),
+            curation_data.get("query_patterns"),
+            curation_data.get("refinements"),
+            max_new_insights=MEMORY_MAX_INSIGHTS_PER_CURATION,
+        )
+        updated_content = apply_curation(
+            current_memory,
+            plan,
+            max_section_insights=PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION,
         )
     except (json.JSONDecodeError, KeyError, TypeError):
         logger.warning(
@@ -309,18 +342,18 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
         "+%d collection, +%d query, %d refinements",
         corpus.id,
         conversation_id,
-        len(collection_patterns),
-        len(query_patterns),
-        len(refinements),
+        len(plan.collection_patterns),
+        len(plan.query_patterns),
+        len(plan.refinements),
     )
 
     return {
         "status": "success",
         "conversation_id": conversation_id,
         "corpus_id": corpus.id,
-        "new_collection_patterns": len(collection_patterns),
-        "new_query_patterns": len(query_patterns),
-        "refinements": len(refinements),
+        "new_collection_patterns": len(plan.collection_patterns),
+        "new_query_patterns": len(plan.query_patterns),
+        "refinements": len(plan.refinements),
     }
 
 

@@ -66,13 +66,43 @@ async def _user_has_write_permission(
     )
 
 
+async def _may_receive_personal_memory(config) -> bool:
+    """Whether this agent may be given its user's personal memory.
+
+    Personal memory is distilled from a user's private chats, so it may only
+    go where nobody else reads the reply. Two things must hold:
+
+    * the caller opted in (``AgentConfig.personal_memory``). Interactive chat
+      does; automated runs, whose output other people read, do not.
+    * the conversation is the user's alone. A new one will be. One being
+      resumed must be a chat the user created that is neither public nor
+      shared (``ConversationService.is_private_chat_of``).
+    """
+    user_id = getattr(config, "user_id", None)
+    if user_id is None or not getattr(config, "personal_memory", False):
+        return False
+
+    conversation_id = getattr(config, "conversation_id", None) or getattr(
+        getattr(config, "conversation", None), "id", None
+    )
+    if conversation_id is None:
+        return True
+
+    from opencontractserver.conversations.services import ConversationService
+
+    return await database_sync_to_async(ConversationService.is_private_chat_of)(
+        conversation_id, user_id
+    )
+
+
 async def _inject_corpus_memory(corpus_obj, config) -> None:
     """Queue the corpus's memory for the agent's system prompt.
 
-    Two memories are read (``opencontractserver/agents/memory.py``): the
-    shared one, which everyone's agent on this corpus receives, and the
-    personal one of ``config.user_id``, which only that user's agent
-    receives. Each is queued on ``config.computed_context``, which
+    Two memories exist (``opencontractserver/agents/memory.py``). The shared
+    one goes to every agent on this corpus. The personal one of
+    ``config.user_id`` goes only to an agent that
+    ``_may_receive_personal_memory`` allows. Each is queued on
+    ``config.computed_context``, which
     :meth:`AgentConfig.resolve_system_prompt` appends to the system prompt
     once the persona default has been resolved.  Silently logs and skips on
     any failure so agent creation is never blocked.
@@ -86,8 +116,7 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
     **Security / prompt-injection warning**: memory is text injected verbatim
     into the system prompt. Shared memory can be written by anyone with write
     access to the corpus, so treat it as untrusted input from those people.
-    Personal memory is distilled from the user's own chats and reaches only
-    that user's agent.
+    Personal memory is distilled from the user's own private chats.
 
     Args:
         corpus_obj: The Corpus instance (must have ``memory_enabled=True``).
@@ -101,7 +130,7 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
 
         query = config.system_prompt or ""
         readers = [None]
-        if getattr(config, "user_id", None) is not None:
+        if await _may_receive_personal_memory(config):
             readers.append(config.user_id)
         for owner_id in readers:
             memory_content = await get_memory_for_injection(

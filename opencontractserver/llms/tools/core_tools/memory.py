@@ -1,7 +1,10 @@
-"""Tools for reading and updating agent memory.
+"""Tools for reading and updating the shared corpus memory.
 
-A corpus has a shared memory that people with write access add to, and each
-user has a personal memory of the corpus that only their own agent reads. See
+A corpus has a shared memory that people with write access add to. These
+tools read and write that one. Each user also has a personal memory of the
+corpus; it never passes through a tool, because a tool cannot tell whether
+its caller's output stays with that user. It reaches an agent only through
+the system prompt, and only in the user's own private chat. See
 ``opencontractserver/agents/memory.py``.
 """
 
@@ -15,12 +18,11 @@ async def aget_corpus_memory(
     user_id: int,
     section: str = "",
 ) -> str:
-    """Read the corpus memory, and the requesting user's own notes on it.
+    """Read the shared corpus memory document.
 
-    Returns the shared memory followed by this user's personal memory. If
-    ``section`` is specified, returns only the matching section of the shared
-    memory (e.g. "Collection Patterns" or "Query Patterns"). Another user's
-    personal memory is never read.
+    Returns the full memory content or, if ``section`` is specified, only the
+    matching section (e.g. "Collection Patterns" or "Query Patterns"). No
+    user's personal memory is read here.
 
     Args:
         corpus_id: The corpus ID.
@@ -33,7 +35,6 @@ async def aget_corpus_memory(
     from django.contrib.auth import get_user_model
 
     from opencontractserver.agents.memory import (
-        format_memory_for_prompt,
         read_memory_content,
         split_memory_sections,
     )
@@ -59,12 +60,11 @@ async def aget_corpus_memory(
         return "Memory is not enabled for this corpus."
 
     content = await read_memory_content(corpus)
-    personal = await read_memory_content(corpus, owner_id=user.pk)
-    if not content and not personal:
+    if not content:
         return "No memory document exists for this corpus yet."
 
     if not section:
-        return content + format_memory_for_prompt(personal, personal=True)
+        return content
 
     # Filter to the requested section
     sections = split_memory_sections(content)
@@ -86,10 +86,10 @@ async def asuggest_memory_update(
     The insight is appended to the specified section of the memory document.
     This allows agents to explicitly contribute learnings during a conversation.
 
-    Note: There is currently no per-conversation rate limit on memory updates.
-    An agent could call this tool many times in a single conversation.  The
-    ``MEMORY_INSIGHT_MAX_LENGTH`` cap and write-permission check provide some
-    guardrails, but per-session throttling may be warranted if abuse is observed.
+    Every agent on the corpus receives the shared memory, so the tool is
+    approval-gated in the registry (``requires_approval``): in a chat the
+    person confirms each insight before it is written. Automated corpus
+    actions, which the corpus owner configured, run pre-approved.
 
     Args:
         corpus_id: The corpus ID.

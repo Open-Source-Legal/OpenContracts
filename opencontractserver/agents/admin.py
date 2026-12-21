@@ -284,9 +284,18 @@ class AgentActionResultAdmin(GuardedModelAdmin):
 
 @admin.register(CorpusUserMemory)
 class CorpusUserMemoryAdmin(admin.ModelAdmin):
-    """Support access to a user's private memory. The text is not listed."""
+    """Support access to a user's private memory, without its text.
+
+    Staff can see that a memory exists and delete it for its owner. They can
+    neither read what it says nor write to it: the text is injected into that
+    user's agent prompt, so it is never shown or edited here, and rows are
+    not created by hand.
+    """
 
     list_display = ("corpus", "user", "created", "modified")
     search_fields = ("corpus__title", "user__username")
-    raw_id_fields = ("corpus", "user")
-    readonly_fields = ("created", "modified")
+    fields = ("corpus", "user", "created", "modified")
+    readonly_fields = fields
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False

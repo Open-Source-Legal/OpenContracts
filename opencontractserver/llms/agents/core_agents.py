@@ -307,6 +307,14 @@ class AgentConfig:
     # Corpus action linkage — set when running as a corpus action agent
     corpus_action_id: Optional[int] = None
 
+    # Whether this agent may receive ``user_id``'s personal memory of the
+    # corpus (``agents.CorpusUserMemory``). Off unless the caller asks: only
+    # an agent whose every word goes back to that user alone may carry notes
+    # distilled from their private chats. Automated runs (corpus actions,
+    # thread replies, research reports) publish their output to other people
+    # and must leave it off.
+    personal_memory: bool = False
+
     # Context guardrails — controls conversation compaction and tool output
     # truncation.  Defaults are sourced from the constants module.
     compaction: CompactionConfig = field(default_factory=CompactionConfig)

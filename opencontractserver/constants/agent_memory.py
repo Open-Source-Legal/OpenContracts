@@ -41,8 +41,14 @@ MEMORY_CURATION_MIN_MESSAGES: int = 4
 # Longer conversations are truncated (most recent messages preserved).
 MEMORY_CURATION_MAX_CONVERSATION_TOKENS: int = 8000
 
-# Maximum number of new insights the curation LLM may propose per run.
+# Maximum number of new insights one curation run may add. The curation
+# prompt states it and ``merge_curation_into_memory`` enforces it.
 MEMORY_MAX_INSIGHTS_PER_CURATION: int = 5
+
+# Maximum number of insights kept in each section of a personal memory. When a
+# curation run would exceed it, the oldest insights in that section are
+# dropped. Shared memory is written by people on purpose and is not pruned.
+PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION: int = 40
 
 # ---------------------------------------------------------------------------
 # Section headers in the memory document
@@ -88,8 +94,8 @@ MEMORY_INJECTION_PREFIX = (
 # no one else's agent ever receives it.
 PERSONAL_MEMORY_INJECTION_PREFIX = (
     "\n\n## Your Notes On This Corpus\n"
-    "The following insights come from this user's own earlier conversations "
-    "with this corpus. Only this user's agent sees them:\n\n"
+    "The following insights come from this user's own earlier private "
+    "conversations with this corpus. They are for this user only:\n\n"
 )
 
 # ---------------------------------------------------------------------------
