@@ -4,9 +4,9 @@
 
 # OpenContracts ([Demo](https://contracts.opensource.legal))
 
-**Open-source document intelligence you can build on.**
+**The open-source document backend for legal AI.**
 
-Point OpenContracts at a repository of documents and get a programmable citation graph — human annotation, structured extraction, AI agents, and a built-in MCP server, all behind one API. Self-hosted, MIT-licensed, and built for teams working at scale.
+Point OpenContracts at a repository of contracts, filings or statutes and get a programmable citation graph — parsing, permissions, human annotation, structured extraction, AI agents, and a built-in MCP server, all behind one API. Self-hosted, MIT-licensed, and built for teams working at scale.
 
 > Same graph, three surfaces: a **GraphQL + REST API** for your apps, a **Model Context Protocol** server for your agents, and a **React UI** for your team.
 
@@ -94,6 +94,23 @@ See the [pipeline overview](docs/pipelines/pipeline_overview.md).
 ### GraphQL + REST
 
 The whole graph — corpuses, documents, annotations, relationships, extracts — is queryable over a typed GraphQL API (with REST for uploads and health checks). The React frontend is just one client; yours is another.
+
+---
+
+## Part of the Open Source Legal stack
+
+Open-source infrastructure for legal AI. Each project works on its own, and they are built to fit together.
+
+| Layer | Project | What it does |
+| --- | --- | --- |
+| Backend | **OpenContracts** (this repository) | Document backend: ingestion, annotation, permissions, citation graph and agents behind GraphQL, REST and MCP |
+| Parse | [Doc Chipper](https://github.com/Open-Source-Legal/doc-chipper) · [Warp-Ingest](https://github.com/Open-Source-Legal/Warp-Ingest) | PDF, DOCX and text in; text, token layout and structure out |
+| Word | [Docxodus](https://github.com/JSv4/Docxodus) · [Python-Redlines](https://github.com/JSv4/Python-Redlines) | Render, edit and redline .docx with native tracked changes |
+| Extract | [Tabula Razer](https://github.com/Open-Source-Legal/tabula-razer) | Run a fieldset across a corpus and get grounded JSONL per field |
+| Data model | [contract-data-model](https://github.com/Open-Source-Legal/contract-data-model) | Token layers, annotations and relationships as Python types and JSON Schema |
+| Display | [react-contract-annotate](https://github.com/Open-Source-Legal/react-contract-annotate) | Control-free React viewer and annotator for PDF and DOCX |
+
+Recipe: [give an AI agent Word tracked changes](https://opensource.legal/articles/give-an-agent-word-tracked-changes). More projects and guides at [opensource.legal](https://opensource.legal).
 
 ---
 
@@ -259,7 +276,7 @@ The discover/landing page and the `/about` page are driven by a JSON content pac
 
 | Variant key     | Framing                                               | Best fit                                                                        |
 | --------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `default`       | _Open-source document intelligence you can build on._ | The OSS project's repo and most self-hosted deployments — developer-facing.     |
+| `default`       | _The open-source document backend for legal AI._      | The OSS project's repo and most self-hosted deployments — developer-facing.     |
 | `public-record` | _The citation layer underneath the public record._    | End-user deployments curating public-domain documents (named-incumbents pitch). |
 
 Switch variants at runtime by setting `REACT_APP_LANDING_VARIANT` in `frontend/public/env-config.js` — no rebuild required. Unknown variant keys fall back to `default`.
