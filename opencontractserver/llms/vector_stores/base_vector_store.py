@@ -1,15 +1,11 @@
 """Shared base for OpenContracts vector stores.
 
-Centralises the four pieces every vector store duplicated:
+Centralises the pieces every vector store needs:
 
 - Embedder/dim resolution from ``corpus_id`` or explicit ``embedder_path``.
-- User lookup with "user not found" treated as deny-by-empty-result.
-- IDOR check on ``document_id`` / ``corpus_id`` against
-  ``visible_to_user`` (same pattern, same warning, same return contract).
+- The search scope: ``_retrievable(Model)`` is the only place a store learns
+  which rows it may rank. Stores hold no permission rules of their own.
 - Sync + async query-embedding generation.
-
-Subclasses only have to call these helpers and decide which model's
-``.none()`` to return on deny; the IDOR contract stays uniform.
 """
 
 from __future__ import annotations
@@ -17,7 +13,6 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
 
 from opencontractserver.constants.search import VALID_EMBEDDING_DIMS
@@ -52,6 +47,8 @@ class BaseVectorStore:
         self.user_id = user_id
         self.corpus_id = corpus_id
         self.document_id = document_id
+        # Superseded document versions are searchable only on request.
+        self.history = False
         self.embed_dim = embed_dim
 
         if embedder_path is not None:
@@ -74,7 +71,7 @@ class BaseVectorStore:
             self.embed_dim = getattr(embedder_class, "vector_size", 768)
 
     # ------------------------------------------------------------------ #
-    # User resolution
+    # Search scope
     # ------------------------------------------------------------------ #
     def _resolve_user_sync(self) -> tuple[Any | None, bool]:
         """Return (user, user_invalid). ``user_invalid`` ⇒ caller denies."""
@@ -86,90 +83,27 @@ class BaseVectorStore:
             _logger.warning("User ID %s not found", self.user_id)
             return None, True
 
-    async def _aresolve_user(self) -> tuple[Any | None, bool]:
-        if not self.user_id:
-            return None, False
-        try:
-            user = await sync_to_async(User.objects.get)(id=self.user_id)
-            return user, False
-        except User.DoesNotExist:
-            _logger.warning("User ID %s not found", self.user_id)
-            return None, True
+    def _retrievable(self, model: Any) -> Any:
+        """Rows of ``model`` this store may search.
 
-    # ------------------------------------------------------------------ #
-    # IDOR checks
-    # ------------------------------------------------------------------ #
-    # Same "empty result for both missing-and-denied" contract everywhere
-    # — prevents enumeration via differing error messages (see
-    # docs/permissioning/consolidated_permissioning_guide.md).
-    def _check_idor_sync(self, user: Any | None) -> bool:
-        """Return True iff configured document/corpus is missing or denied."""
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document
+        The whole permission decision is ``BaseService.filter_retrievable``.
+        A store adds relevance filters to this queryset and never widens it.
+        An unknown user, a missing document or corpus and a forbidden one all
+        yield no rows, so the three cases look the same to the caller.
+        """
+        user, user_invalid = self._resolve_user_sync()
+        if user_invalid:
+            return model.objects.none()
+        return BaseService.filter_retrievable(model, user, **self._scope)
 
-        if self.document_id is not None and not (
-            BaseService.filter_visible(Document, user)
-            .filter(id=self.document_id)
-            .exists()
-        ):
-            _logger.warning(
-                "User %s denied access to document %s in vector search "
-                "(not found or no permission)",
-                self.user_id,
-                self.document_id,
-            )
-            return True
-        if self.corpus_id is not None and not (
-            BaseService.filter_visible(Corpus, user).filter(id=self.corpus_id).exists()
-        ):
-            _logger.warning(
-                "User %s denied access to corpus %s in vector search "
-                "(not found or no permission)",
-                self.user_id,
-                self.corpus_id,
-            )
-            return True
-        return False
-
-    async def _acheck_idor(self, user: Any | None) -> bool:
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document
-
-        if self.document_id is not None:
-
-            def _doc_visible() -> bool:
-                return (
-                    BaseService.filter_visible(Document, user)
-                    .filter(id=self.document_id)
-                    .exists()
-                )
-
-            if not await sync_to_async(_doc_visible)():
-                _logger.warning(
-                    "User %s denied access to document %s in vector search "
-                    "(not found or no permission)",
-                    self.user_id,
-                    self.document_id,
-                )
-                return True
-        if self.corpus_id is not None:
-
-            def _corpus_visible() -> bool:
-                return (
-                    BaseService.filter_visible(Corpus, user)
-                    .filter(id=self.corpus_id)
-                    .exists()
-                )
-
-            if not await sync_to_async(_corpus_visible)():
-                _logger.warning(
-                    "User %s denied access to corpus %s in vector search "
-                    "(not found or no permission)",
-                    self.user_id,
-                    self.corpus_id,
-                )
-                return True
-        return False
+    @property
+    def _scope(self) -> dict[str, Any]:
+        """The corpus, document and version range this store searches."""
+        return {
+            "corpus_id": self.corpus_id,
+            "document_id": self.document_id,
+            "history": self.history,
+        }
 
     # ------------------------------------------------------------------ #
     # Query embedding generation

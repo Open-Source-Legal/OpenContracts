@@ -313,11 +313,9 @@ def document_rows(
     if corpus_id is None:
         from opencontractserver.corpuses.models import Corpus
 
-        from .standard import readable
+        from .standard import readable_rows
 
-        scope = Q(corpus__isnull=True) | Q(
-            corpus__in=Corpus.objects.filter(readable(Corpus, user))
-        )
+        scope = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
         direct &= Q(structural=True) & scope
     else:
         scope = Q(corpus__isnull=True) | Q(corpus_id=corpus_id)
@@ -388,7 +386,7 @@ def browse_annotations(rows, user):
 
     from .corpuses import member_of_row_corpus, without_deleted_documents
     from .sources import source_visible
-    from .standard import readable
+    from .standard import readable, readable_rows
 
     documents = Document.objects.filter(readable(Document, user))
     direct = Q(Exists(documents.filter(pk=OuterRef("document_id"))))
@@ -396,7 +394,7 @@ def browse_annotations(rows, user):
         documents.filter(structural_annotation_set_id=OuterRef("structural_set_id"))
     )
     corpus = Q(corpus__isnull=True) | Exists(
-        Corpus.objects.filter(readable(Corpus, user), pk=OuterRef("corpus_id"))
+        readable_rows(Corpus, user).filter(pk=OuterRef("corpus_id"))
     )
     allowed = without_deleted_documents(rows).filter(corpus)
     if not getattr(user, "is_authenticated", False):
@@ -435,12 +433,10 @@ def readable_parents(user, *, include_groups=True):
     from opencontractserver.documents.models import Document
 
     from .corpuses import member_of_row_corpus
-    from .standard import readable
+    from .standard import readable_rows
 
     def visible(model):
-        return model.objects.filter(
-            readable(model, user, include_groups=include_groups)
-        )
+        return readable_rows(model, user, include_groups=include_groups)
 
     return (Q(document__in=visible(Document)) | member_of_row_corpus()) & (
         Q(corpus__isnull=True) | Q(corpus__in=visible(Corpus))

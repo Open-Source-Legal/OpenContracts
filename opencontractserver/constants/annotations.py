@@ -129,8 +129,16 @@ PDF_OUTLINE_FIRST_WORD_PREFILTER_RATIO = 0.6
 # Set high to accommodate Table of Contents hierarchies.
 DOCUMENT_RELATIONSHIP_QUERY_MAX_LIMIT = 500
 
-# Maximum number of results returned by semantic search queries.
+# GraphQL search defaults also apply when a nullable argument is explicitly null.
+SEMANTIC_SEARCH_DEFAULT_LIMIT = 50
+CONVERSATION_SEARCH_DEFAULT_TOP_K = 100
+MESSAGE_SEARCH_DEFAULT_TOP_K = 10
 SEMANTIC_SEARCH_MAX_RESULTS = 200
+
+# Deepest page a semantic search may start at. A search ranks
+# ``limit + offset`` rows before slicing, so an unbounded offset lets one
+# request rank and rerank every row the caller can read.
+SEMANTIC_SEARCH_MAX_OFFSET = 1000
 
 # Character cap for the concatenated block-of-context text that
 # ``CoreAnnotationVectorStore`` attaches to a vector hit and that the

@@ -5,21 +5,40 @@ from typing import Any, Optional
 from opencontractserver.annotations.models import Note, NoteRevision
 from opencontractserver.constants.truncation import MAX_NOTE_CONTENT_PREVIEW_LENGTH
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services import BaseService
 from opencontractserver.utils.text import truncate
 
-from ._helpers import _apply_ndiff_patch, _db_sync_to_async, _token_count
+from ._helpers import (
+    _apply_ndiff_patch,
+    _db_sync_to_async,
+    _token_count,
+    aget_user_or_none,
+    get_user_or_none,
+)
+
+
+def _readable_notes(user, document_id: int, corpus_id: Optional[int]):
+    """Notes on the document that ``user`` may read. ``None`` is a visitor.
+
+    Reading the document is not enough. A visitor sees published notes only,
+    and nobody sees a note that lives in a corpus they cannot read.
+    """
+    notes = BaseService.filter_visible(Note, user).filter(document_id=document_id)
+    return notes if corpus_id is None else notes.filter(corpus_id=corpus_id)
 
 
 def get_notes_for_document_corpus(
     document_id: int,
     corpus_id: Optional[int] = None,
+    user_id: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """
-    Retrieve all Note objects for a given document and (optionally) a specific corpus.
+    Retrieve the notes the acting user may read for a document and (optionally) a corpus.
 
     Args:
         document_id: The primary key (ID) of the Document
         corpus_id: The primary key (ID) of the Corpus, or None if unspecified
+        user_id: The acting user, bound by the agent factory. None is a visitor.
 
     Returns:
         A list of dictionaries, each containing Note data (content truncated to 512 chars):
@@ -42,11 +61,9 @@ def get_notes_for_document_corpus(
     if not Document.objects.filter(pk=document_id).exists():
         raise ValueError(f"Document with id={document_id} does not exist.")
 
-    note_query = Note.objects.filter(document_id=document_id)
-    if corpus_id is not None:
-        note_query = note_query.filter(corpus_id=corpus_id)
-
-    notes = note_query.order_by("created")
+    notes = _readable_notes(get_user_or_none(user_id), document_id, corpus_id).order_by(
+        "created"
+    )
     return [
         {
             "id": note.id,
@@ -173,6 +190,7 @@ async def aget_partial_note_content(
 async def aget_notes_for_document_corpus(
     document_id: int,
     corpus_id: Optional[int] = None,
+    user_id: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """
     Async version: Retrieve all Note objects for a given document and (optionally) a specific corpus.
@@ -187,15 +205,10 @@ async def aget_notes_for_document_corpus(
     Raises:
         ValueError: If document doesn't exist
     """
-    from opencontractserver.annotations.models import Note
-
     if not await Document.objects.filter(pk=document_id).aexists():
         raise ValueError(f"Document with id={document_id} does not exist.")
 
-    queryset = Note.objects.filter(document_id=document_id)
-
-    if corpus_id is not None:
-        queryset = queryset.filter(corpus_id=corpus_id)
+    queryset = _readable_notes(await aget_user_or_none(user_id), document_id, corpus_id)
 
     notes = []
     async for note in queryset.order_by("created"):
@@ -327,6 +340,7 @@ def search_document_notes(
     *,
     corpus_id: int | None = None,
     limit: int | None = None,
+    user_id: int | None = None,
 ) -> list[dict[str, str | int | None]]:
 
     import django
@@ -336,10 +350,7 @@ def search_document_notes(
     if not Document.objects.filter(pk=document_id).exists():
         raise ValueError(f"Document with id={document_id} does not exist.")
 
-    notes_qs = Note.objects.filter(document_id=document_id)
-
-    if corpus_id is not None:
-        notes_qs = notes_qs.filter(corpus_id=corpus_id)
+    notes_qs = _readable_notes(get_user_or_none(user_id), document_id, corpus_id)
 
     notes_qs = notes_qs.filter(
         django.db.models.Q(title__icontains=search_term)
@@ -368,23 +379,18 @@ async def asearch_document_notes(
     *,
     corpus_id: int | None = None,
     limit: int | None = None,
+    user_id: int | None = None,
 ) -> list[dict[str, str | int | None]]:
     """Async search for notes matching *search_term* within a document."""
 
     import django
-
-    from opencontractserver.annotations.models import Note
-    from opencontractserver.documents.models import Document
 
     # Validate document existence.
     exists = await Document.objects.filter(pk=document_id).aexists()
     if not exists:
         raise ValueError(f"Document with id={document_id} does not exist.")
 
-    notes_qs = Note.objects.filter(document_id=document_id)
-
-    if corpus_id is not None:
-        notes_qs = notes_qs.filter(corpus_id=corpus_id)
+    notes_qs = _readable_notes(await aget_user_or_none(user_id), document_id, corpus_id)
 
     notes_qs = notes_qs.filter(
         django.db.models.Q(title__icontains=search_term)
