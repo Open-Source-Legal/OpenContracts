@@ -155,28 +155,31 @@ Data Model, on any importer that is not listed.
 
 **Rule.** Modules under `opencontractserver/llms/vector_stores/` rank rows.
 They do not decide who may see them. A store starts from
-`BaseService.filter_retrievable` (through `BaseVectorStore._retrievable`) and
-only narrows it.
+`BaseService.filter_retrievable` (through `BaseVectorStore._retrievable`), or
+from `BaseService.filter_visible` for conversations and messages, and only
+narrows it.
 
 **What the scan rejects.** A direct manager on a scoped model
 (`Annotation.objects`, `Relationship.objects`, `Document.objects`,
-`Corpus.objects`, `Note.objects`), and any filter on `is_public`, `creator` or
+`Corpus.objects`, `Note.objects`, `Conversation.objects`,
+`ChatMessage.objects`), and any filter on `is_public`, `creator` or
 `creator_id`.
 
 **Why.** The package once held four hand-written copies of the rule (scoped
 search, global search, relationship search, block context). They drifted: one
 returned results of private analyses to visitors, and another never found the
-blocks built from parser output.
+blocks built from parser output. The message store kept a fifth, narrower
+copy of the discussion rule.
 
 **Where it fires.**
 `opencontractserver/tests/architecture/test_retrieval_scope.py`.
 
 **Source of truth.**
 `opencontractserver/shared/architecture_audit.py::inline_retrieval_rules`.
-The rule is `opencontractserver/shared/services/authorization/retrieval.py`.
+The rules are `retrieval.py` and `discussions.py` in
+`opencontractserver/shared/services/authorization/`.
 
-**How to fix a violation.** Change the rule in `retrieval.py` if the rule is
-wrong. Otherwise filter the queryset the store already has.
+**How to fix a violation.** Change the rule there if the rule is wrong. Otherwise filter the queryset the store already has.
 
 ## Adding a new architecture invariant
 

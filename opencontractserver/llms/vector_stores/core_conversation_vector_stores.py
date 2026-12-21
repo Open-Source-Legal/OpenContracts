@@ -23,6 +23,26 @@ from opencontractserver.utils.embeddings import (
 _logger = logging.getLogger(__name__)
 
 
+def _visible(model: Any, user_id: Union[str, int, None]) -> Any:
+    """Rows of ``model`` the caller may read, or ``None`` for an unknown user.
+
+    The whole permission decision is ``BaseService.filter_visible``, so a
+    discussion search finds exactly what the discussion views list. A store
+    narrows this queryset to its context and never widens it.
+    """
+    from django.contrib.auth import get_user_model
+
+    User = get_user_model()
+    user = None
+    if user_id:
+        try:
+            user = User.objects.get(id=user_id)
+        except User.DoesNotExist:
+            _logger.warning("User ID %s not found", user_id)
+            return None
+    return BaseService.filter_visible(model, user)
+
+
 def _is_async_context() -> bool:
     """Check if we're currently running in an async context."""
     try:
@@ -103,7 +123,7 @@ class CoreConversationVectorStore:
         conversation_type: Filter by conversation type (chat/thread)
         embedder_path: Path to embedder model to use
         embed_dim: Embedding dimension (384, 768, 1536, or 3072)
-        exclude_deleted: Whether to exclude soft-deleted conversations
+        exclude_deleted: Has no effect. Removed conversations are never searchable.
     """
 
     def __init__(
@@ -182,36 +202,26 @@ class CoreConversationVectorStore:
                 # Default to 384 if no embedder class available
                 self.embed_dim = 384
 
-    def search(self, query: VectorSearchQuery) -> list[ConversationSearchResult]:
-        """Synchronous search for conversations."""
-        _logger.debug(f"Starting sync conversation search with query: {query}")
-
-        # Get user object for visible_to_user pattern
-        from django.contrib.auth import get_user_model
-
-        User = get_user_model()
-
-        user = None
-        if self.user_id:
-            try:
-                user = User.objects.get(id=self.user_id)
-            except User.DoesNotExist:
-                _logger.warning(f"User ID {self.user_id} not found")
-                return []
-
-        # Use standard visible_to_user() pattern for permission filtering
-        # This handles: superuser bypass, public conversations, creator conversations,
-        # guardian object permissions (explicitly shared), and soft-delete filtering
-        queryset = BaseService.filter_visible(Conversation, user)
-
-        # Apply additional context filters
+    def _rows(self) -> Any:
+        """Visible conversations in this store's context."""
+        queryset = _visible(Conversation, self.user_id)
+        if queryset is None:
+            return None
         if self.document_id is not None:
             queryset = queryset.filter(chat_with_document_id=self.document_id)
         elif self.corpus_id is not None:
             queryset = queryset.filter(chat_with_corpus_id=int(self.corpus_id))
-
         if self.conversation_type:
             queryset = queryset.filter(conversation_type=self.conversation_type)
+        return queryset
+
+    def search(self, query: VectorSearchQuery) -> list[ConversationSearchResult]:
+        """Synchronous search for conversations."""
+        _logger.debug(f"Starting sync conversation search with query: {query}")
+
+        queryset = self._rows()
+        if queryset is None:
+            return []
 
         # Generate embedding if query text provided
         if query.query_text:
@@ -256,32 +266,9 @@ class CoreConversationVectorStore:
         """Asynchronous search for conversations."""
         _logger.debug(f"Starting async conversation search with query: {query}")
 
-        # Get user object for visible_to_user pattern
-        from django.contrib.auth import get_user_model
-
-        User = get_user_model()
-
-        user = None
-        if self.user_id:
-            try:
-                user = await sync_to_async(User.objects.get)(id=self.user_id)
-            except User.DoesNotExist:
-                _logger.warning(f"User ID {self.user_id} not found")
-                return []
-
-        # Use standard visible_to_user() pattern (wrapped for async)
-        queryset = await sync_to_async(
-            lambda: BaseService.filter_visible(Conversation, user)
-        )()
-
-        # Apply additional context filters
-        if self.document_id is not None:
-            queryset = queryset.filter(chat_with_document_id=self.document_id)
-        elif self.corpus_id is not None:
-            queryset = queryset.filter(chat_with_corpus_id=int(self.corpus_id))
-
-        if self.conversation_type:
-            queryset = queryset.filter(conversation_type=self.conversation_type)
+        queryset = await sync_to_async(self._rows)()
+        if queryset is None:
+            return []
 
         # Generate embedding if query text provided
         if query.query_text:
@@ -340,7 +327,7 @@ class CoreChatMessageVectorStore:
         msg_type: Filter by message type (HUMAN/LLM/SYSTEM)
         embedder_path: Path to embedder model to use
         embed_dim: Embedding dimension (384, 768, 1536, or 3072)
-        exclude_deleted: Whether to exclude soft-deleted messages
+        exclude_deleted: Has no effect. Removed messages are never searchable.
     """
 
     def __init__(
@@ -419,51 +406,34 @@ class CoreChatMessageVectorStore:
                 # Default to 384 if no embedder class available
                 self.embed_dim = 384
 
-    def search(self, query: VectorSearchQuery) -> list[MessageSearchResult]:
-        """Synchronous search for messages."""
-        _logger.debug(f"Starting sync message search with query: {query}")
-
-        # Get user object for visible_to_user pattern
-        from django.contrib.auth import get_user_model
-
-        User = get_user_model()
-
-        user = None
-        if self.user_id:
-            try:
-                user = User.objects.get(id=self.user_id)
-            except User.DoesNotExist:
-                _logger.warning(f"User ID {self.user_id} not found")
-                return []
-
-        # Get visible conversations using standard visible_to_user() pattern
-        # This ensures messages are filtered by conversation permissions
-        visible_conversations = BaseService.filter_visible(Conversation, user)
-
-        # Start with messages in visible conversations only
-        queryset = ChatMessage.objects.filter(
-            conversation__in=visible_conversations
-        ).select_related(
+    def _rows(self) -> Any:
+        """Visible messages in this store's context."""
+        queryset = _visible(ChatMessage, self.user_id)
+        if queryset is None:
+            return None
+        queryset = queryset.select_related(
             "conversation",
             "conversation__chat_with_corpus",
             "conversation__chat_with_document",
             "creator",
         )
-
-        # Apply additional context filters
         if self.conversation_id is not None:
             queryset = queryset.filter(conversation_id=self.conversation_id)
         elif self.corpus_id is not None:
             queryset = queryset.filter(
                 conversation__chat_with_corpus_id=int(self.corpus_id)
             )
-
         if self.msg_type:
             queryset = queryset.filter(msg_type=self.msg_type)
+        return queryset
 
-        # Exclude soft-deleted messages (conversations already filtered by manager)
-        if self.exclude_deleted:
-            queryset = queryset.filter(deleted_at__isnull=True)
+    def search(self, query: VectorSearchQuery) -> list[MessageSearchResult]:
+        """Synchronous search for messages."""
+        _logger.debug(f"Starting sync message search with query: {query}")
+
+        queryset = self._rows()
+        if queryset is None:
+            return []
 
         # Generate embedding if query text provided
         if query.query_text:
@@ -508,48 +478,9 @@ class CoreChatMessageVectorStore:
         """Asynchronous search for messages."""
         _logger.debug(f"Starting async message search with query: {query}")
 
-        # Get user object for visible_to_user pattern
-        from django.contrib.auth import get_user_model
-
-        User = get_user_model()
-
-        user = None
-        if self.user_id:
-            try:
-                user = await sync_to_async(User.objects.get)(id=self.user_id)
-            except User.DoesNotExist:
-                _logger.warning(f"User ID {self.user_id} not found")
-                return []
-
-        # Get visible conversations using standard visible_to_user() pattern (async)
-        visible_conversations = await sync_to_async(
-            lambda: BaseService.filter_visible(Conversation, user)
-        )()
-
-        # Start with messages in visible conversations only
-        queryset = ChatMessage.objects.filter(
-            conversation__in=visible_conversations
-        ).select_related(
-            "conversation",
-            "conversation__chat_with_corpus",
-            "conversation__chat_with_document",
-            "creator",
-        )
-
-        # Apply additional context filters
-        if self.conversation_id is not None:
-            queryset = queryset.filter(conversation_id=self.conversation_id)
-        elif self.corpus_id is not None:
-            queryset = queryset.filter(
-                conversation__chat_with_corpus_id=int(self.corpus_id)
-            )
-
-        if self.msg_type:
-            queryset = queryset.filter(msg_type=self.msg_type)
-
-        # Exclude soft-deleted messages
-        if self.exclude_deleted:
-            queryset = queryset.filter(deleted_at__isnull=True)
+        queryset = await sync_to_async(self._rows)()
+        if queryset is None:
+            return []
 
         # Generate embedding if query text provided
         if query.query_text:
