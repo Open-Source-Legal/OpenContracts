@@ -347,11 +347,8 @@ def list_relationships(
     if label_text:
         qs = qs.filter(relationship_label__text=label_text)
 
-    qs = (
-        qs.select_related("relationship_label")
-        .prefetch_related("source_annotations", "target_annotations")
-        .order_by("id")
-    )
+    # Endpoints arrive prefetched and permission-filtered from the service.
+    qs = qs.select_related("relationship_label").order_by("id")
 
     total_count = qs.count()
     relationships = list(qs[offset : offset + limit])

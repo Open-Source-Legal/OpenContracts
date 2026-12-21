@@ -175,8 +175,10 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
 
         return queryset.with_tree_fields()
 
-    def with_tree_fields(self) -> "PermissionedTreeQuerySet":
-        return super().with_tree_fields()
+    def with_tree_fields(self, tree_fields: bool = True) -> "PermissionedTreeQuerySet":
+        # Keep the parent's signature: ``without_tree_fields()`` calls this
+        # with ``tree_fields=False`` and raised TypeError when it was dropped.
+        return super().with_tree_fields(tree_fields)
 
 
 class UserFeedbackQuerySet(models.QuerySet):

@@ -35,6 +35,7 @@ Start with an app service or `BaseService`. Read lookups return the same result 
 | Which documents are in scope? Can the corpus be published or its files changed? | [corpuses.py](../../opencontractserver/shared/services/authorization/corpuses.py) |
 | What does a document grant to its annotations, relationships, notes and metadata? | [annotations.py](../../opencontractserver/shared/services/authorization/annotations.py) |
 | Does a separate analysis or extract allow this result? | [sources.py](../../opencontractserver/shared/services/authorization/sources.py) |
+| What may a search return? | [retrieval.py](../../opencontractserver/shared/services/authorization/retrieval.py) |
 | Which discussions, messages and moderation actions are allowed? | [discussions.py](../../opencontractserver/shared/services/authorization/discussions.py) |
 | Which private resources may be mentioned? | [mentions.py](../../opencontractserver/shared/services/authorization/mentions.py) |
 | Who sees profiles, notifications, agents, reports and assignments? | [discovery.py](../../opencontractserver/shared/services/authorization/discovery.py) |
@@ -2534,75 +2535,78 @@ Notes:
 - Agent tools run without a GraphQL request in scope, so omit the `request=` kwarg — they degrade gracefully to Tier-1 instance caching (see [the two-tier cache](#two-tier-permission-cache)).
 - All production agent tools are async; call `database_sync_to_async(obj.user_can)(user, perm)` from async tool bodies.
 
-### 4. Vector Search Permission Layer
+### 4. Retrieval scope: what a search may return
 
-**Locations**:
-- GraphQL: `resolve_semantic_search` in `config/graphql/search_queries.py`
-- Vector Store: `opencontractserver/llms/vector_stores/core_vector_stores.py`
+One rule decides which annotations and relationships any search may return:
+[`authorization/retrieval.py`](../../opencontractserver/shared/services/authorization/retrieval.py),
+reached through `BaseService.filter_retrievable(Model, user, corpus_id=, document_id=)`.
+A search hands verbatim text to a person or a model, so this is the strictest
+reading rule in the system. A row is retrievable when all four hold:
 
-The vector search system implements its own permission layer to ensure users can only search annotations they have access to.
+| # | Requirement | In plain words |
+|---|---|---|
+| 1 | The **document** is readable in its own right | A corpus grant lists a document. It does not make it searchable. |
+| 2 | The **corpus**, if the row has one, is readable and the document is a live member | Nothing from the trash, a superseded version or a corpus the document never joined. |
+| 3 | The **source** is visible | Results of a private analysis or extract stay private, even when the row is flagged public. |
+| 4 | The caller **wrote** it, or it is parser output, or it is published | Human rows belong to their author until published. |
 
-#### GraphQL `semantic_search` Query
+A missing object and a forbidden object both produce an empty result. GraphQL
+checks corpus visibility before selecting its embedder or sending query text.
+Global and document-only searches keep standalone files. Once a file has path
+history, it needs a live path unless the caller explicitly requests history.
+A shared block bound to a corpus needs a readable copy in that same corpus.
+Block links and citations choose the same eligible copy by slug and primary
+key. Block context includes only visible endpoint IDs and text and requires a
+visible source.
 
-The `semantic_search` query validates document/corpus access before creating the vector store:
+**Listing and searching differ today.** `filter_visible` and the corpus
+views follow "corpus READ covers its live documents". `filter_retrievable` adds
+requirement 1, which predates that rule. A reader with a corpus grant and no document grant sees a
+passage in the corpus view and does not get it from a search. Every search
+result is also a row the same person can list; the reverse is not true.
+Pinned by `SearchNeverFindsMoreThanAListShows` and
+`test_ravi_can_still_list_what_he_cannot_search`.
 
-```python
-# Defense-in-depth check at GraphQL layer (config/graphql/search_queries.py).
-# Inline visible_to_user is forbidden in config/graphql/ (E001) — the
-# resolver goes through BaseService:
-if document_pk:
-    if not BaseService.filter_visible(Document, user, request=info.context).filter(id=document_pk).exists():
-        return []  # IDOR-safe: same response for not found vs. no permission
+**Who uses it.** Stores hold no permission rules. They narrow the scope by
+relevance (text, modality, label) and rank it.
 
-if corpus_pk:
-    if not BaseService.filter_visible(Corpus, user, request=info.context).filter(id=corpus_pk).exists():
-        return []  # IDOR-safe: same response for not found vs. no permission
-```
+| Surface | Entry point |
+|---|---|
+| Agent `similarity_search`, extract cells, CAML review, cross-corpus tool | `CoreAnnotationVectorStore` |
+| GraphQL `semanticSearch` (scoped and global) | `CoreAnnotationVectorStore`, `global_search` |
+| GraphQL `semanticSearchRelationships`, MCP block search | `CoreRelationshipVectorStore` |
+| Block context on a hit, citation evidence | `_attach_block_context_sync`, `evidence.structural_sources` |
 
-#### CoreAnnotationVectorStore Permission Check
+These surfaces list rather than search, and stay on the listing rule:
+MCP passage search and `list_*` tools, deep-research `find_citable_passages`
+(`AnnotationService.get_corpus_annotations`), and GraphQL `discover*` and
+mention search (`filter_visible`).
 
-The `CoreAnnotationVectorStore` class performs its own permission verification in `_build_base_queryset()`:
+**Kept as found, worth a decision.** Requirement 1 makes search stricter
+than the corpus view it sits beside. Dropping it inside a corpus scope is a
+change to `retrieval.source_documents` and to
+`test_ravi_can_still_list_what_he_cannot_search`. Requirement 4 is applied in
+two ways today. Published human rows reach signed-in callers in cross-corpus search
+only. Inside one corpus or document, a signed-in caller gets parser output and
+their own rows. `retrieval._authored_or_published` holds both in one place, so
+unifying them is a one-line change with one test to update
+(`test_published_comments_reach_signed_in_people_across_corpora_only`).
 
-```python
-# From core_vector_stores.py:_build_base_queryset()
+**Notes** have their own readers (`authorization/annotations.py::readable_notes`).
+The agent note tools read them through `BaseService.filter_visible(Note, user)`
+with the acting user bound by the tool factory, so a visitor gets published
+notes only (`llms/tools/core_tools/notes.py::_readable_notes`).
 
-# Verify user has access to document
-if self.document_id is not None:
-    has_access = Document.objects.visible_to_user(user).filter(id=self.document_id).exists()
-    if not has_access:
-        return Annotation.objects.none()  # IDOR-safe
+**Inputs from clients and models are bounded.** Semantic searches return an
+empty page above `SEMANTIC_SEARCH_MAX_OFFSET`. A null `topK` uses the field
+default before applying `SEMANTIC_SEARCH_MAX_RESULTS`. Metadata filter keys
+come from `CoreAnnotationVectorStore.METADATA_FILTERS`. The tool factory
+checks typed references through `pydantic_ai_tools._check_target_permissions`.
 
-# Verify user has access to corpus
-if self.corpus_id is not None:
-    has_access = Corpus.objects.visible_to_user(user).filter(id=self.corpus_id).exists()
-    if not has_access:
-        return Annotation.objects.none()  # IDOR-safe
-```
-
-#### Global Search Method
-
-The `global_search` class method uses the canonical `visible_to_user()` pattern:
-
-```python
-# Get all documents visible to user
-accessible_doc_ids = Document.objects.visible_to_user(user).filter(is_current=True).values_list("id", flat=True)
-
-# Filter annotations to accessible documents
-queryset = Annotation.objects.filter(
-    Q(document_id__in=accessible_doc_ids) |
-    Q(structural=True, structural_set__documents__in=accessible_doc_ids)
-)
-```
-
-#### Key Security Properties
-
-| Property | Implementation |
-|----------|----------------|
-| **IDOR Protection** | Returns empty results for both non-existent and inaccessible resources |
-| **Defense-in-depth** | Checks at GraphQL layer AND vector store layer |
-| **Visibility Pattern** | Uses `visible_to_user()` for all permission checks |
-| **Anonymous Support** | Anonymous users can search public documents/corpuses only |
-| **Structural Annotations** | Visible if user can access the document (always READ-only) |
+**Tests.** `opencontractserver/tests/permissioning/test_retrieval_isolation.py`
+states each requirement as sentences about five people.
+`opencontractserver/tests/architecture/test_retrieval_scope.py` fails if a
+vector store grows a permission rule of its own.
 
 ### Permission Inheritance Model
 

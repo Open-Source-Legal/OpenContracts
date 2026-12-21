@@ -25,6 +25,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization import ethical_walls
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
@@ -164,6 +165,26 @@ class ScreenTests(EthicalWallCase):
         self.assertIn(self.matter, mentionable_corpuses(self.colleague))
         self.assertIn(self.document, mentionable_documents(self.colleague))
         self.assertIn(self.other_matter, mentionable_corpuses(self.conflicted))
+
+    def test_search_cannot_retrieve_from_a_walled_matter(self):
+        """Retrieval scope (what a search may hand back as text) honours walls."""
+        for scope in ({}, {"corpus_id": self.matter.pk}, {"document_id": self.document.pk}):
+            with self.subTest(scope=scope):
+                self.assertFalse(
+                    BaseService.filter_retrievable(
+                        Annotation, self.conflicted, **scope
+                    )
+                    .filter(pk=self.annotation.pk)
+                    .exists()
+                )
+        # The author of the annotation is not screened and can still find it.
+        self.assertTrue(
+            BaseService.filter_retrievable(
+                Annotation, self.owner, corpus_id=self.matter.pk
+            )
+            .filter(pk=self.annotation.pk)
+            .exists()
+        )
 
     def test_graphql_lists_omit_walled_matters(self):
         from config.graphql.schema import schema

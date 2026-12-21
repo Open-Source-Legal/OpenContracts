@@ -264,6 +264,16 @@ async def _check_target_permissions(
                 (ChatMessage, ("message_id",), None),
             ]
         )
+    # A typed reference (``entity_type`` + ``entity_id``) names its model in a
+    # sibling parameter, so no fixed parameter name above can cover it.
+    typed = {
+        "annotation": Annotation,
+        "corpus": Corpus,
+        "document": Document,
+        "conversation": Conversation,
+    }.get(str(parameters.get("entity_type")))
+    if typed is not None:
+        targets.append((typed, ("entity_id",), None))
     for model, names, admitted_id in targets:
         if (
             model is Document

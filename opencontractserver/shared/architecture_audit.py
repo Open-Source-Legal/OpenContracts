@@ -307,3 +307,40 @@ def inline_authorization(source: str):
                 for value in ast.walk(node)
             ):
                 yield node.lineno, "creator comparison"
+
+
+# ---------------------------------------------------------------------------
+# Retrieval scope
+# ---------------------------------------------------------------------------
+#
+# A vector store ranks rows. It does not decide who may see them: that is
+# ``BaseService.filter_retrievable`` (rule in
+# ``shared/services/authorization/retrieval.py``). The store package once held
+# four hand-written copies of the rule, and they drifted apart.
+
+VECTOR_STORE_DIR: Path = (
+    GRAPHQL_DIR.parents[1] / "opencontractserver/llms/vector_stores"
+)
+
+# Reaching one of these through its manager skips the scope entirely.
+SCOPED_MODELS: frozenset[str] = frozenset(
+    {"Annotation", "Relationship", "Document", "Corpus", "Note"}
+)
+# Filtering on one of these is a decision about ownership or publication.
+ACCESS_FIELDS: frozenset[str] = frozenset({"is_public", "creator", "creator_id"})
+
+
+def inline_retrieval_rules(source: str):
+    """Yield ``(lineno, what)`` for each permission decision made in a store."""
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "objects"
+            and isinstance(node.value, ast.Name)
+            and node.value.id in SCOPED_MODELS
+        ):
+            yield node.lineno, f"{node.value.id}.objects"
+        elif isinstance(node, ast.Call):
+            for keyword in node.keywords:
+                if keyword.arg in ACCESS_FIELDS:
+                    yield node.lineno, f"{keyword.arg}="

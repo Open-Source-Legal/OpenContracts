@@ -23,10 +23,10 @@ def readable_paths(user, corpus_id, *, history=False):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document, DocumentPath
 
-    from .standard import readable
+    from .standard import readable, readable_rows
 
     paths = DocumentPath.objects.filter(
-        corpus_id=corpus_id, corpus__in=Corpus.objects.filter(readable(Corpus, user))
+        corpus_id=corpus_id, corpus__in=readable_rows(Corpus, user)
     )
     if history:
         return paths.filter(
@@ -91,12 +91,12 @@ def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import DocumentPath
 
-    from .standard import readable
+    from .standard import readable, readable_rows
 
     paths = DocumentPath.objects.filter(
         corpus_id=corpus_id,
         is_deleted=False,
-        corpus__in=Corpus.objects.filter(readable(Corpus, user)),
+        corpus__in=readable_rows(Corpus, user),
     )
     allowed = Q(is_current=True)
     if include_history:

@@ -52,10 +52,10 @@ def conversations(rows, user):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    from .standard import readable
+    from .standard import readable, readable_rows
 
     direct = readable(rows.model, user)
-    corpus = Q(chat_with_corpus__in=Corpus.objects.filter(readable(Corpus, user)))
+    corpus = Q(chat_with_corpus__in=readable_rows(Corpus, user))
     document = Q(
         chat_with_document__in=Document.objects.filter(readable(Document, user))
     )
