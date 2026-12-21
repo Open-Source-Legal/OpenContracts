@@ -87,7 +87,7 @@ repos:
         # the Django plugin is a per-project load so partial runs miss
         # cross-module errors. See docs/typing/README.md.
         pass_filenames: false
-        args: ["--config-file=mypy.ini", "opencontractserver", "config", "walls"]
+        args: ["--config-file=mypy.ini", "opencontractserver", "config"]
         # mypy-django-plugin imports config.settings.mypy at startup, which
         # pulls in most of INSTALLED_APPS. Pinning the Django + stub runtime
         # here keeps the hook self-contained (contributors don't need the
@@ -119,6 +119,7 @@ repos:
           - django-storages[boto3,google]==1.14.6
           - django-tree-queries[admin]==0.24.0
           - django-cte==3.0.0
+          - django-walls==0.1.0
           - django-celery-beat==2.9.0
           - django-cors-headers==4.9.0
           - djangorestframework==3.17.1

@@ -15,6 +15,7 @@ from django.db import models, transaction
 from django.utils import timezone
 from pgvector.django import VectorField
 from tree_queries.models import TreeNode
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
@@ -23,7 +24,6 @@ from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.slug_utils import generate_unique_slug, sanitize_slug
 from opencontractserver.shared.utils import calc_oc_file_path
-from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser

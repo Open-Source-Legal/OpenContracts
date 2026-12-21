@@ -1,16 +1,15 @@
 # Django Walls: the object-permission library
 
 OpenContracts stores and checks object permissions with **Django Walls**
-(`walls/`), a first-party, drop-in replacement for django-guardian. This page
-records why it replaced guardian, what the replacement covers, and what an
-operator has to do. The package's own documentation is `walls/README.md`.
+(`django-walls` on PyPI, import name `walls`), a first-party, drop-in
+replacement for django-guardian. This page records why it replaced guardian,
+what the replacement covers, and what an operator has to do. The package's own
+documentation is its [README](https://github.com/Open-Source-Legal/Django-Walls#readme).
 
-Walls is a standalone Django app with no imports from `opencontractserver` or
-`config`. It is developed in
-[Open-Source-Legal/Django-Walls](https://github.com/Open-Source-Legal/Django-Walls);
-the copy in `walls/` is vendored until the package is published, after which
-it becomes a pinned dependency like the other first-party packages
-(`docs/development/dependency_pinning.md`).
+Walls is a standalone Django app, developed in
+[Open-Source-Legal/Django-Walls](https://github.com/Open-Source-Legal/Django-Walls)
+and pinned to an exact release in `requirements/base.txt` like the other
+first-party packages (`docs/development/dependency_pinning.md`).
 
 ## How OpenContracts used django-guardian
 
@@ -45,8 +44,8 @@ Three things made it worth replacing:
 ## What changed
 
 - `guardian` is replaced by `walls` in `INSTALLED_APPS`,
-  `AUTHENTICATION_BACKENDS` and every import. django-guardian is no longer in
-  `requirements/base.txt`.
+  `AUTHENTICATION_BACKENDS` and every import. `requirements/base.txt` pins
+  `django-walls` in place of django-guardian.
 - The 64 permission tables are untouched. The Walls base classes have the same
   fields and constraints as guardian's, so `makemigrations` reports nothing for
   them.
@@ -101,7 +100,8 @@ shared by both libraries.
 ## Performance
 
 Measured against django-guardian 3.5.3 on PostgreSQL 16, 200,000 rows per
-model. The full table and method are in `walls/README.md`.
+model. The full table and method are in the package's
+[benchmarks](https://github.com/Open-Source-Legal/Django-Walls/tree/main/benchmarks).
 
 | Operation | Before | After |
 | --- | --- | --- |
@@ -118,9 +118,9 @@ separate change worth measuring on production-sized data.
 
 ## Verification
 
-- The package's own suite (`walls/tests`, 149 tests) runs with the backend
-  suite, and standalone on SQLite and PostgreSQL across Django 5.0 to 6.1.
+- The package's own suite (149 tests) runs in its repository's CI, on SQLite
+  and PostgreSQL across Django 5.0 to 6.1, and against the built wheel.
 - django-guardian's own test-suite was run against Walls: 482 of 505 pass
   unchanged; the rest assert guardian internals or the deliberate differences
-  listed in `walls/README.md`.
+  listed in the package [README](https://github.com/Open-Source-Legal/Django-Walls#readme).
 - The backend suite gives the same results as on `main`.

@@ -314,7 +314,7 @@ LOGIN_URL = "account_login"
 
 # Object permissions (Django Walls - first-party replacement for django-guardian)
 # ------------------------------------------------------------------------------
-# See walls/README.md. Auto-prefetch loads a user's grants one model at a time.
+# See https://github.com/Open-Source-Legal/Django-Walls#readme. Auto-prefetch loads a user's grants one model at a time.
 WALLS_AUTO_PREFETCH = True
 ANONYMOUS_USER_NAME = "Anonymous"
 # Ethical walls (information barriers). Off by default: when on, every

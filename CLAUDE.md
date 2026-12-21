@@ -114,7 +114,7 @@ docker compose -f production.yml up
 
 2. **Permission System** (CRITICAL - see `docs/permissioning/consolidated_permissioning_guide.md`):
    - **Annotations & Relationships**: NO individual permissions - inherited from document + corpus
-   - **Documents & Corpuses**: Direct object-level permissions via Django Walls (`walls/`, the first-party replacement for django-guardian — see `docs/permissioning/django_walls.md`)
+   - **Documents & Corpuses**: Direct object-level permissions via Django Walls (the `django-walls` package, import name `walls`; the first-party replacement for django-guardian — see `docs/permissioning/django_walls.md`)
    - **Analyses & Extracts**: Hybrid model (own permissions + corpus permissions + document filtering)
    - **Reading inside a corpus**: corpus READ covers every current, non-deleted document in that corpus and the annotations on it — `READ = corpus READ AND (live member OR document READ)`. Outside a corpus (standalone views, direct links) a document needs its own grant. The guide is canonical on this.
    - **Writing**: `MIN(document_permission, corpus_permission)`. Reading a document through its corpus never supplies a write grant.
@@ -482,7 +482,7 @@ Then use the printed session key directly in curl or Playwright route intercepti
 ## Documentation Locations
 
 - **Permissioning**: `docs/permissioning/consolidated_permissioning_guide.md`
-- **Object-permission library (Django Walls)**: `docs/permissioning/django_walls.md` (package docs: `walls/README.md`)
+- **Object-permission library (Django Walls)**: `docs/permissioning/django_walls.md` (package docs: [Django-Walls README](https://github.com/Open-Source-Legal/Django-Walls#readme))
 - **Ethical walls / information barriers**: `docs/permissioning/ethical_walls.md`
 - **Frontend Routing**: `docs/frontend/routing_system.md`
 - **Frontend Auth Flow**: `docs/frontend/auth_flow.md`
@@ -497,7 +497,7 @@ Then use the printed session key directly in curl or Playwright route intercepti
 - **Documentation Screenshots**: `docs/development/screenshots.md`
 - **Query Permission Patterns**: `docs/architecture/query_permission_patterns.md`
 - **OS-Legal-Style Migration Guide**: `docs/frontend/os-legal-style-migration-guide.md`
-- **Pinning first-party packages** (`doc-chipper`, `tabula-razer`, `plasmapdf`, `contract-data-model`, `@os-legal/*`, `docxodus` are exact-pinned; what must be bumped together): `docs/development/dependency_pinning.md`
+- **Pinning first-party packages** (`doc-chipper`, `tabula-razer`, `plasmapdf`, `contract-data-model`, `django-walls`, `@os-legal/*`, `docxodus` are exact-pinned; what must be bumped together): `docs/development/dependency_pinning.md`
 - **Data model JSON types** (PAWLS, annotations, exports): declared in [`contract-data-model`](https://github.com/Open-Source-Legal/contract-data-model), which Doc Chipper, Tabula Razer and PlasmaPDF share. Import them from `opencontractserver/types/dicts.py` / `enums.py` (the seam); change a shape in that repository, then bump the pin.
 - **Standalone Extraction Package** ([Tabula Razer](https://github.com/Open-Source-Legal/tabula-razer) owns the shared prompt, output type, diagnostics, and grounding code). See `docs/extract_and_retrieval/standalone_extraction.md`.
 

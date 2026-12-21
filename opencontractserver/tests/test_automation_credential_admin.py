@@ -17,13 +17,13 @@ from graphql import GraphQLObjectType
 from psycopg2.errors import LockNotAvailable
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.test import APIClient
+from walls.shortcuts import assign_perm, get_perms
 
 from config.graphql.schema import schema
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.users.models import AutomationCredential
 from opencontractserver.users.services import automation_credentials as credentials
 from opencontractserver.utils.ids import to_global_id
-from walls.shortcuts import assign_perm, get_perms
 
 METADATA = """
     id userId username name scopes corpusIds status

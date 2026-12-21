@@ -3,7 +3,7 @@
 An ethical wall (information barrier) keeps named people away from a matter.
 It **takes access away** and overrides everything else in the permission
 system: authorship, the public flag, a direct grant and a grant through a
-group. Walls come from the Django Walls library (`walls/README.md`); this page
+group. Walls come from the Django Walls library ([README](https://github.com/Open-Source-Legal/Django-Walls#readme)); this page
 covers how OpenContracts applies them.
 
 > **Off by default.** Walls are stored and administered either way, but they

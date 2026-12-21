@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Group
 from django.test import TestCase
+from walls.shortcuts import assign_perm
 
 from opencontractserver.conversations.models import (
     ChatMessage,
@@ -31,7 +32,6 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
-from walls.shortcuts import assign_perm
 
 
 class TestConversationBifurcatedPermissions(TestCase):

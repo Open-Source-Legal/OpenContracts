@@ -5,13 +5,13 @@ from django.contrib.auth.models import AnonymousUser, Group, Permission
 from django.db.models.query import QuerySet
 from django.test import TestCase
 
+# Permission helpers (assuming django-guardian setup)
+from walls.shortcuts import assign_perm
+
 # Models to test
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
-
-# Permission helpers (assuming django-guardian setup)
-from walls.shortcuts import assign_perm
 
 # Configure logging to see debug messages from the resolver
 logging.basicConfig(level=logging.DEBUG)

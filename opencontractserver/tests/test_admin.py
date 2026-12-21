@@ -6,6 +6,8 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.test import Client, TestCase
 from django.urls import reverse
+from walls import forms as walls_forms
+from walls.shortcuts import assign_perm
 
 from config.graphql.core.permissions import resolve_my_permissions
 from opencontractserver.corpuses.admin import CorpusAdmin
@@ -13,8 +15,6 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.Managers import _apply_document_prefetches
 from opencontractserver.types.enums import PermissionTypes
-from walls import forms as walls_forms
-from walls.shortcuts import assign_perm
 
 User = get_user_model()
 

@@ -59,7 +59,6 @@ jobs:
             backend:
               - 'opencontractserver/**'
               - 'config/**'
-              - 'walls/**'
               - '*.py'
               - 'requirements/**'
               - 'test.yml'
@@ -113,7 +112,7 @@ jobs:
         # the mirrors-mypy hook in .pre-commit-config.yaml — a drift
         # means the hook and CI can disagree silently. See
         # docs/typing/README.md.
-        run: python -m mypy --config-file mypy.ini opencontractserver config walls
+        run: python -m mypy --config-file mypy.ini opencontractserver config
 
   pytest:
     needs: [changes, linter]

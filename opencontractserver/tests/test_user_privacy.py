@@ -449,7 +449,6 @@ class ObjectSharedWithPrivacyTestCase(TestCase):
 
     def setUp(self) -> None:
         from django.contrib.auth.models import Permission
-
         from walls.shortcuts import assign_perm
 
         self.owner = User.objects.create_user(username="owner", password="pw")

@@ -27,6 +27,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
+from walls.shortcuts import assign_perm
 
 from config.graphql.core.permissions import (
     _ANON_USER_LOOKUP_FAILED,
@@ -40,7 +41,6 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
-from walls.shortcuts import assign_perm
 
 User = get_user_model()
 

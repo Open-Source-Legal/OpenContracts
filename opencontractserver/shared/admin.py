@@ -1,12 +1,13 @@
 """Walls admin rules and forms, with the shared grant-write lifetime."""
 
-from opencontractserver.shared.grant_cache import permission_grant_change
 from walls.admin import (
     AdminGroupObjectPermissionsForm,
     AdminUserObjectPermissionsForm,
 )
 from walls.admin import GuardedModelAdmin as WallsGuardedModelAdmin
 from walls.forms import BaseObjectPermissionsForm
+
+from opencontractserver.shared.grant_cache import permission_grant_change
 
 
 class _ObjectPermissionsForm(BaseObjectPermissionsForm):

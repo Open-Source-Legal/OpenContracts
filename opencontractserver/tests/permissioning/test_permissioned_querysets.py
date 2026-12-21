@@ -1082,7 +1082,6 @@ class GroupObjectPermissionVisibilityTest(TestCase):
 
     def setUp(self):
         from django.contrib.auth.models import Group
-
         from walls.shortcuts import assign_perm
 
         self.owner = User.objects.create_user(username="grp_owner", password="x")

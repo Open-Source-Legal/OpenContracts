@@ -1,9 +1,9 @@
 """Mention discovery requires contribution rights on private resources."""
 
 from django.db.models import Q
+from walls.shortcuts import get_objects_for_user
 
 from opencontractserver.types.enums import PermissionTypes
-from walls.shortcuts import get_objects_for_user
 
 from . import ethical_walls
 

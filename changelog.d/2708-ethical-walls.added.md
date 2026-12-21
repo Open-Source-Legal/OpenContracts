@@ -28,5 +28,5 @@
     `WALLS_SUPERUSER_BYPASSES_WALLS` (default `false`), `WALLS_AUDIT_GRANTS`
     (default `false`). With enforcement off no permission query changes and
     none is added.
-  - Tests: `opencontractserver/tests/permissioning/test_ethical_walls.py`,
-    `walls/tests/`.
+  - Tests: `opencontractserver/tests/permissioning/test_ethical_walls.py`;
+    the library's own tests live in the Django-Walls repository.

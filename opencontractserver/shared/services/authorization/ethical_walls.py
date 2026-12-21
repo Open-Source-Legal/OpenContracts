@@ -21,9 +21,9 @@ from __future__ import annotations
 from typing import Any
 
 from django.db.models import Model, Q
+from walls import barriers
 
 from opencontractserver.types.enums import PermissionTypes as P
-from walls import barriers
 
 from .actions import ALL, CRUD, VERBS
 

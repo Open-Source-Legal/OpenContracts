@@ -22,6 +22,7 @@ from celery.app.task import Task
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import TestCase
+from walls.shortcuts import assign_perm, remove_perm
 
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.corpuses.models import Corpus
@@ -37,7 +38,6 @@ from opencontractserver.tasks.export_tasks import (
 from opencontractserver.tasks.export_tasks_v2 import package_corpus_export_v2
 from opencontractserver.types.dicts import FunsdAnnotationType
 from opencontractserver.users.models import UserExport
-from walls.shortcuts import assign_perm, remove_perm
 
 User = get_user_model()
 

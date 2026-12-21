@@ -17,6 +17,7 @@ from django.db.models import Q, QuerySet
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.constants.users import (
     HANDLE_INSERT_RETRY_ATTEMPTS,
@@ -36,7 +37,6 @@ from opencontractserver.shared.utils import calc_oc_file_path
 from opencontractserver.types.enums import ExportType
 from opencontractserver.users.handle_generator import generate_handle
 from opencontractserver.users.validators import UserUnicodeUsernameValidator
-from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 logger = logging.getLogger(__name__)
 

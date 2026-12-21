@@ -10,11 +10,11 @@ Tests the User.visible_to_user() manager method and profile privacy settings.
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.test import TestCase
+from walls.shortcuts import assign_perm
 
 from config.graphql.testing import Client
 from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.users.models import UserExport, UserImport
-from walls.shortcuts import assign_perm
 
 User = get_user_model()
 

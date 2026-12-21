@@ -14,6 +14,8 @@ from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection
 from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from walls import barriers
+from walls.models import AuditEvent, Wall
 
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.conversations.models import (
@@ -35,8 +37,6 @@ from opencontractserver.shared.services.authorization.standard import authorized
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
-from walls import barriers
-from walls.models import AuditEvent, Wall
 
 User = get_user_model()
 

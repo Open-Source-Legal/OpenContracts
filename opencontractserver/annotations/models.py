@@ -20,6 +20,15 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from pgvector.django import HnswIndex, VectorField
 
+# Switching from Django-tree-queries to django-cte as it
+# appears that django-tree-query has performance issues for large tables.
+# See https://github.com/feincms/django-tree-queries/issues/77
+# This will become an issue for annotations in particular. Since annotations will
+# have a simple structure and query anyway, using django-cte here. Can migrate models
+# using django-tree-queries down the road but shouldn't affect each other on
+# separate models.
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
+
 from opencontractserver.constants.search import HNSW_EF_CONSTRUCTION, HNSW_M
 from opencontractserver.enrichment import constants as enrichment_constants
 from opencontractserver.shared.defaults import (
@@ -37,15 +46,6 @@ from opencontractserver.shared.Managers import (
 from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.utils import calc_oc_file_path
-
-# Switching from Django-tree-queries to django-cte as it
-# appears that django-tree-query has performance issues for large tables.
-# See https://github.com/feincms/django-tree-queries/issues/77
-# This will become an issue for annotations in particular. Since annotations will
-# have a simple structure and query anyway, using django-cte here. Can migrate models
-# using django-tree-queries down the road but shouldn't affect each other on
-# separate models.
-from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from .authority_pack_models import (  # noqa: F401
     AuthorityPackActivation,

@@ -7,13 +7,13 @@ from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, Group
 from django.db import OperationalError, connection, transaction
 from django.test import TestCase, TransactionTestCase
+from walls.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization import standard
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
-from walls.shortcuts import assign_perm
 
 
 class StandardGrantsTests(TestCase):

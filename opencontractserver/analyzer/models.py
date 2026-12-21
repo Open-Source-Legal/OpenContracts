@@ -6,6 +6,7 @@ import uuid
 
 import django
 from django.contrib.auth import get_user_model
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.defaults import jsonfield_default_value
@@ -13,7 +14,6 @@ from opencontractserver.shared.fields import NullableJSONField
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.utils import calc_oc_file_path
 from opencontractserver.types.enums import JobStatus
-from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 
 def calculate_analyzer_icon_path(instance, filename):
