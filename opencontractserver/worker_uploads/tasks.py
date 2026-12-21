@@ -38,6 +38,7 @@ from opencontractserver.documents.models import (
     DocumentProcessingStatus,
 )
 from opencontractserver.extracts.services.metadata import MetadataService
+from opencontractserver.types import dicts
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.importing import (
@@ -330,7 +331,8 @@ def _process_single_upload(
             )
             return False
 
-    metadata = upload.metadata
+    # Keep the original receipt intact. Label keys are local to this upload.
+    metadata = dicts.normalize_worker_upload(upload.metadata)
     corpus = upload.corpus
 
     # Defensive re-check of required fields. The serializer validates these at
@@ -668,9 +670,17 @@ def _store_embeddings(
 
     # Annotation embeddings
     annot_embeddings = embeddings_data.get("annotation_embeddings", {})
+    # JSON object keys are strings, even for workers using integer IDs.
+    # Never attach a vector arbitrarily if two distinct IDs serialize alike.
+    by_key: dict[str, int] = {}
+    for local_id, pk in annot_id_map.items():
+        key = str(local_id)
+        if key in annot_embeddings and key in by_key and by_key[key] != pk:
+            raise ValueError("Ambiguous annotation ID for worker embedding.")
+        by_key[key] = pk
     embeddings_to_create = []
     for old_annot_id, vector in annot_embeddings.items():
-        new_pk = annot_id_map.get(old_annot_id) or annot_id_map.get(str(old_annot_id))
+        new_pk = by_key.get(str(old_annot_id))
         if not new_pk:
             # A supplied annotation embedding whose id does not map to a created
             # annotation is dropped — surface it (a worker that ships embeddings

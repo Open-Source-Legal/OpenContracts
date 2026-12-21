@@ -1,6 +1,10 @@
 import React from "react";
 import { Helmet } from "react-helmet-async";
 import { useLocation } from "react-router-dom";
+import {
+  BRAND_DESCRIPTION,
+  BRAND_TITLE,
+} from "../../assets/configurations/constants";
 import { CorpusType, DocumentType, ExtractType } from "../../types/graphql-api";
 import { buildCanonicalPath } from "../../utils/navigationUtils";
 import { getCreatorDisplay } from "../../utils/userDisplay";
@@ -32,12 +36,8 @@ export const MetaTags: React.FC<MetaTagsProps> = ({
   const baseUrl = window.location.origin;
 
   // Derive meta values from entity if not explicitly provided
-  let pageTitle =
-    title ||
-    "OpenContracts — open-source document intelligence you can build on";
-  let pageDescription =
-    description ||
-    "OpenContracts turns a repository of documents into an open citation graph that humans and AI agents can read, reason over, and contribute back to.";
+  let pageTitle = title || BRAND_TITLE;
+  let pageDescription = description || BRAND_DESCRIPTION;
 
   if (!title && entity) {
     if ("title" in entity) {

@@ -136,7 +136,7 @@ repos:
           # --- Pulled in transitively by app admin autodiscover ---------
           - Pillow>=10.4.0
           - pypdf>=4.0.0,<7
-          - plasmapdf==0.2.1
+          - plasmapdf==0.2.2
           - pdfplumber>=0.10.0
           - pdf2image>=1.16.0
           - shapely>=2.0.0
@@ -153,11 +153,11 @@ repos:
           # 2026-05-12). Keep this extras list in lockstep with base.txt.
           - pydantic-ai-slim[openai,anthropic,google]>=2.83.0,<3
           # Shared extraction core imported during Django setup. Match requirements/base.txt.
-          - tabula-razer==0.1.0b4
+          - tabula-razer==0.1.0b5
           # Ingestion pipeline library. Match requirements/base.txt.
-          - doc-chipper==0.4.0
+          - doc-chipper==0.4.1
           # The shared data model types. Match requirements/base.txt.
-          - contract-data-model==0.1.0
+          - contract-data-model==0.1.1
           # Match requirements/analyzers/claude_highlighter.txt (#2273).
           - anthropic>=1.17.0,<2
           - spacy

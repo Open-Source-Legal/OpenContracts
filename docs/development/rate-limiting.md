@@ -55,7 +55,7 @@ All protocols share the same rate categories:
 | | AUTH_REGISTER | 3/m | Registration |
 | | AUTH_PASSWORD_RESET | 3/h | Password reset |
 | **Read Operations** | READ_LIGHT | 100/m | GraphQL single-object queries, MCP `list_public_corpuses` |
-| | READ_MEDIUM | 30/m | GraphQL filtered lists, MCP `list_documents`/`list_annotations`/etc. |
+| | READ_MEDIUM | 30/m | GraphQL filtered lists, MCP `list_documents`/`list_annotations`/etc. Also every search that embeds its query: GraphQL `semanticSearch`, `semanticSearchRelationships`, `searchConversations`, `searchMessages`, and the public `GET /api/search/` (per IP, HTTP 429) |
 | | READ_HEAVY | 10/m | Complex aggregations, MCP `search_corpus` |
 | **Write Operations** | WRITE_LIGHT | 30/m | GraphQL updates/deletes, WS tool approvals |
 | | WRITE_MEDIUM | 10/m | GraphQL creates with validation |
@@ -287,6 +287,7 @@ class RateLimitEngineTest(TestCase):
 
 - `opencontractserver/tests/test_rate_limiting.py` — Integration tests for GraphQL rate limiting
 - `opencontractserver/tests/test_unified_rate_limiting.py` — Comprehensive tests for all engine, key, rate, and adapter components
+- `opencontractserver/tests/test_search_rate_limits.py` — Request budgets on the embedding-backed searches and the public search endpoint
 
 ### Differences from Previous Implementation (`django-ratelimit`)
 

@@ -23,6 +23,9 @@ from contract_data_model import (
     ChatMessageExport,
     CompactAnnotationJsonType,
     CompactPageAnnotationType,
+    CompactPawlsImageType,
+    CompactPawlsPageType,
+    CompactPawlsType,
     ConversationExport,
     CorpusActionExecutionExport,
     CorpusActionExport,
@@ -66,7 +69,13 @@ from contract_data_model import (
     WorkerDocumentUploadMetadataType,
     WorkerEmbeddingsType,
     WorkerMetadataFieldType,
+    interop,
 )
+
+# The adapters live at the same package boundary as the wire types.
+# Keep __all__ limited to the shared TypedDicts.
+normalize_archive = interop.normalize_archive
+normalize_worker_upload = interop.normalize_worker_upload
 
 __all__ = [
     "ActionTrailExport",
@@ -81,6 +90,9 @@ __all__ = [
     "ChatMessageExport",
     "CompactAnnotationJsonType",
     "CompactPageAnnotationType",
+    "CompactPawlsImageType",
+    "CompactPawlsPageType",
+    "CompactPawlsType",
     "ConversationExport",
     "CorpusActionExecutionExport",
     "CorpusActionExport",

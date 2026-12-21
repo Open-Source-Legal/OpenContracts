@@ -1134,3 +1134,13 @@ export const AUTOMATION_CREDENTIAL_NAME_MAX_LENGTH = 100;
 /** The `message` a mutation returns when it did everything asked; anything
  * else on an `ok` result reports a partial outcome worth showing. */
 export const MUTATION_SUCCESS_MESSAGE = "Success";
+
+// Brand messaging, shared across the Open Source Legal stack. Files that cannot
+// import this module repeat the same copy (index.html, public/manifest.json,
+// mkdocs.yml, README.md); src/__tests__/brandMessaging.test.ts fails when one
+// of them drifts.
+export const BRAND_NAME = "OpenContracts";
+export const BRAND_TAGLINE = "The open-source document backend for legal AI";
+export const BRAND_TITLE = `${BRAND_NAME} — ${BRAND_TAGLINE.charAt(0).toLowerCase()}${BRAND_TAGLINE.slice(1)}`;
+export const BRAND_DESCRIPTION =
+  "OpenContracts turns a repository of contracts, filings and statutes into an open citation graph that people and AI agents read, annotate and query over GraphQL, REST and MCP.";
