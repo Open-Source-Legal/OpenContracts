@@ -711,7 +711,9 @@ def import_conversations(
             message = ChatMessage.objects.create(
                 conversation=conversation,
                 content=msg_data.get("content", ""),
-                msg_type=msg_data.get("msg_type", "HUMAN"),
+                msg_type=msg_data.get(
+                    "msg_type", msg_data.get("message_type", "HUMAN")
+                ),
                 state=msg_data.get("state", "completed"),
                 agent_type=msg_data.get("agent_type"),
                 data=msg_data.get("data"),
