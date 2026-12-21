@@ -8,6 +8,8 @@ services stay small and contain only model-specific fetch/mutate logic:
 - permission-filtered queryset access (``filter_visible`` for new querysets
   from a model manager; ``filter_visible_qs`` for chaining onto an
   existing queryset or related manager in a single SQL pass)
+- the search scope (``filter_retrievable`` for rows a search may return and
+  ``retrieval_documents`` for the documents they come from)
 - a uniform permission gate for write operations (``require_permission``)
 - a boolean companion for UI-state flags (``user_has``)
 - structured action logging (``log_action``)
@@ -141,6 +143,49 @@ class BaseService:
         # checks (``user_has`` / ``require_permission``), not queryset
         # filters. Same silent-drop semantics as ``filter_visible`` above.
         return resolved.visible_to_user(user, **kwargs)
+
+    @staticmethod
+    def filter_retrievable(
+        model: Any,
+        user: Any,
+        *,
+        corpus_id: Any = None,
+        document_id: Any = None,
+        history: bool = False,
+    ) -> Any:
+        """Return the ``Annotation`` or ``Relationship`` rows a search may rank.
+
+        ``filter_visible`` answers "what may this user list?". This answers
+        "what may a search hand back as text?", which is stricter: the
+        document must be readable in its own right, not only through a
+        corpus. Every search surface (vector stores, agent tools, MCP, GraphQL)
+        starts from this queryset and may only narrow it. The rule itself is
+        ``authorization/retrieval.py``.
+        """
+        from opencontractserver.shared.services.authorization.retrieval import (
+            retrievable,
+        )
+
+        return retrievable(
+            model, user, corpus_id=corpus_id, document_id=document_id, history=history
+        )
+
+    @staticmethod
+    def retrieval_documents(
+        user: Any,
+        *,
+        corpus_id: Any = None,
+        document_id: Any = None,
+        history: bool = False,
+    ) -> Any:
+        """Return the documents ``filter_retrievable`` draws its rows from."""
+        from opencontractserver.shared.services.authorization.retrieval import (
+            source_documents,
+        )
+
+        return source_documents(
+            user, corpus_id=corpus_id, document_id=document_id, history=history
+        )
 
     @staticmethod
     def user_has(

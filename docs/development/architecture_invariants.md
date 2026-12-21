@@ -151,6 +151,33 @@ that boundary's `seam_files` with the reason. The test also fails on a listed
 module that no longer imports the package, and, for Tabula Razer and Contract
 Data Model, on any importer that is not listed.
 
+### Vector stores hold no permission rules (tests only)
+
+**Rule.** Modules under `opencontractserver/llms/vector_stores/` rank rows.
+They do not decide who may see them. A store starts from
+`BaseService.filter_retrievable` (through `BaseVectorStore._retrievable`) and
+only narrows it.
+
+**What the scan rejects.** A direct manager on a scoped model
+(`Annotation.objects`, `Relationship.objects`, `Document.objects`,
+`Corpus.objects`, `Note.objects`), and any filter on `is_public`, `creator` or
+`creator_id`.
+
+**Why.** The package once held four hand-written copies of the rule (scoped
+search, global search, relationship search, block context). They drifted: one
+returned results of private analyses to visitors, and another never found the
+blocks built from parser output.
+
+**Where it fires.**
+`opencontractserver/tests/architecture/test_retrieval_scope.py`.
+
+**Source of truth.**
+`opencontractserver/shared/architecture_audit.py::inline_retrieval_rules`.
+The rule is `opencontractserver/shared/services/authorization/retrieval.py`.
+
+**How to fix a violation.** Change the rule in `retrieval.py` if the rule is
+wrong. Otherwise filter the queryset the store already has.
+
 ## Adding a new architecture invariant
 
 The Phase-6 invariant is the pattern. To add another:

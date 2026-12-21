@@ -46,6 +46,10 @@ from config.graphql.core.relay import (
 )
 from config.graphql.filters import ConversationFilter, ModerationActionFilter
 from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
+from opencontractserver.constants.annotations import (
+    CONVERSATION_SEARCH_DEFAULT_TOP_K,
+    MESSAGE_SEARCH_DEFAULT_TOP_K,
+)
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -59,6 +63,7 @@ from opencontractserver.shared.services.authorization.discussions import (
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.search import bounded_search_limit
 
 logger = logging.getLogger(__name__)
 
@@ -172,7 +177,7 @@ def _resolve_Query_search_conversations(
     corpus_id=None,
     document_id=None,
     conversation_type=None,
-    top_k=100,
+    top_k=None,
     **kwargs,
 ):
     """PORT: /home/user/oc-graphene-ref/config/graphql/conversation_queries.py:96
@@ -183,6 +188,10 @@ def _resolve_Query_search_conversations(
         CoreConversationVectorStore,
         VectorSearchQuery,
     )
+
+    top_k = bounded_search_limit(top_k, default=CONVERSATION_SEARCH_DEFAULT_TOP_K)
+    if not top_k:
+        return []
 
     # Convert global IDs to database IDs
     corpus_pk = from_global_id(corpus_id)[1] if corpus_id else None
@@ -258,7 +267,7 @@ def q_search_conversations(
             name="topK",
             description="Maximum number of results to fetch from vector store",
         ),
-    ] = 100,
+    ] = CONVERSATION_SEARCH_DEFAULT_TOP_K,
     before: Annotated[
         str | None, strawberry.argument(name="before")
     ] = strawberry.UNSET,
@@ -296,7 +305,7 @@ def q_search_conversations(
 @graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_MEDIUM"))
 @login_required
 def _resolve_Query_search_messages(
-    root, info, query, corpus_id=None, conversation_id=None, msg_type=None, top_k=10
+    root, info, query, corpus_id=None, conversation_id=None, msg_type=None, top_k=None
 ):
     """PORT: /home/user/venv-oc/lib/python3.11/site-packages/graphql_jwt/decorators.py:190
 
@@ -306,6 +315,10 @@ def _resolve_Query_search_messages(
         CoreChatMessageVectorStore,
         VectorSearchQuery,
     )
+
+    top_k = bounded_search_limit(top_k, default=MESSAGE_SEARCH_DEFAULT_TOP_K)
+    if not top_k:
+        return []
 
     # Convert global IDs to database IDs
     corpus_pk = from_global_id(corpus_id)[1] if corpus_id else None
@@ -370,7 +383,7 @@ def q_search_messages(
     top_k: Annotated[
         int | None,
         strawberry.argument(name="topK", description="Number of results to return"),
-    ] = 10,
+    ] = MESSAGE_SEARCH_DEFAULT_TOP_K,
 ) -> None | (
     list[
         None

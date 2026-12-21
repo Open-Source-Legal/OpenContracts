@@ -48,7 +48,10 @@ from config.graphql.social_types import (
 )
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import Annotation, Note
-from opencontractserver.constants.annotations import SEMANTIC_SEARCH_MAX_RESULTS
+from opencontractserver.constants.annotations import (
+    SEMANTIC_SEARCH_DEFAULT_LIMIT,
+    SEMANTIC_SEARCH_MAX_OFFSET,
+)
 from opencontractserver.constants.search import FTS_CONFIG
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -59,6 +62,7 @@ from opencontractserver.shared.services.authorization.mentions import (
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.search import bounded_search_limit
 
 logger = _logging.getLogger(__name__)
 
@@ -666,6 +670,33 @@ def q_search_notes_for_mention(
     )
 
 
+def _semantic_search_page(limit: int | None, offset: int | None) -> tuple[int, int]:
+    """Pages past the last allowed start are empty, never a replay of it."""
+    offset = max(offset or 0, 0)
+    if offset > SEMANTIC_SEARCH_MAX_OFFSET:
+        return 0, offset
+    return bounded_search_limit(limit, default=SEMANTIC_SEARCH_DEFAULT_LIMIT), offset
+
+
+def _search_embedder(user: User, corpus_id: int | None) -> str | None:
+    """Resolve a readable corpus's provider before the store embeds any text."""
+    from opencontractserver.pipeline.utils import get_default_embedder_path
+
+    if corpus_id is not None:
+        corpus = (
+            BaseService.filter_visible(Corpus, user)
+            .without_tree_fields()
+            .filter(pk=corpus_id)
+            .values("preferred_embedder")
+            .first()
+        )
+        if corpus is None:
+            return None
+        if corpus["preferred_embedder"]:
+            return corpus["preferred_embedder"]
+    return get_default_embedder_path()
+
+
 # Each call embeds the query and may rerank, so it gets a tighter budget
 # than the text lookups above. Outermost, so unauthenticated bursts count.
 @graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_MEDIUM"))
@@ -679,7 +710,7 @@ def _resolve_Query_semantic_search(
     modalities=None,
     label_text=None,
     raw_text_contains=None,
-    limit=50,
+    limit=None,
     offset=0,
 ) -> Any:
     """
@@ -694,11 +725,8 @@ def _resolve_Query_semantic_search(
     - Text filters (label_text, raw_text_contains) narrow down results
     - Filters are applied BEFORE vector search for efficiency
 
-    PERMISSION MODEL (follows consolidated_permissioning_guide.md):
-    - Uses Document.objects.visible_to_user() for document access control
-    - Structural annotations are always visible if document is accessible
-    - Non-structural annotations follow: visible if public OR owned by user
-    - Corpus permissions are respected via document visibility
+    PERMISSION MODEL: the search scope is ``BaseService.filter_retrievable``
+    (rule in ``shared/services/authorization/retrieval.py``).
 
     Args:
         info: GraphQL execution info
@@ -729,8 +757,10 @@ def _resolve_Query_semantic_search(
     # all related objects are eagerly loaded and no additional queries are
     # made when accessing annotation.document, annotation.corpus, or
     # annotation.annotation_label in the filter loops or result types below.
-    # Cap limit to prevent abuse
-    limit = min(limit, SEMANTIC_SEARCH_MAX_RESULTS)
+    # Cap both ends of the page: the store ranks ``limit + offset`` rows.
+    limit, offset = _semantic_search_page(limit, offset)
+    if not limit:
+        return []
 
     # Convert global IDs to database IDs
     corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
@@ -738,64 +768,12 @@ def _resolve_Query_semantic_search(
 
     user = info.context.user
 
-    # -------------------------------------------------------------------------
-    # SECURITY: Verify user has access to requested document/corpus (IDOR prevention)
-    # Uses visible_to_user() which returns empty queryset if no access.
-    # We return empty results for both "not found" and "no permission" cases
-    # to prevent enumeration attacks.
-    # -------------------------------------------------------------------------
-    if document_pk:
-        if (
-            not BaseService.filter_visible(Document, user, request=info.context)
-            .filter(id=document_pk)
-            .exists()
-        ):
-            # Document doesn't exist or user lacks permission - return empty results
+    if document_pk is not None or corpus_pk is not None:
+        scoped_embedder_path = _search_embedder(user, corpus_pk)
+        if scoped_embedder_path is None:
             return []
-
-    if corpus_pk:
-        if (
-            not BaseService.filter_visible(Corpus, user, request=info.context)
-            .filter(id=corpus_pk)
-            .exists()
-        ):
-            # Corpus doesn't exist or user lacks permission - return empty results
-            return []
-
-    # Build metadata filters for hybrid search
-    metadata_filters = {}
-    if label_text:
-        metadata_filters["annotation_label"] = label_text
-    if raw_text_contains:
-        metadata_filters["raw_text"] = raw_text_contains
-
-    # If document_id or corpus_id provided, use the instance-based search
-    # which respects corpus-specific embedders
-    # Import here to avoid circular imports
-    from opencontractserver.pipeline.utils import get_default_embedder_path
-
-    if document_pk or corpus_pk:
-        # Issue #437: Use corpus.preferred_embedder for corpus-scoped search
-        # instead of the global default embedder. Each corpus has a frozen
-        # embedder binding set at creation, and all annotations in the corpus
-        # have embeddings for that embedder. This ensures consistent search
-        # even if the default embedder changes after the corpus was created.
-        # When no corpus_id is provided (document-only search), fall back to
-        # the PipelineSettings default embedder.
-        scoped_embedder_path = get_default_embedder_path()
-        if corpus_pk:
-            # Fetch the corpus's frozen embedder directly to avoid a
-            # redundant DB lookup inside CoreAnnotationVectorStore.
-            corpus_embedder = (
-                Corpus.objects.filter(pk=corpus_pk)
-                .values_list("preferred_embedder", flat=True)
-                .first()
-            )
-            if corpus_embedder:
-                scoped_embedder_path = corpus_embedder
 
         # Use instance-based CoreAnnotationVectorStore for scoped search
-        # Permission already verified above
         vector_store = CoreAnnotationVectorStore(
             user_id=user.id,
             corpus_id=corpus_pk,
@@ -961,7 +939,7 @@ def q_semantic_search(
             name="limit",
             description="Maximum number of results to return (default: 50, max: 200)",
         ),
-    ] = 50,
+    ] = SEMANTIC_SEARCH_DEFAULT_LIMIT,
     offset: Annotated[
         int | None,
         strawberry.argument(
@@ -1004,63 +982,32 @@ def _resolve_Query_semantic_search_relationships(
     query,
     corpus_id=None,
     document_id=None,
-    limit=50,
+    limit=None,
     offset=0,
 ) -> Any:
     """Run vector search against the embedded Relationship surface.
 
-    Mirrors ``resolve_semantic_search`` for scoping and permissioning
-    but targets ``Relationship`` rows instead of annotations. The
-    underlying store applies the same ``visible_to_user`` filters so
-    IDOR rules are identical.
+    Mirrors ``resolve_semantic_search`` but targets ``Relationship`` rows.
+    Both stores read the same scope (``BaseService.filter_retrievable``),
+    so a missing or forbidden corpus or document yields an empty list.
     """
     from opencontractserver.llms.vector_stores.core_relationship_vector_store import (  # noqa: E501
         CoreRelationshipVectorStore,
         RelationshipVectorSearchQuery,
     )
-    from opencontractserver.pipeline.utils import get_default_embedder_path
 
-    limit = min(limit, SEMANTIC_SEARCH_MAX_RESULTS)
+    limit, offset = _semantic_search_page(limit, offset)
+    if not limit:
+        return []
 
     corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
     document_pk = int(from_global_id(document_id)[1]) if document_id else None
 
     user = info.context.user
 
-    # IDOR check: same pattern as ``resolve_semantic_search``. Returning
-    # ``[]`` for both "not found" and "no permission" prevents
-    # enumeration attacks via differing error messages.
-    if document_pk:
-        if (
-            not BaseService.filter_visible(Document, user, request=info.context)
-            .filter(id=document_pk)
-            .exists()
-        ):
-            return []
-
-    if corpus_pk:
-        if (
-            not BaseService.filter_visible(Corpus, user, request=info.context)
-            .filter(id=corpus_pk)
-            .exists()
-        ):
-            return []
-
-    # Resolve embedder: corpus-scoped queries use the corpus's frozen
-    # ``preferred_embedder`` so the query vector is in the same space
-    # as the corpus's relationship embeddings. Same logic as the
-    # annotation-targeted path above; kept inline so the two
-    # resolvers can evolve independently if the relationship surface
-    # ever picks a different embedder.
-    scoped_embedder_path = get_default_embedder_path()
-    if corpus_pk:
-        corpus_embedder = (
-            Corpus.objects.filter(pk=corpus_pk)
-            .values_list("preferred_embedder", flat=True)
-            .first()
-        )
-        if corpus_embedder:
-            scoped_embedder_path = corpus_embedder
+    scoped_embedder_path = _search_embedder(user, corpus_pk)
+    if scoped_embedder_path is None:
+        return []
 
     store = CoreRelationshipVectorStore(
         user_id=user.id,
@@ -1120,7 +1067,7 @@ def q_semantic_search_relationships(
             name="limit",
             description="Maximum number of results to return (default: 50, max: 200)",
         ),
-    ] = 50,
+    ] = SEMANTIC_SEARCH_DEFAULT_LIMIT,
     offset: Annotated[
         int | None,
         strawberry.argument(

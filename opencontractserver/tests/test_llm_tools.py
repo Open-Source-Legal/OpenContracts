@@ -162,7 +162,7 @@ class TestLLMTools(TestCase):
         )
 
         results = get_notes_for_document_corpus(
-            document_id=self.doc.id, corpus_id=self.corpus.id
+            user_id=self.user.id, document_id=self.doc.id, corpus_id=self.corpus.id
         )
 
         # Verify content truncation
@@ -211,7 +211,7 @@ class TestLLMTools(TestCase):
         )
 
         results = search_document_notes(
-            document_id=self.doc.id, search_term="foobar", limit=5
+            user_id=self.user.id, document_id=self.doc.id, search_term="foobar", limit=5
         )
 
         self.assertTrue(any(r["id"] == new_note.id for r in results))
@@ -1402,6 +1402,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
     async def test_asearch_notes_by_title(self):
         """Search should find notes matching title text."""
         results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="Python",
         )
@@ -1415,6 +1416,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
     async def test_asearch_notes_by_content(self):
         """Search should find notes matching content text."""
         results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="JavaScript",
         )
@@ -1426,6 +1428,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
     async def test_asearch_notes_case_insensitive(self):
         """Search should be case-insensitive."""
         results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="PYTHON",
         )
@@ -1437,12 +1440,14 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
         """Search should respect corpus filter when provided."""
         # First check without corpus filter
         all_results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="note",
         )
 
         # Then with corpus filter
         corpus_results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="note",
             corpus_id=self.corpus.id,
@@ -1458,6 +1463,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
     async def test_asearch_notes_with_limit(self):
         """Search should respect limit parameter."""
         results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="Python",
             limit=1,
@@ -1469,6 +1475,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
     async def test_asearch_notes_result_format(self):
         """Search results should have correct format."""
         results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="Python",
             limit=1,
@@ -1495,6 +1502,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
         """Results should be ordered by modified date descending."""
         # Get all notes to check ordering
         results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="note",  # All notes have "note" in title or content
         )
@@ -1507,6 +1515,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
     async def test_asearch_notes_no_results(self):
         """Search with no matches should return empty list."""
         results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="NonexistentTerm",
         )
@@ -1523,6 +1532,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
             ValueError, "Document with id=999999 does not exist"
         ):
             await asearch_document_notes(
+                user_id=self.user.id,
                 document_id=999999,
                 search_term="test",
             )
@@ -1530,6 +1540,7 @@ class AsyncTestSearchDocumentNotes(TransactionTestCase):
     async def test_asearch_notes_empty_search_term(self):
         """Empty search term with icontains matches all records."""
         results = await asearch_document_notes(
+            user_id=self.user.id,
             document_id=self.doc.id,
             search_term="",
         )
