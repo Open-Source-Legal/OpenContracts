@@ -467,13 +467,13 @@ class CrossCorpusStructuralLeakTests(TestCase):
 
 
 class StructuralAnnotationVisibilityTests(TestCase):
-    """Verify structural annotations respect per-document visibility.
+    """Verify which grant makes a document's structural annotations searchable.
 
-    A user with permission on a public corpus must not be served structural
-    annotations from a *private* document in that corpus. Before the fix the
-    vector store applied ``Q(structural=True)`` with no permission constraint
-    at all — only an upfront IDOR check on the requested ``corpus_id``,
-    leaving structural rows of inaccessible documents reachable.
+    Inside a corpus, corpus READ covers every live document of that corpus
+    (the permissioning guide's rule, and what the corpus view lists). Outside
+    a corpus the document needs its own grant. The store once applied
+    ``Q(structural=True)`` with no document constraint at all, which reached
+    structural rows of documents in other corpora.
     """
 
     def setUp(self) -> None:  # noqa: D401 - test fixture
@@ -538,26 +538,29 @@ class StructuralAnnotationVisibilityTests(TestCase):
             configuration=embedding_fixtures.fingerprint(get_default_embedder_path()),
         )
 
-    def test_viewer_excluded_from_private_doc_structural(self) -> None:
-        """Viewer with corpus access but no doc access must not see the row."""
-        store = CoreAnnotationVectorStore(
-            user_id=self.viewer.id,
-            corpus_id=self.corpus.id,
-            document_id=None,
-            check_corpus_deletion=False,
-        )
-        query = VectorSearchQuery(
-            query_embedding=_constant_vector(384, 0.5), similarity_top_k=10
-        )
-        results = store.search(query)
-        returned_ids = {r.annotation.id for r in results}
+    def test_viewer_reads_private_doc_structural_through_the_corpus(self) -> None:
+        """Corpus READ covers the corpus's live documents, and nothing beyond it.
 
-        self.assertNotIn(
-            self.private_struct.id,
-            returned_ids,
-            "Viewer was served a structural annotation from a private "
-            "document they have no permission on",
-        )
+        Search returns what the corpus view lists. The viewer can read this
+        corpus, so its search includes the document. The viewer holds no grant
+        on the document itself, so a search outside the corpus does not.
+        """
+
+        def served(**scope) -> bool:
+            store = CoreAnnotationVectorStore(
+                user_id=self.viewer.id,
+                embedder_path=get_default_embedder_path(),
+                **scope,
+            )
+            query = VectorSearchQuery(
+                query_embedding=_constant_vector(384, 0.5), similarity_top_k=10
+            )
+            return self.private_struct.id in {
+                r.annotation.id for r in store.search(query)
+            }
+
+        self.assertTrue(served(corpus_id=self.corpus.id))
+        self.assertFalse(served(document_id=self.private_doc.id))
 
     def test_creator_still_sees_own_structural(self) -> None:
         """Sanity check: the document creator still gets their own row.
