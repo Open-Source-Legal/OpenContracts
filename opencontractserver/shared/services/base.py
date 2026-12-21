@@ -155,10 +155,9 @@ class BaseService:
     ) -> Any:
         """Return the ``Annotation`` or ``Relationship`` rows a search may rank.
 
-        ``filter_visible`` answers "what may this user list?". This answers
-        "what may a search hand back as text?", which is stricter: the
-        document must be readable in its own right, not only through a
-        corpus. Every search surface (vector stores, agent tools, MCP, GraphQL)
+        A search finds what its caller can already list in the same scope:
+        the corpus view inside a corpus, the cross-corpus listing outside
+        one. Every search surface (vector stores, agent tools, MCP, GraphQL)
         starts from this queryset and may only narrow it. The rule itself is
         ``authorization/retrieval.py``.
         """

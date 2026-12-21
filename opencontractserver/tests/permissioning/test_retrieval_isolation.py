@@ -1,12 +1,15 @@
 """Who can find what. One deal room, every search surface.
 
 The rule under test is ``shared/services/authorization/retrieval.py``. A search
-may return a row only when:
+finds what its caller can already list, and nothing else:
 
-1. the caller can read its **document** in its own right,
-2. its **corpus** is readable and the document is a live member of it,
-3. its **source** (an analysis or extract) is visible to the caller, and
-4. the caller **wrote** it, or it is parser output, or it is published.
+1. inside a **corpus**, the corpus view: corpus READ covers every live document
+   of that corpus and the rows on it;
+2. outside a corpus, a **document** needs its own grant, unless the row belongs
+   to a readable corpus that the document is a live member of;
+3. a row's **source** (an analysis or extract) must be visible to the caller.
+
+Who wrote a row, and whether it is flagged public, changes nothing.
 
 The cast
 --------
@@ -239,37 +242,46 @@ class DealRoom(TestCase):
         return {"corpus_id": self.room.pk, **more}
 
 
-class TheDocumentMustBeReadableInItsOwnRight(DealRoom):
-    """Rule 1. A corpus grant lists a document. It does not make it searchable."""
+class ACorpusGrantCoversItsDocuments(DealRoom):
+    """Rule 1. Inside a corpus, search finds exactly what the corpus view lists."""
 
-    def test_dana_finds_the_lease_she_was_given(self):
-        self.assertIn(LEASE_CLAUSE, self.found(self.dana, **self.in_room()))
+    def test_search_in_the_room_finds_exactly_what_the_room_lists(self):
+        for user in (self.olivia, self.dana, self.ravi, self.sam, None):
+            listed = AnnotationService.get_corpus_annotations(
+                self.room.pk, user or AnonymousUser()
+            ).values_list("raw_text", flat=True)
+            with self.subTest(user=getattr(user, "username", "a visitor")):
+                self.assertEqual(self.found(user, **self.in_room()), set(listed))
 
-    def test_dana_does_not_find_the_side_letter_she_was_not_given(self):
-        self.assertNotIn(SIDE_LETTER_CLAUSE, self.found(self.dana, **self.in_room()))
-        self.assertNotIn(SIDE_LETTER_CLAUSE, self.found_everywhere(self.dana))
+    def test_ravi_holds_only_the_room_and_finds_every_live_document_in_it(self):
+        in_room = self.found(self.ravi, **self.in_room())
+        self.assertIn(LEASE_CLAUSE, in_room)
+        self.assertIn(SIDE_LETTER_CLAUSE, in_room)
+        self.assertNotIn(TRASHED_CLAUSE, in_room)
 
-    def test_ravi_holds_only_the_corpus_and_finds_nothing(self):
-        self.assertEqual(self.found(self.ravi, **self.in_room()), set())
-        self.assertEqual(self.found_everywhere(self.ravi), set())
-
-    def test_ravi_can_still_list_what_he_cannot_search(self):
-        """The two rules differ on purpose, and this pins the difference.
-
-        A corpus view lists the lease clause for Ravi. Search does not hand
-        him its text, because search output also feeds models and exports.
-        """
-        listed = AnnotationService.get_corpus_annotations(self.room.pk, self.ravi)
-        self.assertIn(LEASE_CLAUSE, set(listed.values_list("raw_text", flat=True)))
-        self.assertNotIn(LEASE_CLAUSE, self.found(self.ravi, **self.in_room()))
-
-    def test_ravi_cannot_open_a_document_search_either(self):
+    def test_ravi_can_search_one_document_of_the_room(self):
         scope = self.in_room(document_id=self.lease.pk)
-        self.assertEqual(self.found(self.ravi, **scope), set())
+        on_the_lease = self.found(self.ravi, **scope)
+        self.assertIn(LEASE_CLAUSE, on_the_lease)
+        self.assertNotIn(SIDE_LETTER_CLAUSE, on_the_lease)
+
+    def test_dana_finds_the_side_letter_through_the_room_only(self):
+        """She holds the room, so the room's search covers it. She was never
+        given the side letter itself, so a search that names no corpus does
+        not reach its text."""
+        self.assertIn(SIDE_LETTER_CLAUSE, self.found(self.dana, **self.in_room()))
+        self.assertNotIn(SIDE_LETTER_CLAUSE, self.found_everywhere(self.dana))
+        on_its_own = self.found(self.dana, document_id=self.side_letter.pk)
+        self.assertNotIn(SIDE_LETTER_CLAUSE, on_its_own)
 
 
-class TheCorpusMustBeReadableAndTheDocumentLiveInIt(DealRoom):
+class OutsideACorpusADocumentNeedsItsOwnGrant(DealRoom):
     """Rule 2. No corpus grant, a trashed file or a stranger file: no results."""
+
+    def test_across_corpora_ravi_finds_room_comments_but_no_parser_output(self):
+        """Comments belong to the room he holds. Parser output belongs to no
+        corpus, so across corpora it follows the document's own grant."""
+        self.assertEqual(self.found_everywhere(self.ravi), {OLIVIA_NOTE, DANA_NOTE})
 
     def test_sam_holds_the_lease_but_not_the_room(self):
         self.assertEqual(self.found(self.sam, **self.in_room()), set())
@@ -441,41 +453,43 @@ class PrivateSourcesStayPrivate(DealRoom):
         self.assertEqual(self.found(None, **self.in_room()), set())
 
 
-class AuthorsAndPublication(DealRoom):
-    """Rule 4. Parser output is shared. Human rows belong to their author."""
+class WhoWroteARowDoesNotMatter(DealRoom):
+    """Neither the author nor the public flag decides what a search finds."""
 
-    def test_dana_finds_her_own_comment_but_not_olivias(self):
+    def test_dana_finds_olivias_comment_in_the_room_they_share(self):
         in_room = self.found(self.dana, **self.in_room())
         self.assertIn(DANA_NOTE, in_room)
-        self.assertNotIn(OLIVIA_NOTE, in_room)
+        self.assertIn(OLIVIA_NOTE, in_room)
 
-    def test_published_comments_reach_signed_in_people_across_corpora_only(self):
-        """Current behaviour, kept as found. See the retrieval section of the
-        permissioning guide before changing either half."""
+    def test_flagging_a_row_public_opens_nothing(self):
+        """Sam holds the lease and not the room the comment lives in."""
         Annotation.objects.filter(pk=self.olivia_note.pk).update(is_public=True)
-        self.assertIn(OLIVIA_NOTE, self.found_everywhere(self.dana))
-        self.assertNotIn(OLIVIA_NOTE, self.found(self.dana, **self.in_room()))
+        self.assertNotIn(OLIVIA_NOTE, self.found(self.sam, document_id=self.lease.pk))
+        self.assertNotIn(OLIVIA_NOTE, self.found_everywhere(self.sam))
+        self.assertEqual(self.found(self.sam, **self.in_room()), set())
 
 
 class SearchNeverFindsMoreThanAListShows(DealRoom):
-    """The safety net. Whatever a search returns, a listing would show too."""
+    """The safety net. Whatever a search returns, the same scope would list."""
 
-    def test_every_result_is_a_row_the_same_person_can_list(self):
+    def listed(self, rows):
+        return set(rows.values_list("raw_text", flat=True))
+
+    def test_every_result_is_a_row_the_same_person_can_list_in_that_scope(self):
         for user in (self.olivia, self.dana, self.ravi, self.sam):
-            listable = set(
-                BaseService.filter_visible(Annotation, user).values_list(
-                    "raw_text", flat=True
-                )
+            in_room = self.listed(
+                AnnotationService.get_corpus_annotations(self.room.pk, user)
             )
-            for scope in (
-                self.in_room(),
-                self.in_room(document_id=self.lease.pk),
-                {"document_id": self.lease.pk},
+            anywhere = self.listed(BaseService.filter_visible(Annotation, user))
+            for scope, listable in (
+                (self.in_room(), in_room),
+                (self.in_room(document_id=self.lease.pk), in_room),
+                ({"document_id": self.lease.pk}, anywhere),
             ):
                 with self.subTest(user=user.username, scope=scope):
                     self.assertLessEqual(self.found(user, **scope), listable)
             with self.subTest(user=user.username, scope="everywhere"):
-                self.assertLessEqual(self.found_everywhere(user), listable)
+                self.assertLessEqual(self.found_everywhere(user), anywhere)
 
 
 class EverySurfaceUsesTheSameScope(DealRoom):
@@ -516,18 +530,23 @@ class EverySurfaceUsesTheSameScope(DealRoom):
             [{"documentId": str(self.lease.pk), "corpusId": str(self.room.pk)}],
         )
 
-    def test_blocks_and_citations_choose_the_same_eligible_copy(self):
+    def test_blocks_and_citations_choose_the_same_live_copy(self):
         copy = self.file_in_room("A copy", "/copy.pdf")
         copy.structural_annotation_set = self.lease.structural_annotation_set
         copy.save()
-        # Its slug sorts first, but it cannot win until Dana can read it.
-        self.assertEqual(self.blocks(self.dana)[0].document_id, self.lease.pk)
-        grant_read(self.dana, copy)
         store = CoreAnnotationVectorStore(user_id=self.dana.pk, corpus_id=self.room.pk)
-        sources = structural_sources(store, store.search(VectorSearchQuery()))
-        source = sources[self.lease.structural_annotation_set_id]
-        self.assertEqual(source.document_id, copy.pk)
-        self.assertEqual(self.blocks(self.dana)[0].document_id, source.document_id)
+
+        def cited():
+            sources = structural_sources(store, store.search(VectorSearchQuery()))
+            return sources[self.lease.structural_annotation_set_id].document_id
+
+        # Both copies are live in the room, so the first by slug names the hit.
+        self.assertEqual(cited(), copy.pk)
+        self.assertEqual(self.blocks(self.dana)[0].document_id, copy.pk)
+        # A copy in the trash can no longer name it.
+        delete_document(self.room, "/copy.pdf", self.olivia)
+        self.assertEqual(cited(), self.lease.pk)
+        self.assertEqual(self.blocks(self.dana)[0].document_id, self.lease.pk)
 
     def test_block_context_never_discloses_a_hidden_endpoint_id(self):
         self.block.target_annotations.add(self.private_finding)
@@ -545,8 +564,12 @@ class EverySurfaceUsesTheSameScope(DealRoom):
         self.block.source_annotations.set([self.private_finding])
         self.assertIsNone(context())
 
-    def test_ravi_finds_no_block(self):
-        self.assertEqual(self.blocks(self.ravi), [])
+    def test_ravi_finds_the_block_through_the_room(self):
+        (block,) = self.blocks(self.ravi)
+        self.assertIn(LEASE_CLAUSE, block.block_text)
+
+    def test_sam_finds_no_block_in_a_room_he_cannot_open(self):
+        self.assertEqual(self.blocks(self.sam), [])
 
     def test_a_search_hit_carries_its_block_for_dana(self):
         store = CoreAnnotationVectorStore(user_id=self.dana.pk, corpus_id=self.room.pk)
@@ -557,12 +580,12 @@ class EverySurfaceUsesTheSameScope(DealRoom):
         assert hit.block_context is not None
         self.assertEqual(hit.block_context.source_text, LEASE_HEADING)
 
-    def test_evidence_names_the_copy_that_made_the_hit_searchable(self):
+    def test_evidence_names_a_live_document_for_every_parser_hit(self):
         store = CoreAnnotationVectorStore(user_id=self.dana.pk, corpus_id=self.room.pk)
         hits = store.search(VectorSearchQuery(similarity_top_k=100))
         sources = structural_sources(store, hits)
         titles = {source.title for source in sources.values()}
-        self.assertEqual(titles, {"Lease"})
+        self.assertEqual(titles, {"Lease", "Side letter"})
 
     def test_a_readable_relationship_does_not_carry_a_hidden_endpoint(self):
         """MCP lists the edge for Dana and leaves out the private finding."""

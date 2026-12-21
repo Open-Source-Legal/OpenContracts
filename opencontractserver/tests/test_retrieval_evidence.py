@@ -149,7 +149,9 @@ class RetrievalEvidenceTests(TestCase):
         DocumentPath.objects.filter(document=self.doc).update(is_deleted=True)
         self.assertEqual(resolve(), [])
 
-    def test_active_and_readable_must_be_the_same_copy(self):
+    def test_a_live_copy_in_the_corpus_supports_the_hit(self):
+        """Corpus READ covers every live copy, whoever owns it. A copy in the
+        trash supports nothing, and the remaining live copy names the hit."""
         owner = get_user_model().objects.create_user(username="copy-owner")
         private = Document.objects.create(
             title="Private copy",
@@ -168,6 +170,9 @@ class RetrievalEvidenceTests(TestCase):
         page = store.search_sync(query_text="payment", mode="fts")
         self.assertEqual([row["document_id"] for row in page.results], [self.doc.pk])
         DocumentPath.objects.filter(document=self.doc).update(is_deleted=True)
+        page = store.search_sync(query_text="payment", mode="fts")
+        self.assertEqual([row["document_id"] for row in page.results], [private.pk])
+        DocumentPath.objects.filter(document=private).update(is_deleted=True)
         report = probe_retrieval(
             **self.scope,
             document_id=self.doc.pk,
