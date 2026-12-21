@@ -3,7 +3,11 @@ from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.utils.html import format_html
 
-from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
+from opencontractserver.agents.models import (
+    AgentActionResult,
+    AgentConfiguration,
+    CorpusUserMemory,
+)
 from opencontractserver.shared.admin import GuardedModelAdmin
 
 
@@ -276,3 +280,13 @@ class AgentActionResultAdmin(GuardedModelAdmin):
                 "creator",
             )
         )
+
+
+@admin.register(CorpusUserMemory)
+class CorpusUserMemoryAdmin(admin.ModelAdmin):
+    """Support access to a user's private memory. The text is not listed."""
+
+    list_display = ("corpus", "user", "created", "modified")
+    search_fields = ("corpus__title", "user__username")
+    raw_id_fields = ("corpus", "user")
+    readonly_fields = ("created", "modified")

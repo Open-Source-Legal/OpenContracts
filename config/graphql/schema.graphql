@@ -2947,13 +2947,11 @@ type SetupCorpusIntelligence {
 """
 Toggle the agent memory system on/off for a corpus.
 
-When enabled, agents accumulate reusable insights from conversations
-into a memory document. The memory document is a first-class Document
-in the corpus, visible and editable by users.
-
-IMPORTANT: When memory is enabled, conversation patterns (NOT specific
-content) may be distilled into the memory document. Users should be
-aware of this when discussing sensitive topics.
+When enabled, each user's agent keeps private notes distilled from that
+user's own conversations with the corpus. Only that user's agent reads
+them. The corpus also has a shared memory document, a first-class
+Document in the corpus, visible and editable by users. A conversation is
+never distilled into it: people with write access add to it on purpose.
 
 Requires CRUD permission on the corpus.
 """
@@ -9376,13 +9374,11 @@ type Mutation {
   """
   Toggle the agent memory system on/off for a corpus.
 
-  When enabled, agents accumulate reusable insights from conversations
-  into a memory document. The memory document is a first-class Document
-  in the corpus, visible and editable by users.
-
-  IMPORTANT: When memory is enabled, conversation patterns (NOT specific
-  content) may be distilled into the memory document. Users should be
-  aware of this when discussing sensitive topics.
+  When enabled, each user's agent keeps private notes distilled from that
+  user's own conversations with the corpus. Only that user's agent reads
+  them. The corpus also has a shared memory document, a first-class
+  Document in the corpus, visible and editable by users. A conversation is
+  never distilled into it: people with write access add to it on purpose.
 
   Requires CRUD permission on the corpus.
   """

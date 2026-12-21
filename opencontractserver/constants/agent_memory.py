@@ -84,6 +84,14 @@ MEMORY_INJECTION_PREFIX = (
     "with this corpus. Use them to provide better, more informed responses:\n\n"
 )
 
+# Introduces a user's own memory. It is built from that user's chats only and
+# no one else's agent ever receives it.
+PERSONAL_MEMORY_INJECTION_PREFIX = (
+    "\n\n## Your Notes On This Corpus\n"
+    "The following insights come from this user's own earlier conversations "
+    "with this corpus. Only this user's agent sees them:\n\n"
+)
+
 # ---------------------------------------------------------------------------
 # Curation prompts
 # ---------------------------------------------------------------------------

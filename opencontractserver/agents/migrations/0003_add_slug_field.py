@@ -8,14 +8,14 @@ def populate_default_agent_slugs(apps, schema_editor):  # pragma: no cover
     AgentConfiguration = apps.get_model("agents", "AgentConfiguration")
 
     # Update Document Assistant
-    AgentConfiguration.objects.filter(
-        name="Document Assistant", scope="GLOBAL"
-    ).update(slug="default-document-agent")
+    AgentConfiguration.objects.filter(name="Document Assistant", scope="GLOBAL").update(
+        slug="default-document-agent"
+    )
 
     # Update Corpus Assistant
-    AgentConfiguration.objects.filter(
-        name="Corpus Assistant", scope="GLOBAL"
-    ).update(slug="default-corpus-agent")
+    AgentConfiguration.objects.filter(name="Corpus Assistant", scope="GLOBAL").update(
+        slug="default-corpus-agent"
+    )
 
 
 def reverse_slugs(apps, schema_editor):  # pragma: no cover

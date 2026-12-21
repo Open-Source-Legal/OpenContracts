@@ -1,9 +1,17 @@
 """
-Agent memory system — per-corpus document-backed memory.
+Agent memory system. A corpus has two kinds of memory.
 
-Memory is stored as a first-class markdown Document in the corpus, visible
-and editable by users.  Agents accumulate generalizable insights from
-conversations into this document, improving responses over time.
+* **Shared memory** is a first-class markdown Document in the corpus, visible
+  and editable by users. Only someone with write access to the corpus adds to
+  it, and only on purpose (``asuggest_memory_update``). Every agent on the
+  corpus receives it.
+* **Personal memory** is one private row per user per corpus
+  (``CorpusUserMemory``). It is distilled from that user's own chats and only
+  that user's agent ever receives it.
+
+Nothing here writes a user's chat into shared memory. The functions below
+take ``owner_id``: ``None`` means the shared memory, a user id means that
+user's personal memory.
 """
 
 from __future__ import annotations
@@ -23,9 +31,11 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_EMPTY_QUERY_PLACEHOLDER,
     MEMORY_FULL_INJECTION_MAX_TOKENS,
     MEMORY_INJECTION_PREFIX,
+    MEMORY_INSIGHT_MAX_LENGTH,
     MEMORY_KEYWORD_SEARCH_TOP_K,
     MEMORY_SECTION_COLLECTION_PATTERNS,
     MEMORY_SECTION_QUERY_PATTERNS,
+    PERSONAL_MEMORY_INJECTION_PREFIX,
 )
 from opencontractserver.constants.document_processing import MARKDOWN_MIME_TYPE
 from opencontractserver.llms.context_guardrails import estimate_token_count
@@ -119,9 +129,11 @@ async def get_or_create_memory_document(corpus: Corpus, user: Any) -> Document:
         # select_for_update row lock and serialise all requests.
         content = _build_empty_memory(corpus.id).encode("utf-8")
         try:
+            # Shared memory belongs to the corpus, so its owner owns the
+            # document whoever happened to trigger its creation.
             doc, _status, _path = corpus.import_content(
                 content=content,
-                user=user,
+                user=locked.creator or user,
                 filename=MEMORY_DOCUMENT_FILENAME,
                 file_type=MARKDOWN_MIME_TYPE,
                 title=MEMORY_DOCUMENT_TITLE,
@@ -160,11 +172,13 @@ async def get_or_create_memory_document(corpus: Corpus, user: Any) -> Document:
     return await database_sync_to_async(_get_or_create_sync)()
 
 
-async def read_memory_content(corpus: Corpus) -> str:
-    """Read the current memory document content as text.
+async def read_memory_content(corpus: Corpus, owner_id: Any = None) -> str:
+    """Read a memory as text: shared, or ``owner_id``'s personal one.
 
-    Returns empty string if no memory document exists or it has no content.
+    Returns empty string if that memory does not exist or has no content.
     """
+    if owner_id is not None:
+        return await database_sync_to_async(_read_personal)(corpus.id, owner_id)
     if not corpus.memory_document_id:
         return ""
 
@@ -184,10 +198,28 @@ async def read_memory_content(corpus: Corpus) -> str:
     return await database_sync_to_async(_read)()
 
 
+def _read_personal(corpus_id: Any, owner_id: Any) -> str:
+    from opencontractserver.agents.models import CorpusUserMemory
+
+    row = CorpusUserMemory.objects.filter(corpus_id=corpus_id, user_id=owner_id)
+    return row.values_list("content", flat=True).first() or ""
+
+
+def _write_personal(corpus_id: Any, owner_id: Any, content: str) -> None:
+    from opencontractserver.agents.models import CorpusUserMemory
+
+    CorpusUserMemory.objects.update_or_create(
+        corpus_id=corpus_id, user_id=owner_id, defaults={"content": content}
+    )
+
+
 async def update_memory_content(
-    corpus: Corpus, new_content: str, user: Any
-) -> Document:
-    """Update the memory document with new content.
+    corpus: Corpus, new_content: str, user: Any, owner_id: Any = None
+) -> Document | None:
+    """Replace a memory's content: shared, or ``owner_id``'s personal one.
+
+    A personal memory is a private row, so nothing is returned for it. The
+    rest of this describes the shared memory document.
 
     Creates the memory document if it doesn't exist.  Overwrites the
     ``txt_extract_file`` field and updates the frontmatter timestamp.
@@ -211,6 +243,10 @@ async def update_memory_content(
         The updated Document instance.
     """
     from opencontractserver.documents.models import Document as DocumentModel
+
+    if owner_id is not None:
+        await database_sync_to_async(_write_personal)(corpus.id, owner_id, new_content)
+        return None
 
     doc = await get_or_create_memory_document(corpus, user)
 
@@ -267,8 +303,12 @@ def split_memory_sections(content: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-async def get_memory_for_injection(corpus: Corpus, query: str = "") -> str:
+async def get_memory_for_injection(
+    corpus: Corpus, query: str = "", owner_id: Any = None
+) -> str:
     """Get memory content formatted for agent system prompt injection.
+
+    ``owner_id`` selects that user's personal memory instead of the shared one.
 
     Uses a hybrid strategy:
     - If the memory document is small (< ``MEMORY_FULL_INJECTION_MAX_TOKENS``
@@ -285,7 +325,7 @@ async def get_memory_for_injection(corpus: Corpus, query: str = "") -> str:
         Formatted memory string ready for injection, or empty string if
         no memory exists or memory is empty.
     """
-    content = await read_memory_content(corpus)
+    content = await read_memory_content(corpus, owner_id)
     if not content:
         return ""
 
@@ -349,18 +389,20 @@ async def get_memory_for_injection(corpus: Corpus, query: str = "") -> str:
     return "\n\n".join(s for _, s in top_sections if s)
 
 
-def format_memory_for_prompt(memory_content: str) -> str:
+def format_memory_for_prompt(memory_content: str, personal: bool = False) -> str:
     """Wrap memory content with the standard injection prefix.
 
     Args:
         memory_content: Raw memory content (already filtered/trimmed).
+        personal: Whether this is the reading user's own memory.
 
     Returns:
         The formatted block ready to append to a system prompt.
     """
     if not memory_content:
         return ""
-    return f"{MEMORY_INJECTION_PREFIX}{memory_content}\n"
+    prefix = PERSONAL_MEMORY_INJECTION_PREFIX if personal else MEMORY_INJECTION_PREFIX
+    return f"{prefix}{memory_content}\n"
 
 
 # ---------------------------------------------------------------------------
@@ -452,13 +494,28 @@ def merge_curation_into_memory(
         return current_content
 
     result = current_content
+    collection_patterns = [_one_insight(p) for p in collection_patterns]
+    query_patterns = [_one_insight(p) for p in query_patterns]
 
-    # Apply refinements
+    # A refinement swaps one whole insight line for another. The proposals
+    # come from a model that has read a conversation, so they are not allowed
+    # to rewrite arbitrary text: headings, frontmatter or parts of a line.
+    lines = result.split("\n")
     for ref in refinements:
-        old = ref.get("existing", "")
-        new = ref.get("refined", "")
-        if old and new and old in result:
-            result = result.replace(old, new, 1)
+        old = (ref.get("existing") or "").strip()
+        new = _one_insight(ref.get("refined") or "")
+        if _is_insight(old) and _is_insight(new) and old in lines:
+            lines[lines.index(old)] = new
+    result = "\n".join(lines)
+
+    # A memory with no sections yet (a new personal memory, or a document
+    # someone emptied) gets them, so insights are never silently dropped.
+    for marker, patterns in (
+        (f"## {MEMORY_SECTION_COLLECTION_PATTERNS}", collection_patterns),
+        (f"## {MEMORY_SECTION_QUERY_PATTERNS}", query_patterns),
+    ):
+        if patterns and marker not in result:
+            result = f"{result.rstrip()}\n\n{marker}\n".lstrip("\n")
 
     # Append new collection patterns
     if collection_patterns:
@@ -500,6 +557,16 @@ def merge_curation_into_memory(
         )
 
     return result
+
+
+def _is_insight(line: str) -> bool:
+    """Insights are list items. Headings and frontmatter are not."""
+    return line.startswith("- ")
+
+
+def _one_insight(text: str) -> str:
+    """One insight is one line of bounded length."""
+    return " ".join(str(text).split())[:MEMORY_INSIGHT_MAX_LENGTH]
 
 
 def _find_section_end(content: str, section_header: str) -> int:

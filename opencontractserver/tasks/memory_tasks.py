@@ -2,9 +2,13 @@
 Celery tasks for agent memory curation.
 
 When a conversation goes idle in a memory-enabled corpus, these tasks:
-1. Summarise the conversation (privacy-preserving)
-2. Feed the summary to a curation LLM that updates the corpus memory document
+1. Summarise the conversation
+2. Feed the summary to a curation LLM that updates the personal memory of
+   the conversation's owner for that corpus
 3. Mark the conversation as curated so it is not processed again
+
+A chat is never distilled into the shared corpus memory. That memory holds
+only what someone with write access added on purpose.
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_SUMMARISE_SYSTEM_PROMPT,
     MEMORY_SUMMARISE_USER_PROMPT,
 )
+from opencontractserver.shared.services import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 logger = logging.getLogger(__name__)
 
@@ -39,13 +45,13 @@ logger = logging.getLogger(__name__)
 def curate_corpus_memory(
     conversation_id: int,
 ) -> dict:
-    """Reflect on a completed conversation and update corpus memory.
+    """Reflect on a completed conversation and update its owner's memory.
 
     This task:
     1. Loads the conversation and validates eligibility
-    2. Generates a privacy-safe summary of the conversation
+    2. Generates a summary of the conversation
     3. Calls the curation LLM to propose memory updates
-    4. Merges updates into the memory document
+    4. Merges updates into the owner's personal memory for the corpus
     5. Marks the conversation as curated
 
     Returns:
@@ -93,6 +99,15 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
     # Only curate CHAT conversations (agent interactions), not threads
     if conversation.conversation_type != ConversationTypeChoices.CHAT:
         return {"status": "skipped", "reason": "not_chat_type"}
+
+    # The chat feeds its owner's own memory of this corpus, and no one else's.
+    # Someone who has since lost the corpus keeps nothing new about it.
+    owner = conversation.creator
+    can_read = await database_sync_to_async(BaseService.user_has)(
+        corpus, owner, PermissionTypes.READ
+    )
+    if not can_read:
+        return {"status": "skipped", "reason": "no_corpus_access"}
 
     # 2. Load messages and check minimum threshold BEFORE claiming.
     # This avoids permanently marking short conversations as curated,
@@ -230,7 +245,7 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
         return {"status": "error", "reason": "summarisation_failed"}
 
     # 5. Stage 2: Read current memory and curate
-    current_memory = await read_memory_content(corpus)
+    current_memory = await read_memory_content(corpus, owner_id=owner.pk)
     system_prompt, user_prompt = build_curation_prompt(
         current_memory=current_memory,
         conversation_text=conversation_summary,
@@ -276,12 +291,10 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
         await _release_claim()
         return {"status": "error", "reason": "invalid_curation_output"}
 
-    # 7. Write updated memory
-    # conversation.creator is NOT NULL in the DB, but we fall back to
-    # corpus.creator as defense-in-depth in case the constraint changes.
-    user = conversation.creator or corpus.creator
+    # 7. Write the owner's personal memory. Shared corpus memory is never
+    # written from a chat: only people with write access add to it, on purpose.
     try:
-        await update_memory_content(corpus, updated_content, user)
+        await update_memory_content(corpus, updated_content, owner, owner_id=owner.pk)
     except Exception:
         logger.warning(
             "Failed to write updated memory for conversation %s",

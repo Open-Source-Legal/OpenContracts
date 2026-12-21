@@ -713,6 +713,22 @@ service both run before the filterset in
 `config/graphql/core/relay.py::resolve_django_connection`. There is no superuser
 gate and no instance-wide listing, consistent with the Admin Access Model banner.
 
+#### Agent memory (shared and personal)
+
+```
+Shared memory   = a corpus document. Read: every agent on the corpus.
+                  Write: corpus CRUD, through the memory tool only.
+Personal memory = one row per (user, corpus). Read and write: that user's agent only.
+```
+
+A chat is distilled into its owner's personal memory and never into shared
+memory, so one reader's conversation cannot reach, or steer, another reader's
+agent. Personal memory is not a corpus document: it is not listed, searched or
+exported with the corpus, and it is deleted with the corpus or the user. A
+user who has lost READ on the corpus gains no new memory of it. See
+`opencontractserver/agents/memory.py` and
+`opencontractserver/tests/test_per_user_corpus_memory.py`.
+
 ### Anonymous User Access Summary
 
 | Object Type | Can Read? | Conditions |

@@ -22,9 +22,7 @@ def backfill_missing_agent_slugs(apps, schema_editor):  # pragma: no cover
         counter = 1
         # Uniqueness against all rows (including those already migrated).
         while (
-            AgentConfiguration.objects.filter(slug=slug)
-            .exclude(pk=agent.pk)
-            .exists()
+            AgentConfiguration.objects.filter(slug=slug).exclude(pk=agent.pk).exists()
         ):
             slug = f"{base_slug}-{counter}"
             counter += 1

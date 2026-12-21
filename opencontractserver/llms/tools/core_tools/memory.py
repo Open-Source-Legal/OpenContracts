@@ -1,4 +1,9 @@
-"""Tools for reading and updating per-corpus agent memory documents."""
+"""Tools for reading and updating agent memory.
+
+A corpus has a shared memory that people with write access add to, and each
+user has a personal memory of the corpus that only their own agent reads. See
+``opencontractserver/agents/memory.py``.
+"""
 
 from opencontractserver.shared.services import BaseService
 
@@ -10,10 +15,12 @@ async def aget_corpus_memory(
     user_id: int,
     section: str = "",
 ) -> str:
-    """Read the corpus agent memory document.
+    """Read the corpus memory, and the requesting user's own notes on it.
 
-    Returns the full memory content or, if ``section`` is specified, only the
-    matching section (e.g. "Collection Patterns" or "Query Patterns").
+    Returns the shared memory followed by this user's personal memory. If
+    ``section`` is specified, returns only the matching section of the shared
+    memory (e.g. "Collection Patterns" or "Query Patterns"). Another user's
+    personal memory is never read.
 
     Args:
         corpus_id: The corpus ID.
@@ -26,6 +33,7 @@ async def aget_corpus_memory(
     from django.contrib.auth import get_user_model
 
     from opencontractserver.agents.memory import (
+        format_memory_for_prompt,
         read_memory_content,
         split_memory_sections,
     )
@@ -51,11 +59,12 @@ async def aget_corpus_memory(
         return "Memory is not enabled for this corpus."
 
     content = await read_memory_content(corpus)
-    if not content:
+    personal = await read_memory_content(corpus, owner_id=user.pk)
+    if not content and not personal:
         return "No memory document exists for this corpus yet."
 
     if not section:
-        return content
+        return content + format_memory_for_prompt(personal, personal=True)
 
     # Filter to the requested section
     sections = split_memory_sections(content)

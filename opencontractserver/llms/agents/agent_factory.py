@@ -67,10 +67,12 @@ async def _user_has_write_permission(
 
 
 async def _inject_corpus_memory(corpus_obj, config) -> None:
-    """Inject corpus memory into the agent's system prompt if available.
+    """Queue the corpus's memory for the agent's system prompt.
 
-    Reads the memory document for the given corpus and queues the formatted
-    memory content on ``config.computed_context``, which
+    Two memories are read (``opencontractserver/agents/memory.py``): the
+    shared one, which everyone's agent on this corpus receives, and the
+    personal one of ``config.user_id``, which only that user's agent
+    receives. Each is queued on ``config.computed_context``, which
     :meth:`AgentConfig.resolve_system_prompt` appends to the system prompt
     once the persona default has been resolved.  Silently logs and skips on
     any failure so agent creation is never blocked.
@@ -81,13 +83,11 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
     ``system_prompt`` holds the caller-supplied prompt, or ``None`` when the
     caller supplied none and the persona default has yet to be resolved.
 
-    **Security / prompt-injection warning**: Memory content is a user-editable
-    markdown Document.  Any corpus member can modify it via the UI, which means
-    its contents are untrusted user input injected verbatim into the system
-    prompt.  This is a prompt-injection vector: a malicious user could craft
-    memory entries that override agent behaviour.  The ToggleCorpusMemory
-    mutation warns users about this risk.  Future hardening should consider
-    sandboxing or sanitising memory content before injection.
+    **Security / prompt-injection warning**: memory is text injected verbatim
+    into the system prompt. Shared memory can be written by anyone with write
+    access to the corpus, so treat it as untrusted input from those people.
+    Personal memory is distilled from the user's own chats and reaches only
+    that user's agent.
 
     Args:
         corpus_obj: The Corpus instance (must have ``memory_enabled=True``).
@@ -99,11 +99,20 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
             get_memory_for_injection,
         )
 
-        memory_content = await get_memory_for_injection(
-            corpus_obj, query=config.system_prompt or ""
-        )
-        if memory_content:
-            config.add_computed_context(format_memory_for_prompt(memory_content))
+        query = config.system_prompt or ""
+        readers = [None]
+        if getattr(config, "user_id", None) is not None:
+            readers.append(config.user_id)
+        for owner_id in readers:
+            memory_content = await get_memory_for_injection(
+                corpus_obj, query=query, owner_id=owner_id
+            )
+            if memory_content:
+                config.add_computed_context(
+                    format_memory_for_prompt(
+                        memory_content, personal=owner_id is not None
+                    )
+                )
     except Exception:
         logger.warning(
             "Failed to inject corpus memory for corpus %s",

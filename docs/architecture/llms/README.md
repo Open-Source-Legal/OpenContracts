@@ -502,21 +502,34 @@ WS_ERROR_CONTEXT_EXHAUSTED` (see `opencontractserver.constants.context_guardrail
 
 Tunable constants live in `opencontractserver/constants/context_guardrails.py`.
 
-#### Memory Curation (cross-conversation learning)
+#### Memory (shared and personal)
 
-`opencontractserver/tasks/memory_tasks.py` is a Celery-based pipeline that
-turns idle conversations into long-term corpus memory:
+A memory-enabled corpus has two memories (`opencontractserver/agents/memory.py`):
+
+| | Shared memory | Personal memory |
+|---|---|---|
+| Stored as | The corpus's memory document (`Corpus.memory_document`) | One private row per user per corpus (`agents.CorpusUserMemory`) |
+| Written by | Someone with write access to the corpus, on purpose (`asuggest_memory_update`) | The curation pipeline, from that user's own chats |
+| Read by | Every agent on the corpus | Only that user's agent |
+
+`opencontractserver/tasks/memory_tasks.py` is the Celery pipeline that
+distils idle conversations:
 
 1. A scheduled task scans for conversations whose latest message is older than
    the idle threshold and that have not yet been curated.
-2. Each idle conversation is summarised by a curation LLM.
-3. The summary is merged into the corpus's memory document.
+2. Each idle conversation is summarised and a curation LLM proposes insights.
+3. The insights are merged into the **personal** memory of the conversation's
+   owner. A conversation is never distilled into shared memory.
 4. The conversation is marked `curated=True` so it is not re-processed.
 
-Memory is then read by agents via the `read_corpus_memory` tool
-(`opencontractserver/llms/tools/core_tools/memory.py`), so a corpus's agents
-gradually accumulate knowledge from prior interactions without inflating
-per-turn context.
+What a curation model may change is bounded in code, not by its prompt
+(`memory.merge_curation_into_memory`): it adds single-line insights of
+limited length and may replace one existing insight line with another.
+
+Both memories are queued for the system prompt by
+`llms/agents/agent_factory.py::_inject_corpus_memory`, and agents can read
+them with the `get_corpus_memory` tool
+(`opencontractserver/llms/tools/core_tools/memory.py`).
 
 Operators should monitor curation cost and tune the idle threshold to balance
 freshness against LLM spend.
