@@ -79,6 +79,9 @@ from opencontractserver.llms.vector_stores.core_conversation_vector_stores impor
     CoreChatMessageVectorStore,
     CoreConversationVectorStore,
 )
+from opencontractserver.llms.vector_stores.core_conversation_vector_stores import (
+    VectorSearchQuery as MessageSearchQuery,
+)
 from opencontractserver.llms.vector_stores.core_relationship_vector_store import (
     CoreRelationshipVectorStore,
     RelationshipVectorSearchQuery,
@@ -892,6 +895,99 @@ class ConversationsAreStorageToo(DealRoom):
 
         self.assertEqual(threads("Rent questions"), ["Rent questions"])
         self.assertEqual(threads("nightingale"), [])
+
+
+class DiscussionSearchFindsWhatDiscussionsList(DealRoom):
+    """Message search reads ``authorization/discussions.py``, like the views.
+
+    Olivia and Dana talk in a thread of the deal room. Olivia also keeps a
+    private chat with the room, which no grant on the room opens.
+    """
+
+    THREAD_OLIVIA = "Olivia in the thread: the rent clause is settled"
+    THREAD_DANA = "Dana in the thread: counsel agrees on the rent clause"
+    CHAT_OLIVIA = "Olivia in her private chat: our walk-away price is nine"
+
+    def setUp(self):
+        super().setUp()
+        thread = self.conversation(ConversationTypeChoices.THREAD)
+        self.say(thread, self.olivia, self.THREAD_OLIVIA)
+        self.say(thread, self.dana, self.THREAD_DANA)
+        self.say(
+            self.conversation(ConversationTypeChoices.CHAT),
+            self.olivia,
+            self.CHAT_OLIVIA,
+        )
+
+    def conversation(self, kind):
+        return Conversation.objects.create(
+            title=kind,
+            creator=self.olivia,
+            chat_with_corpus=self.room,
+            conversation_type=kind,
+        )
+
+    def say(self, conversation, author, text):
+        message = ChatMessage.objects.create(
+            conversation=conversation, creator=author, msg_type="HUMAN", content=text
+        )
+        message.add_embedding(
+            self.embedder,
+            VECTOR,
+            configuration=embedding_fixtures.fingerprint(self.embedder),
+        )
+        return message
+
+    def said(self, user):
+        """Text of every room message a search hands to ``user``."""
+        store = CoreChatMessageVectorStore(
+            user_id=getattr(user, "pk", None),
+            corpus_id=self.room.pk,
+            embedder_path=self.embedder,
+        )
+        hits = store.search(
+            MessageSearchQuery(query_embedding=VECTOR, similarity_top_k=100)
+        )
+        return {hit.message.content for hit in hits}
+
+    def listed(self, user):
+        """Text of every room message the discussion views show ``user``."""
+        return set(
+            BaseService.filter_visible(ChatMessage, user)
+            .filter(conversation__chat_with_corpus=self.room)
+            .values_list("content", flat=True)
+        )
+
+    def test_each_person_finds_exactly_the_messages_they_can_list(self):
+        for user in (self.olivia, self.dana, self.ravi, self.sam, None):
+            with self.subTest(user=getattr(user, "username", "a visitor")):
+                self.assertEqual(self.said(user), self.listed(user))
+
+    def test_olivia_finds_her_thread_and_her_private_chat(self):
+        self.assertEqual(
+            self.said(self.olivia),
+            {self.THREAD_OLIVIA, self.THREAD_DANA, self.CHAT_OLIVIA},
+        )
+
+    def test_dana_finds_the_thread_but_not_olivias_private_chat(self):
+        self.assertEqual(self.said(self.dana), {self.THREAD_OLIVIA, self.THREAD_DANA})
+
+    def test_sam_and_a_visitor_find_nothing_said_in_the_room(self):
+        self.assertEqual(self.said(self.sam), set())
+        self.assertEqual(self.said(None), set())
+
+    def test_dana_keeps_only_her_own_message_when_she_loses_the_room(self):
+        """An author can always read back what they wrote, in a list or a search."""
+        set_permissions_for_obj_to_user(self.dana, self.room, [])
+        self.assertEqual(self.said(self.dana), {self.THREAD_DANA})
+
+    def test_an_account_that_no_longer_exists_finds_nothing(self):
+        store = CoreChatMessageVectorStore(
+            user_id=10**9, corpus_id=self.room.pk, embedder_path=self.embedder
+        )
+        query = MessageSearchQuery(query_embedding=VECTOR, similarity_top_k=100)
+        self.assertEqual(store.search(query), [])
+        self.assertEqual(async_to_sync(store.async_search)(query), [])
 
 
 class DiscoverReadsOnlyWhatItShows(DealRoom):

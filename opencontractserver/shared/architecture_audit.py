@@ -310,8 +310,10 @@ def inline_authorization(source: str):
 #
 # A vector store ranks rows. It does not decide who may see them: that is
 # ``BaseService.filter_retrievable`` (rule in
-# ``shared/services/authorization/retrieval.py``). The store package once held
-# four hand-written copies of the rule, and they drifted apart.
+# ``shared/services/authorization/retrieval.py``) for document content and
+# ``BaseService.filter_visible`` (rule in ``authorization/discussions.py``) for
+# conversations and messages. The store package once held four hand-written
+# copies of the first rule and a narrower copy of the second.
 
 VECTOR_STORE_DIR: Path = (
     GRAPHQL_DIR.parents[1] / "opencontractserver/llms/vector_stores"
@@ -319,7 +321,15 @@ VECTOR_STORE_DIR: Path = (
 
 # Reaching one of these through its manager skips the scope entirely.
 SCOPED_MODELS: frozenset[str] = frozenset(
-    {"Annotation", "Relationship", "Document", "Corpus", "Note"}
+    {
+        "Annotation",
+        "Relationship",
+        "Document",
+        "Corpus",
+        "Note",
+        "Conversation",
+        "ChatMessage",
+    }
 )
 # Filtering on one of these is a decision about ownership or publication.
 ACCESS_FIELDS: frozenset[str] = frozenset({"is_public", "creator", "creator_id"})
