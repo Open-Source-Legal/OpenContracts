@@ -2,13 +2,24 @@ name: Claude Code Review
 
 on:
   pull_request:
-    types: [opened, synchronize]
+    # ready_for_review: drafts are skipped below, so review them once they
+    # are marked ready.
+    types: [opened, synchronize, ready_for_review]
     # Optional: Only run on specific file changes
     # paths:
     #   - "src/**/*.ts"
     #   - "src/**/*.tsx"
     #   - "src/**/*.js"
     #   - "src/**/*.jsx"
+
+# Each review spends the shared Claude subscription behind
+# CLAUDE_CODE_OAUTH_TOKEN. Bursts of pushes exhausted it: on 2026-12-20, 45 runs
+# fired and most failed in ~2s with is_error:true and $0 cost (e.g. run
+# 50680754693), while runs seconds apart still passed. Only the newest commit
+# of a PR is worth reviewing, so a new push cancels the run it supersedes.
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
   claude-review:
@@ -25,15 +36,20 @@ jobs:
     # GITHUB_TOKEN read-only on fork PRs, the `gh pr comment` below would fail
     # even if authentication succeeded.
     #
-    # Dependabot is unaffected: its branches live in this repository, so
-    # head.repo.full_name matches and the OIDC exchange works (run 33788653880).
-    #
     # Do NOT switch this to pull_request_target to "fix" it. That runs in
     # base-repo context with the OAuth secret and a write-capable token, while
     # reviewing a PR means checking out untrusted head code. To review a fork
     # PR, comment `@claude` on it instead: .github/workflows/claude.yml runs on
     # issue_comment in base context and gates on the commenter's write access.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    #
+    # Also skip, to save the subscription for human-reviewed work:
+    # - Draft PRs: they are reviewed on ready_for_review instead.
+    # - Dependabot PRs: routine version bumps, and several land at once. To
+    #   review one, comment `@claude` on it.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
 
     runs-on: ubuntu-latest
     permissions:
@@ -53,7 +69,6 @@ jobs:
         uses: anthropics/claude-code-action@v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          allowed_bots: dependabot[bot]
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
