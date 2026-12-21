@@ -17,6 +17,13 @@
     (`ethical_walls.py::scoped`, used in `annotations.py::readable_notes` and
     `discussions.py::conversations` / `messages`). Mention search is fenced
     (`mentions.py`).
+  - A wall around a single document holds even though corpus READ normally
+    stands in for document READ: the corpus document listings
+    (`corpuses/services/corpus_documents.py`), `corpuses.py::readable_paths` /
+    `documents_in_corpus`, annotation rules, document relationships
+    (`documents/services/relationships.py`), the search retrieval scope
+    (`retrieval.py`) and export document lookup (`users/services/exports.py`)
+    apply it explicitly.
   - Settings (environment): `WALLS_ENFORCE_WALLS` (default `false`),
     `WALLS_SUPERUSER_BYPASSES_WALLS` (default `false`), `WALLS_AUDIT_GRANTS`
     (default `false`). With enforcement off no permission query changes and

@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from django.db.models import QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
+from opencontractserver.shared.services.authorization import ethical_walls
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -184,10 +185,15 @@ class CorpusDocumentService(BaseService):
         if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
-        return cls._build_corpus_documents_queryset(
-            corpus,
-            include_deleted=include_deleted,
-            include_caml=include_caml,
+        # Corpus READ stands in for document READ here (corpus-as-gate), so a
+        # wall around a single document has to be applied explicitly.
+        return ethical_walls.fenced_rows(
+            cls._build_corpus_documents_queryset(
+                corpus,
+                include_deleted=include_deleted,
+                include_caml=include_caml,
+            ),
+            user,
         )
 
     @classmethod
@@ -402,8 +408,11 @@ class CorpusDocumentService(BaseService):
         if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
-        return cls._build_corpus_documents_queryset(corpus, include_caml=True).filter(
-            title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE
+        return ethical_walls.fenced_rows(
+            cls._build_corpus_documents_queryset(corpus, include_caml=True).filter(
+                title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE
+            ),
+            user,
         )
 
     @classmethod

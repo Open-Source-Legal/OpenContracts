@@ -23,8 +23,10 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentRelationship
+from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.shared.services.authorization import ethical_walls
+from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
@@ -265,6 +267,128 @@ class ScreenTests(EthicalWallCase):
                 .values_list("action", flat=True)
             ),
             ["wall_created", "party_added", "object_protected"],
+        )
+
+
+@enforced
+class DocumentWallTests(EthicalWallCase):
+    """A wall around one document, inside a corpus the user can still read.
+
+    OpenContracts lets READ on a corpus stand in for READ on the documents
+    filed in it. A wall around a single document must still hold on every one
+    of those paths.
+    """
+
+    def setUp(self):
+        sibling = Document.objects.create(title="Engagement letter", creator=self.owner)
+        self.sibling, _, _ = self.matter.add_document(document=sibling, user=self.owner)
+        for user in (self.colleague, self.conflicted):
+            set_permissions_for_obj_to_user(user, self.sibling, [P.CRUD], is_new=True)
+        label = AnnotationLabel.objects.create(
+            text="term", label_type="TOKEN_LABEL", creator=self.owner
+        )
+        self.sibling_annotation = Annotation.objects.create(
+            raw_text="fees",
+            json={"x": 1},
+            page=1,
+            annotation_label=label,
+            creator=self.owner,
+            document=self.sibling,
+            corpus=self.matter,
+        )
+        self.link = DocumentRelationship.objects.create(
+            source_document=self.document,
+            target_document=self.sibling,
+            relationship_type="RELATIONSHIP",
+            annotation_label=AnnotationLabel.objects.create(
+                text="Amends", creator=self.owner, label_type="RELATIONSHIP_LABEL"
+            ),
+            corpus=self.matter,
+            creator=self.owner,
+        )
+        self.wall = barriers.screen(
+            "Privileged memo", parties=[self.conflicted], objects=[self.document]
+        )
+
+    def test_the_document_and_what_hangs_off_it_are_hidden(self):
+        for row in (self.document, self.annotation):
+            with self.subTest(row=type(row).__name__):
+                self.assert_reach(self.conflicted, row, False)
+                self.assert_reach(self.colleague, row, True)
+
+    def test_the_rest_of_the_corpus_stays_reachable(self):
+        for row in (self.matter, self.sibling, self.sibling_annotation, self.thread):
+            with self.subTest(row=type(row).__name__):
+                self.assert_reach(self.conflicted, row, True)
+
+    def test_corpus_listings_leave_the_document_out(self):
+        for fetch in (
+            CorpusDocumentService.get_corpus_documents,
+            CorpusDocumentService.get_corpus_documents_visible_to_user,
+        ):
+            with self.subTest(fetch=fetch.__name__):
+                self.assertEqual(
+                    list(fetch(self.conflicted, self.matter)), [self.sibling]
+                )
+                self.assertEqual(
+                    set(fetch(self.colleague, self.matter)),
+                    {self.document, self.sibling},
+                )
+        paths = readable_paths(self.conflicted, self.matter.pk)
+        self.assertEqual(
+            list(paths.values_list("document_id", flat=True)), [self.sibling.pk]
+        )
+
+    def test_search_leaves_the_document_out(self):
+        for scope in (
+            {},
+            {"corpus_id": self.matter.pk},
+            {"document_id": self.document.pk},
+        ):
+            with self.subTest(scope=scope):
+                found = BaseService.filter_retrievable(
+                    Annotation, self.conflicted, **scope
+                )
+                self.assertFalse(found.filter(pk=self.annotation.pk).exists())
+        in_corpus = BaseService.filter_retrievable(
+            Annotation, self.conflicted, corpus_id=self.matter.pk
+        )
+        self.assertTrue(in_corpus.filter(pk=self.sibling_annotation.pk).exists())
+
+    def test_notes_and_document_relationships_follow(self):
+        note = Note.objects.create(
+            title="On the memo",
+            content="privileged",
+            creator=self.owner,
+            document=self.document,
+            corpus=self.matter,
+        )
+        own_note = Note.objects.create(
+            title="Mine",
+            content="privileged",
+            creator=self.conflicted,
+            document=self.document,
+            corpus=self.matter,
+        )
+        for row in (note, own_note):
+            self.assert_reach(self.conflicted, row, False)
+        self.assert_reach(self.colleague, note, True)
+
+        def links(user):
+            return DocumentRelationshipService.get_visible_relationships(user=user)
+
+        self.assertNotIn(self.link, links(self.conflicted))
+        self.assertIn(self.link, links(self.colleague))
+
+    def test_lifting_the_wall_restores_everything(self):
+        self.wall.delete()
+        for row in (self.document, self.annotation):
+            self.assert_reach(self.conflicted, row, True)
+        self.assertEqual(
+            set(
+                CorpusDocumentService.get_corpus_documents(self.conflicted, self.matter)
+            ),
+            {self.document, self.sibling},
         )
 
 

@@ -52,13 +52,21 @@ existing wall.
 
 ### What to protect
 
-Protect the **corpus**. A wall around a corpus also covers every document
+Usually the **corpus**. A wall around a corpus also covers every document
 filed in it, including documents filed later
 (`opencontractserver/shared/services/authorization/ethical_walls.py::register_cascades`).
 Annotations, relationships, notes and discussion threads follow, because their
 visibility is derived from corpus and document READ.
 
 A document filed in two corpuses is walled off if **either** corpus is.
+
+A wall can also go around a **single document**. The corpus stays readable;
+that document, its annotations, notes and relationships, and anything search
+would return from it, are hidden. OpenContracts normally lets READ on a corpus
+stand in for READ on the documents filed in it, so each of those paths applies
+the document's wall explicitly (`ethical_walls.py::scoped_rows` /
+`fenced_rows`, called from `corpuses.py`, `annotations.py`, `retrieval.py`,
+`CorpusDocumentService` and `DocumentRelationshipService`).
 
 A legal hold that should freeze a corpus's documents must list the document
 permissions too (`documents.update_document`, `documents.remove_document`): a
@@ -79,7 +87,8 @@ The policy itself is in
 | Function | Use |
 | --- | --- |
 | `fenced(allowed, model, user, action)` | AND the wall onto an "allowed" `Q` for `model`. |
-| `scoped(allowed, user, corpus=..., document=...)` | Drop rows whose corpus or document is walled off. For rules that show a row for a reason of its own, such as "the user wrote it". |
+| `scoped(allowed, user, corpus=..., document=...)` | Drop rows whose corpus or document is walled off. For rules that show a row for a reason of its own, such as "the user wrote it", and for rules where corpus READ stands in for document READ. |
+| `fenced_rows(rows, user)` / `scoped_rows(rows, user, ...)` | The same two, applied to a queryset. |
 | `walled(user, instance, permission)` | Single-object check. |
 
 A new visibility rule that does not go through `authorized` must call one of
@@ -93,8 +102,11 @@ the expected behaviour for each surface.
 - Corpuses and documents, for reads and writes, through both
   `visible_to_user` and `user_can`.
 - Rows whose rule requires corpus or document READ: annotations,
-  relationships, notes, discussion threads, and corpus document listings
-  (`CorpusDocumentService`, both variants).
+  relationships, notes, discussion threads, document relationships, and
+  corpus document listings (`CorpusDocumentService`, both variants).
+- Search: the retrieval scope every search surface starts from
+  (`BaseService.filter_retrievable`).
+- Exports: the documents a corpus export may include.
 - A screened user's **own** notes, threads, private chats and chat messages
   on the walled matter. Authorship does not reach back over the wall.
 - `@`-mention search.

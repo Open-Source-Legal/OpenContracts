@@ -6,8 +6,13 @@ module does anything unless ``WALLS_ENFORCE_WALLS`` is on; with it off no
 query changes and no query is added.
 
 ``standard.authorized`` and ``standard.can_access`` call in here, so every
-visibility rule built on them inherits walls. Rules that build their own
-predicate must call :func:`fence` themselves. See
+visibility rule built on them inherits walls. Two kinds of rule need more:
+
+* a rule that shows a row for a reason of its own ("the user wrote it");
+* a rule that lets membership of a readable corpus stand in for READ on the
+  document, which would otherwise let a wall around a single document leak.
+
+Both call :func:`scoped` / :func:`scoped_rows`. See
 ``docs/permissioning/ethical_walls.md``.
 """
 
@@ -114,6 +119,22 @@ def scoped(allowed: Q, user: Any, **lookups: str | None) -> Q:
     """``allowed``, minus rows that belong to a walled-off corpus or document."""
     extra = scope_fence(user, **lookups)
     return allowed if extra is None else allowed & extra
+
+
+def fenced_rows(rows: Any, user: Any, action: P = P.READ) -> Any:
+    """``rows`` without the ones a wall keeps ``user`` away from."""
+    extra = fence(rows.model, user, action)
+    return rows if extra is None else rows.filter(extra)
+
+
+def scoped_rows(rows: Any, user: Any, **lookups: str | None) -> Any:
+    """``rows`` without those whose corpus or document is walled off.
+
+    Use it wherever membership of a readable corpus stands in for READ on the
+    document itself, so that a wall around one document still holds.
+    """
+    extra = scope_fence(user, **lookups)
+    return rows if extra is None else rows.filter(extra)
 
 
 def scope_walled(user: Any, *parents: Model | None, request: Any = None) -> bool:

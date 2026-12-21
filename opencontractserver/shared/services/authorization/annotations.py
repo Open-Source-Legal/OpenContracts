@@ -161,6 +161,7 @@ def parent_rights(
         if (
             corpus
             and can(corpus, P.READ)
+            and not ethical_walls.walled(user, document, P.READ, request=context)
             and active_paths(corpus.pk).filter(document_id=document.pk).exists()
         ):
             return Rights(read=True)
@@ -328,6 +329,8 @@ def document_rows(
             structural=True,
             structural_set_id=document.structural_annotation_set_id,
         )
+    if ethical_walls.walled(user, document, P.READ):
+        return model.objects.none()
     rows = model.objects.filter(direct, source_visible(user))
     if structural is not None:
         rows = rows.filter(structural=structural)
@@ -365,7 +368,7 @@ def attached_corpus_annotations(user, corpus_id):
     from .sources import source_visible
     from .standard import readable
 
-    return Annotation.objects.filter(
+    rows = Annotation.objects.filter(
         Q(corpus_id=corpus_id)
         | Q(
             corpus__isnull=True,
@@ -376,6 +379,7 @@ def attached_corpus_annotations(user, corpus_id):
         document__path_records__is_current=True,
         document__path_records__is_deleted=False,
     )
+    return ethical_walls.scoped_rows(rows, user, document="document")
 
 
 def browse_annotations(rows, user):
@@ -400,8 +404,12 @@ def browse_annotations(rows, user):
     allowed = without_deleted_documents(rows).filter(corpus)
     if not getattr(user, "is_authenticated", False):
         return allowed.filter(direct | shared_structure, structural=True)
-    return allowed.filter(
-        direct | shared_structure | member_of_row_corpus(), source_visible(user)
+    return ethical_walls.scoped_rows(
+        allowed.filter(
+            direct | shared_structure | member_of_row_corpus(), source_visible(user)
+        ),
+        user,
+        document="document",
     )
 
 
@@ -439,9 +447,11 @@ def readable_parents(user, *, include_groups=True):
     def visible(model):
         return readable_rows(model, user, include_groups=include_groups)
 
-    return (Q(document__in=visible(Document)) | member_of_row_corpus()) & (
+    parents = (Q(document__in=visible(Document)) | member_of_row_corpus()) & (
         Q(corpus__isnull=True) | Q(corpus__in=visible(Corpus))
     )
+    # Membership of a readable corpus must not reach past a walled document.
+    return ethical_walls.scoped(parents, user, document="document")
 
 
 def readable_notes(user, *, include_groups=True):
