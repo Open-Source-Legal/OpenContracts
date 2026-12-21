@@ -9,6 +9,7 @@ against the suite's database (its steps are plain ORM calls).
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,8 +25,10 @@ from django.db.migrations.recorder import MigrationRecorder
 from django.db.utils import ConnectionHandler
 from django.test import SimpleTestCase, TestCase, override_settings
 
+from opencontractserver.agents.models import AgentConfiguration
+from opencontractserver.annotations.models import LabelSet
 from opencontractserver.badges.models import Badge
-from opencontractserver.corpuses.models import CorpusCategory
+from opencontractserver.corpuses.models import CorpusActionTemplate, CorpusCategory
 from opencontractserver.lite import bootstrap, seeds
 from opencontractserver.lite.apps import LiteConfig
 from opencontractserver.lite.db.schema import DatabaseSchemaEditor, _is_postgres_only
@@ -182,6 +185,35 @@ class LiteSeedTests(TestCase):
         # Historical models skip User.save(); the runner assigns slugs itself.
         self.assertTrue(system.slug)
 
+    def test_configured_superuser_is_created_once_with_its_seeds(self):
+        """users.0003 creates the account unconditionally; a second run must
+        not try again, and the seeds that need a superuser now have one."""
+        credentials = {
+            "DJANGO_SUPERUSER_USERNAME": "lite-seed-admin",
+            "DJANGO_SUPERUSER_EMAIL": "lite-seed-admin@example.com",
+            "DJANGO_SUPERUSER_PASSWORD": "lite-seed-pass",
+        }
+        with mock.patch.dict(os.environ, credentials):
+            seeds.run_seeds()
+            first = self._snapshot()
+            seeds.run_seeds()
+            self.assertEqual(self._snapshot(), first)
+
+        admin = get_user_model().objects.get(username="lite-seed-admin")
+        self.assertTrue(admin.is_superuser)
+        self.assertTrue(admin.check_password("lite-seed-pass"))
+        self.assertTrue(admin.slug)
+        self.assertGreater(first["agents"], 0)
+        self.assertGreater(first["action_templates"], 0)
+        self.assertGreater(first["labelsets"], 0)
+
+    def test_no_superuser_without_complete_credentials(self):
+        with mock.patch.dict(os.environ, {"DJANGO_SUPERUSER_USERNAME": "half"}):
+            os.environ.pop("DJANGO_SUPERUSER_PASSWORD", None)
+            os.environ.pop("DJANGO_SUPERUSER_EMAIL", None)
+            seeds.run_seeds()
+        self.assertFalse(get_user_model().objects.filter(username="half").exists())
+
     def test_seeded_users_without_a_slug_get_one(self):
         seeds.run_seeds()
         users = get_user_model().objects
@@ -197,6 +229,9 @@ class LiteSeedTests(TestCase):
             "installations": Installation.objects.count(),
             "users": get_user_model().objects.count(),
             "groups": Group.objects.count(),
+            "agents": AgentConfiguration.objects.count(),
+            "action_templates": CorpusActionTemplate.objects.count(),
+            "labelsets": LabelSet.objects.count(),
         }
 
     def test_seed_migrations_run_in_dependency_order(self):

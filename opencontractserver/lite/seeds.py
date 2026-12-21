@@ -15,6 +15,7 @@ cannot be forgotten here.
 from __future__ import annotations
 
 import logging
+import os
 from types import SimpleNamespace
 from typing import Any
 
@@ -60,6 +61,10 @@ SEED_MIGRATIONS = frozenset(
 )
 
 
+# Creates the DJANGO_SUPERUSER_* account with a bare ``create_superuser``.
+_SUPERUSER_MIGRATION = "users.0003_create_initial_superuser"
+
+
 def _seed_migrations_in_graph_order(loader: MigrationLoader) -> list:
     ordered: dict = {}
     for leaf in loader.graph.leaf_nodes():
@@ -69,8 +74,23 @@ def _seed_migrations_in_graph_order(loader: MigrationLoader) -> list:
     return list(ordered.values())
 
 
+def _configured_superuser_exists(historical_apps, using: str) -> bool:
+    username = os.environ.get("DJANGO_SUPERUSER_USERNAME")
+    return bool(username) and (
+        historical_apps.get_model("users", "User")
+        .objects.using(using)
+        .filter(username=username)
+        .exists()
+    )
+
+
 def run_seeds(using: str = DEFAULT_DB_ALIAS) -> None:
-    """Write the seed rows. Every step is idempotent (get-or-create)."""
+    """Write the seed rows; running it again changes nothing.
+
+    The data steps are get-or-create, except the superuser migration, which
+    creates its account unconditionally and is skipped once that account
+    exists.
+    """
     connection = connections[using]
     loader = MigrationLoader(connection)
     historical_apps = loader.project_state().apps
@@ -86,6 +106,11 @@ def run_seeds(using: str = DEFAULT_DB_ALIAS) -> None:
     )
 
     for migration in _seed_migrations_in_graph_order(loader):
+        if (
+            f"{migration.app_label}.{migration.name}" == _SUPERUSER_MIGRATION
+            and _configured_superuser_exists(historical_apps, using)
+        ):
+            continue
         for operation in migration.operations:
             if isinstance(operation, RunPython):
                 logger.info("Seeding from %s.%s", migration.app_label, migration.name)
