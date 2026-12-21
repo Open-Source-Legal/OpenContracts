@@ -21,9 +21,7 @@ def generate_slugs_for_all_agents(apps, schema_editor):  # pragma: no cover
         # Ensure uniqueness by appending a number if needed
         slug = base_slug
         counter = 1
-        while (
-            AgentConfiguration.objects.filter(slug=slug).exclude(pk=agent.pk).exists()
-        ):
+        while AgentConfiguration.objects.filter(slug=slug).exclude(pk=agent.pk).exists():
             slug = f"{base_slug}-{counter}"
             counter += 1
 
