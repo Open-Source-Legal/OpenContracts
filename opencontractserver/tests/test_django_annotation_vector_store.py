@@ -450,7 +450,10 @@ class TestCoreAnnotationVectorStore(TestCase):
 
     def test_user_filtering(self) -> None:
         """
-        Test that user filtering works correctly.
+        A search finds what the corpus view lists, whoever wrote the row.
+
+        Another user's annotation in a corpus the caller can read is found.
+        The same annotation is not found by a user who cannot read the corpus.
         """
         # Create another user and annotation
         other_user = User.objects.create_user(
@@ -475,8 +478,16 @@ class TestCoreAnnotationVectorStore(TestCase):
         results = store.search(query)
 
         returned_ids = {result.annotation.id for result in results}
-        self.assertNotIn(
+        self.assertIn(
             other_annotation.id,
             returned_ids,
-            "Other user's annotation should be filtered out",
+            "Another user's annotation in a readable corpus should be found",
         )
+
+        outsider = User.objects.create_user(username="outsider", password="pw")
+        self.corpus.is_public = False
+        self.corpus.save()
+        outside = CoreAnnotationVectorStore(
+            user_id=outsider.id, corpus_id=self.corpus.id
+        ).search(query)
+        self.assertEqual(outside, [], "No corpus grant, no results")

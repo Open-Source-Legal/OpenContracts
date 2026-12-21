@@ -2538,15 +2538,16 @@ Notes:
 One rule decides which annotations and relationships any search may return:
 [`authorization/retrieval.py`](../../opencontractserver/shared/services/authorization/retrieval.py),
 reached through `BaseService.filter_retrievable(Model, user, corpus_id=, document_id=)`.
-A search hands verbatim text to a person or a model, so this is the strictest
-reading rule in the system. A row is retrievable when all four hold:
+A search finds what its caller can already list, and nothing else.
 
-| # | Requirement | In plain words |
+| Where the search runs | What it finds | In plain words |
 |---|---|---|
-| 1 | The **document** is readable in its own right | A corpus grant lists a document. It does not make it searchable. |
-| 2 | The **corpus**, if the row has one, is readable and the document is a live member | Nothing from the trash, a superseded version or a corpus the document never joined. |
-| 3 | The **source** is visible | Results of a private analysis or extract stay private, even when the row is flagged public. |
-| 4 | The caller **wrote** it, or it is parser output, or it is published | Human rows belong to their author until published. |
+| Inside a **corpus** | What the corpus view lists | Corpus READ covers every live document of that corpus and the rows on it. The document needs no grant of its own. |
+| Outside a corpus (one document, or everywhere) | What the cross-corpus listing shows | A document needs its own grant, unless the row belongs to a readable corpus that the document is a live member of. Visitors get parser output only. |
+| Anywhere | Only rows whose **source** is visible | Results of a private analysis or extract stay private, even when the row is flagged public. |
+
+Nothing depends on who wrote a row or on its `is_public` flag. Nothing comes
+from the trash, a superseded version or a corpus the document never joined.
 
 A missing object and a forbidden object both produce an empty result. GraphQL
 checks corpus visibility before selecting its embedder or sending query text.
@@ -2557,13 +2558,12 @@ Block links and citations choose the same eligible copy by slug and primary
 key. Block context includes only visible endpoint IDs and text and requires a
 visible source.
 
-**Listing and searching differ today.** `filter_visible` and the corpus
-views follow "corpus READ covers its live documents". `filter_retrievable` adds
-requirement 1, which predates that rule. A reader with a corpus grant and no document grant sees a
-passage in the corpus view and does not get it from a search. Every search
-result is also a row the same person can list; the reverse is not true.
-Pinned by `SearchNeverFindsMoreThanAListShows` and
-`test_ravi_can_still_list_what_he_cannot_search`.
+**Search and listing agree, and tests hold them together.**
+`test_search_in_the_room_finds_exactly_what_the_room_lists` compares a corpus
+search with `AnnotationService.get_corpus_annotations` for every kind of
+reader, and `SearchNeverFindsMoreThanAListShows` checks each scope against the
+listing of the same scope. Search can still return less than a listing: it
+skips superseded versions and the trash unless history is requested.
 
 **Who uses it.** Stores hold no permission rules. They narrow the scope by
 relevance (text, modality, label) and rank it.
@@ -2580,16 +2580,6 @@ MCP passage search and `list_*` tools, deep-research `find_citable_passages`
 (`AnnotationService.get_corpus_annotations`), and GraphQL `discover*` and
 mention search (`filter_visible`).
 
-**Kept as found, worth a decision.** Requirement 1 makes search stricter
-than the corpus view it sits beside. Dropping it inside a corpus scope is a
-change to `retrieval.source_documents` and to
-`test_ravi_can_still_list_what_he_cannot_search`. Requirement 4 is applied in
-two ways today. Published human rows reach signed-in callers in cross-corpus search
-only. Inside one corpus or document, a signed-in caller gets parser output and
-their own rows. `retrieval._authored_or_published` holds both in one place, so
-unifying them is a one-line change with one test to update
-(`test_published_comments_reach_signed_in_people_across_corpora_only`).
-
 **Notes** have their own readers (`authorization/annotations.py::readable_notes`).
 The agent note tools read them through `BaseService.filter_visible(Note, user)`
 with the acting user bound by the tool factory, so a visitor gets published
@@ -2602,7 +2592,7 @@ come from `CoreAnnotationVectorStore.METADATA_FILTERS`. The tool factory
 checks typed references through `pydantic_ai_tools._check_target_permissions`.
 
 **Tests.** `opencontractserver/tests/permissioning/test_retrieval_isolation.py`
-states each requirement as sentences about five people.
+states the rule as sentences about five people.
 `opencontractserver/tests/architecture/test_retrieval_scope.py` fails if a
 vector store grows a permission rule of its own.
 
