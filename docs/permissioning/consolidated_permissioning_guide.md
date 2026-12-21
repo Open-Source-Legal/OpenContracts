@@ -2577,6 +2577,15 @@ relevance (text, modality, label) and rank it.
 | GraphQL `semanticSearchRelationships`, MCP block search | `CoreRelationshipVectorStore` |
 | Block context on a hit, citation evidence | `_attach_block_context_sync`, `evidence.structural_sources` |
 
+**Discussions follow their own listing rule.** `searchConversations`,
+`searchMessages` and the agent's conversation search rank
+`BaseService.filter_visible(Conversation | ChatMessage, user)`, the rule in
+[`authorization/discussions.py`](../../opencontractserver/shared/services/authorization/discussions.py)
+that the discussion views read. A private chat never opens through its corpus
+or document, a removed message is never found, and an author can always find
+what they wrote. `DiscussionSearchFindsWhatDiscussionsList` compares the
+search with the listing for every kind of reader.
+
 These surfaces list rather than search, and stay on the listing rule:
 MCP passage search and `list_*` tools, deep-research `find_citable_passages`
 (`AnnotationService.get_corpus_annotations`), and GraphQL `discover*` and

@@ -1,10 +1,11 @@
 """Ethical walls through OpenContracts' own authorization stack.
 
-``walls/tests`` covers the library. These tests cover the integration: the
-choke points in ``shared/services/authorization`` (``authorized`` and
-``can_access``), the corpus-to-document cascade, the surfaces built on them
-(managers, services, mentions, GraphQL), and the ``WALLS_ENFORCE_WALLS``
-switch that keeps all of it dormant by default.
+The Django-Walls repository tests the library. These tests cover the
+integration with OpenContracts: the choke points in
+``shared/services/authorization`` (``authorized`` and ``can_access``), the
+corpus-to-document cascade, the surfaces built on them (managers, services,
+mentions, search, GraphQL), and the ``WALLS_ENFORCE_WALLS`` switch that keeps
+all of it dormant by default.
 """
 
 from typing import Any, ClassVar
@@ -27,6 +28,11 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
+from opencontractserver.llms.vector_stores.core_conversation_vector_stores import (
+    CoreChatMessageVectorStore,
+    VectorSearchQuery,
+)
+from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.shared.services.authorization import ethical_walls
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.mentions import (
@@ -35,6 +41,7 @@ from opencontractserver.shared.services.authorization.mentions import (
 )
 from opencontractserver.shared.services.authorization.standard import authorized
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tests import embedding_fixtures
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -189,6 +196,38 @@ class ScreenTests(EthicalWallCase):
             .filter(pk=self.annotation.pk)
             .exists()
         )
+
+    def test_discussion_search_finds_nothing_said_on_a_walled_matter(self):
+        """Message search hands back what the discussion views list, walls included."""
+        embedder = get_default_embedder_path()
+        vector = [0.5] * 384
+        said = {
+            self.owner: "the owner on strategy",
+            self.conflicted: "the conflicted lawyer on strategy",
+        }
+        for author, text in said.items():
+            ChatMessage.objects.create(
+                conversation=self.thread,
+                creator=author,
+                msg_type="HUMAN",
+                content=text,
+            ).add_embedding(
+                embedder, vector, configuration=embedding_fixtures.fingerprint(embedder)
+            )
+
+        def found(user):
+            store = CoreChatMessageVectorStore(
+                user_id=user.pk, corpus_id=self.matter.pk, embedder_path=embedder
+            )
+            hits = store.search(VectorSearchQuery(query_embedding=vector))
+            return {hit.message.content for hit in hits}
+
+        # Not even the message the screened lawyer wrote before the wall went up.
+        self.assertEqual(found(self.conflicted), set())
+        self.assertEqual(found(self.colleague), set(said.values()))
+
+        self.wall.remove_parties(self.conflicted)
+        self.assertEqual(found(self.conflicted), set(said.values()))
 
     def test_graphql_lists_omit_walled_matters(self):
         from config.graphql.schema import schema

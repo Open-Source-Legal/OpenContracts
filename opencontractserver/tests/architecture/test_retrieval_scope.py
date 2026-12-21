@@ -18,7 +18,8 @@ def test_vector_stores_hold_no_permission_rules():
     ]
     assert not hits, (
         "Start from BaseService.filter_retrievable (or the store's "
-        f"_retrievable) and only narrow it: {hits}"
+        "_retrievable), or BaseService.filter_visible for discussions, and "
+        f"only narrow it: {hits}"
     )
 
 
@@ -27,6 +28,7 @@ def test_vector_stores_hold_no_permission_rules():
     [
         "Annotation.objects.filter(document_id=pk)",
         "Document.objects.get(pk=pk)",
+        "ChatMessage.objects.filter(conversation__in=visible)",
         "rows.filter(Q(structural=True) | Q(creator_id=user_id))",
         "rows.filter(is_public=True)",
     ],
