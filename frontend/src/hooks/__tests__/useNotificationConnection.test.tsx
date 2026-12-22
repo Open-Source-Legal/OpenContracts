@@ -1,6 +1,5 @@
 /** One notification socket per tab, however many hooks listen. */
 
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MockedProvider } from "@apollo/client/testing";
 import { MemoryRouter } from "react-router-dom";

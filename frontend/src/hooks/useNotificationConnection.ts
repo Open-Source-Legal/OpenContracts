@@ -7,7 +7,7 @@
  * over. App.tsx listens for the whole session, so that rarely happens.
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { getNotificationUpdatesWebSocket } from "../components/chat/get_websockets";
 import { useNetworkStatus } from "./useNetworkStatus";
 import type { NotificationUpdateMessage } from "./useNotificationWebSocket";
