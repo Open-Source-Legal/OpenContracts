@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { cache } from "../../graphql/cache";
 import { REJECT_ANNOTATION } from "../../graphql/mutations";
-import { GET_ANNOTATIONS_FOR_ANALYSIS } from "../../graphql/queries";
+import {
+  GET_ANNOTATIONS_FOR_ANALYSIS,
+  GetAnnotationsForAnalysisOutput,
+} from "../../graphql/queries";
 import { convertToServerAnnotation } from "../transform";
 import { LabelType, RawServerAnnotationType } from "../../types/graphql-api";
 
@@ -96,7 +99,8 @@ describe("review status in the Apollo cache", () => {
       result: { rejectAnnotation: { ok: true, userFeedback } },
     });
 
-    const [shown] = cache.readQuery<any>(query).analysis.fullAnnotationList;
+    const data = cache.readQuery<GetAnnotationsForAnalysisOutput>(query);
+    const [shown] = data!.analysis.fullAnnotationList!;
     const { approved, rejected } = convertToServerAnnotation(shown);
     expect([approved, rejected]).toEqual([false, true]);
   });
