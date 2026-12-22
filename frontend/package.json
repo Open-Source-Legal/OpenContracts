@@ -113,7 +113,7 @@
     "any:check:strict": "node scripts/check-any-baseline.js --check-strict",
     "any:write": "node scripts/check-any-baseline.js --write",
     "fix-styles": "prettier . --check --write --ignore-unknown",
-    "prepare": "cd .. && husky install frontend/.husky",
+    "prepare": "cd .. && husky frontend/.husky",
     "test:ct": "playwright test -c playwright-ct.config.ts --reporter=list"
   },
   "eslintConfig": {
