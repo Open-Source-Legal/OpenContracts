@@ -855,10 +855,10 @@
     dompurify "^3.4.18"
     jotai "^3.0.1"
 
-"@os-legal/ui@0.1.19":
-  version "0.1.19"
-  resolved "https://registry.yarnpkg.com/@os-legal/ui/-/ui-0.1.19.tgz#d3511090cc41a8b8e0f499bcab23bd010e99e237"
-  integrity sha512-+bu/s0hJc5pS92Rd/iKggb7Luutwc6Gs76+ErT4uMTnzoIwxI6PA0HQS2FJFbcnvuNBNy+qRxy32AKhFuAzkAA==
+"@os-legal/ui@0.1.22":
+  version "0.1.22"
+  resolved "https://registry.yarnpkg.com/@os-legal/ui/-/ui-0.1.22.tgz#1a6cf2c604fb88726d8996bad16cfc0ccf926d49"
+  integrity sha512-+LITbxlE2IBpNF3jsMd19zFIgblIlInCFtSqvT1u2su99UV/tCG7ep/ZBMTWJRaP0YHshIDZva4b8rQjm3vaXg==
 
 "@oxc-project/types@0.163.0", "@oxc-project/types@=0.163.0":
   version "0.163.0"
