@@ -1,2 +1,5 @@
 - **Auth0 profile sync** applies profiles without optional name fields (`users/tasks.py`). An account with an unverified email address is inactive until the address is verified and its owner signs in again.
+- **Lookups by corpus slug have one rule.** Slugs are unique per creator, so MCP requests and `/api/search/` failed when several visible corpuses shared one. The caller's own corpus is used, or else the only match. If several match and none is the caller's, MCP answers with a clear error and `/api/search/` with a 409 (`CorpusService.get_by_slug`).
+- A corpus-scoped MCP endpoint reads the resources of its own corpus only (`opencontractserver/mcp/server.py`).
+- Citations prefer the registered authority corpus, then the user's own documents, but not their forks of someone else's (`enrichment/authorities.py`).
 - Pipeline components are imported from the `opencontractserver` package, or used when their module is loaded already (`pipeline/utils.py`). A deployment that uses a component from another package must import its module at startup.

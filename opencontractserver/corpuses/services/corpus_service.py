@@ -23,8 +23,11 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Case, When
 from django.db.models.deletion import ProtectedError
+from django.utils import timezone
 
+from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -45,6 +48,37 @@ class CorpusService(BaseService):
     (``Corpus.objects.visible_to_user`` / ``get_for_user_or_none``); this
     service owns the *write* surface of the corpus row.
     """
+
+    @classmethod
+    def get_by_slug(cls, user: Any, slug: str) -> Corpus:
+        """The corpus that ``slug`` means to ``user``.
+
+        A slug is unique per creator, so several visible corpuses can share one.
+        The user's own comes first. Other people's are never chosen between,
+        because any owner can take a slug that is in use elsewhere.
+
+        Raises:
+            Corpus.DoesNotExist: No corpus with this slug is visible to ``user``.
+            Corpus.MultipleObjectsReturned: Several are, and none is their own.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        user_id = getattr(user, "pk", None)
+        own = Case(When(creator_id=user_id, then=0), default=1)
+        matches = (
+            cls.filter_visible(Corpus, user)
+            .filter(slug=slug)
+            .select_related("label_set")
+            .order_by(own, "pk")[:2]
+        )
+        if not matches:
+            raise Corpus.DoesNotExist("Corpus matching query does not exist.")
+        if len(matches) > 1 and matches[0].creator_id != user_id:
+            raise Corpus.MultipleObjectsReturned(
+                f"Several corpuses share the slug '{slug}', so it does not say "
+                "which one is meant. One of their owners has to change it."
+            )
+        return matches[0]
 
     @classmethod
     def update_description(
@@ -360,6 +394,55 @@ class CorpusService(BaseService):
         corpus.save(update_fields=["is_public"])
         cls.log_action("Made private", corpus, user)
         return ServiceResult.success("Corpus is now private")
+
+    @classmethod
+    def create_fork(
+        cls,
+        user: User,
+        source: Corpus,
+        *,
+        preferred_embedder: str | None = None,
+        request: Any = None,
+    ) -> Corpus:
+        """Create the locked, empty corpus that ``fork_corpus`` then fills.
+
+        The fork takes over the source's settings, not its standing: it starts
+        private, with no votes, no lock, and none of the rows that belong to
+        the source alone. Its owner publishes it like any other corpus.
+        Callers MUST have already gated READ on ``source``.
+        """
+        from opencontractserver.agents.models import AgentConfiguration
+        from opencontractserver.corpuses.models import Corpus
+
+        fork = Corpus.objects.get(pk=source.pk)
+        fork.pk = None
+        fork.slug = ""  # ``save`` generates a new one.
+        fork.title = f"{FORK_TITLE_PREFIX}{fork.title}"
+        fork.creator = user
+        fork.parent_id = source.pk
+        fork.is_public = False
+        fork.is_personal = False
+        fork.user_lock = None
+        fork.error = False
+        fork.upvote_count = fork.downvote_count = fork.score = 0
+        fork.created = timezone.now()
+        fork.readme_caml_document = None
+        fork.memory_document = None
+        fork.label_set = None  # ``fork_corpus`` installs a copy.
+        if (
+            fork.default_agent is not None
+            and fork.default_agent.scope != AgentConfiguration.SCOPE_GLOBAL
+        ):
+            fork.default_agent = None
+        if preferred_embedder:
+            fork.preferred_embedder = preferred_embedder
+        # Shown as loading until ``fork_corpus`` has copied the contents.
+        fork.backend_lock = True
+        fork.save()
+        set_permissions_for_obj_to_user(
+            user, fork, [PermissionTypes.CRUD], request=request
+        )
+        return fork
 
     @classmethod
     def assert_embedder_change_allowed(

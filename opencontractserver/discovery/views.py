@@ -869,7 +869,8 @@ def search_api(request: HttpRequest) -> JsonResponse:
 
     Query parameters:
         q (required): Search query text.
-        corpus (optional): Corpus slug to scope the search.
+        corpus (optional): Corpus slug to scope the search. The response is a
+            409 when several public corpuses share it.
         limit (optional): Max results, capped at MAX_SEARCH_RESULTS (default 10).
 
     When ``corpus`` is provided the endpoint attempts semantic (vector)
@@ -908,12 +909,17 @@ def _search_within_corpus(
     query: str, corpus_slug: str, limit: int, user
 ) -> JsonResponse:
     """Search documents within a single public corpus."""
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     try:
-        corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+        corpus = CorpusService.get_by_slug(user, corpus_slug)
     except Corpus.DoesNotExist:
         return JsonResponse({"error": "Corpus not found."}, status=404)
+    except Corpus.MultipleObjectsReturned as e:
+        return JsonResponse({"error": str(e)}, status=409)
 
     # Single canonical entry point: corpus-as-gate doc set for this user.
     corpus_docs = CorpusDocumentService.get_corpus_documents(user=user, corpus=corpus)

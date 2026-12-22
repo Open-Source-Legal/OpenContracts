@@ -12,6 +12,7 @@ from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
+from tree_queries.fields import TreeNodeForeignKey
 from tree_queries.models import TreeNode
 
 from opencontractserver.constants.artifacts import ARTIFACT_SLUG_RETRY_ATTEMPTS
@@ -146,6 +147,17 @@ class Corpus(InstanceUserCanMixin, TreeNode):
     ``PermissionedTreeQuerySet``'s ``UserCanMixin``), matching the
     ``BaseOCModel`` surface for non-TreeNode models.
     """
+
+    # The corpus this one was forked from. A fork has an owner of its own, so it
+    # outlives its source. ``TreeNode`` declares this field with CASCADE.
+    parent = TreeNodeForeignKey(
+        "self",
+        blank=True,
+        null=True,
+        on_delete=django.db.models.SET_NULL,
+        related_name="children",
+        verbose_name="parent",
+    )
 
     # Model variables
     title = django.db.models.CharField(max_length=1024, db_index=True)

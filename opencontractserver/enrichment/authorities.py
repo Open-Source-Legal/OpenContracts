@@ -25,7 +25,7 @@ from pathlib import Path
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, Q, When
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
@@ -303,6 +303,46 @@ def authority_alias_registry(user=None) -> dict[str, str]:
     return mapping
 
 
+def _preferred_authority_document(user, key: str, **meta: str) -> Document | None:
+    """The document ``user`` can see that best stands for ``key``.
+
+    ``custom_meta`` is open to anyone who can edit a document, so a match alone
+    doesn't say whose text it is. In order of preference: a document in the
+    corpus that the namespace registry binds to the key's prefix, one that
+    ``user`` created, then any other. Within each, the oldest. A document in a
+    fork is not counted as the user's own, because it is a private copy of a
+    text that others may be able to open at its source.
+    """
+    from opencontractserver.annotations.models import AuthorityNamespace
+
+    registered = AuthorityNamespace.objects.filter(
+        prefix=key.split(":", 1)[0], authority_corpus__isnull=False
+    ).values("authority_corpus")
+    return (
+        Document.objects.visible_to_user(user)
+        .filter(
+            **{f"custom_meta__{name}": value for name, value in meta.items()},
+            # Version-ups create a new Document row; only the current
+            # (non-superseded) version has a live path record.
+            path_records__is_current=True,
+            path_records__is_deleted=False,
+        )
+        .order_by(
+            Case(
+                When(path_records__corpus__in=registered, then=0),
+                When(
+                    creator_id=getattr(user, "pk", None),
+                    path_records__corpus__parent=None,
+                    then=1,
+                ),
+                default=2,
+            ),
+            "id",
+        )
+        .first()
+    )
+
+
 def find_authority_target(canonical_key: str, user) -> Document | None:
     """Find the authority document for a canonical key, visible to ``user``.
 
@@ -357,18 +397,7 @@ def find_authority_target(canonical_key: str, user) -> Document | None:
             deduped.append(k)
 
     for key in deduped:
-        doc = (
-            Document.objects.visible_to_user(user)
-            .filter(
-                custom_meta__canonical_key=key,
-                # Version-ups create a new Document row; only the current
-                # (non-superseded) version has a live path record.
-                path_records__is_current=True,
-                path_records__is_deleted=False,
-            )
-            .order_by("id")
-            .first()
-        )
+        doc = _preferred_authority_document(user, key, canonical_key=key)
         if doc is not None:
             return doc
 
@@ -376,25 +405,16 @@ def find_authority_target(canonical_key: str, user) -> Document | None:
     # ``exchange-act``, emitted by the popular-name grammar for "the Exchange
     # Act") references the WHOLE body of law. Authority corpora hold one
     # document per section and no section-less "whole act" document, so resolve
-    # such a citation to a representative section — the lowest-id current
+    # such a citation to a representative section — the preferred current
     # document carrying that authority — so a whole-act citation links into the
     # existing corpus instead of stranding as a wanted/unsupported frontier
     # entry. Scoped to colon-less keys: a section-precise citation we don't hold
     # (e.g. ``dgcl:999``) must stay genuinely unresolved, never silently
     # resolving to a different section of the same body.
     if ":" not in canonical_key:
-        representative = (
-            Document.objects.visible_to_user(user)
-            .filter(
-                custom_meta__authority=canonical_key,
-                path_records__is_current=True,
-                path_records__is_deleted=False,
-            )
-            .order_by("id")
-            .first()
+        return _preferred_authority_document(
+            user, canonical_key, authority=canonical_key
         )
-        if representative is not None:
-            return representative
     return None
 
 
@@ -582,7 +602,7 @@ class AuthorityCorpusBootstrapper:
             # while its key does not, passing the new heading lands the content
             # at a NEW path and leaves the previous document current. Both then
             # carry the same ``custom_meta.canonical_key``, and
-            # ``find_authority_target`` orders by id and takes the first — so
+            # ``find_authority_target`` takes the oldest within a corpus — so
             # the SUPERSEDED document wins and every citation to that key
             # silently resolves to stale text. Observed on a real pack rebuild:
             # 21 of 21 USML categories reported "created" rather than "updated"
