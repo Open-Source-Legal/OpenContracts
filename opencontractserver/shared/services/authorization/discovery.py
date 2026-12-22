@@ -57,12 +57,15 @@ def profiles(user, corpus_id, include_self, write_codenames):
         permission__codename__in=write_codenames
     )
 
+    # As in ``readable_rows``, a subquery needs no tree columns.
+    corpuses = Corpus.objects.without_tree_fields()
+
     def contributors(ids):
         return Q(
             pk__in=writers.filter(content_object_id__in=ids).values("user_id")
-        ) | Q(pk__in=Corpus.objects.filter(pk__in=ids).values("creator_id"))
+        ) | Q(pk__in=corpuses.filter(pk__in=ids).values("creator_id"))
 
-    shared_ids = Corpus.objects.filter(
+    shared_ids = corpuses.filter(
         Q(creator=user)
         | Q(pk__in=writers.filter(user=user).values("content_object_id"))
     ).values("pk")

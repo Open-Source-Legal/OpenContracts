@@ -130,6 +130,18 @@ class OGCorpusMetadataTestCase(TestCase):
         self.assertIsNone(result.get("errors"))
         self.assertIsNone(result["data"]["ogCorpusMetadata"])
 
+    def test_document_count_covers_live_documents_only(self):
+        """Removed documents and the history of a path aren't counted."""
+        document = self.public_corpus.get_documents().first()
+        self.public_corpus.remove_document(document=document, user=self.user)
+        result = self.client.execute(
+            """query ($user: String!, $corpus: String!) {
+                ogCorpusMetadata(userSlug: $user, corpusSlug: $corpus) { documentCount }
+            }""",
+            variables={"user": self.user.slug, "corpus": self.public_corpus.slug},
+        )
+        self.assertEqual(result["data"]["ogCorpusMetadata"], {"documentCount": 2})
+
     def test_nonexistent_corpus_returns_none(self):
         """Test that non-existent corpus returns None (not an error)."""
         query = """
@@ -704,6 +716,28 @@ class OGExtractMetadataTestCase(TestCase):
 
         self.assertIsNone(result.get("errors"))
         self.assertIsNone(result["data"]["ogExtractMetadata"])
+
+    def preview(self):
+        result = self.client.execute(
+            """query ($id: String!) {
+                ogExtractMetadata(extractId: $id) { name fieldsetName }
+            }""",
+            variables={"id": str(self.extract.pk)},
+        )
+        self.assertIsNone(result.get("errors"))
+        return result["data"]["ogExtractMetadata"]
+
+    def test_private_extract_in_public_corpus_returns_none(self):
+        """The corpus being public doesn't publish the extract."""
+        Extract.objects.filter(pk=self.extract.pk).update(is_public=False)
+        self.assertIsNone(self.preview())
+
+    def test_private_fieldset_is_not_named(self):
+        """A public extract doesn't reveal its private fieldset."""
+        Fieldset.objects.filter(pk=self.fieldset.pk).update(is_public=False)
+        self.assertEqual(
+            self.preview(), {"name": "Test Data Extract", "fieldsetName": "Custom"}
+        )
 
     def test_nonexistent_extract_returns_none(self):
         """Test that non-existent extract returns None."""

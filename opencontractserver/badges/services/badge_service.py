@@ -56,6 +56,9 @@ class BadgeService(BaseService):
         """
         from opencontractserver.badges.models import UserBadge
         from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.shared.services.authorization.standard import (
+            readable_rows,
+        )
         from opencontractserver.users.services import UserService
 
         # Superusers are computed like any other user (scoped admin access,
@@ -70,7 +73,7 @@ class BadgeService(BaseService):
         qs = UserBadge.objects.filter(user__in=visible_users)
 
         # A corpus badge needs that corpus, for the award and for the badge.
-        corpuses = Corpus.objects.visible_to_user(requesting_user)
+        corpuses = readable_rows(Corpus, requesting_user)
         for scope in ("corpus", "badge__corpus"):
             qs = qs.filter(
                 Q(**{f"{scope}__isnull": True}) | Q(**{f"{scope}__in": corpuses})

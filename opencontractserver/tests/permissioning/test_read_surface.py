@@ -11,13 +11,23 @@ from django.utils import timezone
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.badges.models import Badge, UserBadge
+from opencontractserver.badges.services import BadgeService
+from opencontractserver.constants.document_processing import (
+    CAML_ARTICLE_TITLE,
+    MARKDOWN_MIME_TYPE,
+)
 from opencontractserver.conversations.models import UserReputation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import (
     CorpusService,
     DocumentLifecycleService,
 )
-from opencontractserver.documents.models import DocumentPath, PipelineSettings
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+    PipelineSettings,
+)
+from opencontractserver.documents.versioning import import_document
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -37,10 +47,10 @@ class ReadSurfaceCase(TestCase):
         )
         self.corpus_id = to_global_id("CorpusType", self.corpus.pk)
 
-    def upload(self, text="Rent is 10", path="/lease.txt"):
+    def upload(self, text="Rent is 10", path="/lease.txt", user=None):
         return self.corpus.import_content(
             content=text.encode(),
-            user=self.owner,
+            user=user or self.owner,
             path=path,
             filename="lease.txt",
             file_type="text/plain",
@@ -162,6 +172,23 @@ class TrashTests(ReadSurfaceCase):
         set_permissions_for_obj_to_user(self.reader, self.document, [P.READ])
         self.assertTrue(restore(User.objects.get(pk=self.reader.pk), self.path)[0])
 
+    def test_emptying_deletes_only_what_is_listed(self):
+        theirs = self.upload(path="/theirs.txt", user=self.reader)
+        self.corpus.remove_document(document=theirs, user=self.owner)
+        self.assertEqual(self.listed(self.owner), 1)
+        for deleted, ok in ((1, True), (0, False)):
+            result = execute_as(
+                self.owner,
+                """mutation ($id: String!) {
+                    emptyTrash(corpusId: $id) { ok message deletedCount }
+                }""",
+                id=self.corpus_id,
+            )["emptyTrash"]
+            self.assertEqual((result["deletedCount"], result["ok"]), (deleted, ok))
+            self.assertIn("1 document(s) stay in the trash", result["message"])
+        self.assertFalse(Document.objects.filter(pk=self.document.pk).exists())
+        self.assertEqual(self.listed(self.reader), 1)
+
 
 class DescriptionHistoryTests(ReadSurfaceCase):
     def test_corpus_read_covers_the_current_description_only(self):
@@ -192,6 +219,26 @@ class DescriptionHistoryTests(ReadSurfaceCase):
                     expected,
                 )
 
+    def test_corpus_creator_sees_versions_written_by_others(self):
+        for user, body in ((self.reader, "Theirs"), (self.owner, "Mine")):
+            with self.captureOnCommitCallbacks(execute=True):
+                import_document(
+                    corpus=self.corpus,
+                    path=CAML_ARTICLE_TITLE,
+                    content=body.encode(),
+                    user=user,
+                    file_type=MARKDOWN_MIME_TYPE,
+                    title=CAML_ARTICLE_TITLE,
+                )
+        # A version from before the corpus was public.
+        Document.objects.filter(creator=self.reader).update(is_public=False)
+        rows = execute_as(
+            self.owner,
+            "query ($id: ID!) { corpus(id: $id) { descriptionRevisions { snapshot } } }",
+            id=self.corpus_id,
+        )["corpus"]["descriptionRevisions"]
+        self.assertEqual([row["snapshot"] for row in rows], ["Mine", "Theirs"])
+
 
 class ProfileFieldTests(ReadSurfaceCase):
     QUERY = """query ($id: ID!, $other: ID!) {
@@ -199,16 +246,18 @@ class ProfileFieldTests(ReadSurfaceCase):
             slug isSuperuser isStaff dateJoined cookieConsentAccepted
             cookieConsentDate dismissedGettingStarted
             profileHeadline profileAboutMarkdown profileLinksMarkdown
-            reputationForCorpus(corpusId: $other)
+            reputationGlobal reputationForCorpus(corpusId: $id)
+            unreadable: reputationForCorpus(corpusId: $other)
         } }
     }"""
 
     def setUp(self):
         super().setUp()
         self.other = Corpus.objects.create(title="Private", creator=self.owner)
-        UserReputation.objects.create(
-            user=self.owner, corpus=self.other, reputation_score=7, creator=self.owner
-        )
+        for corpus in (None, self.corpus, self.other):
+            UserReputation.objects.create(
+                user=self.owner, corpus=corpus, reputation_score=7, creator=self.owner
+            )
         User.objects.filter(pk=self.owner.pk).update(
             profile_headline="Counsel",
             profile_about_markdown="bio",
@@ -246,7 +295,9 @@ class ProfileFieldTests(ReadSurfaceCase):
                         "profileHeadline": "",
                         "profileAboutMarkdown": "",
                         "profileLinksMarkdown": "",
+                        "reputationGlobal": 0,
                         "reputationForCorpus": 0,
+                        "unreadable": 0,
                     },
                 )
 
@@ -255,12 +306,16 @@ class ProfileFieldTests(ReadSurfaceCase):
         shown = self.creator(self.reader)
         self.assertEqual(shown["profileHeadline"], "Counsel")
         self.assertIsNotNone(shown["dateJoined"])
+        self.assertEqual(shown["reputationGlobal"], 7)
+        self.assertEqual(shown["reputationForCorpus"], 7)
+        self.assertEqual(shown["unreadable"], 0)
         self.assertFalse(shown["isSuperuser"] or shown["isStaff"])
 
     def test_owner_sees_everything(self):
         shown = self.creator(self.owner)
         self.assertEqual(shown["profileAboutMarkdown"], "bio")
-        self.assertEqual(shown["reputationForCorpus"], 7)
+        self.assertEqual(shown["reputationGlobal"], 7)
+        self.assertEqual(shown["unreadable"], 7)
         self.assertIsNotNone(shown["cookieConsentDate"])
         self.assertTrue(shown["dismissedGettingStarted"])
         self.assertTrue(
@@ -268,10 +323,6 @@ class ProfileFieldTests(ReadSurfaceCase):
         )
 
     def test_leaderboards_list_visible_profiles(self):
-        for corpus in (None, self.corpus):
-            UserReputation.objects.create(
-                user=self.owner, corpus=corpus, reputation_score=7, creator=self.owner
-            )
         query = """query ($id: ID!) {
             globalLeaderboard { slug } corpusLeaderboard(corpusId: $id) { slug }
         }"""
@@ -295,18 +346,25 @@ class BadgeStatisticsTests(ReadSurfaceCase):
             UserBadge.objects.create(user=self.owner, badge=badge, corpus=corpus)
         query = """{ communityStats {
             totalBadgesAwarded badgeDistribution { badge { name } }
-        } }"""
+        } leaderboard(metric: BADGES) { entries { score badgeCount } } }"""
         for user, names in (
             (self.owner, {"Welcome", "Private team"}),
             (self.reader, {"Welcome"}),
             (AnonymousUser(), {"Welcome"}),
         ):
             with self.subTest(user=user):
-                stats = execute_as(user, query)["communityStats"]
+                data = execute_as(user, query)
+                stats, (entry,) = data["communityStats"], data["leaderboard"]["entries"]
+                self.assertEqual(entry, dict.fromkeys(entry, len(names)))
                 self.assertEqual(stats["totalBadgesAwarded"], len(names))
                 self.assertEqual(
                     {row["badge"]["name"] for row in stats["badgeDistribution"]}, names
                 )
+
+    def test_corpus_access_does_not_walk_the_corpus_tree(self):
+        for user in (self.reader, AnonymousUser()):
+            badges = BadgeService.get_visible_user_badges(user)
+            self.assertNotIn("RECURSIVE", str(badges.query))
 
 
 class PipelineSettingsTests(ReadSurfaceCase):

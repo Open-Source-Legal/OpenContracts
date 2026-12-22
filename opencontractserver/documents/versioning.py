@@ -1166,7 +1166,7 @@ def permanently_delete_all_in_trash(
     corpus: Corpus, user: "User"
 ) -> tuple[int, list[str]]:
     """
-    Permanently delete ALL soft-deleted documents in a corpus (empty trash).
+    Permanently delete the documents in a corpus's trash that ``user`` can see.
 
     This function processes deletions one-by-one and allows partial success.
     Each document deletion is wrapped in its own atomic transaction via
@@ -1188,12 +1188,10 @@ def permanently_delete_all_in_trash(
         - list_of_errors: List of error messages for failed deletions
         Note: deleted_count > 0 with non-empty errors indicates partial success.
     """
-    # Get all currently soft-deleted documents
-    deleted_paths = DocumentPath.objects.filter(
-        corpus=corpus,
-        is_current=True,
-        is_deleted=True,
-    ).select_related("document")
+    from opencontractserver.corpuses.services import DocumentLifecycleService
+
+    # The same rows as the trash view, so nothing unseen is ever destroyed.
+    deleted_paths = DocumentLifecycleService.get_deleted_documents(user, corpus.pk)
 
     deleted_count = 0
     errors = []

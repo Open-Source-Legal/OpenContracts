@@ -1,6 +1,8 @@
 """Who takes part in a chat or a thread, and who hears about it."""
 
+from django.contrib.auth.models import AnonymousUser
 from django.test import TestCase
+from django.utils import timezone
 
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.conversations.models import ChatMessage, Conversation
@@ -65,17 +67,18 @@ class LinkPreviewTests(DiscussionCase):
         query ($user: String!, $corpus: String!, $thread: String!) {
             ogThreadMetadata(
                 userSlug: $user, corpusSlug: $corpus, threadId: $thread
-            ) { title }
+            ) { title messageCount }
         }
     """
 
-    def test_only_threads_a_visitor_can_open_are_previewed(self):
-        from django.contrib.auth.models import AnonymousUser
-
+    def test_only_what_a_visitor_can_open_is_previewed(self):
         Corpus.objects.filter(pk=self.corpus.pk).update(is_public=True)
-        for kind, expected in (("thread", {"title": "Strategy"}), ("chat", None)):
+        shown = {"title": "Strategy", "messageCount": 1}
+        for kind, expected in (("thread", shown), ("chat", None)):
             with self.subTest(kind=kind):
                 item = self.discussion(self.member, kind)
+                self.say(item, self.member)
+                self.say(item, self.member, deleted_at=timezone.now())
                 data = execute_as(
                     AnonymousUser(),
                     self.QUERY,

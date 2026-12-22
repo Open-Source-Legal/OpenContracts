@@ -856,8 +856,10 @@ def _resolve_Query_leaderboard(
     current_user = info.context.user
 
     if metric == "badges":
-        # Count badges per user (UserBadge imported at top level)
-        badge_query = UserBadge.objects.filter(user__in=users)
+        # Count the badges the viewer can see, per user
+        badge_query = BadgeService.get_visible_user_badges(
+            current_user, request=info.context
+        ).filter(user__in=users)
         if cutoff_date:
             badge_query = badge_query.filter(awarded_at__gte=cutoff_date)
         if corpus_django_pk:

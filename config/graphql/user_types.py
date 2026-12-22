@@ -116,17 +116,22 @@ def _self_only(user_obj: Any, info: Any, attr: str) -> Any | None:
     return value
 
 
-def _profile_only(user_obj: Any, info: Any, attr: str, default: Any = None) -> Any:
-    """Return ``user_obj.attr`` when the viewer may open that user's profile.
+def _can_open_profile(user_obj: Any, info: Any) -> bool:
+    """Whether the viewer may open that user's profile, as for ``userBySlug``.
 
     A ``creator`` field names its user to every reader of the row. The profile
-    behind the name follows the same rule as ``userBySlug``.
+    behind the name needs this check.
     """
     from opencontractserver.users.services import UserService
 
-    if _is_self_view(user_obj, info) or UserService.check_user_visibility(
+    return _is_self_view(user_obj, info) or UserService.check_user_visibility(
         info.context.user, user_obj.pk, request=info.context
-    ):
+    )
+
+
+def _profile_only(user_obj: Any, info: Any, attr: str, default: Any = None) -> Any:
+    """Return ``user_obj.attr`` when the viewer may open that user's profile."""
+    if _can_open_profile(user_obj, info):
         return getattr(user_obj, attr, default)
     return default
 
@@ -331,8 +336,11 @@ def _resolve_UserType_reputation_global(root, info, **kwargs):
     to avoid N+1 queries. Falls back to database query for single-user
     lookups.
     """
+    # The leaderboard attaches this to visible profiles only.
     if hasattr(root, "_reputation_global") and root._reputation_global is not None:
         return root._reputation_global
+    if not _can_open_profile(root, info):
+        return 0
 
     from opencontractserver.conversations.models import UserReputation
 
@@ -350,11 +358,17 @@ def _resolve_UserType_reputation_for_corpus(root, info, corpus_id):
     """
     from opencontractserver.conversations.models import UserReputation
     from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.shared.services.authorization.standard import (
+        readable_rows,
+    )
     from opencontractserver.utils.ids import from_global_id
+
+    if not _can_open_profile(root, info):
+        return 0
 
     try:
         _, corpus_pk = from_global_id(corpus_id)
-        corpuses = BaseService.filter_visible(Corpus, info.context.user)
+        corpuses = readable_rows(Corpus, info.context.user)
         rep = UserReputation.objects.get(
             user=root, corpus__in=corpuses.filter(pk=corpus_pk)
         )

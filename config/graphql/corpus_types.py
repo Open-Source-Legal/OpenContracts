@@ -254,10 +254,17 @@ def _resolve_CorpusType_description_revisions(root, info):
 
 
 def _readable_description_revisions(root, info):
-    """As for any file, corpus READ covers the current version only."""
+    """As for any file, corpus READ covers the current version only.
+
+    The description belongs to the corpus, so its creator sees every version,
+    whoever wrote it.
+    """
     from opencontractserver.documents.models import Document
+    from opencontractserver.shared.services.authorization.roles import is_creator
 
     revisions = _resolve_CorpusType_description_revisions(root, info)
+    if is_creator(info.context.user, root):
+        return revisions
     readable = {root.readme_caml_document_id} | set(
         BaseService.filter_visible(Document, info.context.user)
         .filter(pk__in=[revision.pk for revision in revisions])

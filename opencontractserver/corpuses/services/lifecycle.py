@@ -40,8 +40,9 @@ logger = logging.getLogger(__name__)
 class DocumentLifecycleService(BaseService):
     """Soft-delete / restore / permanent-delete for documents in a corpus.
 
-    Read methods require corpus READ; soft-delete and permanent-delete
-    require corpus DELETE; restore requires corpus UPDATE.
+    Listing the trash requires corpus READ and document READ, and emptying it
+    covers the listed documents only. Soft-delete and permanent-delete require
+    corpus DELETE; restore requires corpus UPDATE and document READ.
     """
 
     @classmethod
@@ -305,10 +306,10 @@ class DocumentLifecycleService(BaseService):
         request: Any = None,
     ) -> tuple[int, str]:
         """
-        Permanently delete ALL soft-deleted documents in a corpus.
+        Permanently delete the documents that ``get_deleted_documents`` lists.
 
-        This empties the trash by permanently deleting all documents
-        that are currently soft-deleted.
+        Documents the user cannot read stay in the trash. The message says how
+        many.
 
         Args:
             user: User performing the deletion
@@ -318,8 +319,9 @@ class DocumentLifecycleService(BaseService):
             (deleted_count, error_message)
 
         Permissions:
-            Requires corpus DELETE permission
+            Requires corpus DELETE and, for each document, READ
         """
+        from opencontractserver.documents.models import DocumentPath
         from opencontractserver.documents.versioning import (
             permanently_delete_all_in_trash,
         )
@@ -334,13 +336,28 @@ class DocumentLifecycleService(BaseService):
         # Delegate to versioning module
         deleted_count, errors = permanently_delete_all_in_trash(corpus, user)
 
-        if errors:
-            error_msg = f"Deleted {deleted_count} documents with {len(errors)} errors: {'; '.join(errors[:3])}"
-            if len(errors) > 3:
-                error_msg += f" (and {len(errors) - 3} more)"
-            return deleted_count, error_msg
+        listed = cls.get_deleted_documents(user, corpus.pk, request=request)
+        unreadable = (
+            DocumentPath.objects.filter(corpus=corpus, is_current=True, is_deleted=True)
+            .exclude(pk__in=listed.values("pk"))
+            .values("document")
+            .distinct()
+            .count()
+        )
+        if not errors and not unreadable:
+            return deleted_count, ""
 
-        return deleted_count, ""
+        message = f"Deleted {deleted_count} documents"
+        if errors:
+            message += f" with {len(errors)} errors: {'; '.join(errors[:3])}"
+            if len(errors) > 3:
+                message += f" (and {len(errors) - 3} more)"
+        if unreadable:
+            message += (
+                f". {unreadable} document(s) stay in the trash because you cannot "
+                "read them"
+            )
+        return deleted_count, message
 
     @classmethod
     def empty_corpus(

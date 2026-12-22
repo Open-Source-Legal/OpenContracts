@@ -3814,7 +3814,7 @@ type RetryDocumentProcessing {
 Restore a soft-deleted document path within a corpus.
 
 Delegates to DocumentLifecycleService.restore_document() for:
-- Permission checking (corpus UPDATE permission)
+- Permission checking (corpus UPDATE and document READ)
 - Creating new DocumentPath with is_deleted=False
 """
 type RestoreDeletedDocument {
@@ -3852,9 +3852,9 @@ type PermanentlyDeleteDocument {
 }
 
 """
-Permanently delete ALL soft-deleted documents in a corpus (empty trash).
+Permanently delete the documents that a corpus's trash shows you (empty trash).
 
-This is IRREVERSIBLE and removes all documents currently in the corpus trash.
+This is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.
 
 Requires DELETE permission on the corpus.
 """
@@ -9598,7 +9598,7 @@ type Mutation {
   Restore a soft-deleted document path within a corpus.
 
   Delegates to DocumentLifecycleService.restore_document() for:
-  - Permission checking (corpus UPDATE permission)
+  - Permission checking (corpus UPDATE and document READ)
   - Creating new DocumentPath with is_deleted=False
   """
   restoreDeletedDocument(
@@ -9642,9 +9642,9 @@ type Mutation {
   ): PermanentlyDeleteDocument
 
   """
-  Permanently delete ALL soft-deleted documents in a corpus (empty trash).
+  Permanently delete the documents that a corpus's trash shows you (empty trash).
 
-  This is IRREVERSIBLE and removes all documents currently in the corpus trash.
+  This is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.
 
   Requires DELETE permission on the corpus.
   """

@@ -47,7 +47,7 @@ from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.base import BaseService
+from opencontractserver.shared.services.authorization.standard import readable_rows
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -55,7 +55,7 @@ logger = logging.getLogger(__name__)
 
 def _published(model):
     """Rows a signed-out reader can see. A preview never shows more than that."""
-    return BaseService.filter_visible(model, AnonymousUser())
+    return readable_rows(model, AnonymousUser())
 
 
 def _primary_key(value):
@@ -72,15 +72,12 @@ def _resolve_Query_og_corpus_metadata(root, info, user_slug, corpus_slug):
     requests/minute per IP to prevent abuse.
     """
     from django.contrib.auth import get_user_model
-    from django.db.models import Count
 
     User = get_user_model()
     try:
         user = User.objects.get(slug=user_slug)
-        # Use annotate to count documents via DocumentPath instead of M2M
         corpus = (
             _published(Corpus)
-            .annotate(doc_count=Count("document_paths"))
             .select_related("creator")
             .get(creator=user, slug=corpus_slug)
         )
@@ -94,7 +91,7 @@ def _resolve_Query_og_corpus_metadata(root, info, user_slug, corpus_slug):
             title=corpus.title,
             description=corpus.description or "",
             icon_url=icon_url,
-            document_count=corpus.doc_count,
+            document_count=corpus.document_count(),
             creator_name=corpus.creator.slug or redacted_handle(corpus.creator),
             is_public=True,
         )
@@ -227,7 +224,7 @@ def q_og_document_in_corpus_metadata(
 def _resolve_Query_og_thread_metadata(root, info, user_slug, corpus_slug, thread_id):
     """Public OG metadata for discussion thread - no auth required."""
     from django.contrib.auth import get_user_model
-    from django.db.models import Count
+    from django.db.models import Count, Q
 
     User = get_user_model()
     try:
@@ -237,7 +234,13 @@ def _resolve_Query_og_thread_metadata(root, info, user_slug, corpus_slug, thread
         # Use annotate to avoid N+1 query for message count
         thread = (
             ConversationService.get_threads_for_corpus(AnonymousUser(), corpus.pk)
-            .annotate(msg_count=Count("chat_messages", distinct=True))
+            .annotate(
+                msg_count=Count(
+                    "chat_messages",
+                    filter=Q(chat_messages__deleted_at__isnull=True),
+                    distinct=True,
+                )
+            )
             .select_related("creator")
             .get(pk=_primary_key(thread_id))
         )
