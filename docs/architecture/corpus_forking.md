@@ -45,7 +45,8 @@ The mutation and utility paths must stay in sync on what they collect — see
    user, private, titled "[FORK] …", parent_id=source.pk, without the
    source's label set (the task copies it), votes, README, memory or
    corpus-scoped agent.
-4. Deleting the source later only clears parent_id; the fork stays.
+4. Deleting the source only clears parent_id; the fork stays. If the source
+   is gone before the task exports it, the fork ends with error=True.
 5. Caller dispatches fork_corpus.si(...) via transaction.on_commit so the
    new shell is visible when the task starts.
 6. fork_corpus runs inside transaction.atomic() and clones in order:

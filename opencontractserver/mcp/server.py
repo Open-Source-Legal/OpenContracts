@@ -35,6 +35,7 @@ import jsonschema
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.exceptions import (
+    MultipleObjectsReturned,
     ObjectDoesNotExist,
     PermissionDenied,
     ValidationError,
@@ -995,7 +996,13 @@ async def _on_read_resource(
         if corpus_slug is not None and corpus_slug != URIParser.corpus_of(params.uri):
             raise ValueError(f"{params.uri} is not a resource of '{corpus_slug}'")
         text = await read_resource_handler(params.uri)
-    except (ValueError, PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
+    except (
+        ValueError,
+        PermissionDenied,
+        ValidationError,
+        ObjectDoesNotExist,
+        MultipleObjectsReturned,
+    ) as e:
         raise MCPError(INVALID_PARAMS, str(e)) from e
     return ReadResourceResult(
         contents=[
@@ -1704,9 +1711,12 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
     ) -> ListResourcesResult:
         """List concrete resources visible to the caller in this scoped corpus."""
         # Use sync_to_async since this queries the database
-        resources = await sync_to_async(get_scoped_resource_definitions)(
-            corpus_slug, user=_mcp_user.get()
-        )
+        try:
+            resources = await sync_to_async(get_scoped_resource_definitions)(
+                corpus_slug, user=_mcp_user.get()
+            )
+        except MultipleObjectsReturned as e:
+            raise MCPError(INVALID_PARAMS, str(e)) from e
         return ListResourcesResult(resources=resources)
 
     async def call_tool(name: str, arguments: dict) -> list[TextContent]:

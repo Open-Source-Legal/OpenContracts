@@ -54,24 +54,31 @@ class CorpusService(BaseService):
         """The corpus that ``slug`` means to ``user``.
 
         A slug is unique per creator, so several visible corpuses can share one.
-        The user's own comes first, then the one that had the slug first.
+        The user's own comes first. Other people's are never chosen between,
+        because any owner can take a slug that is in use elsewhere.
 
         Raises:
             Corpus.DoesNotExist: No corpus with this slug is visible to ``user``.
+            Corpus.MultipleObjectsReturned: Several are, and none is their own.
         """
         from opencontractserver.corpuses.models import Corpus
 
-        own = Case(When(creator_id=getattr(user, "pk", None), then=0), default=1)
-        corpus = (
+        user_id = getattr(user, "pk", None)
+        own = Case(When(creator_id=user_id, then=0), default=1)
+        matches = (
             cls.filter_visible(Corpus, user)
             .filter(slug=slug)
             .select_related("label_set")
-            .order_by(own, "pk")
-            .first()
+            .order_by(own, "pk")[:2]
         )
-        if corpus is None:
+        if not matches:
             raise Corpus.DoesNotExist("Corpus matching query does not exist.")
-        return corpus
+        if len(matches) > 1 and matches[0].creator_id != user_id:
+            raise Corpus.MultipleObjectsReturned(
+                f"Several corpuses share the slug '{slug}', so it does not say "
+                "which one is meant. One of their owners has to change it."
+            )
+        return matches[0]
 
     @classmethod
     def update_description(
@@ -421,6 +428,7 @@ class CorpusService(BaseService):
         fork.created = timezone.now()
         fork.readme_caml_document = None
         fork.memory_document = None
+        fork.label_set = None  # ``fork_corpus`` installs a copy.
         if (
             fork.default_agent is not None
             and fork.default_agent.scope != AgentConfiguration.SCOPE_GLOBAL
@@ -434,8 +442,6 @@ class CorpusService(BaseService):
         set_permissions_for_obj_to_user(
             user, fork, [PermissionTypes.CRUD], request=request
         )
-        # The saved row names the source's set until the task installs a copy.
-        fork.label_set = None
         return fork
 
     @classmethod

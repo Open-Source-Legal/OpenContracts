@@ -309,7 +309,9 @@ def _preferred_authority_document(user, key: str, **meta: str) -> Document | Non
     ``custom_meta`` is open to anyone who can edit a document, so a match alone
     doesn't say whose text it is. In order of preference: a document in the
     corpus that the namespace registry binds to the key's prefix, one that
-    ``user`` created, then any other. Within each, the oldest.
+    ``user`` created, then any other. Within each, the oldest. A document in a
+    fork is not counted as the user's own, because it is a private copy of a
+    text that others may be able to open at its source.
     """
     from opencontractserver.annotations.models import AuthorityNamespace
 
@@ -328,7 +330,11 @@ def _preferred_authority_document(user, key: str, **meta: str) -> Document | Non
         .order_by(
             Case(
                 When(path_records__corpus__in=registered, then=0),
-                When(creator_id=getattr(user, "pk", None), then=1),
+                When(
+                    creator_id=getattr(user, "pk", None),
+                    path_records__corpus__parent=None,
+                    then=1,
+                ),
                 default=2,
             ),
             "id",
@@ -399,7 +405,7 @@ def find_authority_target(canonical_key: str, user) -> Document | None:
     # ``exchange-act``, emitted by the popular-name grammar for "the Exchange
     # Act") references the WHOLE body of law. Authority corpora hold one
     # document per section and no section-less "whole act" document, so resolve
-    # such a citation to a representative section — the lowest-id current
+    # such a citation to a representative section — the preferred current
     # document carrying that authority — so a whole-act citation links into the
     # existing corpus instead of stranding as a wanted/unsupported frontier
     # entry. Scoped to colon-less keys: a section-precise citation we don't hold
@@ -596,7 +602,7 @@ class AuthorityCorpusBootstrapper:
             # while its key does not, passing the new heading lands the content
             # at a NEW path and leaves the previous document current. Both then
             # carry the same ``custom_meta.canonical_key``, and
-            # ``find_authority_target`` orders by id and takes the first — so
+            # ``find_authority_target`` takes the oldest within a corpus — so
             # the SUPERSEDED document wins and every citation to that key
             # silently resolves to stale text. Observed on a real pack rebuild:
             # 21 of 21 USML categories reported "created" rather than "updated"
