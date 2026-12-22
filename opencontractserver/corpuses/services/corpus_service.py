@@ -159,6 +159,8 @@ class CorpusService(BaseService):
             # current one.
             require_update=False,
         )
+        if not cls.user_has(doc, user, PermissionTypes.CRUD):
+            set_permissions_for_obj_to_user(user, doc, [PermissionTypes.CRUD])
         cls.log_action("Updated description for", corpus, user)
         return ServiceResult.success(doc)
 

@@ -59,8 +59,8 @@ def create_or_update_text_document(
             version of the) document.
         folder_id: Optional CorpusFolder ID inside the same corpus. Same-titled
             documents in different folders are separate documents. When omitted,
-            a document with this title is updated wherever it lives, otherwise
-            a new one is created at the corpus root.
+            a document with this title that the author may update is updated
+            wherever it lives, otherwise a new one is created at the corpus root.
         file_type: MIME type. Must be one of ``TEXT_MIMETYPES``.
 
     Returns:
@@ -152,11 +152,12 @@ def create_or_update_text_document(
             corpus, folder, filename, user
         )
     else:
-        path = CorpusPathService.resolve_named_update_path(corpus, filename, user)
+        path = CorpusPathService.resolve_named_update_path(
+            corpus, filename, user, title
+        )
 
     # Apply the same quota check that DocumentService.create_document enforces.
-    # Every version-up creates a new Document row (sharing the version tree),
-    # so capped users hit the limit on either path; we charge both.
+    # A new version counts like a new document, against whoever adds it.
     can_upload, quota_error = DocumentService.check_user_upload_quota(user)
     if not can_upload:
         raise ValueError(quota_error)

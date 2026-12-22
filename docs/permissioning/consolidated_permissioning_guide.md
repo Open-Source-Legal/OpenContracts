@@ -464,9 +464,9 @@ Publication checks the current paths before queueing work and again inside the t
 
 #### New Versions of a Document
 
-Uploading over a path and restoring an earlier version both replace the document there. Either takes UPDATE on the corpus and on the document being replaced (`authorization/corpuses.py::can_replace_document`). Restoring also takes READ on the version being restored.
+Uploading over a path and restoring an earlier version both replace the document there. Either takes UPDATE on the corpus and on the document being replaced (`authorization/corpuses.py::can_replace_document`). The creator of the first version may always replace it, given UPDATE on the corpus. Restoring also takes READ on the version being restored.
 
-The new version keeps the creator and the grants of the document it replaces. The person who added it is recorded on its path, and version history shows them (`DocumentVersionService.get_contributors`). An upload that only names a file gets a path of its own when that name belongs to a document the uploader may not update. An explicit path is refused instead.
+The new version belongs to the creator of the first version and keeps the grants of the document it replaces. It is public only if its corpus is, or if the upload asks for it. The person who added it is recorded on its path. Version history shows them (`DocumentVersionService.get_contributors`), and it counts against their usage cap (`DocumentService.uploaded_by`). An upload that only names a file gets a path of its own when that name belongs to a document the uploader may not replace, and the next one with the same title updates that document. An explicit path is refused instead.
 
 #### DocumentRelationship (Inherited Permissions)
 

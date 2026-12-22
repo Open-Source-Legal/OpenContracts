@@ -19,7 +19,7 @@ from typing import Any, Optional
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Exists, OuterRef
 
 from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization.corpuses import (
@@ -100,25 +100,40 @@ class DocumentVersionService(BaseService):
         return result
 
     @staticmethod
-    def get_contributors(user, documents) -> dict[int, Any]:
-        """Who put each version in place, as the corpora ``user`` can read tell it.
+    def introducing_paths():
+        """The first path of each document. Its creator is who added that version."""
+        from opencontractserver.documents.models import DocumentPath
 
-        A version keeps the creator of the document it replaces, so the person
-        who uploaded or restored it is on the path node that introduced it.
+        earlier = DocumentPath.objects.filter(
+            document_id=OuterRef("document_id"), pk__lt=OuterRef("pk")
+        )
+        return DocumentPath.objects.filter(~Exists(earlier))
+
+    @classmethod
+    def get_contributor(cls, document):
+        """Who added this version, for the system rather than for a viewer."""
+        path = (
+            cls.introducing_paths()
+            .filter(document_id=document.id)
+            .select_related("creator")
+            .first()
+        )
+        return path.creator if path else document.creator
+
+    @classmethod
+    def get_contributors(cls, user, documents) -> dict[int, Any]:
+        """Who put each version in place, as the corpora ``user`` can read tell it.
 
         Returns:
             ``{document_id: user}`` with a fallback on the document's creator.
         """
         from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import DocumentPath
 
         introduced_by = {document.pk: document.creator for document in documents}
         paths = (
-            DocumentPath.objects.filter(
-                document__in=introduced_by, corpus__in=readable_rows(Corpus, user)
-            )
+            cls.introducing_paths()
+            .filter(document__in=introduced_by, corpus__in=readable_rows(Corpus, user))
             .select_related("creator")
-            .order_by("-created")
         )
         introduced_by.update((path.document_id, path.creator) for path in paths)
         return introduced_by

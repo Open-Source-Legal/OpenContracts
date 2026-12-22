@@ -41,6 +41,7 @@ from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
+    version_tree_owner_id,
 )
 
 if TYPE_CHECKING:
@@ -286,10 +287,10 @@ def add_version(
     an earlier version both end here, inside the caller's transaction, with
     ``current_path`` locked and ``can_replace_document`` checked.
 
-    The new version is still the document it replaces: it keeps the creator and
-    the grants, and only the path node records ``user``. It is public because its
-    corpus is, or because the caller asked for it; the flag of the version it
-    replaces was a decision about other content.
+    The new version is still the document it replaces: it belongs to the creator
+    of the first version and keeps the grants, and only the path node records
+    ``user``. It is public because its corpus is, or because the caller asked for
+    it; the flag of the version it replaces was a decision about other content.
     """
     from opencontractserver.utils.permissioning import copy_grants
 
@@ -303,7 +304,7 @@ def add_version(
         parent=old_doc,
         is_current=True,
         is_public=corpus.is_public or is_public,
-        creator_id=old_doc.creator_id,
+        creator_id=version_tree_owner_id(old_doc),
     )
     copy_grants(old_doc, new_doc)
 
@@ -497,12 +498,9 @@ def import_document(
                         continue
                     incoming = doc_kwargs[field_name]
                     if field_name == "is_public":
-                        # Match the normal create/version-up visibility
-                        # invariant: importing metadata must never make a
-                        # document in a public corpus private, nor silently
-                        # downgrade an already-public document. Unpublishing
-                        # is an explicit permission operation, not an ingest
-                        # side effect.
+                        # Unlike a new version, this is still the content that
+                        # was published. Importing its metadata again never
+                        # unpublishes it.
                         incoming = corpus.is_public or old_doc.is_public or incoming
                     if getattr(old_doc, field_name) != incoming:
                         setattr(old_doc, field_name, incoming)
@@ -611,7 +609,9 @@ def import_document(
                     **{
                         k: v
                         for k, v in doc_kwargs.items()
-                        if k not in ("ingestion_run", "ingestion_run_id")
+                        # A slug is taken from the names of the owner, who
+                        # needn't be the uploader. A version gets its own.
+                        if k not in ("ingestion_run", "ingestion_run_id", "slug")
                     },
                     "file_type": file_type,
                     "pdf_file": effective_pdf_file,

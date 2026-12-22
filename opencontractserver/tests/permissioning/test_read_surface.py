@@ -220,16 +220,17 @@ class DescriptionHistoryTests(ReadSurfaceCase):
                 )
 
     def test_corpus_creator_sees_versions_written_by_others(self):
-        for user, body in ((self.reader, "Theirs"), (self.owner, "Mine")):
-            with self.captureOnCommitCallbacks(execute=True):
-                import_document(
-                    corpus=self.corpus,
-                    path=CAML_ARTICLE_TITLE,
-                    content=body.encode(),
-                    user=user,
-                    file_type=MARKDOWN_MIME_TYPE,
-                    title=CAML_ARTICLE_TITLE,
-                )
+        with self.captureOnCommitCallbacks(execute=True):
+            import_document(
+                corpus=self.corpus,
+                path=CAML_ARTICLE_TITLE,
+                content=b"Theirs",
+                user=self.reader,
+                file_type=MARKDOWN_MIME_TYPE,
+                title=CAML_ARTICLE_TITLE,
+            )
+        with self.captureOnCommitCallbacks(execute=True):
+            CorpusService.update_description(self.owner, self.corpus, "Mine")
         # A version from before the corpus was public.
         Document.objects.filter(creator=self.reader).update(is_public=False)
         rows = execute_as(

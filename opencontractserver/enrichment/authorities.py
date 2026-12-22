@@ -36,6 +36,7 @@ from opencontractserver.enrichment.authority_sources import (
     SourceRelationship,
 )
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
 
@@ -603,27 +604,40 @@ class AuthorityCorpusBootstrapper:
                     continue
 
             # Route the write at the EXISTING document when we have one, by
-            # passing its title. ``create_or_update_text_document`` derives the
-            # corpus path from the title, so if a section's heading changes
-            # while its key does not, passing the new heading lands the content
-            # at a NEW path and leaves the previous document current. Both then
-            # carry the same ``custom_meta.canonical_key``, and
-            # ``find_authority_target`` takes the oldest within a corpus — so
+            # passing its path. ``create_or_update_text_document`` derives a path
+            # from the title and what the user can replace, so if a section's
+            # heading changes while its key does not, or someone else imported it
+            # last, the content lands at a NEW path and leaves the previous
+            # document current. Both then carry the same
+            # ``custom_meta.canonical_key``, and ``find_authority_target`` takes
+            # the oldest within a corpus — so
             # the SUPERSEDED document wins and every citation to that key
             # silently resolves to stale text. Observed on a real pack rebuild:
             # 21 of 21 USML categories reported "created" rather than "updated"
             # and kept serving their previous bodies. Version up instead, then
             # rename the new version to the new heading.
-            out = create_or_update_text_document(
-                corpus_id=corpus.id,
-                # ``Document.title`` is nullable, so fall back to the heading
-                # rather than passing None into a str parameter.
-                title=(existing.title if existing is not None else None) or sec.heading,
-                content=sec.text,
-                author_id=creator_id,
-                description=f"Authority text for {sec.key}"
-                + (f" (source: {sec.source_url})" if sec.source_url else ""),
+            description = f"Authority text for {sec.key}" + (
+                f" (source: {sec.source_url})" if sec.source_url else ""
             )
+            if existing is not None:
+                document, status, _ = corpus.import_content(
+                    content=sec.text.encode("utf-8"),
+                    user=user,
+                    path=self._live_path(existing, corpus),
+                    file_type="text/plain",
+                    title=existing.title,
+                    description=description,
+                    require_update=False,
+                )
+                out = {"document_id": document.id, "status": status}
+            else:
+                out = create_or_update_text_document(
+                    corpus_id=corpus.id,
+                    title=sec.heading,
+                    content=sec.text,
+                    author_id=creator_id,
+                    description=description,
+                )
             self._stamp_key(out["document_id"], sec, aliases, title=sec.heading)
             document_ids.append(out["document_id"])
             if out["status"] == "created":
@@ -697,15 +711,7 @@ class AuthorityCorpusBootstrapper:
         )
 
         existing = self._find_by_key(user, corpus, record.canonical_key)
-        current_path = None
-        if existing is not None:
-            current_path = (
-                existing.path_records.filter(
-                    corpus=corpus, is_current=True, is_deleted=False
-                )
-                .order_by("id")
-                .first()
-            )
+        current_path = self._live_path(existing, corpus) if existing else None
 
         extension = {
             "application/pdf": ".pdf",
@@ -722,7 +728,7 @@ class AuthorityCorpusBootstrapper:
             f"{record.canonical_key}--{record.source_identifier}{extension}"
         )
         path = (
-            current_path.path
+            current_path
             if current_path is not None
             else f"{DEFAULT_DOCUMENT_PATH_PREFIX}/authorities/{stable_name}"
         )
@@ -1133,6 +1139,11 @@ class AuthorityCorpusBootstrapper:
             .filter(title=title)
             .first()
         )
+
+    @staticmethod
+    def _live_path(document: Document, corpus: Corpus) -> str | None:
+        paths = active_paths(corpus.pk).filter(document=document).order_by("id")
+        return paths.values_list("path", flat=True).first()
 
     @staticmethod
     def _stamp_key(

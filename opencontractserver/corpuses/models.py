@@ -1111,7 +1111,10 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                     )
                 else:
                     path = CorpusPathService.resolve_default_import_path(
-                        self, safe_filename, user  # type: ignore[arg-type]
+                        self,
+                        safe_filename,
+                        user,  # type: ignore[arg-type]
+                        doc_kwargs.get("title"),
                     )
             else:
                 path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/doc_{uuid.uuid4().hex[:8]}"
