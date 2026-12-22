@@ -68,6 +68,19 @@ class DocumentService:
     # DOCUMENT CREATION
     # =========================================================================
 
+    @staticmethod
+    def count_toward_quota(user: User) -> int:
+        """How many documents ``user`` has, as far as their usage cap goes.
+
+        A corpus's shared memory is stored as a document of the corpus owner,
+        who neither uploaded it nor sees it among their documents.
+        """
+        from opencontractserver.documents.models import Document
+
+        return Document.objects.filter(
+            creator=user, memory_for_corpus__isnull=True
+        ).count()
+
     @classmethod
     def check_user_upload_quota(
         cls,
@@ -85,9 +98,7 @@ class DocumentService:
         if not user.is_usage_capped:
             return True, ""
 
-        from opencontractserver.documents.models import Document
-
-        current_count = Document.objects.filter(creator=user).count()
+        current_count = cls.count_toward_quota(user)
         cap = getattr(settings, "USAGE_CAPPED_USER_DOC_CAP_COUNT", 10)
 
         if current_count >= cap:

@@ -150,6 +150,9 @@ const HistoryList = styled.ol`
   }
 `;
 
+const SAVED_BUT_NOT_REFRESHED =
+  "Your change was saved, but it could not be loaded again. Reload the page to see it.";
+
 const COPY = {
   personal: {
     title: "Your private notes",
@@ -261,9 +264,11 @@ const MemorySection: React.FC<MemorySectionProps> = ({
           baseVersion: draft.baseVersion,
         },
       });
-      const latest = await reload();
+      // The answer to the save stands whether or not this refresh works.
+      const latest = await reload().catch(() => null);
       if (data?.updateCorpusMemory.ok) {
         stopEditing();
+        if (!latest) setError(SAVED_BUT_NOT_REFRESHED);
         return;
       }
       // Keep the text. If the memory changed underneath it, the message says
@@ -276,6 +281,10 @@ const MemorySection: React.FC<MemorySectionProps> = ({
       setSaving(false);
     }
   };
+
+  const errorMessage = error && (
+    <ErrorMessage style={{ marginTop: "0.75rem" }}>{error}</ErrorMessage>
+  );
 
   return (
     <section aria-label={title}>
@@ -309,11 +318,7 @@ const MemorySection: React.FC<MemorySectionProps> = ({
             disabled={saving}
             onChange={(e) => setDraft({ ...draft, text: e.target.value })}
           />
-          {error && (
-            <ErrorMessage style={{ marginTop: "0.75rem" }}>
-              {error}
-            </ErrorMessage>
-          )}
+          {errorMessage}
           <Actions>
             <Button variant="primary" size="sm" onClick={save} loading={saving}>
               Save
@@ -329,13 +334,16 @@ const MemorySection: React.FC<MemorySectionProps> = ({
           </Actions>
         </>
       ) : (
-        <MemoryBody>
-          {memory.content ? (
-            <SafeMarkdown>{memory.content}</SafeMarkdown>
-          ) : (
-            <Quiet>Nothing recorded yet.</Quiet>
-          )}
-        </MemoryBody>
+        <>
+          <MemoryBody>
+            {memory.content ? (
+              <SafeMarkdown>{memory.content}</SafeMarkdown>
+            ) : (
+              <Quiet>Nothing recorded yet.</Quiet>
+            )}
+          </MemoryBody>
+          {errorMessage}
+        </>
       )}
 
       {/* The server gives the history only to people who can edit. */}

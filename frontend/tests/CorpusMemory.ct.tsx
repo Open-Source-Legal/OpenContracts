@@ -109,6 +109,45 @@ test.describe("CorpusMemory", () => {
     await expect(mine.getByRole("textbox")).toBeEnabled();
   });
 
+  test("a save is not reported as failed when only the refresh fails", async ({
+    mount,
+    page,
+  }) => {
+    await mount(<CorpusMemoryTestWrapper personal="- Old" failing="refresh" />);
+    const mine = page.getByRole("region", { name: "Your private notes" });
+    await mine.getByRole("button", { name: /^Edit/ }).click();
+    await mine.getByRole("textbox").fill("- New");
+    await mine.getByRole("button", { name: "Save" }).click();
+
+    await expect(mine.getByText("Your change was saved")).toBeVisible();
+    await expect(mine.getByRole("textbox")).toBeHidden();
+    await expect(mine.getByText("Network down")).toBeHidden();
+  });
+
+  test("a refusal is still explained when the refresh after it fails", async ({
+    mount,
+    page,
+  }) => {
+    await mount(
+      <CorpusMemoryTestWrapper
+        personal="- Old"
+        agentAddsFirst="- Learned"
+        failing="refresh"
+      />
+    );
+    const mine = page.getByRole("region", { name: "Your private notes" });
+    await mine.getByRole("button", { name: /^Edit/ }).click();
+    await mine.getByRole("textbox").fill("- Mine");
+    // The unseen change is never adopted, so a second try is refused as well.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await mine.getByRole("button", { name: "Save" }).click();
+      await expect(
+        mine.getByText("This memory changed while you were editing.")
+      ).toBeVisible();
+      await expect(mine.getByRole("textbox")).toHaveValue("- Mine");
+    }
+  });
+
   test("the shared history names people and marks what agents wrote", async ({
     mount,
     page,

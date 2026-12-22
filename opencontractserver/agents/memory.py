@@ -47,6 +47,7 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_SECTION_QUERY_PATTERNS,
     PERSONAL_MEMORY_INJECTION_PREFIX,
 )
+from opencontractserver.constants.context_guardrails import CHARS_PER_TOKEN_ESTIMATE
 from opencontractserver.constants.document_processing import MARKDOWN_MIME_TYPE
 from opencontractserver.llms.context_guardrails import estimate_token_count
 from opencontractserver.utils.files import read_field_file_text
@@ -90,7 +91,14 @@ def _build_empty_memory(corpus_id: int) -> str:
     )
 
 
-_FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*\n", flags=re.DOTALL)
+# The template's own block and nothing else. People may start their text with a
+# ``---`` rule, so any other line between two of them is theirs. Each line can
+# match in one way only, which keeps the match linear in the length of the text.
+_FRONTMATTER = re.compile(
+    r"\A---[ \t\r]*\n"
+    r"(?:(?:version|corpus_id|last_curated|curation_count):.*\n)+"
+    r"---[ \t\r]*\n"
+)
 # A section heading with nothing under it but the template's placeholder.
 _EMPTY_SECTION = re.compile(
     rf"^## .*\n\s*(?:{re.escape(MEMORY_EMPTY_COLLECTION_PLACEHOLDER)}"
@@ -173,15 +181,28 @@ def _get_or_create_document(corpus: Corpus, user: Any) -> Document:
     return doc
 
 
+class MemoryUnreadable(Exception):
+    """Storage failed to return a memory. Shown to people, so it says no more."""
+
+    def __init__(self) -> None:
+        super().__init__("This memory could not be read. Try again later.")
+
+
 async def read_memory_content(corpus: Corpus, owner_id: Any = None) -> str:
     """Async form of ``read_memory``."""
     return await database_sync_to_async(read_memory)(corpus, owner_id)
 
 
-def read_memory(corpus: Corpus, owner_id: Any = None) -> str:
+def read_memory(corpus: Corpus, owner_id: Any = None, *, strict: bool = False) -> str:
     """Read a memory as text: shared, or ``owner_id``'s personal one.
 
-    Returns empty string if that memory does not exist or has no content.
+    Returns empty string if that memory does not exist or has no content. An
+    agent works without a memory that storage fails to return, so that counts
+    as empty too, unless ``strict``: a person must not be shown an empty memory
+    to edit while the real one still exists.
+
+    Raises:
+        MemoryUnreadable: ``strict``, and storage failed.
     """
     if owner_id is not None:
         from opencontractserver.agents.models import CorpusUserMemory
@@ -193,15 +214,28 @@ def read_memory(corpus: Corpus, owner_id: Any = None) -> str:
         return ""
     try:
         return _read_document(corpus.memory_document)
-    except Exception:
+    except Exception as exc:
         logger.warning("Failed to read memory document for corpus %s", corpus.id)
+        if strict:
+            raise MemoryUnreadable from exc
         return ""
 
 
 def _read_document(doc: Document) -> str:
     if not doc.txt_extract_file:
         return ""
-    return read_field_file_text(doc.txt_extract_file, errors="ignore")
+    try:
+        return read_field_file_text(doc.txt_extract_file, errors="ignore")
+    except FileNotFoundError:
+        # Each write stores a new file and deletes the one before it, so a
+        # ``doc`` loaded earlier can name a file that is gone.
+        missing = doc.txt_extract_file.name
+        doc.refresh_from_db(fields=["txt_extract_file"])
+        if doc.txt_extract_file.name != missing:
+            return _read_document(doc)
+        # The text is lost. Counting it as empty lets people write a new one.
+        logger.error("Memory file %s is missing from storage", missing)
+        return ""
 
 
 async def update_memory_content(
@@ -284,7 +318,6 @@ def write_memory(
 
         content = new_content(current) if callable(new_content) else new_content
 
-        # Recorded first: replacing the document's file cannot be rolled back.
         before, after = memory_text(current), memory_text(content)
         if before != after:
             CorpusMemoryRevision.objects.create(
@@ -299,16 +332,24 @@ def write_memory(
             personal.content = content
             personal.save(update_fields=["content", "modified"])
         elif locked_doc is not None:
-            # Free the old storage file when it's safe to do so. The
-            # primitive returns False (without deleting) when the blob is
-            # shared with a sibling Document (e.g. a corpus-isolated copy
-            # created via Corpus.add_document) — see issue #1464.
-            locked_doc.safe_delete_field_blob("txt_extract_file")
+            # The old file is all there is if this write fails or is rolled
+            # back, so it is freed only once the new one is committed.
+            replaced = DocumentModel(
+                pk=locked_doc.pk, txt_extract_file=locked_doc.txt_extract_file.name
+            )
             locked_doc.txt_extract_file.save(
                 MEMORY_DOCUMENT_FILENAME,
                 ContentFile(content.encode("utf-8")),
                 save=True,
             )
+            # Keeps a file that a sibling Document shares (e.g. a
+            # corpus-isolated copy created via Corpus.add_document) — see
+            # issue #1464.
+            transaction.on_commit(
+                lambda: replaced.safe_delete_field_blob("txt_extract_file"),
+                robust=True,
+            )
+            corpus.memory_document = doc = locked_doc
 
     logger.info(
         "Updated %s memory of corpus %s",
@@ -437,19 +478,29 @@ def _fit_sections_to_budget(sections: list[str], budget: int) -> str:
 def _trim_section_to_budget(section: str, budget: int) -> str:
     """Keep a section's header and as many of its newest lines as fit.
 
-    Insights are appended, so the newest are last. The newest line is kept
-    even when it alone is over budget: lines a curation run writes are capped
-    at ``MEMORY_INSIGHT_MAX_LENGTH``, and a longer one was written by hand.
+    Insights are appended, so the newest are last. The header, and the newest
+    line when it alone is over budget, are cut to what fits: people may write
+    lines of any length.
     """
     header, _, body = section.partition("\n")
+    if not header.startswith("## "):
+        header, body = "", section
+    header = _cut_to_budget(header, budget)
+    budget -= estimate_token_count(header)
     kept: list[str] = []
     for line in reversed([ln for ln in body.split("\n") if ln.strip()]):
         cost = estimate_token_count(line)
-        if kept and cost > budget:
+        if cost > budget:
+            if not kept:
+                kept.append(_cut_to_budget(line, budget))
             break
         kept.append(line)
         budget -= cost
-    return "\n".join([header, "", *reversed(kept)])
+    return "\n".join([header, "", *reversed(kept)]).strip()
+
+
+def _cut_to_budget(line: str, budget: int) -> str:
+    return line[: int(max(budget, 0) * CHARS_PER_TOKEN_ESTIMATE)]
 
 
 def format_memory_for_prompt(memory_content: str, personal: bool = False) -> str:
@@ -622,9 +673,10 @@ def apply_curation(
     Args:
         current_content: The current memory markdown.
         plan: The changes to make, from ``plan_curation``.
-        max_section_insights: When set, each section keeps at most this many
-            insights and the oldest are dropped. Used for personal memory,
-            which grows with every chat. Shared memory is not pruned.
+        max_section_insights: When set, a section that new insights take past
+            this many drops as many of its oldest, but never more than were
+            added: a longer list is one its owner wrote. Used for personal
+            memory, which grows with every chat. Shared memory is not pruned.
 
     Returns:
         The updated memory content.
@@ -660,8 +712,10 @@ def apply_curation(
             section_end = _find_section_end(result, marker)
             insert_text = "\n" + "\n".join(patterns) + "\n"
             result = result[:section_end] + insert_text + result[section_end:]
-        if max_section_insights is not None:
-            result = _keep_newest_insights(result, marker, max_section_insights)
+            if max_section_insights is not None:
+                result = _make_room_for_insights(
+                    result, marker, len(patterns), max_section_insights
+                )
 
     # Update frontmatter timestamps
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -768,8 +822,10 @@ def _find_section_end(content: str, section_header: str) -> int:
     return next_section
 
 
-def _keep_newest_insights(content: str, section_header: str, limit: int) -> str:
-    """Drop the oldest insights of a section beyond ``limit``.
+def _make_room_for_insights(
+    content: str, section_header: str, added: int, limit: int
+) -> str:
+    """Drop a section's oldest insights beyond ``limit``, at most ``added``.
 
     Insights are appended, so the oldest are first. Lines that are not
     insights are left alone.
@@ -780,7 +836,8 @@ def _keep_newest_insights(content: str, section_header: str, limit: int) -> str:
     section_end = _find_section_end(content, section_header)
     body = content[header.end() : section_end].split("\n")
     insight_lines = [i for i, line in enumerate(body) if line.startswith("- ")]
-    dropped = set(insight_lines[: max(len(insight_lines) - limit, 0)])
+    excess = min(len(insight_lines) - limit, added)
+    dropped = set(insight_lines[: max(excess, 0)])
     if not dropped:
         return content
     kept = "\n".join(line for i, line in enumerate(body) if i not in dropped)

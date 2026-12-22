@@ -16,6 +16,7 @@ can edit a memory see its history.
 from __future__ import annotations
 
 import hashlib
+import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -37,12 +38,15 @@ if TYPE_CHECKING:
     from opencontractserver.agents.models import CorpusMemoryRevision
     from opencontractserver.corpuses.models import Corpus
 
+logger = logging.getLogger(__name__)
+
 NOT_EDITABLE = "Memory not found or you do not have permission to edit it."
 TOO_LONG = f"A memory can hold at most {MEMORY_MAX_LENGTH:,} characters."
 CHANGED_MEANWHILE = (
     "This memory changed while you were editing. Save again to replace the newer "
     "version with yours, or cancel to see it."
 )
+NOT_SAVED = "This memory could not be saved. Try again later."
 
 
 class _ChangedMeanwhile(Exception):
@@ -85,6 +89,9 @@ class CorpusMemoryService(BaseService):
 
         ``None`` when the user cannot read the corpus, and for the personal
         memory of a visitor without an account.
+
+        Raises:
+            MemoryUnreadable: Storage failed to return the shared memory.
         """
         from opencontractserver.corpuses.models import Corpus
 
@@ -95,7 +102,7 @@ class CorpusMemoryService(BaseService):
         return CorpusMemory(
             corpus=corpus,
             owner_id=owner_id,
-            content=memory_text(read_memory(corpus, owner_id)),
+            content=memory_text(read_memory(corpus, owner_id, strict=True)),
             can_edit=personal or cls.can_edit_shared(user, corpus, request=request),
         )
 
@@ -120,9 +127,15 @@ class CorpusMemoryService(BaseService):
         memory = cls.get_memory(user, corpus_pk, personal=personal, request=request)
         if memory is None or not memory.can_edit:
             return ServiceResult.failure(NOT_EDITABLE)
-        text = memory_text(content)
-        if len(text) > MEMORY_MAX_LENGTH:
+        # Before any other refusal, or the person would not learn of the change
+        # and could overwrite it with their next try.
+        if memory.version != base_version:
+            return ServiceResult.failure(CHANGED_MEANWHILE)
+        # Agents add to shared memory without this limit. One that is over it
+        # can still be corrected, as long as it does not grow.
+        if len(content) > max(MEMORY_MAX_LENGTH, len(memory.content)):
             return ServiceResult.failure(TOO_LONG)
+        text = memory_text(content)
 
         def _replaced(current: str) -> str:
             if _version(memory_text(current)) != base_version:
@@ -133,6 +146,10 @@ class CorpusMemoryService(BaseService):
             write_memory(memory.corpus, _replaced, user, memory.owner_id)
         except _ChangedMeanwhile:
             return ServiceResult.failure(CHANGED_MEANWHILE)
+        except OSError:
+            # The error names the file on the server, which is not theirs to see.
+            logger.exception("Could not save a memory of corpus %s", corpus_pk)
+            return ServiceResult.failure(NOT_SAVED)
         cls.log_action("Edited memory of", memory.corpus, user, personal=personal)
         return ServiceResult.success(
             CorpusMemory(memory.corpus, memory.owner_id, text, can_edit=True)
