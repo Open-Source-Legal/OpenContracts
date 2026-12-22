@@ -2,6 +2,7 @@
 Tests for core agent components: AgentConfig, Contexts, and CoreConversationManager.
 """
 
+from contextlib import aclosing
 from unittest.mock import MagicMock, patch
 
 from asgiref.sync import sync_to_async
@@ -18,15 +19,19 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import (
     AgentConfig,
+    ApprovalNeededEvent,
     ContentEvent,
     CoreAgentBase,
     CoreConversationManager,
     CoreCorpusAgentFactory,
     CoreDocumentAgentFactory,
     DocumentAgentContext,
+    ErrorEvent,
     FinalEvent,
+    MessageState,
     get_default_config,
 )
+from opencontractserver.llms.exceptions import ToolConfirmationRequired
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
 )
@@ -445,6 +450,77 @@ class TestCoreConversationManager(TestCoreAgentComponentsSetup):
         self.assertEqual(message.state, "completed")
         self.assertEqual(message.data["state"], "completed")
         self.assertNotIn("cancelled_at", message.data)
+
+    async def _stream_saved_reply(self, script):
+        """Stream ``script`` through a real agent that saves to the database."""
+
+        class _ScriptedAgent(CoreAgentBase):
+            async def _stream_raw(self, message, **kwargs):
+                async for event in script():
+                    yield event
+
+        config = AgentConfig(user_id=self.user.id)
+        manager = CoreConversationManager(self.conversation1, self.user.id, config)
+        agent = _ScriptedAgent(config, manager)
+        async with aclosing(agent.stream("Question")) as events:
+            async for event in events:
+                yield event
+
+    async def test_reply_paused_for_approval_is_saved_with_its_tool_call(self):
+        async def needs_approval():
+            yield ContentEvent(content="Let me file that. ")
+            raise ToolConfirmationRequired("file_document", {"id": 7}, "call-1")
+
+        events = [e async for e in self._stream_saved_reply(needs_approval)]
+        self.assertIsInstance(events[-1], ApprovalNeededEvent)
+        tool_call = {
+            "name": "file_document",
+            "arguments": {"id": 7},
+            "tool_call_id": "call-1",
+        }
+        self.assertEqual(events[-1].pending_tool_call, tool_call)
+        message = await ChatMessage.objects.aget(pk=events[-1].llm_message_id)
+        self.assertEqual(message.data["state"], MessageState.AWAITING_APPROVAL)
+        self.assertEqual(message.data["pending_tool_call"], tool_call)
+
+    async def test_leaving_at_the_approval_prompt_keeps_the_request(self):
+        """The user can come back and decide, so closing must not cancel it."""
+
+        async def needs_approval():
+            raise ToolConfirmationRequired("file_document")
+            yield  # makes this an async generator
+
+        stream = self._stream_saved_reply(needs_approval)
+        event = await anext(stream)
+        await stream.aclose()
+        message = await ChatMessage.objects.aget(pk=event.llm_message_id)
+        self.assertEqual(message.data["state"], MessageState.AWAITING_APPROVAL)
+
+    async def test_failed_reply_is_saved_as_an_error(self):
+        async def fails():
+            yield ContentEvent(content="Partial")
+            raise RuntimeError("model unavailable")
+
+        events = [e async for e in self._stream_saved_reply(fails)]
+        self.assertIsInstance(events[-1], ErrorEvent)
+        message = await ChatMessage.objects.aget(pk=events[-1].llm_message_id)
+        self.assertEqual(message.state, MessageState.ERROR)
+        self.assertEqual(message.data["error"], "model unavailable")
+
+    async def test_stream_still_closes_when_the_reply_cannot_be_cancelled(self):
+        async def endless():
+            while True:
+                yield ContentEvent(content="token")
+
+        stream = self._stream_saved_reply(endless)
+        await anext(stream)
+        with patch.object(
+            CoreConversationManager, "cancel_message", side_effect=OSError("db down")
+        ), self.assertLogs(
+            "opencontractserver.llms.agents.core_agents", "ERROR"
+        ) as logs:
+            await stream.aclose()
+        self.assertIn("Could not cancel the unfinished chat message", logs.output[0])
 
     async def test_complete_message_preserves_placeholder_model_name(self):
         """complete_message() should not overwrite model_name set by create_placeholder_message()."""

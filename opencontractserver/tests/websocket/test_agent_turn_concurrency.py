@@ -480,6 +480,192 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
         disconnect.assert_not_called()
         self.assertEqual(self._tasks_left(baseline), set())
 
+    async def _create_filer(self) -> None:
+        await AgentConfiguration.objects.acreate(
+            name="Filer",
+            slug="filer",
+            description="Files documents",
+            scope="GLOBAL",
+            is_active=True,
+            is_public=True,
+            creator=self.user,
+        )
+
+    async def test_waiting_approvals_are_dropped_when_the_client_leaves(self) -> None:
+        """The second request must not be shown, or wait, once nobody can answer."""
+        await self._create_filer()
+        both_asked = asyncio.Event()
+        asked = 0
+
+        async def ask(prompt):
+            nonlocal asked
+            asked += 1
+            if asked == 2:
+                both_asked.set()
+            yield ApprovalNeededEvent(
+                pending_tool_call={"name": prompt, "arguments": {}},
+                user_message_id=1,
+                llm_message_id=1,
+            )
+
+        async def build(**kwargs):
+            if kwargs.get("persist") is False:
+                return ScriptedAgent(ask)
+            delegate = kwargs["tools"][0]
+
+            async def conductor(query):
+                yield _content("Asking twice")
+                await asyncio.gather(delegate.function("a"), delegate.function("b"))
+                yield _final("Unreachable")
+
+            return ScriptedAgent(conductor)
+
+        baseline = asyncio.all_tasks()
+        with patch(f"{CONSUMER}.agents.for_corpus", side_effect=build):
+            socket = await self._connect()
+            await socket.send_json_to({"query": "[Filer](/agents/filer) file both"})
+            await self._receive(socket, "ASYNC_APPROVAL_NEEDED")
+            await asyncio.wait_for(both_asked.wait(), 10)
+            await socket.disconnect(timeout=5)
+
+        self.assertTrue(await socket.receive_nothing())
+        self.assertEqual(self._tasks_left(baseline), set())
+
+    async def test_decision_for_another_message_is_not_applied(self) -> None:
+        """Approving some other message must not approve the tool that waits."""
+        await self._create_filer()
+        decisions: list[bool] = []
+
+        async def ask(prompt):
+            yield ApprovalNeededEvent(
+                pending_tool_call={"name": "file_document", "arguments": {}},
+                user_message_id=1,
+                llm_message_id=1,
+            )
+
+        async def resume(approved):
+            decisions.append(approved)
+            yield _final("Not filed")
+
+        async def resume_conductor(approved):
+            yield _final("Resumed the other message")
+
+        async def build(**kwargs):
+            if kwargs.get("persist") is False:
+                return ScriptedAgent(ask, resume=resume)
+            delegate = kwargs["tools"][0]
+
+            async def conductor(query):
+                yield _content("Asking")
+                yield _final((await delegate.function("File it"))["result"])
+
+            return ScriptedAgent(conductor, resume=resume_conductor)
+
+        with patch(f"{CONSUMER}.agents.for_corpus", side_effect=build):
+            socket = await self._connect()
+            await socket.send_json_to({"query": "[Filer](/agents/filer) file it"})
+            request = await self._receive(socket, "ASYNC_APPROVAL_NEEDED")
+            message_id = request["data"]["message_id"]
+            for decided_id, approved in ((message_id + 1, True), (message_id, False)):
+                await socket.send_json_to(
+                    {"approval_decision": approved, "llm_message_id": decided_id}
+                )
+            result = await self._receive(socket, "ASYNC_APPROVAL_RESULT")
+            self.assertEqual(result["data"]["message_id"], message_id)
+            self.assertEqual(result["data"]["decision"], "rejected")
+            answer = await self._receive(socket, "ASYNC_FINISH")
+            self.assertEqual(answer["content"], "Not filed")
+            await self._receive(socket, "ASYNC_FINISH")
+            await socket.disconnect(timeout=5)
+        self.assertEqual(decisions, [False])
+
+    async def test_queued_question_is_dropped_when_the_client_leaves(self) -> None:
+        """Only the running turn gets the grace period."""
+        finish = asyncio.Event()
+        answered: list[str] = []
+
+        async def script(query):
+            answered.append(query)
+            yield _content("Working")
+            await finish.wait()
+            yield _final("Done")
+
+        self._use_agent(ScriptedAgent(script))
+        socket = await self._connect()
+        await socket.send_json_to({"query": "running"})
+        await self._receive(socket, "ASYNC_CONTENT")
+        await socket.send_json_to({"query": "queued"})
+        asyncio.get_running_loop().call_later(0.2, finish.set)
+        await socket.disconnect(timeout=5)
+        self.assertEqual(answered, ["running"])
+
+    async def test_answer_stops_when_the_socket_cannot_be_written_to(self) -> None:
+        """Do not keep paying for an answer that can no longer be delivered."""
+        for resuming in (False, True):
+            with self.subTest(resuming=resuming):
+                socket_broken = asyncio.Event()
+                stopped = asyncio.Event()
+
+                async def endless(_):
+                    try:
+                        yield _content("Working")
+                        await socket_broken.wait()
+                        while True:
+                            yield _content("more")
+                            await asyncio.sleep(0)
+                    finally:
+                        stopped.set()
+
+                async def short(_):
+                    yield _final("Needs approval")
+
+                self._use_agent(
+                    ScriptedAgent(short if resuming else endless, resume=endless)
+                )
+                socket = await self._connect()
+                await socket.send_json_to({"query": "Summarize"})
+                if resuming:
+                    await self._receive(socket, "ASYNC_FINISH")
+                    await socket.send_json_to(
+                        {"approval_decision": True, "llm_message_id": 1}
+                    )
+                await self._receive(socket, "ASYNC_CONTENT")
+                with patch.object(
+                    UnifiedAgentConsumer, "send_standard_message", side_effect=OSError
+                ):
+                    socket_broken.set()
+                    await asyncio.wait_for(stopped.wait(), 10)
+                await socket.disconnect(timeout=5)
+
+    async def test_failed_turn_is_reported_and_the_next_one_still_runs(self) -> None:
+        async def script(query):
+            yield _final(query)
+
+        with patch(
+            f"{CONSUMER}.agents.for_corpus",
+            side_effect=[RuntimeError("model unavailable"), ScriptedAgent(script)],
+        ):
+            socket = await self._connect()
+            await socket.send_json_to({"query": "first"})
+            await socket.send_json_to({"query": "second"})
+            failure = await socket.receive_json_from(timeout=10)
+            self.assertEqual(failure["type"], "SYNC_CONTENT")
+            self.assertIn("model unavailable", failure["data"]["error"])
+            answer = await self._receive(socket, "ASYNC_FINISH")
+            self.assertEqual(answer["content"], "second")
+            await socket.disconnect(timeout=5)
+
+    async def test_unusable_frames_get_a_reply(self) -> None:
+        socket = await self._connect()
+        await socket.send_json_to({"query": "   "})
+        reply = await self._receive(socket, "SYNC_CONTENT")
+        self.assertEqual(reply["content"], "No query provided.")
+
+        await socket.send_to("5")  # valid JSON, but not an object
+        reply = await socket.receive_json_from(timeout=10)
+        self.assertIn("Error during message processing", reply["data"]["error"])
+        await socket.disconnect(timeout=5)
+
     async def test_malformed_frame_does_not_stop_the_socket(self) -> None:
         async def script(query):
             yield _final("Still here")
