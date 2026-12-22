@@ -2,7 +2,7 @@
 Constants for the agent memory system.
 
 The memory system allows agents to accumulate per-corpus insights from
-conversations, stored as first-class markdown Documents visible to users.
+conversations. See ``opencontractserver/agents/memory.py``.
 """
 
 # ---------------------------------------------------------------------------
@@ -47,7 +47,8 @@ MEMORY_MAX_INSIGHTS_PER_CURATION: int = 5
 
 # Maximum number of insights kept in each section of a personal memory. When a
 # curation run would exceed it, the oldest insights in that section are
-# dropped. Shared memory is written by people on purpose and is not pruned.
+# dropped, but never more than the run adds: a longer list was written by its
+# owner. Shared memory is written by people on purpose and is not pruned.
 PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION: int = 40
 
 # ---------------------------------------------------------------------------
@@ -56,8 +57,8 @@ PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION: int = 40
 MEMORY_SECTION_COLLECTION_PATTERNS = "Collection Patterns"
 MEMORY_SECTION_QUERY_PATTERNS = "Query Patterns"
 
-# Placeholder text shown in empty memory sections.  Used both in the
-# template and in the "is memory still empty?" check.
+# Placeholder text of an empty memory section in the stored template. It is left
+# out of what people and agents read.
 MEMORY_EMPTY_COLLECTION_PLACEHOLDER = "_No collection patterns recorded yet._"
 MEMORY_EMPTY_QUERY_PLACEHOLDER = "_No query patterns recorded yet._"
 
@@ -80,6 +81,16 @@ MEMORY_CURATION_BATCH_LIMIT: int = 500
 # asuggest_memory_update tool.  Prevents LLM-generated content from
 # inflating the memory document with excessively long entries.
 MEMORY_INSIGHT_MAX_LENGTH: int = 500
+
+# Maximum character length of a memory saved by a person. Leaves room for a
+# personal memory that curation has filled (two sections of
+# PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION insights of
+# MEMORY_INSIGHT_MAX_LENGTH), so its owner can always save a correction to it.
+# Agents may take shared memory past this. It can then be edited but not grow.
+MEMORY_MAX_LENGTH: int = 50_000
+
+# How many changes the memory history lists, newest first. Older ones are kept.
+MEMORY_HISTORY_LIMIT: int = 50
 
 # ---------------------------------------------------------------------------
 # System prompt injection prefix

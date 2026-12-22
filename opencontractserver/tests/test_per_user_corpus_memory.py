@@ -35,7 +35,7 @@ from opencontractserver.agents.memory import (
     merge_curation_into_memory,
     read_memory_content,
 )
-from opencontractserver.agents.models import CorpusUserMemory
+from opencontractserver.agents.models import CorpusMemoryRevision, CorpusUserMemory
 from opencontractserver.constants.agent_memory import (
     MEMORY_FULL_INJECTION_MAX_TOKENS,
     MEMORY_INSIGHT_MAX_LENGTH,
@@ -291,17 +291,20 @@ class SharedMemoryIsWrittenOnPurpose(DealRoomMemory):
         self.assertTrue(tool.requires_write_permission)
 
     def test_whoever_writes_first_is_the_one_on_record(self):
-        """The owner owns the document. The import is still the writer's act."""
+        """The owner owns the memory. The history names the writer.
+
+        A memory is not a document added to the corpus, so writing it sets off
+        no corpus action.
+        """
         wendy = User.objects.create_user(username="wendy")
         set_permissions_for_obj_to_user(wendy, self.room, [PermissionTypes.CRUD])
         with patch(
             "opencontractserver.tasks.corpus_tasks.process_corpus_action.delay"
         ) as corpus_actions:
             self.share(wendy, OLIVIAS_TIP)
-        self.room.refresh_from_db()
-        path = DocumentPath.objects.get(document=self.room.memory_document)
-        self.assertEqual(path.creator, wendy)
-        self.assertEqual(corpus_actions.call_args.kwargs["user_id"], wendy.pk)
+        self.assertEqual(CorpusMemoryRevision.objects.get().author, wendy)
+        self.assertFalse(DocumentPath.objects.filter(corpus=self.room).exists())
+        corpus_actions.assert_not_called()
 
 
 class PersonalMemoryStaysInItsOwnersPrivateChat(DealRoomMemory):

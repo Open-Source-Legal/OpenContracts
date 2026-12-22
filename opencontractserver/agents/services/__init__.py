@@ -14,5 +14,12 @@ from opencontractserver.agents.services.agent_action_result_service import (
 from opencontractserver.agents.services.agent_configuration_service import (
     AgentConfigurationService,
 )
+from opencontractserver.agents.services.corpus_memory_service import (
+    CorpusMemoryService,
+)
 
-__all__ = ["AgentActionResultService", "AgentConfigurationService"]
+__all__ = [
+    "AgentActionResultService",
+    "AgentConfigurationService",
+    "CorpusMemoryService",
+]

@@ -325,7 +325,7 @@ register_type("SetupCorpusIntelligence", SetupCorpusIntelligence, model=None)
 
 @strawberry.type(
     name="ToggleCorpusMemory",
-    description="Toggle the agent memory system on/off for a corpus.\n\nWhen enabled, each user's agent keeps private notes distilled from that\nuser's own conversations with the corpus. Only that user's agent reads\nthem. The corpus also has a shared memory document, a first-class\nDocument in the corpus, visible and editable by users. A conversation is\nnever distilled into it: people with write access add to it on purpose.\n\nRequires CRUD permission on the corpus.",
+    description="Toggle the agent memory system on/off for a corpus.\n\nWhen enabled, each user's agent keeps private notes distilled from that\nuser's own conversations with the corpus. Only that user and\ntheir agent read them. The corpus also has a shared memory, which\neveryone who can read the corpus sees in its Memory tab. A conversation is\nnever distilled into it: people with write access add to it on purpose.\n\nRequires CRUD permission on the corpus.",
 )
 class ToggleCorpusMemory:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -431,6 +431,7 @@ def _mutate_StartCorpusFork(
         # Clone the corpus: https://docs.djangoproject.com/en/3.1/topics/db/queries/copying-model-instances
         corpus.pk = None
         corpus.slug = ""  # Clear slug so save() generates a new unique one
+        corpus.memory_document = None  # A memory belongs to one corpus
 
         # Adjust the title to indicate it's a fork
         corpus.title = f"[FORK] {corpus.title}"
@@ -2657,7 +2658,7 @@ MUTATION_FIELDS = {
     "toggle_corpus_memory": strawberry.field(
         resolver=m_toggle_corpus_memory,
         name="toggleCorpusMemory",
-        description="Toggle the agent memory system on/off for a corpus.\n\nWhen enabled, each user's agent keeps private notes distilled from that\nuser's own conversations with the corpus. Only that user's agent reads\nthem. The corpus also has a shared memory document, a first-class\nDocument in the corpus, visible and editable by users. A conversation is\nnever distilled into it: people with write access add to it on purpose.\n\nRequires CRUD permission on the corpus.",
+        description="Toggle the agent memory system on/off for a corpus.\n\nWhen enabled, each user's agent keeps private notes distilled from that\nuser's own conversations with the corpus. Only that user and\ntheir agent read them. The corpus also has a shared memory, which\neveryone who can read the corpus sees in its Memory tab. A conversation is\nnever distilled into it: people with write access add to it on purpose.\n\nRequires CRUD permission on the corpus.",
     ),
     "create_artifact": strawberry.field(
         resolver=m_create_artifact,

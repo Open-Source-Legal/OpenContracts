@@ -508,9 +508,23 @@ A memory-enabled corpus has two memories (`opencontractserver/agents/memory.py`)
 
 | | Shared memory | Personal memory |
 |---|---|---|
-| Stored as | The corpus's memory document (`Corpus.memory_document`) | One private row per user per corpus (`agents.CorpusUserMemory`) |
-| Written by | Someone with write access to the corpus, on purpose (`asuggest_memory_update`, approval-gated in chat) | The curation pipeline, from that user's own chats |
-| Read by | Every agent on the corpus | Only the agent in that user's own private chat |
+| Stored as | A markdown document linked as `Corpus.memory_document`, but not one of the corpus's documents | One private row per user per corpus (`agents.CorpusUserMemory`) |
+| Written by | Someone with write access to the corpus, on purpose (the Memory tab, or `asuggest_memory_update`, approval-gated in chat) | The curation pipeline, from that user's own chats, and that user in the Memory tab |
+| Read by | Everyone who can read the corpus, and every agent on it | That user, and the agent in their own private chat |
+
+People see and edit both in the corpus's Memory tab
+(`frontend/src/components/corpuses/CorpusMemory.tsx`, served by
+`config/graphql/corpus_memory_api.py`). Every write, by a person or an agent,
+goes through `memory.write_memory`, which holds a row lock and records an
+`agents.CorpusMemoryRevision`. A writer whose text depends on the current
+memory passes a function, so it works from the text as it stands under the lock.
+Each write of the shared memory stores a new file and deletes the replaced one
+only after the commit, so a write that fails or is rolled back loses nothing.
+
+The shared memory document has no `DocumentPath`, so the corpus does not list,
+count, search, copy or export it, and writing it runs no corpus action. The
+document library, @-mentions and its owner's upload quota
+(`DocumentService.count_toward_quota`) leave it out as well.
 
 `opencontractserver/tasks/memory_tasks.py` is the Celery pipeline that
 distils idle conversations:
@@ -529,8 +543,9 @@ written in it (a shared chat can be continued by whoever can see it).
 What a curation model may change is bounded in code, not by its prompt
 (`memory.plan_curation`): it adds a limited number of single-line insights
 of limited length per run, never a heading, and may replace one existing
-insight line with another. A personal memory keeps only its newest insights
-per section (`PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION`).
+insight line with another. New insights push the oldest out of a personal
+memory's section once it is full (`PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION`),
+but a run never removes more than it adds.
 
 Shared memory is queued for every agent's system prompt by
 `llms/agents/agent_factory.py::_inject_corpus_memory`. Personal memory is
@@ -540,7 +555,8 @@ interactive chat consumer) and the conversation is the user's alone
 and research runs act for a user but publish what they write, so they never
 receive it. The `get_corpus_memory` tool
 (`opencontractserver/llms/tools/core_tools/memory.py`) reads shared memory
-only.
+only. The MCP server (`opencontractserver/mcp/`) gives its clients neither
+memory.
 
 Operators should monitor curation cost and tune the idle threshold to balance
 freshness against LLM spend.

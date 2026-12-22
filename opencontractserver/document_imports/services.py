@@ -51,6 +51,7 @@ from opencontractserver.document_imports.models import (
 from opencontractserver.document_imports.serializers import (
     CorpusExportImportOptionsSerializer,
 )
+from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
@@ -316,7 +317,8 @@ def check_usage_cap(user) -> None:
     """
     if (
         user.is_usage_capped
-        and user.document_set.count() > settings.USAGE_CAPPED_USER_DOC_CAP_COUNT - 1
+        and DocumentService.count_toward_quota(user)
+        > settings.USAGE_CAPPED_USER_DOC_CAP_COUNT - 1
     ):
         raise DocumentImportPermissionError(
             DocumentImportPermissionError.USAGE_CAP,

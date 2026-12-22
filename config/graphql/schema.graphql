@@ -2948,9 +2948,9 @@ type SetupCorpusIntelligence {
 Toggle the agent memory system on/off for a corpus.
 
 When enabled, each user's agent keeps private notes distilled from that
-user's own conversations with the corpus. Only that user's agent reads
-them. The corpus also has a shared memory document, a first-class
-Document in the corpus, visible and editable by users. A conversation is
+user's own conversations with the corpus. Only that user and
+their agent read them. The corpus also has a shared memory, which
+everyone who can read the corpus sees in its Memory tab. A conversation is
 never distilled into it: people with write access add to it on purpose.
 
 Requires CRUD permission on the corpus.
@@ -2959,6 +2959,53 @@ type ToggleCorpusMemory {
   ok: Boolean
   message: String
   corpus: CorpusType
+}
+
+type CorpusMemories {
+  """Whether agents on this corpus use and add to these memories."""
+  enabled: Boolean!
+
+  """The memory every agent on the corpus uses."""
+  shared: CorpusMemory!
+
+  """
+  The private memory of the user asking. Null for visitors without an account.
+  """
+  personal: CorpusMemory
+}
+
+"""What agents remember about a corpus, as markdown."""
+type CorpusMemory {
+  """The text of the memory. Empty when nothing is recorded."""
+  content: String!
+
+  """
+  Identifies this text. An edit sends it back and is refused if the memory has changed since.
+  """
+  version: String!
+  canEdit: Boolean!
+}
+
+"""One recorded change to a corpus memory."""
+type CorpusMemoryRevision {
+  id: ID!
+
+  """
+  The person the change is recorded against. Null if their account was deleted.
+  """
+  author: UserType
+
+  """Whether an agent wrote the change on the author's behalf."""
+  byAgent: Boolean!
+  created: DateTime!
+
+  """Unified diff without context: every line removed (-) and added (+)."""
+  diff: String!
+}
+
+type UpdateCorpusMemory {
+  ok: Boolean!
+  message: String!
 }
 
 """
@@ -7504,6 +7551,16 @@ type CorpusAccessTokenCreatedType {
 }
 
 type Query {
+  """
+  The memories of a corpus that the user asking may read. Null if they cannot read the corpus.
+  """
+  corpusMemory(corpusId: ID!): CorpusMemories
+
+  """
+  The latest changes to a memory, newest first. Empty unless the user asking can edit it.
+  """
+  corpusMemoryHistory(corpusId: ID!, personal: Boolean!): [CorpusMemoryRevision!]!
+
   automationCredentials(limit: Int! = 20, offset: Int! = 0): AutomationCredentialPage!
   automationCredential(id: UUID!): AutomationCredentialMetadata!
   automationCredentialScopes: [String!]!
@@ -9372,12 +9429,17 @@ type Mutation {
   ): SetupCorpusIntelligence
 
   """
+  Replace what a memory says. Empty content clears it. The change is recorded in its history.
+  """
+  updateCorpusMemory(corpusId: ID!, personal: Boolean!, content: String!, baseVersion: String!): UpdateCorpusMemory!
+
+  """
   Toggle the agent memory system on/off for a corpus.
 
   When enabled, each user's agent keeps private notes distilled from that
-  user's own conversations with the corpus. Only that user's agent reads
-  them. The corpus also has a shared memory document, a first-class
-  Document in the corpus, visible and editable by users. A conversation is
+  user's own conversations with the corpus. Only that user and
+  their agent read them. The corpus also has a shared memory, which
+  everyone who can read the corpus sees in its Memory tab. A conversation is
   never distilled into it: people with write access add to it on purpose.
 
   Requires CRUD permission on the corpus.
