@@ -4,6 +4,8 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
+from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import PipelineSettings
 from opencontractserver.tests.helpers import execute_as
@@ -31,6 +33,91 @@ class ReadSurfaceCase(TestCase):
             filename="lease.txt",
             file_type="text/plain",
         )[0]
+
+
+class SortKeyTests(ReadSurfaceCase):
+    def texts(self, query, order, field):
+        data = execute_as(self.reader, query, order=order)
+        (connection,) = data.values()
+        return [edge["node"][field] for edge in connection["edges"]]
+
+    def test_annotations_sort_by_offered_columns_only(self):
+        document = self.upload()
+        for page, (text, creator) in enumerate(
+            (("first", self.owner), ("second", self.reader)), start=1
+        ):
+            Annotation.objects.create(
+                document=document,
+                corpus=self.corpus,
+                creator=creator,
+                raw_text=text,
+                page=page,
+            )
+        query = """query ($order: String) {
+            annotations(orderBy: $order) { edges { node { rawText } } }
+        }"""
+        self.assertEqual(self.texts(query, "page", "rawText"), ["first", "second"])
+        self.assertEqual(self.texts(query, "-page", "rawText"), ["second", "first"])
+        # Any other key gives the default order, whatever the related values are.
+        for key in ("creator__email", "-creator__email", "no_such_column"):
+            self.assertEqual(self.texts(query, key, "rawText"), ["second", "first"])
+
+    def test_annotations_of_a_document_sort_by_modified_only(self):
+        document = self.upload()
+        for text in ("first", "second"):
+            Annotation.objects.create(
+                document=document,
+                corpus=self.corpus,
+                creator=self.owner,
+                raw_text=text,
+            )
+        Annotation.objects.create(
+            document=document,
+            corpus=self.corpus,
+            creator=self.owner,
+            raw_text="draft",
+            created_by_analysis=Analysis.objects.create(
+                analyzer=Analyzer.objects.create(
+                    description="A", creator=self.owner, task_name="t"
+                ),
+                analyzed_corpus=self.corpus,
+                creator=self.owner,
+            ),
+        )
+
+        def texts(order):
+            data = execute_as(
+                self.reader,
+                """query ($id: ID!, $order: String) { document(id: $id) {
+                    docAnnotations(orderBy: $order) { edges { node { rawText } } }
+                } }""",
+                id=to_global_id("DocumentType", document.pk),
+                order=order,
+            )
+            edges = data["document"]["docAnnotations"]["edges"]
+            return [edge["node"]["rawText"] for edge in edges]
+
+        self.assertEqual(texts("modified"), ["first", "second"])
+        self.assertEqual(texts("-modified"), ["second", "first"])
+        with self.assertRaisesMessage(AssertionError, "invalid_choice"):
+            texts("creator__email")
+
+    def test_notes_sort_by_offered_columns_only(self):
+        document = self.upload()
+        for title, creator in (("A", self.owner), ("B", self.reader)):
+            Note.objects.create(
+                document=document,
+                corpus=self.corpus,
+                creator=creator,
+                title=title,
+                content="",
+            )
+        query = """query ($order: String) {
+            notes(orderBy: $order) { edges { node { title } } }
+        }"""
+        self.assertEqual(self.texts(query, "title", "title"), ["A", "B"])
+        for key in ("creator__email", "-creator__email"):
+            self.assertEqual(self.texts(query, key, "title"), ["B", "A"])
 
 
 class PipelineSettingsTests(ReadSurfaceCase):

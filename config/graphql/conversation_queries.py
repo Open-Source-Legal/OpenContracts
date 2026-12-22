@@ -37,7 +37,7 @@ from django.db.models import Count
 from django.utils import timezone
 
 from config.graphql import enums
-from config.graphql._util import strip_unset
+from config.graphql._util import ordered, strip_unset
 from config.graphql.core.auth import login_required
 from config.graphql.core.filtering import setup_filterset
 from config.graphql.core.relay import (
@@ -411,19 +411,12 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
     queryset = queryset.filter(conversation_id=conversation_pk)
 
     # Apply ordering
-    valid_order_fields = {
-        "created_at",
-        "-created_at",
-        "msg_type",
-        "-msg_type",
-        "modified",
-        "-modified",
-    }
-
-    order_field = order_by if order_by in valid_order_fields else "created_at"
-    queryset = queryset.order_by(order_field)
-
-    return queryset
+    return ordered(
+        queryset,
+        order_by,
+        ("created_at", "modified", "msg_type"),
+        default="created_at",
+    )
 
 
 def q_chat_messages(
@@ -482,15 +475,7 @@ def _resolve_Query_user_messages(
             queryset = queryset.filter(msg_type=msg_type)
 
     # Apply ordering
-    valid_order_fields = {
-        "created",
-        "-created",
-        "modified",
-        "-modified",
-    }
-
-    order_field = order_by if order_by in valid_order_fields else "-created"
-    queryset = queryset.order_by(order_field)
+    queryset = ordered(queryset, order_by, ("created", "modified"), default="-created")
 
     # Limit results
     return queryset[:first]
