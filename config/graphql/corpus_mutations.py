@@ -1752,6 +1752,9 @@ def _mutate_UpdateCorpusAction(
                     message="The selected agent configuration is not active",
                     obj=None,
                 )
+            if agent_config.pk != corpus_action.agent_config_id:
+                # The list was chosen for the tools of the previous agent.
+                corpus_action.pre_authorized_tools = []
             corpus_action.agent_config = agent_config
             corpus_action.fieldset = None
             corpus_action.analyzer = None

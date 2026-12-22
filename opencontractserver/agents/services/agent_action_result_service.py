@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 class AgentActionResultService(BaseService):
     """Visibility-aware ``AgentActionResult`` queries.
 
-    Visibility derives from corpus permissions: a user can see results for
-    corpus actions whose corpus is visible to them. This service is the
+    A user can see a result if they can read the action's corpus and what the
+    run was about (``authorization/discovery.py``). This service is the
     canonical entry point for the resolver — it composes the per-corpus
     defense-in-depth check and threads ``request`` for the permission cache.
     """
