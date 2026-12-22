@@ -1,6 +1,9 @@
 """Publishing a corpus, closing it again, and what moves along with it."""
 
-from io import StringIO
+from contextlib import nullcontext
+from io import BytesIO, StringIO
+from unittest.mock import patch
+from zipfile import ZipFile
 
 from django.contrib.auth.models import AnonymousUser
 from django.core.management import call_command
@@ -9,13 +12,31 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
-from opencontractserver.annotations.models import Annotation, Relationship
+from opencontractserver.annotations.models import (
+    TOKEN_LABEL,
+    Annotation,
+    AnnotationLabel,
+    LabelSet,
+    Relationship,
+)
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.corpuses.services import CorpusService, DocumentLifecycleService
+from opencontractserver.corpuses.services import (
+    CorpusService,
+    CorpusVisibilityService,
+    DocumentLifecycleService,
+)
+from opencontractserver.document_imports.services import (
+    import_document_for_user,
+    import_documents_zip_for_user,
+    import_zip_to_corpus_for_user,
+)
 from opencontractserver.documents.models import Document, DocumentAnalysisRow
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+from opencontractserver.worker_uploads.models import CorpusAccessToken, WorkerAccount
 
 
 class PublicationCase(TestCase):
@@ -133,6 +154,166 @@ class ClosingCorpusTests(PublicationCase):
         draft = self.upload("Confidential draft")
         self.assertEqual(draft.version_tree_id, shared.version_tree_id)
         self.assertEqual(self.is_public(shared, draft), [True, False])
+
+
+class OwnRowsTests(PublicationCase):
+    """Publishing decides for the publisher's rows only."""
+
+    def rows(self, creator):
+        fieldset = Fieldset.objects.create(
+            name=f"Terms of {creator}", description="", creator=creator
+        )
+        analyzer = Analyzer.objects.create(
+            id=f"analyzer-{creator}",
+            description="",
+            task_name=f"tasks.{creator}",
+            creator=creator,
+        )
+        return (
+            fieldset,
+            analyzer,
+            Extract.objects.create(
+                name="Extract", corpus=self.corpus, fieldset=fieldset, creator=creator
+            ),
+            Analysis.objects.create(
+                analyzer=analyzer, analyzed_corpus=self.corpus, creator=creator
+            ),
+        )
+
+    def test_owner_publishes_and_closes_own_rows(self):
+        own, others = self.rows(self.owner), self.rows(self.member)
+        self.assertTrue(self.set_public(True).ok)
+        self.assertEqual(self.is_public(*own), [True] * 4)
+        self.assertEqual(self.is_public(*others), [False] * 4)
+
+        self.set_public(False)
+        # The fieldset and the analyzer can be in use elsewhere.
+        self.assertEqual(self.is_public(*own), [True, True, False, False])
+
+    def test_delegate_does_not_publish_the_owners_rows(self):
+        own, others = self.rows(self.owner), self.rows(self.member)
+        set_permissions_for_obj_to_user(
+            self.member, self.corpus, [P.READ, P.PERMISSION]
+        )
+        self.assertTrue(self.set_public(True, self.member).ok)
+        self.assertEqual(self.is_public(self.corpus), [True])
+        self.assertEqual(self.is_public(*own), [False] * 4)
+        self.assertEqual(self.is_public(*others), [True] * 4)
+
+    def test_label_set_is_published_by_its_owner_only(self):
+        for owner, expected in ((self.owner, True), (self.member, False)):
+            with self.subTest(owner=owner.username):
+                labels = LabelSet.objects.create(title=owner.username, creator=owner)
+                label = AnnotationLabel.objects.create(
+                    text="Clause", label_type=TOKEN_LABEL, creator=owner
+                )
+                labels.annotation_labels.add(label)
+                Corpus.objects.filter(pk=self.corpus.pk).update(
+                    label_set=labels, is_public=False
+                )
+                self.assertTrue(self.set_public(True).ok)
+                self.assertEqual(self.is_public(labels, label), [expected] * 2)
+
+
+class QueuedPublicationTests(PublicationCase):
+    TASK = "opencontractserver.tasks.permissioning_tasks.make_corpus_public_task.si"
+
+    def test_corpus_is_busy_until_the_queued_work_finishes(self):
+        with patch(self.TASK):
+            self.assertTrue(self.set_public(True).ok)
+        for value in (False, True):
+            result = self.set_public(value)
+            self.assertEqual((result.ok, result.error), (False, CorpusService.BUSY))
+        # ``self.corpus`` was read before the lock was taken.
+        late = CorpusService.set_visibility(self.owner, self.corpus, True)
+        self.assertEqual((late.ok, late.error), (False, CorpusService.BUSY))
+
+        self.assertTrue(make_corpus_public_task(self.corpus.pk)["ok"])
+        self.assertTrue(self.set_public(False).ok)
+        self.corpus.refresh_from_db()
+        self.assertFalse(self.corpus.is_public or self.corpus.backend_lock)
+
+    def test_failed_work_releases_the_corpus(self):
+        for case, failure, outcome in (
+            (
+                "queueing fails, and the caller hears about it",
+                patch(self.TASK, side_effect=ConnectionError),
+                self.assertRaises(ConnectionError),
+            ),
+            (
+                "the queued work fails later",
+                patch.object(
+                    CorpusVisibilityService, "publish", side_effect=ValueError
+                ),
+                nullcontext(),
+            ),
+        ):
+            with self.subTest(case):
+                with failure, outcome:
+                    self.set_public(True)
+                self.corpus.refresh_from_db()
+                self.assertFalse(self.corpus.is_public or self.corpus.backend_lock)
+
+
+class PublicUploadTests(PublicationCase):
+    def import_as(self, user):
+        return import_document_for_user(
+            user=user,
+            file_bytes=b"Rent is 10",
+            filename="lease.txt",
+            title="Lease",
+            description="",
+            make_public=True,
+            add_to_corpus_id=self.corpus.pk,
+        )
+
+    def test_public_upload_takes_the_right_to_publish(self):
+        set_permissions_for_obj_to_user(self.member, self.corpus, [P.CRUD])
+        denied = self.import_as(self.member)
+        self.assertIsNone(denied.document)
+        self.assertEqual(denied.error, CorpusVisibilityService.PUBLISH_DENIED)
+        self.assertFalse(self.corpus.has_documents())
+
+        self.assertTrue(self.import_as(self.owner).document.is_public)
+
+        self.set_public(True)
+        self.assertTrue(self.import_as(self.member).document.is_public)
+
+    def test_public_archives_take_the_right_to_publish(self):
+        set_permissions_for_obj_to_user(self.member, self.corpus, [P.CRUD])
+        for user in (self.owner, self.member):
+            user.is_usage_capped = False
+            user.save()
+        worker = WorkerAccount.create_with_user(name="Scanner", creator=self.owner)
+        token, _ = CorpusAccessToken.create_token(
+            worker_account=worker, corpus=self.corpus
+        )
+        archive = BytesIO()
+        with ZipFile(archive, "w") as files:
+            files.writestr("lease.txt", "Rent is 10")
+
+        def bulk(user):
+            return import_documents_zip_for_user(
+                user=user,
+                zip_source=archive.getvalue(),
+                add_to_corpus_id=self.corpus.pk,
+                make_public=True,
+            )
+
+        def tree(user, access_token=None):
+            return import_zip_to_corpus_for_user(
+                user=user,
+                zip_source=archive.getvalue(),
+                corpus_id=self.corpus.pk,
+                make_public=True,
+                access_token=access_token,
+            )
+
+        denied = CorpusVisibilityService.PUBLISH_DENIED
+        for result in (bulk(self.member), tree(self.member), tree(self.owner, token)):
+            self.assertEqual((result.job_id, result.error), (None, denied))
+        for result in (bulk(self.owner), tree(self.owner)):
+            self.assertIsNone(result.error)
 
 
 class ReconcileCommandTests(PublicationCase):

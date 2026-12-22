@@ -49,6 +49,8 @@ class CorpusService(BaseService):
     service owns the *write* surface of the corpus row.
     """
 
+    BUSY = "This corpus is still being processed. Try again when it has finished."
+
     @classmethod
     def get_by_slug(cls, user: Any, slug: str) -> Corpus:
         """The corpus that ``slug`` means to ``user``.
@@ -358,46 +360,62 @@ class CorpusService(BaseService):
         if error:
             return ServiceResult.failure(error)
 
-        if corpus.is_public == is_public:
-            status = "public" if is_public else "private"
-            return ServiceResult.success(f"Corpus is already {status}")
+        if corpus.is_public and is_public:
+            return ServiceResult.success("Corpus is already public")
 
-        if is_public:
-            from opencontractserver.shared.services.authorization.corpuses import (
-                check_publication,
-            )
+        if corpus.is_public:
+            # Waits for a publication in progress, then undoes all of it.
+            corpus.is_public = False
+            corpus.save(update_fields=["is_public"])
+            cls.log_action("Made private", corpus, user)
+            return ServiceResult.success("Corpus is now private")
 
+        # A private corpus is locked while its publication is queued. Reporting
+        # "already private" then would be true for a moment only.
+        if corpus.backend_lock:
+            return ServiceResult.failure(cls.BUSY)
+        if not is_public:
+            return ServiceResult.success("Corpus is already private")
+
+        from opencontractserver.shared.services.authorization.corpuses import (
+            check_publication,
+        )
+
+        try:
+            check_publication(corpus)
+        except ValidationError as conflict:
+            return ServiceResult.failure(str(conflict.message))
+
+        # Claims the lock, so of two concurrent requests only one publishes.
+        # ``make_corpus_public`` releases it.
+        rows = type(corpus).objects.filter(pk=corpus.pk)
+        if not rows.filter(backend_lock=False).update(backend_lock=True):
+            return ServiceResult.failure(cls.BUSY)
+
+        # Imported locally to avoid a circular import: the tasks module
+        # imports from the corpuses package at module load time.
+        from opencontractserver.tasks.permissioning_tasks import (
+            make_corpus_public_task,
+        )
+
+        # Dispatch at commit: the worker must see the lock, and a rolled-back
+        # request must not publish anything.
+        publication = {"corpus_id": corpus.pk}
+        if user.pk != corpus.creator_id:
+            publication["publisher_id"] = user.pk
+
+        def dispatch() -> None:
             try:
-                check_publication(corpus)
-            except ValidationError as conflict:
-                return ServiceResult.failure(str(conflict.message))
+                make_corpus_public_task.si(**publication).apply_async()
+            except Exception:
+                rows.update(backend_lock=False)
+                raise
 
-            # Cascade public visibility to all child objects (documents,
-            # annotations, analyses, ...) via the existing async task.
-            # Imported locally to avoid a circular import: the tasks module
-            # imports from the corpuses package at module load time.
-            from opencontractserver.tasks.permissioning_tasks import (
-                make_corpus_public_task,
-            )
-
-            # Defer dispatch to commit: under ``ATOMIC_REQUESTS`` an
-            # unwrapped ``apply_async`` would race the worker against
-            # uncommitted state (and fire against rolled-back state on
-            # error). Capture ``corpus.pk`` in a local so the closure
-            # doesn't depend on ``corpus`` still being attached at commit.
-            corpus_pk = corpus.pk
-            transaction.on_commit(
-                lambda: make_corpus_public_task.si(corpus_id=corpus_pk).apply_async()
-            )
-            cls.log_action("Made public", corpus, user)
-            return ServiceResult.success(
-                "Making corpus public. This may take a moment for large corpuses."
-            )
-
-        corpus.is_public = False
-        corpus.save(update_fields=["is_public"])
-        cls.log_action("Made private", corpus, user)
-        return ServiceResult.success("Corpus is now private")
+        transaction.on_commit(dispatch)
+        cls.log_action("Made public", corpus, user)
+        return ServiceResult.success(
+            "Making corpus public. This may take a moment for large corpuses."
+        )
 
     @classmethod
     def create_fork(

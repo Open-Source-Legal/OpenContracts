@@ -3,21 +3,13 @@ from __future__ import annotations
 import logging
 from typing import TypedDict
 
-from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
 
-from opencontractserver.analyzer.models import Analysis, Analyzer
-from opencontractserver.annotations.models import (
-    Annotation,
-    AnnotationLabel,
-    Relationship,
-)
+from opencontractserver.analyzer.models import Analysis
+from opencontractserver.annotations.models import Annotation, AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import DocumentAnalysisRow
-from opencontractserver.extracts.models import Datacell, Extract, Fieldset
+from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 
-User = get_user_model()
 logger = logging.getLogger(__name__)
 
 
@@ -90,103 +82,19 @@ def make_analysis_public(analysis_id: int | str) -> MakePublicReturnType:
     return {"message": message, "ok": ok}
 
 
-def make_corpus_public(corpus_id: int | str) -> MakePublicReturnType:
-    """
-    Given a corpus ID, make it, its labelset, its docs, human annotations, extracts,
-    analyses, datacells, fieldsets, analyzers and related objects public.
-    """
-    ok = False
-
+def make_corpus_public(
+    corpus_id: int | str, publisher_id: int | None = None
+) -> MakePublicReturnType:
+    """Publish a corpus and report the outcome in the shape the task returns."""
     try:
-        corpus = Corpus.objects.get(id=corpus_id)
-        logger.info(f"Retrieved corpus with id {corpus_id}")
-
-        # Lock the corpus while we re-permission
-        with transaction.atomic():
-            corpus.backend_lock = True
-            corpus.is_public = True
-            corpus.save()
-            logger.info(f"Locked and set corpus {corpus_id} as public")
-
-        # Corpus.save() already validated and published the locked document set.
-        # !!DANGER!! - Make ALL labels for this corpus public
-        if corpus.label_set:
-            corpus.label_set.is_public = True
-            corpus.label_set.save()
-            logger.info(f"Set label_set {corpus.label_set.id} as public")
-
-            # Make labels public
-            updated_labels = AnnotationLabel.objects.filter(
-                included_in_labelset=corpus.label_set
-            ).update(is_public=True)
-            logger.info(f"Made {updated_labels} annotation labels public")
-
-        # Make human annotations public
-        updated_annotations = Annotation.objects.filter(corpus=corpus).update(
-            is_public=True
-        )
-        logger.info(f"Made {updated_annotations} human annotations public")
-
-        # Make extracts public
-        updated_extracts = Extract.objects.filter(corpus=corpus).update(is_public=True)
-        logger.info(f"Made {updated_extracts} extracts public")
-
-        # Make analyses public
-        analyses = Analysis.objects.filter(analyzed_corpus=corpus)
-        updated_analyses = Analysis.objects.filter(id__in=analyses).update(
-            is_public=True
-        )
-        logger.info(f"Made {updated_analyses} analyses public")
-
-        # Make datacells public
-        updated_datacells = Datacell.objects.filter(extract__corpus=corpus).update(
-            is_public=True
-        )
-        logger.info(f"Made {updated_datacells} datacells public")
-
-        # Make fieldsets public
-        fieldsets = Fieldset.objects.filter(extracts__corpus=corpus).distinct()
-        updated_fieldsets = Fieldset.objects.filter(id__in=fieldsets).update(
-            is_public=True
-        )
-        logger.info(f"Made {updated_fieldsets} fieldsets public")
-
-        # Make analyzers public
-        analyzers = Analyzer.objects.filter(
-            Q(analysis__analyzed_corpus=corpus) | Q(corpusaction__corpus=corpus)
-        ).distinct()
-        updated_analyzers = Analyzer.objects.filter(id__in=analyzers).update(
-            is_public=True
-        )
-        logger.info(f"Made {updated_analyzers} analyzers public")
-
-        # Make related objects public
-        # Relationships
-        updated_relationships = Relationship.objects.filter(corpus=corpus).update(
-            is_public=True
-        )
-        logger.info(f"Made {updated_relationships} relationships public")
-
-        # DocumentAnalysisRows
-        updated_rows = DocumentAnalysisRow.objects.filter(
-            Q(analysis__analyzed_corpus=corpus) | Q(extract__corpus=corpus)
-        ).update(is_public=True)
-        logger.info(f"Made {updated_rows} document analysis rows public")
-
-        # Unlock the corpus
-        with transaction.atomic():
-            corpus.backend_lock = False
-            corpus.save()
-            logger.info(f"Unlocked corpus {corpus_id}")
-
-        corpus.refresh_from_db()
-        logger.info(f"Refreshed corpus {corpus_id} from database")
-
-        message = "SUCCESS - Corpus and related objects are now public"
-        ok = True
-
+        CorpusVisibilityService.publish(corpus_id, publisher_id)
     except Exception as e:
         message = f"ERROR - Could not make public due to unexpected error: {e}"
         logger.error(message, exc_info=True)
-
-    return {"message": message, "ok": ok}
+        # The request that queued this holds the lock until the outcome is known.
+        Corpus.objects.filter(pk=corpus_id).update(backend_lock=False)
+        return {"message": message, "ok": False}
+    return {
+        "message": "SUCCESS - Corpus and related objects are now public",
+        "ok": True,
+    }
