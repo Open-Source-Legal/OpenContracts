@@ -1,5 +1,7 @@
 - **Analyses and extracts share one set of rules for starting runs and reading results.**
   - Running an analyzer over a corpus takes UPDATE on it from every entry point (`analyzer/services/analysis_lifecycle_service.py`). Superusers can still run one on any corpus they can read. Results for a document outside a corpus belong to the analysis.
-  - An extract column accepts registered extract tasks only (`utils/celery_tasks.py::get_extract_task_by_name`).
-  - The passages an extract cites belong to that extract and are removed with it. Migration `annotations/0107` adds the source extract to the uniqueness rule, so two extracts can cite the same passage. It also attributes existing evidence that a single extract cites. Evidence shared by several extracts stays as it is.
-  - An analyzer's callback token works once, and results count only for the documents that were submitted (`analyzer/views.py`, `utils/analyzer.py`).
+  - An extract column accepts registered extract tasks only (`utils/celery_tasks.py::get_extract_task_by_name`). A column can keep the name it already has. A cell whose task isn't registered fails and names the task.
+  - **Upgrade note:** only tasks in `opencontractserver/tasks/data_extract_tasks.py` run. If you registered an extract task in another module, move it there and change the `task_name` of its columns, or their cells will fail.
+  - The passages an extract cites belong to that extract and are removed with it. Migration `annotations/0107` attributes existing evidence that only one extract uses. Evidence that several extracts share, or that a chat, report, note or relationship uses, stays as it is.
+  - Two extracts can cite the same passage. Migration `annotations/0108` adds the source extract to the uniqueness rule. Writes to the annotation table wait while it builds two indexes.
+  - An analyzer's callback token works once. It stays valid when the results have the wrong format or can't be queued for import, so the analyzer can send them again. Results count only for the documents that were submitted (`analyzer/views.py`, `utils/analyzer.py`).

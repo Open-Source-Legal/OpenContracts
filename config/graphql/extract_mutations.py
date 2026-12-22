@@ -110,12 +110,23 @@ def _get_metadata_column_with_corpus(
 EXTRACT_ITERATION_AXES = ("MODEL", "DOCUMENT_VERSIONS", "FIELDSET")
 
 
-def _extract_task(task_name: str) -> str:
-    if get_extract_task_by_name(task_name) is None:
+def _extract_task(task_name: str, user) -> str:
+    """A registered extract task, or the name a column the user can read has.
+
+    Clients send a column's own name back when they edit or copy it. A name
+    whose task is gone is safe to keep: only registered tasks are ever run.
+    """
+    if (
+        get_extract_task_by_name(task_name) is None
+        and not Column.objects.filter(
+            fieldset__in=fieldset_details(user), task_name=task_name
+        ).exists()
+    ):
         raise ValueError(f"{task_name} is not one of the registered extract tasks.")
     return task_name
 
 
+@transaction.atomic
 def _clone_fieldset_for_iteration(
     source_fieldset: Fieldset,
     user,
@@ -161,7 +172,11 @@ def _clone_fieldset_for_iteration(
             limit_to_label=overrides.get("limit_to_label", column.limit_to_label),
             instructions=overrides.get("instructions", column.instructions),
             extract_is_list=overrides.get("extract_is_list", column.extract_is_list),
-            task_name=_extract_task(overrides.get("task_name", column.task_name)),
+            task_name=(
+                _extract_task(overrides["task_name"], user)
+                if "task_name" in overrides
+                else column.task_name
+            ),
             data_type=column.data_type,
             validation_config=column.validation_config,
             is_manual_entry=column.is_manual_entry,
@@ -610,7 +625,11 @@ def _mutate_CreateColumn(
         limit_to_label=limit_to_label,
         instructions=instructions,
         must_contain_text=must_contain_text,
-        **({"task_name": _extract_task(task_name)} if task_name is not None else {}),
+        **(
+            {"task_name": _extract_task(task_name, info.context.user)}
+            if task_name is not None
+            else {}
+        ),
         extract_is_list=extract_is_list if extract_is_list is not None else False,
         creator=info.context.user,
     )
@@ -705,7 +724,7 @@ def _mutate_UpdateColumnMutation(
         ).get(pk=pk, creator=info.context.user)
 
         if task_name is not None:
-            obj.task_name = _extract_task(task_name)
+            obj.task_name = _extract_task(task_name, info.context.user)
 
         if name is not None:
             obj.name = name

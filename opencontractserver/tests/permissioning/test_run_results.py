@@ -7,17 +7,28 @@ from unittest.mock import patch
 from django.apps import apps
 from django.core.files.base import ContentFile
 from django.db import connection
+from django.db.models import UniqueConstraint
 from django.test import TestCase
 from rest_framework.test import APIRequestFactory
 
 from oc_extract.models import GroundedSpan
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.analyzer.views import AnalysisCallbackView
-from opencontractserver.annotations.models import SPAN_LABEL, Annotation
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.annotations.models import (
+    SPAN_LABEL,
+    Annotation,
+    Relationship,
+)
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusAction,
+    CorpusActionTrigger,
+)
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.decorators import doc_analyzer_task
+from opencontractserver.tasks.corpus_tasks import process_corpus_action
+from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.types.enums import PermissionTypes as P
@@ -52,6 +63,17 @@ UPDATE_COLUMN = """
         updateColumn(id: $column, taskName: $task) { ok message }
     }
 """
+ITERATE = """
+    mutation ($extract: ID!, $overrides: GenericScalar) {
+        createExtractIteration(
+            sourceExtractId: $extract, axis: "FIELDSET", columnOverrides: $overrides
+        ) { ok message }
+    }
+"""
+
+
+def migration(name):
+    return importlib.import_module(f"opencontractserver.annotations.migrations.{name}")
 
 
 @doc_analyzer_task()
@@ -165,14 +187,15 @@ class CallbackTests(RunCase):
         )
         self.analysis.analyzed_documents.add(self.document)
 
-    def report(self, token):
+    def post(self, token, results=RESULTS):
         request = APIRequestFactory().post(
-            "/", self.RESULTS, format="json", HTTP_CALLBACK_TOKEN=token
+            "/", results, format="json", HTTP_CALLBACK_TOKEN=token
         )
+        return AnalysisCallbackView.as_view()(request, analysis_id=self.analysis.pk)
+
+    def report(self, token, results=RESULTS):
         with patch("opencontractserver.analyzer.views.import_analysis") as task:
-            response = AnalysisCallbackView.as_view()(
-                request, analysis_id=self.analysis.pk
-            )
+            response = self.post(token, results)
         return response.status_code, task.si.called
 
     def test_a_run_reports_once(self):
@@ -188,6 +211,55 @@ class CallbackTests(RunCase):
         self.assertEqual(self.report(token), (200, True))
         self.analysis.refresh_from_db()
         self.assertEqual(self.analysis.status, JobStatus.COMPLETED)
+
+    def test_results_of_the_wrong_format_leave_the_token(self):
+        token = self.analysis.rotate_callback_token()
+        self.assertEqual(self.report(token, {"oops": 1}), (400, False))
+        self.analysis.refresh_from_db()
+        self.assertEqual(self.analysis.status, JobStatus.FAILED)
+        self.assertEqual(self.report(token), (200, True))
+        self.analysis.refresh_from_db()
+        self.assertEqual(self.analysis.status, JobStatus.COMPLETED)
+
+    def test_results_that_cannot_be_queued_leave_the_token(self):
+        token = self.analysis.rotate_callback_token()
+        with (
+            patch(
+                "celery.canvas.Signature.apply_async", side_effect=OSError("no broker")
+            ),
+            self.assertRaises(OSError),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.post(token)
+        self.assertEqual(self.report(token), (200, True))
+
+    def test_results_are_queued_once_they_are_committed(self):
+        token = self.analysis.rotate_callback_token()
+        with patch("celery.canvas.Signature.apply_async") as queue:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.post(token).status_code, 200)
+                queue.assert_not_called()
+            queue.assert_called_once()
+
+    def test_a_failed_import_changes_only_its_log(self):
+        """The import may have read the analysis before the callback was saved."""
+        token = self.analysis.rotate_callback_token()
+
+        def finish_the_callback(**kwargs):
+            self.report(token)
+            raise ValueError("bad labels")
+
+        with patch(
+            "opencontractserver.utils.analyzer.install_labels_for_analyzer",
+            side_effect=finish_the_callback,
+        ):
+            import_annotations_from_analysis(
+                self.analysis.pk, self.owner.pk, self.RESULTS  # type: ignore[arg-type]
+            )
+        self.analysis.refresh_from_db()
+        self.assertIn("bad labels", self.analysis.import_log or "")
+        self.assertEqual(self.analysis.status, JobStatus.COMPLETED)
+        self.assertEqual(self.report(token), (403, False))
 
     def test_results_are_kept_for_submitted_documents_only(self):
         other = self.text_document("Unrelated")
@@ -257,6 +329,70 @@ class ExtractTaskTests(RunCase):
                 column.refresh_from_db()
                 self.assertEqual(column.task_name, EXTRACT_TASK)
 
+    def extract_with_old_task(self):
+        """An extract with a column from before its task was removed."""
+        fieldset = Fieldset.objects.create(name="Terms", creator=self.owner)
+        Column.objects.create(
+            fieldset=fieldset,
+            name="Law",
+            query="Which law?",
+            output_type="str",
+            task_name=OTHER_TASK,
+            creator=self.owner,
+        )
+        extract = Extract.objects.create(
+            name="Law", corpus=self.corpus, fieldset=fieldset, creator=self.owner
+        )
+        extract.documents.add(self.document)
+        return extract
+
+    def test_a_column_can_keep_its_old_task_name(self):
+        extract = self.extract_with_old_task()
+        column = to_global_id("ColumnType", extract.fieldset.columns.get().pk)
+        copy = Fieldset.objects.create(name="Copy", creator=self.owner)
+        target = to_global_id("FieldsetType", copy.pk)
+        source = to_global_id("ExtractType", extract.pk)
+        for field, mutation, variables in (
+            ("updateColumn", UPDATE_COLUMN, {"column": column, "task": OTHER_TASK}),
+            ("createColumn", CREATE_COLUMN, {"fieldset": target, "task": OTHER_TASK}),
+            ("createExtractIteration", ITERATE, {"extract": source}),
+        ):
+            with self.subTest(field):
+                data = execute_as(self.owner, mutation, **variables)
+                self.assertTrue(data[field]["ok"])
+        self.assertEqual(Column.objects.filter(task_name=OTHER_TASK).count(), 3)
+
+    def test_a_refused_iteration_leaves_no_fieldset(self):
+        extract = self.extract_with_old_task()
+        column = to_global_id("ColumnType", extract.fieldset.columns.get().pk)
+        with self.assertRaisesMessage(AssertionError, "registered extract tasks"):
+            execute_as(
+                self.owner,
+                ITERATE,
+                extract=to_global_id("ExtractType", extract.pk),
+                overrides={column: {"task_name": "missing"}},
+            )
+        self.assertEqual(Fieldset.objects.get(), extract.fieldset)
+
+    def test_a_cell_without_a_task_fails_and_names_it(self):
+        extract = self.extract_with_old_task()
+        CorpusAction.objects.create(
+            name="Extract",
+            corpus=self.corpus,
+            fieldset=extract.fieldset,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=self.owner,
+        )
+        run_extract.apply(args=(extract.pk, self.owner.pk)).get()
+        process_corpus_action.apply(
+            args=(self.corpus.pk, [self.document.pk], self.owner.pk, "add_document")
+        ).get()
+        cells = Datacell.objects.all()
+        self.assertEqual(len(cells), 2)
+        for cell in cells:
+            self.assertIsNotNone(cell.failed)
+            self.assertIn(OTHER_TASK, cell.stacktrace or "")
+
 
 class EvidenceTests(RunCase):
     """The passages an extract cites are as private as the extract."""
@@ -302,24 +438,58 @@ class EvidenceTests(RunCase):
         cell.extract.delete()
         self.assertTrue(Annotation.objects.filter(pk=second.pk).exists())
 
-    def test_existing_evidence_is_attributed_when_one_extract_cites_it(self):
-        (cell, single), (other_cell, _), (_, shared) = (
-            self.cite(self.owner) for _ in range(3)
+    def test_existing_evidence_is_attributed_when_only_one_extract_uses_it(self):
+        (cell, single), (other_cell, _), (_, shared), (_, linked) = (
+            self.cite(self.owner) for _ in range(4)
         )
         cell.sources.add(shared)
         other_cell.sources.set([shared])
-        own = {row: row.created_by_extract for row in (single, shared)}
-        Annotation.objects.filter(pk=shared.pk).update(created_by_extract=None)
-        Annotation.objects.exclude(pk__in=[single.pk, shared.pk]).delete()
-        Annotation.objects.filter(pk=single.pk).update(
-            created_by_extract=None, raw_text="York"
-        )
+        Relationship.objects.create(
+            document=self.document, corpus=self.corpus, creator=self.reader
+        ).source_annotations.add(linked)
+        rows = Annotation.objects.filter(pk__in=[single.pk, shared.pk, linked.pk])
+        Annotation.objects.exclude(pk__in=rows).delete()
+        for row in rows:  # Without an extract, only the text tells them apart.
+            rows.filter(pk=row.pk).update(created_by_extract=None, raw_text=row.pk)
         with connection.schema_editor() as editor:
-            importlib.import_module(
-                "opencontractserver.annotations.migrations."
-                "0107_grounding_annotation_source_extract"
-            ).attribute_evidence(apps, editor)
-        single.refresh_from_db()
-        shared.refresh_from_db()
-        self.assertEqual(single.created_by_extract, own[single])
-        self.assertIsNone(shared.created_by_extract)
+            migration("0107_grounding_annotation_source_extract").attribute_evidence(
+                apps, editor
+            )
+        self.assertEqual(
+            dict(rows.values_list("pk", "created_by_extract")),
+            {single.pk: cell.extract_id, shared.pk: None, linked.pk: None},
+        )
+
+    def test_the_uniqueness_rule_can_change_in_both_directions(self):
+        module = migration("0108_evidence_unique_per_extract")
+        per_extract = next(
+            constraint
+            for constraint in Annotation._meta.constraints
+            if constraint.name == "annotation_unique_span_label_evidence_key"
+        )
+        per_passage = UniqueConstraint(
+            fields=module.key("SPAN"), condition=module.evidence("SPAN"), name="old"
+        )
+        cell, first = self.cite(self.owner)
+        other_cell, second = self.cite(self.owner)
+        rows = Annotation.objects.filter(pk__in=[first.pk, second.pk])
+        with connection.schema_editor() as editor:
+            editor.remove_constraint(Annotation, per_extract)
+            for unflag, constraint, values in (
+                (module.unflag_duplicates(), per_passage, {}),
+                # What two deleted corpuses can leave behind.
+                (
+                    module.unflag_duplicates("created_by_extract"),
+                    per_extract,
+                    {"corpus": None, "created_by_extract": None},
+                ),
+            ):
+                with self.subTest(constraint.name):
+                    rows.update(is_grounding_source=True, **values)
+                    unflag(apps, editor)
+                    connection.check_constraints()
+                    editor.add_constraint(Annotation, constraint)
+                    self.assertEqual(rows.get(is_grounding_source=True), first)
+                    editor.remove_constraint(Annotation, constraint)
+        self.assertEqual(cell.sources.get(), first)
+        self.assertEqual(other_cell.sources.get(), second)

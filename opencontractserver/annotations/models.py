@@ -1444,7 +1444,7 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
                     is_grounding_source=True,
                 ),
                 nulls_distinct=False,
-                name="annotation_unique_token_label_grounding_key",
+                name="annotation_unique_token_label_evidence_key",
             ),
             # Span counterpart: ``json={"start", "end"}`` is the identity
             # of a span annotation, so it replaces ``page`` in the key.
@@ -1467,7 +1467,7 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
                     is_grounding_source=True,
                 ),
                 nulls_distinct=False,
-                name="annotation_unique_span_label_grounding_key",
+                name="annotation_unique_span_label_evidence_key",
             ),
         ]
 

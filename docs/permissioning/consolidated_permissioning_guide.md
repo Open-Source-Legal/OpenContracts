@@ -1102,7 +1102,7 @@ class Annotation(BaseOCModel):
     created_by_extract = ForeignKey(
         'extracts.Extract',
         null=True, blank=True,
-        on_delete=SET_NULL,
+        on_delete=CASCADE,
         related_name='created_annotations',
         help_text='If set, this annotation is private to the extract that created it'
     )

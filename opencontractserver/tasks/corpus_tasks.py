@@ -38,13 +38,15 @@ from opencontractserver.tasks.analyzer_tasks import (
     mark_analysis_complete,
     start_analysis,
 )
-from opencontractserver.tasks.extract_orchestrator_tasks import dispatch_extract_cells
+from opencontractserver.tasks.extract_orchestrator_tasks import (
+    dispatch_extract_cells,
+    task_for_cell,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.analysis import create_and_setup_analysis
 from opencontractserver.utils.celery_tasks import (
     get_corpus_analyzer_task_by_name,
     get_doc_analyzer_task_by_name,
-    get_extract_task_by_name,
 )
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -362,12 +364,8 @@ def process_corpus_action(
                                 "datacell", cell.id, column_name=column.name
                             )
 
-                        # Get the task function dynamically based on the column's task_name
-                        task_func = get_extract_task_by_name(column.task_name)
+                        task_func = task_for_cell(cell)
                         if task_func is None:
-                            logger.error(
-                                f"Task {column.task_name} not found for column {column.id}"
-                            )
                             continue
 
                         # Add the task to the group

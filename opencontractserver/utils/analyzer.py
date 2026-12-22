@@ -347,7 +347,7 @@ def import_annotations_from_analysis(
             analysis.import_log = (
                 analysis.import_log + "\n" + message if analysis.import_log else message
             )
-            analysis.save()
+            analysis.save(update_fields=["import_log"])
 
         return False
 
@@ -401,7 +401,7 @@ def import_annotations_from_analysis(
                         if analysis.import_log
                         else message
                     )
-                    analysis.save()
+                    analysis.save(update_fields=["import_log"])
 
         # Create span labels for the doc
         for span_label_data in doc_annotation_data["labelled_text"]:
@@ -440,6 +440,6 @@ def import_annotations_from_analysis(
                         if (analysis.import_log and len(analysis.import_log) > 0)
                         else message
                     )
-                    analysis.save()
+                    analysis.save(update_fields=["import_log"])
 
     return True

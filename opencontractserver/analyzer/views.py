@@ -89,36 +89,27 @@ class AnalysisCallbackView(APIView):
         except Analysis.DoesNotExist:
             return auth_error_response
 
-        with transaction.atomic():
-            # Constant-time check against the stored SHA-256 of the token.
-            if not analysis.redeem_callback_token(
-                request.META.get("HTTP_CALLBACK_TOKEN")
-            ):
-                # Do NOT mark the analysis as FAILED here -- an attacker
-                # could enumerate analysis IDs and DoS legitimate runs by
-                # sending requests with invalid tokens.
-                logger.warning(f"Invalid callback token for analysis {analysis_id}")
-                return auth_error_response
+        callback_token = request.META.get("HTTP_CALLBACK_TOKEN")
+        # Constant-time check against the stored SHA-256 of the token.
+        if not analysis.verify_callback_token(callback_token):
+            # Do NOT mark the analysis as FAILED here -- an attacker
+            # could enumerate analysis IDs and DoS legitimate runs by
+            # sending requests with invalid tokens.
+            logger.warning(f"Invalid callback token for analysis {analysis_id}")
+            return auth_error_response
 
-            received_json = json.loads(request.body.decode("utf-8"))
-            logger.info(f"Received json data from analysis {analysis_id}")
-            success = is_dict_instance_of_typed_dict(
-                received_json, OpenContractsGeneratedCorpusPythonType
-            )
-            if success:
-                analysis.received_callback_file.save(
-                    f"analysis_{analysis.id}_results.json",
-                    ContentFile(request.body),
-                    save=False,
-                )
+        received_json = json.loads(request.body.decode("utf-8"))
+        logger.info(f"Received json data from analysis {analysis_id}")
+
+        if not is_dict_instance_of_typed_dict(
+            received_json, OpenContractsGeneratedCorpusPythonType
+        ):
+            # The token stays valid, so the analyzer can send corrected results.
             analysis.analysis_completed = timezone.now()
-            analysis.status = JobStatus.COMPLETED if success else JobStatus.FAILED
-            analysis.save()
-
-        # Issue #624
-        _create_analysis_notification(analysis, success=success)
-
-        if not success:
+            analysis.status = JobStatus.FAILED
+            analysis.save(update_fields=["analysis_completed", "status", "modified"])
+            # Issue #624
+            _create_analysis_notification(analysis, success=False)
             return Response(
                 {
                     "message": "Received data is not of the proper format.",
@@ -127,9 +118,36 @@ class AnalysisCallbackView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        import_analysis.si(
+        token_hash = analysis.callback_token_hash
+        import_task = import_analysis.si(
             creator_id=analysis.creator.id,
             analysis_id=analysis.id,
             analysis_results=received_json,
-        ).apply_async()
+        )
+
+        def queue_import():
+            try:
+                import_task.apply_async()
+            except Exception:
+                # Nothing will import these results: let the analyzer send them again.
+                Analysis.objects.filter(pk=analysis.pk).update(
+                    callback_token_hash=token_hash
+                )
+                raise
+
+        with transaction.atomic():
+            if not analysis.redeem_callback_token(callback_token):
+                return auth_error_response
+            analysis.received_callback_file.save(
+                f"analysis_{analysis.id}_results.json",
+                ContentFile(request.body),
+                save=False,
+            )
+            analysis.analysis_completed = timezone.now()
+            analysis.status = JobStatus.COMPLETED
+            analysis.save()
+            transaction.on_commit(queue_import)
+
+        # Issue #624
+        _create_analysis_notification(analysis, success=True)
         return Response({"status": "OK", "analysis_id": analysis_id})

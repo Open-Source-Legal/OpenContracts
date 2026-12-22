@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 from oc_extract.models import GroundedSpan
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
     from opencontractserver.annotations.models import Annotation, AnnotationLabel
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.extracts.models import Datacell
@@ -131,6 +133,26 @@ _GROUNDING_ROW_OWNED_RELATIONS = frozenset(
 )
 
 
+def without_references(annotations: QuerySet, *ignored: str) -> QuerySet:
+    """``annotations`` that nothing refers to, apart from what a row owns.
+
+    ``ignored`` names further relations to leave out. This reads the model of
+    the queryset, so migrations can pass a historical one.
+    """
+    names = (
+        (relation.get_accessor_name(), relation.field.related_query_name())
+        for relation in annotations.model._meta.related_objects
+    )
+    return annotations.filter(
+        **{
+            f"{query_name}__isnull": True
+            for accessor, query_name in names
+            if _GROUNDING_ROW_OWNED_RELATIONS.isdisjoint((accessor, query_name))
+            and query_name not in ignored
+        }
+    )
+
+
 def discard_unreferenced_grounding(annotation_ids: Sequence[int]) -> int:
     """Delete grounding rows in ``annotation_ids`` that nothing references.
 
@@ -144,14 +166,8 @@ def discard_unreferenced_grounding(annotation_ids: Sequence[int]) -> int:
 
     if not annotation_ids:
         return 0
-    unreferenced = {
-        f"{relation.field.related_query_name()}__isnull": True
-        for relation in Annotation._meta.related_objects
-        if relation.get_accessor_name() not in _GROUNDING_ROW_OWNED_RELATIONS
-        and relation.field.related_query_name() not in _GROUNDING_ROW_OWNED_RELATIONS
-    }
-    rows = Annotation.objects.filter(
-        pk__in=annotation_ids, is_grounding_source=True, **unreferenced
+    rows = without_references(
+        Annotation.objects.filter(pk__in=annotation_ids, is_grounding_source=True)
     )
     deleted = Annotation.objects.filter(pk__in=list(rows.values_list("pk", flat=True)))
     return deleted.delete()[1].get(Annotation._meta.label, 0)
@@ -203,7 +219,7 @@ def _create_pdf_annotation(
     # of the extract it supports, so two extracts never share a row.
     #
     # ``creator`` is in the lookup AND in the backing partial UniqueConstraint
-    # ``annotation_unique_token_label_grounding_key`` (see Annotation.Meta).
+    # ``annotation_unique_token_label_evidence_key`` (see Annotation.Meta).
     # The constraint promotes idempotency from a best-effort
     # ``get_or_create`` to a correctness invariant: if two Celery workers
     # race on the same datacell, the loser's CREATE raises IntegrityError
@@ -268,7 +284,7 @@ def _create_span_annotation(
     docstring on ``_create_pdf_annotation`` for the permission rationale.
 
     ``created_by_extract`` and ``creator`` are in the lookup AND in the
-    backing partial UniqueConstraint ``annotation_unique_span_label_grounding_key`` so
+    backing partial UniqueConstraint ``annotation_unique_span_label_evidence_key`` so
     racing Celery retries collapse to a single row.
     """
     from opencontractserver.annotations.models import SPAN_LABEL, Annotation
