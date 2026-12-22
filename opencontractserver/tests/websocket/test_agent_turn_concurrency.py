@@ -19,13 +19,19 @@ from channels.db import database_sync_to_async
 from channels.testing import WebsocketCommunicator
 from django.test import override_settings
 
+from config.ratelimit.rates import RateLimits
 from config.websocket.consumers.unified_agent_conversation import UnifiedAgentConsumer
 from config.websocket.middleware import WS_AUTH_SUBPROTOCOL
 from opencontractserver.agents.models import AgentConfiguration
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.llms.agents.core_agents import (
+    AgentConfig,
     ApprovalNeededEvent,
     ContentEvent,
+    CoreAgentBase,
+    CoreConversationManager,
     FinalEvent,
+    MessageState,
 )
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
 from opencontractserver.users.models import User
@@ -88,7 +94,7 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
             if frame["type"] == kind:
                 return frame
 
-    def _use_agent(self, agent: ScriptedAgent) -> None:
+    def _use_agent(self, agent: ScriptedAgent | CoreAgentBase) -> None:
         async def build(**kwargs):
             return agent
 
@@ -160,6 +166,141 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
             self.assertIn("no persisted conversation", answer["content"])
             self.assertEqual(decisions, [True])
             await socket.disconnect()
+
+    async def test_parallel_delegates_prompt_one_at_a_time(self) -> None:
+        """Both tools ask at once. Only the displayed request may get the reply."""
+        agents = {}
+        for slug in ("filer", "reader"):
+            agent = await AgentConfiguration.objects.acreate(
+                name=slug,
+                slug=slug,
+                description=slug,
+                scope="GLOBAL",
+                is_active=True,
+                is_public=True,
+                creator=self.user,
+            )
+            agents[agent.pk] = slug
+
+        both_waiting = asyncio.Event()
+        prompts = []
+
+        async def ask(prompt):
+            prompts.append(prompt)
+            if len(prompts) == 2:
+                both_waiting.set()
+            yield ApprovalNeededEvent(
+                pending_tool_call={"name": prompt, "arguments": {}},
+                user_message_id=1,
+                llm_message_id=1,
+            )
+
+        async def resume(approved):
+            yield _final(str(approved))
+
+        async def build(**kwargs):
+            if kwargs.get("persist") is False:
+                return ScriptedAgent(ask, resume=resume)
+
+            async def conductor(query):
+                yield _content("Delegating")
+                results = await asyncio.gather(
+                    *(tool.function(tool.name) for tool in kwargs["tools"])
+                )
+                yield _final(str([result["result"] for result in results]))
+
+            return ScriptedAgent(conductor)
+
+        with (
+            patch(f"{CONSUMER}.agents.for_corpus", side_effect=build),
+            patch(f"{CONSUMER}.AGENT_MAX_PENDING_TURNS", 0),
+        ):
+            socket = await self._connect()
+            try:
+                await socket.send_json_to(
+                    {"query": "[Filer](/agents/filer) [Reader](/agents/reader) help"}
+                )
+                await asyncio.wait_for(both_waiting.wait(), 10)
+                decisions = {}
+                for approved in (True, False):
+                    request = (await self._receive(socket, "ASYNC_APPROVAL_NEEDED"))[
+                        "data"
+                    ]
+                    slug = request["requesting_agent"]["slug"]
+                    decisions[slug] = str(approved)
+                    await socket.send_json_to(
+                        {
+                            "llm_message_id": request["message_id"],
+                            "approval_decision": approved,
+                        }
+                    )
+                    # A second prompt here would replace the first in the UI.
+                    result = await socket.receive_json_from(timeout=10)
+                    self.assertEqual(result["type"], "ASYNC_APPROVAL_RESULT")
+                    self.assertEqual(
+                        agents[result["data"]["requesting_agent_id"]], slug
+                    )
+                answer = await self._receive(socket, "ASYNC_FINISH")
+                self.assertEqual(
+                    answer["content"], str([decisions["filer"], decisions["reader"]])
+                )
+            finally:
+                await socket.disconnect(timeout=10)
+
+    @override_settings(RATELIMIT_DISABLE=False)
+    async def test_rate_limit_checked_while_first_turn_is_busy(self) -> None:
+        finish = asyncio.Event()
+
+        async def script(query):
+            yield _content("Working")
+            await finish.wait()
+            yield _final(query)
+
+        self._use_agent(ScriptedAgent(script))
+        with (
+            patch.object(RateLimits, "AI_QUERY", "1/h"),
+            patch(f"{CONSUMER}.AGENT_MAX_PENDING_TURNS", 20),
+        ):
+            socket = await self._connect()
+            try:
+                await socket.send_json_to({"query": "slow"})
+                await self._receive(socket, "ASYNC_CONTENT")
+                # Even the highest user tier has a 10x multiplier.
+                for number in range(11):
+                    await socket.send_json_to({"query": str(number)})
+                await self._receive(socket, "RATE_LIMITED")
+            finally:
+                finish.set()
+                await socket.disconnect(timeout=10)
+
+    async def test_full_queue_rejects_overflow_but_accepts_auth(self) -> None:
+        finish = asyncio.Event()
+        answered = []
+
+        async def script(query):
+            answered.append(query)
+            yield _content("Working")
+            await finish.wait()
+            yield _final(query)
+
+        self._use_agent(ScriptedAgent(script))
+        with patch(f"{CONSUMER}.AGENT_MAX_PENDING_TURNS", 1):
+            socket = await self._connect()
+            try:
+                await socket.send_json_to({"query": "slow"})
+                await self._receive(socket, "ASYNC_CONTENT")
+                await socket.send_json_to({"query": "queued"})
+                await socket.send_json_to({"query": "overflow"})
+                await self._receive(socket, "RATE_LIMITED")
+                await socket.send_json_to({"type": "AUTH", "token": self.token})
+                self.assertTrue((await self._receive(socket, "AUTH_OK"))["refreshed"])
+                finish.set()
+                await self._receive(socket, "ASYNC_FINISH")
+                await self._receive(socket, "ASYNC_FINISH")
+            finally:
+                finish.set()
+                await socket.disconnect(timeout=10)
+        self.assertEqual(answered, ["slow", "queued"])
 
     async def test_token_refresh_is_answered_during_a_turn(self) -> None:
         finish = asyncio.Event()
@@ -288,6 +429,37 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
 
         self.assertTrue(cancelled.is_set())
         self.assertEqual(self._tasks_left(baseline), set())
+
+    async def test_cancelled_turn_before_and_after_checkpoint(self) -> None:
+        """Use real message persistence with only the model stream scripted."""
+
+        class SlowAgent(CoreAgentBase):
+            async def _stream_raw(self, message, **kwargs):
+                for _ in range(int(message)):
+                    yield ContentEvent(content="token")
+                await asyncio.Event().wait()
+
+        conversation = await Conversation.objects.acreate(
+            creator=self.user, chat_with_corpus=self.corpus, title="Interrupted"
+        )
+        config = AgentConfig(user_id=self.user.pk, stream_update_freq=2)
+        manager = CoreConversationManager(conversation, self.user.pk, config)
+        self._use_agent(SlowAgent(config, manager))
+        with patch(f"{CONSUMER}.AGENT_TURN_DISCONNECT_GRACE_SECONDS", 0.1):
+            for count in (1, 2):
+                socket = await self._connect()
+                await socket.send_json_to({"query": str(count)})
+                for _ in range(count):
+                    frame = await self._receive(socket, "ASYNC_CONTENT")
+                message = await ChatMessage.objects.aget(pk=frame["data"]["message_id"])
+                self.assertEqual(message.state, MessageState.IN_PROGRESS)
+                if count == 2:
+                    self.assertEqual(message.content, "tokentoken")
+                await socket.disconnect(timeout=5)
+                await message.arefresh_from_db()
+                self.assertEqual(message.state, MessageState.CANCELLED)
+                self.assertEqual(message.data["state"], MessageState.CANCELLED)
+                self.assertIn("cancelled_at", message.data)
 
     async def test_nothing_survives_a_connection_the_server_cancels(self) -> None:
         """Daphne cancels a slow connection without ever calling disconnect()."""

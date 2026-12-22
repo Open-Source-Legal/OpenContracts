@@ -93,9 +93,11 @@ For approval gates, the client replies with an approval decision:
 { "approval_decision": true, "llm_message_id": 123 }
 ```
 
-The client may send frames while an answer is streaming. Token refreshes and approval decisions for a waiting sub-agent are handled at once. Questions are answered one at a time, in the order they arrived, and each queued one is authorized again before it starts (`UnifiedAgentConsumer._run_turn`).
+The client can refresh its token and respond to a waiting sub-agent while an answer streams, even when the question queue is full. If several sub-agents ask for approval in parallel, the server shows one prompt at a time. It sends the decision for that prompt before presenting the next one.
 
-When the client disconnects, a running answer has `AGENT_TURN_DISCONNECT_GRACE_SECONDS` (`opencontractserver/constants/websocket.py`) to finish and be saved, then it is cancelled.
+The server checks the question rate limit when each question arrives. One turn can run and up to four more can wait per socket (`AGENT_MAX_PENDING_TURNS`). The server rejects overflow with `RATE_LIMITED`. It answers accepted questions in order and checks access again before starting each queued turn.
+
+After a disconnect, a running answer has eight seconds (`AGENT_TURN_DISCONNECT_GRACE_SECONDS`) to finish and be saved. The server marks unfinished replies as cancelled, including replies resumed after tool approval. Both limits are defined in `opencontractserver/constants/websocket.py`.
 
 ## Connection Lifecycle (agent-chat)
 

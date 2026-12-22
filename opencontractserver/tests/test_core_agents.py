@@ -434,6 +434,18 @@ class TestCoreConversationManager(TestCoreAgentComponentsSetup):
         self.assertEqual(message.data["model_name"], "claude-3-opus")
         self.assertEqual(message.data["error"], "Something went wrong")
 
+    async def test_cancellation_after_final_save_preserves_answer(self):
+        config = AgentConfig(user_id=self.user.id)
+        manager = CoreConversationManager(self.conversation1, self.user.id, config)
+        message_id = await manager.create_placeholder_message()
+        await manager.complete_message(message_id, "Final answer")
+        await manager.cancel_message(message_id)
+        message = await ChatMessage.objects.aget(pk=message_id)
+        self.assertEqual(message.content, "Final answer")
+        self.assertEqual(message.state, "completed")
+        self.assertEqual(message.data["state"], "completed")
+        self.assertNotIn("cancelled_at", message.data)
+
     async def test_complete_message_preserves_placeholder_model_name(self):
         """complete_message() should not overwrite model_name set by create_placeholder_message()."""
         config = AgentConfig(user_id=self.user.id, model_name="gpt-4o")
