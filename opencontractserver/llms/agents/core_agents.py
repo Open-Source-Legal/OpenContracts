@@ -1940,6 +1940,7 @@ class CoreConversationManager:
         message.state = MessageState.ERROR
 
         data = message.data or {}
+        data["state"] = MessageState.ERROR
         data["error"] = error
         data["errored_at"] = timezone.now().isoformat()
         data.setdefault("model_name", self.config.model_name)

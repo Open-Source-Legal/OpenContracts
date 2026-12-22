@@ -637,33 +637,11 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
                     await asyncio.wait_for(stopped.wait(), 10)
                 await socket.disconnect(timeout=5)
 
-    async def test_failed_turn_is_reported_and_the_next_one_still_runs(self) -> None:
-        async def script(query):
-            yield _final(query)
-
-        with patch(
-            f"{CONSUMER}.agents.for_corpus",
-            side_effect=[RuntimeError("model unavailable"), ScriptedAgent(script)],
-        ):
-            socket = await self._connect()
-            await socket.send_json_to({"query": "first"})
-            await socket.send_json_to({"query": "second"})
-            failure = await socket.receive_json_from(timeout=10)
-            self.assertEqual(failure["type"], "SYNC_CONTENT")
-            self.assertIn("model unavailable", failure["data"]["error"])
-            answer = await self._receive(socket, "ASYNC_FINISH")
-            self.assertEqual(answer["content"], "second")
-            await socket.disconnect(timeout=5)
-
-    async def test_unusable_frames_get_a_reply(self) -> None:
+    async def test_blank_question_gets_a_reply(self) -> None:
         socket = await self._connect()
         await socket.send_json_to({"query": "   "})
         reply = await self._receive(socket, "SYNC_CONTENT")
         self.assertEqual(reply["content"], "No query provided.")
-
-        await socket.send_to("5")  # valid JSON, but not an object
-        reply = await socket.receive_json_from(timeout=10)
-        self.assertIn("Error during message processing", reply["data"]["error"])
         await socket.disconnect(timeout=5)
 
     async def test_malformed_frame_does_not_stop_the_socket(self) -> None:
@@ -675,6 +653,14 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
         await socket.send_to("{not json")
         error = json.loads(await socket.receive_from(timeout=10))
         self.assertEqual(error["data"]["error"], "Malformed JSON payload.")
+
+        # Valid JSON can also fail during admission or in a background turn.
+        # Both paths must return an error and keep the socket usable.
+        for payload in (None, {"query": None}):
+            await socket.send_json_to(payload)
+            error = await socket.receive_json_from(timeout=10)
+            self.assertEqual(error["type"], "SYNC_CONTENT")
+            self.assertTrue(error["data"]["error"])
 
         await socket.send_json_to({"query": "Hello"})
         await self._receive(socket, "ASYNC_FINISH")
