@@ -795,13 +795,21 @@ An agent-based `CorpusAction` runs with nobody there to answer an approval
 prompt, and everyone who can read the corpus sees its answer.
 
 - A tool that needs approval is offered only if it was authorized in advance.
-  `pre_authorized_tools` lists those tools. When the list is empty, configuring
-  the tool on the action authorizes it, except for the tools that the agent
-  lists in `permission_required_tools`.
+  `pre_authorized_tools` lists those tools. When the list is empty, all tools of
+  the run are authorized, except for the ones that the agent lists in
+  `permission_required_tools`.
   (`shared/services/authorization/corpus_actions.py::runnable_tools`)
-- The run stays in its corpus. Targets outside it are refused, and annotations
-  and notes must be readable by the person who set up the action.
+- A thread action also gets every moderation tool, even if its agent doesn't
+  list it. With an empty list these are authorized too, so list the tools you
+  want if the run must not moderate. `similarity_search`, `list_documents` and
+  `ask_document` are available only if the agent lists them.
+- The run stays in its corpus. Targets outside it are refused, and so are
+  deleted messages and trashed documents. Results of a private analysis or
+  extract are left out, also from searches, unless the person who set up the
+  action can read them. Messages are posted as the action's own agent, so an
+  action without an agent cannot post.
   (`RunScope` in the same module)
+- No run gets the tools in `constants/tools.py::CORPUS_CREATING_TOOLS`.
 - Tools that answer from everything the acting user can see, listed in
   `constants/tools.py::ACTOR_SCOPED_TOOLS`, are left out unless the person who
   triggered the run also set up the action.

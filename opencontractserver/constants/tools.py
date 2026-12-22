@@ -53,6 +53,11 @@ ACTOR_SCOPED_TOOLS = frozenset(
     }
 )
 
+# These create corpuses, or write to one they find by its title, so the corpus
+# of the agent says nothing about where they act. ``RunScope`` leaves them out
+# of every unattended run.
+CORPUS_CREATING_TOOLS = frozenset({"bootstrap_authority_corpus", "crawl_authorities"})
+
 
 # ---------------------------------------------------------------------------
 # Pagination limits for extract/analyzer discovery tools

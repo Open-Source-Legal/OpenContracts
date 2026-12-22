@@ -24,6 +24,7 @@ from opencontractserver.llms.tools.tool_factory import (
 from opencontractserver.llms.types import AgentFramework
 from opencontractserver.pipeline.utils import get_default_llm_spec
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.tools import as_core_tool
 
@@ -464,6 +465,7 @@ class UnifiedAgentFactory:
                 corpus_id=corpus_obj.id if corpus_obj else None,
                 user_id=user_id,
                 corpus_action_id=config.corpus_action_id,
+                **{k: v for k, v in deps_kwargs.items() if k == "run_scope"},
             )
             if tools
             else []
@@ -684,6 +686,7 @@ class UnifiedAgentFactory:
                 corpus_action_id=config.corpus_action_id,
                 conversation_id=getattr(config, "conversation_id", None)
                 or getattr(getattr(config, "conversation", None), "id", None),
+                **{k: v for k, v in deps_kwargs.items() if k == "run_scope"},
             )
             if tools
             else []
@@ -710,6 +713,7 @@ def _convert_tools_for_framework(
     user_id: int | None = None,
     corpus_action_id: int | None = None,
     conversation_id: int | None = None,
+    run_scope: RunScope | None = None,
 ) -> list:
     """Convert tools to framework-specific format with context injection.
 
@@ -722,6 +726,7 @@ def _convert_tools_for_framework(
             ``TOOL_ACTOR_IDENTITY_PARAMS`` (``constants/tools.py``)
         corpus_action_id: CorpusAction ID to inject into tools that accept it
         conversation_id: Conversation ID to inject into tools that accept it
+        run_scope: Limits of an unattended run, None for a chat
 
     Returns:
         List of framework-specific tools
@@ -744,6 +749,7 @@ def _convert_tools_for_framework(
             user_id,
             corpus_action_id,
             conversation_id,
+            run_scope,
         )
         framework_tools.append(
             UnifiedToolFactory.create_tool(tool, framework, inject_params=inject_params)

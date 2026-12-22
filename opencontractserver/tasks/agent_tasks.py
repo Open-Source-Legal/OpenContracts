@@ -569,9 +569,8 @@ def _resolve_action_tools(action: CorpusAction, trigger: str) -> list[str]:
     1. ``action.agent_config.available_tools`` (from linked agent config)
     2. Trigger-appropriate defaults from constants
 
-    Note: ``action.pre_authorized_tools`` controls which tools skip approval
-    gates — it does NOT restrict which tools are available to the agent.
-    ``runnable_tools`` applies it to an unattended run.
+    Note: ``action.pre_authorized_tools`` does not add tools to this list.
+    ``runnable_tools`` later drops the ones that needed an entry there.
     """
     from opencontractserver.constants.corpus_actions import DEFAULT_TOOLS_BY_TRIGGER
 
@@ -589,8 +588,8 @@ def _resolve_action_tools(action: CorpusAction, trigger: str) -> list[str]:
         if extra:
             logger.warning(
                 "CorpusAction %s (id=%s) has pre_authorized_tools %s that are "
-                "not in the resolved tool set. pre_authorized_tools now only "
-                "controls approval gates, not tool availability.",
+                "not in the resolved tool set. Listing a tool there authorizes "
+                "it, but does not add it.",
                 action.name,
                 action.id,
                 sorted(extra),
@@ -608,7 +607,7 @@ def _unattended_tools(
     if left_out:
         logger.info(
             "CorpusAction %s runs without %s: not pre-authorized, or not available "
-            "to a run triggered by another user.",
+            "to this unattended run.",
             action.id,
             left_out,
         )
@@ -930,6 +929,7 @@ async def _run_agent_corpus_action_async(
             corpus_id=target_corpus_id,
             installer_id=action.creator_id,
             actor_id=user_id,
+            agent_config_id=action.agent_config_id,
         )
         tools = _unattended_tools(
             action, _resolve_action_tools(action, action.trigger), scope
@@ -1190,6 +1190,7 @@ async def _run_agent_thread_action_async(
         installer_id=action.creator_id,
         actor_id=user_id,
         thread_id=conversation_id,
+        agent_config_id=action.agent_config_id,
     )
     tools = _unattended_tools(
         action,

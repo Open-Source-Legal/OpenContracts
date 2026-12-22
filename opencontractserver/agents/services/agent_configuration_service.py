@@ -244,18 +244,13 @@ class AgentConfigurationService(BaseService):
         The agent answers for that corpus, so whoever has since lost those
         rights cannot keep steering it through their own configuration row.
         """
-        targets = [agent] if agent.corpus is None else [agent, agent.corpus]
-        for target in targets:
-            error = cls.require_permission(
-                target,
-                user,
-                PermissionTypes.CRUD,
-                request=request,
-                error_message="Agent configuration not found",
-            )
-            if error:
-                return error
-        return ""
+        return cls.require_permission(
+            agent.corpus or agent,
+            user,
+            PermissionTypes.CRUD,
+            request=request,
+            error_message="Agent configuration not found",
+        )
 
     @classmethod
     def update_agent(

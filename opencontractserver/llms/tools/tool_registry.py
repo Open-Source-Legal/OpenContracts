@@ -1512,9 +1512,11 @@ class ToolFunctionRegistry:
         for alias in entry.aliases:
             self._aliases[alias] = entry.definition.name
 
+    def canonical_name(self, name: str) -> str:
+        return self._aliases.get(name, name)
+
     def resolve(self, name: str) -> ToolRegistryEntry | None:
-        canonical = self._aliases.get(name, name)
-        return self._entries.get(canonical)
+        return self._entries.get(self.canonical_name(name))
 
     def to_core_tool(self, name: str) -> CoreTool | None:
         """Resolve *name* -> ``CoreTool`` using its async implementation.

@@ -7,6 +7,7 @@ from typing import Any, Callable, Optional
 
 from opencontractserver.constants.tools import TOOL_ACTOR_IDENTITY_PARAMS
 from opencontractserver.llms.types import AgentFramework
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 
 # Re-exported so framework adapters can accept any ``ToolProtocol`` rather
 # than depending on the concrete ``CoreTool`` dataclass below.  The
@@ -25,6 +26,7 @@ def build_inject_params_for_context(
     user_id: int | None = None,
     corpus_action_id: int | None = None,
     conversation_id: int | None = None,
+    run_scope: RunScope | None = None,
 ) -> dict[str, Any]:
     """
     Inspect a CoreTool's function signature and build inject_params dict
@@ -42,6 +44,7 @@ def build_inject_params_for_context(
         user_id: Actor ID (including anonymous None) for all actor parameters
         corpus_action_id: CorpusAction ID to inject if the tool accepts it
         conversation_id: Conversation ID to inject if the tool accepts it
+        run_scope: Limits of an unattended run, which posts as its own agent
 
     Returns:
         Dictionary mapping parameter names to values to inject
@@ -53,7 +56,10 @@ def build_inject_params_for_context(
         **dict.fromkeys(TOOL_ACTOR_IDENTITY_PARAMS, user_id),
         "corpus_action_id": corpus_action_id,
         "conversation_id": conversation_id,
+        "run_scope": run_scope,
     }
+    if run_scope is not None:
+        context["agent_config_id"] = run_scope.agent_config_id
     if "author_id" in sig.parameters:
         # The legacy object-form author must not supersede the bound actor ID.
         context["author"] = None
@@ -163,6 +169,20 @@ class CoreTool:
     def description(self) -> str:
         """Get the tool description."""
         return self.metadata.description
+
+    @property
+    def writes_corpus(self) -> bool:
+        """Whether the tool writes in the corpus, not only in its document."""
+        # A summary belongs to the document's owner, who writes it for a corpus
+        # they can read.
+        return (
+            self.requires_write_permission
+            and self.name != "update_document_summary"
+            and (
+                self.requires_corpus
+                or "corpus_id" in inspect.signature(self.function).parameters
+            )
+        )
 
     @property
     def parameters(self) -> dict[str, Any]:

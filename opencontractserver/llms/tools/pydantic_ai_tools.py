@@ -262,12 +262,13 @@ async def _check_target_permissions(
             raise PermissionError(f"WRITE denied for selected {model.__name__} target")
 
     scope = getattr(ctx.deps, "run_scope", None)
-    if (
-        scope is not None
-        and parameters.get("corpus_group")
-        and not scope.is_installers_own
-    ):
-        raise PermissionError("This run is limited to its own corpus")
+    if scope is not None:
+        if not scope.allows_tool(tool.name) or (
+            parameters.get("corpus_group") and not scope.is_installers_own
+        ):
+            raise PermissionError("This run is limited to its own corpus")
+        if parameters.get("include_deleted"):
+            raise PermissionError("An unattended run cannot include deleted items")
 
     def require_scope(model, ids):
         if scope is not None and not scope.covers(model, ids):
@@ -801,15 +802,7 @@ class PydanticAIToolWrapper:
                     user = await _check_user_permissions(
                         ctx,
                         require_write=True,
-                        # A summary belongs to the document's owner, who
-                        # writes it for a corpus they can read.
-                        writes_corpus=(
-                            self.core_tool.name != "update_document_summary"
-                            and (
-                                self.core_tool.requires_corpus
-                                or "corpus_id" in sig.parameters
-                            )
-                        ),
+                        writes_corpus=self.core_tool.writes_corpus,
                     )
                 else:
                     user = await _check_user_permissions(ctx)

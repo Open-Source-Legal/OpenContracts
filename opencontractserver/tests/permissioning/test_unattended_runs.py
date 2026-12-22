@@ -2,6 +2,7 @@
 
 import json
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync
@@ -12,10 +13,12 @@ from pydantic_ai.models.function import FunctionModel
 
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
 from opencontractserver.agents.services import AgentConfigurationService
+from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusGroup
 from opencontractserver.documents.models import Document
+from opencontractserver.llms import agents
 from opencontractserver.llms.tools.pydantic_ai_tools import (
     PydanticAIDependencies,
     PydanticAIToolFactory,
@@ -32,11 +35,40 @@ from opencontractserver.tasks.agent_tasks import (
     run_agent_corpus_action,
     run_agent_thread_action,
 )
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
+
+
+def private_result(corpus, document, creator):
+    """An annotation that only ``creator`` can read: their analysis made it."""
+    analyzer = Analyzer.objects.create(
+        id="terms", description="Terms", task_name="terms", creator=creator
+    )
+    analysis = Analysis.objects.create(
+        analyzer=analyzer, analyzed_corpus=corpus, creator=creator
+    )
+    return Annotation.objects.create(
+        document=document,
+        corpus=corpus,
+        raw_text="Privileged rent finding",
+        creator=creator,
+        created_by_analysis=analysis,
+    )
+
+
+def agent_with(creator, *tools):
+    return AgentConfiguration.objects.create(
+        name="Agent",
+        system_instructions="Help",
+        scope="GLOBAL",
+        creator=creator,
+        available_tools=tools,
+    )
 
 
 class RunnableToolsTests(SimpleTestCase):
@@ -71,6 +103,15 @@ class RunnableToolsTests(SimpleTestCase):
             self.run_with(names, ["get_thread_messages"], ["get_thread_messages"]),
             ["get_thread_messages"],
         )
+
+    def test_aliases_and_built_in_tools_need_an_entry_too(self):
+        names = ["load_document_text", "upload_text_document", "duplicate_annotations"]
+        upload = "create_or_update_text_document"
+        self.assertEqual(self.run_with(names, ["load_document_text"]), names[:1])
+        self.assertEqual(
+            self.run_with(names, ["upload_text_document"]), [names[0], upload]
+        )
+        self.assertEqual(self.run_with(names, marked=[upload]), [names[0], names[2]])
 
     def test_an_inline_action_has_no_agent_config(self):
         action = SimpleNamespace(pre_authorized_tools=None, agent_config=None)
@@ -140,7 +181,8 @@ class RunScopeTests(TestCase):
         self.corpus.remove_document(document=self.document, user=self.installer)
         self.assertFalse(self.scope.covers(Document, [self.document.pk]))
 
-    def test_annotations_must_be_readable_by_the_installer(self):
+    def test_rows_are_shared_unless_their_source_is_private(self):
+        grant(self.poster, self.corpus, [P.READ])
         label = AnnotationLabel.objects.create(text="Term", creator=self.poster)
         shared, elsewhere = (
             Annotation.objects.create(
@@ -155,14 +197,26 @@ class RunScopeTests(TestCase):
                 (self.other, self.other_document),
             )
         )
-        self.assertTrue(self.scope.covers(Annotation, [shared.pk]))
-        self.assertFalse(self.scope.covers(Annotation, [elsewhere.pk]))
+        note = Note.objects.create(
+            document=self.document, corpus=self.corpus, creator=self.poster
+        )
+        private = private_result(self.corpus, self.document, self.poster)
+        # The admin behind an installation-wide action cannot read this corpus.
+        admin = User.objects.create_superuser(username="admin", password="x")
+        self.assertFalse(self.corpus.user_can(admin, P.READ))
+        admins_scope = RunScope(self.corpus.pk, admin.pk, self.poster.pk)
+        for scope in (self.scope, admins_scope):
+            self.assertTrue(scope.covers(Annotation, [shared.pk]))
+            self.assertTrue(scope.covers(Note, [note.pk]))
+            self.assertFalse(scope.covers(Annotation, [elsewhere.pk]))
+            self.assertFalse(scope.covers(Annotation, [private.pk]))
 
     def test_actor_scoped_tools_are_for_the_installers_own_runs(self):
         self.assertFalse(self.scope.allows_tool("search_across_corpora"))
         self.assertTrue(self.scope.allows_tool("get_thread_messages"))
         own = RunScope(self.corpus.pk, self.installer.pk, self.installer.pk)
         self.assertTrue(own.allows_tool("search_across_corpora"))
+        self.assertFalse(own.allows_tool("crawl_authorities"))
 
 
 class ToolTargetTests(TransactionTestCase):
@@ -228,6 +282,13 @@ class ToolTargetTests(TransactionTestCase):
             link(elsewhere)
         self.assertIn("[B]", link(elsewhere, scope=None))
 
+    def test_no_run_writes_to_a_corpus_it_finds_by_title(self):
+        mine = Corpus.objects.create(title="Private deals", creator=self.user)
+        scope = RunScope(self.corpus.pk, self.user.pk, self.user.pk)
+        arguments = {"corpus_title": mine.title, "sections": [], "make_public": True}
+        with self.assertRaisesRegex(PermissionError, "its own corpus"):
+            self.call("bootstrap_authority_corpus", self.user, arguments, scope=scope)
+
     def test_group_search_is_for_the_installers_own_runs(self):
         group = CorpusGroup.objects.create(title="Precedents", creator=self.user)
         arguments = {"query": "rent", "corpus_group": group.slug}
@@ -264,6 +325,10 @@ class ToolTargetTests(TransactionTestCase):
         )
         listed = self.call("get_thread_messages", self.user, arguments)
         self.assertEqual([row["content"] for row in listed], ["Removed text"])
+        # Everyone who reads the corpus reads the answer of a run.
+        own = RunScope(self.corpus.pk, self.user.pk, self.user.pk, self.thread.pk)
+        with self.assertRaisesRegex(PermissionError, "deleted"):
+            self.call("get_thread_messages", self.user, arguments, scope=own)
 
     def test_document_agent_writes_with_both_permissions(self):
         writer = User.objects.create_user(username="document-owner")
@@ -272,10 +337,18 @@ class ToolTargetTests(TransactionTestCase):
         grant(writer, document, [P.CRUD])
         grant(writer, self.corpus, [P.READ])
         arguments = {"title": "Note", "content": "Text"}
+
+        def offered():
+            build = async_to_sync(agents.for_document)
+            agent: Any = build(document.pk, self.corpus.pk, user_id=writer.pk)
+            return agent.pydantic_ai_agent._function_toolset.tools
+
         with self.assertRaisesRegex(PermissionError, "Corpus"):
             self.call("add_document_note", writer, arguments, document=document)
         self.assertEqual(Note.objects.filter(document=document).count(), 0)
+        self.assertNotIn("add_document_note", offered())
         grant(writer, self.corpus, [P.CRUD])
+        self.assertIn("add_document_note", offered())
         self.call("add_document_note", writer, arguments, document=document)
         self.assertEqual(Note.objects.filter(document=document).count(), 1)
 
@@ -371,6 +444,41 @@ class ThreadActionTests(TransactionTestCase):
         )
         self.assertEqual(result.status, AgentActionResult.Status.COMPLETED)
         self.assertIn("Hello all", result.agent_response)
+
+    def test_run_does_not_repeat_the_posters_private_results(self):
+        document = self.corpus.add_document(
+            document=Document.objects.create(title="Doc", creator=self.installer),
+            user=self.installer,
+        )[0]
+        private_result(self.corpus, document, self.poster)
+        Annotation.objects.create(
+            document=document,
+            corpus=self.corpus,
+            raw_text="Shared rent clause",
+            creator=self.poster,
+        )
+        for name, argument in (
+            ("similarity_search", "query"),
+            ("propose_caml_citation_match", "query_text"),
+        ):
+            with self.subTest(name):
+                _, result = self.run_action(
+                    (name, {argument: "rent"}),
+                    agent_config=agent_with(self.installer, name),
+                )
+                self.assertIn("Shared rent clause", result.agent_response)
+                self.assertNotIn("Privileged", result.agent_response)
+
+    def test_run_posts_as_its_own_agent(self):
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=False)
+        grant(self.poster, self.corpus, [P.CRUD])
+        agent = agent_with(self.installer, "add_thread_message")
+        self.run_action(
+            ("add_thread_message", {"thread_id": self.thread.pk, "content": "Hi"}),
+            agent_config=agent,
+        )
+        posted = ChatMessage.objects.get(conversation=self.thread, content="Hi")
+        self.assertEqual(posted.agent_configuration, agent)
 
     def test_run_is_offered_the_configured_tools_only(self):
         # A public corpus offers no tool that needs approval, whoever asks.
@@ -529,3 +637,32 @@ class CorpusAgentManagementTests(TestCase):
             self.assertEqual(result.error, "Agent configuration not found")
         agent.refresh_from_db()
         self.assertEqual(agent.system_instructions, "Help")
+        # The corpus owner can take the agent over.
+        self.assertTrue(AgentConfigurationService.update_agent(owner, agent).ok)
+
+
+class ActionAgentTests(TestCase):
+    def test_another_agent_starts_without_the_old_authorizations(self):
+        user = User.objects.create_user(username="owner")
+        old, new = agent_with(user), agent_with(user)
+        action = CorpusAction.objects.create(
+            name="Summarize",
+            corpus=Corpus.objects.create(title="Corpus", creator=user),
+            creator=user,
+            trigger="add_document",
+            agent_config=old,
+            task_instructions="Summarize",
+            pre_authorized_tools=["add_document_note"],
+        )
+        for agent, listed in ((old, ["add_document_note"]), (new, [])):
+            data = execute_as(
+                user,
+                """mutation ($id: ID!, $agent: ID) {
+                    updateCorpusAction(id: $id, agentConfigId: $agent) { ok message }
+                }""",
+                id=to_global_id("CorpusActionType", action.pk),
+                agent=to_global_id("AgentConfigurationType", agent.pk),
+            )
+            self.assertTrue(data["updateCorpusAction"]["ok"], data)
+            action.refresh_from_db()
+            self.assertEqual(action.pre_authorized_tools, listed)
