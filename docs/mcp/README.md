@@ -71,6 +71,7 @@ authenticated session.
 | Tool | Description |
 |------|-------------|
 | `list_public_corpuses` | List visible corpuses (public for anonymous callers; also accessible private corpuses for authenticated callers), paginated and searchable |
+| `get_corpus_memory` | Get a corpus's shared memory and the signed-in user's own notes (requires `corpus_slug`; see [Corpus memory](#corpus-memory)) |
 | `list_documents` | List documents in a corpus (requires `corpus_slug`) |
 | `get_document_text` | Get a bounded slice of extracted text (`char_offset`, `max_chars`) |
 | `list_annotations` | List annotations on a document (filter by `page`, `label_text`, `text_contains`, `structural`) |
@@ -87,6 +88,7 @@ When using a corpus-scoped endpoint, tools are simplified - no `corpus_slug` par
 | Tool | Description |
 |------|-------------|
 | `get_corpus_info` | Get detailed info about the scoped corpus (replaces `list_public_corpuses`) |
+| `get_corpus_memory` | Get the corpus's shared memory and the signed-in user's own notes |
 | `list_documents` | List documents (no `corpus_slug` needed) |
 | `get_document_text` | Get a bounded text slice (`document_slug` required; optional `char_offset`, `max_chars`) |
 | `list_annotations` | List annotations (`document_slug` required; same filters as the global tool) |
@@ -117,6 +119,40 @@ The optional `structural` filter applies to passages. See
 [`tools.py::get_document_text` and `search_corpus`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/mcp/tools.py)
 for retrieval behavior and
 [`formatters.py`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/mcp/formatters.py) for result shapes.
+
+### Corpus memory
+
+A corpus with memory switched on has two memories
+([what they are](../architecture/llms/README.md#memory-shared-and-personal)):
+
+| Caller | Shared memory | Personal memory |
+|--------|---------------|-----------------|
+| Anonymous, public corpus | Yes | No |
+| Signed in, can read the corpus | Yes | Their own only |
+| Cannot read the corpus | No | No, not even notes they wrote while they could |
+
+A client gets them in two ways:
+
+- **On request**, on every endpoint: `get_corpus_memory` returns
+  `shared_memory` and `personal_memory`, each as `{about, content}`. Both are
+  `null` when memory is off, and `personal_memory` is `null` for an anonymous
+  caller.
+- **With the handshake**, on the corpus-scoped endpoint only: the server's
+  `instructions` carry both, up to a size limit each. The other endpoints cover
+  many corpuses, so their `instructions` only point to the tool.
+
+Both ways tell the agent whose words it is reading: shared memory comes from
+other people, and personal notes must not be repeated where others can read.
+Shared memory is untrusted text in a client's system prompt, so every line of a
+memory in the `instructions` is quoted (`mcp/memory.py::_quote`).
+
+All callers of a corpus share one scoped `Server`. Memory is therefore added to
+each response for that request's user (`server.py::_build_memory_injector`) and
+never kept on the server. MCP clients cannot write memory.
+
+The scoped endpoint does not ask a caller to sign in. Without a bearer token it
+serves a public corpus anonymously, with no personal notes. To sign in
+interactively, use `/mcp/me/` and the tool.
 
 ## Available Resources
 
@@ -241,7 +277,7 @@ python -m opencontractserver.mcp.server
 
 HTTP requests are routed through ASGI to the global or corpus-scoped MCP
 server; SSE remains available for older clients, and stdio supports local
-use. Both servers advertise nine tools and four resource URI patterns.
+use. Both servers advertise ten tools and four resource URI patterns.
 Handlers use the anonymous or authenticated user context for resource
 visibility checks.
 
@@ -346,6 +382,9 @@ must validate here:
 - **Identifiers**: corpuses and documents use URL-safe slugs; annotations,
   relationships, threads, and messages also expose numeric identifiers.
   Knowing an identifier does not bypass the relevant visibility checks.
+- **Personal notes**: `get_corpus_memory` and the scoped handshake give a
+  user's notes on a corpus only to a session with that user's valid token, and
+  only while that user can read the corpus. No argument names another user.
 - **Bearer auth**: optional on `/mcp/`, required on `/mcp/me/` (see above)
 
 ---

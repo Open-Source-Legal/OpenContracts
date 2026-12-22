@@ -154,12 +154,12 @@ const COPY = {
   personal: {
     title: "Your private notes",
     intro:
-      "What your agent has learned from your own chats here. Only you and your agent can read them.",
+      "What your agent has learned from your own chats here. Only you and your agent can read them, including an assistant you sign in over MCP.",
   },
   shared: {
     title: "Shared memory",
     intro:
-      "Everyone who can open this corpus can read this, and every agent here uses it.",
+      "Everyone who can open this corpus can read this, and every agent working with it uses it.",
   },
 };
 

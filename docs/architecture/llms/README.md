@@ -510,7 +510,7 @@ A memory-enabled corpus has two memories (`opencontractserver/agents/memory.py`)
 |---|---|---|
 | Stored as | A markdown document linked as `Corpus.memory_document`, but not one of the corpus's documents | One private row per user per corpus (`agents.CorpusUserMemory`) |
 | Written by | Someone with write access to the corpus, on purpose (the Memory tab, or `asuggest_memory_update`, approval-gated in chat) | The curation pipeline, from that user's own chats, and that user in the Memory tab |
-| Read by | Everyone who can read the corpus, and every agent on it | That user, and the agent in their own private chat |
+| Read by | Everyone who can read the corpus, and every agent on it | That user, the agent in their own private chat, and an MCP client signed in as them |
 
 People see and edit both in the corpus's Memory tab
 (`frontend/src/components/corpuses/CorpusMemory.tsx`, served by
@@ -551,8 +551,8 @@ interactive chat consumer) and the conversation is the user's alone
 and research runs act for a user but publish what they write, so they never
 receive it. The `get_corpus_memory` tool
 (`opencontractserver/llms/tools/core_tools/memory.py`) reads shared memory
-only. The MCP server (`opencontractserver/mcp/`) gives its clients neither
-memory.
+only. The MCP server gives a client the memories its caller may read; see
+[Corpus memory](../../mcp/README.md#corpus-memory).
 
 Operators should monitor curation cost and tune the idle threshold to balance
 freshness against LLM spend.

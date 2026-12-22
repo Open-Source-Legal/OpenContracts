@@ -75,7 +75,7 @@ Every corpus is exposed over the Model Context Protocol, so Claude, Cursor, or a
 
 - **Endpoints** — `/mcp/` (anonymous, public corpuses) and `/mcp/me/` (authenticated)
 - **Discovery** — `/llms.txt` and `/.well-known/mcp.json`
-- **Tools** — `search_corpus`, `list_documents`, `get_document_text`, `list_annotations`, `list_relationships`, `list_threads`, `create_thread_message`
+- **Tools** — `search_corpus`, `get_corpus_memory`, `list_documents`, `get_document_text`, `list_annotations`, `list_relationships`, `list_threads`, `create_thread_message`
 
 See the [MCP documentation](docs/mcp/).
 

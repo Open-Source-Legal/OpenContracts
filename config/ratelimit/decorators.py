@@ -366,6 +366,7 @@ MCP_TOOL_RATE_MAP: dict[str, str] = {
     "list_threads": "READ_MEDIUM",
     "get_thread_messages": "READ_MEDIUM",
     "get_corpus_info": "READ_LIGHT",
+    "get_corpus_memory": "READ_LIGHT",
 }
 
 
