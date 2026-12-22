@@ -27,10 +27,7 @@ class LabelService(BaseService):
 
     NOT_FOUND = "Label not found"
     READ_ONLY = "Cannot %s read-only labels"
-    IN_USE = (
-        "This label is used outside the content you manage. "
-        "Remove it from the label set instead."
-    )
+    IN_USE = "This label is in a label set or on content that you cannot change."
 
     @classmethod
     def require_change(
@@ -62,8 +59,8 @@ class LabelService(BaseService):
         """Delete every label in ``label_ids``, or none of them."""
         wanted = {int(label_id) for label_id in label_ids}
         with transaction.atomic():
-            # Annotating with a label takes a key-share lock on it, so nobody
-            # can start using one between the check and the delete.
+            # No new use can commit between the check and the delete. One that
+            # commits after the delete fails, because the label is gone.
             ids = list(
                 AnnotationLabel.objects.select_for_update()
                 .filter(pk__in=wanted, creator=user)

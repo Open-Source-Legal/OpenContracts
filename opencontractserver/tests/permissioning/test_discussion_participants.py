@@ -289,17 +289,36 @@ class ThreadAccessTests(DiscussionCase):
             set(mentioned.values_list("recipient_id", flat=True)), {self.member.pk}
         )
 
+    def test_deactivated_users_are_not_notified(self):
+        User.objects.filter(pk=self.member.pk).update(is_active=False)
+        Notification.objects.all().delete()
+        self.say(
+            self.thread,
+            self.owner,
+            f"@{self.member.username}",
+            parent_message=self.post,
+        )
+        self.assertFalse(Notification.objects.filter(recipient=self.member).exists())
+
     def test_agent_does_not_answer_for_someone_who_lost_access(self):
+        """Authors keep their thread, but not the corpus or document it is about."""
         grant(self.member, self.corpus, [])
-        with patch(
-            "opencontractserver.llms.api.agents.for_corpus", new_callable=AsyncMock
-        ) as generate:
-            result = generate_agent_response.apply(
-                args=(self.post.pk, self.agent.pk, self.member.pk)
-            ).result
-        self.assertEqual(result["status"], "error")
-        generate.assert_not_called()
-        self.assertEqual(self.thread.chat_messages.count(), 1)
+        document = Document.objects.create(title="Doc", creator=self.owner)
+        about_document = Conversation.objects.create(
+            creator=self.member, conversation_type="thread", chat_with_document=document
+        )
+        for question in (
+            self.post,
+            self.say(self.discussion(self.member, "thread"), self.member),
+            self.say(about_document, self.member),
+        ):
+            with patch("opencontractserver.llms.api.agents") as agents:
+                result = generate_agent_response.apply(
+                    args=(question.pk, self.agent.pk, self.member.pk)
+                ).result
+            self.assertEqual(result["status"], "error")
+            self.assertEqual(agents.mock_calls, [])
+            self.assertEqual(question.conversation.chat_messages.count(), 1)
 
     def test_agent_answers_about_what_the_conversation_is_on(self):
         document = Document.objects.create(title="Doc", creator=self.owner)

@@ -2,5 +2,5 @@
   - Only threads have moderators. A personal chat about a corpus or document is managed by its creator.
   - `moderationMetrics` counts the same actions that `moderationActions` lists.
   - `deleteThread` and `restoreThread` work without a reason, and all thread moderation mutations accept `reason: null`.
-  - Editing a message needs READ on its conversation. A moderation mutation returns the thread only to someone who can read it.
-  - Reply, mention and participation notifications (`opencontractserver/notifications/signals.py`) and queued agent replies (`tasks/agent_tasks.py`) check that the recipient can read the conversation at that moment. A thread attached to a document alone is now answered by that document's agent instead of falling back to corpus 1.
+  - Editing a message needs READ on its conversation, except for superusers. A moderation mutation returns the thread only to someone who can read it.
+  - Reply, mention and participation notifications (`opencontractserver/notifications/signals.py`) and queued agent replies (`tasks/agent_tasks.py`) check that the recipient is active and can read the conversation at that moment. An agent reply also needs READ on the thread's corpus and document. A thread attached to a document alone is now answered by that document's agent instead of falling back to corpus 1.

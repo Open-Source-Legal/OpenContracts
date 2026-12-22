@@ -121,21 +121,19 @@ class UserFeedbackService(BaseService):
         if not annotation.user_can(user, PermissionTypes.COMMENT, request=request):
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
-        user_feedback, created = UserFeedback.objects.get_or_create(
-            commented_annotation=annotation,
-            creator=user,
-            defaults={
-                "approved": approved,
-                "rejected": rejected,
-                "comment": comment or "",
-            },
-        )
-
-        if not created:
-            user_feedback.approved = approved
-            user_feedback.rejected = rejected
-            user_feedback.comment = comment or user_feedback.comment
-            user_feedback.save()
+        # A second click waits for the first one here, and then finds its row.
+        Annotation.objects.select_for_update().filter(pk=annotation.pk).first()
+        # Rows stored before there was a lock can be double. The latest counts.
+        user_feedback = UserFeedback.objects.filter(
+            commented_annotation=annotation, creator=user
+        ).last()
+        created = user_feedback is None
+        if user_feedback is None:
+            user_feedback = UserFeedback(commented_annotation=annotation, creator=user)
+        user_feedback.approved = approved
+        user_feedback.rejected = rejected
+        user_feedback.comment = comment or user_feedback.comment
+        user_feedback.save()
 
         # ``is_new=created`` so an existing UserFeedback row still flows
         # through the ``remove_perm`` sweep that clears stale guardian rows

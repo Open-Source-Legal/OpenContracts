@@ -25,6 +25,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.shared.services.authorization.corpus_actions import (
     claim_agent_job,
 )
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import CorpusAction
@@ -146,12 +147,17 @@ def generate_agent_response(
         corpus = conversation.chat_with_corpus
         document = conversation.chat_with_document
 
-        # The agent answers with the whole conversation in its context, and the
-        # reply belongs to ``user``. Access can change while the job is queued.
-        if not ConversationService.can_read(user, conversation):
+        # The agent answers from the conversation and from what it is about, and
+        # the reply belongs to ``user``. Access can change while the job is
+        # queued, and an author can read their thread after losing its corpus.
+        if not ConversationService.filter_readers(conversation, [user.pk]) or not all(
+            ConversationService.user_has(subject, user, PermissionTypes.READ)
+            for subject in (corpus, document)
+            if subject
+        ):
             logger.info(
                 f"[AgentTask] User {user_id} cannot read conversation "
-                f"{conversation_id}; no response generated"
+                f"{conversation_id} or its subject; no response generated"
             )
             return {"status": "error", "error": "Conversation not available"}
 

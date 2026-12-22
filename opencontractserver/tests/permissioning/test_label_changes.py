@@ -1,15 +1,22 @@
 """Renaming and deleting labels that other people's content carries."""
 
-from django.test import TestCase
+from django.core.cache import cache
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 
+from config.ratelimit.engine import parse_rate
+from config.ratelimit.rates import RateLimits, get_tier_adjusted_rate
+from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import (
     Annotation,
     AnnotationLabel,
     LabelSet,
+    Relationship,
 )
 from opencontractserver.annotations.services import LabelService
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -93,11 +100,69 @@ class LabelChangeTests(TestCase):
         self.assertFalse(self.delete(self.uploader, self.label)["ok"])
         self.assertKept(self.label, annotation)
 
-    def test_label_on_parser_output_stays(self):
+    def test_label_on_parser_output_is_renamed_but_stays(self):
         label = AnnotationLabel.objects.create(text="Header", creator=self.owner)
         annotation = self.annotate(label, self.owner, structural=True)
+        self.assertTrue(self.rename(self.owner, label)["ok"])
+        label.refresh_from_db()
         self.assertFalse(self.delete(self.owner, label)["ok"])
         self.assertKept(label, annotation)
+
+    def test_label_on_rows_its_creator_cannot_delete_stays(self):
+        """Rights on the corpus do not delete work on a document or in an analysis."""
+        grant(self.uploader, self.corpus, [P.CRUD])
+        own = self.corpus.add_document(
+            document=Document.objects.create(title="Own", creator=self.uploader),
+            user=self.uploader,
+        )[0]
+        analyzer = Analyzer.objects.create(id="a", task_name="a", creator=self.owner)
+        private = Analysis.objects.create(
+            analyzer=analyzer, analyzed_corpus=self.corpus, creator=self.owner
+        )
+        for model, field, on in (
+            (Annotation, "annotation_label", {"document": self.document}),
+            (
+                Annotation,
+                "annotation_label",
+                {"document": own, "created_by_analysis": private},
+            ),
+            (Relationship, "relationship_label", {"document": self.document}),
+            (
+                DocumentRelationship,
+                "annotation_label",
+                {"source_document": own, "target_document": self.document},
+            ),
+        ):
+            label = AnnotationLabel.objects.create(text="Mine", creator=self.uploader)
+            row = model.objects.create(
+                corpus=self.corpus, creator=self.owner, **{field: label}, **on
+            )
+            with self.subTest(model=model.__name__, on=on):
+                # A new name does not touch the row, so the corpus is enough.
+                self.assertTrue(self.rename(self.uploader, label, "Mine")["ok"])
+                self.assertFalse(self.delete(self.uploader, label)["ok"])
+                self.assertKept(label, row)
+
+    def test_the_corpus_tree_is_not_walked(self):
+        label = AnnotationLabel.objects.create(text="Own", creator=self.owner)
+        with CaptureQueriesContext(connection) as queries:
+            self.assertTrue(self.delete(self.owner, label)["ok"])
+        self.assertNotIn("RECURSIVE", str(queries.captured_queries))
+
+    @override_settings(RATELIMIT_DISABLE=False)
+    def test_each_attempt_counts_once_against_the_limit(self):
+        own = AnnotationLabel.objects.create(text="Own", creator=self.uploader)
+        limit, _ = parse_rate(
+            get_tier_adjusted_rate(self.uploader, RateLimits.WRITE_MEDIUM)
+        )
+        for label, ok in ((own, True), (self.label, False)):
+            with self.subTest(ok=ok):
+                cache.clear()
+                self.addCleanup(cache.clear)
+                for _ in range(limit):
+                    self.assertEqual(self.rename(self.uploader, label)["ok"], ok)
+                with self.assertRaisesMessage(AssertionError, "Limit exceeded"):
+                    self.rename(self.uploader, label)
 
     def test_owner_changes_labels_across_their_own_content(self):
         label = AnnotationLabel.objects.create(text="Term", creator=self.owner)
@@ -141,6 +206,8 @@ class LabelChangeTests(TestCase):
             result["deleteAnnotationLabel"],
             {"ok": False, "message": LabelService.NOT_FOUND},
         )
+        many = execute_as(self.owner, DELETE_MANY, ids=[None])
+        self.assertFalse(many["deleteMultipleAnnotationLabels"]["ok"])
 
     def test_bulk_delete_is_all_or_nothing(self):
         free = AnnotationLabel.objects.create(text="Free", creator=self.uploader)

@@ -252,8 +252,8 @@ def create_reply_notification(
         parent_creator = message.parent_message.creator
 
         # Don't notify self, or an author who can no longer read the conversation
-        if parent_creator != message.creator and ConversationService.can_read(
-            parent_creator, message.conversation
+        if parent_creator != message.creator and ConversationService.filter_readers(
+            message.conversation, [parent_creator.pk]
         ):
             try:
                 notification = Notification.objects.create(
@@ -382,12 +382,13 @@ def create_mention_notification(
     # Find users who were mentioned
     try:
         mentioned_users = User.objects.filter(username__in=mentioned_usernames)
+        reader_ids = ConversationService.filter_readers(
+            message.conversation, mentioned_users.values_list("pk", flat=True)
+        )
 
         for user in mentioned_users:
             # Don't notify self, or anyone the conversation is not shared with
-            if user == message.creator or not ConversationService.can_read(
-                user, message.conversation
-            ):
+            if user == message.creator or user.pk not in reader_ids:
                 continue
 
             try:

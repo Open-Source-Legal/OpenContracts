@@ -38,7 +38,11 @@ from django.core.files.base import ContentFile
 from config.graphql._util import strip_unset
 from config.graphql.annotation_serializers import AnnotationLabelSerializer
 from config.graphql.core.auth import require_authenticated
-from config.graphql.core.mutations import drf_deletion, drf_mutation
+from config.graphql.core.mutations import (
+    _drf_mutation_body,
+    drf_deletion,
+    drf_mutation,
+)
 from config.graphql.core.relay import (
     register_type,
 )
@@ -355,6 +359,7 @@ def m_update_annotation_label(
         }
     )
     require_authenticated(info)
+    _write_medium_rate_gate(None, info)
     result = LabelService.require_change(
         info.context.user,
         from_global_id(id)[1],
@@ -363,14 +368,14 @@ def m_update_annotation_label(
     )
     if not result.ok:
         return UpdateLabelMutation(ok=False, message=result.error, obj_id=None)
-    return drf_mutation(
+    # ``drf_mutation`` would count this request against the limit a second time.
+    return _drf_mutation_body(
         payload_cls=UpdateLabelMutation,
         model=AnnotationLabel,
         serializer=AnnotationLabelSerializer,
         type_name="AnnotationLabelType",
         pk_fields=(),
         lookup_field="id",
-        root=None,
         info=info,
         kwargs=kwargs,
     )
@@ -386,7 +391,7 @@ def _delete_labels(payload_cls, info, label_ids):
             [from_global_id(label_id)[1] for label_id in label_ids],
             request=info.context,
         )
-    except ValueError:
+    except (TypeError, ValueError):
         error = LabelService.NOT_FOUND
     return payload_cls(ok=not error, message=error or "Success")
 
