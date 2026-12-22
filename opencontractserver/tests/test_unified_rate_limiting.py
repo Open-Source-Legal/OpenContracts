@@ -564,6 +564,7 @@ class CheckMcpRateLimitTestCase(TestCase):
             "get_thread_messages",
             "get_corpus_info",
             "get_corpus_memory",
+            "get_my_corpus_notes",
         }
         self.assertEqual(set(MCP_TOOL_RATE_MAP.keys()), expected_tools)
 

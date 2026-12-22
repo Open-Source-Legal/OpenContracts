@@ -10,7 +10,9 @@ callers of a corpus share.
 import asyncio
 import json
 from datetime import timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
+from unittest.mock import call as mock_call
+from unittest.mock import patch
 
 import httpx
 from django.utils import timezone
@@ -58,6 +60,8 @@ HANDSHAKE = {
 MODERN = "2026-07-28"
 UNREADABLE = f"{MCP_SCOPED_INSTRUCTIONS}\n\n{MCP_MEMORY_UNREADABLE_NOTICE}"
 MEMORY_CALL = {"name": "get_corpus_memory", "arguments": {}}
+NOTES_CALL = {"name": "get_my_corpus_notes", "arguments": {}}
+MEMORY_TOOLS = ("get_corpus_memory", "get_my_corpus_notes")
 
 
 class McpMemory(_MCPAsyncRunMixin, DealRoomMemory):
@@ -154,7 +158,12 @@ class McpMemory(_MCPAsyncRunMixin, DealRoomMemory):
         response = self.request(path or self.scoped, "initialize", HANDSHAKE, user)
         return self.reply(response)["result"]["instructions"]
 
-    def ask_for_memory(self, user=None, path=None, arguments=None):
+    def ask_for_notes(self, user=None, path=None, arguments=None):
+        return self.ask_for_memory(user, path, arguments, "get_my_corpus_notes")
+
+    def ask_for_memory(
+        self, user=None, path=None, arguments=None, tool="get_corpus_memory"
+    ):
         """The tool's answer. On a global endpoint it has to name the corpus."""
         arguments = arguments or {}
         if path:
@@ -162,7 +171,7 @@ class McpMemory(_MCPAsyncRunMixin, DealRoomMemory):
         response = self.request(
             path or self.scoped,
             "tools/call",
-            {"name": "get_corpus_memory", "arguments": arguments},
+            {"name": tool, "arguments": arguments},
             user,
         )
         return json.loads(self.reply(response)["result"]["content"][0]["text"])
@@ -179,30 +188,38 @@ class McpMemory(_MCPAsyncRunMixin, DealRoomMemory):
 
 class WhoReceivesWhichMemory(McpMemory):
     def test_a_signed_in_user_gets_shared_memory_and_on_request_their_own_notes(self):
-        for user, own in ((self.alice, [ALICES_SECRET]), (self.bob, [BOBS_NOTE])):
+        for user, own in ((self.alice, ALICES_SECRET), (self.bob, BOBS_NOTE)):
             with self.subTest(user=user.username):
                 self.assert_reveals(self.instructions(user), OLIVIAS_TIP)
                 for path in (None, "/mcp/me/", "/mcp/"):
-                    answer = self.ask_for_memory(user, path)
+                    about_room = {
+                        "corpus_slug": self.room.slug,
+                        "memory_enabled": True,
+                    }
                     self.assertEqual(
-                        answer,
+                        self.ask_for_memory(user, path),
                         {
-                            "corpus_slug": self.room.slug,
-                            "memory_enabled": True,
+                            **about_room,
                             "shared_memory": {
                                 "about": MCP_SHARED_MEMORY_ABOUT,
                                 "content": OLIVIAS_TIP,
                             },
+                        },
+                    )
+                    self.assertEqual(
+                        self.ask_for_notes(user, path),
+                        {
+                            **about_room,
                             "personal_memory": {
                                 "about": MCP_PERSONAL_MEMORY_ABOUT,
-                                "content": own[0],
+                                "content": own,
                             },
                         },
                     )
 
     def test_owning_the_corpus_or_the_server_does_not_open_someone_elses_notes(self):
         self.assert_reveals(self.instructions(self.olivia), OLIVIAS_TIP)
-        personal = self.ask_for_memory(self.olivia)["personal_memory"]
+        personal = self.ask_for_notes(self.olivia)["personal_memory"]
         self.assertEqual(personal["content"], "")
 
         # A superuser reads what has been shared with them, like anyone else.
@@ -219,7 +236,7 @@ class WhoReceivesWhichMemory(McpMemory):
         for path in (None, "/mcp/"):
             answer = self.ask_for_memory(path=path)
             self.assertEqual(answer["shared_memory"]["content"], OLIVIAS_TIP)
-            self.assertIsNone(answer["personal_memory"])
+            self.assertIsNone(self.ask_for_notes(path=path)["personal_memory"])
 
     def test_someone_who_cannot_read_the_corpus_gets_nothing(self):
         """Not even the notes the stranger wrote while they still could."""
@@ -229,12 +246,13 @@ class WhoReceivesWhichMemory(McpMemory):
                     self.assert_refused(
                         self.request(self.scoped, method, HANDSHAKE, user), 404
                     )
-                hidden = self.ask_for_memory(user, "/mcp/")
-                self.assertEqual(set(hidden), {"error"})
-                self.assert_reveals(json.dumps(hidden))
-                # A corpus that does not exist gets the same answer.
-                missing = self.ask_for_memory(user, "/mcp/", {"corpus_slug": "no-such"})
-                self.assertEqual(hidden, missing)
+                for ask in (self.ask_for_memory, self.ask_for_notes):
+                    hidden = ask(user, "/mcp/")
+                    self.assertEqual(set(hidden), {"error"})
+                    self.assert_reveals(json.dumps(hidden))
+                    # A corpus that does not exist gets the same answer.
+                    missing = ask(user, "/mcp/", {"corpus_slug": "no-such"})
+                    self.assertEqual(hidden, missing)
 
     def test_access_is_checked_again_on_every_request(self):
         async def scenario(http):
@@ -244,6 +262,7 @@ class WhoReceivesWhichMemory(McpMemory):
                     for method, params in (
                         ("initialize", HANDSHAKE),
                         ("tools/call", MEMORY_CALL),
+                        ("tools/call", NOTES_CALL),
                     )
                 ]
 
@@ -254,24 +273,24 @@ class WhoReceivesWhichMemory(McpMemory):
             return before, await ask()
 
         alice = self.bearer(self.alice)
-        (handshake, answer), after = self.over_http(scenario)
+        (handshake, memory, notes), after = self.over_http(scenario)
         self.assert_reveals(handshake.text, OLIVIAS_TIP)
-        self.assert_reveals(answer.text, OLIVIAS_TIP, ALICES_SECRET)
+        self.assert_reveals(memory.text, OLIVIAS_TIP)
+        self.assert_reveals(notes.text, ALICES_SECRET)
         for refused in after:
             self.assert_refused(refused, 404)
-        self.assertEqual(set(self.ask_for_memory(self.alice, "/mcp/me/")), {"error"})
+        for ask in (self.ask_for_memory, self.ask_for_notes):
+            self.assertEqual(set(ask(self.alice, "/mcp/me/")), {"error"})
 
     def test_nothing_is_given_when_memory_is_off(self):
         Corpus.objects.filter(pk=self.room.pk).update(memory_enabled=False)
         self.assertEqual(self.instructions(self.alice), MCP_SCOPED_INSTRUCTIONS)
+        off = {"corpus_slug": self.room.slug, "memory_enabled": False}
         self.assertEqual(
-            self.ask_for_memory(self.alice),
-            {
-                "corpus_slug": self.room.slug,
-                "memory_enabled": False,
-                "shared_memory": None,
-                "personal_memory": None,
-            },
+            self.ask_for_memory(self.alice), {**off, "shared_memory": None}
+        )
+        self.assertEqual(
+            self.ask_for_notes(self.alice), {**off, "personal_memory": None}
         )
 
     def test_a_slug_that_fits_two_corpuses_yields_no_memory(self):
@@ -289,23 +308,52 @@ class WhoReceivesWhichMemory(McpMemory):
         self.remember(planted, corpus=decoy)
 
         response = self.request(self.scoped, "initialize", HANDSHAKE, self.alice)
-        answer = self.request(
-            self.scoped, "tools/call", {"name": "get_corpus_memory"}, self.alice
-        )
-        for refusal in (response, answer):
+        answers = [
+            self.request(self.scoped, "tools/call", call, self.alice)
+            for call in (MEMORY_CALL, NOTES_CALL)
+        ]
+        for refusal in (response, *answers):
             self.assert_refused(refusal, 409)
             self.assertNotIn(planted, refusal.text)
 
-        # With its creator, the corpus is named and its own memory comes back.
+        # With its creator, the corpus is named and its own memories come back.
         room = f"/mcp/corpus/{self.address}/"
         self.assertIn(OLIVIAS_TIP, self.instructions(self.alice, room))
-        arguments = {"creator_slug": self.room.creator.slug}
-        for memory in (
-            self.request(room, "tools/call", MEMORY_CALL, self.alice).text,
-            json.dumps(self.ask_for_memory(self.alice, "/mcp/me/", arguments)),
+        creator = {"creator_slug": self.room.creator.slug}
+        for call, ask, expected in (
+            (MEMORY_CALL, self.ask_for_memory, OLIVIAS_TIP),
+            (NOTES_CALL, self.ask_for_notes, ALICES_SECRET),
         ):
-            self.assert_reveals(memory, OLIVIAS_TIP, ALICES_SECRET)
-            self.assertNotIn(planted, memory)
+            for memory in (
+                self.request(room, "tools/call", call, self.alice).text,
+                json.dumps(ask(self.alice, "/mcp/me/", creator)),
+            ):
+                self.assert_reveals(memory, expected)
+                self.assertNotIn(planted, memory)
+
+    def test_a_slug_someone_else_uses_too_means_the_callers_own_corpus(self):
+        """Olivia still gets the memories of her room, not those of a second
+        "Deal-room" that she can see as well.
+        """
+        decoy = Corpus.objects.create(
+            title="Deal room",
+            slug=self.room.slug,
+            creator=self.stranger,
+            is_public=True,
+            memory_enabled=True,
+        )
+        own_note = "- **Room**: ask Priya for the index"
+        self.remember("- **Wire**: send the deposit to Finch Bank", corpus=decoy)
+        self.remember(own_note, self.olivia)
+        self.remember("- **Decoy**: not this room", self.olivia, decoy)
+
+        self.assert_reveals(self.instructions(self.olivia), OLIVIAS_TIP)
+        for path in (None, "/mcp/me/", "/mcp/"):
+            with self.subTest(path=path):
+                shared = self.ask_for_memory(self.olivia, path)["shared_memory"]
+                self.assertEqual(shared["content"], OLIVIAS_TIP)
+                notes = self.ask_for_notes(self.olivia, path)["personal_memory"]
+                self.assertEqual(notes["content"], own_note)
 
 
 class OnlyAValidTokenMakesASession(McpMemory):
@@ -356,13 +404,15 @@ class OnlyAValidTokenMakesASession(McpMemory):
             headers={"authorization": f"Bearer {key}"},
         )
         self.assert_refused(as_bearer, 401)
-        in_its_own_scheme = self.request(
-            self.scoped,
-            "tools/call",
-            MEMORY_CALL,
-            headers={"authorization": f"Automation {key}"},
-        )
-        self.assert_reveals(in_its_own_scheme.text, OLIVIAS_TIP)
+        for call, revealed in ((MEMORY_CALL, [OLIVIAS_TIP]), (NOTES_CALL, [])):
+            in_its_own_scheme = self.request(
+                self.scoped,
+                "tools/call",
+                call,
+                headers={"authorization": f"Automation {key}"},
+            )
+            self.assertEqual(in_its_own_scheme.status_code, 200)
+            self.assert_reveals(in_its_own_scheme.text, *revealed)
 
     def test_no_argument_makes_the_caller_someone_else(self):
         for name in ("user", "user_id", "owner_id", "personal"):
@@ -378,7 +428,7 @@ class OnlyAValidTokenMakesASession(McpMemory):
                             path,
                             "tools/call",
                             {
-                                "name": "get_corpus_memory",
+                                "name": "get_my_corpus_notes",
                                 "arguments": {**arguments, name: self.alice.pk},
                             },
                             user,
@@ -393,11 +443,12 @@ class CallersShareOneServer(McpMemory):
     def setUp(self):
         super().setUp()
         Corpus.objects.filter(pk=self.room.pk).update(is_public=True)
+        # What each of them gets from ``get_my_corpus_notes``.
         self.expected = {
-            self.alice: {OLIVIAS_TIP, ALICES_SECRET},
-            self.bob: {OLIVIAS_TIP, BOBS_NOTE},
-            self.stranger: {OLIVIAS_TIP, STRANGERS_NOTE},
-            None: {OLIVIAS_TIP},
+            self.alice: {ALICES_SECRET},
+            self.bob: {BOBS_NOTE},
+            self.stranger: {STRANGERS_NOTE},
+            None: set(),
         }
 
     def test_nobody_is_answered_with_the_notes_of_an_earlier_caller(self):
@@ -408,7 +459,7 @@ class CallersShareOneServer(McpMemory):
                 [
                     await self.post(http, self.scoped, method, params, headers)
                     for method, params in (
-                        ("tools/call", MEMORY_CALL),
+                        ("tools/call", NOTES_CALL),
                         ("initialize", HANDSHAKE),
                     )
                 ]
@@ -436,6 +487,7 @@ class CallersShareOneServer(McpMemory):
         )
         self.remember(STRANGERS_NOTE, corpus=theirs)
         shared = {self.alice: OLIVIAS_TIP, self.stranger: STRANGERS_NOTE}
+        own_notes = {self.alice: [ALICES_SECRET], self.stranger: []}
         callers = [self.alice, self.stranger, self.alice]
 
         async def scenario(http):
@@ -445,15 +497,17 @@ class CallersShareOneServer(McpMemory):
                     for method, params in (
                         ("initialize", HANDSHAKE),
                         ("tools/call", MEMORY_CALL),
+                        ("tools/call", NOTES_CALL),
                     )
                 ]
                 for headers in map(self.bearer, callers)
             ]
 
-        for user, (handshake, answer) in zip(callers, self.over_http(scenario)):
-            own = {ALICES_SECRET} if user == self.alice else set()
+        for user, (handshake, memory, notes) in zip(callers, self.over_http(scenario)):
             self.assert_reveals(handshake.text, shared[user])
-            self.assert_reveals(answer.text, shared[user], *own)
+            self.assert_reveals(memory.text, shared[user])
+            # The stranger's own notes are on the room, which is not their corpus.
+            self.assert_reveals(notes.text, *own_notes[user])
 
     def test_callers_at_the_same_moment_do_not_mix(self):
         callers = [*self.expected] * 5
@@ -466,7 +520,7 @@ class CallersShareOneServer(McpMemory):
                     self.post(http, self.scoped, method, params, header)
                     for method, params in (
                         ("initialize", HANDSHAKE),
-                        ("tools/call", MEMORY_CALL),
+                        ("tools/call", NOTES_CALL),
                     )
                     for header in headers
                 )
@@ -574,7 +628,7 @@ class CallersShareOneServer(McpMemory):
                 handshake = await next_data()
                 await tell("notifications/initialized", {}, alice)
                 call = {
-                    "name": "get_corpus_memory",
+                    "name": "get_my_corpus_notes",
                     "arguments": {"corpus_slug": self.room.slug},
                 }
                 await tell("tools/call", call, alice, id=2)
@@ -588,8 +642,8 @@ class CallersShareOneServer(McpMemory):
 
         handshake, hers, anonymous = self.over_http(scenario)
         self.assert_reveals(handshake)
-        self.assert_reveals(hers, OLIVIAS_TIP, ALICES_SECRET)
-        self.assert_reveals(anonymous, OLIVIAS_TIP)
+        self.assert_reveals(hers, ALICES_SECRET)
+        self.assert_reveals(anonymous)
 
 
 class WhatTheAgentIsTold(McpMemory):
@@ -609,6 +663,14 @@ class WhatTheAgentIsTold(McpMemory):
             self.assert_reveals(self.instructions(self.alice), OLIVIAS_TIP)
         self.assertEqual([c.kwargs["personal"] for c in read.call_args_list], [False])
 
+    def test_reading_shared_memory_does_not_read_personal_notes(self):
+        with patch.object(
+            CorpusMemoryService, "get_memory", wraps=CorpusMemoryService.get_memory
+        ) as read:
+            answer = self.ask_for_memory(self.alice)
+        self.assert_reveals(json.dumps(answer), OLIVIAS_TIP)
+        self.assertEqual([c.kwargs["personal"] for c in read.call_args_list], [False])
+
     def test_clients_are_told_which_tool_reads_and_which_one_writes(self):
         for path in (self.scoped, "/mcp/me/"):
             with self.subTest(path=path):
@@ -617,7 +679,8 @@ class WhatTheAgentIsTold(McpMemory):
                     tool["name"]: tool.get("annotations", {}).get("readOnlyHint")
                     for tool in self.reply(response)["result"]["tools"]
                 }
-                self.assertIs(read_only["get_corpus_memory"], True)
+                for name in MEMORY_TOOLS:
+                    self.assertIs(read_only[name], True)
                 self.assertIs(read_only["create_thread_message"], False)
 
     def test_a_memory_with_nothing_in_it_is_not_mentioned(self):
@@ -665,11 +728,21 @@ class WhatTheAgentIsTold(McpMemory):
         self.assertIn(MCP_MEMORY_CUT_NOTICE, told)
         self.assertIn("> xxx", told)
 
-    def test_a_server_for_many_corpuses_only_points_to_the_tool(self):
+    def test_a_server_for_many_corpuses_only_points_to_the_tools(self):
         for path in ("/mcp/me/", "/mcp/"):
             self.assertEqual(
                 self.instructions(self.alice, path), MCP_GLOBAL_INSTRUCTIONS
             )
+
+    def test_every_server_names_both_memory_tools(self):
+        """Shared memory comes without the notes, so an agent has to be told
+        that they have a tool of their own.
+        """
+        for path in (self.scoped, "/mcp/me/", "/mcp/"):
+            told = self.instructions(self.alice, path)
+            for name in MEMORY_TOOLS:
+                with self.subTest(path=path, tool=name):
+                    self.assertIn(f"`{name}`", told)
 
     def test_a_failing_memory_does_not_break_the_connection(self):
         with (
@@ -705,11 +778,18 @@ class WhatTheAgentIsTold(McpMemory):
             patch("opencontractserver.mcp.server.arecord_mcp_request") as request,
         ):
             self.ask_for_memory(self.alice)
+            self.ask_for_notes(self.alice)
             self.instructions(self.alice)
-        tool.assert_called_once_with(
-            "get_corpus_memory",
-            success=True,
-            corpus_slug=self.room.slug,
-            document_slug=None,
+        self.assertEqual(
+            tool.call_args_list,
+            [
+                mock_call(
+                    name,
+                    success=True,
+                    corpus_slug=self.room.slug,
+                    document_slug=None,
+                )
+                for name in MEMORY_TOOLS
+            ],
         )
         self.assert_reveals(str(request.call_args_list))

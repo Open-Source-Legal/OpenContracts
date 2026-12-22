@@ -103,7 +103,8 @@ optional `creator_slug`; see [Naming a Corpus](#naming-a-corpus).
 | Tool | Description |
 |------|-------------|
 | `list_public_corpuses` | List visible corpuses (public for anonymous callers; also accessible private corpuses for authenticated callers) with their `slug` and `creator_slug`, paginated and searchable |
-| `get_corpus_memory` | Get a corpus's shared memory and the signed-in user's own notes (requires `corpus_slug`; see [Corpus memory](#corpus-memory)) |
+| `get_corpus_memory` | Get a corpus's shared memory (requires `corpus_slug`; see [Corpus memory](#corpus-memory)) |
+| `get_my_corpus_notes` | Get the signed-in user's own private notes on a corpus (requires `corpus_slug`) |
 | `list_documents` | List documents in a corpus (requires `corpus_slug`) |
 | `get_document_text` | Get a bounded slice of extracted text (`char_offset`, `max_chars`) |
 | `list_annotations` | List annotations on a document (filter by `page`, `label_text`, `text_contains`, `structural`) |
@@ -120,7 +121,8 @@ When using a corpus-scoped endpoint, tools are simplified - no `corpus_slug` or 
 | Tool | Description |
 |------|-------------|
 | `get_corpus_info` | Get detailed info about the scoped corpus (replaces `list_public_corpuses`) |
-| `get_corpus_memory` | Get the corpus's shared memory and the signed-in user's own notes |
+| `get_corpus_memory` | Get the corpus's shared memory |
+| `get_my_corpus_notes` | Get the signed-in user's own private notes on the corpus |
 | `list_documents` | List documents (no `corpus_slug` needed) |
 | `get_document_text` | Get a bounded text slice (`document_slug` required; optional `char_offset`, `max_chars`) |
 | `list_annotations` | List annotations (`document_slug` required; same filters as the global tool) |
@@ -166,19 +168,21 @@ A corpus with memory switched on has two memories
 A client gets them in two ways:
 
 - **On request**, on every endpoint: `get_corpus_memory` returns
-  `shared_memory` and `personal_memory`, each as `{about, content}`. Both are
-  `null` when memory is off, and `personal_memory` is `null` for an anonymous
-  caller.
+  `shared_memory` and `get_my_corpus_notes` returns `personal_memory`, each as
+  `{about, content}`. Both are `null` when memory is off, and `personal_memory`
+  is `null` for an anonymous caller.
 - **With the handshake**, on the corpus-scoped endpoint only: the server's
   `instructions` carry the shared memory. Clients cut long `instructions`
   silently, so the whole text stays within `MCP_INSTRUCTIONS_MAX_CHARS`
   (`constants/mcp.py`) and says so when the memory was shortened. If the memory
   cannot be read, the `instructions` say that too. The other endpoints cover many
-  corpuses, so their `instructions` only point to the tool.
+  corpuses, so their `instructions` only point to the tools.
 
-Personal notes come only on request. In the handshake they would sit in every
-session next to text that other people wrote, on a server that can also post
-messages.
+Personal notes come only on request and from their own tool. Anywhere else they
+would sit next to text that other people wrote, on a server that can also post
+messages. It also lets a client ask its user before it reads them. This narrows
+the risk that such text talks an agent into repeating the notes, but an agent can
+still call both tools.
 
 Both ways tell the agent whose words it is reading: shared memory comes from
 other people, and personal notes must not be repeated where others can read.
@@ -191,7 +195,7 @@ never kept on the server. MCP clients cannot write memory.
 
 The scoped endpoint does not ask a caller to sign in. Without a bearer token it
 serves a public corpus anonymously, with no personal notes. To sign in
-interactively, use `/mcp/me/` and the tool.
+interactively, use `/mcp/me/` and the tools.
 
 ## Available Resources
 
@@ -323,7 +327,7 @@ python -m opencontractserver.mcp.server
 
 HTTP requests are routed through ASGI to the global or corpus-scoped MCP
 server; SSE remains available for older clients, and stdio supports local
-use. Both servers advertise ten tools and URI patterns for four kinds of
+use. Both servers advertise eleven tools and URI patterns for four kinds of
 resource.
 Handlers use the anonymous or authenticated user context for resource
 visibility checks.
@@ -432,7 +436,7 @@ must validate here:
   Knowing an identifier does not bypass the relevant visibility checks. A corpus
   slug is looked up only among the corpuses the caller can read, so an error
   never reveals that a hidden corpus uses it.
-- **Personal notes**: only `get_corpus_memory` returns a user's notes on a
+- **Personal notes**: only `get_my_corpus_notes` returns a user's notes on a
   corpus, only to a session with that user's valid token, and only while that
   user can read the corpus. No argument names another user.
 - **Bearer auth**: optional on `/mcp/`, required on `/mcp/me/` (see above)

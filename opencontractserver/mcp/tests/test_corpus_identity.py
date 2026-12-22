@@ -133,6 +133,7 @@ class SameSlugToolsTest(_SameSlugFixture, TestCase):
         """Arguments for each global read tool, apart from those naming the corpus."""
         return {
             "get_corpus_memory": {},
+            "get_my_corpus_notes": {},
             "list_documents": {},
             "get_document_text": {"document_slug": "House-rules"},
             "list_annotations": {"document_slug": "House-rules"},
