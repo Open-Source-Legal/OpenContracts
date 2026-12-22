@@ -21,7 +21,6 @@ from urllib.parse import quote
 
 import pytest
 from channels.db import database_sync_to_async
-from channels.testing import WebsocketCommunicator
 from django.test.utils import override_settings
 
 from config.websocket.middleware import WS_AUTH_SUBPROTOCOL
@@ -38,6 +37,7 @@ from opencontractserver.llms.agents.core_agents import (
     FinalEvent,
 )
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
+from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 from opencontractserver.utils.ids import to_global_id
 
 logger = logging.getLogger(__name__)

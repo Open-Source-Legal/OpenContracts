@@ -16,7 +16,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from channels.db import database_sync_to_async
-from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 
@@ -30,6 +29,7 @@ from config.websocket.middleware import (
 )
 from opencontractserver.llms.agents.core_agents import ContentEvent, FinalEvent
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
+from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 
 User = get_user_model()
 

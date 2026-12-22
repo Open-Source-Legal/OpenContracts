@@ -13,7 +13,6 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 import pytest
-from channels.testing import WebsocketCommunicator
 from django.test.utils import override_settings
 
 from config.websocket.middleware import WS_AUTH_SUBPROTOCOL
@@ -23,6 +22,7 @@ from opencontractserver.llms.agents.core_agents import (
     FinalEvent,
 )
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
+from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
