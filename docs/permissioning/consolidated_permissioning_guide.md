@@ -455,7 +455,11 @@ PostgreSQL enforces Rule I1 with `one_corpus_per_document`. All paths for a docu
 
 **Before applying documents migration 0047**, run `python manage.py check_document_isolation` on the target database. It reads paths and reports document IDs and corpus IDs. A nonzero result requires operator review. The migration repeats the check and stops on conflicts without altering any records. Resolve each conflict with the data owners, preserve history, then rerun the check. PostgreSQL must allow installing `btree_gist` or have it installed already. Schedule the migration for a maintenance window on large tables because PostgreSQL builds and validates the exclusion index under a table lock.
 
-Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public. Closing a corpus also closes the earlier versions, trash, extracts and analyses in it, and preserves any legacy document still in a public corpus. [Sharing and publication](../architecture/sharing.md) lists what follows the flag.
+Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public.
+
+Closing a corpus also closes the earlier versions, trash, extracts and analyses in it, and preserves any legacy document still in a public corpus. Label sets, fieldsets and analyzers keep their flag, because other corpuses can use them. So do annotations and relationships: no access rule reads their flag, access comes from the document, the corpus and the analysis or extract that made them. Publishing the corpus again opens its current documents only; earlier versions stay private.
+
+A document moved to the trash of a public corpus becomes private, and public again when it is restored. `python manage.py reconcile_corpus_visibility` lists rows that earlier releases left public, and closes them with `--apply`. Its docstring says what it can't tell apart.
 
 **Implementation**:
 - `CorpusVisibilityService` in `opencontractserver/corpuses/services/visibility.py`, called by `Corpus.save()`

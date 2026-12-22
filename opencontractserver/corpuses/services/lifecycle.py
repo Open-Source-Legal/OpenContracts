@@ -147,7 +147,7 @@ class DocumentLifecycleService(BaseService):
             Requires corpus UPDATE and document READ, so what can be restored
             is what ``get_deleted_documents`` lists
         """
-        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.documents.models import Document, DocumentPath
 
         # Permission check
         if not (
@@ -203,6 +203,11 @@ class DocumentLifecycleService(BaseService):
                     is_deleted=False,
                     is_current=True,
                 )
+                # Trashing it took the flag away.
+                if document_path.corpus.is_public:
+                    Document.objects.filter(pk=document_path.document_id).update(
+                        is_public=True
+                    )
         except IntegrityError:
             return False, "Path was claimed concurrently; please retry"
 

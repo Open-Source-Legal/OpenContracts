@@ -462,6 +462,8 @@ def import_document(
         content_hash = compute_sha256_for_file(hash_source)
 
     with transaction.atomic():
+        # A long import can hold an instance from before the corpus was closed.
+        corpus.refresh_from_db(fields=["is_public"])
         # Step 1: Check if this path already exists in THIS corpus
         current_path = (
             DocumentPath.objects.filter(

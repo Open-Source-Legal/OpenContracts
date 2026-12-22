@@ -854,6 +854,8 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                 path_kwargs[key] = doc_kwargs.pop(key)
 
         with transaction.atomic():
+            # A long import can hold an instance from before the corpus was closed.
+            self.refresh_from_db(fields=["is_public"])
             # Always create corpus-isolated copy (no content-based deduplication)
             # Each add_document() call creates a new document regardless of content hash
             tree_id = uuid.uuid4()

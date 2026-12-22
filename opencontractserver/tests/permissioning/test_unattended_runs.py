@@ -16,10 +16,20 @@ from opencontractserver.agents.services import AgentConfigurationService
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.conversations.models import ChatMessage, Conversation
-from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusGroup
-from opencontractserver.corpuses.services import DocumentLifecycleService
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusAction,
+    CorpusFolder,
+    CorpusGroup,
+)
+from opencontractserver.corpuses.services import (
+    CorpusDocumentService,
+    DocumentLifecycleService,
+    FolderCRUDService,
+)
 from opencontractserver.documents.models import Document
 from opencontractserver.llms import agents
+from opencontractserver.llms.tools.core_tools.documents import delete_document
 from opencontractserver.llms.tools.pydantic_ai_tools import (
     PydanticAIDependencies,
     PydanticAIToolFactory,
@@ -673,13 +683,37 @@ class TrashTests(TestCase):
     def test_every_way_to_trash_a_document_unpublishes_it(self):
         owner = User.objects.create_user(username="owner")
         corpus = Corpus.objects.create(title="Public", creator=owner, is_public=True)
-        document = corpus.add_document(
-            document=Document.objects.create(title="Doc", creator=owner), user=owner
-        )[0]
-        Document.objects.filter(pk=document.pk).update(is_public=True)
-        ok, error = DocumentLifecycleService.soft_delete_document(
-            owner, document, corpus
-        )
-        self.assertTrue(ok, error)
-        document.refresh_from_db()
-        self.assertFalse(document.is_public)
+        source = Document.objects.create(title="Doc", creator=owner)
+        for name, trash in {
+            "agent tool": lambda doc, _: delete_document(
+                document_id=doc.pk, corpus_id=corpus.pk, user_id=owner.pk
+            ),
+            "one": lambda doc, _: CorpusDocumentService.remove_document_from_corpus(
+                owner, doc, corpus
+            ),
+            "several": lambda doc, _: (
+                CorpusDocumentService.remove_documents_from_corpus(
+                    owner, [doc.pk], corpus
+                )
+            ),
+            "folder": lambda _, folder: FolderCRUDService.delete_folder(
+                owner, folder, move_children_to_parent=False
+            ),
+            "all": lambda *_: DocumentLifecycleService.empty_corpus(owner, corpus),
+        }.items():
+            with self.subTest(way=name):
+                folder = CorpusFolder.objects.create(
+                    name=name, corpus=corpus, creator=owner
+                )
+                document = corpus.add_document(
+                    document=source, user=owner, path=f"/{name}", folder=folder
+                )[0]
+                self.assertTrue(document.is_public)
+                trash(document, folder)
+                document.refresh_from_db()
+                self.assertFalse(document.is_public)
+
+                path = document.path_records.get(is_current=True, is_deleted=True)
+                DocumentLifecycleService.restore_document(owner, path)
+                document.refresh_from_db()
+                self.assertTrue(document.is_public)
