@@ -39,6 +39,7 @@ from django.core.exceptions import (
     ValidationError,
 )
 from mcp.server import Server, ServerRequestContext
+from mcp.server.context import CallNext, HandlerResult, ServerMiddleware
 from mcp.server.sse import SseServerTransport
 from mcp.server.stdio import stdio_server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -58,6 +59,7 @@ from mcp.types import (
     TextContent,
     TextResourceContents,
     Tool,
+    ToolAnnotations,
 )
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -73,9 +75,13 @@ from config.ratelimit.decorators import MCPRateLimitError, check_mcp_rate_limit
 from config.ratelimit.keys import get_client_ip_from_scope
 from opencontractserver.constants.mcp import (
     MAX_THREAD_MESSAGE_LENGTH,
+    MCP_GLOBAL_INSTRUCTIONS,
+    MCP_MEMORY_UNREADABLE_NOTICE,
     MCP_RESOURCE_MIME_TYPE,
+    MCP_SCOPED_INSTRUCTIONS,
 )
 
+from .memory import get_corpus_memory, instructions_with_memory
 from .resources import (
     get_annotation_resource,
     get_corpus_resource,
@@ -452,6 +458,7 @@ async def _check_per_tool_rate_limit(name: str) -> None:
 # duplicate the in-tool check or drift from it.
 TOOL_HANDLERS: dict[str, Callable[..., Any]] = {
     "list_public_corpuses": list_public_corpuses,
+    "get_corpus_memory": get_corpus_memory,
     "list_documents": list_documents,
     "get_document_text": get_document_text,
     "list_annotations": list_annotations,
@@ -915,6 +922,50 @@ def _build_on_list_resource_templates(
     return on_list_resource_templates
 
 
+# The requests whose result carries the server's ``instructions``: the handshake,
+# and what replaces it from protocol version 2026-07-28 on.
+_HANDSHAKE_METHODS = frozenset({"initialize", "server/discover"})
+
+
+def _build_memory_injector(corpus_slug: str) -> ServerMiddleware[Any]:
+    """Middleware that adds the shared memory to the handshake's instructions.
+
+    One scoped ``Server`` answers every caller of a corpus, and access to it can
+    change between requests. The memory is therefore read for the user of this
+    request and written to this response only, never stored on the server, and
+    the result may not be cached for others.
+
+    If the memory cannot be read, the handshake succeeds and says so, because
+    leaving it out would read as "nothing recorded".
+    """
+
+    async def inject_memory(
+        ctx: ServerRequestContext, call_next: CallNext
+    ) -> HandlerResult:
+        result = await call_next(ctx)
+        if ctx.method not in _HANDSHAKE_METHODS or not isinstance(result, dict):
+            return result
+        try:
+            instructions = await sync_to_async(instructions_with_memory)(
+                corpus_slug, user=_mcp_user.get()
+            )
+        except Exception as e:
+            logger.warning(
+                "MCP: no memory in the handshake of corpus %s: %s",
+                corpus_slug,
+                type(e).__name__,
+            )
+            instructions = (
+                f"{MCP_SCOPED_INSTRUCTIONS}\n\n{MCP_MEMORY_UNREADABLE_NOTICE}"
+            )
+        answer = {**result, "instructions": instructions}
+        if "cacheScope" in result:
+            answer["cacheScope"] = "private"
+        return answer
+
+    return inject_memory
+
+
 async def _on_read_resource(
     ctx: ServerRequestContext, params: ReadResourceRequestParams
 ) -> ReadResourceResult:
@@ -970,6 +1021,15 @@ def get_resource_template_definitions() -> list[ResourceTemplate]:
     ]
 
 
+# Shared by the global and the scoped definition of ``get_corpus_memory``.
+_MEMORY_TOOL_DETAILS = (
+    "`shared_memory` was written by people who can edit the corpus, for everyone "
+    "who can open it. `personal_memory` is the private notes of the signed-in "
+    "user, and null in an anonymous session. Both are null when memory is off "
+    "for the corpus."
+)
+
+
 def get_tool_definitions() -> list[Tool]:
     """Tool catalogue advertised by the global (non-scoped) MCP server.
 
@@ -1005,6 +1065,21 @@ def get_tool_definitions() -> list[Tool]:
                         "description": "Search filter",
                     },
                 },
+            },
+        ),
+        Tool(
+            name="get_corpus_memory",
+            annotations=ToolAnnotations(read_only_hint=True),
+            description=f"Get the memories of a corpus. {_MEMORY_TOOL_DETAILS}",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "corpus_slug": {
+                        "type": "string",
+                        "description": "Corpus identifier",
+                    },
+                },
+                "required": ["corpus_slug"],
             },
         ),
         Tool(
@@ -1181,6 +1256,7 @@ def get_tool_definitions() -> list[Tool]:
         ),
         Tool(
             name="create_thread_message",
+            annotations=ToolAnnotations(read_only_hint=False),
             description="Create a new message in a thread (requires authenticated MCP session)",
             input_schema={
                 "type": "object",
@@ -1216,6 +1292,7 @@ def create_mcp_server() -> Server:
     tools = get_tool_definitions()
     return Server(
         "opencontracts",
+        instructions=MCP_GLOBAL_INSTRUCTIONS,
         on_list_resources=_on_list_no_resources,
         on_list_resource_templates=_build_on_list_resource_templates(
             get_resource_template_definitions()
@@ -1253,6 +1330,18 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
         Tool(
             name="get_corpus_info",
             description=f"Get detailed information about the '{corpus_slug}' corpus",
+            input_schema={
+                "type": "object",
+                "properties": {},
+            },
+        ),
+        Tool(
+            name="get_corpus_memory",
+            annotations=ToolAnnotations(read_only_hint=True),
+            description=(
+                f"Get the memories of the '{corpus_slug}' corpus. "
+                f"{_MEMORY_TOOL_DETAILS}"
+            ),
             input_schema={
                 "type": "object",
                 "properties": {},
@@ -1420,6 +1509,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
         ),
         Tool(
             name="create_thread_message",
+            annotations=ToolAnnotations(read_only_hint=False),
             description=(
                 "Create a new message in a thread within the "
                 f"'{corpus_slug}' corpus (requires authenticated MCP session). "
@@ -1694,8 +1784,9 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
             )
             raise
 
-    return Server(
+    server: Server = Server(
         f"opencontracts-corpus-{corpus_slug}",
+        instructions=MCP_SCOPED_INSTRUCTIONS,
         on_list_resources=on_list_resources,
         on_list_resource_templates=_build_on_list_resource_templates(
             get_scoped_resource_template_definitions(corpus_slug)
@@ -1707,6 +1798,8 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
             call_tool, scoped_tools, corpus_slug=corpus_slug
         ),
     )
+    server.middleware.append(_build_memory_injector(corpus_slug))
+    return server
 
 
 # =============================================================================

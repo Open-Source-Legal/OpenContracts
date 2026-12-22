@@ -439,13 +439,13 @@ class AgentActionResultGroupObjectPermission(GroupObjectPermissionBase):
 class CorpusUserMemory(models.Model):
     """What one user's agent has learned from that user's own chats on one corpus.
 
-    Private by construction: only ``user`` and the agent in their own private
-    chat read a row, and only they change it. It is never public, never shared
-    and never a corpus document, so it cannot be listed, searched or exported
-    with the corpus, and the admin does not show or edit its text. The user
-    reads and edits it through ``CorpusMemoryService``. The shared, corpus-wide
-    memory is a separate thing (``Corpus.memory_document``) that only people
-    with write access add to on purpose.
+    Private by construction: only ``user``, the agent in their own private chat
+    and an MCP client signed in as them read a row, and only the first two change
+    it. It is never public, never shared and never a corpus document, so it cannot
+    be listed, searched or exported with the corpus, and the admin does not show or
+    edit its text. The user reads and edits it through ``CorpusMemoryService``. The
+    shared, corpus-wide memory is a separate thing (``Corpus.memory_document``) that
+    only people with write access add to on purpose.
     """
 
     corpus = models.ForeignKey(

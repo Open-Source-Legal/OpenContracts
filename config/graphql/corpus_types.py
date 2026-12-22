@@ -259,7 +259,8 @@ def _resolve_CorpusType_memory_active_warning(root, info):
     return (
         "Agent memory is enabled for this corpus. Your agent keeps private "
         "notes distilled from your own conversations here, and only you and "
-        "your agent read them. The shared corpus memory document holds only what "
+        "your agent read them, including an assistant you sign in to this "
+        "server over MCP. The shared corpus memory document holds only what "
         "people with write access added on purpose."
     )
 

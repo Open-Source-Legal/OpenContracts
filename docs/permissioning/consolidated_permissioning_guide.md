@@ -717,11 +717,13 @@ gate and no instance-wide listing, consistent with the Admin Access Model banner
 
 ```
 Shared memory   = one per corpus.
-                  Read: corpus READ, and every agent on the corpus.
+                  Read: corpus READ, over MCP as well, and every agent on the
+                  corpus.
                   Write: corpus CRUD, in the Memory tab or through the memory
                   tool. In a chat the person approves each insight.
 Personal memory = one row per (user, corpus).
-                  Read: that user, and the agent in their own private chat.
+                  Read: that user, the agent in their own private chat, and an
+                  MCP client signed in as them.
                   Write: that user, and curation of chats only they wrote in.
 History         = every change to a memory. Read: whoever may write that memory.
 ```
@@ -738,12 +740,20 @@ A chat is distilled into its owner's personal memory and never into shared
 memory, so one reader's conversation cannot reach, or steer, another reader's
 agent. A chat that anyone else has written in is not distilled at all.
 
-Personal memory goes only where nobody else reads the reply. An agent
+Personal memory goes only where nobody else reads the reply. A server-side agent
 receives it when the interactive chat asks for it and the conversation is a
 chat the user created that is neither public nor shared
 (`ConversationService.is_private_chat_of`). Agents that act for a user but
 publish their output (corpus actions, thread replies, research reports) never
-receive it, and no tool returns it.
+receive it, and none of their tools return it.
+
+An MCP client is the user's own agent, so `get_corpus_memory` gives it the
+personal memory of the user whose bearer token it presents, while that user can
+read the corpus. The handshake never carries it. The client is told not to repeat
+it where others can read. An anonymous caller receives the shared memory of a
+public corpus and nothing else. See
+[Corpus memory](../mcp/README.md#corpus-memory) and
+`opencontractserver/mcp/tests/test_corpus_memory.py`.
 
 Neither memory is a corpus document: neither is listed, searched or exported
 with the corpus. Corpus READ gives access to shared memory through

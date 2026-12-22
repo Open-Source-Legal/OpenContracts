@@ -8,9 +8,10 @@ Agent memory system. A corpus has two kinds of memory.
   it.
 * **Personal memory** is one private row per user per corpus
   (``CorpusUserMemory``). It is distilled from chats only that user wrote in,
-  and it reaches only that user and the agent in their own private chat
-  (``llms/agents/agent_factory.py::_may_receive_personal_memory``). Agents
-  whose output other people read never receive it.
+  and it reaches only that user, the agent in their own private chat
+  (``llms/agents/agent_factory.py::_may_receive_personal_memory``) and an MCP
+  client signed in as them (``mcp/memory.py``). Agents whose output other
+  people read never receive it.
 
 Nothing here writes a user's chat into shared memory. The functions below
 take ``owner_id``: ``None`` means the shared memory, a user id means that
@@ -402,46 +403,40 @@ async def get_memory_for_injection(
 
     ``owner_id`` selects that user's personal memory instead of the shared one.
 
-    Uses a hybrid strategy:
-    - If the memory document is small (< ``MEMORY_FULL_INJECTION_MAX_TOKENS``
-      estimated tokens), return the full content.
-    - If larger, return only the sections most relevant to ``query`` using
-      simple keyword overlap scoring (no embedding call needed for this
-      lightweight first pass).
-
     Args:
         corpus: The Corpus to retrieve memory for.
         query: Optional relevance signal (e.g., the user's message or system prompt).
 
     Returns:
-        Formatted memory string ready for injection, or empty string if
-        no memory exists or memory is empty.
+        What ``fit_memory_for_injection`` keeps of the memory, or empty string
+        if no memory exists or memory is empty.
     """
-    content = await read_memory_content(corpus, owner_id)
-    body = memory_text(content)
-    if not body:
-        return ""
-
-    token_count = estimate_token_count(body)
-
-    if token_count > MEMORY_FULL_INJECTION_MAX_TOKENS:
+    body = memory_text(await read_memory_content(corpus, owner_id))
+    fitted = fit_memory_for_injection(body, query)
+    if fitted != body:
         logger.warning(
             "Memory document for corpus %s exceeds full-injection threshold "
-            "(%d tokens > %d max); falling back to section filtering",
+            "(%d tokens); injecting only part of it",
             corpus.id,
-            token_count,
             MEMORY_FULL_INJECTION_MAX_TOKENS,
         )
+    return fitted
 
-    if token_count <= MEMORY_FULL_INJECTION_MAX_TOKENS:
-        # Full injection — include everything
+
+def fit_memory_for_injection(
+    body: str, query: str = "", max_tokens: int = MEMORY_FULL_INJECTION_MAX_TOKENS
+) -> str:
+    """As much of a memory as may be put in front of an agent unasked.
+
+    A memory of at most ``max_tokens`` estimated tokens is returned whole. Of a
+    larger one, the sections most relevant to ``query`` are kept, scored by
+    simple keyword overlap (no embedding call is needed for this lightweight
+    first pass), as far as the same budget allows.
+    """
+    if estimate_token_count(body) <= max_tokens:
         return body
 
-    # Keyword-overlap fallback: score sections by word overlap with query
-    sections = split_memory_sections(content)
-    if not sections:
-        return ""
-
+    sections = split_memory_sections(body)
     if query:
         # Score by word overlap and keep the most relevant sections
         query_words = set(query.lower().split())
@@ -452,9 +447,9 @@ async def get_memory_for_injection(
             scored.append((overlap, section))
 
         scored.sort(key=lambda x: x[0], reverse=True)
-        sections = [s for _, s in scored[:MEMORY_KEYWORD_SEARCH_TOP_K] if s]
+        sections = [s for _, s in scored[:MEMORY_KEYWORD_SEARCH_TOP_K]]
 
-    return _fit_sections_to_budget(sections, MEMORY_FULL_INJECTION_MAX_TOKENS)
+    return _fit_sections_to_budget(sections, max_tokens)
 
 
 def _fit_sections_to_budget(sections: list[str], budget: int) -> str:
