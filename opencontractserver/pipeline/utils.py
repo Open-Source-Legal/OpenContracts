@@ -294,10 +294,11 @@ def _component_module(module_path: str) -> ModuleType:
     too. A module outside this package has to be loaded already, as registered
     plug-ins are.
     """
-    if module_path in sys.modules:
-        return sys.modules[module_path]
-    if not module_path.startswith(COMPONENT_IMPORT_ROOT):
+    if module_path not in sys.modules and not module_path.startswith(
+        COMPONENT_IMPORT_ROOT
+    ):
         raise ModuleNotFoundError(module_path)
+    # Also for loaded modules: it waits for one that is still being imported.
     return importlib.import_module(module_path)
 
 

@@ -1551,32 +1551,59 @@ class PipelineSettings(django.db.models.Model):
             )
         return []
 
+    def _parser_credentials(self) -> dict[str, dict]:
+        """The credentials that ``parser_kwargs`` holds itself, by parser."""
+        found = {
+            path: {
+                name: value
+                for name, value in values.items()
+                if value and is_sensitive_key(name)
+            }
+            for path, values in (self.parser_kwargs or {}).items()
+            if isinstance(values, dict)
+        }
+        return {path: credentials for path, credentials in found.items() if credentials}
+
+    def _blank_parser_credentials(self, credentials: dict[str, dict]) -> None:
+        # Rebuilt, not edited: the value can be the Django setting itself.
+        self.parser_kwargs = {
+            path: (
+                {**values, **dict.fromkeys(credentials[path], "")}
+                if path in credentials
+                else values
+            )
+            for path, values in (self.parser_kwargs or {}).items()
+        }
+
     def store_parser_credentials(self, *, overwrite: bool = False) -> bool:
         """Move credentials out of ``parser_kwargs`` into the encrypted store.
 
         ``parser_kwargs`` is readable configuration, and deployments seed it
         from Django settings that carry API keys. ``get_parser_kwargs`` merges
         both, so parsers see no difference. A credential stored already is kept
-        unless ``overwrite`` is set. Returns whether anything moved.
+        unless ``overwrite`` is set. Returns whether anything moved: nothing does
+        while the store cannot be decrypted.
         """
-        moved = False
-        # Rebuilt, not edited: the value can be the Django setting itself.
-        parser_kwargs = {}
-        for path, values in (self.parser_kwargs or {}).items():
-            found = {
-                name: value
-                for name, value in (values if isinstance(values, dict) else {}).items()
-                if value and is_sensitive_key(name)
-            }
-            if found:
-                moved = True
-                stored = {} if overwrite else self.get_component_secrets(path)
-                self.update_secrets(path, {**found, **stored})
-                values = {**values, **dict.fromkeys(found, "")}
-            parser_kwargs[path] = values
-        if moved:
-            self.parser_kwargs = parser_kwargs
-        return moved
+        found = self._parser_credentials()
+        if not found:
+            return False
+        try:
+            secrets = self._decrypt_secrets()
+        except Exception:
+            # Storing would replace every secret that the right key still opens.
+            logger.critical(
+                "PipelineSettings: the stored secrets cannot be decrypted, so "
+                "credentials stay in parser_kwargs. Check SECRET_KEY."
+            )
+            return False
+        for path, credentials in found.items():
+            stored = secrets.get(path, {})
+            secrets[path] = (
+                {**stored, **credentials} if overwrite else {**credentials, **stored}
+            )
+        self.set_secrets(secrets)
+        self._blank_parser_credentials(found)
+        return True
 
     def get_parser_kwargs(self, parser_class_path: str) -> dict:
         """
@@ -1787,6 +1814,21 @@ class PipelineSettings(django.db.models.Model):
         )
         return base64.urlsafe_b64encode(key)
 
+    def _decrypt_secrets(self) -> dict:
+        """The stored secrets. Raises when they cannot be read."""
+        import json
+
+        from cryptography.fernet import Fernet
+
+        if not self.encrypted_secrets:
+            return {}
+        raw_data = bytes(self.encrypted_secrets)
+        salt_length = self._get_encryption_salt_length()
+        if len(raw_data) < salt_length:
+            raise ValueError("encrypted_secrets too short to contain salt")
+        fernet = Fernet(self._derive_key(raw_data[:salt_length]))
+        return json.loads(fernet.decrypt(raw_data[salt_length:]).decode("utf-8"))
+
     def get_secrets(self) -> dict:
         """
         Get the decrypted secrets dictionary.
@@ -1801,34 +1843,11 @@ class PipelineSettings(django.db.models.Model):
             }
         """
         import json
-        import logging
 
-        from cryptography.fernet import Fernet, InvalidToken
-
-        logger = logging.getLogger(__name__)
-
-        if not self.encrypted_secrets:
-            return {}
+        from cryptography.fernet import InvalidToken
 
         try:
-            raw_data = bytes(self.encrypted_secrets)
-
-            # Extract salt and ciphertext
-            salt_length = self._get_encryption_salt_length()
-            if len(raw_data) < salt_length:
-                logger.error(
-                    "PipelineSettings: encrypted_secrets too short to contain salt"
-                )
-                return {}
-
-            salt = raw_data[:salt_length]
-            ciphertext = raw_data[salt_length:]
-
-            # Derive key from salt and decrypt
-            key = self._derive_key(salt)
-            fernet = Fernet(key)
-            decrypted = fernet.decrypt(ciphertext)
-            return json.loads(decrypted.decode("utf-8"))
+            return self._decrypt_secrets()
 
         except InvalidToken:
             logger.critical(
@@ -1927,6 +1946,10 @@ class PipelineSettings(django.db.models.Model):
         if component_path in secrets:
             del secrets[component_path]
             self.set_secrets(secrets)
+        # Or the next save would store it again.
+        left = self._parser_credentials().get(component_path)
+        if left:
+            self._blank_parser_credentials({component_path: left})
 
     def get_full_component_settings(self, component_class_path: str) -> dict:
         """

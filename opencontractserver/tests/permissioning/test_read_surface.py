@@ -80,14 +80,91 @@ class PipelineSettingsTests(ReadSurfaceCase):
         self.assertEqual(settings.parser_kwargs, {PARSER: {"api_key": ""}})
         self.assertEqual(settings.get_parser_kwargs(PARSER)["api_key"], self.KEY)
 
-    def test_only_an_explicit_sync_replaces_a_stored_key(self):
+    def test_only_a_forced_sync_replaces_a_stored_key(self):
         with self.configured():
             self.sync()
         with self.configured("llx-rotated"):
             for args, expected in (
                 (("--init-only",), self.KEY),
-                ((), "llx-rotated"),
+                ((), self.KEY),
+                (("--force",), "llx-rotated"),
             ):
                 self.assertEqual(
                     self.sync(*args).get_parser_kwargs(PARSER)["api_key"], expected
                 )
+
+    def admin(self, query, **variables):
+        self.owner.is_superuser = True
+        self.owner.save()
+        (result,) = execute_as(self.owner, query, **variables).values()
+        self.assertTrue(result["ok"], result)
+        return PipelineSettings.get_instance(use_cache=False)
+
+    def update(self, **variables):
+        return self.admin(
+            """mutation($parserKwargs: GenericScalar, $componentSettings: GenericScalar) {
+                 updatePipelineSettings(
+                   parserKwargs: $parserKwargs, componentSettings: $componentSettings
+                 ) { ok message }
+               }""",
+            **variables,
+        )
+
+    def test_settings_can_be_sent_back_as_they_were_shown(self):
+        with self.configured():
+            self.sync()
+        settings = self.update(
+            parserKwargs={PARSER: {**self.shown(), "language": "de"}}
+        )
+        self.assertEqual(
+            settings.get_parser_kwargs(PARSER), {"api_key": self.KEY, "language": "de"}
+        )
+
+    def test_a_submitted_credential_replaces_the_stored_one(self):
+        # A parser of the deployment's own, which declares no secret settings.
+        parser = "acme.parsers.Parser"
+        for key in ("first", "second"):
+            settings = self.update(parserKwargs={parser: {"service_token": key}})
+            self.assertEqual(settings.parser_kwargs[parser], {"service_token": ""})
+            self.assertEqual(settings.get_parser_kwargs(parser), {"service_token": key})
+
+    def test_component_credentials_are_masked_and_survive_an_edit(self):
+        embedder = "acme.embedders.Embedder"
+        configured = {"url": "http://old", "nodes": [{"access_token": self.KEY}]}
+        PipelineSettings.get_instance()
+        PipelineSettings.objects.update(component_settings={embedder: configured})
+        PipelineSettings.clear_cache()
+        query = "{ pipelineSettings { componentSettings } }"
+        shown = execute_as(self.reader, query)["pipelineSettings"]["componentSettings"]
+        self.assertNotIn(self.KEY, str(shown))
+
+        shown[embedder]["url"] = "http://new"
+        settings = self.update(componentSettings=shown)
+        self.assertEqual(
+            settings.component_settings, {embedder: {**configured, "url": "http://new"}}
+        )
+
+    def test_deleting_a_secret_deletes_a_key_that_was_never_moved(self):
+        PipelineSettings.get_instance()
+        PipelineSettings.objects.update(parser_kwargs={PARSER: {"api_key": self.KEY}})
+        PipelineSettings.clear_cache()
+        settings = self.admin(
+            """mutation($path: String!) {
+                 deleteComponentSecrets(componentPath: $path) { ok message }
+               }""",
+            path=PARSER,
+        )
+        self.assertEqual(settings.get_parser_kwargs(PARSER), {"api_key": ""})
+
+    def test_secrets_of_another_secret_key_are_not_replaced(self):
+        settings = PipelineSettings.get_instance(use_cache=False)
+        settings.set_secrets({PARSER: {"api_key": self.KEY}, "tool:web": {"k": "v"}})
+        settings.save()
+        with self.configured("llx-other"), override_settings(SECRET_KEY="wrong"):
+            settings = self.sync("--force")
+            self.assertEqual(settings.get_parser_kwargs(PARSER)["api_key"], "llx-other")
+        settings = PipelineSettings.get_instance(use_cache=False)
+        self.assertEqual(
+            settings.get_secrets(),
+            {PARSER: {"api_key": self.KEY}, "tool:web": {"k": "v"}},
+        )

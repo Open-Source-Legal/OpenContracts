@@ -75,12 +75,15 @@ if settings.USE_AUTH0:
 
             try:
                 user.email_verified = data["email_verified"]
-                # disable accounts with unverified emails
-                user.is_active = user.email_verified
+                if not user.email_verified:
+                    # Held. ``recheck_held_account`` looks again.
+                    user.is_active = False
+                elif user.last_synced:
+                    user.is_active = True
                 # Not every identity provider supplies every profile field.
                 for field in ("email", "name", "given_name", "family_name", "last_ip"):
                     setattr(user, field, data.get(field) or getattr(user, field))
-                user.synced = True
+                user.synced = user.email_verified
                 user.is_social_user = True
                 user.last_synced = datetime.datetime.now(datetime.timezone.utc)
                 user.save()

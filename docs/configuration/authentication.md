@@ -73,6 +73,10 @@ Auth0 provides OAuth2/OIDC authentication with support for social logins (Google
 GitHub, etc.), SSO, and self-registration. New users who authenticate via Auth0
 automatically get a Django account created.
 
+An account whose email address Auth0 reports as unverified is inactive. Once the
+address is verified, the next sign-in activates it
+(`config/graphql_auth0_auth/utils.py::recheck_held_account`).
+
 ### Auth0 Dashboard Setup
 
 You need to create **one API**, **two applications**, and **one Action** in your

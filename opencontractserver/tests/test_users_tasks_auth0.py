@@ -15,9 +15,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from config.graphql_auth0_auth.utils import get_auth0_user_from_token
 from opencontractserver.users.models import Auth0APIToken
 
 User = get_user_model()
@@ -128,15 +130,46 @@ class GetNewAuth0TokenTaskTests(TestCase):
         headers = kwargs.get("headers", {})
         self.assertEqual(headers.get("Authorization"), "Bearer bearer-token-xyz")
 
+    def sync(self, user, **profile):
+        self.users_tasks.apply_data_to_user(profile, user.username)
+        user.refresh_from_db()
+
+    def sign_in(self, user):
+        """Present a valid token; returns the user and how often Auth0 is asked."""
+        with patch.object(self.users_tasks.sync_remote_user, "delay") as sync:
+            found = get_auth0_user_from_token(user.username)
+        return found, sync.call_count
+
     def test_a_profile_without_every_field_is_still_applied(self):
         # Email and password sign-ups have no given or family name.
         user = User.objects.create_user(username="auth0|new", name="Kept")
-        profile = {"email": "new@example.com", "email_verified": False}
-        self.users_tasks.apply_data_to_user(profile, user.username)
-        user.refresh_from_db()
-        self.assertTrue(user.synced)
-        self.assertFalse(user.is_active)
+        self.sync(user, email="new@example.com", email_verified=True)
+        self.assertTrue(user.synced and user.is_active)
         self.assertEqual((user.email, user.name), ("new@example.com", "Kept"))
+
+    def test_an_unverified_account_opens_once_the_address_is_verified(self):
+        cache.clear()
+        user = User.objects.create_user(username="auth0|unverified")
+        self.sync(user, email="new@example.com", email_verified=False)
+        self.assertFalse(user.is_active)
+        # Asked once, however many requests the page sends.
+        self.assertEqual(self.sign_in(user), (None, 1))
+        self.assertEqual(self.sign_in(user), (None, 0))
+
+        self.sync(user, email="new@example.com", email_verified=True)
+        self.assertEqual(self.sign_in(user), (user, 0))
+
+    def test_an_account_that_an_admin_disabled_stays_disabled(self):
+        cache.clear()
+        for name, synced_first in (("auth0|known", True), ("auth0|early", False)):
+            with self.subTest(synced_first=synced_first):
+                user = User.objects.create_user(username=name)
+                if synced_first:
+                    self.sync(user, email_verified=True)
+                User.objects.filter(pk=user.pk).update(is_active=False)
+                self.assertEqual(self.sign_in(user), (None, 0))
+                self.sync(user, email_verified=True)
+                self.assertFalse(user.is_active)
 
     def test_an_error_response_leaves_the_account_to_the_next_sync(self):
         user = User.objects.create_user(username="auth0|later")

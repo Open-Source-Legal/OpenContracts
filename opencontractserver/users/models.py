@@ -268,6 +268,9 @@ class User(PermissionStateMixin, AbstractUser):
     # Custom manager for profile visibility
     objects: ClassVar[UserProfileManager] = UserProfileManager()
 
+    # Set until the next save, like ``_password`` after ``set_password``.
+    _password_withdrawn = False
+
     def __str__(self) -> str:
         # Avoid leaking email into __repr__/admin/log surfaces. Slug is the
         # public handle; falls back to username only when slug is unset
@@ -285,9 +288,16 @@ class User(PermissionStateMixin, AbstractUser):
         """
         return reverse("users:detail", kwargs={"username": self.username})
 
+    def set_unusable_password(self) -> None:
+        super().set_unusable_password()
+        self._password_withdrawn = True
+
     def save(self, *args: Any, **kwargs: Any) -> None:
         # ``set_password`` leaves the raw value here until the row is saved.
-        if getattr(self, "_password", None) is not None and not self._state.adding:
+        changed = getattr(self, "_password", None) is not None
+        changed = changed or self._password_withdrawn
+        self._password_withdrawn = False
+        if changed and not self._state.adding:
             self.password_changed_at = timezone.now()
             if kwargs.get("update_fields") is not None:
                 kwargs["update_fields"] = {

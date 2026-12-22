@@ -129,7 +129,9 @@ class Command(BaseCommand):
             return
 
         if sync_preferences:
-            self._sync_preferences(dry_run, verbose, init_only=init_only)
+            self._sync_preferences(
+                dry_run, verbose, init_only=init_only, overwrite=force_overwrite
+            )
             return
 
         # Import here to avoid circular imports
@@ -466,7 +468,13 @@ class Command(BaseCommand):
 
         self.stdout.write("=" * 70 + "\n")
 
-    def _sync_preferences(self, dry_run: bool, verbose: bool, init_only: bool = False):
+    def _sync_preferences(
+        self,
+        dry_run: bool,
+        verbose: bool,
+        init_only: bool = False,
+        overwrite: bool = False,
+    ):
         """
         Sync main pipeline preferences from Django settings to database.
 
@@ -481,6 +489,9 @@ class Command(BaseCommand):
         When init_only=True, fields that already have non-empty values in the
         database are preserved. This makes the command safe to run on every
         startup without overwriting admin-configured values.
+
+        Credentials that are stored already are replaced only when
+        overwrite=True (``--force``).
         """
         from opencontractserver.documents.models import PipelineSettings
 
@@ -547,8 +558,8 @@ class Command(BaseCommand):
                     self.stdout.write(f"  {db_field}: unchanged")
 
         if not dry_run:
-            # Only an explicit sync replaces credentials that are stored already.
-            moved = pipeline_settings.store_parser_credentials(overwrite=not init_only)
+            # A stored credential may be newer than the one in the settings.
+            moved = pipeline_settings.store_parser_credentials(overwrite=overwrite)
             if changes or moved:
                 pipeline_settings.save()
 

@@ -389,7 +389,7 @@ def pipeline_settings_payload(settings) -> PipelineSettingsType:
         preferred_thumbnailers=settings.preferred_thumbnailers or {},
         preferred_enrichers=settings.preferred_enrichers or {},
         parser_kwargs=redact_sensitive_kwargs(settings.parser_kwargs or {}),
-        component_settings=settings.component_settings or {},
+        component_settings=redact_sensitive_kwargs(settings.component_settings or {}),
         default_embedder=settings.default_embedder or "",
         default_reranker=settings.default_reranker or "",
         default_file_converter=settings.default_file_converter or "",

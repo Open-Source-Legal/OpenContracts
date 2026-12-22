@@ -6,7 +6,7 @@ This guide covers how to configure the document processing pipeline in OpenContr
 
 OpenContracts uses a **database-backed configuration system** for pipeline settings. This allows superusers to change parsers, embedders, and thumbnailers at runtime without code deployment.
 
-Any signed-in user can read the settings, without credentials: secret values are never returned, and sensitive entries in `parser_kwargs` are masked (`config/graphql/pipeline_types.py::pipeline_settings_payload`). A component given by its full path is imported only from the `opencontractserver` package, unless its module is loaded already (`pipeline/utils.py::get_component_by_name`).
+Any signed-in user can read the settings, without credentials: secret values are never returned, and sensitive entries in `parser_kwargs` and `component_settings` are masked (`config/graphql/pipeline_types.py::pipeline_settings_payload`). A masked entry that an update sends back keeps its value. A component given by its full path is imported only from the `opencontractserver` package, unless its module is loaded already (`pipeline/utils.py::get_component_by_name`). To use a component from another package, import its module at startup, for example in the `ready()` of a Django app.
 
 The configuration is stored in a singleton `PipelineSettings` model that tracks:
 - **Preferred parsers** per MIME type
@@ -135,7 +135,7 @@ docker compose -f local.yml run django python manage.py migrate_pipeline_setting
 |----------|--------------|
 | Fresh install | Migration creates singleton from Django settings |
 | Upgrade (no action) | Existing DB settings preserved |
-| `--sync-preferences` | Overwrites DB preferences with current Django settings |
+| `--sync-preferences` | Overwrites DB preferences with current Django settings. A stored parser API key is replaced only with `--force` |
 | `migrate_pipeline_settings` | Migrates component-specific settings from env vars |
 
 ## Runtime Configuration (Admin UI)
@@ -389,7 +389,9 @@ Reset restores `preferred_parsers`/`preferred_embedders`/`preferred_thumbnailers
 `preferred_enrichers`/`parser_kwargs`/`component_settings`/the `default_*`
 fields/`enabled_components` from their Django settings counterparts (see
 `ResetPipelineSettingsMutation` in `config/graphql/pipeline_settings_mutations.py`).
-**Stored secrets are never touched by Reset** — component secrets and agent
+The admin button never changes a stored secret, but a parser without one gets the
+key from `PARSER_KWARGS` again. `--force` also replaces stored parser keys with the
+ones in `PARSER_KWARGS`. Component secrets and agent
 tool secrets (e.g. the web search tool's API key, see
 `UpdateToolSecretsMutation`/`DeleteToolSecretsMutation`) must be cleared
 separately via their own delete mutations if desired.

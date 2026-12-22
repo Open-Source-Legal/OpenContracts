@@ -64,6 +64,16 @@ class TokenLifetimeTests(TestCase):
         )
         self.assertEqual(self.me(self.issued(0))["data"]["me"]["username"], "member")
 
+    def test_withdrawing_the_password_ends_earlier_tokens(self):
+        for fields in (None, ["password"]):
+            with self.subTest(fields=fields):
+                user = User.objects.create_user(username=f"{fields}", password="pass")
+                earlier = get_token(user, origIat=int(time()) - 60)
+                user.set_unusable_password()
+                user.save(update_fields=fields)
+                with self.assertRaises(JSONWebTokenExpired):
+                    get_user_by_token(earlier)
+
     def test_the_change_is_recorded_whichever_fields_are_saved(self):
         self.user.set_password("second-pass")
         self.user.save(update_fields=["password"])

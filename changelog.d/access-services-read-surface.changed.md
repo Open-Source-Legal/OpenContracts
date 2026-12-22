@@ -1,3 +1,3 @@
 - **More read paths go through the services.**
-  - `pipelineSettings` masks sensitive entries in `parserKwargs` (`config/graphql/pipeline_types.py::pipeline_settings_payload`).
-  - API keys in `parser_kwargs` move to the encrypted component secrets the next time the settings are saved or `migrate_pipeline_settings` runs (`documents/models.py::PipelineSettings.store_parser_credentials`). Parsers still receive them, and a stored key is kept unless a sync replaces it.
+  - `pipelineSettings` masks sensitive entries in `parserKwargs` and `componentSettings`, and `updatePipelineSettings` accepts them back (`config/graphql/pipeline_types.py::pipeline_settings_payload`).
+  - API keys in `parser_kwargs` move to the encrypted component secrets the next time the settings are saved or `migrate_pipeline_settings` runs (`documents/models.py::PipelineSettings.store_parser_credentials`). Parsers still receive them, and a stored key is kept unless `updatePipelineSettings` or `--sync-preferences --force` replaces it.
