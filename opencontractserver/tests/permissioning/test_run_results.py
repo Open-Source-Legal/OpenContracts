@@ -1,21 +1,28 @@
 """What analyses and extractions may run on, and who gets what they produce."""
 
 import importlib
+from typing import Any
+from unittest.mock import patch
 
 from django.apps import apps
 from django.core.files.base import ContentFile
 from django.db import connection
 from django.test import TestCase
+from rest_framework.test import APIRequestFactory
 
 from oc_extract.models import GroundedSpan
-from opencontractserver.analyzer.models import Analyzer
+from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
+from opencontractserver.analyzer.views import AnalysisCallbackView
 from opencontractserver.annotations.models import SPAN_LABEL, Annotation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.decorators import doc_analyzer_task
 from opencontractserver.tests.helpers import execute_as
+from opencontractserver.types.enums import JobStatus
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
+from opencontractserver.utils.analyzer import import_annotations_from_analysis
 from opencontractserver.utils.celery_tasks import get_extract_task_by_name
 from opencontractserver.utils.extraction_grounding import persist_grounded_spans
 from opencontractserver.utils.ids import to_global_id
@@ -25,6 +32,13 @@ TEXT = "Governed by the laws of New York."
 EXTRACT_TASK = "opencontractserver.tasks.data_extract_tasks.doc_extract_query_task"
 OTHER_TASK = "opencontractserver.tasks.doc_tasks.set_doc_lock_state"
 
+START = """
+    mutation ($analyzer: ID!, $document: ID, $corpus: ID) {
+        startAnalysisOnDoc(
+            analyzerId: $analyzer, documentId: $document, corpusId: $corpus
+        ) { ok message }
+    }
+"""
 CREATE_COLUMN = """
     mutation ($fieldset: ID!, $task: String) {
         createColumn(
@@ -38,6 +52,11 @@ UPDATE_COLUMN = """
         updateColumn(id: $column, taskName: $task) { ok message }
     }
 """
+
+
+@doc_analyzer_task()
+def label_every_document(*args, **kwargs):
+    return ["Contract"], [], [], True
 
 
 class RunCase(TestCase):
@@ -60,6 +79,153 @@ class RunCase(TestCase):
             file_type="text/plain",
             txt_extract_file=ContentFile(TEXT.encode(), name=f"{title}.txt"),
         )
+
+
+class StartAnalysisTests(RunCase):
+    def start(self, user, **targets):
+        kinds = {"document": "DocumentType", "corpus": "CorpusType"}
+        with patch(
+            "opencontractserver.tasks.corpus_tasks.process_analyzer",
+            return_value=Analysis(pk=1),
+        ) as run:
+            data = execute_as(
+                user,
+                START,
+                analyzer=to_global_id("AnalyzerType", self.analyzer.pk),
+                **{k: to_global_id(kinds[k], v.pk) for k, v in targets.items()},
+            )["startAnalysisOnDoc"]
+        self.assertEqual(data["ok"], run.called)
+        return data["ok"]
+
+    def test_a_corpus_run_takes_update_on_the_corpus(self):
+        document, corpus = self.document, self.corpus
+        set_permissions_for_obj_to_user(self.reader, document, [P.READ])
+        for targets in ({"corpus": corpus}, {"corpus": corpus, "document": document}):
+            self.assertFalse(self.start(self.reader, **targets))
+        set_permissions_for_obj_to_user(self.reader, corpus, [P.READ, P.UPDATE])
+        for targets in ({"corpus": corpus}, {"corpus": corpus, "document": document}):
+            self.assertTrue(self.start(self.reader, **targets))
+
+    def test_the_document_must_be_in_the_corpus(self):
+        elsewhere = self.text_document("Elsewhere")
+        self.assertTrue(self.start(self.owner, document=elsewhere))
+        self.assertFalse(self.start(self.owner, document=elsewhere, corpus=self.corpus))
+
+
+class AnalyzerResultTests(RunCase):
+    def labels_from_run(self, **scope):
+        analysis = Analysis.objects.create(analyzer=self.analyzer, creator=self.reader)
+        label_every_document.apply(  # type: ignore[attr-defined]
+            kwargs={"doc_id": self.document.pk, "analysis_id": analysis.pk, **scope}
+        ).get()
+        return Annotation.objects.get(analysis=analysis)
+
+    def test_results_outside_a_corpus_stay_with_the_analysis(self):
+        self.document.is_public = True
+        self.document.save()
+        label = self.labels_from_run()
+        self.assertEqual(label.created_by_analysis, label.analysis)
+        self.assertTrue(label.user_can(self.reader, P.READ))
+        self.assertFalse(label.user_can(self.owner, P.READ))
+
+    def test_results_in_a_corpus_belong_to_it(self):
+        label = self.labels_from_run(corpus_id=self.corpus.pk)
+        self.assertEqual(label.corpus, self.corpus)
+        self.assertIsNone(label.created_by_analysis)
+        self.assertTrue(label.user_can(self.owner, P.READ))
+
+
+class CallbackTests(RunCase):
+    RESULTS = {
+        "annotated_docs": {},
+        "doc_labels": {},
+        "text_labels": {},
+        "label_set": {
+            "id": "1",
+            "title": "Results",
+            "description": "",
+            "icon_data": None,
+            "icon_name": "",
+            "creator": "analyzer",
+        },
+    }
+
+    def setUp(self):
+        super().setUp()
+        Analyzer.objects.filter(pk=self.analyzer.pk).update(
+            task_name=None,
+            host_gremlin=GremlinEngine.objects.create(
+                url="http://analyzer", creator=self.owner
+            ),
+        )
+        self.analysis = Analysis.objects.create(
+            analyzer_id=self.analyzer.pk,
+            analyzed_corpus=self.corpus,
+            creator=self.owner,
+        )
+        self.analysis.analyzed_documents.add(self.document)
+
+    def report(self, token):
+        request = APIRequestFactory().post(
+            "/", self.RESULTS, format="json", HTTP_CALLBACK_TOKEN=token
+        )
+        with patch("opencontractserver.analyzer.views.import_analysis") as task:
+            response = AnalysisCallbackView.as_view()(
+                request, analysis_id=self.analysis.pk
+            )
+        return response.status_code, task.si.called
+
+    def test_a_run_reports_once(self):
+        token = self.analysis.rotate_callback_token()
+        self.assertEqual(self.report(token), (200, True))
+        self.assertEqual(self.report(token), (403, False))
+
+    def test_a_failed_save_leaves_the_token_for_a_second_try(self):
+        token = self.analysis.rotate_callback_token()
+        with patch.object(Analysis, "save", side_effect=OSError("storage is down")):
+            with self.assertRaises(OSError):
+                self.report(token)
+        self.assertEqual(self.report(token), (200, True))
+        self.analysis.refresh_from_db()
+        self.assertEqual(self.analysis.status, JobStatus.COMPLETED)
+
+    def test_results_are_kept_for_submitted_documents_only(self):
+        other = self.text_document("Unrelated")
+        entry = {"doc_labels": ["1"], "labelled_text": []}
+        label = {
+            "id": "1",
+            "color": "",
+            "description": "",
+            "icon": "",
+            "text": "Contract",
+            "label_type": "DOC_TYPE_LABEL",
+        }
+        results: Any = {
+            **self.RESULTS,
+            "doc_labels": {"1": label},
+            "annotated_docs": {
+                str(self.document.pk): entry,
+                str(other.pk): entry,
+                "x": entry,
+            },
+        }
+        with patch(
+            "opencontractserver.utils.analyzer.install_labels_for_analyzer",
+            return_value={
+                "1": self.corpus.ensure_label_and_labelset(
+                    label_text="Contract",
+                    creator_id=self.owner.pk,
+                    label_type="DOC_TYPE_LABEL",
+                ).pk
+            },
+        ):
+            import_annotations_from_analysis(self.analysis.pk, self.owner.pk, results)
+        self.assertEqual(
+            [row.document for row in Annotation.objects.filter(analysis=self.analysis)],
+            [self.document],
+        )
+        self.analysis.refresh_from_db()
+        self.assertIn(f"skipped doc {other.pk}", self.analysis.import_log or "")
 
 
 class ExtractTaskTests(RunCase):

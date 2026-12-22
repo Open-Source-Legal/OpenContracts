@@ -47,6 +47,11 @@ Each analysis tracks:
 - Public/private status
 - Document access permissions
 
+Running an analyzer over a corpus takes UPDATE on that corpus, because results
+are written into it. Superusers can run one on any corpus they can read. A
+document outside a corpus takes READ, and those results are private to the
+analysis (`AnalysisLifecycleService.start_document_analysis`).
+
 ## 5. Implementation Requirements
 
 ### Task-based Analyzer Requirements:

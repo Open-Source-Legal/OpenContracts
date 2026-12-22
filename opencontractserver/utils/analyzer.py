@@ -351,7 +351,22 @@ def import_annotations_from_analysis(
 
         return False
 
+    # An analyzer reports on the documents it was sent.
+    submitted = set(analysis.analyzed_documents.values_list("pk", flat=True))
+
     for doc_id, doc_annotation_data in list(analysis_results["annotated_docs"].items()):
+
+        if not str(doc_id).isdecimal() or int(doc_id) not in submitted:
+            message = (
+                f"import_annotations_from_analysis() - skipped doc {doc_id}, which "
+                "was not submitted for this analysis"
+            )
+            logger.warning(message)
+            analysis.import_log = "\n".join(
+                filter(None, [analysis.import_log, message])
+            )
+            analysis.save(update_fields=["import_log"])
+            continue
 
         # Create doc labels for the doc
         for doc_label_data in doc_annotation_data["doc_labels"]:
