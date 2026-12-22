@@ -339,6 +339,28 @@ class EditingAMemory(MemoryTab):
         # Saving again from the version now shown goes through.
         self.assertTrue(self.edit(self.olivia, "- Mine", personal=False)["ok"])
 
+    def test_an_edit_saved_just_before_this_one_is_not_overwritten(self):
+        """Both people saved from the version they saw, and the other was first."""
+        for personal in (False, True):
+            with self.subTest(personal=personal):
+                self.edit(self.olivia, "- First", personal=personal)
+
+                def _after_another_edit(corpus, new_content, user, owner_id):
+                    write_memory(corpus, "- Second", user, owner_id)
+                    return write_memory(corpus, new_content, user, owner_id)
+
+                with patch(
+                    "opencontractserver.agents.services.corpus_memory_service"
+                    ".write_memory",
+                    _after_another_edit,
+                ):
+                    refused = self.edit(self.olivia, "- Mine", personal=personal)
+
+                self.assertFalse(refused["ok"])
+                self.assertIn("changed while you were editing", refused["message"])
+                memory = self.see(self.olivia)["personal" if personal else "shared"]
+                self.assertEqual(memory["content"], "- Second")
+
     def test_a_memory_has_a_maximum_length(self):
         refused = self.edit(self.alice, "x" * (MEMORY_MAX_LENGTH + 1), personal=True)
         self.assertFalse(refused["ok"])
