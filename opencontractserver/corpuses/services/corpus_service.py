@@ -116,7 +116,8 @@ class CorpusService(BaseService):
                 listed.append("and others")
             raise Corpus.MultipleObjectsReturned(
                 f"Several corpuses share the slug '{slug}'. Name the creator too, "
-                f"as creator_slug/corpus_slug: {', '.join(listed)}"
+                "by their creator_slug. The matches, as creator_slug/corpus_slug: "
+                f"{', '.join(listed)}"
             )
         return found[0]
 

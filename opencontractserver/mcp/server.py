@@ -717,6 +717,17 @@ def _safe_tool_arguments(
     return safe
 
 
+def _corpus_slug_for_telemetry(arguments: dict) -> str | None:
+    """The ``corpus_slug`` argument without a creator: their slug identifies a user.
+
+    A client may send ``{creator_slug}/{corpus_slug}``, the form that links and
+    errors show. No tool accepts it, but the failed call is recorded. ``None`` if
+    the argument is missing or not a string.
+    """
+    value = arguments.get("corpus_slug")
+    return parse_corpus_address(value)[0] if isinstance(value, str) else None
+
+
 async def _record_and_return_tool_error(
     e: BaseException,
     *,
@@ -756,7 +767,7 @@ async def call_tool_handler(name: str, arguments: dict) -> list[TextContent]:
     # Extract resource slugs from arguments for telemetry (public identifiers only).
     # "corpus_slug" / "document_slug" are the enforced convention across all tools.
     # Extracted for telemetry; validated downstream before DB use.
-    _corpus_slug = arguments.get("corpus_slug")
+    _corpus_slug = _corpus_slug_for_telemetry(arguments)
     _document_slug = arguments.get("document_slug")
 
     handler = TOOL_HANDLERS.get(name)
@@ -856,7 +867,7 @@ async def _reject_malformed_arguments(
         name,
         success=False,
         error_type="InputValidationError",
-        corpus_slug=corpus_slug or arguments.get("corpus_slug"),
+        corpus_slug=corpus_slug or _corpus_slug_for_telemetry(arguments),
         document_slug=arguments.get("document_slug"),
     )
     return _tool_error_result(f"Input validation error: {error.message}")

@@ -263,6 +263,10 @@ class SameSlugErrorsTest(_SameSlugFixture, _MCPAsyncRunMixin, TransactionTestCas
         )
         result = self.as_user(self.alice, entry.handler, None, call)
         self.assertTrue(result.is_error)
+        # The tools take the creator as an argument of its own.
+        self.assertIn(
+            "Name the creator too, by their creator_slug.", result.content[0].text
+        )
         self.assertIn(
             f"creator_slug/corpus_slug: {OLIVIA_ROOM}, {ZED_ROOM}",
             result.content[0].text,
@@ -325,6 +329,33 @@ class SameSlugErrorsTest(_SameSlugFixture, _MCPAsyncRunMixin, TransactionTestCas
             corpus_slug=SHARED_SLUG,
             document_slug="House-rules",
         )
+
+    def test_tool_telemetry_leaves_out_a_creator_in_the_corpus_slug(self):
+        """A client may send ``creator/corpus``, the form that links and errors show."""
+        entry = server.mcp_server.get_request_handler("tools/call")
+        assert entry is not None
+        for arguments, error_type, recorded in (
+            ({"corpus_slug": OLIVIA_ROOM}, "DoesNotExist", SHARED_SLUG),
+            (
+                {"corpus_slug": OLIVIA_ROOM, "limit": "ten"},
+                "InputValidationError",
+                SHARED_SLUG,
+            ),
+            ({"corpus_slug": 5}, "InputValidationError", None),
+            ({}, "InputValidationError", None),
+        ):
+            call = CallToolRequestParams(name="list_documents", arguments=arguments)
+            with self.subTest(arguments=arguments), patch.object(
+                server, "arecord_mcp_tool_call"
+            ) as record:
+                self.as_user(self.alice, entry.handler, None, call)
+                record.assert_awaited_once_with(
+                    "list_documents",
+                    success=False,
+                    error_type=error_type,
+                    corpus_slug=recorded,
+                    document_slug=None,
+                )
 
 
 class SameSlugScopedEndpointTest(
