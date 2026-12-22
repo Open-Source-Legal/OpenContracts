@@ -1,8 +1,8 @@
 - **Shared corpus memory is no longer listed as a document of the corpus.** It
   has its own Memory tab, so "Corpus Memory" is gone from the corpus's
   documents, folders, counts, copies and exports, and from its owner's document
-  library and @-mentions. Creating it no longer runs corpus actions, and
-  deleting the corpus now deletes it
+  library, @-mentions and upload quota. Creating it no longer runs corpus
+  actions, and deleting the corpus now deletes it
   (`opencontractserver/corpuses/services/corpus_service.py::delete_corpus`).
   The text is still stored in `Corpus.memory_document`, now without a
   `DocumentPath` (`opencontractserver/agents/memory.py::_get_or_create_document`).

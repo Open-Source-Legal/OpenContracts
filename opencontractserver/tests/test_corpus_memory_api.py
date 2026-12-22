@@ -7,6 +7,7 @@ checked against what an agent would then be given.
 """
 
 import json
+import time
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -15,17 +16,22 @@ from asgiref.sync import async_to_sync, sync_to_async
 from django.apps import apps
 from django.contrib import admin
 from django.contrib.auth.models import AnonymousUser
-from django.db import connection
+from django.core.files.storage import default_storage
+from django.db import connection, transaction
+from django.test import override_settings
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.agents.memory import (
     diff_memory,
     get_memory_for_injection,
+    memory_text,
+    read_memory,
     write_memory,
 )
 from opencontractserver.agents.models import CorpusMemoryRevision, CorpusUserMemory
 from opencontractserver.constants.agent_memory import (
+    MEMORY_FULL_INJECTION_MAX_TOKENS,
     MEMORY_HISTORY_LIMIT,
     MEMORY_INSIGHT_MAX_LENGTH,
     MEMORY_MAX_LENGTH,
@@ -34,7 +40,13 @@ from opencontractserver.constants.agent_memory import (
 from opencontractserver.constants.document_processing import MARKDOWN_MIME_TYPE
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.document_imports.services import (
+    DocumentImportPermissionError,
+    check_usage_cap,
+)
+from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.llms.context_guardrails import estimate_token_count
 from opencontractserver.mcp.tools import get_corpus_info, list_documents
 from opencontractserver.tasks.memory_tasks import _curate_corpus_memory_async
 from opencontractserver.tests.test_per_user_corpus_memory import (
@@ -45,6 +57,7 @@ from opencontractserver.tests.test_per_user_corpus_memory import (
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
 from opencontractserver.utils.corpus_collector import collect_corpus_objects
+from opencontractserver.utils.corpus_forking import build_fork_corpus_task
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -86,6 +99,10 @@ query {
   searchDocumentsForMention { edges { node { title } } }
 }
 """
+FORK = """
+mutation ($corpusId: String!) { forkCorpus(corpusId: $corpusId) { ok message } }
+"""
+UPLOADED = "query { me { totalDocumentsUploaded } }"
 NOTES = "Negotiation Notes"
 VISITOR = AnonymousUser()
 NOT_EDITABLE = "Memory not found or you do not have permission to edit it."
@@ -328,6 +345,52 @@ class EditingAMemory(MemoryTab):
         self.assertIn("50,000", refused["message"])
         self.assertEqual(self.see(self.alice)["personal"]["content"], "")
 
+    def test_a_text_that_is_too_long_does_not_hide_a_change_made_meanwhile(self):
+        """The tab takes up the newest version after a refusal, so the person
+        has to be told about the change in that same refusal."""
+        self.edit(self.alice, "- Mine", personal=True)
+        opened = self.see(self.alice)["personal"]["version"]
+        self.distil(self.chat(self.alice), insights=[ALICES_SECRET])
+
+        refused = self.edit(
+            self.alice, "x" * (MEMORY_MAX_LENGTH + 1), personal=True, version=opened
+        )
+
+        self.assertFalse(refused["ok"])
+        self.assertIn("changed while you were editing", refused["message"])
+
+    def test_a_shared_memory_past_the_limit_can_be_corrected_but_not_grow(self):
+        """Agents add to shared memory without a limit."""
+        full = "\n".join(f"- {n:05d} " + "x" * 400 for n in range(130))
+        self.assertGreater(len(full), MEMORY_MAX_LENGTH)
+        write_memory(self.room, full, self.olivia, by_agent=True)
+
+        grown = self.edit(self.olivia, full + "!", personal=False)
+        self.assertFalse(grown["ok"])
+        self.assertIn("50,000", grown["message"])
+
+        for corrected in (full.replace("00007", "seven"), full[:-10]):
+            self.assertTrue(self.edit(self.olivia, corrected, personal=False)["ok"])
+            self.assertEqual(self.see(self.olivia)["shared"]["content"], corrected)
+
+    def test_text_between_two_rules_at_the_start_is_kept(self):
+        typed = "---\nImportant: buyer is X\n\n---\nrest"
+        for user, personal in ((self.alice, True), (self.olivia, False)):
+            with self.subTest(personal=personal):
+                self.assertTrue(self.edit(user, typed, personal=personal)["ok"])
+                memory = self.see(user)["personal" if personal else "shared"]
+                self.assertEqual(memory["content"], typed)
+                self.assertEqual(self.given_to_agent(user if personal else None), typed)
+
+    def test_a_memory_of_blank_lines_is_read_in_reasonable_time(self):
+        """This text took fifteen seconds to look for frontmatter in."""
+        for opening in ("---", "---\nversion: 1", "## Section"):
+            text = opening + "\n" * (MEMORY_MAX_LENGTH - 20) + "x"
+            with self.subTest(opening=opening):
+                started = time.monotonic()
+                self.assertEqual(memory_text(text), text)
+                self.assertLess(time.monotonic() - started, 1)
+
     def test_the_fullest_curated_notes_can_still_be_corrected(self):
         lines = [
             f"- {number:04d} ".ljust(MEMORY_INSIGHT_MAX_LENGTH, "x")
@@ -351,6 +414,125 @@ class EditingAMemory(MemoryTab):
         ):
             self.share(self.olivia, "- Second")
         self.assertIn(OLIVIAS_TIP, self.given_to_agent())
+
+
+class WhenStorageFails(MemoryTab):
+    """The text of the shared memory is a file. The rest is in the database."""
+
+    def setUp(self):
+        super().setUp()
+        self.share(self.olivia, OLIVIAS_TIP)
+
+    def memory_file(self):
+        return Corpus.objects.get(pk=self.room.pk).memory_document.txt_extract_file.name
+
+    def test_a_failed_save_leaves_the_memory_as_it_was(self):
+        recorded = CorpusMemoryRevision.objects.count()
+        with patch(
+            "django.core.files.storage.FileSystemStorage._save",
+            side_effect=OSError("[Errno 28] No space left: '/app/media/memory.md'"),
+        ):
+            refused = self.edit(self.olivia, "- Mine", personal=False)
+
+        self.assertFalse(refused["ok"])
+        self.assertIn("could not be saved", refused["message"])
+        self.assertNotIn("/app/media", refused["message"])
+        self.assertIn(OLIVIAS_TIP, self.given_to_agent())
+        self.assertEqual(CorpusMemoryRevision.objects.count(), recorded)
+        # Once storage works again, so does editing.
+        self.assertTrue(self.edit(self.olivia, "- Mine", personal=False)["ok"])
+        self.assertEqual(self.given_to_agent(), "- Mine")
+
+    def test_a_write_that_is_rolled_back_leaves_the_memory_as_it_was(self):
+        with self.assertRaises(ZeroDivisionError), transaction.atomic():
+            write_memory(self.room, "- Mine", self.olivia)
+            1 / 0
+        self.assertIn(OLIVIAS_TIP, self.given_to_agent())
+
+    def test_the_file_a_write_replaces_is_deleted(self):
+        replaced = self.memory_file()
+        self.edit(self.olivia, "- Mine", personal=False)
+        self.assertNotEqual(self.memory_file(), replaced)
+        self.assertFalse(default_storage.exists(replaced))
+        self.assertTrue(default_storage.exists(self.memory_file()))
+
+    def test_a_corpus_loaded_before_an_edit_reads_the_new_text(self):
+        """A chat keeps its corpus loaded while people edit the memory."""
+        loaded = Corpus.objects.select_related("memory_document").get(pk=self.room.pk)
+        self.edit(self.olivia, "- Mine", personal=False)
+        self.assertEqual(memory_text(read_memory(loaded)), "- Mine")
+
+    def test_a_memory_whose_file_is_gone_can_be_written_again(self):
+        default_storage.delete(self.memory_file())
+        self.assertEqual(self.see(self.olivia)["shared"]["content"], "")
+        self.assertTrue(self.edit(self.olivia, "- Again", personal=False)["ok"])
+        self.share(self.olivia, OLIVIAS_TIP)
+        self.assertIn("- Again", self.given_to_agent())
+        self.assertIn(OLIVIAS_TIP, self.given_to_agent())
+
+    def test_a_memory_that_cannot_be_read_is_not_shown_as_empty(self):
+        """Someone who sees an empty memory writes over the real one."""
+        version = self.see(self.olivia)["shared"]["version"]
+        with patch(
+            "opencontractserver.agents.memory.read_field_file_text",
+            side_effect=OSError("[Errno 5] '/app/media/memory.md'"),
+        ):
+            opened = self.run_as(self.olivia, MEMORY)
+            saved = self.run_as(
+                self.olivia,
+                UPDATE,
+                personal=False,
+                content="- Mine",
+                baseVersion=version,
+            )
+            # An agent works without it.
+            self.assertEqual(self.given_to_agent(), "")
+        for result in (opened, saved):
+            (error,) = result["errors"]
+            self.assertIn("could not be read", error["message"])
+            self.assertNotIn("/app/media", json.dumps(result))
+        self.assertIn(OLIVIAS_TIP, self.given_to_agent())
+
+
+class WhatPeopleWriteByHand(MemoryTab):
+    """Curation writes short insights. People write whatever they like."""
+
+    def bullets(self, count):
+        return [f"- Note {number:02d}" for number in range(count)]
+
+    def write_notes(self, bullets):
+        self.edit(
+            self.alice,
+            "\n".join(["## Collection Patterns", "", *bullets]),
+            personal=True,
+        )
+
+    def notes(self):
+        content = self.see(self.alice)["personal"]["content"]
+        return [line for line in content.split("\n") if line.startswith("- ")]
+
+    def test_curation_that_learns_nothing_deletes_no_notes(self):
+        written = self.bullets(PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION + 20)
+        self.write_notes(written)
+        self.distil(self.chat(self.alice))
+        self.assertEqual(self.notes(), written)
+
+    def test_curation_drops_at_most_as_many_notes_as_it_adds(self):
+        written = self.bullets(PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION + 20)
+        self.write_notes(written)
+        self.distil(self.chat(self.alice), insights=[ALICES_SECRET])
+        self.assertEqual(self.notes(), [*written[1:], ALICES_SECRET])
+
+    def test_one_very_long_line_stays_within_the_prompt_budget(self):
+        words = "word " * 9_000
+        for text in (words, f"## {words}", f"## Notes\n\n- {words}", f"a\n{words}"):
+            with self.subTest(text=text[:12]):
+                self.assertTrue(self.edit(self.olivia, text, personal=False)["ok"])
+                given = self.given_to_agent()
+                self.assertIn("word word", given)
+                self.assertLessEqual(
+                    estimate_token_count(given), MEMORY_FULL_INJECTION_MAX_TOKENS + 1
+                )
 
 
 class EveryChangeIsRecorded(MemoryTab):
@@ -491,6 +673,38 @@ class TheSharedMemoryIsNotADocumentOfTheCorpus(MemoryTab):
     def test_a_copy_of_the_corpus_leaves_it_out(self):
         copied = collect_corpus_objects(self.room).document_ids
         self.assertEqual(list(copied), [self.notes.pk])
+
+    def test_a_corpus_with_a_memory_can_be_forked(self):
+        with patch("opencontractserver.tasks.fork_tasks.fork_corpus.si"):
+            result = self.run_as(self.olivia, FORK)["data"]["forkCorpus"]
+        self.assertTrue(result["ok"], result["message"])
+        build_fork_corpus_task(self.room.pk, self.olivia)
+
+        forks = Corpus.objects.filter(parent=self.room)
+        self.assertEqual(forks.count(), 2)
+        for fork in forks:
+            self.assertIsNone(fork.memory_document)
+            self.assertEqual(self.see(self.olivia, fork)["shared"]["content"], "")
+        self.assertIn(OLIVIAS_TIP, self.see(self.olivia)["shared"]["content"])
+
+    def test_it_takes_none_of_its_owners_upload_quota(self):
+        """They could not free the slot: they never see the document."""
+        User.objects.filter(pk=self.olivia.pk).update(is_usage_capped=True)
+        olivia = User.objects.get(pk=self.olivia.pk)
+        uploads = Document.objects.filter(creator=olivia).exclude(
+            memory_for_corpus__isnull=False
+        )
+        self.assertEqual(
+            self.run_as(olivia, UPLOADED)["data"]["me"]["totalDocumentsUploaded"],
+            uploads.count(),
+        )
+        with override_settings(USAGE_CAPPED_USER_DOC_CAP_COUNT=uploads.count() + 1):
+            check_usage_cap(olivia)
+            self.assertTrue(DocumentService.check_user_upload_quota(olivia)[0])
+        with override_settings(USAGE_CAPPED_USER_DOC_CAP_COUNT=uploads.count()):
+            with self.assertRaises(DocumentImportPermissionError):
+                check_usage_cap(olivia)
+            self.assertFalse(DocumentService.check_user_upload_quota(olivia)[0])
 
     def file_in_corpus(self, content):
         """Import a memory into the room's documents, as earlier versions did."""

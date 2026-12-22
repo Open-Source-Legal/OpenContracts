@@ -20,7 +20,7 @@ export interface CorpusMemoryTestWrapperProps {
   sharedHistory?: CorpusMemoryChange[];
   /** An agent adds this to the private notes just before the first save. */
   agentAddsFirst?: string;
-  failing?: "load" | "history" | "save";
+  failing?: "load" | "history" | "save" | "refresh";
 }
 
 /**
@@ -43,6 +43,7 @@ const createMemoryServer = ({
     shared: sharedHistory,
   };
   let pendingAgentNote = agentAddsFirst;
+  let saveReceived = false;
 
   const write = (kind: Kind, next: string, byAgent: boolean) => {
     const marked = (mark: string, value: string) =>
@@ -74,7 +75,9 @@ const createMemoryServer = ({
     const kind: Kind = variables.personal ? "personal" : "shared";
     switch (name) {
       case "GetCorpusMemory":
-        if (failing === "load") throw new Error("Network down");
+        if (failing === "load" || (failing === "refresh" && saveReceived)) {
+          throw new Error("Network down");
+        }
         return {
           corpusMemory:
             viewer === "stranger"
@@ -100,6 +103,7 @@ const createMemoryServer = ({
         };
       case "UpdateCorpusMemory": {
         if (failing === "save") throw new Error("Network down");
+        saveReceived = true;
         if (pendingAgentNote) {
           write("personal", `${text.personal}\n${pendingAgentNote}`, true);
           pendingAgentNote = undefined;
