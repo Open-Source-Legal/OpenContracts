@@ -484,7 +484,7 @@ class TestUserFeedbackVisibility(TestCase):
         # Positive parity: a guardian READ grant on the private document makes
         # the hidden annotation — and thus its feedback — visible, exactly as
         # it would for any normal user.
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         assign_perm("read_document", self.superuser, self.private_document)
         granted_ids = set(
@@ -558,7 +558,7 @@ class TestUserFeedbackVisibility(TestCase):
         annotations have no per-row guardian table) so this also exercises
         ``Annotation.objects.visible_to_user`` via the doc path.
         """
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         third_user = User.objects.create_user(
             username="vis_guardian", password="testpass123"

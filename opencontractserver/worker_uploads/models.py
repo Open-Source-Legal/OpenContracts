@@ -40,7 +40,7 @@ class WorkerAccount(models.Model):
     Service account for external document processing workers.
 
     Each WorkerAccount has an auto-created Django User for permission
-    compatibility with the existing guardian-based permission system.
+    compatibility with the existing object-permission-based permission system.
     The linked User is created with an unusable password and is_staff=False.
     """
 

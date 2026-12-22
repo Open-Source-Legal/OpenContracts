@@ -18,7 +18,7 @@ this module covers the GraphQL-facing service listings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, AnnotationLabel

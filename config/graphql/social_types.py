@@ -199,7 +199,7 @@ def _get_node_NotificationType(info, pk):
     Port of the graphene ``resolve_notification`` override on the Query
     mixin (graphene's ``relay.Node.Field(NotificationType)`` was shadowed
     by a ``resolve_notification`` method): notifications use a simple
-    ownership model (``recipient=user``), NOT the guardian permission
+    ownership model (``recipient=user``), NOT the object-permission
     manager, so the default ``BaseService.get_or_none`` node path cannot
     be used. Returns consistent error to prevent IDOR enumeration.
     """

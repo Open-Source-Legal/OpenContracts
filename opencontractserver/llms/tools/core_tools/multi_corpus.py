@@ -96,6 +96,9 @@ def _resolve_group_document(
     """
     from opencontractserver.corpuses.services import CorpusGroupService
     from opencontractserver.documents.models import DocumentPath
+    from opencontractserver.shared.services.authorization.ethical_walls import (
+        scope_fence,
+    )
 
     user = get_user_or_none(user_id)
     group = CorpusGroupService.get_group_by_ref(user, corpus_group)
@@ -108,6 +111,7 @@ def _resolve_group_document(
     path = (
         DocumentPath.objects.select_related("document", "corpus")
         .filter(
+            scope_fence(user, document="document"),
             corpus__in=visible_corpora,
             document_id=document_id,
             is_current=True,
@@ -131,7 +135,7 @@ async def aresolve_group_document(
 
 
 def _documents_by_structural_set(
-    structural_set_ids: set[int], corpus_id: int
+    structural_set_ids: set[int], corpus_id: int, user: Any = None
 ) -> dict[int, Any]:
     """Map ``structural_set_id`` → the document CURRENT in this corpus.
 
@@ -146,17 +150,19 @@ def _documents_by_structural_set(
     the set's first document can name a superseded version — citing the prior
     Planning Guide § 9 for a question about what applies today is precisely the
     error this whole corpus design exists to prevent.
+
+    ``user`` is who the hits are for. A copy that an ethical wall hides from
+    them is not named.
     """
-    from opencontractserver.documents.models import DocumentPath
+    from opencontractserver.shared.services.authorization.corpuses import covered_paths
 
     if not structural_set_ids:
         return {}
-    paths = DocumentPath.objects.filter(
-        corpus_id=corpus_id,
-        is_current=True,
-        is_deleted=False,
-        document__structural_annotation_set_id__in=structural_set_ids,
-    ).select_related("document")
+    paths = (
+        covered_paths(user, corpus_id)
+        .filter(document__structural_annotation_set_id__in=structural_set_ids)
+        .select_related("document")
+    )
     return {
         set_id: path.document
         for path in paths
@@ -251,7 +257,9 @@ async def _search_one_corpus(
                 if result.annotation.document_id is None
                 and result.annotation.structural_set_id
             }
-            by_set = _documents_by_structural_set(set_ids, corpus_row["corpus_id"])
+            by_set = _documents_by_structural_set(
+                set_ids, corpus_row["corpus_id"], get_user_or_none(user_id)
+            )
 
             rows: list[dict[str, Any]] = []
             for result in results:

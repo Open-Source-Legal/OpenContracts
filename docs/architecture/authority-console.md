@@ -277,7 +277,7 @@ ingesting it).
 authority-admin gate — `bool(user and user.is_authenticated and user.is_superuser)`
 today, with the single future seam (a `law_librarian` group/flag) living here and
 nowhere else. Authority data is system-wide with no per-object permissions, so it
-cannot use the corpus/document guardian model. The companion `DENIED` constant
+cannot use the corpus/document object-permission model. The companion `DENIED` constant
 (`"Resource not found or you do not have permission."`) is returned identically
 whether a row is missing or the caller lacks access, so the superuser-only surface
 is **no existence oracle**. The gate is threaded through every authority service

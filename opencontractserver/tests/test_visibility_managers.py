@@ -15,7 +15,7 @@ from django.db.models.query import QuerySet
 from django.test import TestCase
 
 # Permission helpers (assuming django-guardian setup)
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 # Models to test
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note

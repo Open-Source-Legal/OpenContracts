@@ -22,7 +22,7 @@ from celery.app.task import Task
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import TestCase
-from guardian.shortcuts import assign_perm, remove_perm
+from walls.shortcuts import assign_perm, remove_perm
 
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.corpuses.models import Corpus

@@ -2,8 +2,9 @@
 
 A corpus has a shared memory and one private memory per user
 (``opencontractserver/agents/memory.py``). An MCP client gets the memories its
-caller may read on request (``get_corpus_memory``). A corpus-scoped endpoint also
-sends the shared memory with the handshake (``instructions_with_memory``).
+caller may read on request, each from its own tool (``get_corpus_memory``,
+``get_my_corpus_notes``). A corpus-scoped endpoint also sends the shared memory
+with the handshake (``instructions_with_memory``).
 
 The handshake never carries personal notes. It would load them into every session
 next to text that other people wrote, on a server that can also post messages.
@@ -36,48 +37,88 @@ if TYPE_CHECKING:
     from opencontractserver.users.types import UserOrAnonymous
 
 
-def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> dict:
+def get_corpus_memory(
+    corpus_slug: str,
+    creator_slug: str | None = None,
+    user: UserOrAnonymous | None = None,
+) -> dict:
     """
-    Get the memories of a corpus that the caller may read.
+    Get the shared memory of a corpus the caller can read.
 
     Args:
         corpus_slug: Corpus identifier
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
         user: Optional authenticated user; defaults to AnonymousUser.
 
     Returns:
-        Dict with the shared memory and the caller's personal memory, each with
-        a description of whose it is. Both are ``None`` when memory is off for
-        the corpus, and the personal one also for an anonymous caller.
+        Dict with the shared memory and a description of whose it is. It is
+        ``None`` when memory is off for the corpus.
 
     Raises:
         MemoryUnreadable: Storage failed. The client is told so, because an
             empty memory would read as "nothing recorded".
     """
+    return _memory_answer(corpus_slug, creator_slug, user, personal=False)
+
+
+def get_my_corpus_notes(
+    corpus_slug: str,
+    creator_slug: str | None = None,
+    user: UserOrAnonymous | None = None,
+) -> dict:
+    """
+    Get the caller's own private notes on a corpus they can read.
+
+    A tool of its own, so that reading shared memory does not put the notes next
+    to text by other people, and a client can ask its user before it reads them.
+
+    Args:
+        corpus_slug: Corpus identifier
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
+        user: Optional authenticated user; defaults to AnonymousUser.
+
+    Returns:
+        Dict with the notes and a description of whose they are. They are
+        ``None`` when memory is off for the corpus and for an anonymous caller.
+    """
+    return _memory_answer(corpus_slug, creator_slug, user, personal=True)
+
+
+def _memory_answer(
+    corpus_slug: str,
+    creator_slug: str | None,
+    user: UserOrAnonymous | None,
+    *,
+    personal: bool,
+) -> dict:
     user = user or AnonymousUser()
-    corpus = CorpusService.get_by_slug(user, corpus_slug)
-    shared = personal = None
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
+    memory = None
     if corpus.memory_enabled:
-        shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)
-        personal = CorpusMemoryService.get_memory(user, corpus.pk, personal=True)
+        memory = CorpusMemoryService.get_memory(user, corpus.pk, personal=personal)
+    key, about = (
+        ("personal_memory", MCP_PERSONAL_MEMORY_ABOUT)
+        if personal
+        else ("shared_memory", MCP_SHARED_MEMORY_ABOUT)
+    )
     return {
         "corpus_slug": corpus_slug,
         "memory_enabled": corpus.memory_enabled,
-        "shared_memory": shared
-        and {"about": MCP_SHARED_MEMORY_ABOUT, "content": shared.content},
-        "personal_memory": personal
-        and {"about": MCP_PERSONAL_MEMORY_ABOUT, "content": personal.content},
+        key: memory and {"about": about, "content": memory.content},
     }
 
 
 def instructions_with_memory(
-    corpus_slug: str, user: UserOrAnonymous | None = None
+    corpus_address: str, user: UserOrAnonymous | None = None
 ) -> str:
     """The scoped server's instructions, with the shared memory if there is any.
 
     At most ``MCP_INSTRUCTIONS_MAX_CHARS`` long.
     """
     user = user or AnonymousUser()
-    corpus = CorpusService.get_by_slug(user, corpus_slug)
+    corpus = CorpusService.get_by_address(user, corpus_address)
     if not corpus.memory_enabled:
         return MCP_SCOPED_INSTRUCTIONS
     shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)

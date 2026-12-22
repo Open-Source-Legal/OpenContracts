@@ -1,5 +1,16 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
+from . import ethical_walls
+
+# Lookups to the matter a conversation is about, from it and from its messages.
+_ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
+_MESSAGE_ABOUT = {kind: f"conversation__{path}" for kind, path in _ABOUT.items()}
+
+
+def walled_off(user, conversation) -> bool:
+    """An ethical wall stands between ``user`` and what this is about."""
+    return ethical_walls.scope_walled(user, conversation, **_ABOUT)
+
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:
     """Threads are moderated by their context's owners. A chat has no moderators."""
@@ -11,7 +22,7 @@ def can_moderate(conversation, user, action: str | None = None) -> bool:
         ModeratorPermissionChoices as Power,
     )
 
-    if not getattr(user, "is_authenticated", False):
+    if not getattr(user, "is_authenticated", False) or walled_off(user, conversation):
         return False
     if user.is_superuser or conversation.creator_id == user.pk:
         return True
@@ -56,7 +67,8 @@ def readers(conversation, user_ids):
 
     users = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
     if conversation.user_can(AnonymousUser(), P.READ):
-        return list(users)
+        # What a visitor may read every account may, unless a wall names it.
+        return [user for user in users if not walled_off(user, conversation)]
     return [user for user in users if conversation.user_can(user, P.READ)]
 
 
@@ -83,7 +95,9 @@ def conversations(rows, user):
     allowed = Q(conversation_type=Kind.THREAD) & (direct | context)
     if getattr(user, "is_authenticated", False):
         allowed |= Q(conversation_type=Kind.CHAT) & direct
-    return rows.filter(allowed).order_by("-created")
+    # A conversation about a walled-off matter goes with it, own or not.
+    fence = ethical_walls.scope_fence(user, **_ABOUT)
+    return rows.filter(allowed, fence).order_by("-created")
 
 
 def messages(rows, user):
@@ -97,11 +111,12 @@ def messages(rows, user):
 
     allowed = Q(conversation__in=Conversation.objects.visible_to_user(user))
     if getattr(user, "is_authenticated", False):
-        allowed |= (
+        own = (
             Q(creator=user)
             | Q(pk__in=grant_ids(rows.model, user, action=P.READ))
             | Q(pk__in=grant_ids(rows.model, user, groups=True, action=P.READ))
         )
+        allowed |= own & ethical_walls.scope_fence(user, **_MESSAGE_ABOUT)
     return rows.filter(allowed, deleted_at__isnull=True).order_by("created")
 
 
@@ -113,6 +128,7 @@ def moderation_history(rows, user):
 
     from .roles import site_admin
 
+    rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
     if site_admin(user):
         return rows
     return rows.filter(
@@ -126,6 +142,6 @@ def can_read_action(action, user):
     """Individual actions use thread moderation rights. Orphans are admin-only."""
     from .roles import site_admin
 
-    return site_admin(user) or bool(
-        action.conversation and can_moderate(action.conversation, user)
-    )
+    if action.conversation is None:
+        return site_admin(user)
+    return can_moderate(action.conversation, user)

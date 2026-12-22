@@ -21,7 +21,7 @@ OpenContracts organises knowledge into a small set of first-class entities:
 
 ## Permissioning
 
-OpenContracts uses [`django-guardian`](https://django-guardian.readthedocs.io/) for per-object permissions, layered with custom queryset managers:
+OpenContracts uses [Django Walls](../permissioning/django_walls.md) for per-object permissions, layered with custom queryset managers:
 
 - Each `Model.objects.visible_to_user(user)` returns the queryset of objects the user can see (public + owned + explicitly shared).
 - Annotations and Relationships do **not** carry individual permissions; access is inherited from the document and corpus they live in (effective permission = `min(document_permission, corpus_permission)`).

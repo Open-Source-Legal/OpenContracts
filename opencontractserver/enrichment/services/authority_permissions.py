@@ -2,7 +2,7 @@
 
 The authority-management surface (namespaces, the discovery frontier, runtime
 key-equivalences) is system-wide global data with **no per-object permissions**,
-so it cannot use the corpus/document guardian model. Before this module each
+so it cannot use the corpus/document object-permission model. Before this module each
 surface re-derived its own ``user.is_superuser`` check inline (the node
 ``get_queryset`` overrides, ``AuthorityKeyEquivalenceService.is_superuser``,
 ``AuthorityFrontierService.admin_state_counts``), so widening the role later

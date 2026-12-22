@@ -42,7 +42,7 @@ class MetadataService(BaseService):
         Bulk check which documents the user can read.
 
         This method avoids O(n) individual permission checks by querying
-        guardian permission tables directly.
+        object-permission tables directly.
 
         Returns: Set of document IDs the user has read access to
         """
@@ -83,12 +83,8 @@ class MetadataService(BaseService):
         try:
             corpus = Corpus.objects.get(pk=corpus_id)
 
-            # Check corpus read permission
             # scoped admin access, 2026-05: admins computed like a normal user
-            if user.is_anonymous:
-                if not corpus.is_public:
-                    return Column.objects.none()
-            elif not corpus.user_can(user, PermissionTypes.READ):
+            if not corpus.user_can(user, PermissionTypes.READ):
                 return Column.objects.none()
 
             # Get metadata fieldset
@@ -198,40 +194,25 @@ class MetadataService(BaseService):
             return result
 
         # scoped admin access, 2026-05: admins computed like a normal user
-        # Anonymous user corpus check
-        if user.is_anonymous:
-            if not corpus.is_public:
-                return result
-        # Authenticated user corpus check
-        elif not corpus.user_can(user, PermissionTypes.READ, request=context):
+        if not corpus.user_can(user, PermissionTypes.READ, request=context):
             return result
 
         # Check if corpus has metadata schema
         if not hasattr(corpus, "metadata_schema") or not corpus.metadata_schema:
             return result
 
-        # Get all documents and check permissions using bulk queries
-        documents = Document.objects.filter(pk__in=document_ids)
-
-        # scoped admin access, 2026-05: admins computed like a normal user
-        if user.is_anonymous:
-            # Anonymous users can only read public documents
-            readable_doc_ids = set(
-                documents.filter(is_public=True).values_list("id", flat=True)
-            )
-        else:
-            # Bulk permission check using guardian tables directly
-            # This avoids O(n) individual permission checks for large document lists
-            readable_doc_ids = cls._get_readable_document_ids_bulk(
-                user, document_ids, documents
-            )
+        # Bulk permission check using object-permission tables directly
+        # This avoids O(n) individual permission checks for large document lists
+        readable_doc_ids = cls._get_readable_document_ids_bulk(
+            user, document_ids, Document.objects.filter(pk__in=document_ids)
+        )
 
         from opencontractserver.shared.services.authorization.corpuses import (
-            active_paths,
+            covered_paths,
         )
 
         readable_doc_ids.update(
-            active_paths(corpus_id)
+            covered_paths(user, corpus_id)
             .filter(document_id__in=document_ids)
             .values_list("document_id", flat=True)
         )

@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Group
 from django.test import TestCase
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 from opencontractserver.conversations.models import (
     ChatMessage,

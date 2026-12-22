@@ -9,7 +9,7 @@ centralises the field validation, unique-name enforcement, and ORM access so
 layer rather than composing ORM calls inline).
 
 Categories are global, admin-provisioned structural data with no per-object
-guardian permissions, so there is no ``visible_to_user`` gate here — the
+object permissions, so there is no ``visible_to_user`` gate here — the
 *authorization* decision (superuser-only) stays at the GraphQL boundary,
 consistent with the pipeline-settings mutations. This service owns the
 *business rules* (validation, uniqueness, persistence).

@@ -56,6 +56,8 @@ def format_corpus_summary(corpus: Corpus) -> dict:
     """Format a corpus for list display."""
     return {
         "slug": corpus.slug,
+        # A corpus slug is unique per creator only; it takes both to name one.
+        "creator_slug": corpus.creator.slug,
         "title": corpus.title,
         "description": corpus.description or "",
         "document_count": (

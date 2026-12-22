@@ -71,7 +71,7 @@ class DocumentRelationshipService(BaseService):
         """Lists, lookups and counts require both endpoints in the same scope."""
         from opencontractserver.documents.models import DocumentRelationship
         from opencontractserver.shared.services.authorization.corpuses import (
-            member_of_row_corpus,
+            covered_by_row_corpus,
         )
 
         documents = cls._get_visible_document_ids(user, request=request)
@@ -79,9 +79,9 @@ class DocumentRelationshipService(BaseService):
         rows = DocumentRelationship.objects.filter(
             Q(corpus__isnull=True) | Q(corpus_id__in=corpuses),
             Q(source_document_id__in=documents)
-            | member_of_row_corpus("source_document_id"),
+            | covered_by_row_corpus(user, "source_document_id"),
             Q(target_document_id__in=documents)
-            | member_of_row_corpus("target_document_id"),
+            | covered_by_row_corpus(user, "target_document_id"),
         )
         return rows if include_historical else cls.current_endpoints(rows)
 
@@ -263,7 +263,7 @@ class DocumentRelationshipService(BaseService):
             queryset = queryset.filter(relationship_type=relationship_type)
 
         # Pre-compute permission flags so AnnotatePermissionsForReadMixin
-        # can use them instead of querying non-existent guardian tables.
+        # can use them instead of querying non-existent object-permission tables.
         # All returned results passed the visibility filter → _can_read=True.
         # Creators get CRUD; others get read only. Superusers are treated like
         # any other user (scoped admin access, 2026-05).

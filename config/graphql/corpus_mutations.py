@@ -922,7 +922,7 @@ def _mutate_UpdateCorpusDescription(payload_cls, root, info, corpus_id, new_cont
 
         # ``get_for_user_or_none`` enforces the READ gate;
         # ``CorpusService.update_description`` enforces the creator-only
-        # rule (collaborators with a guardian UPDATE grant still cannot
+        # rule (collaborators with an UPDATE grant still cannot
         # edit the description, so its history stays attributable to a
         # single author) and returns the same unified IDOR-safe message.
         corpus = get_for_user_or_none(Corpus, corpus_pk, user)

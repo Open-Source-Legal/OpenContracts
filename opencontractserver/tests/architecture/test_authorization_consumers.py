@@ -29,6 +29,8 @@ def test_authorization_stays_in_services():
     [
         "from guardian.shortcuts import get_objects_for_user as permitted",
         "import guardian.shortcuts as g",
+        "from walls.shortcuts import get_objects_for_user as permitted",
+        "import walls.barriers as b",
         "from app.models import CorpusUserObjectPermission as Table",
         "await sync_to_async(row.user_can)(user, action)",
         "Doc.objects.visible_to_user(user)",

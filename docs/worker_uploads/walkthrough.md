@@ -401,7 +401,7 @@ Each token is scoped to exactly one corpus. A token cannot be used to upload to 
 
 ### Worker Accounts
 
-Worker accounts are Django users with unusable passwords. They cannot log in via the web UI, GraphQL, or any other authentication method. They exist solely for permission compatibility with OpenContracts' guardian-based permission system.
+Worker accounts are Django users with unusable passwords. They cannot log in via the web UI, GraphQL, or any other authentication method. They exist solely for permission compatibility with OpenContracts' object-permission system.
 
 ### Ownership
 

@@ -71,7 +71,7 @@ def _resolve_ResearchReportType_my_permissions(root, info, **kwargs):
     # editable) only to its creator in v1.
     if is_creator(user, root):
         # Creator sees their own report end-to-end; cancel routes
-        # through the dedicated mutation, not a guardian grant.
+        # through the dedicated mutation, not an object-permission grant.
         return [
             "read_researchreport",
             "update_researchreport",
@@ -98,7 +98,7 @@ def _resolve_ResearchReportType_full_source_document_list(root, info, **kwargs):
 
 @strawberry.type(
     name="ResearchReportType",
-    description="Deep-research job + final report.\n\nPermissions are intentionally **creator-only** in v1 — there is no\nsharing surface (no `is_public`, no `object_shared_with`), so we\nskip `AnnotatePermissionsForReadMixin` (which assumes guardian\npermission tables that ``ResearchReport`` does not allocate, and\nwould silently swallow the resulting AttributeError as ``[]``).\nThe custom ``my_permissions`` resolver below mirrors what the mixin\nwould return for the creator's own row.",
+    description="Deep-research job + final report.\n\nPermissions are intentionally **creator-only** in v1 — there is no\nsharing surface (no `is_public`, no `object_shared_with`), so we\nskip `AnnotatePermissionsForReadMixin` (which assumes object\npermission tables that ``ResearchReport`` does not allocate, and\nwould silently swallow the resulting AttributeError as ``[]``).\nThe custom ``my_permissions`` resolver below mirrors what the mixin\nwould return for the creator's own row.",
 )
 class ResearchReportType(Node):
     user_lock: None | (

@@ -111,3 +111,26 @@ def validate_user_slug_or_raise(slug: str) -> None:
         raise ValueError("Slug contains invalid characters.")
     if slug in get_reserved_user_slugs():
         raise ValueError("Slug is reserved and cannot be used.")
+
+
+# A corpus slug is unique per creator only, so a corpus is named in full by its
+# "address": the creator's slug, a slash and the corpus slug, as in the web
+# app's ``/c/{creator}/{corpus}`` route. No slug can contain a slash, so an
+# address without one is just the corpus slug and may match several corpuses.
+CORPUS_ADDRESS_SEPARATOR = "/"
+
+
+def format_corpus_address(corpus_slug: str, creator_slug: str | None) -> str:
+    """Return ``{creator_slug}/{corpus_slug}``, or the bare slug without a creator."""
+    if not creator_slug:
+        return corpus_slug
+    return f"{creator_slug}{CORPUS_ADDRESS_SEPARATOR}{corpus_slug}"
+
+
+def parse_corpus_address(address: str) -> tuple[str, str | None]:
+    """Split an address into ``(corpus_slug, creator_slug)``.
+
+    The creator slug is ``None`` when the address is a bare corpus slug.
+    """
+    creator_slug, _, corpus_slug = address.rpartition(CORPUS_ADDRESS_SEPARATOR)
+    return corpus_slug, creator_slug or None

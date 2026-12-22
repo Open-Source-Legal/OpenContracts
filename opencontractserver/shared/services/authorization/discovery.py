@@ -42,21 +42,24 @@ def agent_results(rows, user):
 
     from opencontractserver.conversations.models import Conversation
     from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document, DocumentPath
+    from opencontractserver.documents.models import Document
 
+    from .corpuses import covered_paths
+    from .ethical_walls import scope_fence
     from .standard import readable
 
-    member = DocumentPath.objects.filter(
-        corpus_id=OuterRef("corpus_action__corpus_id"),
-        document_id=OuterRef("document_id"),
-        is_current=True,
-        is_deleted=False,
+    member = covered_paths(user, OuterRef("corpus_action__corpus_id")).filter(
+        document_id=OuterRef("document_id")
     )
     about_thread = Q(triggering_conversation__isnull=True) | Q(
         triggering_conversation__in=Conversation.objects.visible_to_user(user)
     )
     if getattr(user, "is_authenticated", False):
-        about_thread |= Q(creator=user)
+        about_thread |= Q(creator=user) & scope_fence(
+            user,
+            corpus="triggering_conversation__chat_with_corpus",
+            document="triggering_conversation__chat_with_document",
+        )
     return rows.filter(
         Q(document__isnull=True)
         | Exists(member)

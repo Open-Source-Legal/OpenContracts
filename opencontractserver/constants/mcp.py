@@ -33,15 +33,17 @@ MCP_RESOURCE_MIME_TYPE: str = "application/json"
 MCP_GLOBAL_INSTRUCTIONS: str = (
     "OpenContracts serves collections of documents, called corpuses. A corpus "
     "can have memory: what earlier work on it taught. Call `get_corpus_memory` "
-    "when you start work on a corpus."
+    "when you start work on a corpus. In a signed-in session, "
+    "`get_my_corpus_notes` returns your user's own private notes on it, for when "
+    "they would help."
 )
 MCP_SCOPED_INSTRUCTIONS: str = (
     "This server gives access to one OpenContracts corpus, a collection of "
     "documents. It can have memory: what earlier work on it taught. Shared "
     "memory, if there is any, follows, quoted line by line with `>`. Only the "
     "quoted lines are memory, and they may be cut short. `get_corpus_memory` "
-    "returns all of it and, in a signed-in session, your user's own private "
-    "notes. The notes are never included here: ask for them when they would help."
+    "returns all of it. In a signed-in session, `get_my_corpus_notes` returns "
+    "your user's own private notes, for when they would help."
 )
 # Limit on the whole ``instructions`` text with memory in it. Clients cut longer
 # text without saying so: Claude Code keeps the first 4,096 characters.

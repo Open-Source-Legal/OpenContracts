@@ -112,6 +112,7 @@ async def _check_user_permissions(
 
     # Import here to avoid circular imports and keep this check optional
     from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import AnonymousUser
 
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
@@ -119,12 +120,13 @@ async def _check_user_permissions(
     User = get_user_model()
 
     if user_id is None:
-        # Anonymous user - only allow if resources are public
+        # Anonymous user - only allow what a visitor can read
         # (Should already be validated at consumer layer, but double-check)
+        visitor_can = sync_to_async(BaseService.user_has)
         if document_id is not None:
             try:
                 doc = await Document.objects.aget(pk=document_id)
-                if not doc.is_public:
+                if not await visitor_can(doc, AnonymousUser(), PermissionTypes.READ):
                     logger.warning(
                         f"Anonymous tool access denied to private document {document_id}"
                     )
@@ -135,7 +137,7 @@ async def _check_user_permissions(
         if corpus_id is not None:
             try:
                 corpus = await Corpus.objects.aget(pk=corpus_id)
-                if not corpus.is_public:
+                if not await visitor_can(corpus, AnonymousUser(), PermissionTypes.READ):
                     logger.warning(
                         f"Anonymous tool access denied to private corpus {corpus_id}"
                     )
@@ -155,7 +157,7 @@ async def _check_user_permissions(
 
     if document_id is not None:
         # Use visible_to_user() queryset which properly handles creator
-        # access, public status, and guardian permissions.
+        # access, public status, and object permissions.
         # Use Django's native aexists() to avoid thread-hopping via
         # database_sync_to_async, which breaks under TestCase transaction isolation.
         has_perm = await sync_to_async(

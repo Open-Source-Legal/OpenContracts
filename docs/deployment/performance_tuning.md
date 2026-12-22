@@ -244,7 +244,7 @@ The 80% per-doc overhead breaks down roughly as:
 `AnnotationQuerySet.visible_to_user` doesn't query `AnnotationUserObjectPermission`
 — annotation visibility derives from document + corpus + structural +
 creator + analysis/extract privacy. The per-annotation `assign_perm` /
-`remove_perm` calls in `import_annotations` populate guardian rows that
+`remove_perm` calls in `import_annotations` populate permission rows that
 are never read. Removing them is potentially the single biggest
 production-side win remaining (~5-15s/doc on annotation-heavy ingests),
 behaviour-preserving, and orthogonal to the embedder work above.

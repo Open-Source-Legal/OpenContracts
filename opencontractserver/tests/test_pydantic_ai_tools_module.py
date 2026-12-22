@@ -7,8 +7,8 @@ from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 from django.test import TestCase, TransactionTestCase
-from guardian.shortcuts import assign_perm
 from pydantic_ai.models.test import TestModel
+from walls.shortcuts import assign_perm
 
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import Annotation, Note

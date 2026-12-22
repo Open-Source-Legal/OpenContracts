@@ -12,7 +12,7 @@ Corpus READ includes the current, non-deleted documents in that corpus. Standalo
 Comprehensive end-to-end documentation covering:
 - Complete architecture overview
 - Permission types and hierarchy  
-- Backend implementation (Django Guardian + custom utilities)
+- Backend implementation (Django Walls + custom utilities)
 - Frontend implementation (React + Jotai state management)
 - Component integration patterns
 - GraphQL integration

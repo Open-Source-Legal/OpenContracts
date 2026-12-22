@@ -28,6 +28,8 @@ from opencontractserver.constants.discovery import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.ethical_walls import scope_fence
+from opencontractserver.shared.slug_utils import format_corpus_address
 
 try:
     from opencontractserver.mcp.config import RATE_LIMIT_REQUESTS
@@ -38,6 +40,17 @@ logger = logging.getLogger(__name__)
 
 # Standardized human-readable rate limit string for all discovery endpoints
 RATE_LIMIT_DISPLAY = f"{RATE_LIMIT_REQUESTS} requests/minute per IP"
+
+# Shared by llms.txt and llms-full.txt.
+CREATOR_SLUG_PARAMETER = (
+    "- creator_slug (string, optional): Creator of the corpus, from "
+    "`list_public_corpuses`. Needed when several corpuses have the slug"
+)
+CORPUS_SLUG_URI_NOTE = (
+    "Write `{creator_slug}/{corpus_slug}` in place of `{corpus_slug}` to name one "
+    "corpus. The corpus slug alone means your own corpus, or else the only one "
+    "you can access with that slug."
+)
 
 # Budget for ``/api/search/``, which can embed a query on every request.
 # Read once at import, because ``view_ratelimit`` takes a fixed rate.
@@ -99,6 +112,8 @@ def _get_public_corpuses() -> list[dict]:
     return [
         {
             "slug": corpus.slug,
+            "creator_slug": corpus.creator.slug,
+            "address": format_corpus_address(corpus.slug, corpus.creator.slug),
             "title": corpus.title,
             "description": corpus.description or "",
             "document_count": corpus.active_document_count,
@@ -189,7 +204,10 @@ def llms_txt(request: HttpRequest) -> HttpResponse:
         ),
         "",
         f"- Endpoint (global): {base_url}/mcp/",
-        f"- Endpoint (corpus-scoped): {base_url}/mcp/corpus/{{corpus_slug}}/",
+        (
+            f"- Endpoint (corpus-scoped): "
+            f"{base_url}/mcp/corpus/{{creator_slug}}/{{corpus_slug}}/"
+        ),
         "- Protocol: JSON-RPC 2.0 (MCP spec 2025-03-26)",
         "- Auth: None required (public data only)",
         f"- Rate limit: {RATE_LIMIT_DISPLAY}",
@@ -212,7 +230,8 @@ def llms_txt(request: HttpRequest) -> HttpResponse:
         "### Available Tools",
         "",
         "- `list_public_corpuses`: List all public corpuses (paginated, searchable)",
-        "- `get_corpus_memory`: Get a corpus's shared memory and, if signed in, your notes",
+        "- `get_corpus_memory`: Get a corpus's shared memory",
+        "- `get_my_corpus_notes`: Get your own private notes on a corpus, if signed in",
         "- `list_documents`: List documents in a corpus",
         "- `get_document_text`: Get full extracted text from a document",
         "- `list_annotations`: List annotations on a document (filter by page or label)",
@@ -220,12 +239,19 @@ def llms_txt(request: HttpRequest) -> HttpResponse:
         "- `list_threads`: List discussion threads in a corpus",
         "- `get_thread_messages`: Get messages in a thread (flat or hierarchical)",
         "",
+        (
+            "Corpus slugs are unique per creator only. Pass the `creator_slug` and "
+            "`slug` of a corpus together to name it."
+        ),
+        "",
         "### Available Resources (URI-based)",
         "",
         "- `corpus://{corpus_slug}` - Corpus metadata",
         "- `document://{corpus_slug}/{document_slug}` - Document with text",
         "- `annotation://{corpus_slug}/{document_slug}/{annotation_id}` - Annotation details",
         "- `thread://{corpus_slug}/threads/{thread_id}` - Discussion thread",
+        "",
+        CORPUS_SLUG_URI_NOTE,
         "",
         "## REST Search API",
         "",
@@ -242,13 +268,17 @@ def llms_txt(request: HttpRequest) -> HttpResponse:
         lines.append("")
         for c in corpuses:
             slug = c["slug"]
+            creator_slug = c["creator_slug"]
             title = _sanitize_markdown_title(c["title"])
             doc_count = c["document_count"]
             desc = (c["description"] or "").replace("\n", " ").replace("\r", "")
             # Truncate long descriptions to keep llms.txt concise
             if len(desc) > 120:
                 desc = desc[:117] + "..."
-            entry = f"- **{title}** (slug: `{slug}`, {doc_count} documents)"
+            entry = (
+                f"- **{title}** (slug: `{slug}`, creator_slug: `{creator_slug}`, "
+                f"{doc_count} documents)"
+            )
             if desc:
                 entry += f": {desc}"
             lines.append(entry)
@@ -297,7 +327,10 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         ),
         "",
         f"- Global endpoint: {base_url}/mcp/",
-        f"- Corpus-scoped endpoint: {base_url}/mcp/corpus/{{corpus_slug}}/",
+        (
+            f"- Corpus-scoped endpoint: "
+            f"{base_url}/mcp/corpus/{{creator_slug}}/{{corpus_slug}}/"
+        ),
         "- Protocol: JSON-RPC 2.0 (MCP specification 2025-03-26)",
         "- Transport: Streamable HTTP (recommended), SSE (deprecated)",
         "- Authentication: None required (public data only)",
@@ -328,7 +361,10 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         '  "mcpServers": {',
         '    "my-corpus": {',
         '      "command": "npx",',
-        f'      "args": ["mcp-remote", "{base_url}/mcp/corpus/MY_CORPUS_SLUG/"]',
+        (
+            f'      "args": ["mcp-remote", '
+            f'"{base_url}/mcp/corpus/CREATOR_SLUG/MY_CORPUS_SLUG/"]'
+        ),
         "    }",
         "  }",
         "}",
@@ -355,8 +391,8 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "- search (string, optional): Filter by title or description",
         "",
         (
-            "Returns: { total_count, corpuses: [{ slug, title, description, "
-            "document_count, created }] }"
+            "Returns: { total_count, corpuses: [{ slug, creator_slug, title, "
+            "description, document_count, created }] }"
         ),
         "",
         "Example request:",
@@ -376,17 +412,29 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         (
             "Get what earlier work on a corpus taught: the shared memory its "
-            "editors keep and, in an authenticated session, the signed-in user's "
-            "own private notes."
+            "editors keep."
         ),
         "",
         "Parameters:",
         "- corpus_slug (string, required): Corpus identifier",
+        CREATOR_SLUG_PARAMETER,
         "",
         (
             "Returns: { corpus_slug, memory_enabled, shared_memory: { about, "
-            "content }, personal_memory: { about, content } }. Both memories are "
-            "null when memory is off, and personal_memory is null for an "
+            "content } }. shared_memory is null when memory is off."
+        ),
+        "",
+        "### get_my_corpus_notes",
+        "",
+        "Get the signed-in user's own private notes on a corpus.",
+        "",
+        "Parameters:",
+        "- corpus_slug (string, required): Corpus identifier",
+        CREATOR_SLUG_PARAMETER,
+        "",
+        (
+            "Returns: { corpus_slug, memory_enabled, personal_memory: { about, "
+            "content } }. personal_memory is null when memory is off and for an "
             "anonymous caller."
         ),
         "",
@@ -396,6 +444,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         "Parameters:",
         "- corpus_slug (string, required): Corpus identifier",
+        CREATOR_SLUG_PARAMETER,
         "- limit (int, default 50, max 100): Number of results",
         "- offset (int, default 0): Pagination offset",
         "- search (string, optional): Filter by title or description",
@@ -411,6 +460,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         "Parameters:",
         "- corpus_slug (string, required): Corpus identifier",
+        CREATOR_SLUG_PARAMETER,
         "- document_slug (string, required): Document identifier",
         "",
         "Returns: { document_slug, page_count, text }",
@@ -421,6 +471,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         "Parameters:",
         "- corpus_slug (string, required): Corpus identifier",
+        CREATOR_SLUG_PARAMETER,
         "- document_slug (string, required): Document identifier",
         "- page (int, optional): Filter by page number",
         "- label_text (string, optional): Filter by label text",
@@ -441,6 +492,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         "Parameters:",
         "- corpus_slug (string, required): Corpus identifier",
+        CREATOR_SLUG_PARAMETER,
         "- query (string, required): Search query text",
         "- limit (int, default 10, max 50): Number of results",
         "",
@@ -452,6 +504,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         "Parameters:",
         "- corpus_slug (string, required): Corpus identifier",
+        CREATOR_SLUG_PARAMETER,
         "- document_slug (string, optional): Filter to a specific document",
         "- limit (int, default 20, max 100): Number of results",
         "- offset (int, default 0): Pagination offset",
@@ -467,6 +520,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         "Parameters:",
         "- corpus_slug (string, required): Corpus identifier",
+        CREATOR_SLUG_PARAMETER,
         "- thread_id (int, required): Thread identifier",
         "- flatten (bool, default false): Return flat list instead of tree",
         "",
@@ -482,6 +536,8 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
             "`resources/read` method."
         ),
         "",
+        CORPUS_SLUG_URI_NOTE,
+        "",
         "### corpus://{corpus_slug}",
         "",
         (
@@ -495,7 +551,8 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
             "Document metadata and full extracted text. Returns JSON with fields: "
             "slug, title, description, file_type, page_count, text_preview "
             "(first 500 characters of extracted text), full_text (complete "
-            "extracted text), created (ISO 8601 timestamp), corpus (corpus slug). "
+            "extracted text), created (ISO 8601 timestamp), corpus (corpus slug), "
+            "corpus_creator_slug. "
             "The text_preview field is useful for quick inspection without "
             "consuming the full text, which can be large."
         ),
@@ -516,7 +573,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "{",
         '  "jsonrpc": "2.0",',
         '  "method": "resources/read",',
-        '  "params": { "uri": "document://my-corpus/contract-2024" },',
+        '  "params": { "uri": "document://jane-doe/my-corpus/contract-2024" },',
         '  "id": 1',
         "}",
         "```",
@@ -534,18 +591,26 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "Parameters (query string):",
         "- q (string, required): Search query text",
         "- corpus (string, optional): Corpus slug to scope the search",
+        (
+            "- creator (string, optional): Slug of the creator of that corpus. "
+            "Without it, HTTP 409 when several public corpuses have the slug"
+        ),
         "- limit (int, optional, default 10, max 50): Number of results",
         "",
         f"Rate limit: `{SEARCH_API_RATE}` per IP. HTTP 429 when exceeded.",
         "",
         "Example:",
         "```bash",
-        f"curl '{base_url}/api/search/?q=indemnification&corpus=my-corpus&limit=5'",
+        (
+            f"curl '{base_url}/api/search/?q=indemnification&creator=jane-doe"
+            "&corpus=my-corpus&limit=5'"
+        ),
         "```",
         "",
         (
-            "Returns: { query, corpus?, results: [{ type, slug, title, "
-            "description, similarity_score }] }"
+            "Returns: { query, corpus?, creator?, results: [{ type, slug, "
+            "creator_slug (corpus results), title, description, "
+            "similarity_score }] }"
         ),
         "",
         (
@@ -558,9 +623,9 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "## Corpus-Scoped Endpoints",
         "",
         (
-            f"When using `{base_url}/mcp/corpus/{{corpus_slug}}/`, the "
-            "`corpus_slug` parameter is automatically injected into all tool "
-            "calls. The `list_public_corpuses` tool is replaced by "
+            f"When using `{base_url}/mcp/corpus/{{creator_slug}}/{{corpus_slug}}/`, "
+            "the corpus is automatically injected into all tool calls. The "
+            "`list_public_corpuses` tool is replaced by "
             "`get_corpus_info` which returns detailed information about the "
             "scoped corpus."
         ),
@@ -568,6 +633,12 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         (
             "Scoped endpoints are ideal for sharing - the URL contains the "
             "corpus context, so collaborators do not need to know the corpus slug."
+        ),
+        "",
+        (
+            f"The older form `{base_url}/mcp/corpus/{{corpus_slug}}/` leads to your "
+            "own corpus with that slug, or else to the only one you can access. It "
+            "returns HTTP 409 when several other people's corpuses match."
         ),
         "",
     ]
@@ -588,10 +659,13 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
             lines.append(f"### {title}")
             lines.append("")
             lines.append(f"- Slug: `{slug}`")
+            lines.append(f"- Creator slug: `{c['creator_slug']}`")
             lines.append(f"- Documents: {doc_count}")
             if desc:
                 lines.append(f"- Description: {desc}")
-            lines.append(f"- Corpus-scoped MCP: `{base_url}/mcp/corpus/{slug}/`")
+            lines.append(
+                f"- Corpus-scoped MCP: `{base_url}/mcp/corpus/{c['address']}/`"
+            )
             lines.append("")
 
     lines.extend(
@@ -660,6 +734,7 @@ def sitemap_xml(request: HttpRequest) -> HttpResponse:
     if public_corpus_ids:
         doc_paths = (
             DocumentPath.objects.filter(
+                scope_fence(AnonymousUser(), document="document"),
                 corpus_id__in=public_corpus_ids,
                 is_current=True,
                 is_deleted=False,
@@ -762,12 +837,13 @@ def well_known_mcp(request: HttpRequest) -> HttpResponse:
             "rateLimit": RATE_LIMIT_DISPLAY,
         }
 
-    # Add corpus-scoped servers for each public corpus
+    # Add corpus-scoped servers for each public corpus. The key names the creator,
+    # so corpuses with the same slug each get an entry. No slug contains "_", so
+    # two different pairs of slugs cannot give the same key.
     for c in corpuses:
-        slug = c["slug"]
         title = c["title"]
-        servers[f"cite-{slug}"] = {
-            "url": f"{base_url}/mcp/corpus/{slug}/",
+        servers[f"cite-{c['address'].replace('/', '_')}"] = {
+            "url": f"{base_url}/mcp/corpus/{c['address']}/",
             "description": f"Scoped access to: {title}",
             "transport": "streamable-http",
             "authentication": auth_meta,
@@ -869,8 +945,9 @@ def search_api(request: HttpRequest) -> JsonResponse:
 
     Query parameters:
         q (required): Search query text.
-        corpus (optional): Corpus slug to scope the search. The response is a
-            409 when several public corpuses share it.
+        corpus (optional): Corpus slug to scope the search.
+        creator (optional): Slug of the creator of that corpus. Without it the
+            response is a 409 when several public corpuses share the slug.
         limit (optional): Max results, capped at MAX_SEARCH_RESULTS (default 10).
 
     When ``corpus`` is provided the endpoint attempts semantic (vector)
@@ -890,6 +967,7 @@ def search_api(request: HttpRequest) -> JsonResponse:
         )
 
     corpus_slug = request.GET.get("corpus", "").strip() or None
+    creator_slug = request.GET.get("creator", "").strip() or None
     try:
         limit = min(max(int(request.GET.get("limit", 10)), 1), MAX_SEARCH_RESULTS)
     except (ValueError, TypeError):
@@ -900,13 +978,13 @@ def search_api(request: HttpRequest) -> JsonResponse:
     _record_discovery_event("search_api", request)
 
     if corpus_slug:
-        return _search_within_corpus(query, corpus_slug, limit, anonymous)
+        return _search_within_corpus(query, corpus_slug, creator_slug, limit, anonymous)
 
     return _search_global(query, limit, anonymous)
 
 
 def _search_within_corpus(
-    query: str, corpus_slug: str, limit: int, user
+    query: str, corpus_slug: str, creator_slug: str | None, limit: int, user
 ) -> JsonResponse:
     """Search documents within a single public corpus."""
     from opencontractserver.corpuses.services import (
@@ -915,11 +993,24 @@ def _search_within_corpus(
     )
 
     try:
-        corpus = CorpusService.get_by_slug(user, corpus_slug)
+        corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     except Corpus.DoesNotExist:
         return JsonResponse({"error": "Corpus not found."}, status=404)
     except Corpus.MultipleObjectsReturned as e:
-        return JsonResponse({"error": str(e)}, status=409)
+        return JsonResponse(
+            {
+                "error": str(e),
+                "hint": "Pass the part before the slash as the 'creator' parameter.",
+            },
+            status=409,
+        )
+    # Echoed in every response, so a caller who sent only the corpus slug can see
+    # which corpus was searched.
+    response = {
+        "query": query,
+        "corpus": corpus.slug,
+        "creator": corpus.creator.slug,
+    }
 
     # Single canonical entry point: corpus-as-gate doc set for this user.
     corpus_docs = CorpusDocumentService.get_corpus_documents(user=user, corpus=corpus)
@@ -946,9 +1037,7 @@ def _search_within_corpus(
                     }
                 )
             if results:
-                return JsonResponse(
-                    {"query": query, "corpus": corpus_slug, "results": results}
-                )
+                return JsonResponse({**response, "results": results})
     except Exception:
         logger.debug("Vector search failed, falling back to text search", exc_info=True)
 
@@ -971,7 +1060,7 @@ def _search_within_corpus(
             }
         )
 
-    return JsonResponse({"query": query, "corpus": corpus_slug, "results": results})
+    return JsonResponse({**response, "results": results})
 
 
 def _search_global(query: str, limit: int, user) -> JsonResponse:
@@ -999,6 +1088,7 @@ def _search_global(query: str, limit: int, user) -> JsonResponse:
             {
                 "type": "corpus",
                 "slug": corpus.slug,
+                "creator_slug": corpus.creator.slug,
                 "title": corpus.title or "",
                 "description": (corpus.description or "")[:200],
                 "similarity_score": None,

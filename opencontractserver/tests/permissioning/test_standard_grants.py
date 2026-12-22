@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.auth.models import AnonymousUser, Group
 from django.db import OperationalError, connection, transaction
 from django.test import TestCase, TransactionTestCase
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization import standard

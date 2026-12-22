@@ -480,7 +480,7 @@ def _apply_caml_article_edit(
 
         # Defense-in-depth: explicit UPDATE check on the CAML document.  The
         # wrapper validates READ on deps.corpus_id, but the CAML article is a
-        # separate Document with its own guardian permissions.  ``user_can``
+        # separate Document with its own object permissions.  ``user_can``
         # honours creator access uniformly (Phase A — issue #1655), so the
         # creator OR-branch the previous shim call needed is folded into the
         # single ``user_can`` call below.  The check runs inside the locked
@@ -600,7 +600,7 @@ async def aapply_caml_article_edit(
     Args:
         corpus_id: Corpus owning the ``Readme.CAML`` article (injected).
         author_id: User performing the edit (injected) -- must be the
-            document creator, a superuser, or have explicit guardian UPDATE
+            document creator, a superuser, or have explicit object-permission UPDATE
             on the CAML document.
         target_text: Exact substring to replace.  Must occur exactly once.
         replacement_text: Replacement content (typically the original
