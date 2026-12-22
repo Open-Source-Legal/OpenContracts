@@ -25,6 +25,7 @@ import {
   MoreVertical,
   Link2,
   Sparkles,
+  NotebookPen,
 } from "lucide-react";
 import { OS_LEGAL_COLORS } from "../assets/configurations/osLegalStyles";
 import { motion, AnimatePresence } from "framer-motion";
@@ -124,6 +125,7 @@ import { CorpusDashboard } from "../components/corpuses/CorpusDashboard";
 import { useCorpusState } from "../components/annotator/context/CorpusAtom";
 import { CorpusSettings } from "../components/corpuses/CorpusSettings";
 import { CorpusChat } from "../components/corpuses/CorpusChat";
+import { CorpusMemory } from "../components/corpuses/CorpusMemory";
 import { ChatMessageSource } from "../components/annotator/context/ChatSourceAtom";
 import {
   encodeTextBlock,
@@ -1059,6 +1061,7 @@ export const Corpuses = () => {
     "relationships",
     "discussions",
     "chats",
+    "memory",
     "analytics",
     "settings",
     "badges",
@@ -1384,6 +1387,33 @@ export const Corpuses = () => {
                 hideListBackButton
               />
             </div>
+          </div>
+        ) : null,
+      },
+      {
+        id: "memory",
+        label: "Memory",
+        icon: <NotebookPen />,
+        component: opened_corpus?.id ? (
+          <div style={{ display: "flex", flexDirection: "column" }}>
+            <TabNavigationHeader>
+              <BackNavButton
+                onClick={() => setActiveTab(0)}
+                whileHover={{ scale: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                title="Back to Home"
+              >
+                <ArrowLeft />
+              </BackNavButton>
+              <TabTitle>Memory</TabTitle>
+              <MobileKebabButton
+                onClick={() => setMobileSidebarOpen(true)}
+                aria-label="Open navigation menu"
+              >
+                <MoreVertical />
+              </MobileKebabButton>
+            </TabNavigationHeader>
+            <CorpusMemory key={opened_corpus.id} corpusId={opened_corpus.id} />
           </div>
         ) : null,
       },

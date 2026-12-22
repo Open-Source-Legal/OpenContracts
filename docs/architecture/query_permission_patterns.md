@@ -197,6 +197,7 @@ agree by `opencontractserver/tests/permissioning/test_authorization_invariants.p
 | `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility`, `get_badges_for_user` |
 | `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, agent CRUD |
 | `agents` | `services/agent_action_result_service.py` (`AgentActionResultService`) | `list_visible_results` |
+| `agents` | `services/corpus_memory_service.py` (`CorpusMemoryService`) | `get_memory`, `edit_memory`, `list_history`, `can_edit_shared` |
 | `notifications` | `services/notification_service.py` (`NotificationService`) | `list_for_user`, `get_for_user`, `unread_count`, `mark_read` / `mark_unread` / `mark_all_read`, `delete_for_user` |
 | `feedback` | `services/user_feedback_service.py` (`UserFeedbackService`) | `approve_annotation`, `reject_annotation` |
 | `worker_uploads` | `services/corpus_access_token_service.py` (`CorpusAccessTokenService`) | `list_for_corpus`, `create_token`, `revoke_token` |

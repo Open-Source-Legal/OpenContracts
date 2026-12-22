@@ -452,7 +452,7 @@ class Document(TreeNode, BaseOCModel, HasEmbeddingMixin):
         already references it. Callers in high-concurrency paths should
         hold an appropriate row-level lock spanning all sibling rows
         that could reference the blob — a ``select_for_update`` on the
-        single row being mutated (as in ``update_memory_content``) is
+        single row being mutated (as in ``agents/memory.py::write_memory``) is
         not sufficient on its own.
 
         Args:

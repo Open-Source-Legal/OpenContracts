@@ -116,7 +116,8 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
     **Security / prompt-injection warning**: memory is text injected verbatim
     into the system prompt. Shared memory can be written by anyone with write
     access to the corpus, so treat it as untrusted input from those people.
-    Personal memory is distilled from the user's own private chats.
+    Personal memory is distilled from the user's own private chats, and only
+    that user can edit it.
 
     Args:
         corpus_obj: The Corpus instance (must have ``memory_enabled=True``).

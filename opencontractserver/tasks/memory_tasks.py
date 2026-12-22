@@ -66,6 +66,7 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
     from channels.db import database_sync_to_async
 
     from opencontractserver.agents.memory import (
+        CurationPlan,
         apply_curation,
         build_curation_prompt,
         plan_curation,
@@ -294,28 +295,12 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
         await _release_claim()
         return {"status": "error", "reason": "curation_llm_failed"}
 
-    # 6. Parse curation output and merge into memory
+    # 6. Parse curation output
     try:
-        # Try to parse as JSON
         curation_data = json.loads(raw_output)
         if not isinstance(curation_data, dict):
             raise TypeError("curation output is not a JSON object")
-
-        # The plan is what the code allows of the proposal: bounded in size
-        # and count, whatever the model returned.
-        plan = plan_curation(
-            current_memory,
-            curation_data.get("collection_patterns"),
-            curation_data.get("query_patterns"),
-            curation_data.get("refinements"),
-            max_new_insights=MEMORY_MAX_INSIGHTS_PER_CURATION,
-        )
-        updated_content = apply_curation(
-            current_memory,
-            plan,
-            max_section_insights=PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION,
-        )
-    except (json.JSONDecodeError, KeyError, TypeError):
+    except (json.JSONDecodeError, TypeError):
         logger.warning(
             "Curation LLM returned non-JSON output for conversation %s, "
             "skipping merge",
@@ -326,8 +311,34 @@ async def _curate_corpus_memory_async(conversation_id: int) -> dict:
 
     # 7. Write the owner's personal memory. Shared corpus memory is never
     # written from a chat: only people with write access add to it, on purpose.
+    plan = CurationPlan([], [], [])
+
+    def _curated(current: str) -> str:
+        """Apply the proposal to the memory as it stands now.
+
+        The model read the memory a while ago. Its owner may have edited it
+        since, and their edit must survive.
+        """
+        # The plan is what the code allows of the proposal: bounded in size
+        # and count, whatever the model returned.
+        nonlocal plan
+        plan = plan_curation(
+            current,
+            curation_data.get("collection_patterns"),
+            curation_data.get("query_patterns"),
+            curation_data.get("refinements"),
+            max_new_insights=MEMORY_MAX_INSIGHTS_PER_CURATION,
+        )
+        return apply_curation(
+            current,
+            plan,
+            max_section_insights=PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION,
+        )
+
     try:
-        await update_memory_content(corpus, updated_content, owner, owner_id=owner.pk)
+        await update_memory_content(
+            corpus, _curated, owner, owner_id=owner.pk, by_agent=True
+        )
     except Exception:
         logger.warning(
             "Failed to write updated memory for conversation %s",

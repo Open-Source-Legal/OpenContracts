@@ -439,10 +439,11 @@ class AgentActionResultGroupObjectPermission(GroupObjectPermissionBase):
 class CorpusUserMemory(models.Model):
     """What one user's agent has learned from that user's own chats on one corpus.
 
-    Private by construction: a row has exactly one reader, the agent in its
-    ``user``'s own private chat. It is never public, never shared and never a
-    corpus document, so it cannot be listed, searched or exported with the
-    corpus, and the admin does not show or edit its text. The shared, corpus-wide
+    Private by construction: only ``user`` and the agent in their own private
+    chat read a row, and only they change it. It is never public, never shared
+    and never a corpus document, so it cannot be listed, searched or exported
+    with the corpus, and the admin does not show or edit its text. The user
+    reads and edits it through ``CorpusMemoryService``. The shared, corpus-wide
     memory is a separate thing (``Corpus.memory_document``) that only people
     with write access add to on purpose.
     """
@@ -466,3 +467,45 @@ class CorpusUserMemory(models.Model):
 
     def __str__(self) -> str:
         return f"Memory of user {self.user_id} on corpus {self.corpus_id}"
+
+
+class CorpusMemoryRevision(models.Model):
+    """One change to a corpus memory: who made it, when, and what changed.
+
+    Append-only, written by ``agents/memory.py::write_memory``, which is the
+    only place a memory changes. A revision of a personal memory is as private
+    as that memory and is deleted with it, so removing the row removes what its
+    history says too.
+    """
+
+    corpus = models.ForeignKey(
+        "corpuses.Corpus", on_delete=models.CASCADE, related_name="memory_revisions"
+    )
+    personal_memory = models.ForeignKey(
+        CorpusUserMemory,
+        on_delete=models.CASCADE,
+        related_name="revisions",
+        null=True,
+        blank=True,
+        help_text="The personal memory that changed. Empty for shared memory.",
+    )
+    author = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    by_agent = models.BooleanField(
+        default=False,
+        help_text="Whether an agent wrote the change on the author's behalf.",
+    )
+    diff = models.TextField(
+        help_text="Unified diff without context: every line removed and added."
+    )
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created", "-pk")
+        indexes = [models.Index(fields=["corpus", "personal_memory", "-created"])]
+
+    def __str__(self) -> str:
+        # Shown to staff when they delete a memory, so it never says what the
+        # change was.
+        return f"Memory change {self.pk} on corpus {self.corpus_id}"

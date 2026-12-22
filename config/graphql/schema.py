@@ -43,6 +43,7 @@ from config.graphql import conversation_types as _conversation_types
 from config.graphql import corpus_category_mutations as _corpus_category_mutations
 from config.graphql import corpus_folder_mutations as _corpus_folder_mutations
 from config.graphql import corpus_group_mutations as _corpus_group_mutations
+from config.graphql import corpus_memory_api as _corpus_memory_api
 from config.graphql import corpus_mutations as _corpus_mutations
 from config.graphql import corpus_queries as _corpus_queries
 from config.graphql import corpus_types as _corpus_types
@@ -97,6 +98,7 @@ _query_ns.update(_authority_pack_api.QUERY_FIELDS)
 _query_ns.update(_automation_credential_api.QUERY_FIELDS)
 _query_ns.update(_conversation_queries.QUERY_FIELDS)
 _query_ns.update(_conversation_types.QUERY_FIELDS)
+_query_ns.update(_corpus_memory_api.QUERY_FIELDS)
 _query_ns.update(_corpus_queries.QUERY_FIELDS)
 _query_ns.update(_corpus_types.QUERY_FIELDS)
 _query_ns.update(_discover_queries.QUERY_FIELDS)
@@ -127,6 +129,7 @@ _mutation_ns.update(_conversation_mutations.MUTATION_FIELDS)
 _mutation_ns.update(_corpus_category_mutations.MUTATION_FIELDS)
 _mutation_ns.update(_corpus_folder_mutations.MUTATION_FIELDS)
 _mutation_ns.update(_corpus_group_mutations.MUTATION_FIELDS)
+_mutation_ns.update(_corpus_memory_api.MUTATION_FIELDS)
 _mutation_ns.update(_corpus_mutations.MUTATION_FIELDS)
 _mutation_ns.update(_document_mutations.MUTATION_FIELDS)
 _mutation_ns.update(_document_relationship_mutations.MUTATION_FIELDS)

@@ -509,8 +509,15 @@ A memory-enabled corpus has two memories (`opencontractserver/agents/memory.py`)
 | | Shared memory | Personal memory |
 |---|---|---|
 | Stored as | The corpus's memory document (`Corpus.memory_document`) | One private row per user per corpus (`agents.CorpusUserMemory`) |
-| Written by | Someone with write access to the corpus, on purpose (`asuggest_memory_update`, approval-gated in chat) | The curation pipeline, from that user's own chats |
-| Read by | Every agent on the corpus | Only the agent in that user's own private chat |
+| Written by | Someone with write access to the corpus, on purpose (the Memory tab, or `asuggest_memory_update`, approval-gated in chat) | The curation pipeline, from that user's own chats, and that user in the Memory tab |
+| Read by | Everyone who can read the corpus, and every agent on it | That user, and the agent in their own private chat |
+
+People see and edit both in the corpus's Memory tab
+(`frontend/src/components/corpuses/CorpusMemory.tsx`, served by
+`config/graphql/corpus_memory_api.py`). Every write, by a person or an agent,
+goes through `memory.write_memory`, which holds a row lock and records an
+`agents.CorpusMemoryRevision`. A writer whose text depends on the current
+memory passes a function, so it works from the text as it stands under the lock.
 
 `opencontractserver/tasks/memory_tasks.py` is the Celery pipeline that
 distils idle conversations:

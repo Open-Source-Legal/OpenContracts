@@ -8,6 +8,7 @@ the system prompt, and only in the user's own private chat. See
 ``opencontractserver/agents/memory.py``.
 """
 
+from opencontractserver.agents.services import CorpusMemoryService
 from opencontractserver.shared.services import BaseService
 
 from ._helpers import _db_sync_to_async
@@ -103,9 +104,7 @@ async def asuggest_memory_update(
     from django.contrib.auth import get_user_model
 
     from opencontractserver.agents.memory import (
-        get_or_create_memory_document,
         merge_curation_into_memory,
-        read_memory_content,
         update_memory_content,
     )
     from opencontractserver.constants.agent_memory import MEMORY_INSIGHT_MAX_LENGTH
@@ -137,24 +136,14 @@ async def asuggest_memory_update(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         ) from exc
 
-    # visible_to_user only checks read access; writing to memory requires CRUD.
-    from opencontractserver.types.enums import PermissionTypes
-
-    has_write = await _db_sync_to_async(BaseService.user_has)(
-        corpus, user, PermissionTypes.CRUD
-    )
-    if not has_write:
+    # visible_to_user only checks read access.
+    if not await _db_sync_to_async(CorpusMemoryService.can_edit_shared)(user, corpus):
         raise PermissionError(
             f"User does not have write permission on corpus {corpus_id}."
         )
 
     if not corpus.memory_enabled:
         return "Memory is not enabled for this corpus."
-
-    # Ensure memory document exists
-    await get_or_create_memory_document(corpus, user)
-
-    current_content = await read_memory_content(corpus)
 
     # Route to the correct section (validate explicitly)
     normalized = section.lower().replace(" ", "_")
@@ -165,19 +154,18 @@ async def asuggest_memory_update(
             f"Must be one of: {', '.join(sorted(valid_sections))}"
         )
 
-    collection = []
-    query = []
-    if normalized == "collection_patterns":
-        collection = [insight]
-    else:
-        query = [insight]
+    is_collection = normalized == "collection_patterns"
 
-    updated = merge_curation_into_memory(
-        current_content=current_content,
-        collection_patterns=collection,
-        query_patterns=query,
-        refinements=[],
+    await update_memory_content(
+        corpus,
+        lambda current: merge_curation_into_memory(
+            current_content=current,
+            collection_patterns=[insight] if is_collection else [],
+            query_patterns=[] if is_collection else [insight],
+            refinements=[],
+        ),
+        user,
+        by_agent=True,
     )
-    await update_memory_content(corpus, updated, user)
 
     return f"Insight added to {section} section of corpus memory."

@@ -81,6 +81,15 @@ MEMORY_CURATION_BATCH_LIMIT: int = 500
 # inflating the memory document with excessively long entries.
 MEMORY_INSIGHT_MAX_LENGTH: int = 500
 
+# Maximum character length of a memory saved by a person. Leaves room for a
+# personal memory that curation has filled (two sections of
+# PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION insights of
+# MEMORY_INSIGHT_MAX_LENGTH), so its owner can always save a correction to it.
+MEMORY_MAX_LENGTH: int = 50_000
+
+# How many changes the memory history lists, newest first. Older ones are kept.
+MEMORY_HISTORY_LIMIT: int = 50
+
 # ---------------------------------------------------------------------------
 # System prompt injection prefix
 # ---------------------------------------------------------------------------

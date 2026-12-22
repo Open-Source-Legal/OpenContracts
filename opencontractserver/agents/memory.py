@@ -7,19 +7,25 @@ Agent memory system. A corpus has two kinds of memory.
   corpus receives it.
 * **Personal memory** is one private row per user per corpus
   (``CorpusUserMemory``). It is distilled from chats only that user wrote in,
-  and it reaches only the agent in that user's own private chat
+  and it reaches only that user and the agent in their own private chat
   (``llms/agents/agent_factory.py::_may_receive_personal_memory``). Agents
   whose output other people read never receive it.
 
 Nothing here writes a user's chat into shared memory. The functions below
 take ``owner_id``: ``None`` means the shared memory, a user id means that
 user's personal memory.
+
+``write_memory`` is the only place a memory changes, and it records every
+change as a ``CorpusMemoryRevision``. People read and edit memories through
+``agents/services/corpus_memory_service.py``, which holds the access rules.
 """
 
 from __future__ import annotations
 
+import difflib
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, cast
@@ -83,12 +89,38 @@ def _build_empty_memory(corpus_id: int) -> str:
     )
 
 
+_FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*\n", flags=re.DOTALL)
+
+
+def split_frontmatter(content: str) -> tuple[str, str]:
+    """Split a memory into its YAML frontmatter (or ``""``) and the rest."""
+    match = _FRONTMATTER.match(content)
+    end = match.end() if match else 0
+    return content[:end], content[end:]
+
+
+def memory_text(content: str) -> str:
+    """What a memory says: no frontmatter, and ``""`` while nothing is recorded."""
+    body = split_frontmatter(content)[1].strip()
+    if (
+        MEMORY_EMPTY_COLLECTION_PLACEHOLDER in body
+        and MEMORY_EMPTY_QUERY_PLACEHOLDER in body
+    ):
+        return ""
+    return body
+
+
 # ---------------------------------------------------------------------------
 # CRUD operations
 # ---------------------------------------------------------------------------
 
 
 async def get_or_create_memory_document(corpus: Corpus, user: Any) -> Document:
+    """Async form of ``_get_or_create_document``."""
+    return await database_sync_to_async(_get_or_create_document)(corpus, user)
+
+
+def _get_or_create_document(corpus: Corpus, user: Any) -> Document:
     """Get the existing memory document or create a new empty one.
 
     If the corpus already has a valid ``memory_document``, return it.
@@ -112,136 +144,140 @@ async def get_or_create_memory_document(corpus: Corpus, user: Any) -> Document:
     from opencontractserver.corpuses.models import Corpus as CorpusModel
     from opencontractserver.documents.models import Document as DocumentModel
 
-    def _get_or_create_sync() -> Document:
-        # Phase 1: Check under lock whether a memory document already exists.
-        with transaction.atomic():
-            locked = CorpusModel.objects.select_for_update().get(pk=corpus.pk)
+    # Phase 1: Check under lock whether a memory document already exists.
+    with transaction.atomic():
+        locked = CorpusModel.objects.select_for_update().get(pk=corpus.pk)
 
-            if locked.memory_document_id:
-                try:
-                    doc = locked.memory_document
-                    if doc is not None:
-                        return doc
-                except Exception:
-                    logger.warning(
-                        "memory_document FK on corpus %s is stale, recreating",
-                        corpus.id,
-                        exc_info=True,
-                    )
-            # No existing document — fall through to create one.
-
-        # Phase 2: Create the document OUTSIDE the lock so that
-        # import_content (potentially slow I/O) does not hold the
-        # select_for_update row lock and serialise all requests.
-        content = _build_empty_memory(corpus.id).encode("utf-8")
-        try:
-            # The import is recorded against the person who caused it: the
-            # path history names them and the corpus actions it triggers run
-            # as them.
-            doc, _status, _path = corpus.import_content(
-                content=content,
-                user=user,
-                filename=MEMORY_DOCUMENT_FILENAME,
-                file_type=MARKDOWN_MIME_TYPE,
-                title=MEMORY_DOCUMENT_TITLE,
-                description="Accumulated agent insights for this corpus.",
-            )
-        except IntegrityError:
-            # Another transaction created it concurrently; re-read
-            corpus.refresh_from_db()
-            if corpus.memory_document_id:
-                # FK descriptor raises Document.DoesNotExist if the row is
-                # missing — it never returns None when memory_document_id is
-                # set. The cast just narrows for mypy.
-                return cast(Document, corpus.memory_document)
-            raise
-
-        # Phase 3: Re-acquire the lock to write back the FK.
-        with transaction.atomic():
-            locked = CorpusModel.objects.select_for_update().get(pk=corpus.pk)
-
-            # Another caller may have won the race and already linked a doc.
-            if locked.memory_document_id:
-                # Our doc is an orphan; delete it and return the winner.
-                doc.delete()
-                return locked.memory_document
-
-            # Shared memory belongs to the corpus, so the corpus owner owns
-            # the document whoever happened to trigger its creation.
-            if doc.creator_id != locked.creator_id:
-                DocumentModel.objects.filter(pk=doc.pk).update(
-                    creator_id=locked.creator_id
+        if locked.memory_document_id:
+            try:
+                doc = locked.memory_document
+                if doc is not None:
+                    return doc
+            except Exception:
+                logger.warning(
+                    "memory_document FK on corpus %s is stale, recreating",
+                    corpus.id,
+                    exc_info=True,
                 )
-                doc.creator_id = locked.creator_id
+        # No existing document — fall through to create one.
 
-            locked.memory_document = doc
-            locked.save(update_fields=["memory_document"])
+    # Phase 2: Create the document OUTSIDE the lock so that
+    # import_content (potentially slow I/O) does not hold the
+    # select_for_update row lock and serialise all requests.
+    content = _build_empty_memory(corpus.id).encode("utf-8")
+    try:
+        # The import is recorded against the person who caused it: the
+        # path history names them and the corpus actions it triggers run
+        # as them.
+        doc, _status, _path = corpus.import_content(
+            content=content,
+            user=user,
+            filename=MEMORY_DOCUMENT_FILENAME,
+            file_type=MARKDOWN_MIME_TYPE,
+            title=MEMORY_DOCUMENT_TITLE,
+            description="Accumulated agent insights for this corpus.",
+        )
+    except IntegrityError:
+        # Another transaction created it concurrently; re-read
+        corpus.refresh_from_db()
+        if corpus.memory_document_id:
+            # FK descriptor raises Document.DoesNotExist if the row is
+            # missing — it never returns None when memory_document_id is
+            # set. The cast just narrows for mypy.
+            return cast(Document, corpus.memory_document)
+        raise
 
-        # Keep the in-memory corpus in sync
-        corpus.memory_document = doc
-        corpus.memory_document_id = doc.pk
+    # Phase 3: Re-acquire the lock to write back the FK.
+    with transaction.atomic():
+        locked = CorpusModel.objects.select_for_update().get(pk=corpus.pk)
 
-        logger.info("Created memory document %s for corpus %s", doc.id, corpus.id)
-        return doc
+        # Another caller may have won the race and already linked a doc.
+        if locked.memory_document_id:
+            # Our doc is an orphan; delete it and return the winner.
+            doc.delete()
+            return locked.memory_document
 
-    return await database_sync_to_async(_get_or_create_sync)()
+        # Shared memory belongs to the corpus, so the corpus owner owns
+        # the document whoever happened to trigger its creation.
+        if doc.creator_id != locked.creator_id:
+            DocumentModel.objects.filter(pk=doc.pk).update(creator_id=locked.creator_id)
+            doc.creator_id = locked.creator_id
+
+        locked.memory_document = doc
+        locked.save(update_fields=["memory_document"])
+
+    # Keep the in-memory corpus in sync
+    corpus.memory_document = doc
+    corpus.memory_document_id = doc.pk
+
+    logger.info("Created memory document %s for corpus %s", doc.id, corpus.id)
+    return doc
 
 
 async def read_memory_content(corpus: Corpus, owner_id: Any = None) -> str:
+    """Async form of ``read_memory``."""
+    return await database_sync_to_async(read_memory)(corpus, owner_id)
+
+
+def read_memory(corpus: Corpus, owner_id: Any = None) -> str:
     """Read a memory as text: shared, or ``owner_id``'s personal one.
 
     Returns empty string if that memory does not exist or has no content.
     """
     if owner_id is not None:
-        return await database_sync_to_async(_read_personal)(corpus.id, owner_id)
-    if not corpus.memory_document_id:
+        from opencontractserver.agents.models import CorpusUserMemory
+
+        row = CorpusUserMemory.objects.filter(corpus_id=corpus.id, user_id=owner_id)
+        return row.values_list("content", flat=True).first() or ""
+
+    if not corpus.memory_document_id or corpus.memory_document is None:
+        return ""
+    try:
+        return _read_document(corpus.memory_document)
+    except Exception:
+        logger.warning("Failed to read memory document for corpus %s", corpus.id)
         return ""
 
-    def _read() -> str:
-        doc = corpus.memory_document
-        if doc is None or not doc.txt_extract_file:
-            return ""
-        try:
-            return read_field_file_text(doc.txt_extract_file, errors="ignore")
-        except Exception:
-            logger.warning(
-                "Failed to read memory document for corpus %s",
-                corpus.id,
-            )
-            return ""
 
-    return await database_sync_to_async(_read)()
-
-
-def _read_personal(corpus_id: Any, owner_id: Any) -> str:
-    from opencontractserver.agents.models import CorpusUserMemory
-
-    row = CorpusUserMemory.objects.filter(corpus_id=corpus_id, user_id=owner_id)
-    return row.values_list("content", flat=True).first() or ""
-
-
-def _write_personal(corpus_id: Any, owner_id: Any, content: str) -> None:
-    from opencontractserver.agents.models import CorpusUserMemory
-
-    CorpusUserMemory.objects.update_or_create(
-        corpus_id=corpus_id, user_id=owner_id, defaults={"content": content}
-    )
+def _read_document(doc: Document) -> str:
+    if not doc.txt_extract_file:
+        return ""
+    return read_field_file_text(doc.txt_extract_file, errors="ignore")
 
 
 async def update_memory_content(
-    corpus: Corpus, new_content: str, user: Any, owner_id: Any = None
+    corpus: Corpus,
+    new_content: str | Callable[[str], str],
+    user: Any,
+    owner_id: Any = None,
+    *,
+    by_agent: bool = False,
 ) -> Document | None:
-    """Replace a memory's content: shared, or ``owner_id``'s personal one.
+    """Async form of ``write_memory``."""
+    return await database_sync_to_async(write_memory)(
+        corpus, new_content, user, owner_id, by_agent=by_agent
+    )
+
+
+def write_memory(
+    corpus: Corpus,
+    new_content: str | Callable[[str], str],
+    user: Any,
+    owner_id: Any = None,
+    *,
+    by_agent: bool = False,
+) -> Document | None:
+    """Change a memory and record the change: shared, or ``owner_id``'s own.
+
+    This is the only place a memory changes. The memory is read, changed,
+    recorded and saved under one row lock, so two writers cannot undo each
+    other. A writer whose new text depends on the old (curation, an added
+    insight, a check that nothing changed since) passes a function, which
+    receives the text as it stands under that lock and may raise to abandon
+    the write.
 
     A personal memory is a private row, so nothing is returned for it. The
-    rest of this describes the shared memory document.
-
-    Creates the memory document if it doesn't exist.  Overwrites the
-    ``txt_extract_file`` field and updates the frontmatter timestamp.
-
-    Uses ``select_for_update`` on the document row so that concurrent
-    curation tasks targeting the same corpus are serialised at write
-    time (the second writer will block until the first commits).
+    shared memory document is created if it does not exist.
 
     Reprocessing safety: Memory documents use ``MARKDOWN_MIME_TYPE``,
     which is short-circuited by ``process_doc_on_create_atomic`` (the
@@ -251,27 +287,31 @@ async def update_memory_content(
 
     Args:
         corpus: The Corpus whose memory to update.
-        new_content: The full new markdown content.
-        user: The user performing the update.
+        new_content: The full new markdown, or a function from the current
+            markdown to the new.
+        user: The person the change is recorded against.
+        owner_id: Whose personal memory to change. ``None`` for shared memory.
+        by_agent: Whether an agent wrote the change on ``user``'s behalf.
 
     Returns:
-        The updated Document instance.
+        The updated shared memory Document, or None for a personal memory.
     """
+    from django.db import transaction
+
+    from opencontractserver.agents.models import CorpusMemoryRevision, CorpusUserMemory
     from opencontractserver.documents.models import Document as DocumentModel
 
-    if owner_id is not None:
-        await database_sync_to_async(_write_personal)(corpus.id, owner_id, new_content)
-        return None
+    doc = _get_or_create_document(corpus, user) if owner_id is None else None
 
-    doc = await get_or_create_memory_document(corpus, user)
-
-    def _update() -> Document:
-        from django.db import transaction
-
-        with transaction.atomic():
-            # Lock the document row to serialise concurrent writers.
-            # We must fetch the instance (not just call .exists()) so the
-            # row-level lock is held for the duration of the transaction.
+    with transaction.atomic():
+        personal: CorpusUserMemory | None = None
+        locked_doc: Document | None = None
+        if doc is None:
+            personal, _ = CorpusUserMemory.objects.select_for_update().get_or_create(
+                corpus_id=corpus.id, user_id=owner_id
+            )
+            current = personal.content
+        else:
             locked_doc = (
                 DocumentModel.objects.select_for_update().filter(pk=doc.pk).first()
             )
@@ -279,6 +319,27 @@ async def update_memory_content(
                 raise DocumentModel.DoesNotExist(
                     f"Memory document {doc.pk} was deleted concurrently."
                 )
+            # Unlike ``read_memory`` this raises when storage fails. Reading a
+            # failure as an empty memory would replace the real one.
+            current = _read_document(locked_doc)
+
+        content = new_content(current) if callable(new_content) else new_content
+
+        # Recorded first: replacing the document's file cannot be rolled back.
+        before, after = memory_text(current), memory_text(content)
+        if before != after:
+            CorpusMemoryRevision.objects.create(
+                corpus_id=corpus.id,
+                personal_memory=personal,
+                author=user,
+                by_agent=by_agent,
+                diff=diff_memory(before, after),
+            )
+
+        if personal is not None:
+            personal.content = content
+            personal.save(update_fields=["content", "modified"])
+        elif locked_doc is not None:
             # Free the old storage file when it's safe to do so. The
             # primitive returns False (without deleting) when the blob is
             # shared with a sibling Document (e.g. a corpus-isolated copy
@@ -286,14 +347,31 @@ async def update_memory_content(
             locked_doc.safe_delete_field_blob("txt_extract_file")
             locked_doc.txt_extract_file.save(
                 MEMORY_DOCUMENT_FILENAME,
-                ContentFile(new_content.encode("utf-8")),
+                ContentFile(content.encode("utf-8")),
                 save=True,
             )
-        return doc
 
-    await database_sync_to_async(_update)()
-    logger.info("Updated memory document %s for corpus %s", doc.id, corpus.id)
+    logger.info(
+        "Updated %s memory of corpus %s",
+        "shared" if owner_id is None else "personal",
+        corpus.id,
+    )
     return doc
+
+
+def diff_memory(before: str, after: str) -> str:
+    """Every line removed and added, as a unified diff without context.
+
+    The two leading file-name lines are left out, so the first character of a
+    line always says what the line is (``-``, ``+`` or ``@``).
+    """
+    lines = difflib.unified_diff(
+        before.split("\n") if before else [],
+        after.split("\n") if after else [],
+        lineterm="",
+        n=0,
+    )
+    return "\n".join(list(lines)[2:])
 
 
 # ---------------------------------------------------------------------------
@@ -311,8 +389,7 @@ def split_memory_sections(content: str) -> list[str]:
     returned as a single-element list.  Callers therefore cannot
     distinguish "one real section" from "headerless free-form content".
     """
-    # Strip YAML frontmatter
-    stripped = re.sub(r"^---\s*\n.*?\n---\s*\n", "", content, count=1, flags=re.DOTALL)
+    stripped = split_frontmatter(content)[1]
     # Split on ## headers, keeping the header with its content
     parts = re.split(r"(?=^## )", stripped.strip(), flags=re.MULTILINE)
     return [p.strip() for p in parts if p.strip()]
@@ -341,21 +418,8 @@ async def get_memory_for_injection(
         no memory exists or memory is empty.
     """
     content = await read_memory_content(corpus, owner_id)
-    if not content:
-        return ""
-
-    # Strip frontmatter for token estimation
-    body = re.sub(
-        r"^---\s*\n.*?\n---\s*\n", "", content, count=1, flags=re.DOTALL
-    ).strip()
+    body = memory_text(content)
     if not body:
-        return ""
-
-    # Check for placeholder-only content
-    if (
-        MEMORY_EMPTY_COLLECTION_PLACEHOLDER in body
-        and MEMORY_EMPTY_QUERY_PLACEHOLDER in body
-    ):
         return ""
 
     token_count = estimate_token_count(body)
