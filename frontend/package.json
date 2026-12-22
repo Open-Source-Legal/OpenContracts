@@ -23,7 +23,7 @@
     "@rjsf/validator-ajv8": "^5.24.12",
     "@testing-library/jest-dom": "^6.4.5",
     "@testing-library/react": "15.0.7",
-    "@testing-library/user-event": "^14.6.12",
+    "@testing-library/user-event": "^14.6.15",
     "@tiptap/core": "^3.35.2",
     "@tiptap/extension-link": "^3.35.2",
     "@tiptap/extension-mention": "^3.35.2",
