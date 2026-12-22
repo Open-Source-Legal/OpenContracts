@@ -83,11 +83,11 @@ class ConversationListQueryTests(TestCase):
             if MESSAGE_TABLE in sql:
                 self.assertIn("COUNT(", sql)
 
-    def test_each_extra_row_costs_one_query(self):
+    def test_extra_rows_cost_no_extra_queries(self):
         _, two_rows = self.run_query(THREAD_LIST, first=2)
         _, six_rows = self.run_query(THREAD_LIST, first=6)
 
-        self.assertEqual(len(six_rows) - len(two_rows), 4)
+        self.assertEqual(len(six_rows), len(two_rows))
 
     def test_badge_count_is_a_single_count(self):
         data, statements = self.run_query(BADGE_COUNT)

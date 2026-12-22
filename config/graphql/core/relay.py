@@ -25,7 +25,7 @@ from typing import Any, Callable, Optional
 
 import django.db.models
 import strawberry
-from django.db.models import Manager, QuerySet
+from django.db.models import Count, Manager, QuerySet
 
 from config.graphql.core.pages import answer_for_page, as_page, is_listed
 from opencontractserver.utils.ids import (
@@ -435,8 +435,12 @@ def resolve_connection_from_iterable(
     iterable: Any,
     args: dict[str, Any],
     max_limit: int | None = RELAY_CONNECTION_MAX_LIMIT,
+    count: Callable[[], int] | None = None,
 ) -> ConnectionValue:
-    """Port of ``DjangoConnectionField.resolve_connection``."""
+    """Port of ``DjangoConnectionField.resolve_connection``.
+
+    ``count`` replaces the count query when the caller knows the length.
+    """
     args = dict(args)
 
     # Remove the offset parameter and convert it to an after cursor
@@ -450,7 +454,9 @@ def resolve_connection_from_iterable(
 
     iterable = maybe_queryset(iterable)
 
-    if isinstance(iterable, QuerySet):
+    if count is not None:
+        array_length = count()
+    elif isinstance(iterable, QuerySet):
         array_length = iterable.count()
     else:
         array_length = len(iterable)
@@ -527,6 +533,7 @@ def resolve_django_connection(
     filter_args: dict[str, str] | None = None,
     max_limit: int | None = RELAY_CONNECTION_MAX_LIMIT,
     document_corpus_id: int | str | None = None,
+    count: Callable[[], int] | None = None,
 ) -> ConnectionValue:
     """Port of ``DjangoConnectionField.connection_resolver`` +
     ``DjangoFilterConnectionField.resolve_queryset``.
@@ -535,7 +542,8 @@ def resolve_django_connection(
     for filterset args, i.e. snake/dunder case) to provided values; absent
     arguments must be omitted by the caller (strawberry ``UNSET`` stripped).
     ``filter_args`` maps filter names to themselves for filterset-backed
-    fields (which subset of ``args`` belongs to the filterset).
+    fields (which subset of ``args`` belongs to the filterset). ``count`` is
+    for connections without filters (see ``related_count_for_page``).
     """
     first = args.get("first")
     last = args.get("last")
@@ -614,7 +622,34 @@ def resolve_django_connection(
         for key, value in args.items()
         if key in ("first", "last", "before", "after", "offset")
     }
-    return resolve_connection_from_iterable(iterable, relay_args, max_limit=max_limit)
+    return resolve_connection_from_iterable(
+        iterable, relay_args, max_limit=max_limit, count=count
+    )
+
+
+def related_count_for_page(
+    root: Any, info: Any, relation_name: str, node_type_name: str
+) -> int:
+    """Count ``root``'s visible related rows, along with those of its page.
+
+    ``relation_name`` is a reverse foreign key. The count applies the node
+    type's ``get_queryset`` hook, as the connection over the same rows does.
+    """
+    foreign_key = root._meta.get_field(relation_name).field
+
+    def load(rows: list[Any]) -> dict[Any, Any]:
+        related = apply_type_get_queryset(
+            node_type_name,
+            foreign_key.model._default_manager.filter(
+                **{f"{foreign_key.name}__in": rows}
+            ),
+            info,
+        )
+        return dict(
+            related.order_by().values_list(foreign_key.attname).annotate(Count("pk"))
+        )
+
+    return answer_for_page(root, info, (relation_name, "count"), load) or 0
 
 
 def resolve_django_list(root: Any, info: Any, value: Any, node_type_name: str) -> Any:

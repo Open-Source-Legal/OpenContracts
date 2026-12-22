@@ -37,12 +37,13 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
-from config.graphql.core.pages import as_page
+from config.graphql.core.pages import answer_for_page, as_page
 from config.graphql.core.relay import (
     Node,
     get_node_from_global_id,
     make_connection_types,
     register_type,
+    related_count_for_page,
     resolve_django_connection,
     resolve_visible_fk,
     visible_model_queryset,
@@ -53,6 +54,8 @@ from opencontractserver.agents.models import AgentActionResult, AgentConfigurati
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
+    ConversationVote,
+    MessageVote,
     ModerationAction,
 )
 from opencontractserver.corpuses.models import CorpusActionExecution
@@ -394,21 +397,18 @@ def _resolve_ConversationType_all_messages(root, info, **kwargs):
     )
 
 
-def _resolve_ConversationType_user_vote(root, info, **kwargs):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/conversation_types.py:479
-
-    Port of ConversationType.resolve_user_vote
-    """
+def _viewer_vote(root, info, vote_model, target):
+    """The viewer's vote on ``root``, loaded for the page: 'UPVOTE' or 'DOWNVOTE'."""
     user = info.context.user
     if not user or not user.is_authenticated:
         return None
 
-    from opencontractserver.conversations.models import ConversationVote
+    def load(rows):
+        votes = vote_model.objects.filter(creator=user, **{f"{target}__in": rows})
+        return dict(votes.values_list(f"{target}_id", "vote_type"))
 
-    vote = ConversationVote.objects.filter(conversation=root, creator=user).first()
-    if vote:
-        return vote.vote_type.upper()  # Return 'UPVOTE' or 'DOWNVOTE'
-    return None
+    vote = answer_for_page(root, info, vote_model, load)
+    return vote.upper() if vote else None
 
 
 @strawberry.type(name="ConversationType")
@@ -679,6 +679,9 @@ class ConversationType(Node):
             info=info,
             args=kwargs,
             node_type_name="MessageType",
+            count=lambda: related_count_for_page(
+                self, info, "chat_messages", "MessageType"
+            ),
         )
 
     @strawberry.field(
@@ -1010,8 +1013,7 @@ class ConversationType(Node):
         description="Current user's vote on this conversation: 'UPVOTE', 'DOWNVOTE', or null",
     )
     def user_vote(self, info: strawberry.Info) -> str | None:
-        kwargs = strip_unset({})
-        return _resolve_ConversationType_user_vote(self, info, **kwargs)
+        return _viewer_vote(self, info, ConversationVote, "conversation")
 
 
 def _get_queryset_ConversationType(queryset, info):
@@ -1116,23 +1118,6 @@ def _resolve_MessageType_mentioned_resources(root, info, **kwargs):
     """
     mentions = extract_mentions(root.content or "")
     return resolve_mentions_for_user(mentions, info.context.user)
-
-
-def _resolve_MessageType_user_vote(root, info, **kwargs):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/conversation_types.py:418
-
-    Port of MessageType.resolve_user_vote
-    """
-    user = info.context.user
-    if not user or not user.is_authenticated:
-        return None
-
-    from opencontractserver.conversations.models import MessageVote
-
-    vote = MessageVote.objects.filter(message=root, creator=user).first()
-    if vote:
-        return vote.vote_type.upper()  # Return 'UPVOTE' or 'DOWNVOTE'
-    return None
 
 
 @strawberry.type(name="MessageType")
@@ -1932,8 +1917,7 @@ class MessageType(Node):
         description="Current user's vote on this message: 'UPVOTE', 'DOWNVOTE', or null",
     )
     def user_vote(self, info: strawberry.Info) -> str | None:
-        kwargs = strip_unset({})
-        return _resolve_MessageType_user_vote(self, info, **kwargs)
+        return _viewer_vote(self, info, MessageVote, "message")
 
 
 def _get_node_MessageType(info, pk):
