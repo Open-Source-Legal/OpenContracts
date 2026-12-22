@@ -42,57 +42,27 @@ make_request() {
   curl -s -w "%{http_code}" "$url" -o /dev/null --connect-timeout 5 --max-time 10 2>/dev/null || echo "000"
 }
 
-# Function to test rate limiting
+# Send all requests at once and count the rejected ones. One after the other,
+# they would be too slow to reach the limit.
+# Usage: test_rate_limit <url> <name> <middleware>
+REQUESTS=300  # more than the burst in compose/production/traefik/traefik-ci.yml
 test_rate_limit() {
-  local endpoint="$1"
-  local endpoint_name="$2"
-  local burst_limit="$3"
-  local num_requests="$4"
-
-  local success=0
-  local rate_limited=0
-  local errors=0
-
-  echo "Testing $endpoint_name (expecting burst=$burst_limit):"
-  echo -n "Progress: "
-
-  for i in $(seq 1 $num_requests); do
-    response=$(make_request "$endpoint")
-
-    case $response in
-      200|301|302|304|400|405)
-        success=$((success + 1))
-        echo -n "."
-        ;;
-      429)
-        rate_limited=$((rate_limited + 1))
-        echo -n "!"
-        ;;
-      *)
-        errors=$((errors + 1))
-        echo -n "x"
-        ;;
-    esac
-
-    # No delay - send as fast as possible to trigger rate limits
-  done
-
-  echo ""
-  echo "Results: $success OK, $rate_limited rate-limited, $errors errors"
-
-  if [ $rate_limited -gt 0 ]; then
-    echo "✅ Rate limiting active ($rate_limited requests blocked)"
-  else
-    echo "⚠️  No rate limiting detected"
+  local limited keys
+  limited=$(curl -s -Z --parallel-immediate --parallel-max $REQUESTS --max-time 60 \
+    -o /dev/null -w '%{http_code}\n' "$1?[1-$REQUESTS]" | grep -c '^429$' || true)
+  echo "$2: $limited of $REQUESTS requests rejected"
+  if [ "$limited" -eq 0 ] || [ "$limited" -eq "$REQUESTS" ]; then
+    echo "❌ Expected some requests to pass and some to be rejected"
+    FAILED=1
   fi
 
-  echo ""
-
-  # Store result in global variable instead of return code
-  if [ "$endpoint_name" == "Frontend" ]; then
-    FRONTEND_LIMITED=$rate_limited
-  else
-    API_LIMITED=$rate_limited
+  # Traefik counts under "rate:<middleware>@file:<client address>". Without an
+  # address, all visitors share one count.
+  keys=$($COMPOSE_CMD exec -T redis redis-cli -n 1 --scan --pattern "rate:$3@file:*")
+  echo "   Counted as: ${keys:-nothing}"
+  if ! echo "$keys" | grep -q "^rate:$3@file:."; then
+    echo "❌ Expected one count per client address"
+    FAILED=1
   fi
 }
 
@@ -113,37 +83,14 @@ fi
 echo "✅ Services accessible"
 echo ""
 
-# Initialize global variables
-FRONTEND_LIMITED=0
-API_LIMITED=0
+FAILED=0
+test_rate_limit "http://localhost/" "Frontend" "frontend-ratelimit"
+test_rate_limit "http://localhost/graphql" "API" "api-ratelimit"
 
-# Test Frontend Rate Limiting
-test_rate_limit "http://localhost/" "Frontend" 20 30
-
-# Reset period
-echo "Waiting 3s for rate limit reset..."
-sleep 3
-echo ""
-
-# Test API Rate Limiting
-test_rate_limit "http://localhost/graphql" "API Endpoint" 10 20
-
-# Summary
-echo "============================================="
-echo "📊 Summary"
-echo "============================================="
-
-total_limited=$((FRONTEND_LIMITED + API_LIMITED))
-
-if [ $total_limited -gt 0 ]; then
-  echo "✅ Rate limiting is working correctly!"
-  echo "   - Frontend: ${FRONTEND_LIMITED} requests blocked"
-  echo "   - API: ${API_LIMITED} requests blocked"
-  exit 0
-else
-  echo "❌ Rate limiting not detected"
+if [ $FAILED -ne 0 ]; then
   echo ""
   echo "Debug: Check Traefik logs with:"
   echo "   $COMPOSE_CMD logs traefik --tail=50"
   exit 1
 fi
+echo "✅ Rate limiting is working correctly!"

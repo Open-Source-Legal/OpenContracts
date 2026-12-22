@@ -15,6 +15,10 @@ TRAEFIK = ROOT / "compose/production/traefik"
 DAPHNE_PATHS = ("/ws/agent-chat/", "/ws/notification-updates/", "/mcp", "/sse")
 GUNICORN_PATHS = ("/graphql/", "/admin/login/", "/robots.txt", "/.well-known/mcp.json")
 
+# What one browser sends within a second, measured on the corpus page and on a
+# Word document (the viewer's WebAssembly files).
+REQUESTS_AT_ONCE = {"api-ratelimit": 20, "frontend-ratelimit": 40}
+
 
 def _matches(rule: str, path: str) -> bool:
     """Evaluate the subset of Traefik's rule syntax that these files use."""
@@ -68,6 +72,43 @@ class RoutingTests(SimpleTestCase):
         self.assertIn("daphne", services["django"]["command"])
         self.assertEqual(services["django-web"]["command"], "/start-web")
         self.assertEqual(services["django-web"]["image"], services["django"]["image"])
+
+
+
+class RateLimitTests(SimpleTestCase):
+    def _limits(self, name: str) -> tuple[dict, dict]:
+        config = yaml.safe_load((TRAEFIK / name).read_text())
+        limits = {
+            key: middleware["rateLimit"]
+            for key, middleware in config["http"]["middlewares"].items()
+            if "rateLimit" in middleware
+        }
+        self.assertEqual(len(limits), 3)
+        return config, limits
+
+    def test_visitors_do_not_share_a_limit(self):
+        """`depth` reads a header that Traefik only keeps for trusted proxies."""
+        for name in ("traefik.yml", "traefik-ci.yml"):
+            config, limits = self._limits(name)
+            trusted = all(
+                entry.get("forwardedHeaders", {}).get("trustedIPs")
+                for entry in config["entryPoints"].values()
+            )
+            for key, limit in limits.items():
+                with self.subTest(config=name, limit=key):
+                    strategy = limit["sourceCriterion"]["ipStrategy"]
+                    self.assertEqual("depth" in strategy, trusted)
+
+    def test_several_people_can_open_a_page_from_one_address(self):
+        _, limits = self._limits("traefik.yml")
+        for key, requests_at_once in REQUESTS_AT_ONCE.items():
+            with self.subTest(limit=key):
+                self.assertGreaterEqual(limits[key]["burst"], 5 * requests_at_once)
+
+    def test_ci_uses_the_production_limits(self):
+        self.assertEqual(
+            self._limits("traefik.yml")[1], self._limits("traefik-ci.yml")[1]
+        )
 
 
 class PostgresSettingsTests(TestCase):
