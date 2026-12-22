@@ -113,7 +113,7 @@
     "any:check:strict": "node scripts/check-any-baseline.js --check-strict",
     "any:write": "node scripts/check-any-baseline.js --write",
     "fix-styles": "prettier . --check --write --ignore-unknown",
-    "prepare": "cd .. && husky install frontend/.husky",
+    "prepare": "cd .. && husky frontend/.husky",
     "test:ct": "playwright test -c playwright-ct.config.ts --reporter=list"
   },
   "eslintConfig": {
@@ -170,7 +170,7 @@
     "@vitest/coverage-istanbul": "^5.1.2",
     "dotenv": "^18.0.9",
     "fake-indexeddb": "^6.2.2",
-    "husky": "^8.0.1",
+    "husky": "^9.1.7",
     "jsdom": "^31.3.0",
     "nyc": "^18.0.0",
     "playwright": "1.62.1",

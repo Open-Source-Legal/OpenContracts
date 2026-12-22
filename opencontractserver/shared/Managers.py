@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
 from django.db import IntegrityError
@@ -124,7 +124,12 @@ def _apply_document_prefetches(
     return queryset
 
 
-class BaseVisibilityManager(UserCanMixin, Manager):
+# Generic over the model so django-stubs keeps binding each subclass to the model
+# that declares it; the second argument lets ``get_queryset`` overrides narrow.
+_ModelT = TypeVar("_ModelT", bound=Model)
+
+
+class BaseVisibilityManager(UserCanMixin, Manager[_ModelT, QuerySet[Any, Any]]):
     """
     Base manager that implements the standard visibility logic for non-annotations and non-relationships .
 

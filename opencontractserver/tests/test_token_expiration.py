@@ -11,7 +11,6 @@ import logging
 from unittest import mock
 
 import pytest
-from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -24,6 +23,7 @@ from config.websocket.middleware import (
     WS_CLOSE_UNAUTHENTICATED,
 )
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
+from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
