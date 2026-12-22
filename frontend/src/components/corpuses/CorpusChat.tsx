@@ -71,6 +71,7 @@ import {
   deriveTimelineEntryType,
 } from "../widgets/chat/timelineEntryFactory";
 import { getUnifiedAgentWebSocket } from "../chat/get_websockets";
+import { useRateLimitNotice } from "../../hooks/useRateLimitNotice";
 import { useWebSocketAuth } from "../../hooks/useWebSocketAuth";
 import type {
   WebSocketSources,
@@ -97,6 +98,7 @@ import {
   InputRow,
 } from "./corpus_chat/styles";
 import { ApprovalDialog } from "../chat/ApprovalDialog";
+import { RateLimitNotice } from "../chat/RateLimitNotice";
 import type { PendingApproval } from "../chat/types";
 import { CorpusConversationListView } from "./corpus_chat/ConversationListView";
 import { useChatMentionPicker } from "../../hooks/useChatMentionPicker";
@@ -613,6 +615,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
   });
   const wsEnabled = !!(selectedConversationId || isNewChat);
 
+  const { rateLimitNotice, onRateLimited, onSent } = useRateLimitNotice();
   const {
     isConnected: wsReady,
     lastError: wsTransportError,
@@ -622,6 +625,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     url: wsUrl,
     enabled: wsEnabled,
     onMessage: handleAgentMessage,
+    onRateLimited,
     onOpen: () => {
       setWsError(null);
       setContextExhausted(false);
@@ -774,16 +778,18 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
         setWsError("Failed to send message. Please try again.");
         return;
       }
-      setChat((prev) => [
-        ...prev,
-        {
-          user: user_obj?.email || "You",
-          content: trimmed,
-          timestamp: new Date().toLocaleString(),
-          isAssistant: false,
-        },
-      ]);
+      const question: ChatMessageProps = {
+        user: user_obj?.email || "You",
+        content: trimmed,
+        timestamp: new Date().toLocaleString(),
+        isAssistant: false,
+      };
+      setChat((prev) => [...prev, question]);
       setNewMessage("");
+      onSent(() => {
+        setChat((prev) => prev.filter((message) => message !== question));
+        setNewMessage((typed) => typed || trimmed);
+      });
       setWsError(null);
     } catch (err) {
       console.error("Failed to send message:", err);
@@ -793,7 +799,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
         sendingLockRef.current = false;
       }, 300);
     }
-  }, [newMessage, user_obj?.email, wsReady, isProcessing, wsSend]);
+  }, [newMessage, user_obj?.email, wsReady, isProcessing, wsSend, onSent]);
 
   // Conversion of GQL data to a local list
   const conversations = useMemo(() => {
@@ -1103,6 +1109,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
 
         // Hide the modal immediately after sending the decision (optimistic UI)
         setShowApprovalModal(false);
+        onSent(() => setShowApprovalModal(true));
 
         // Clear after decision will be handled when continuation arrives
         setWsError(null);
@@ -1113,7 +1120,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
         setShowApprovalModal(true);
       }
     },
-    [pendingApproval, wsReady, wsSend]
+    [pendingApproval, wsReady, wsSend, onSent]
   );
 
   // If the GraphQL query fails entirely:
@@ -1494,6 +1501,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
                   </ContextExhaustedButton>
                 </ContextExhaustedBanner>
               )}
+              <RateLimitNotice message={rateLimitNotice} />
               {/* Input */}
               <ChatInputWrapper>
                 <EnhancedChatInputContainer

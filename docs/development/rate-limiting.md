@@ -135,6 +135,8 @@ Client receives:
 }
 ```
 
+In the web app, `useWebSocketAuth` passes this frame to `onRateLimited`. The chats connect it to `frontend/src/hooks/useRateLimitNotice.ts`, which shows the message with a countdown and takes back what the chat had already shown as sent: a refused question returns to the input, a refused approval asks again. The agent socket sends the same frame when its question queue is full.
+
 Rate-limited WebSocket consumers:
 - `UnifiedAgentConversationConsumer` — `WS_CONNECT` on connect, `AI_QUERY` on queries, `WRITE_LIGHT` on tool approvals
 - `NotificationConsumer` — `WS_CONNECT` on connect, `WS_HEARTBEAT` on messages

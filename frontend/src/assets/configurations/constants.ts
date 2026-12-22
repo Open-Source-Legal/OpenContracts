@@ -397,6 +397,11 @@ export const WS_ERROR_CONTEXT_EXHAUSTED = "CONTEXT_EXHAUSTED";
  */
 export const CHAT_SEND_LOCK_MS = 300;
 /**
+ * How long a rate limit notice stays at least. The server asks for a retry
+ * after one second when its queue is full, which is too short to read.
+ */
+export const RATE_LIMIT_NOTICE_MIN_MS = 5000;
+/**
  * Auto-scroll suppression threshold (px). When the chat container's scrollTop
  * is more than this many pixels above the bottom we consider the user to have
  * intentionally scrolled up and skip the streaming-token auto-scroll so we

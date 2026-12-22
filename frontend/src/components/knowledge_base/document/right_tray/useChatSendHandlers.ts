@@ -47,6 +47,11 @@ export interface UseChatSendHandlersParams {
     messageId: string,
     status: "approved" | "rejected"
   ) => void;
+  /**
+   * Called after each send with a function that takes the message back, for
+   * when the server refuses it (see `useRateLimitNotice`).
+   */
+  onSent?: (takeBack: () => void) => void;
 }
 
 export interface UseChatSendHandlersReturn {
@@ -71,6 +76,7 @@ export function useChatSendHandlers({
   setShowApprovalModal,
   setPendingApproval,
   updateMessageApprovalStatus,
+  onSent,
 }: UseChatSendHandlersParams): UseChatSendHandlersReturn {
   // Shared implementation for the two outbound text-send paths. Both
   // sendMessageOverSocket (input-driven) and sendTextImmediately (programmatic)
@@ -91,20 +97,22 @@ export function useChatSendHandlers({
           setWsError("Failed to send message. Please try again.");
           return;
         }
-        setChat((prev) => [
-          ...prev,
-          {
-            messageId: `user_${Date.now()}_${Math.random()
-              .toString(36)
-              .substring(2)}`,
-            user: userEmail || "You",
-            content: trimmed,
-            timestamp: new Date().toLocaleString(),
-            isAssistant: false,
-            isComplete: false,
-          },
-        ]);
+        const question: ChatMessageProps = {
+          messageId: `user_${Date.now()}_${Math.random()
+            .toString(36)
+            .substring(2)}`,
+          user: userEmail || "You",
+          content: trimmed,
+          timestamp: new Date().toLocaleString(),
+          isAssistant: false,
+          isComplete: false,
+        };
+        setChat((prev) => [...prev, question]);
         onSuccess?.();
+        onSent?.(() => {
+          setChat((prev) => prev.filter((message) => message !== question));
+          setNewMessage((typed) => typed || trimmed);
+        });
         setWsError(null);
       } catch (err) {
         console.error("Failed to send message:", err);
@@ -115,7 +123,16 @@ export function useChatSendHandlers({
         }, CHAT_SEND_LOCK_MS);
       }
     },
-    [wsReady, userEmail, wsSend, sendingLockRef, setChat, setWsError]
+    [
+      wsReady,
+      userEmail,
+      wsSend,
+      sendingLockRef,
+      setChat,
+      setNewMessage,
+      setWsError,
+      onSent,
+    ]
   );
 
   // These three guards intentionally duplicate the checks inside
@@ -166,6 +183,10 @@ export function useChatSendHandlers({
         );
 
         setPendingApproval(null);
+        onSent?.(() => {
+          setPendingApproval(pendingApproval);
+          setShowApprovalModal(true);
+        });
         setWsError(null);
       } catch (err) {
         console.error("Failed to send approval decision:", err);
@@ -181,6 +202,7 @@ export function useChatSendHandlers({
       setWsError,
       setShowApprovalModal,
       setPendingApproval,
+      onSent,
     ]
   );
 

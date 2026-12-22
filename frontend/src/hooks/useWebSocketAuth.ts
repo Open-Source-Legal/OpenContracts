@@ -26,6 +26,8 @@ import {
   buildAuthProtocols,
   buildAuthMessage,
   parseAuthMessage,
+  parseRateLimitMessage,
+  type RateLimitedFrame,
 } from "../utils/websocketAuth";
 
 export interface UseWebSocketAuthOptions {
@@ -33,6 +35,11 @@ export interface UseWebSocketAuthOptions {
   url: string;
   /** Called for every non-auth text frame. */
   onMessage?: (event: MessageEvent) => void;
+  /**
+   * Called instead of `onMessage` when the server refuses a message because of
+   * a rate limit or a full queue. The socket stays open.
+   */
+  onRateLimited?: (frame: RateLimitedFrame) => void;
   /** Called on socket open. */
   onOpen?: () => void;
   /** Called on socket close, with the close code. */
@@ -86,6 +93,7 @@ export function useWebSocketAuth(
   const {
     url,
     onMessage,
+    onRateLimited,
     onOpen,
     onClose,
     onAuthInvalid,
@@ -105,15 +113,17 @@ export function useWebSocketAuth(
   // re-rendering with a new callback identity would silently keep firing
   // the stale closure captured when the connection effect ran.
   const onMessageRef = useRef(onMessage);
+  const onRateLimitedRef = useRef(onRateLimited);
   const onOpenRef = useRef(onOpen);
   const onCloseRef = useRef(onClose);
   const onAuthInvalidRef = useRef(onAuthInvalid);
   useEffect(() => {
     onMessageRef.current = onMessage;
+    onRateLimitedRef.current = onRateLimited;
     onOpenRef.current = onOpen;
     onCloseRef.current = onClose;
     onAuthInvalidRef.current = onAuthInvalid;
-  }, [onMessage, onOpen, onClose, onAuthInvalid]);
+  }, [onMessage, onRateLimited, onOpen, onClose, onAuthInvalid]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -178,6 +188,12 @@ export function useWebSocketAuth(
             ws.send(JSON.stringify(buildAuthMessage(tokenRef.current)));
           }
         }
+        return;
+      }
+      const limited =
+        onRateLimitedRef.current && parseRateLimitMessage(event.data);
+      if (limited) {
+        onRateLimitedRef.current?.(limited);
         return;
       }
       onMessageRef.current?.(event);

@@ -28,6 +28,13 @@ export type AuthFrame =
     }
   | { type: "AUTH_REFRESH_REQUIRED"; grace_seconds: number };
 
+/** The server refused the last message. `retry_after` is in seconds. */
+export interface RateLimitedFrame {
+  type: "RATE_LIMITED";
+  error: string;
+  retry_after: number;
+}
+
 /** Build the `protocols` array for `new WebSocket(url, protocols)`. */
 export function buildAuthProtocols(token?: string | null): string[] {
   if (!token) return [WS_AUTH_SUBPROTOCOL];
@@ -42,22 +49,26 @@ export function buildAuthMessage(token: string): {
   return { type: "AUTH", token };
 }
 
-/** Parse an incoming text frame; return AuthFrame if it's an auth frame, else null. */
-export function parseAuthMessage(text: string): AuthFrame | null {
+const parseFrame = <Frame extends { type: string }>(
+  text: string,
+  types: Frame["type"][]
+): Frame | null => {
   try {
-    const obj = JSON.parse(text);
-    if (
-      obj &&
-      typeof obj === "object" &&
-      typeof obj.type === "string" &&
-      (obj.type === "AUTH_OK" ||
-        obj.type === "AUTH_FAILED" ||
-        obj.type === "AUTH_REFRESH_REQUIRED")
-    ) {
-      return obj as AuthFrame;
-    }
-    return null;
+    const frame = JSON.parse(text);
+    return types.includes(frame?.type) ? frame : null;
   } catch {
     return null;
   }
-}
+};
+
+/** Parse an incoming text frame; return AuthFrame if it's an auth frame, else null. */
+export const parseAuthMessage = (text: string): AuthFrame | null =>
+  parseFrame<AuthFrame>(text, [
+    "AUTH_OK",
+    "AUTH_FAILED",
+    "AUTH_REFRESH_REQUIRED",
+  ]);
+
+/** Parse an incoming text frame; return it if it reports a rate limit, else null. */
+export const parseRateLimitMessage = (text: string): RateLimitedFrame | null =>
+  parseFrame<RateLimitedFrame>(text, ["RATE_LIMITED"]);

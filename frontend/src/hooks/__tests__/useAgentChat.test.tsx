@@ -335,6 +335,29 @@ describe("useAgentChat", () => {
       expect(msg?.hasSources).toBe(true);
     });
 
+    it("reports a refused question with the time to retry", () => {
+      const { result } = renderHook(
+        () => useAgentChat({ context: { corpusId: "c1" } }),
+        { wrapper: createWrapper() }
+      );
+      act(() => latestSocket()._open());
+      act(() => result.current.sendMessage("hello"));
+      act(() =>
+        latestSocket()._deliver(
+          JSON.stringify({
+            type: "RATE_LIMITED",
+            error: "Too many queued questions.",
+            retry_after: 30,
+          })
+        )
+      );
+      expect(result.current.error).toBe(
+        "Too many queued questions. Try again in 30s."
+      );
+      act(() => result.current.clearError());
+      expect(result.current.error).toBeNull();
+    });
+
     it("ignores malformed JSON payloads without throwing", () => {
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
       const { result } = renderHook(
