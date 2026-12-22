@@ -101,6 +101,10 @@ LOCALE_PATHS = [str(ROOT_DIR / "locale")]
 # https://docs.djangoproject.com/en/dev/ref/settings/#databases
 DATABASES = {"default": env.db("DATABASE_URL")}
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
+# CONN_MAX_AGE for the fixed pool of threads that serves WebSockets
+# (config/websocket/database_threads.py). ``config.asgi`` turns the ordinary
+# CONN_MAX_AGE off, because ASGI request threads are never reused.
+WEBSOCKET_CONN_MAX_AGE = env.int("WEBSOCKET_CONN_MAX_AGE", default=60)
 
 # https://docs.djangoproject.com/en/stable/ref/settings/#std:setting-DEFAULT_AUTO_FIELD
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"

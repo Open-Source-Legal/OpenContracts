@@ -1,0 +1,13 @@
+"""WebSocket runtime constants."""
+
+# Threads that run blocking work, mostly database queries, for WebSockets. Each
+# socket is pinned to one of them. Without them asgiref runs that work for every
+# socket in the process on a single thread. A thread holds at most one database
+# connection, so this also bounds the connections a process opens for sockets.
+WEBSOCKET_DATABASE_THREADS = 8
+
+# How long an agent turn may keep running after its client disconnects, so that
+# a nearly finished answer is still saved. Keep it below Daphne's
+# ``--application-close-timeout`` (10s by default), after which Daphne cancels
+# the connection without running its cleanup.
+AGENT_TURN_DISCONNECT_GRACE_SECONDS = 8.0

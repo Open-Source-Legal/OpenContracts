@@ -90,8 +90,12 @@ The client sends a JSON payload with the user's prompt:
 For approval gates, the client replies with an approval decision:
 
 ```json
-{ "approval_decision": "approve" | "deny", "tool_call_id": "…" }
+{ "approval_decision": true, "llm_message_id": 123 }
 ```
+
+The client may send frames while an answer is streaming. Token refreshes and approval decisions for a waiting sub-agent are handled at once. Questions are answered one at a time, in the order they arrived, and each queued one is authorized again before it starts (`UnifiedAgentConsumer._run_turn`).
+
+When the client disconnects, a running answer has `AGENT_TURN_DISCONNECT_GRACE_SECONDS` (`opencontractserver/constants/websocket.py`) to finish and be saved, then it is cancelled.
 
 ## Connection Lifecycle (agent-chat)
 
@@ -105,7 +109,7 @@ sequenceDiagram
     Consumer->>Client: ASYNC_THOUGHT (optional, repeating)
     Consumer->>Client: ASYNC_CONTENT (streaming tokens)
     Consumer->>Client: ASYNC_APPROVAL_NEEDED (if a tool call needs human approval)
-    Client->>Consumer: {"approval_decision": "approve"}
+    Client->>Consumer: {"approval_decision": true, "llm_message_id": 123}
     Consumer->>Client: ASYNC_RESUME
     Consumer->>Client: ASYNC_SOURCES (optional)
     Consumer->>Client: ASYNC_FINISH

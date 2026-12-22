@@ -182,9 +182,8 @@ def _text_ids(
     That ``.distinct()`` is warranted because the text filters join to-many
     relations (``chat_messages``, label/doc joins) which would otherwise yield
     duplicate rows. The helper does NOT rely on the incoming ``visible_qs``
-    being distinct — Annotation's predicate was de-joined in #1906 (no longer
-    distinct), while Note/Document/Conversation remain distinct; either way the
-    explicit ``.distinct()`` here keeps the result correct.
+    being distinct (the Annotation and Conversation predicates join nothing, so
+    they are not); the explicit ``.distinct()`` here keeps the result correct.
     """
     # Over-fetch 2× before the application-side ``_dedupe`` + ``[:fetch_k]``
     # slice. ``order_field`` is a model field (constant per pk), so the

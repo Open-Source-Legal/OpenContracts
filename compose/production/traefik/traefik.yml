@@ -55,7 +55,20 @@ http:
         certResolver: letsencrypt
 
     web-secure-router:
-      rule: "(Host(`contracts.opensource.legal`) || Host(`www.contracts.opensource.legal`)) && (PathPrefix(`/graphql`) || PathPrefix(`/admin`) || PathPrefix(`/mcp`) || PathPrefix(`/sse`) || PathPrefix(`/api`) || Path(`/robots.txt`) || Path(`/llms.txt`) || Path(`/llms-full.txt`) || Path(`/sitemap.xml`) || PathPrefix(`/.well-known`))"
+      rule: "(Host(`contracts.opensource.legal`) || Host(`www.contracts.opensource.legal`)) && (PathPrefix(`/graphql`) || PathPrefix(`/admin`) || PathPrefix(`/api`) || Path(`/robots.txt`) || Path(`/llms.txt`) || Path(`/llms-full.txt`) || Path(`/sitemap.xml`) || PathPrefix(`/.well-known`))"
+      entryPoints:
+        - "web-secure"
+      middlewares:
+        - "api-ratelimit"
+        - "csrf"
+      service: django-web
+      priority: 2
+      tls:
+        certResolver: letsencrypt
+
+    # WebSockets and the streaming MCP transports need the ASGI server.
+    realtime-secure-router:
+      rule: "(Host(`contracts.opensource.legal`) || Host(`www.contracts.opensource.legal`)) && (PathPrefix(`/ws`) || PathPrefix(`/mcp`) || PathPrefix(`/sse`))"
       entryPoints:
         - "web-secure"
       middlewares:
@@ -147,6 +160,11 @@ http:
       loadBalancer:
         servers:
           - url: http://django:5000
+
+    django-web:
+      loadBalancer:
+        servers:
+          - url: http://django-web:5000
 
     flower:
       loadBalancer:

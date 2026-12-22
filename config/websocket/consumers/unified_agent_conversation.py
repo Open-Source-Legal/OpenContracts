@@ -29,6 +29,8 @@ import json
 import logging
 import urllib.parse
 import uuid
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from channels.db import database_sync_to_async
@@ -36,11 +38,13 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from django.conf import settings
 
 from config.ratelimit.decorators import check_ws_rate_limit
-from config.websocket.auth_handshake import AuthHandshakeMixin
+from config.websocket.auth_handshake import AuthHandshakeMixin, is_auth_frame
+from config.websocket.database_threads import run_on_database_thread
 from config.websocket.middleware import WS_CLOSE_RATE_LIMITED, WS_CLOSE_UNAUTHENTICATED
 from config.websocket.utils.auth_helpers import check_auth_and_close_if_failed
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.constants.context_guardrails import WS_ERROR_CONTEXT_EXHAUSTED
+from opencontractserver.constants.websocket import AGENT_TURN_DISCONNECT_GRACE_SECONDS
 from opencontractserver.conversations.models import MessageType
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -110,11 +114,33 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # next turn-without-mentions so stale delegation tools don't leak
         # into a turn the user didn't intend them for.
         self._had_delegation_tools_last_turn: bool = False
+        # Frames being handled in the background; see ``websocket_receive``.
+        self._frame_tasks: set[asyncio.Task] = set()
+        # Turns share ``self.agent`` and the conversation, so only one runs at
+        # a time. Waiters acquire the lock in the order their frames arrived.
+        self._turn_lock = asyncio.Lock()
+        self._client_disconnected = False
         logger.debug(f"[UnifiedAgent {self.consumer_id}] __init__ called.")
 
     # -------------------------------------------------------------------------
     #  WebSocket lifecycle
     # -------------------------------------------------------------------------
+
+    async def __call__(self, scope, receive, send) -> None:
+        """Run the consumer; no frame task may outlive it."""
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._stop_frame_tasks()
+
+    async def _stop_frame_tasks(self, grace_seconds: float = 0) -> None:
+        """Cancel background frames, first giving them time to finish."""
+        if grace_seconds and self._frame_tasks:
+            await asyncio.wait(self._frame_tasks, timeout=grace_seconds)
+        tasks = list(self._frame_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def connect(self) -> None:
         """
@@ -225,16 +251,24 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         instead of leaking asyncio tasks and leaving ``AWAITING_APPROVAL``
         rows pinned forever.  ``on_approval``'s ``CancelledError`` handler
         already pops each entry, so cancellation propagates without leaks.
+
+        A turn that is still running gets a short grace period to finish and
+        save its answer, unless the socket closed because access was revoked.
+        The authorization watchdog stays on until then.
         """
-        await self.cleanup_auth_handshake()
-        self._is_connected = False
         logger.debug(
             f"[UnifiedAgent {self.consumer_id} | Session {self.session_id}] "
             f"disconnect() called. Code={close_code}"
         )
+        self._client_disconnected = True
         for future in list(self._pending_approvals.values()):
             if not future.done():
                 future.cancel()
+        await self._stop_frame_tasks(
+            AGENT_TURN_DISCONNECT_GRACE_SECONDS if self._handshake_connected else 0
+        )
+        await self.cleanup_auth_handshake()
+        self._is_connected = False
         self.agent = None
 
     # -------------------------------------------------------------------------
@@ -451,6 +485,31 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     #  Main message handler
     # -------------------------------------------------------------------------
 
+    async def websocket_receive(self, message: dict[str, Any]) -> None:
+        """Handle a client frame without holding up the ones behind it.
+
+        Channels reads a socket's next message only when the current handler
+        returns.  A turn can run for minutes, and may itself wait for a later
+        frame (the user's approval of a sub-agent's tool call), so it has to run
+        in the background.  Token refreshes are quick, and the frames behind them
+        are authorized with the new token, so those stay in line.
+        """
+        if is_auth_frame(message):
+            await super().websocket_receive(message)
+            return
+        task = asyncio.create_task(super().websocket_receive(message))
+        self._frame_tasks.add(task)
+        task.add_done_callback(self._frame_finished)
+
+    def _frame_finished(self, task: asyncio.Task) -> None:
+        self._frame_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error(
+                "[Session %s] Unhandled error in a WebSocket frame",
+                self.session_id,
+                exc_info=error,
+            )
+
     async def receive(self, text_data: str) -> None:
         """
         Handle incoming WebSocket messages.
@@ -487,142 +546,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                 await self._handle_approval_decision(payload)
                 return
 
-            # Rate limit agent queries
-            if await check_ws_rate_limit(self, "AI_QUERY", group_suffix="agent_query"):
-                return
-
-            # Handle user query
-            user_query: str = payload.get("query", "").strip()
-            if not user_query:
-                logger.warning(f"[Session {self.session_id}] Empty query received.")
-                await self._send_safe(
-                    msg_type="SYNC_CONTENT",
-                    content="No query provided.",
-                )
-                return
-
-            logger.debug(
-                f"[Session {self.session_id}] Received query: '{user_query[:100]}...'"
-            )
-
-            # Resolve @-mentioned delegation targets BEFORE we touch the
-            # agent so the conductor can be rebuilt with the right tool set
-            # for this turn.  Silent fallback: invisible / out-of-scope
-            # mentions are dropped without surfacing to the user.
-            mentions = extract_agent_mentions(user_query)
-            delegation_targets: list[AgentConfiguration] = (
-                await self._resolve_delegation_targets(mentions) if mentions else []
-            )
-
-            # Track whether the conductor is being created fresh on this turn
-            # for downstream title-generation gating.
-            is_new_conversation = self.agent is None and not self.conversation_id
-
-            # Per-turn conductor (re)build whenever delegation tools are
-            # needed.  Even if the agent was created on a previous turn
-            # without delegation tools, we rebuild here so the conductor
-            # gets fresh ``delegate_to_<slug>`` tools wired in.  Conversation
-            # state is preserved because we pass ``conversation_id=``
-            # through ``_initialize_agent`` (cached after first build).
-            relay_factory: Any = None
-            parent_message_id_box: dict[str, int | None] | None = None
-            if delegation_targets:
-                # Allocate the shared one-slot ``parent_message_id`` box and
-                # pass it through the factory AND into ``_stream_agent_response``;
-                # the stream helper latches the conductor's message id into it
-                # on the first streamed event so sub-agent relay closures see
-                # the right ``parent_message_id`` for attribution.
-                parent_message_id_box = self._make_parent_message_id_box()
-                relay_factory = self._build_stream_relay_factory(
-                    parent_message_id_box=parent_message_id_box,
-                )
-                # Build the delegation tools.  Sub-agents do not share history
-                # with the conductor per the spec; the body builds an
-                # ephemeral sub-agent on invocation.
-                delegation_tools = [
-                    build_delegation_tool(
-                        agent,
-                        relay_factory=relay_factory,
-                        user=self.scope.get("user"),
-                        corpus=self.corpus,
-                        document=self.document,
-                    )
-                    for agent in delegation_targets
-                ]
-                # Snake-case normalization of slugs (``my-agent`` and
-                # ``my_agent`` both → ``delegate_to_my_agent``) means two
-                # in-scope agents could in principle produce the same tool
-                # name.  ``AgentConfiguration.slug`` is ``SlugField(unique=True)``
-                # and ``save()`` normalizes to ``-`` so the normal path can't
-                # produce a collision, but admin/fixture/management-command
-                # writes that bypass ``save()`` can.  Dedup defensively here so
-                # the conductor never sees two ``CoreTool`` instances with
-                # identical names (which would silently shadow each other in
-                # pydantic-ai's tool registry).  Keep the first; warn loud on
-                # the rest so the underlying data issue is visible.
-                seen_tool_names: dict[str, Any] = {}
-                for tool in delegation_tools:
-                    if tool.name in seen_tool_names:
-                        logger.warning(
-                            "[delegate] Duplicate delegation tool name %r — "
-                            "dropping later instance. This indicates two "
-                            "AgentConfiguration slugs collide after "
-                            "snake-case normalization (e.g. 'my-agent' and "
-                            "'my_agent'); fix the slug in the DB.",
-                            tool.name,
-                        )
-                        continue
-                    seen_tool_names[tool.name] = tool
-                delegation_tools = list(seen_tool_names.values())
-                # Recreate the conductor with the augmented tool list.  The
-                # cached ``self.conversation_id`` (set in ``_initialize_agent``)
-                # threads the existing chat state through so we don't fork a
-                # new conversation per turn.
-                await self._initialize_agent(extra_tools=delegation_tools)
-                self._had_delegation_tools_last_turn = True
-            elif self.agent is None or self._had_delegation_tools_last_turn:
-                # Rebuild clean if either (a) we have no agent yet, or
-                # (b) the previous turn attached ``delegate_to_<slug>`` tools.
-                # Without this, stale delegation tools would remain wired to
-                # the conductor across turns the user did NOT intend them for,
-                # letting the LLM silently invoke a previously-mentioned agent.
-                await self._initialize_agent()
-                self._had_delegation_tools_last_turn = False
-
-            # Check for context exhaustion (anonymous ephemeral sessions only)
-            if (
-                self.user_id is None
-                and self.agent
-                and (
-                    conversation_manager := getattr(
-                        self.agent, "conversation_manager", None
-                    )
-                )
-                is not None
-                and conversation_manager.context_exhausted
-            ):
-                await self._send_safe(
-                    msg_type="ASYNC_ERROR",
-                    content="This conversation has reached its context limit. "
-                    "Please start a new chat to continue.",
-                    data={
-                        "error_type": WS_ERROR_CONTEXT_EXHAUSTED,
-                    },
-                )
-                return
-
-            # Generate title for new conversations (authenticated users only) in background
-            if is_new_conversation and self.user_id:
-                asyncio.create_task(self._async_set_conversation_title(user_query))
-
-            # Stream the response.  When delegation is active for this turn,
-            # ``parent_message_id_box`` is the shared one-slot box the stream
-            # helper latches the conductor's first ``llm_message_id`` into so
-            # sub-agent relay closures see the right ``parent_message_id`` for
-            # attribution. ``None`` otherwise — the helper is no-op for the box.
-            await self._stream_agent_response(
-                user_query, parent_message_id_box=parent_message_id_box
-            )
+            await self._run_turn(partial(self._answer_query, payload))
 
         except Exception as e:
             logger.error(
@@ -633,6 +557,160 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                 msg_type="SYNC_CONTENT",
                 data={"error": f"Error during message processing: {e}"},
             )
+
+    async def _run_turn(self, turn: Callable[[], Awaitable[None]]) -> None:
+        """Run an agent turn once every turn requested before it has ended."""
+        behind_other_frames = len(self._frame_tasks) > 1
+        async with self._turn_lock:
+            if self._client_disconnected or not self._is_connected:
+                return
+            # ``dispatch`` authorized this frame when it arrived, which may be
+            # minutes ago if it had to wait.
+            if behind_other_frames and not await self.ensure_authorized():
+                return
+            await turn()
+
+    async def _answer_query(self, payload: dict[str, Any]) -> None:
+        """Answer one user query, rebuilding the agent when the turn needs it."""
+        # Rate limit agent queries
+        if await check_ws_rate_limit(self, "AI_QUERY", group_suffix="agent_query"):
+            return
+
+        # Handle user query
+        user_query: str = payload.get("query", "").strip()
+        if not user_query:
+            logger.warning(f"[Session {self.session_id}] Empty query received.")
+            await self._send_safe(
+                msg_type="SYNC_CONTENT",
+                content="No query provided.",
+            )
+            return
+
+        logger.debug(
+            f"[Session {self.session_id}] Received query: '{user_query[:100]}...'"
+        )
+
+        # Resolve @-mentioned delegation targets BEFORE we touch the
+        # agent so the conductor can be rebuilt with the right tool set
+        # for this turn.  Silent fallback: invisible / out-of-scope
+        # mentions are dropped without surfacing to the user.
+        mentions = extract_agent_mentions(user_query)
+        delegation_targets: list[AgentConfiguration] = (
+            await self._resolve_delegation_targets(mentions) if mentions else []
+        )
+
+        # Track whether the conductor is being created fresh on this turn
+        # for downstream title-generation gating.
+        is_new_conversation = self.agent is None and not self.conversation_id
+
+        # Per-turn conductor (re)build whenever delegation tools are
+        # needed.  Even if the agent was created on a previous turn
+        # without delegation tools, we rebuild here so the conductor
+        # gets fresh ``delegate_to_<slug>`` tools wired in.  Conversation
+        # state is preserved because we pass ``conversation_id=``
+        # through ``_initialize_agent`` (cached after first build).
+        relay_factory: Any = None
+        parent_message_id_box: dict[str, int | None] | None = None
+        if delegation_targets:
+            # Allocate the shared one-slot ``parent_message_id`` box and
+            # pass it through the factory AND into ``_stream_agent_response``;
+            # the stream helper latches the conductor's message id into it
+            # on the first streamed event so sub-agent relay closures see
+            # the right ``parent_message_id`` for attribution.
+            parent_message_id_box = self._make_parent_message_id_box()
+            relay_factory = self._build_stream_relay_factory(
+                parent_message_id_box=parent_message_id_box,
+            )
+            # Build the delegation tools.  Sub-agents do not share history
+            # with the conductor per the spec; the body builds an
+            # ephemeral sub-agent on invocation.
+            delegation_tools = [
+                build_delegation_tool(
+                    agent,
+                    relay_factory=relay_factory,
+                    user=self.scope.get("user"),
+                    corpus=self.corpus,
+                    document=self.document,
+                )
+                for agent in delegation_targets
+            ]
+            # Snake-case normalization of slugs (``my-agent`` and
+            # ``my_agent`` both → ``delegate_to_my_agent``) means two
+            # in-scope agents could in principle produce the same tool
+            # name.  ``AgentConfiguration.slug`` is ``SlugField(unique=True)``
+            # and ``save()`` normalizes to ``-`` so the normal path can't
+            # produce a collision, but admin/fixture/management-command
+            # writes that bypass ``save()`` can.  Dedup defensively here so
+            # the conductor never sees two ``CoreTool`` instances with
+            # identical names (which would silently shadow each other in
+            # pydantic-ai's tool registry).  Keep the first; warn loud on
+            # the rest so the underlying data issue is visible.
+            seen_tool_names: dict[str, Any] = {}
+            for tool in delegation_tools:
+                if tool.name in seen_tool_names:
+                    logger.warning(
+                        "[delegate] Duplicate delegation tool name %r — "
+                        "dropping later instance. This indicates two "
+                        "AgentConfiguration slugs collide after "
+                        "snake-case normalization (e.g. 'my-agent' and "
+                        "'my_agent'); fix the slug in the DB.",
+                        tool.name,
+                    )
+                    continue
+                seen_tool_names[tool.name] = tool
+            delegation_tools = list(seen_tool_names.values())
+            # Recreate the conductor with the augmented tool list.  The
+            # cached ``self.conversation_id`` (set in ``_initialize_agent``)
+            # threads the existing chat state through so we don't fork a
+            # new conversation per turn.
+            await self._initialize_agent(extra_tools=delegation_tools)
+            self._had_delegation_tools_last_turn = True
+        elif self.agent is None or self._had_delegation_tools_last_turn:
+            # Rebuild clean if either (a) we have no agent yet, or
+            # (b) the previous turn attached ``delegate_to_<slug>`` tools.
+            # Without this, stale delegation tools would remain wired to
+            # the conductor across turns the user did NOT intend them for,
+            # letting the LLM silently invoke a previously-mentioned agent.
+            await self._initialize_agent()
+            self._had_delegation_tools_last_turn = False
+
+        # Check for context exhaustion (anonymous ephemeral sessions only)
+        if (
+            self.user_id is None
+            and self.agent
+            and (
+                conversation_manager := getattr(
+                    self.agent, "conversation_manager", None
+                )
+            )
+            is not None
+            and conversation_manager.context_exhausted
+        ):
+            await self._send_safe(
+                msg_type="ASYNC_ERROR",
+                content="This conversation has reached its context limit. "
+                "Please start a new chat to continue.",
+                data={
+                    "error_type": WS_ERROR_CONTEXT_EXHAUSTED,
+                },
+            )
+            return
+
+        # Generate title for new conversations (authenticated users only) in background
+        if is_new_conversation and self.user_id:
+            # On its own database thread, because it may outlive this socket.
+            asyncio.create_task(
+                run_on_database_thread(self._async_set_conversation_title(user_query))
+            )
+
+        # Stream the response.  When delegation is active for this turn,
+        # ``parent_message_id_box`` is the shared one-slot box the stream
+        # helper latches the conductor's first ``llm_message_id`` into so
+        # sub-agent relay closures see the right ``parent_message_id`` for
+        # attribution. ``None`` otherwise — the helper is no-op for the box.
+        await self._stream_agent_response(
+            user_query, parent_message_id_box=parent_message_id_box
+        )
 
     # -------------------------------------------------------------------------
     #  Agent initialization
@@ -1480,6 +1558,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                 future.set_result({"approved": approved, "llm_message_id": llm_msg_id})
             return
 
+        await self._run_turn(partial(self._resume_after_approval, llm_msg_id, approved))
+
+    async def _resume_after_approval(self, llm_msg_id: int, approved: bool) -> None:
+        """Continue a turn that paused for approval of the conductor's own tool."""
         if self.agent is None:
             await self._send_safe(
                 msg_type="SYNC_CONTENT",
