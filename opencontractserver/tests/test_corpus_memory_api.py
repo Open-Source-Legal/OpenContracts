@@ -7,12 +7,15 @@ checked against what an agent would then be given.
 """
 
 import json
+from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync, sync_to_async
+from django.apps import apps
 from django.contrib import admin
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
@@ -28,7 +31,11 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_MAX_LENGTH,
     PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION,
 )
+from opencontractserver.constants.document_processing import MARKDOWN_MIME_TYPE
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.mcp.tools import get_corpus_info, list_documents
 from opencontractserver.tasks.memory_tasks import _curate_corpus_memory_async
 from opencontractserver.tests.test_per_user_corpus_memory import (
     ALICES_SECRET,
@@ -37,6 +44,7 @@ from opencontractserver.tests.test_per_user_corpus_memory import (
 )
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
+from opencontractserver.utils.corpus_collector import collect_corpus_objects
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -63,6 +71,22 @@ mutation ($corpusId: ID!, $personal: Boolean!, $content: String!, $baseVersion: 
   ) { ok message }
 }
 """
+# What the corpus's Documents tab and home page ask for.
+CORPUS_DOCUMENTS = """
+query ($corpusId: String!) {
+  documents(inCorpusWithId: $corpusId, includeCaml: true) { edges { node { title } } }
+  documentStats(inCorpusWithId: $corpusId, includeCaml: true) { totalDocs }
+}
+"""
+# The document library and the @-mention picker, across every corpus.
+ALL_DOCUMENTS = """
+query {
+  documents { edges { node { title } } }
+  documentStats { totalDocs }
+  searchDocumentsForMention { edges { node { title } } }
+}
+"""
+NOTES = "Negotiation Notes"
 VISITOR = AnonymousUser()
 NOT_EDITABLE = "Memory not found or you do not have permission to edit it."
 
@@ -417,3 +441,110 @@ class EveryChangeIsRecorded(MemoryTab):
             diff_memory("same\n-- old", "same\n++ new").split("\n"),
             ["@@ -2 +2 @@", "--- old", "+++ new"],
         )
+
+
+class TheSharedMemoryIsNotADocumentOfTheCorpus(MemoryTab):
+    """People find it in the Memory tab, so no list of documents shows it.
+
+    The room also holds a markdown file that is a document, which must stay.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.notes, _, _ = self.room.import_content(
+            content=b"# Notes",
+            user=self.olivia,
+            filename="notes.md",
+            file_type=MARKDOWN_MIME_TYPE,
+            title=NOTES,
+        )
+        self.share(self.olivia, OLIVIAS_TIP)
+        self.room.refresh_from_db()
+
+    def titles(self, user, query, field="documents"):
+        result = self.run_as(user, query)
+        self.assertNotIn("errors", result)
+        return [edge["node"]["title"] for edge in result["data"][field]["edges"]]
+
+    def total(self, user, query):
+        return self.run_as(user, query)["data"]["documentStats"]["totalDocs"]
+
+    def test_the_corpus_neither_lists_nor_counts_it(self):
+        for user in (self.olivia, self.alice):
+            with self.subTest(user=user.username):
+                self.assertEqual(self.titles(user, CORPUS_DOCUMENTS), [NOTES])
+                self.assertEqual(self.total(user, CORPUS_DOCUMENTS), 1)
+        self.assertEqual(self.room.document_count(), 1)
+
+    def test_the_owner_does_not_meet_it_among_their_own_documents(self):
+        """There they could delete it, and with it everyone's shared memory."""
+        self.assertEqual(self.titles(self.olivia, ALL_DOCUMENTS), [NOTES])
+        self.assertEqual(self.total(self.olivia, ALL_DOCUMENTS), 1)
+        mentions = self.titles(self.olivia, ALL_DOCUMENTS, "searchDocumentsForMention")
+        self.assertEqual(mentions, [NOTES])
+
+    def test_an_mcp_client_does_not_meet_it(self):
+        mcp = {"corpus_slug": self.room.slug, "user": self.alice}
+        self.assertEqual(get_corpus_info(**mcp)["document_count"], 1)
+        self.assertNotIn("Corpus Memory", json.dumps(list_documents(**mcp)))
+
+    def test_a_copy_of_the_corpus_leaves_it_out(self):
+        copied = collect_corpus_objects(self.room).document_ids
+        self.assertEqual(list(copied), [self.notes.pk])
+
+    def file_in_corpus(self, content):
+        """Import a memory into the room's documents, as earlier versions did."""
+        document, _, _ = self.room.import_content(
+            content=content.encode(),
+            user=self.olivia,
+            filename="corpus_memory.md",
+            file_type=MARKDOWN_MIME_TYPE,
+            title="Corpus Memory",
+            is_public=True,
+        )
+        return document
+
+    def migrate(self):
+        migration = import_module(
+            "opencontractserver.corpuses.migrations.0061_unfile_memory_documents"
+        )
+        migration.unfile_memory_documents(apps, connection.schema_editor())
+
+    def delete_corpus(self):
+        room = Corpus.objects.get(pk=self.room.pk)
+        self.assertTrue(CorpusService.delete_corpus(self.olivia, room).ok)
+
+    def test_a_memory_filed_by_an_earlier_version_is_taken_out(self):
+        """The migration unfiles the memory and touches nothing else."""
+        memory = self.file_in_corpus(OLIVIAS_TIP)
+        Corpus.objects.filter(pk=self.room.pk).update(memory_document=memory)
+        self.assertIn(memory, self.room._get_active_documents(include_caml=True))
+
+        self.migrate()
+
+        self.assertEqual(self.titles(self.olivia, CORPUS_DOCUMENTS), [NOTES])
+        self.assertFalse(DocumentPath.objects.filter(document=memory).exists())
+        # Making the corpus private would no longer reach a public document.
+        self.assertFalse(Document.objects.get(pk=memory.pk).is_public)
+        self.assertIn(OLIVIAS_TIP, self.see(self.alice)["shared"]["content"])
+
+    def test_a_file_someone_uploaded_over_the_memory_is_kept(self):
+        memory = self.file_in_corpus(OLIVIAS_TIP)
+        Corpus.objects.filter(pk=self.room.pk).update(memory_document=memory)
+        upload = self.file_in_corpus("Olivia's own file")
+        self.assertNotEqual(upload, memory)
+
+        self.migrate()
+
+        listed = self.room._get_active_documents(include_caml=True)
+        self.assertCountEqual(listed, [self.notes, upload])
+        self.assertIn(OLIVIAS_TIP, self.see(self.alice)["shared"]["content"])
+
+        self.delete_corpus()
+        self.assertTrue(Document.objects.filter(pk=upload.pk).exists())
+
+    def test_it_is_deleted_with_the_corpus(self):
+        """A document stays when its corpus goes. The memory is not one."""
+        self.delete_corpus()
+        self.assertEqual(self.titles(self.olivia, ALL_DOCUMENTS), [NOTES])
+        self.assertFalse(Document.objects.filter(title="Corpus Memory").exists())

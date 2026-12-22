@@ -1,10 +1,11 @@
 """
 Agent memory system. A corpus has two kinds of memory.
 
-* **Shared memory** is a first-class markdown Document in the corpus, visible
-  and editable by users. Only someone with write access to the corpus adds to
-  it, and only on purpose (``asuggest_memory_update``). Every agent on the
-  corpus receives it.
+* **Shared memory** belongs to the corpus. Its text is kept in a markdown
+  Document (``Corpus.memory_document``) that is not one of the corpus's
+  documents. Only someone with write access to the corpus adds to it, and only
+  on purpose (``asuggest_memory_update``). Every agent on the corpus receives
+  it.
 * **Personal memory** is one private row per user per corpus
   (``CorpusUserMemory``). It is distilled from chats only that user wrote in,
   and it reaches only that user and the agent in their own private chat
@@ -28,7 +29,7 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from channels.db import database_sync_to_async
 from django.core.files.base import ContentFile
@@ -126,94 +127,49 @@ async def get_or_create_memory_document(corpus: Corpus, user: Any) -> Document:
 def _get_or_create_document(corpus: Corpus, user: Any) -> Document:
     """Get the existing memory document or create a new empty one.
 
-    If the corpus already has a valid ``memory_document``, return it.
-    Otherwise, create a new markdown Document via the corpus's import
-    pipeline and link it back to ``corpus.memory_document``.
-
-    Uses ``select_for_update`` to prevent concurrent callers from both
-    creating a memory document (which would leave an orphan).
+    The document only stores the text. It is never filed into the corpus (it
+    has no ``DocumentPath``), so nothing that lists, counts, copies or
+    searches a corpus's documents meets it. People find it in the Memory tab.
 
     Args:
         corpus: The Corpus to get/create memory for.
-        user: The user whose action creates the document. The import is
-            recorded against them; the document itself belongs to the
-            corpus owner.
+        user: The user whose action creates the document. Only logged: the
+            document belongs to the corpus owner, whoever caused it.
 
     Returns:
         The memory Document instance.
     """
-    from django.db import IntegrityError, transaction
+    from django.db import transaction
 
     from opencontractserver.corpuses.models import Corpus as CorpusModel
     from opencontractserver.documents.models import Document as DocumentModel
 
-    # Phase 1: Check under lock whether a memory document already exists.
+    # The lock keeps two callers from each creating a document.
     with transaction.atomic():
         locked = CorpusModel.objects.select_for_update().get(pk=corpus.pk)
-
-        if locked.memory_document_id:
-            try:
-                doc = locked.memory_document
-                if doc is not None:
-                    return doc
-            except Exception:
-                logger.warning(
-                    "memory_document FK on corpus %s is stale, recreating",
-                    corpus.id,
-                    exc_info=True,
-                )
-        # No existing document — fall through to create one.
-
-    # Phase 2: Create the document OUTSIDE the lock so that
-    # import_content (potentially slow I/O) does not hold the
-    # select_for_update row lock and serialise all requests.
-    content = _build_empty_memory(corpus.id).encode("utf-8")
-    try:
-        # The import is recorded against the person who caused it: the
-        # path history names them and the corpus actions it triggers run
-        # as them.
-        doc, _status, _path = corpus.import_content(
-            content=content,
-            user=user,
-            filename=MEMORY_DOCUMENT_FILENAME,
-            file_type=MARKDOWN_MIME_TYPE,
-            title=MEMORY_DOCUMENT_TITLE,
-            description="Accumulated agent insights for this corpus.",
-        )
-    except IntegrityError:
-        # Another transaction created it concurrently; re-read
-        corpus.refresh_from_db()
-        if corpus.memory_document_id:
-            # FK descriptor raises Document.DoesNotExist if the row is
-            # missing — it never returns None when memory_document_id is
-            # set. The cast just narrows for mypy.
-            return cast(Document, corpus.memory_document)
-        raise
-
-    # Phase 3: Re-acquire the lock to write back the FK.
-    with transaction.atomic():
-        locked = CorpusModel.objects.select_for_update().get(pk=corpus.pk)
-
-        # Another caller may have won the race and already linked a doc.
-        if locked.memory_document_id:
-            # Our doc is an orphan; delete it and return the winner.
-            doc.delete()
-            return locked.memory_document
-
-        # Shared memory belongs to the corpus, so the corpus owner owns
-        # the document whoever happened to trigger its creation.
-        if doc.creator_id != locked.creator_id:
-            DocumentModel.objects.filter(pk=doc.pk).update(creator_id=locked.creator_id)
-            doc.creator_id = locked.creator_id
-
-        locked.memory_document = doc
-        locked.save(update_fields=["memory_document"])
+        doc = locked.memory_document
+        if doc is None:
+            doc = DocumentModel.objects.create(
+                title=MEMORY_DOCUMENT_TITLE,
+                description="Accumulated agent insights for this corpus.",
+                file_type=MARKDOWN_MIME_TYPE,
+                txt_extract_file=ContentFile(
+                    _build_empty_memory(corpus.pk).encode("utf-8"),
+                    name=MEMORY_DOCUMENT_FILENAME,
+                ),
+                creator_id=locked.creator_id,
+            )
+            locked.memory_document = doc
+            locked.save(update_fields=["memory_document"])
+            logger.info(
+                "User %s created memory document %s for corpus %s",
+                user.pk,
+                doc.pk,
+                corpus.pk,
+            )
 
     # Keep the in-memory corpus in sync
     corpus.memory_document = doc
-    corpus.memory_document_id = doc.pk
-
-    logger.info("Created memory document %s for corpus %s", doc.id, corpus.id)
     return doc
 
 

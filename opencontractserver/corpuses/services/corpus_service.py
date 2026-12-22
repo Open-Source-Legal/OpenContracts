@@ -242,7 +242,12 @@ class CorpusService(BaseService):
         Callers MUST have already gated corpus READ. The checks run in the
         same order as the former inline mutation logic: personal-corpus
         guard, then the user-lock guard, then the DELETE permission gate.
+
+        The corpus's documents stay, as standalone documents. Its shared
+        memory is not one of them and is deleted with it.
         """
+        from opencontractserver.documents.models import Document
+
         if corpus.is_personal:
             return ServiceResult.failure(
                 "Cannot delete your personal 'My Documents' corpus. "
@@ -273,8 +278,14 @@ class CorpusService(BaseService):
             return ServiceResult.failure(error)
 
         cls.log_action("Deleting", corpus, user)
+        memory_id = corpus.memory_document_id
         try:
-            corpus.delete()
+            with transaction.atomic():
+                corpus.delete()
+                # Deleting a document deletes later versions of it. A memory
+                # has one only if someone once uploaded a file over it, and
+                # that file is theirs to keep.
+                Document.objects.filter(pk=memory_id, children=None).delete()
         except ProtectedError:
             return ServiceResult.failure(
                 "Corpus cannot be deleted while retained records reference it."

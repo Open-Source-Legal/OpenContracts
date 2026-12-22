@@ -2,7 +2,7 @@
 Constants for the agent memory system.
 
 The memory system allows agents to accumulate per-corpus insights from
-conversations, stored as first-class markdown Documents visible to users.
+conversations. See ``opencontractserver/agents/memory.py``.
 """
 
 # ---------------------------------------------------------------------------

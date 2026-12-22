@@ -2949,8 +2949,8 @@ Toggle the agent memory system on/off for a corpus.
 
 When enabled, each user's agent keeps private notes distilled from that
 user's own conversations with the corpus. Only that user and
-their agent read them. The corpus also has a shared memory document, a first-class
-Document in the corpus, visible and editable by users. A conversation is
+their agent read them. The corpus also has a shared memory, which
+everyone who can read the corpus sees in its Memory tab. A conversation is
 never distilled into it: people with write access add to it on purpose.
 
 Requires CRUD permission on the corpus.
@@ -9438,8 +9438,8 @@ type Mutation {
 
   When enabled, each user's agent keeps private notes distilled from that
   user's own conversations with the corpus. Only that user and
-  their agent read them. The corpus also has a shared memory document, a first-class
-  Document in the corpus, visible and editable by users. A conversation is
+  their agent read them. The corpus also has a shared memory, which
+  everyone who can read the corpus sees in its Memory tab. A conversation is
   never distilled into it: people with write access add to it on purpose.
 
   Requires CRUD permission on the corpus.

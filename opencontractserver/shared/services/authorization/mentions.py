@@ -40,9 +40,11 @@ def mentionable_documents(user):
 
     standalone = ~Q(pk__in=paths.values("document_id"))
     readable_parent = in_corpuses(Corpus.objects.visible_to_user(user))
+    # A corpus's shared memory is not a document anyone refers to.
     return Document.objects.filter(
+        Q(memory_for_corpus__isnull=True),
         Q(creator=user)
         | Q(pk__in=_writable(user, Document))
         | in_corpuses(_writable(user, Corpus))
-        | (Q(is_public=True) & (standalone | readable_parent))
+        | (Q(is_public=True) & (standalone | readable_parent)),
     ).distinct()

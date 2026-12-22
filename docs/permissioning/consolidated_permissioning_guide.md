@@ -716,7 +716,7 @@ gate and no instance-wide listing, consistent with the Admin Access Model banner
 #### Agent memory (shared and personal)
 
 ```
-Shared memory   = a corpus document.
+Shared memory   = one per corpus.
                   Read: corpus READ, and every agent on the corpus.
                   Write: corpus CRUD, in the Memory tab or through the memory
                   tool. In a chat the person approves each insight.
@@ -745,11 +745,13 @@ chat the user created that is neither public nor shared
 publish their output (corpus actions, thread replies, research reports) never
 receive it, and no tool returns it.
 
-Personal memory is not a corpus document: it is not listed, searched or
-exported with the corpus, and it is deleted with the corpus or the user. The
-Django admin shows staff that a row exists and lets them delete it, along with
-its history; it neither shows nor edits the text. A user who has lost READ on the corpus gains no new
-memory of it. See
+Neither memory is a corpus document: neither is listed, searched or exported
+with the corpus. Corpus READ gives access to shared memory through
+`CorpusMemoryService`, not through the document that stores it. Both are
+deleted with the corpus, and personal memory with the user. The Django admin
+shows staff that a personal memory exists and lets them delete it, along with
+its history; it neither shows nor edits the text. A user who has lost READ on
+the corpus gains no new memory of it. See
 `opencontractserver/tests/test_per_user_corpus_memory.py` and
 `opencontractserver/tests/test_corpus_memory_api.py`.
 

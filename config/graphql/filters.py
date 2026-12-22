@@ -696,7 +696,9 @@ class DocumentFilter(django_filters.FilterSet):
         # the filterset. The falsy check on include_caml is therefore safe.
         if self.data.get("in_corpus_with_id") and not self.data.get("include_caml"):
             qs = qs.exclude(file_type=MARKDOWN_MIME_TYPE)
-        return qs
+        # A corpus's shared memory is shown in its Memory tab, not as a
+        # document. Listed here, its owner could delete it by accident.
+        return qs.filter(memory_for_corpus__isnull=True)
 
     def handle_include_caml(
         self, queryset: QuerySet, name: str, value: Any
