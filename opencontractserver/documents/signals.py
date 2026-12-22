@@ -18,9 +18,11 @@ from opencontractserver.tasks.doc_tasks import (
     mark_doc_failed_on_chain_error,
 )
 from opencontractserver.tasks.embeddings_task import calculate_embedding_for_doc_text
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.documents.models import Document, DocumentPath
+    from opencontractserver.users.models import User
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,22 @@ document_processing_complete = Signal()
 
 # Static dispatch UID for document creation signal
 DOC_CREATE_UID = "process_doc_on_create_atomic"
+
+
+def _processing_user(document: Document) -> User:
+    """Whoever added this version. The owner's account may be closed by now.
+
+    The tasks take READ on the document itself, so the owner stands in for
+    someone who reads it through its corpus only. Ask after the commit: the path
+    that records who added it is written after the document.
+    """
+    from opencontractserver.documents.services import DocumentVersionService
+    from opencontractserver.shared.services import BaseService
+
+    user = DocumentVersionService.get_contributor(document)
+    if user.is_active and BaseService.user_has(document, user, PermissionTypes.READ):
+        return user
+    return document.creator
 
 
 # Kicks off document processing pipeline - including thumbnail extraction, ingestion,
@@ -92,10 +110,6 @@ def process_doc_on_create_atomic(
             )
             return
 
-        ingest_tasks = document_processing_steps(
-            user_id=instance.creator_id, doc_id=instance.id
-        )
-
         # Update the processing_started timestamp
         instance.processing_started = timezone.now()
         instance.save()
@@ -107,9 +121,11 @@ def process_doc_on_create_atomic(
         # backend_lock and shows "processing" forever.
         doc_id = instance.id
         transaction.on_commit(
-            lambda: chain(*ingest_tasks).apply_async(
-                link_error=mark_doc_failed_on_chain_error.s(doc_id=doc_id)
-            )
+            lambda: chain(
+                *document_processing_steps(
+                    user_id=_processing_user(instance).pk, doc_id=doc_id
+                )
+            ).apply_async(link_error=mark_doc_failed_on_chain_error.s(doc_id=doc_id))
         )
 
         record_event(

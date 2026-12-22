@@ -37,7 +37,8 @@ Auth (three modes, in priority order — see ``OCClient``):
   import endpoints as ``Authorization: WorkerKey <token>``. The recommended mode
   and the only one that works on Auth0 backends. The corpus is taken from the
   token binding, so ``--corpus-id`` must reference it and ``create-corpus`` is
-  unavailable (the corpus must pre-exist to mint a token).
+  unavailable (the corpus must pre-exist to mint a token). ``--make-public`` is
+  unavailable too: the token does not carry the right to publish.
 * ``--token`` / ``OC_TOKEN`` — a raw JWT used for both REST and GraphQL.
 * username/password (``OC_USERNAME`` / ``OC_PASSWORD``) — exchanged for a JWT via
   the ``tokenAuth`` GraphQL mutation (non-Auth0 only) and re-exchanged
@@ -1161,6 +1162,12 @@ def _process_batch(
 
 
 def cmd_run(args: argparse.Namespace, ledger: Ledger) -> int:
+    if args.make_public and _worker_token(args):
+        raise SystemExit(
+            "--make-public does not work with a worker token: the token adds "
+            "documents but may not publish them. Publish the corpus instead, or "
+            "authenticate as a user who may."
+        )
     if ledger.total_member_count() == 0:
         logger.info("Ledger empty; planning first.")
         rc = cmd_plan(args, ledger)
@@ -1454,7 +1461,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp_run.add_argument("--queue-low", type=int, default=DEFAULT_QUEUE_LOW)
     sp_run.add_argument("--max-attempts", type=int, default=DEFAULT_MAX_ATTEMPTS)
-    sp_run.add_argument("--make-public", action="store_true")
+    sp_run.add_argument(
+        "--make-public",
+        action="store_true",
+        help="Make the documents public in a private corpus. Takes the right to "
+        "publish the corpus, so it does not work with a worker token. Documents "
+        "in a public corpus are public anyway.",
+    )
     sp_run.add_argument(
         "--dry-run", action="store_true", help="Build ZIPs but do not submit."
     )

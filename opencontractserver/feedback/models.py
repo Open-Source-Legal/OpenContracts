@@ -28,6 +28,8 @@ class UserFeedback(BaseOCModel):
     )
 
     class Meta:
+        # The last row of an annotation is its latest review.
+        ordering = ("modified", "pk")
         permissions = (
             ("permission_userfeedback", "permission UserFeedback"),
             ("publish_userfeedback", "publish UserFeedback"),

@@ -26,6 +26,7 @@ user-facing corpora that opted in:
 | Fixtures/tests | `_skip_signals` not set |
 | Install kill-switch | `settings.CORPUS_AUTO_BRANDING_ENABLED` is `True` |
 | Personal corpus | `is_personal is False` (the auto "My Documents" corpus is skipped) |
+| Fork | `parent_id` is not set (a fork gets the README and icon of its source) |
 | Per-corpus opt-out | `Corpus.auto_branding_enabled is True` |
 | Uploaded image | `corpus.icon` is empty (uploading an icon opts the corpus out) |
 | Has a creator | `creator_id` is set |
@@ -54,7 +55,7 @@ Corpus.save(created=True)
   article itself via `update_corpus_description`, which routes through
   `CorpusService.update_description` (creator-gated, versioned `Readme.CAML`).
 * The README step is skipped when the corpus already has a `Readme.CAML`
-  (`corpus.readme_caml_document_id` set), e.g. a forked/imported corpus.
+  (`corpus.readme_caml_document_id` set), e.g. an imported corpus.
 
 ## Logo generation
 

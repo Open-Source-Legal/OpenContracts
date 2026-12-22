@@ -290,17 +290,12 @@ For debugging extraction issues, datacells capture the LLM conversation history.
 
 ### Custom Task Registration
 
-Register custom extraction tasks:
-```python
-# In your app's tasks.py
-@shared_task
-def custom_extract_task(cell_id: int):
-    # Custom extraction logic
-    pass
-
-# In Column configuration
-column.task_name = "myapp.tasks.custom_extract_task"
-```
+A column's `task_name` names a Celery task in
+`opencontractserver/tasks/data_extract_tasks.py`. The task gets a datacell id.
+Define your own tasks in that module, see
+[write your own extractors](../walkthrough/advanced/write-your-own-extractors.md).
+A task from another module is not run: its cells fail, with the task name in the
+stacktrace (`tasks/extract_orchestrator_tasks.py::task_for_cell`).
 
 ## Next Steps
 

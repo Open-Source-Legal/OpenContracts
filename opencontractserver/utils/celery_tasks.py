@@ -2,6 +2,7 @@ from functools import wraps
 from typing import Callable, Optional
 
 from config.celery_app import app as celery_app
+from opencontractserver.constants.extracts import EXTRACT_TASK_MODULE
 
 
 def raise_on_error_result(func):
@@ -31,6 +32,16 @@ def get_task_by_name(task_name) -> Optional[Callable]:
         return celery_app.tasks.get(task_name)
     except Exception:
         return None
+
+
+def get_extract_task_by_name(task_name) -> Optional[Callable]:
+    """
+    Get celery task function Callable by name, only for the tasks that fill a
+    datacell. Other tasks would read the datacell id as something else's id.
+    """
+    if str(task_name).rpartition(".")[0] != EXTRACT_TASK_MODULE:
+        return None
+    return get_task_by_name(task_name)
 
 
 def get_doc_analyzer_task_by_name(task_name) -> Optional[Callable]:

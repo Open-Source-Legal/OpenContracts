@@ -1441,6 +1441,11 @@ def get_moderation_tool_names() -> list[str]:
 # Alias for backwards compatibility
 TOOL_REGISTRY = AVAILABLE_TOOLS
 
+# Names of the registry tools that stop for a person's approval.
+TOOLS_REQUIRING_APPROVAL = frozenset(
+    tool.name for tool in AVAILABLE_TOOLS if tool.requires_approval
+)
+
 
 # =============================================================================
 # TOOL FUNCTION REGISTRY — maps tool names to implementations
@@ -1507,9 +1512,11 @@ class ToolFunctionRegistry:
         for alias in entry.aliases:
             self._aliases[alias] = entry.definition.name
 
+    def canonical_name(self, name: str) -> str:
+        return self._aliases.get(name, name)
+
     def resolve(self, name: str) -> ToolRegistryEntry | None:
-        canonical = self._aliases.get(name, name)
-        return self._entries.get(canonical)
+        return self._entries.get(self.canonical_name(name))
 
     def to_core_tool(self, name: str) -> CoreTool | None:
         """Resolve *name* -> ``CoreTool`` using its async implementation.

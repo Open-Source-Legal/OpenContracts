@@ -6,6 +6,7 @@ Provides helper functions for safe logging that avoid exposing sensitive data.
 
 import dataclasses
 from collections.abc import Iterable
+from itertools import zip_longest
 from typing import Any
 
 # Keys that should be redacted in logs (case-insensitive partial match)
@@ -22,6 +23,14 @@ SENSITIVE_KEY_PATTERNS = (
     "authorization",
     "bearer",  # Common auth header value prefix
 )
+
+
+REDACTED = "***"
+
+
+def is_sensitive_key(name: str) -> bool:
+    """Whether a setting of this name holds a credential."""
+    return any(pattern in name.lower() for pattern in SENSITIVE_KEY_PATTERNS)
 
 
 def _is_dataclass_instance(value: Any) -> bool:
@@ -66,8 +75,8 @@ def redact_sensitive_kwargs(kwargs: Any) -> dict[str, Any]:
     """
     result: dict[str, Any] = {}
     for k, v in _items(kwargs):
-        if any(pattern in k.lower() for pattern in SENSITIVE_KEY_PATTERNS):
-            result[k] = "***"
+        if is_sensitive_key(k):
+            result[k] = REDACTED
         elif _is_redactable(v):
             result[k] = redact_sensitive_kwargs(v)
         elif isinstance(v, list):
@@ -78,3 +87,26 @@ def redact_sensitive_kwargs(kwargs: Any) -> dict[str, Any]:
         else:
             result[k] = v
     return result
+
+
+def restore_redacted(values: Any, current: Any) -> Any:
+    """Undo ``redact_sensitive_kwargs`` in settings that a caller sends back.
+
+    A masked entry gets its value from ``current``, or an empty one if it has none.
+    """
+    if isinstance(values, list):
+        items = current[: len(values)] if isinstance(current, list) else []
+        return [
+            restore_redacted(value, item) for value, item in zip_longest(values, items)
+        ]
+    if not isinstance(values, dict):
+        return values
+    known = current if isinstance(current, dict) else {}
+    return {
+        name: (
+            known.get(name, "")
+            if value == REDACTED and is_sensitive_key(name)
+            else restore_redacted(value, known.get(name))
+        )
+        for name, value in values.items()
+    }

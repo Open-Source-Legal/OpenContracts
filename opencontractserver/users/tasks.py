@@ -74,26 +74,18 @@ if settings.USE_AUTH0:
         if user is not None and not user.synced:
 
             try:
-                user.email = data["email"]
-                # print(data["email"])
                 user.email_verified = data["email_verified"]
-                # print(data["email_verified"])
-                if data["email_verified"]:
+                if not user.email_verified:
+                    # Held. ``recheck_held_account`` looks again.
+                    user.is_active = False
+                elif user.last_synced:
                     user.is_active = True
-                else:
-                    user.is_active = False  # disable accounts with unverified emails
-                user.name = data["name"]
-                # print(data["name"])
-                user.given_name = data["given_name"]
-                # print(data["given_name"])
-                user.family_name = data["family_name"]
-                # print(data["family_name"])
-                user.synced = True
+                # Not every identity provider supplies every profile field.
+                for field in ("email", "name", "given_name", "family_name", "last_ip"):
+                    setattr(user, field, data.get(field) or getattr(user, field))
+                user.synced = user.email_verified
                 user.is_social_user = True
                 user.last_synced = datetime.datetime.now(datetime.timezone.utc)
-                user.last_ip = data["last_ip"]
-                # print(user.last_ip)
-                # print(user)
                 user.save()
 
             except Exception as inst:

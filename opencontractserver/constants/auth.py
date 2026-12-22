@@ -14,6 +14,10 @@ TOKEN_LOG_PREFIX_LENGTH = 10
 # bypasses this cache and always re-syncs.
 ADMIN_CLAIMS_CACHE_TTL = 30
 
+# How often a sign-in attempt may ask Auth0 again whether the email address of an
+# account that is held for it has been verified (in seconds).
+HELD_ACCOUNT_RECHECK_SECONDS = 60
+
 # Default grace window for server-nudged WebSocket auth refresh.
 # When a consumer calls AuthHandshakeMixin.request_token_refresh() it sends
 # AUTH_REFRESH_REQUIRED to the client and starts a timer; if the client

@@ -33,12 +33,36 @@ def active_agents(rows, user):
 
 
 def agent_results(rows, user):
+    """A result is read by whoever can read the corpus and what the run was about.
+
+    A run can answer a thread with a narrower audience than its corpus, and an
+    installation-wide action runs on documents of other corpuses.
+    """
+    from django.db.models import Exists, OuterRef
+
+    from opencontractserver.conversations.models import Conversation
     from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document, DocumentPath
 
     from .standard import readable
 
+    member = DocumentPath.objects.filter(
+        corpus_id=OuterRef("corpus_action__corpus_id"),
+        document_id=OuterRef("document_id"),
+        is_current=True,
+        is_deleted=False,
+    )
+    about_thread = Q(triggering_conversation__isnull=True) | Q(
+        triggering_conversation__in=Conversation.objects.visible_to_user(user)
+    )
+    if getattr(user, "is_authenticated", False):
+        about_thread |= Q(creator=user)
     return rows.filter(
-        corpus_action__corpus__in=Corpus.objects.filter(readable(Corpus, user))
+        Q(document__isnull=True)
+        | Exists(member)
+        | Q(document__in=Document.objects.filter(readable(Document, user))),
+        about_thread,
+        corpus_action__corpus__in=Corpus.objects.filter(readable(Corpus, user)),
     ).distinct()
 
 
@@ -57,12 +81,15 @@ def profiles(user, corpus_id, include_self, write_codenames):
         permission__codename__in=write_codenames
     )
 
+    # As in ``readable_rows``, a subquery needs no tree columns.
+    corpuses = Corpus.objects.without_tree_fields()
+
     def contributors(ids):
         return Q(
             pk__in=writers.filter(content_object_id__in=ids).values("user_id")
-        ) | Q(pk__in=Corpus.objects.filter(pk__in=ids).values("creator_id"))
+        ) | Q(pk__in=corpuses.filter(pk__in=ids).values("creator_id"))
 
-    shared_ids = Corpus.objects.filter(
+    shared_ids = corpuses.filter(
         Q(creator=user)
         | Q(pk__in=writers.filter(user=user).values("content_object_id"))
     ).values("pk")

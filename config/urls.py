@@ -54,6 +54,9 @@ urlpatterns = [
     # Custom admin login/logout views (must be before admin.site.urls to override defaults)
     path("admin/login/", Auth0AdminLoginView.as_view(), name="admin_auth0_login"),
     path("admin/logout/", Auth0AdminLogoutView.as_view(), name="admin_auth0_logout"),
+    # The same views where the admin site itself looks for them.
+    path(f"{settings.ADMIN_URL}login/", Auth0AdminLoginView.as_view()),
+    path(f"{settings.ADMIN_URL}logout/", Auth0AdminLogoutView.as_view()),
     path(settings.ADMIN_URL, admin.site.urls),
     path(
         "graphql/",

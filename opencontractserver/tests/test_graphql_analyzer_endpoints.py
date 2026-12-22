@@ -199,8 +199,9 @@ class GraphQLAnalyzerTestCase(TestCase):
         logger.info(f"Started analysis with ID: {self.analysis.id}")
 
         # Mock callback results to actually create data
+        # An analyzer reports on the documents it was sent: the corpus's copies.
         mock_gremlin_response_data = generate_random_analyzer_return_values(
-            doc_ids=self.doc_ids
+            doc_ids=list(self.analysis.analyzed_documents.values_list("pk", flat=True))
         )
         logger.info("Generated mock gremlin response data")
 

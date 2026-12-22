@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import JobStatus, PermissionTypes
@@ -138,25 +139,19 @@ class AnalysisLifecycleService(BaseService):
         corpus_pk: Any | None = None,
         analysis_input_data: dict[str, Any] | None = None,
         request: Any = None,
-        require_corpus_update: bool = False,
     ) -> ServiceResult[Analysis]:
         """Start a document or corpus analysis using the specified analyzer.
 
-        Validates that the caller can READ the target document and/or corpus
-        before dispatching ``process_analyzer``. Returns a unified IDOR-safe
-        failure message ("Resource not found or you do not have permission")
-        when any visibility check fails.
+        A run writes annotations, and for some analyzers references and labels,
+        into the corpus it is given, so the caller needs UPDATE there.
+        **Superusers may instead start one on any corpus they can READ** (the
+        retained admin runner privilege, see
+        docs/permissioning/consolidated_permissioning_guide.md). A document on
+        its own needs READ: those results are private to the analysis, see
+        ``doc_analyzer_task``. A document given with a corpus must be in it.
 
-        When ``require_corpus_update=True`` (and ``corpus_pk`` is provided),
-        the caller must also hold UPDATE on the corpus — required for
-        mutations that write references or publish authority documents into
-        the corpus (e.g. enrichment and authority-crawl analyzers).
-        **Superusers are exempt from this UPDATE requirement** (a retained
-        admin privilege for the superuser-gated enrichment/crawl runner — see
-        docs/permissioning/consolidated_permissioning_guide.md), but are NOT
-        exempt from the READ visibility check above: a superuser still cannot
-        reach a corpus they cannot see (visibility is computed like a normal
-        user).
+        Every failed check returns the same message, whether or not the target
+        exists.
 
         At least one of ``document_pk`` or ``corpus_pk`` MUST be provided —
         ``process_analyzer`` itself enforces this, but the service surfaces
@@ -191,23 +186,15 @@ class AnalysisLifecycleService(BaseService):
             )
             if corpus_obj is None:
                 return ServiceResult.failure(not_found_msg)
-            # Superusers operating the superuser-gated enrichment/crawl runner
-            # may trigger across any corpus they can SEE without holding UPDATE
-            # (a retained admin privilege). The READ visibility check above
-            # still applies — superusers do not bypass visibility — so this
-            # only widens write-trigger access for corpora already visible to
-            # them. Non-superusers must hold UPDATE.
-            #
-            # Forward ``request`` so the UPDATE check shares the Tier-2
-            # permission cache when called from a GraphQL mutation (avoids a
-            # redundant permission DB hit); ``request`` is None for internal
-            # callers, which simply bypasses the cache.
+            if not getattr(user, "is_superuser", False) and not corpus_obj.user_can(
+                user, PermissionTypes.UPDATE, request=request
+            ):
+                return ServiceResult.failure(not_found_msg)
             if (
-                require_corpus_update
-                and not getattr(user, "is_superuser", False)
-                and not corpus_obj.user_can(
-                    user, PermissionTypes.UPDATE, request=request
-                )
+                document_pk is not None
+                and not active_paths(corpus_obj.pk)
+                .filter(document_id=document_pk)
+                .exists()
             ):
                 return ServiceResult.failure(not_found_msg)
 
