@@ -512,7 +512,8 @@ def import_document_for_user(
         logger.error(f"[IMPORT] Error importing document: {e}")
         return ImportResult(document=None, error=f"Import failed due to error: {e}")
 
-    if status in {"created", "updated"}:
+    # A new version keeps the grants of the document it replaces.
+    if status == "created":
         set_permissions_for_obj_to_user(
             effective_user, document, [PermissionTypes.CRUD]
         )

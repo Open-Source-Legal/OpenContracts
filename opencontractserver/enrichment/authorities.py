@@ -35,6 +35,8 @@ from opencontractserver.enrichment.authority_sources import (
     AuthoritySourceRecord,
     SourceRelationship,
 )
+from opencontractserver.shared.services import BaseService
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
 
 logger = logging.getLogger(__name__)
@@ -518,9 +520,13 @@ class AuthorityCorpusBootstrapper:
 
         user = User.objects.get(pk=creator_id)
         if corpus_id is not None:
-            # Visibility-scoped: invisible and nonexistent corpora raise the
-            # same ``Corpus.DoesNotExist`` (no existence oracle).
-            corpus = Corpus.objects.visible_to_user(user).get(pk=corpus_id)
+            # A corpus that is missing, hidden or not the user's to change
+            # raises the same ``Corpus.DoesNotExist``.
+            corpus = BaseService.get_or_none(
+                Corpus, corpus_id, user, PermissionTypes.UPDATE
+            )
+            if corpus is None:
+                raise Corpus.DoesNotExist
             corpus_created = False
         elif corpus_slug is not None:
             corpus, corpus_created = Corpus.objects.get_or_create(
@@ -686,7 +692,6 @@ class AuthorityCorpusBootstrapper:
             IngestionSourceCategory,
         )
         from opencontractserver.shared.utils import sanitize_corpus_filename
-        from opencontractserver.types.enums import PermissionTypes
         from opencontractserver.utils.permissioning import (
             set_permissions_for_obj_to_user,
         )
@@ -767,6 +772,9 @@ class AuthorityCorpusBootstrapper:
             ingestion_metadata=ingestion_metadata,
             skip_if_unchanged=True,
             record_metadata_event=True,
+            # ``bootstrap`` requires UPDATE on the corpus. Its keyed sources are
+            # the bootstrapper's to refresh, whoever imported them last.
+            require_update=False,
         )
 
         # Providers already performed deterministic extraction for gate
@@ -808,7 +816,8 @@ class AuthorityCorpusBootstrapper:
             user=user,
             metadata=record.as_document_metadata(),
         )
-        set_permissions_for_obj_to_user(user, document, [PermissionTypes.CRUD])
+        if status == "created":
+            set_permissions_for_obj_to_user(user, document, [PermissionTypes.CRUD])
         return status, document.id
 
     @staticmethod

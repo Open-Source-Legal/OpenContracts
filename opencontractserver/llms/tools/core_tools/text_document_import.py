@@ -173,14 +173,10 @@ def create_or_update_text_document(
         description=description,
     )
 
-    # Grant CRUD permissions on the new (or new-version) document so the
-    # caller can interact with it from user-facing surfaces. Mirrors
-    # CorpusDocumentService.add_document_to_corpus.
-    set_permissions_for_obj_to_user(
-        user,
-        document,
-        [PermissionTypes.CRUD],
-    )
+    # A new document is the caller's. A new version keeps the grants of the
+    # document it replaces.
+    if status == "created":
+        set_permissions_for_obj_to_user(user, document, [PermissionTypes.CRUD])
 
     return {
         "status": status,
