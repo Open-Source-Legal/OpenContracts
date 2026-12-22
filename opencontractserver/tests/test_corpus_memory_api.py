@@ -176,6 +176,12 @@ class WhoSeesWhat(MemoryTab):
         self.assertEqual(self.see(self.olivia, other)["shared"]["content"], "")
         self.assertFalse(self.see(self.olivia, other)["enabled"])
 
+    def test_a_section_with_nothing_in_it_is_not_shown(self):
+        self.assertEqual(
+            self.see(self.olivia)["shared"]["content"],
+            f"## Collection Patterns\n\n{OLIVIAS_TIP}",
+        )
+
 
 class EditingAMemory(MemoryTab):
     def test_an_edit_to_personal_notes_reaches_only_that_users_agent(self):
@@ -270,6 +276,14 @@ class EditingAMemory(MemoryTab):
         self.edit(self.olivia, whole + "\n- Added", personal=False)
         self.assertEqual(self.shared_memory().count("curation_count"), 1)
         self.assertIn("- Added", self.given_to_agent())
+
+    def test_a_section_missing_after_an_edit_returns_when_it_is_needed(self):
+        self.edit(self.olivia, "- Kept", personal=False)
+        self.share(self.olivia, OLIVIAS_TIP)
+        self.assertEqual(
+            self.given_to_agent(),
+            f"- Kept\n\n## Collection Patterns\n\n{OLIVIAS_TIP}",
+        )
 
     def test_an_edit_based_on_an_old_version_is_refused(self):
         self.share(self.olivia, "- First")

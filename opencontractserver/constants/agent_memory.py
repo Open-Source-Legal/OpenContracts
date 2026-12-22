@@ -56,8 +56,8 @@ PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION: int = 40
 MEMORY_SECTION_COLLECTION_PATTERNS = "Collection Patterns"
 MEMORY_SECTION_QUERY_PATTERNS = "Query Patterns"
 
-# Placeholder text shown in empty memory sections.  Used both in the
-# template and in the "is memory still empty?" check.
+# Placeholder text of an empty memory section in the stored template. It is left
+# out of what people and agents read.
 MEMORY_EMPTY_COLLECTION_PLACEHOLDER = "_No collection patterns recorded yet._"
 MEMORY_EMPTY_QUERY_PLACEHOLDER = "_No query patterns recorded yet._"
 

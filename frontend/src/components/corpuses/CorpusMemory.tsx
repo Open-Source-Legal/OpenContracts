@@ -79,6 +79,11 @@ const MemoryBody = styled.div`
     padding-left: 1.25rem;
   }
 
+  /* Agents separate some entries with a blank line. Space them all alike. */
+  li > p {
+    margin: 0;
+  }
+
   > :first-child {
     margin-top: 0;
   }

@@ -90,6 +90,12 @@ def _build_empty_memory(corpus_id: int) -> str:
 
 
 _FRONTMATTER = re.compile(r"\A---\s*\n.*?\n---\s*\n", flags=re.DOTALL)
+# A section heading with nothing under it but the template's placeholder.
+_EMPTY_SECTION = re.compile(
+    rf"^## .*\n\s*(?:{re.escape(MEMORY_EMPTY_COLLECTION_PLACEHOLDER)}"
+    rf"|{re.escape(MEMORY_EMPTY_QUERY_PLACEHOLDER)})\s*(?=^## |\Z)",
+    flags=re.MULTILINE,
+)
 
 
 def split_frontmatter(content: str) -> tuple[str, str]:
@@ -100,14 +106,11 @@ def split_frontmatter(content: str) -> tuple[str, str]:
 
 
 def memory_text(content: str) -> str:
-    """What a memory says: no frontmatter, and ``""`` while nothing is recorded."""
-    body = split_frontmatter(content)[1].strip()
-    if (
-        MEMORY_EMPTY_COLLECTION_PLACEHOLDER in body
-        and MEMORY_EMPTY_QUERY_PLACEHOLDER in body
-    ):
-        return ""
-    return body
+    """What a memory says, without its frontmatter and its empty sections.
+
+    ``apply_curation`` adds a section back when it has something to put there.
+    """
+    return _EMPTY_SECTION.sub("", split_frontmatter(content)[1]).strip()
 
 
 # ---------------------------------------------------------------------------
