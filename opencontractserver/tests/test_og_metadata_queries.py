@@ -608,6 +608,7 @@ class OGExtractMetadataTestCase(TestCase):
             name="Test Fieldset",
             description="A fieldset for testing",
             creator=cls.user,
+            is_public=True,
         )
 
         cls.extract = Extract.objects.create(
@@ -615,6 +616,7 @@ class OGExtractMetadataTestCase(TestCase):
             corpus=cls.public_corpus,
             fieldset=cls.fieldset,
             creator=cls.user,
+            is_public=True,
         )
 
         # Private corpus with extract

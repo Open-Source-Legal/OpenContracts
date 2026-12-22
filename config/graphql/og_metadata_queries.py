@@ -31,6 +31,7 @@ import logging
 from typing import Annotated
 
 import strawberry
+from django.contrib.auth.models import AnonymousUser
 
 from config.graphql._util import strip_unset
 from config.graphql.og_metadata_types import (
@@ -42,12 +43,24 @@ from config.graphql.og_metadata_types import (
 from config.graphql.ratelimits import graphql_ratelimit
 from config.graphql.user_types import redacted_handle
 from opencontractserver.conversations.models import Conversation
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
+
+
+def _published(model):
+    """Rows a signed-out reader can see. A preview never shows more than that."""
+    return BaseService.filter_visible(model, AnonymousUser())
+
+
+def _primary_key(value):
+    """Accept a relay global ID or a bare primary key."""
+    return from_global_id(value)[1] or value
 
 
 @graphql_ratelimit(key="ip", rate="60/m", group="og_metadata")
@@ -66,9 +79,10 @@ def _resolve_Query_og_corpus_metadata(root, info, user_slug, corpus_slug):
         user = User.objects.get(slug=user_slug)
         # Use annotate to count documents via DocumentPath instead of M2M
         corpus = (
-            Corpus.objects.annotate(doc_count=Count("document_paths"))
+            _published(Corpus)
+            .annotate(doc_count=Count("document_paths"))
             .select_related("creator")
-            .get(creator=user, slug=corpus_slug, is_public=True)
+            .get(creator=user, slug=corpus_slug)
         )
 
         # Build icon URL if available
@@ -109,9 +123,7 @@ def _resolve_Query_og_document_metadata(root, info, user_slug, document_slug):
     User = get_user_model()
     try:
         user = User.objects.get(slug=user_slug)
-        document = Document.objects.get(
-            creator=user, slug=document_slug, is_public=True
-        )
+        document = _published(Document).get(creator=user, slug=document_slug)
 
         # Build icon URL if available
         icon_url = None
@@ -152,19 +164,13 @@ def _resolve_Query_og_document_in_corpus_metadata(
 ):
     """Public OG metadata for document in corpus context - no auth required."""
     from django.contrib.auth import get_user_model
-    from django.contrib.auth.models import AnonymousUser
 
     User = get_user_model()
     try:
         user = User.objects.get(slug=user_slug)
-        corpus = Corpus.objects.get(creator=user, slug=corpus_slug, is_public=True)
-        # Anonymous access (public OG metadata, no auth) — corpus.is_public
-        # is already enforced by the ``Corpus.objects.get(... is_public=True)``
-        # above (load-bearing — without that filter, AnonymousUser would
-        # match any public corpus via the service's READ check). The
-        # ``is_public=True`` doc filter below preserves the document-level
-        # public gate so private documents inside an otherwise-public
-        # corpus remain hidden from the OG endpoint.
+        corpus = _published(Corpus).get(creator=user, slug=corpus_slug)
+        # A document in a public corpus is readable there while it is itself
+        # private. The ``is_public=True`` filter keeps it out of previews.
         document = (
             CorpusDocumentService.get_corpus_documents(
                 user=AnonymousUser(), corpus=corpus
@@ -226,22 +232,14 @@ def _resolve_Query_og_thread_metadata(root, info, user_slug, corpus_slug, thread
     User = get_user_model()
     try:
         user = User.objects.get(slug=user_slug)
-        corpus = Corpus.objects.get(creator=user, slug=corpus_slug, is_public=True)
-
-        # Decode thread ID if base64 encoded (GraphQL relay ID)
-        try:
-            _, pk = from_global_id(thread_id)
-            # from_global_id returns empty strings for invalid base64
-            if not pk:
-                pk = thread_id
-        except Exception:
-            pk = thread_id
+        corpus = _published(Corpus).get(creator=user, slug=corpus_slug)
 
         # Use annotate to avoid N+1 query for message count
         thread = (
-            Conversation.objects.annotate(msg_count=Count("chat_messages"))
+            ConversationService.get_threads_for_corpus(AnonymousUser(), corpus.pk)
+            .annotate(msg_count=Count("chat_messages", distinct=True))
             .select_related("creator")
-            .get(pk=pk, chat_with_corpus=corpus)
+            .get(pk=_primary_key(thread_id))
         )
 
         return OGThreadMetadataType(
@@ -278,32 +276,27 @@ def q_og_thread_metadata(
 @graphql_ratelimit(key="ip", rate="60/m", group="og_metadata")
 def _resolve_Query_og_extract_metadata(root, info, extract_id):
     """Public OG metadata for data extract - no auth required."""
-    from opencontractserver.extracts.models import Extract
+    from opencontractserver.extracts.models import Extract, Fieldset
 
     try:
-        # Decode extract ID if base64 encoded (GraphQL relay ID)
-        try:
-            _, pk = from_global_id(extract_id)
-            # from_global_id returns empty strings for invalid base64
-            if not pk:
-                pk = extract_id
-        except Exception:
-            pk = extract_id
-
-        extract = Extract.objects.select_related("corpus", "fieldset", "creator").get(
-            pk=pk
+        # Signed-out readers have no extract listing to borrow, so this asks
+        # for the flag. The corpus and fieldset are named in the preview too,
+        # and each has to be public on its own.
+        extract = Extract.objects.select_related("corpus", "creator").get(
+            pk=_primary_key(extract_id),
+            is_public=True,
+            corpus__in=_published(Corpus),
         )
-
-        # Extracts inherit corpus visibility. Corpus is nullable
-        # (SET_NULL on delete), so guard against a missing parent.
-        corpus = extract.corpus
-        if corpus is None or not corpus.is_public:
-            return None
+        fieldset = (
+            _published(Fieldset).filter(pk=extract.fieldset_id).first()
+            if extract.fieldset_id
+            else None
+        )
 
         return OGExtractMetadataType(
             name=extract.name,
-            corpus_title=corpus.title,
-            fieldset_name=extract.fieldset.name if extract.fieldset else "Custom",
+            corpus_title=extract.corpus.title if extract.corpus else "",
+            fieldset_name=fieldset.name if fieldset else "Custom",
             creator_name=(
                 (extract.creator.slug or redacted_handle(extract.creator))
                 if extract.creator
