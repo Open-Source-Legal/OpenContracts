@@ -81,7 +81,7 @@ from opencontractserver.constants.mcp import (
     MCP_SCOPED_INSTRUCTIONS,
 )
 
-from .memory import get_corpus_memory, instructions_with_memory
+from .memory import get_corpus_memory, get_my_corpus_notes, instructions_with_memory
 from .resources import (
     get_annotation_resource,
     get_corpus_resource,
@@ -459,6 +459,7 @@ async def _check_per_tool_rate_limit(name: str) -> None:
 TOOL_HANDLERS: dict[str, Callable[..., Any]] = {
     "list_public_corpuses": list_public_corpuses,
     "get_corpus_memory": get_corpus_memory,
+    "get_my_corpus_notes": get_my_corpus_notes,
     "list_documents": list_documents,
     "get_document_text": get_document_text,
     "list_annotations": list_annotations,
@@ -1021,12 +1022,14 @@ def get_resource_template_definitions() -> list[ResourceTemplate]:
     ]
 
 
-# Shared by the global and the scoped definition of ``get_corpus_memory``.
+# Shared by the global and the scoped definitions of the memory tools.
 _MEMORY_TOOL_DETAILS = (
-    "`shared_memory` was written by people who can edit the corpus, for everyone "
-    "who can open it. `personal_memory` is the private notes of the signed-in "
-    "user, and null in an anonymous session. Both are null when memory is off "
-    "for the corpus."
+    "It was written by people who can edit the corpus, for everyone who can open "
+    "it. Null when memory is off for the corpus."
+)
+_NOTES_TOOL_DETAILS = (
+    "Nobody else can read them. Null in an anonymous session and when memory is "
+    "off for the corpus."
 )
 
 
@@ -1070,7 +1073,22 @@ def get_tool_definitions() -> list[Tool]:
         Tool(
             name="get_corpus_memory",
             annotations=ToolAnnotations(read_only_hint=True),
-            description=f"Get the memories of a corpus. {_MEMORY_TOOL_DETAILS}",
+            description=f"Get the shared memory of a corpus. {_MEMORY_TOOL_DETAILS}",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "corpus_slug": {
+                        "type": "string",
+                        "description": "Corpus identifier",
+                    },
+                },
+                "required": ["corpus_slug"],
+            },
+        ),
+        Tool(
+            name="get_my_corpus_notes",
+            annotations=ToolAnnotations(read_only_hint=True),
+            description=f"Get the signed-in user's own private notes on a corpus. {_NOTES_TOOL_DETAILS}",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1339,8 +1357,20 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
             name="get_corpus_memory",
             annotations=ToolAnnotations(read_only_hint=True),
             description=(
-                f"Get the memories of the '{corpus_slug}' corpus. "
+                f"Get the shared memory of the '{corpus_slug}' corpus. "
                 f"{_MEMORY_TOOL_DETAILS}"
+            ),
+            input_schema={
+                "type": "object",
+                "properties": {},
+            },
+        ),
+        Tool(
+            name="get_my_corpus_notes",
+            annotations=ToolAnnotations(read_only_hint=True),
+            description=(
+                f"Get the signed-in user's own private notes on the '{corpus_slug}' corpus. "
+                f"{_NOTES_TOOL_DETAILS}"
             ),
             input_schema={
                 "type": "object",

@@ -27,7 +27,7 @@ from .formatters import (
     format_message_with_replies,
     format_thread_summary,
 )
-from .memory import get_corpus_memory
+from .memory import get_corpus_memory, get_my_corpus_notes
 
 if TYPE_CHECKING:
     from opencontractserver.users.types import UserOrAnonymous
@@ -880,6 +880,9 @@ def get_scoped_tool_handlers(corpus_slug: str) -> dict[str, Callable[..., Any]]:
         # Scoped version: returns info about this specific corpus
         "get_corpus_info": create_scoped_tool_wrapper(get_corpus_info, corpus_slug),
         "get_corpus_memory": create_scoped_tool_wrapper(get_corpus_memory, corpus_slug),
+        "get_my_corpus_notes": create_scoped_tool_wrapper(
+            get_my_corpus_notes, corpus_slug
+        ),
         # These tools have corpus_slug auto-injected
         "list_documents": create_scoped_tool_wrapper(list_documents, corpus_slug),
         "get_document_text": create_scoped_tool_wrapper(get_document_text, corpus_slug),

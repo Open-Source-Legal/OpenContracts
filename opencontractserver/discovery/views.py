@@ -212,7 +212,8 @@ def llms_txt(request: HttpRequest) -> HttpResponse:
         "### Available Tools",
         "",
         "- `list_public_corpuses`: List all public corpuses (paginated, searchable)",
-        "- `get_corpus_memory`: Get a corpus's shared memory and, if signed in, your notes",
+        "- `get_corpus_memory`: Get a corpus's shared memory",
+        "- `get_my_corpus_notes`: Get your own private notes on a corpus, if signed in",
         "- `list_documents`: List documents in a corpus",
         "- `get_document_text`: Get full extracted text from a document",
         "- `list_annotations`: List annotations on a document (filter by page or label)",
@@ -376,8 +377,7 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         (
             "Get what earlier work on a corpus taught: the shared memory its "
-            "editors keep and, in an authenticated session, the signed-in user's "
-            "own private notes."
+            "editors keep."
         ),
         "",
         "Parameters:",
@@ -385,8 +385,19 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         "",
         (
             "Returns: { corpus_slug, memory_enabled, shared_memory: { about, "
-            "content }, personal_memory: { about, content } }. Both memories are "
-            "null when memory is off, and personal_memory is null for an "
+            "content } }. shared_memory is null when memory is off."
+        ),
+        "",
+        "### get_my_corpus_notes",
+        "",
+        "Get the signed-in user's own private notes on a corpus.",
+        "",
+        "Parameters:",
+        "- corpus_slug (string, required): Corpus identifier",
+        "",
+        (
+            "Returns: { corpus_slug, memory_enabled, personal_memory: { about, "
+            "content } }. personal_memory is null when memory is off and for an "
             "anonymous caller."
         ),
         "",

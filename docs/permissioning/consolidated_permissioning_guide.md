@@ -747,7 +747,7 @@ chat the user created that is neither public nor shared
 publish their output (corpus actions, thread replies, research reports) never
 receive it, and none of their tools return it.
 
-An MCP client is the user's own agent, so `get_corpus_memory` gives it the
+An MCP client is the user's own agent, so `get_my_corpus_notes` gives it the
 personal memory of the user whose bearer token it presents, while that user can
 read the corpus. The handshake never carries it. The client is told not to repeat
 it where others can read. An anonymous caller receives the shared memory of a
