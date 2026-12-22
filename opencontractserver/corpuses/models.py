@@ -436,10 +436,6 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             ("comment_corpus", "comment corpus"),
         )
         indexes = [
-            django.db.models.Index(fields=["title"]),
-            django.db.models.Index(fields=["label_set"]),
-            django.db.models.Index(fields=["creator"]),
-            django.db.models.Index(fields=["user_lock"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
             django.db.models.Index(fields=["creator", "is_personal"]),
@@ -1997,7 +1993,6 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
         ordering = ("name",)
         indexes = [
             django.db.models.Index(fields=["corpus", "name"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["corpus", "parent"]),
         ]
         constraints = [
@@ -2622,8 +2617,6 @@ class CorpusVote(BaseOCModel):
         )
         indexes = [
             django.db.models.Index(fields=["corpus", "vote_type"]),
-            django.db.models.Index(fields=["creator"]),
-            django.db.models.Index(fields=["session_key"]),
         ]
 
     corpus = django.db.models.ForeignKey(
@@ -2756,12 +2749,6 @@ class Artifact(BaseOCModel):
     # inheritance, so it is not Artifact-specific plumbing), so it stays
     # present but inert; application code (service / GraphQL / frontend) does
     # not read or set it.
-
-    class Meta:
-        indexes = [
-            django.db.models.Index(fields=["corpus"]),
-            django.db.models.Index(fields=["slug"]),
-        ]
 
     def __str__(self) -> str:
         return f"Artifact({self.template}) {self.slug}"

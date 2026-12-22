@@ -77,10 +77,6 @@ class WorkerAccount(models.Model):
 
     class Meta:
         ordering = ["-created"]
-        indexes = [
-            models.Index(fields=["name"]),
-            models.Index(fields=["is_active"]),
-        ]
 
     def __str__(self) -> str:
         status = "active" if self.is_active else "inactive"
@@ -366,7 +362,6 @@ class WorkerDocumentUpload(models.Model):
         indexes = [
             models.Index(fields=["status", "created"]),
             models.Index(fields=["corpus", "status"]),
-            models.Index(fields=["corpus_access_token"]),
         ]
 
     def __str__(self) -> str:

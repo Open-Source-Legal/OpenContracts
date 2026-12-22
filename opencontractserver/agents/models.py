@@ -370,7 +370,6 @@ class AgentActionResult(BaseOCModel):
         ordering = ["-started_at"]
         indexes = [
             models.Index(fields=["corpus_action", "document"]),
-            models.Index(fields=["status"]),
             models.Index(fields=["started_at"]),
             # Index for thread-based queries
             models.Index(fields=["corpus_action", "triggering_conversation"]),
