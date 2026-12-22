@@ -13,10 +13,16 @@ from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.conversations.models import UserReputation
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import PipelineSettings
+from opencontractserver.corpuses.services import (
+    CorpusService,
+    DocumentLifecycleService,
+)
+from opencontractserver.documents.models import DocumentPath, PipelineSettings
 from opencontractserver.tests.helpers import execute_as
+from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 PARSER = "opencontractserver.pipeline.parsers.llamaparse_parser.LlamaParseParser"
 
@@ -124,6 +130,67 @@ class SortKeyTests(ReadSurfaceCase):
         self.assertEqual(self.texts(query, "title", "title"), ["A", "B"])
         for key in ("creator__email", "-creator__email"):
             self.assertEqual(self.texts(query, key, "title"), ["B", "A"])
+
+
+class TrashTests(ReadSurfaceCase):
+    QUERY = """query ($id: ID!) {
+        deletedDocumentsInCorpus(corpusId: $id) { document { title } }
+    }"""
+
+    def setUp(self):
+        super().setUp()
+        self.document = self.upload()
+        self.corpus.remove_document(document=self.document, user=self.owner)
+        self.path = DocumentPath.objects.get(document=self.document, is_current=True)
+
+    def listed(self, user):
+        return len(
+            execute_as(user, self.QUERY, id=self.corpus_id)["deletedDocumentsInCorpus"]
+        )
+
+    def test_trash_lists_documents_the_viewer_can_read(self):
+        self.assertEqual(self.listed(self.owner), 1)
+        self.assertEqual(self.listed(self.reader), 0)
+        self.assertEqual(self.listed(AnonymousUser()), 0)
+        set_permissions_for_obj_to_user(self.reader, self.document, [P.READ])
+        self.assertEqual(self.listed(self.reader), 1)
+
+    def test_restore_follows_the_same_rule(self):
+        set_permissions_for_obj_to_user(self.reader, self.corpus, [P.CRUD])
+        restore = DocumentLifecycleService.restore_document
+        self.assertFalse(restore(self.reader, self.path)[0])
+        set_permissions_for_obj_to_user(self.reader, self.document, [P.READ])
+        self.assertTrue(restore(User.objects.get(pk=self.reader.pk), self.path)[0])
+
+
+class DescriptionHistoryTests(ReadSurfaceCase):
+    def test_corpus_read_covers_the_current_description_only(self):
+        private = Corpus.objects.create(title="Draft", creator=self.owner)
+        for body in ("First draft", "Final text"):
+            with self.captureOnCommitCallbacks(execute=True):
+                CorpusService.update_description(self.owner, private, body)
+        private.refresh_from_db()
+        private.is_public = True
+        private.save()
+        query = """query ($id: ID!) {
+            corpus(id: $id) { descriptionRevisions { version snapshot } }
+        }"""
+        for user, expected in (
+            (self.owner, [(2, "Final text"), (1, "First draft")]),
+            (self.reader, [(2, "Final text")]),
+            (AnonymousUser(), [(2, "Final text")]),
+        ):
+            with self.subTest(user=user):
+                corpus = execute_as(
+                    user, query, id=to_global_id("CorpusType", private.pk)
+                )["corpus"]
+                self.assertEqual(
+                    [
+                        (row["version"], row["snapshot"])
+                        for row in corpus["descriptionRevisions"]
+                    ],
+                    expected,
+                )
 
 
 class ProfileFieldTests(ReadSurfaceCase):

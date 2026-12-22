@@ -1,4 +1,5 @@
 - **More read paths go through the services.**
+  - Trash and corpus description history need READ on the document itself, like all version history (`corpuses/services/lifecycle.py`, `config/graphql/corpus_types.py`). Restoring from trash does too.
   - Link previews show what a signed-out reader can open (`config/graphql/og_metadata_queries.py`). An extract preview needs the extract and its corpus to be public.
   - Leaderboards, badges and reputation follow profile and corpus visibility (`config/graphql/social_queries.py`, `badges/services/badge_service.py`).
   - `UserType`: headline, about, links and `dateJoined` follow the profile's visibility, and `dateJoined` is now nullable. `isStaff`, `isSuperuser` and the preference fields report the viewer's own values only.

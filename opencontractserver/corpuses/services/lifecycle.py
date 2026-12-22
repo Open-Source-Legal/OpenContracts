@@ -27,6 +27,7 @@ from opencontractserver.corpuses.services.corpus_documents import (
 )
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
@@ -65,25 +66,11 @@ class DocumentLifecycleService(BaseService):
             QuerySet of DocumentPath records with is_deleted=True
 
         Permissions:
-            Requires corpus READ permission
+            Requires corpus READ and, as for any history, document READ
         """
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import DocumentPath
-
-        try:
-            corpus = Corpus.objects.get(id=corpus_id)
-        except Corpus.DoesNotExist:
-            return DocumentPath.objects.none()
-
-        if not access.can_read_contents(user, corpus, request=request):
-            return DocumentPath.objects.none()
-
         return (
-            DocumentPath.objects.filter(
-                corpus_id=corpus_id,
-                is_current=True,
-                is_deleted=True,
-            )
+            access.readable_paths(user, corpus_id, history=True)
+            .filter(is_current=True, is_deleted=True)
             .select_related("document", "folder", "document__creator")
             .order_by("-modified")
         )
@@ -182,12 +169,18 @@ class DocumentLifecycleService(BaseService):
             (success, error_message)
 
         Permissions:
-            Requires corpus UPDATE permission
+            Requires corpus UPDATE and document READ, so what can be restored
+            is what ``get_deleted_documents`` lists
         """
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not access.can_change_contents(user, document_path.corpus, request=request):
+        if not (
+            access.can_change_contents(user, document_path.corpus, request=request)
+            and cls.user_has(
+                document_path.document, user, PermissionTypes.READ, request=request
+            )
+        ):
             return (
                 False,
                 "You do not have permission to restore documents in this corpus",
