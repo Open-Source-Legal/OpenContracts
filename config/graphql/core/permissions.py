@@ -14,11 +14,13 @@ import strawberry
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
+from config.graphql.core.pages import listed_with
 from config.graphql.permissioning.permission_annotator.middleware import (
     get_permissions_for_user_on_model_in_app,
 )
 from opencontractserver.shared.grant_cache import GrantSnapshot
 from opencontractserver.shared.prefetch_attrs import (
+    load_permission_prefetches,
     permission_prefetch,
 )
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
@@ -162,7 +164,6 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
             try:
                 model_permissions = _annotations_for_model(info, instance)
 
-                this_user_group_ids = model_permissions.get("this_user_group_ids", [])
                 this_model_permission_id_map = model_permissions.get(
                     "this_model_permission_id_map", {}
                 )
@@ -177,21 +178,13 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
                 # exercising this branch.
                 can_publish_model_type = model_permissions.get("can_publish", False)
 
-                # Prefer per-user prefetch (set by _apply_document_prefetches);
-                # ``.filter()`` on the related manager bypasses the cache.
+                # Grants are loaded once for all the rows listed with this one,
+                # unless the queryset prefetched them already.
+                load_permission_prefetches(listed_with(instance), user)
                 this_user_perms = permission_prefetch(instance, user.id)
-                if this_user_perms is None:
-                    this_user_perms = getattr(
-                        instance, f"{model_name}userobjectpermission_set"
-                    ).filter(user_id=user.id)
-
                 this_users_group_perms = permission_prefetch(
                     instance, user.id, groups=True
                 )
-                if this_users_group_perms is None:
-                    this_users_group_perms = getattr(
-                        instance, f"{model_name}groupobjectpermission_set"
-                    ).filter(group_id__in=this_user_group_ids)
 
                 for rows, source in (
                     (this_user_perms, "this_user_perm"),
