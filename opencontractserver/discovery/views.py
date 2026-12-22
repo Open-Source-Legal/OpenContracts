@@ -212,8 +212,7 @@ def llms_txt(request: HttpRequest) -> HttpResponse:
         "### Available Tools",
         "",
         "- `list_public_corpuses`: List all public corpuses (paginated, searchable)",
-        "- `get_corpus_memory`: Get the shared memory of a corpus and, when "
-        "signed in, your own notes on it",
+        "- `get_corpus_memory`: Get a corpus's shared memory and, if signed in, your notes",
         "- `list_documents`: List documents in a corpus",
         "- `get_document_text`: Get full extracted text from a document",
         "- `list_annotations`: List annotations on a document (filter by page or label)",
