@@ -455,10 +455,14 @@ PostgreSQL enforces Rule I1 with `one_corpus_per_document`. All paths for a docu
 
 **Before applying documents migration 0047**, run `python manage.py check_document_isolation` on the target database. It reads paths and reports document IDs and corpus IDs. A nonzero result requires operator review. The migration repeats the check and stops on conflicts without altering any records. Resolve each conflict with the data owners, preserve history, then rerun the check. PostgreSQL must allow installing `btree_gist` or have it installed already. Schedule the migration for a maintenance window on large tables because PostgreSQL builds and validates the exclusion index under a table lock.
 
-Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public. A private transition preserves any legacy document still in a public corpus.
+Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public.
+
+Closing a corpus also closes the earlier versions, trash, extracts and analyses in it, and preserves any legacy document still in a public corpus. Label sets, fieldsets and analyzers keep their flag, because other corpuses can use them. So do annotations and relationships: no access rule reads their flag, access comes from the document, the corpus and the analysis or extract that made them. Publishing the corpus again opens its current documents only; earlier versions stay private.
+
+A document moved to the trash of a public corpus becomes private, and public again when it is restored. `python manage.py reconcile_corpus_visibility` lists rows that earlier releases left public, and closes them with `--apply`. Its docstring says what it can't tell apart.
 
 **Implementation**:
-- `Corpus._propagate_public_status_to_documents()` in `opencontractserver/corpuses/models.py`
+- `CorpusVisibilityService` in `opencontractserver/corpuses/services/visibility.py`, called by `Corpus.save()`
 - `import_document()` in `opencontractserver/documents/versioning.py` starts a version with the corpus's visibility
 - `Corpus.add_document()` sets `is_public=self.is_public or source_doc.is_public`
 
@@ -2828,7 +2832,7 @@ When you add a new model whose rows must be permission-filtered, work through th
 Authorization checks answer "may this user do X to this object." *Fetching* the right objects for a user is the job of the service layer, and request-context code should go through it rather than composing `visible_to_user` filters by hand:
 
 - **`DocumentService`** (`opencontractserver/documents/document_service.py`) — the single source of truth for document-level operations: creation, quota, lifecycle, document-level permissions, and standalone single-document lookup. Use it when the document is the noun and corpus context is incidental.
-- **The `opencontractserver/corpuses/services/` package** — the single source of truth for corpus-scoped operations: "give me X inside corpus Y for user Z" (issue #1716 split the former `CorpusObjsService` monolith into segmented services). Import the specific service from `opencontractserver.corpuses.services`: `CorpusDocumentService` (document-in-corpus reads/writes + membership: `get_corpus_documents`, `get_corpus_documents_visible_to_user`, `get_corpus_document_by_slug`, `get_corpus_document_by_id`, `is_document_in_corpus`, CAML articles), `FolderCRUDService` (folder CRUD, tree, search), `FolderDocumentService` (document-in-folder placement), `DocumentLifecycleService` (soft-delete/restore/trash), `CorpusPathService` (`DocumentPath` disambiguation internals), and `CorpusService` (Corpus-row CRUD: delete, visibility, description versioning).
+- **The `opencontractserver/corpuses/services/` package** — the single source of truth for corpus-scoped operations: "give me X inside corpus Y for user Z" (issue #1716 split the former `CorpusObjsService` monolith into segmented services). Import the specific service from `opencontractserver.corpuses.services`: `CorpusDocumentService` (document-in-corpus reads/writes + membership: `get_corpus_documents`, `get_corpus_documents_visible_to_user`, `get_corpus_document_by_slug`, `get_corpus_document_by_id`, `is_document_in_corpus`, CAML articles), `FolderCRUDService` (folder CRUD, tree, search), `FolderDocumentService` (document-in-folder placement), `DocumentLifecycleService` (soft-delete/restore/trash), `CorpusPathService` (`DocumentPath` disambiguation internals), `CorpusVisibilityService` (what follows the public flag), and `CorpusService` (Corpus-row CRUD: delete, visibility, forks, slug lookup, description versioning).
 
 #### Corpus document access
 
