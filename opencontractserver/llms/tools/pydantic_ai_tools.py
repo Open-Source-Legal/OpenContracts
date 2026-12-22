@@ -35,6 +35,7 @@ from opencontractserver.llms.exceptions import ToolConfirmationRequired
 from opencontractserver.llms.history_processors import InRunShrinkEvent
 from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -211,6 +212,9 @@ async def _check_target_permissions(
     service-owned write gates. ask_document retains its corpus/group selection.
     Graph-navigation aliases and analysis/extract selectors also remain
     service-owned. Thread reads and posting use model READ.
+
+    An unattended run (``deps.run_scope``) is further held to its own corpus,
+    moderation targets included.
     """
     from asgiref.sync import sync_to_async
 
@@ -244,6 +248,46 @@ async def _check_target_permissions(
             not BaseService.user_has(row, user, PermissionTypes.CRUD) for row in rows
         ):
             raise PermissionError(f"WRITE denied for selected {model.__name__} target")
+
+    scope = getattr(ctx.deps, "run_scope", None)
+    if (
+        scope is not None
+        and parameters.get("corpus_group")
+        and not scope.is_installers_own
+    ):
+        raise PermissionError("This run is limited to its own corpus")
+
+    def require_scope(model, ids):
+        if scope is not None and not scope.covers(model, ids):
+            raise PermissionError(
+                f"Selected {model.__name__} target is outside this run's corpus"
+            )
+
+    def selected_ids(names):
+        ids: set[int] = set()
+        for name in names:
+            value = parameters.get(name)
+            if value is not None:
+                ids.update(
+                    int(pk)
+                    for pk in (value if isinstance(value, (list, tuple)) else [value])
+                )
+        return ids
+
+    if scope is not None:
+        # The model checks below leave some tools to their services. None of
+        # those services know the run is confined, so ask here for every tool.
+        for model, id_parameters in (
+            (Document, ("document_id", "document_ids", "target_document_id")),
+            (Corpus, ("corpus_id",)),
+            (Annotation, ("annotation_id", "annotation_ids")),
+            (Note, ("note_id",)),
+            (Conversation, ("thread_id",)),
+            (ChatMessage, ("message_id",)),
+        ):
+            ids = selected_ids(id_parameters)
+            if ids:
+                await sync_to_async(require_scope)(model, ids)
 
     targets: list[tuple[Any, tuple[str, ...], int | None]] = [
         (Document, ("document_id",), getattr(ctx.deps, "document_id", None)),
@@ -286,18 +330,13 @@ async def _check_target_permissions(
             )
         ):
             continue  # These tools own scoped selection and denial results.
-        ids: set[int] = set()
-        for name in names:
-            value = parameters.get(name)
-            if value is not None:
-                ids.update(
-                    int(pk)
-                    for pk in (value if isinstance(value, (list, tuple)) else [value])
-                )
+        ids = selected_ids(names)
         # Bound context already passed its existing READ/WRITE rules.
         if admitted_id is not None:
             ids.discard(admitted_id)
         if ids:
+            if scope is not None and names == ("entity_id",):
+                await sync_to_async(require_scope)(model, ids)
             await sync_to_async(require_targets)(model, ids)
 
 
@@ -418,6 +457,12 @@ class PydanticAIDependencies(BaseModel):
     skip_approval_gate: bool = Field(
         default=False,
         description="If True, skip approval prompts for all tools in this agent",
+    )
+
+    # Set for unattended runs only. Confines the tools to the triggering corpus.
+    run_scope: Optional[RunScope] = Field(
+        default=None,
+        description="What an unattended run may reach; None for a user's own chat",
     )
 
     # Per-agent tool output truncation limit.  Populated from

@@ -734,9 +734,8 @@ and slot into the standard registry alongside notes, summaries, and annotations.
   filtered out for standalone documents.
 - `start_extract` and `start_analysis` are gated by the standard approval
   flow (`requires_approval=True`) and require WRITE permission on the
-  corpus (`requires_write_permission=True`). In an agent-based
-  `CorpusAction`, list them under `pre_authorized_tools` to skip the
-  approval prompt.
+  corpus (`requires_write_permission=True`). See
+  [unattended runs](#unattended-runs) for agent-based `CorpusAction`s.
 - Document scope follows the agent context:
     - **Corpus agent**: omitting `document_ids` runs on the full corpus.
     - **Document agent**: omitting `document_ids` runs on the current
@@ -786,9 +785,26 @@ CorpusAction.objects.create(
     trigger=CorpusActionTrigger.ADD_DOCUMENT,
     agent_config=my_agent_config,           # or task_instructions=...
     task_instructions="If this is an MSA, run the MSA extract.",
-    pre_authorized_tools=["start_extract"], # skips approval for this tool
+    pre_authorized_tools=["start_extract"], # runs without an approval prompt
 )
 ```
+
+##### Unattended runs
+
+An agent-based `CorpusAction` runs with nobody there to answer an approval
+prompt, and everyone who can read the corpus sees its answer.
+
+- A tool that needs approval is offered only if it was authorized in advance.
+  `pre_authorized_tools` lists those tools. When the list is empty, configuring
+  the tool on the action authorizes it, except for the tools that the agent
+  lists in `permission_required_tools`.
+  (`shared/services/authorization/corpus_actions.py::runnable_tools`)
+- The run stays in its corpus. Targets outside it are refused, and annotations
+  and notes must be readable by the person who set up the action.
+  (`RunScope` in the same module)
+- Tools that answer from everything the acting user can see, listed in
+  `constants/tools.py::ACTOR_SCOPED_TOOLS`, are left out unless the person who
+  triggered the run also set up the action.
 
 #### Framework-Specific Tools
 

@@ -314,8 +314,9 @@ class UnifiedAgentFactory:
         # Extract deps-specific kwargs that shouldn't go to AgentConfig
         # These are passed directly to the agent's create method
         deps_kwargs: dict[str, Any] = {}
-        if "skip_approval_gate" in kwargs:
-            deps_kwargs["skip_approval_gate"] = kwargs.pop("skip_approval_gate")
+        for name in ("skip_approval_gate", "run_scope"):
+            if name in kwargs:
+                deps_kwargs[name] = kwargs.pop(name)
 
         # Extract create-specific kwargs that control tool selection mode.
         # restrict_tool_names: when provided, the agent is restricted to ONLY
@@ -549,8 +550,9 @@ class UnifiedAgentFactory:
         # Extract deps-specific kwargs that shouldn't go to AgentConfig
         # These are passed directly to the agent's create method
         deps_kwargs: dict[str, Any] = {}
-        if "skip_approval_gate" in kwargs:
-            deps_kwargs["skip_approval_gate"] = kwargs.pop("skip_approval_gate")
+        for name in ("skip_approval_gate", "run_scope"):
+            if name in kwargs:
+                deps_kwargs[name] = kwargs.pop(name)
 
         # Mirror the document path: ``restrict_tool_names`` constrains the
         # final tool set to just the named tools (used by deep-research and

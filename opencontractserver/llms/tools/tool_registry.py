@@ -1441,6 +1441,11 @@ def get_moderation_tool_names() -> list[str]:
 # Alias for backwards compatibility
 TOOL_REGISTRY = AVAILABLE_TOOLS
 
+# Names of the registry tools that stop for a person's approval.
+TOOLS_REQUIRING_APPROVAL = frozenset(
+    tool.name for tool in AVAILABLE_TOOLS if tool.requires_approval
+)
+
 
 # =============================================================================
 # TOOL FUNCTION REGISTRY — maps tool names to implementations
