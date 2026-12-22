@@ -14,10 +14,13 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from opencontractserver.users.models import Auth0APIToken
+
+User = get_user_model()
 
 
 def _reload_users_tasks():
@@ -124,3 +127,21 @@ class GetNewAuth0TokenTaskTests(TestCase):
         _, kwargs = mock_get.call_args
         headers = kwargs.get("headers", {})
         self.assertEqual(headers.get("Authorization"), "Bearer bearer-token-xyz")
+
+    def test_a_profile_without_every_field_is_still_applied(self):
+        # Email and password sign-ups have no given or family name.
+        user = User.objects.create_user(username="auth0|new", name="Kept")
+        profile = {"email": "new@example.com", "email_verified": False}
+        self.users_tasks.apply_data_to_user(profile, user.username)
+        user.refresh_from_db()
+        self.assertTrue(user.synced)
+        self.assertFalse(user.is_active)
+        self.assertEqual((user.email, user.name), ("new@example.com", "Kept"))
+
+    def test_an_error_response_leaves_the_account_to_the_next_sync(self):
+        user = User.objects.create_user(username="auth0|later")
+        error = {"statusCode": 404, "error": "Not Found"}
+        self.users_tasks.apply_data_to_user(error, user.username)
+        user.refresh_from_db()
+        self.assertFalse(user.synced)
+        self.assertTrue(user.is_active)

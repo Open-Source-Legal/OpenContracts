@@ -1,0 +1,1 @@
+- **Auth0 profile sync** applies profiles without optional name fields, needs a verified email, and leaves the account for the next sync when Auth0 returns an error (`users/tasks.py`).

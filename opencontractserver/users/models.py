@@ -169,6 +169,10 @@ class User(PermissionStateMixin, AbstractUser):
         "First login", default=timezone.now
     )
     last_ip = django.db.models.CharField("Last IP Address", blank=True, max_length=255)
+    # Locally signed API tokens issued before this moment are no longer accepted.
+    password_changed_at = django.db.models.DateTimeField(
+        "Last password change", blank=True, null=True, editable=False
+    )
 
     # Slug for public/profile URLs (case-sensitive)
     slug = django.db.models.CharField(
@@ -282,6 +286,14 @@ class User(PermissionStateMixin, AbstractUser):
         return reverse("users:detail", kwargs={"username": self.username})
 
     def save(self, *args: Any, **kwargs: Any) -> None:
+        # ``set_password`` leaves the raw value here until the row is saved.
+        if getattr(self, "_password", None) is not None and not self._state.adding:
+            self.password_changed_at = timezone.now()
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {
+                    *kwargs["update_fields"],
+                    "password_changed_at",
+                }
         update_fields = kwargs.get("update_fields")
 
         # ── Step 1: pre-compute handle (without saving) ──────────────────────
