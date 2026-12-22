@@ -24,6 +24,7 @@ from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.slug_utils import generate_unique_slug, sanitize_slug
 from opencontractserver.shared.utils import calc_oc_file_path
+from opencontractserver.utils.logging import is_sensitive_key
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser
@@ -1352,6 +1353,12 @@ class PipelineSettings(django.db.models.Model):
             raise ValidationError(
                 "PipelineSettings is a singleton. Use PipelineSettings.get_instance() instead."
             )
+        if self.store_parser_credentials() and kwargs.get("update_fields"):
+            kwargs["update_fields"] = {
+                *kwargs["update_fields"],
+                "parser_kwargs",
+                "encrypted_secrets",
+            }
         super().save(*args, **kwargs)
         # Eagerly invalidate cache after save for immediate consistency
         # (required in autocommit mode and Django TestCase which never commits).
@@ -1398,9 +1405,12 @@ class PipelineSettings(django.db.models.Model):
         Returns:
             PipelineSettings: The singleton instance.
         """
-        from django.conf import settings as django_settings
         from django.core.cache import cache
         from django.db import transaction
+
+        from opencontractserver.documents._pipeline_settings_seed import (
+            singleton_defaults,
+        )
 
         # Try cache first (if enabled)
         if use_cache:
@@ -1413,37 +1423,7 @@ class PipelineSettings(django.db.models.Model):
         with transaction.atomic():
             instance, created = cls.objects.select_related("modified_by").get_or_create(
                 pk=1,
-                defaults={
-                    "preferred_parsers": getattr(
-                        django_settings, "PREFERRED_PARSERS", {}
-                    ),
-                    "preferred_embedders": getattr(
-                        django_settings, "PREFERRED_EMBEDDERS", {}
-                    ),
-                    "preferred_thumbnailers": {},  # No default in Django settings
-                    "preferred_enrichers": getattr(
-                        django_settings, "PREFERRED_ENRICHERS", {}
-                    ),
-                    "parser_kwargs": getattr(django_settings, "PARSER_KWARGS", {}),
-                    "component_settings": getattr(
-                        django_settings, "PIPELINE_SETTINGS", {}
-                    ),
-                    "default_embedder": getattr(
-                        django_settings, "DEFAULT_EMBEDDER", ""
-                    ),
-                    "default_reranker": getattr(
-                        django_settings, "DEFAULT_RERANKER", ""
-                    ),
-                    "default_file_converter": getattr(
-                        django_settings, "DEFAULT_FILE_CONVERTER", ""
-                    )
-                    or "",
-                    # ``DEFAULT_LLM`` may be explicitly set to ``None`` (e.g. in
-                    # tests exercising the legacy fallback). Coerce to "" so the
-                    # NOT NULL ``default_llm`` column is never given a null value;
-                    # an empty string already means "fall back to Django default".
-                    "default_llm": getattr(django_settings, "DEFAULT_LLM", "") or "",
-                },
+                defaults=singleton_defaults(),
             )
 
         # Cache the instance
@@ -1570,6 +1550,33 @@ class PipelineSettings(django.db.models.Model):
                 type(configured).__name__,
             )
         return []
+
+    def store_parser_credentials(self, *, overwrite: bool = False) -> bool:
+        """Move credentials out of ``parser_kwargs`` into the encrypted store.
+
+        ``parser_kwargs`` is readable configuration, and deployments seed it
+        from Django settings that carry API keys. ``get_parser_kwargs`` merges
+        both, so parsers see no difference. A credential stored already is kept
+        unless ``overwrite`` is set. Returns whether anything moved.
+        """
+        moved = False
+        # Rebuilt, not edited: the value can be the Django setting itself.
+        parser_kwargs = {}
+        for path, values in (self.parser_kwargs or {}).items():
+            found = {
+                name: value
+                for name, value in (values if isinstance(values, dict) else {}).items()
+                if value and is_sensitive_key(name)
+            }
+            if found:
+                moved = True
+                stored = {} if overwrite else self.get_component_secrets(path)
+                self.update_secrets(path, {**found, **stored})
+                values = {**values, **dict.fromkeys(found, "")}
+            parser_kwargs[path] = values
+        if moved:
+            self.parser_kwargs = parser_kwargs
+        return moved
 
     def get_parser_kwargs(self, parser_class_path: str) -> dict:
         """

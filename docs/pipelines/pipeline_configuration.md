@@ -6,6 +6,8 @@ This guide covers how to configure the document processing pipeline in OpenContr
 
 OpenContracts uses a **database-backed configuration system** for pipeline settings. This allows superusers to change parsers, embedders, and thumbnailers at runtime without code deployment.
 
+Any signed-in user can read the settings, without credentials: secret values are never returned, and sensitive entries in `parser_kwargs` are masked (`config/graphql/pipeline_types.py::pipeline_settings_payload`). A component given by its full path is imported only from the `opencontractserver` package, unless its module is loaded already (`pipeline/utils.py::get_component_by_name`).
+
 The configuration is stored in a singleton `PipelineSettings` model that tracks:
 - **Preferred parsers** per MIME type
 - **Preferred embedders** per MIME type

@@ -1,1 +1,2 @@
 - **Auth0 profile sync** applies profiles without optional name fields, needs a verified email, and leaves the account for the next sync when Auth0 returns an error (`users/tasks.py`).
+- Pipeline components are imported from the `opencontractserver` package, or used when their module is loaded already (`pipeline/utils.py`).

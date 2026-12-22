@@ -17,6 +17,8 @@ from typing import Any
 from django.conf import settings as django_settings
 from django.core.management.base import BaseCommand, CommandError
 
+from opencontractserver.utils.logging import redact_sensitive_kwargs
+
 logger = logging.getLogger(__name__)
 
 
@@ -530,8 +532,13 @@ class Command(BaseCommand):
                 )
                 if verbose:
                     self.stdout.write(f"  {db_field}:")
-                    self.stdout.write(f"    Current: {current_value}")
-                    self.stdout.write(f"    New:     {new_value}")
+                    for label, value in (
+                        ("Current", current_value),
+                        ("New", new_value),
+                    ):
+                        if isinstance(value, dict):
+                            value = redact_sensitive_kwargs(value)
+                        self.stdout.write(f"    {label}: {value}")
 
                 if not dry_run:
                     setattr(pipeline_settings, db_field, new_value)
@@ -539,8 +546,11 @@ class Command(BaseCommand):
                 if verbose:
                     self.stdout.write(f"  {db_field}: unchanged")
 
-        if not dry_run and changes:
-            pipeline_settings.save()
+        if not dry_run:
+            # Only an explicit sync replaces credentials that are stored already.
+            moved = pipeline_settings.store_parser_credentials(overwrite=not init_only)
+            if changes or moved:
+                pipeline_settings.save()
 
         # Print summary
         self.stdout.write("\n" + "=" * 70)
