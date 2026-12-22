@@ -86,7 +86,7 @@ interface NotificationActor {
 /**
  * Structure of notification update messages received from the consumer.
  */
-interface NotificationUpdateMessage {
+export interface NotificationUpdateMessage {
   type: NotificationMessageType;
   user_id?: string;
   session_id?: string;
@@ -215,7 +215,7 @@ export function useNotificationWebSocket(
   );
 
   const { isConnected, isAuthenticated, sessionId, send, reconnect } =
-    useNotificationConnection<NotificationUpdateMessage>({
+    useNotificationConnection({
       enabled,
       heartbeatInterval,
       onOpen: clearRecent,

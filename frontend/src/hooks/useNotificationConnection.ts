@@ -10,6 +10,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getNotificationUpdatesWebSocket } from "../components/chat/get_websockets";
 import { useNetworkStatus } from "./useNetworkStatus";
+import type { NotificationUpdateMessage } from "./useNotificationWebSocket";
 import { useWebSocketAuth } from "./useWebSocketAuth";
 
 export const PING_FRAME = JSON.stringify({ type: "ping" });
@@ -22,12 +23,12 @@ interface NotificationConnection {
   reconnect: () => void;
 }
 
-interface Listener<Message> {
+interface Listener {
   onOpen: () => void;
-  onMessage: (message: Message) => void;
+  onMessage: (message: NotificationUpdateMessage) => void;
 }
 
-interface Options<Message> extends Listener<Message> {
+interface Options extends Listener {
   enabled: boolean;
   /** Ping interval in ms. The owner's value applies. */
   heartbeatInterval: number;
@@ -41,7 +42,7 @@ const OFFLINE: NotificationConnection = {
   reconnect: () => {},
 };
 
-type Member = { current: Listener<any> };
+type Member = { current: Listener };
 
 let members: Member[] = [];
 let connection = OFFLINE;
@@ -72,7 +73,7 @@ const join = (member: Member) => {
 };
 
 /** Tell every listener. An error in one must not keep the message from others. */
-const tellAll = (tell: (listener: Listener<any>) => void) =>
+const tellAll = (tell: (listener: Listener) => void) =>
   members.forEach(({ current }) => {
     try {
       tell(current);
@@ -81,12 +82,12 @@ const tellAll = (tell: (listener: Listener<any>) => void) =>
     }
   });
 
-export function useNotificationConnection<Message extends { type: string }>({
+export function useNotificationConnection({
   enabled,
   heartbeatInterval,
   onOpen,
   onMessage,
-}: Options<Message>): NotificationConnection {
+}: Options): NotificationConnection {
   const listener = useRef({ onOpen, onMessage });
   useEffect(() => {
     listener.current = { onOpen, onMessage };
@@ -106,7 +107,7 @@ export function useNotificationConnection<Message extends { type: string }>({
     requireAuth: true,
     onOpen: () => tellAll((member) => member.onOpen()),
     onMessage: (event) => {
-      let message: Message & { session_id?: string };
+      let message: NotificationUpdateMessage;
       try {
         message = JSON.parse(event.data);
       } catch (e) {
