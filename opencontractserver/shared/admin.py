@@ -1,11 +1,11 @@
-"""Guardian's admin rules and forms, with the shared grant-write lifetime."""
+"""Walls admin rules and forms, with the shared grant-write lifetime."""
 
-from guardian.admin import (
+from walls.admin import (
     AdminGroupObjectPermissionsForm,
     AdminUserObjectPermissionsForm,
 )
-from guardian.admin import GuardedModelAdmin as GuardianModelAdmin
-from guardian.forms import BaseObjectPermissionsForm
+from walls.admin import GuardedModelAdmin as WallsGuardedModelAdmin
+from walls.forms import BaseObjectPermissionsForm
 
 from opencontractserver.shared.grant_cache import permission_grant_change
 
@@ -29,8 +29,8 @@ class _GroupPermissionsForm(_ObjectPermissionsForm, AdminGroupObjectPermissionsF
     pass
 
 
-class GuardedModelAdmin(GuardianModelAdmin):
-    """Keep Guardian admission, querysets, choices and widgets at their owner."""
+class GuardedModelAdmin(WallsGuardedModelAdmin):
+    """Keep Walls admission, querysets, choices and widgets at their owner."""
 
     def get_obj_perms_manage_user_form(self, request):
         return _UserPermissionsForm

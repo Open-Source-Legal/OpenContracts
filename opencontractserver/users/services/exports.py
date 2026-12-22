@@ -37,7 +37,7 @@ class UserExportService(BaseService):
     ) -> tuple[UserExport, Corpus, Document]:
         """Recheck the active path selected at enqueue, including CAML sources."""
         export, corpus = cls.get_corpus_context(export_id, corpus_id)
-        document = CorpusDocumentService._build_corpus_documents_queryset(
-            corpus, include_caml=True
+        document = CorpusDocumentService.get_corpus_documents(
+            export.creator, corpus, include_caml=True
         ).get(pk=document_id)
         return export, corpus, document

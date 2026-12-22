@@ -24,7 +24,7 @@ reads and fills that finish after invalidation cannot become reusable answers.
 before committing; row/user revisions expire other held instance/request snapshots
 in this process and the document manager's permission prefetches. Django's
 membership/model-permission m2m APIs invalidate actor/group-dependent snapshots.
-Raw Guardian grants, creator/public fields and caller-supplied private prefetch
+Raw Walls grants, creator/public fields and caller-supplied private prefetch
 attributes retain explicit invalidation duties; see the permission guide.
 
 ``refresh_from_db()`` does not clear this attribute. Model serialization via

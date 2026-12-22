@@ -167,7 +167,7 @@ THIRD_PARTY_APPS = [
     "channels",
     "corsheaders",
     "django_filters",
-    "guardian",
+    "walls",
     "django_celery_beat",
     "rest_framework",
     "rest_framework.authtoken",
@@ -235,7 +235,7 @@ ALLOWED_DOCUMENT_MIMETYPES = [
 # https://docs.djangoproject.com/en/dev/ref/settings/#authentication-backends
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
-    "guardian.backends.ObjectPermissionBackend",
+    "walls.backends.ObjectPermissionBackend",
 ]
 
 # AUTH0
@@ -316,10 +316,22 @@ LOGIN_REDIRECT_URL = "users:redirect"
 # https://docs.djangoproject.com/en/dev/ref/settings/#login-url
 LOGIN_URL = "account_login"
 
-# Guardian Settings
+# Object permissions (Django Walls - first-party replacement for django-guardian)
 # ------------------------------------------------------------------------------
-GUARDIAN_AUTO_PREFETCH = True
+# See https://github.com/Open-Source-Legal/Django-Walls#readme. Auto-prefetch loads a user's grants one model at a time.
+WALLS_AUTO_PREFETCH = True
 ANONYMOUS_USER_NAME = "Anonymous"
+# Ethical walls (information barriers). Off by default: when on, every
+# permission query carries the wall predicate and single-object checks cost one
+# extra query. See docs/permissioning/ethical_walls.md before enabling.
+WALLS_ENFORCE_WALLS = env.bool("WALLS_ENFORCE_WALLS", default=False)
+# Walls bind superusers too unless this is set.
+WALLS_SUPERUSER_BYPASSES_WALLS = env.bool(
+    "WALLS_SUPERUSER_BYPASSES_WALLS", default=False
+)
+# Record object-permission grants/revocations in walls.AuditEvent (one extra
+# INSERT per grant). Wall changes are always recorded.
+WALLS_AUDIT_GRANTS = env.bool("WALLS_AUDIT_GRANTS", default=False)
 
 # PASSWORDS
 # ------------------------------------------------------------------------------

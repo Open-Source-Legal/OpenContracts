@@ -19,7 +19,8 @@ caller cannot probe for IDs.
 
 from django.db.models import Exists, OuterRef, Q
 
-from .corpuses import active_paths, documents_in_corpus
+from . import ethical_walls
+from .corpuses import covered_paths, documents_in_corpus
 from .sources import source_visible
 from .standard import readable, readable_rows
 
@@ -100,10 +101,12 @@ def _in_own_corpus(user, documents, history):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import DocumentPath
 
-    paths = active_paths(OuterRef("corpus_id"))
+    paths = covered_paths(user, OuterRef("corpus_id"))
     if history:
         paths = DocumentPath.objects.filter(
-            corpus_id=OuterRef("corpus_id"), is_deleted=False
+            ethical_walls.scope_fence(user, document="document"),
+            corpus_id=OuterRef("corpus_id"),
+            is_deleted=False,
         )
     # A shared row has no document FK. Match the set through the eligible
     # copies so a grant on a copy elsewhere cannot supply this membership.

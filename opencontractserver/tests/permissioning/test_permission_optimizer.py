@@ -38,7 +38,7 @@ from django.db import connections, transaction
 # TransactionTestCase retained for Tier1CacheThreadSafetyTestCase, which
 # spawns OS threads and needs real commits visible across connections.
 from django.test import RequestFactory, TestCase, TransactionTestCase
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 from config.graphql.core.permissions import resolve_my_permissions
 from opencontractserver.constants.permissioning import (

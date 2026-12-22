@@ -27,7 +27,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 from config.graphql.core.permissions import (
     _ANON_USER_LOOKUP_FAILED,

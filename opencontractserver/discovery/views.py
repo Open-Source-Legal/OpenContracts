@@ -28,6 +28,7 @@ from opencontractserver.constants.discovery import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.ethical_walls import scope_fence
 from opencontractserver.shared.slug_utils import format_corpus_address
 
 try:
@@ -733,6 +734,7 @@ def sitemap_xml(request: HttpRequest) -> HttpResponse:
     if public_corpus_ids:
         doc_paths = (
             DocumentPath.objects.filter(
+                scope_fence(AnonymousUser(), document="document"),
                 corpus_id__in=public_corpus_ids,
                 is_current=True,
                 is_deleted=False,

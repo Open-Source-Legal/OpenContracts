@@ -12,7 +12,7 @@ Permissioning mirrors the rest of the corpus-row write surface:
 * The corpus must be visible to the calling user (IDOR-safe error otherwise).
 * Writing the icon is **creator-only**, exactly like
   :meth:`CorpusService.update_icon` / ``update_corpus_description`` — even a
-  collaborator with a guardian UPDATE grant cannot replace it. The creator gate
+  collaborator with an object-permission UPDATE grant cannot replace it. The creator gate
   is checked up front (so we never spend an image-generation round-trip on a
   request that cannot succeed) and is re-enforced by ``update_icon`` itself.
 

@@ -11,9 +11,9 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 from tree_queries.fields import TreeNodeForeignKey
 from tree_queries.models import TreeNode
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.constants.artifacts import ARTIFACT_SLUG_RETRY_ATTEMPTS
 from opencontractserver.constants.document_processing import (
@@ -1477,7 +1477,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         )[label_text]
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class CorpusUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Corpus", on_delete=django.db.models.CASCADE
@@ -1485,7 +1485,7 @@ class CorpusUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class CorpusGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Corpus", on_delete=django.db.models.CASCADE
@@ -1692,7 +1692,7 @@ class CorpusActionUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class CorpusActionGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "CorpusAction", on_delete=django.db.models.CASCADE
@@ -1938,13 +1938,13 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
     consistent with peer models — the real authorization always delegates
     to the parent corpus (see overridden ``user_can`` below).
 
-    Per-folder guardian rows are not allocated for ``CorpusFolder``;
+    Per-folder object-permission rows are not allocated for ``CorpusFolder``;
     permissions are inherited from the parent ``Corpus``. The override on
     ``user_can`` enforces that delegation structurally so callers that
     type ``folder.user_can(user, perm)`` with plausible intent cannot
     silently get a wrong answer from the default folder-row check (which
     would return ``False`` for a shared reader because the folder has no
-    guardian rows).
+    object-permission rows).
     """
 
     # Basic fields
@@ -2051,10 +2051,10 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
     ) -> bool:
         """Authorize against the parent corpus rather than the folder row.
 
-        ``CorpusFolder`` does not maintain its own guardian object-permission
+        ``CorpusFolder`` does not maintain its own object-permission object-permission
         rows — sharing is inherited from the parent ``Corpus``. Calling the
         default ``InstanceUserCanMixin.user_can`` against a folder would
-        check guardian grants on the folder row, which never exist, so a
+        check object-permission grants on the folder row, which never exist, so a
         shared reader would receive a silent ``False``. Delegate to
         ``self.corpus.user_can(user, perm)`` to keep the answer consistent
         with the rest of the permissioning surface (the corpus services
@@ -2111,7 +2111,7 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
 
 
 class CorpusFolderUserObjectPermission(UserObjectPermissionBase):
-    """Guardian permission model for per-user folder permissions."""
+    """Walls permission model for per-user folder permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusFolder", on_delete=django.db.models.CASCADE
@@ -2119,7 +2119,7 @@ class CorpusFolderUserObjectPermission(UserObjectPermissionBase):
 
 
 class CorpusFolderGroupObjectPermission(GroupObjectPermissionBase):
-    """Guardian permission model for per-group folder permissions."""
+    """Walls permission model for per-group folder permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusFolder", on_delete=django.db.models.CASCADE
@@ -2526,7 +2526,7 @@ class CorpusActionExecution(BaseOCModel):
 
 
 class CorpusActionExecutionUserObjectPermission(UserObjectPermissionBase):
-    """Guardian permission model for per-user execution permissions."""
+    """Walls permission model for per-user execution permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusActionExecution", on_delete=django.db.models.CASCADE
@@ -2534,7 +2534,7 @@ class CorpusActionExecutionUserObjectPermission(UserObjectPermissionBase):
 
 
 class CorpusActionExecutionGroupObjectPermission(GroupObjectPermissionBase):
-    """Guardian permission model for per-group execution permissions."""
+    """Walls permission model for per-group execution permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusActionExecution", on_delete=django.db.models.CASCADE
@@ -2687,7 +2687,7 @@ class CorpusVote(BaseOCModel):
 
 
 class CorpusVoteUserObjectPermission(UserObjectPermissionBase):
-    """Guardian permission model for per-user CorpusVote permissions."""
+    """Walls permission model for per-user CorpusVote permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusVote", on_delete=django.db.models.CASCADE
@@ -2695,7 +2695,7 @@ class CorpusVoteUserObjectPermission(UserObjectPermissionBase):
 
 
 class CorpusVoteGroupObjectPermission(GroupObjectPermissionBase):
-    """Guardian permission model for per-group CorpusVote permissions."""
+    """Walls permission model for per-group CorpusVote permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusVote", on_delete=django.db.models.CASCADE
@@ -2714,7 +2714,7 @@ class Artifact(BaseOCModel):
     are the only per-artifact state, so the same template generalises to any
     collection whose data supports it. Visibility is corpus-as-gate ONLY (the
     source corpus must be READ-visible); managed by ``ArtifactService``, so no
-    per-object guardian tables are needed.
+    per-object object-permission tables are needed.
     """
 
     corpus = django.db.models.ForeignKey(
@@ -2826,11 +2826,11 @@ class CorpusGroup(BaseOCModel):
     resolves the group's ``corpora`` M2M at *call time* (never a config-time
     snapshot), filtered to the corpora the calling user can READ via
     ``CorpusGroupService``. Group visibility itself is the standard
-    ``BaseOCModel`` surface (creator | is_public | guardian object
+    ``BaseOCModel`` surface (creator | is_public | object-permission object
     permissions); a half-visible group still works, just narrower.
 
     Not to be confused with ``CorpusGroupObjectPermission`` above, which is
-    django-guardian's per-auth-``Group`` permission table for ``Corpus``.
+    Django Walls' per-auth-``Group`` permission table for ``Corpus``.
 
     Issue #2056 (= proposal 0002 Phase 4 / #1444 Phase B).
     """
@@ -2874,7 +2874,7 @@ class CorpusGroup(BaseOCModel):
     # QUERYSET carries ``visible_to_user`` too — required by
     # ``BaseService.filter_visible_qs`` in ``CorpusGroupType.get_queryset``,
     # which fails closed on querysets without it. Same generic semantics
-    # (creator | is_public | guardian user+group READ).
+    # (creator | is_public | object-permission user+group READ).
     objects = PermissionManager()  # type: ignore[misc]  # intentional manager override
 
     class Meta:
@@ -2906,7 +2906,7 @@ class CorpusGroup(BaseOCModel):
 
 
 class CorpusGroupUserObjectPermission(UserObjectPermissionBase):
-    """Guardian permission model for per-user CorpusGroup permissions."""
+    """Walls permission model for per-user CorpusGroup permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusGroup", on_delete=django.db.models.CASCADE
@@ -2914,7 +2914,7 @@ class CorpusGroupUserObjectPermission(UserObjectPermissionBase):
 
 
 class CorpusGroupGroupObjectPermission(GroupObjectPermissionBase):
-    """Guardian permission model for per-group CorpusGroup permissions."""
+    """Walls permission model for per-group CorpusGroup permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusGroup", on_delete=django.db.models.CASCADE

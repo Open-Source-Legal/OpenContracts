@@ -14,6 +14,7 @@ from opencontractserver.documents.readiness import (
     assess_documents,
     request_repair,
 )
+from opencontractserver.shared.services.authorization.ethical_walls import scope_fence
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.worker_uploads.auth import WorkerTokenAuthentication
@@ -51,7 +52,10 @@ def corpus_page(request, documents, corpus):
 class DocumentReadinessView(APIView):
     def _corpus(self, request, document):
         paths = DocumentPath.objects.select_related("corpus").filter(
-            document=document, is_current=True, is_deleted=False
+            scope_fence(request.user, document="document"),
+            document=document,
+            is_current=True,
+            is_deleted=False,
         )
         requested = request.query_params.get("corpus")
         if requested is not None:

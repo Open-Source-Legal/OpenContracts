@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 #: The set of user types accepted by the visibility helpers. Resolvers
 #: hand off whatever ``info.context.user`` happens to be — a concrete
-#: :class:`~opencontractserver.users.models.User`, a guardian
+#: :class:`~opencontractserver.users.models.User`, an object-permission
 #: :class:`AnonymousUser`, or ``None`` for unauthenticated WebSocket
 #: contexts. All three are normalised inside the helpers.
 RequestingUser = Optional[Union["User", AnonymousUser]]

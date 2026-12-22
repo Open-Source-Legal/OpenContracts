@@ -4,6 +4,8 @@ from django.core.exceptions import ValidationError
 
 from opencontractserver.types.enums import PermissionTypes
 
+from . import ethical_walls
+
 PUBLICATION_BLOCKED = (
     "Cannot publish this corpus. Remove or copy documents shared with another "
     "owner's private corpus before publishing."
@@ -18,6 +20,17 @@ def active_paths(corpus_id):
     )
 
 
+def covered_paths(user, corpus_id):
+    """Live paths to the documents that READ on this corpus opens to ``user``.
+
+    Corpus READ stands in for READ on the document itself, so the wall around a
+    single document is applied here. Check READ on the corpus separately.
+    """
+    return active_paths(corpus_id).filter(
+        ethical_walls.scope_fence(user, document="document")
+    )
+
+
 def readable_paths(user, corpus_id, *, history=False):
     """Current live paths need corpus READ. History also needs document READ."""
     from opencontractserver.corpuses.models import Corpus
@@ -25,14 +38,15 @@ def readable_paths(user, corpus_id, *, history=False):
 
     from .standard import readable, readable_rows
 
-    paths = DocumentPath.objects.filter(
-        corpus_id=corpus_id, corpus__in=readable_rows(Corpus, user)
-    )
-    if history:
-        return paths.filter(
-            document__in=Document.objects.filter(readable(Document, user))
+    paths = (
+        DocumentPath.objects.filter(
+            corpus_id=corpus_id,
+            document__in=Document.objects.filter(readable(Document, user)),
         )
-    return paths.filter(is_current=True, is_deleted=False)
+        if history
+        else covered_paths(user, corpus_id)
+    )
+    return paths.filter(corpus__in=readable_rows(Corpus, user))
 
 
 def check_publication(corpus, *, lock=False):
@@ -65,10 +79,18 @@ def check_publication(corpus, *, lock=False):
 
 
 def member_of_row_corpus(document_field="document_id"):
-    """Use only alongside a READ check on this row's own corpus."""
+    """The document is live in this row's corpus. Says nothing about access."""
     from django.db.models import Exists, OuterRef, Q
 
     paths = active_paths(OuterRef("corpus_id"))
+    return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
+
+
+def covered_by_row_corpus(user, document_field="document_id"):
+    """Use only alongside a READ check on this row's own corpus."""
+    from django.db.models import Exists, OuterRef, Q
+
+    paths = covered_paths(user, OuterRef("corpus_id"))
     return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
 
 
@@ -102,7 +124,11 @@ def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
     if include_history:
         direct = rows.model.objects.filter(readable(rows.model, user))
         allowed |= Q(document__in=direct)
-    return rows.filter(pk__in=paths.filter(allowed).values("document_id"))
+    # Corpus READ stands in for document READ, but not past the document's wall.
+    return rows.filter(
+        ethical_walls.fence(rows.model, user),
+        pk__in=paths.filter(allowed).values("document_id"),
+    )
 
 
 def can_read_contents(user, corpus, *, request=None):
@@ -121,10 +147,13 @@ def can_replace_document(user, path, *, request=None):
     Changing the corpus is checked separately, by ``can_change_contents``. The
     document at the path must be the user's to change as well, or theirs from the
     first version: a version from an earlier release belongs to its uploader.
+    An ethical wall stops both.
     """
-    document = path.document
-    return document.user_can(user, PermissionTypes.UPDATE, request=request) or (
-        user.is_authenticated and version_tree_owner_id(document) == user.pk
+    document, update = path.document, PermissionTypes.UPDATE
+    return document.user_can(user, update, request=request) or (
+        user.is_authenticated
+        and version_tree_owner_id(document) == user.pk
+        and not ethical_walls.walled(user, document, update, request=request)
     )
 
 
@@ -225,4 +254,5 @@ def can_view_moderators(user, corpus):
             or corpus.creator_id == user.pk
             or corpus.moderators.filter(user=user).exists()
         )
+        and not ethical_walls.walled(user, corpus, PermissionTypes.READ)
     )

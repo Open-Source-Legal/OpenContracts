@@ -39,7 +39,7 @@ _ANON_USER_LOOKUP_FAILED: int = -1
 
 
 def get_anonymous_user_id(info: Any) -> int | None:
-    """Return the django-guardian anonymous-user pk, cached on the request."""
+    """Return the anonymous-user pk, cached on the request."""
     cached = getattr(info.context, "_anon_user_id", None)
     if cached == _ANON_USER_LOOKUP_FAILED:
         return None
@@ -146,7 +146,7 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
             if rights.permits(action)
         ]
 
-    # Guardian-less models (creator-based, e.g. AnnotationLabel).
+    # Models without object-permission tables (creator-based, e.g. AnnotationLabel).
     if user is not None and not hasattr(
         instance, f"{model_name}userobjectpermission_set"
     ):

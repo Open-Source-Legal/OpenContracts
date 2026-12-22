@@ -415,7 +415,10 @@ def search_corpus(
         Dict with query and a ranked ``results`` list, each tagged ``type``.
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.services import CorpusService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
     from opencontractserver.documents.models import Document
 
     from .formatters import format_search_block, format_search_passage
@@ -469,15 +472,12 @@ def search_corpus(
         struct_doc_lookup: dict[int, tuple[str | None, str]] = {}
         if struct_set_ids:
             for set_id, slug, title in (
-                Document.objects.filter(
-                    structural_annotation_set_id__in=struct_set_ids,
-                    path_records__corpus_id=corpus.id,
-                    path_records__is_current=True,
-                    path_records__is_deleted=False,
+                CorpusDocumentService.get_corpus_documents(
+                    user, corpus, include_caml=True
                 )
+                .filter(structural_annotation_set_id__in=struct_set_ids)
                 .values_list("structural_annotation_set_id", "slug", "title")
                 .order_by("structural_annotation_set_id", "slug")
-                .distinct()
             ):
                 # If a structural set maps to multiple corpus documents, pick
                 # the first alphabetically by slug — deterministic (guaranteed

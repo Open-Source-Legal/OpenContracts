@@ -114,18 +114,19 @@ docker compose -f production.yml up
 
 2. **Permission System** (CRITICAL - see `docs/permissioning/consolidated_permissioning_guide.md`):
    - **Annotations & Relationships**: NO individual permissions - inherited from document + corpus
-   - **Documents & Corpuses**: Direct object-level permissions via django-guardian
+   - **Documents & Corpuses**: Direct object-level permissions via Django Walls (the `django-walls` package, import name `walls`; the first-party replacement for django-guardian — see `docs/permissioning/django_walls.md`)
    - **Analyses & Extracts**: Hybrid model (own permissions + corpus permissions + document filtering)
    - **Reading inside a corpus**: corpus READ covers every current, non-deleted document in that corpus and the annotations on it — `READ = corpus READ AND (live member OR document READ)`. Outside a corpus (standalone views, direct links) a document needs its own grant. The guide is canonical on this.
    - **Writing**: `MIN(document_permission, corpus_permission)`. Reading a document through its corpus never supplies a write grant.
    - **Structural items are ALWAYS read-only** except for superusers
    - Use `Model.objects.visible_to_user(user)` pattern (NOT `resolve_oc_model_queryset` - DEPRECATED)
+   - **Ethical walls** (`docs/permissioning/ethical_walls.md`) take access away and override every rule above — creator, public flag, grants. Off unless `WALLS_ENFORCE_WALLS` is set. They are applied inside `standard.authorized` / `standard.can_access`; a rule that lets someone in for another reason must apply the wall itself or it will leak walled matters. Where corpus READ stands in for document READ, start from `shared/services/authorization/corpuses.py::covered_paths` (never `active_paths`); for "the user wrote it" / "moderates it" rules add `ethical_walls.py::scope_fence`.
    - **Corpus document access**: `CorpusDocumentService.get_corpus_documents(user, corpus)` is the entry point for every corpus view (GraphQL `CorpusType.documents`, MCP, tasks) — prefer it over composing `visible_to_user` filters by hand, which invites IDOR-prone fusions of `corpus.get_documents()` + `Document.objects.visible_to_user(user)`. `get_corpus_documents_visible_to_user(user, corpus)` additionally requires document-level READ. Use it only where the operation itself needs independent document access: choosing inputs for processing (extracts, corpus actions) and authority enrichment (PR #2084 — `opencontractserver/enrichment/services/enrichment_service.py::_load` persists rows derived from document text and reports `documents_excluded_by_visibility`). Never silently swap one for the other.
    - **Search** starts from `BaseService.filter_retrievable(Model, user, corpus_id=, document_id=)`; the rule is `opencontractserver/shared/services/authorization/retrieval.py`, explained under "Retrieval scope" in the guide. Vector stores hold no permission rules (`opencontractserver/tests/architecture/test_retrieval_scope.py`).
 
 3. **Permission-annotation fields** (`myPermissions`, `isPublished`, `objectSharedWith`):
    - Resolved by `config/graphql/core/permissions.py` (port of the graphene-era `AnnotatePermissionsForReadMixin`); most GraphQL types expose them
-   - Requires model to have guardian permission tables (`{model}userobjectpermission_set`)
+   - Requires model to have object-permission tables (`{model}userobjectpermission_set`)
    - Per-request model-permission maps are memoised on `info.context.permission_annotations`
    - Notifications use simple ownership model and DON'T expose these fields
 
@@ -481,6 +482,8 @@ Then use the printed session key directly in curl or Playwright route intercepti
 ## Documentation Locations
 
 - **Permissioning**: `docs/permissioning/consolidated_permissioning_guide.md`
+- **Object-permission library (Django Walls)**: `docs/permissioning/django_walls.md` (package docs: [Django-Walls README](https://github.com/Open-Source-Legal/Django-Walls#readme))
+- **Ethical walls / information barriers**: `docs/permissioning/ethical_walls.md`
 - **Frontend Routing**: `docs/frontend/routing_system.md`
 - **Frontend Auth Flow**: `docs/frontend/auth_flow.md`
 - **PDF Data Layer**: `docs/architecture/PDF-data-layer.md`
@@ -494,7 +497,7 @@ Then use the printed session key directly in curl or Playwright route intercepti
 - **Documentation Screenshots**: `docs/development/screenshots.md`
 - **Query Permission Patterns**: `docs/architecture/query_permission_patterns.md`
 - **OS-Legal-Style Migration Guide**: `docs/frontend/os-legal-style-migration-guide.md`
-- **Pinning first-party packages** (`doc-chipper`, `tabula-razer`, `plasmapdf`, `contract-data-model`, `@os-legal/*`, `docxodus` are exact-pinned; what must be bumped together): `docs/development/dependency_pinning.md`
+- **Pinning first-party packages** (`doc-chipper`, `tabula-razer`, `plasmapdf`, `contract-data-model`, `django-walls`, `@os-legal/*`, `docxodus` are exact-pinned; what must be bumped together): `docs/development/dependency_pinning.md`
 - **Data model JSON types** (PAWLS, annotations, exports): declared in [`contract-data-model`](https://github.com/Open-Source-Legal/contract-data-model), which Doc Chipper, Tabula Razer and PlasmaPDF share. Import them from `opencontractserver/types/dicts.py` / `enums.py` (the seam); change a shape in that repository, then bump the pin.
 - **Standalone Extraction Package** ([Tabula Razer](https://github.com/Open-Source-Legal/tabula-razer) owns the shared prompt, output type, diagnostics, and grounding code). See `docs/extract_and_retrieval/standalone_extraction.md`.
 

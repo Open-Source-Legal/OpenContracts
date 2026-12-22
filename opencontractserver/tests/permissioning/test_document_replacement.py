@@ -8,7 +8,7 @@ import pytest
 from django.contrib.auth.models import Group
 from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
 from opencontractserver.corpuses.services import CorpusService

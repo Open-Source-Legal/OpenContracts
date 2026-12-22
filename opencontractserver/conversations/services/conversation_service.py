@@ -27,6 +27,7 @@ from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization.discussions import (
     conversations,
     readers,
+    walled_off,
 )
 from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.types.enums import PermissionTypes
@@ -156,7 +157,9 @@ class ConversationService(BaseService):
         if message is None:
             return None
         conversation = message.conversation
-        if not (site_admin(user) or cls.can_read(user, conversation, request=request)):
+        if walled_off(user, conversation) or not (
+            site_admin(user) or cls.can_read(user, conversation, request=request)
+        ):
             return None
         if cls.user_has(
             message, user, PermissionTypes.CRUD, request=request

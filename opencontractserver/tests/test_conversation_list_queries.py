@@ -6,7 +6,7 @@ from django.contrib.auth.models import Group
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 from config.graphql.core.relay import resolve_connection_from_iterable
 from config.graphql.schema import schema

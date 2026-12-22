@@ -312,7 +312,7 @@ class DocumentService:
             return None
 
         # Single centralised READ check — encapsulates superuser / creator /
-        # is_public / guardian rules and participates in the request-scoped
+        # is_public / object-permission rules and participates in the request-scoped
         # permission cache when ``request`` is supplied.
         if document.user_can(user, PermissionTypes.READ, request=request):
             return document
@@ -349,7 +349,7 @@ class DocumentService:
             Requires document ownership or PERMISSION permission
         """
         # Single centralised PERMISSION check — encapsulates superuser / creator /
-        # guardian rules and participates in the request-scoped permission cache.
+        # object-permission rules and participates in the request-scoped permission cache.
         if not document.user_can(user, PermissionTypes.PERMISSION, request=request):
             return (
                 False,

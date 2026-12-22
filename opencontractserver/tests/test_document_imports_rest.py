@@ -526,7 +526,7 @@ class ImportServicesTests(TestCase):
         checks.
         """
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         from opencontractserver.document_imports.services import (
             import_document_for_user,

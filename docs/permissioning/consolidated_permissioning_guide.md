@@ -18,7 +18,9 @@
 
 > **Anonymous access** follows public READ. A public corpus supplies READ for its current members in that corpus. Standalone documents need their own public flag. Anonymous global annotation browse is structural-only. Extracts and personal chats remain unavailable.
 
-> **🟣 USER PROFILE PRIVACY**: User profiles have privacy controls via `is_profile_public`. Private profiles are visible only to users who share corpus membership with > READ permission. Profile import/export connections also apply each transfer model's existing READ rule (`config/graphql/user_types.py::_filter_visible_transfers`); profile visibility alone does not grant access to private transfers. The two transfer models differ: `UserExport` has guardian object-permission tables, so an explicit READ grant admits a viewer; `UserImport` has none, so only the creator and `is_public=True` rows are visible and a guardian grant on an import is a no-op. See `UserService` in `opencontractserver/users/services/user_service.py`.
+> **🧱 ETHICAL WALLS**: an ethical wall takes access away and overrides every rule in this guide (creator, public flag, direct and group grants). Walls are off unless `WALLS_ENFORCE_WALLS` is set. See [`ethical_walls.md`](ethical_walls.md). Explicit grants are stored and managed by Django Walls, the first-party replacement for django-guardian ([`django_walls.md`](django_walls.md)).
+
+> **🟣 USER PROFILE PRIVACY**: User profiles have privacy controls via `is_profile_public`. Private profiles are visible only to users who share corpus membership with > READ permission. Profile import/export connections also apply each transfer model's existing READ rule (`config/graphql/user_types.py::_filter_visible_transfers`); profile visibility alone does not grant access to private transfers. The two transfer models differ: `UserExport` has object-permission tables, so an explicit READ grant admits a viewer; `UserImport` has none, so only the creator and `is_public=True` rows are visible and an explicit grant on an import is a no-op. See `UserService` in `opencontractserver/users/services/user_service.py`.
 
 > **🟣 BADGE VISIBILITY**: Badge awards follow the recipient's profile privacy rules. Badges are visible if the recipient's profile is visible, or for corpus-specific badges, if the user has access to that corpus. See `BadgeService` in `opencontractserver/badges/services/badge_service.py`.
 
@@ -52,7 +54,7 @@ Research kickoff and worker execution share the active-requester, corpus READ, a
 | **Structural Items** | Could be modified by owners | **READ-ONLY except for superusers** | Critical security |
 | **Document scope** | Independent grants for every view | Current members inherit corpus READ in context | Standalone access and write checks stay independent |
 | **Database Queries** | Per-row permission checks | Parent checks plus source subqueries | Query count stays bounded as the page grows |
-| **Permission Storage** | `annotationuserobjectpermission` table | Not consulted — computed at runtime (the guardian tables still exist in the schema but play no part in annotation visibility) | Simpler permission model |
+| **Permission Storage** | `annotationuserobjectpermission` table | Not consulted — computed at runtime (the object-permission tables still exist in the schema but play no part in annotation visibility) | Simpler permission model |
 | **Permission Uniformity** | Each annotation/relationship different | All same in document | Predictable behavior |
 | **Analysis Privacy** | All annotations visible with doc+corpus perms | Annotations created by analysis are private | Enhanced privacy control |
 | **Extract Privacy** | All annotations visible with doc+corpus perms | Annotations created by extract are private | Enhanced privacy control |
@@ -430,13 +432,13 @@ The two are pinned to agree for READ by the invariant suite (`test_authorization
 | **UserBadge** | Privacy-filtered | Recipient's profile privacy | Corpus membership | Follows recipient's `is_profile_public` |
 | **User** | Privacy-controlled | `is_profile_public` | Corpus membership | Private users visible via shared corpus with > READ |
 | **Note** | Inherited (Doc+Corpus) | Document + corpus visibility | Creator / explicit grants | `NoteManager.user_can` / `NoteQuerySet.visible_to_user` (MIN of doc+corpus) |
-| **UserFeedback** | Inherited (Annotation) for READ | Commented annotation visibility | Creator / `is_public` / guardian on the row | READ inherits from the annotation; writes are creator/explicit-grant only (`UserFeedbackManager`) |
+| **UserFeedback** | Inherited (Annotation) for READ | Commented annotation visibility | Creator / `is_public` / explicit grant on the row | READ inherits from the annotation; writes are creator/explicit-grant only (`UserFeedbackManager`) |
 | **Embedding** | Inherited (parent object) | Parent document/annotation/note visibility | — | `EmbeddingManager` (`opencontractserver/shared/Managers.py`) |
-| **CorpusAction** | Direct (generic) | Creator / `is_public` / guardian | — | Generic `visible_to_user`; listed per-corpus by `DocumentActionsService` |
-| **CorpusGroup** | Direct (`BaseOCModel`) | Creator / `is_public` / guardian | Member corpora + bound agent re-gated per viewer | Membership resolved at **call time**, never snapshotted; `Effective member set = MIN(group READ, corpus READ)` |
-| **Notification** | Recipient-only | `recipient == user` | — | Simple ownership — no guardian tables, does NOT use `AnnotatePermissionsForReadMixin` |
-| **UserExport** | Direct (`BaseOCModel`) | Creator / `is_public` / guardian | — | Bare `BaseVisibilityManager`; profile connections intersect by `pk` (`_filter_visible_transfers`) because the manager's plain `QuerySet` has no `visible_to_user` |
-| **UserImport** | Direct (`BaseOCModel`), creator/public only | Creator / `is_public` | — | Same manager, but **no guardian object-permission tables** — an explicit READ grant is a silent no-op |
+| **CorpusAction** | Direct (generic) | Creator / `is_public` / explicit grant | — | Generic `visible_to_user`; listed per-corpus by `DocumentActionsService` |
+| **CorpusGroup** | Direct (`BaseOCModel`) | Creator / `is_public` / explicit grant | Member corpora + bound agent re-gated per viewer | Membership resolved at **call time**, never snapshotted; `Effective member set = MIN(group READ, corpus READ)` |
+| **Notification** | Recipient-only | `recipient == user` | — | Simple ownership — no object-permission tables, does NOT use `AnnotatePermissionsForReadMixin` |
+| **UserExport** | Direct (`BaseOCModel`) | Creator / `is_public` / explicit grant | — | Bare `BaseVisibilityManager`; profile connections intersect by `pk` (`_filter_visible_transfers`) because the manager's plain `QuerySet` has no `visible_to_user` |
+| **UserImport** | Direct (`BaseOCModel`), creator/public only | Creator / `is_public` | — | Same manager, but **no object-permission tables** — an explicit READ grant is a silent no-op |
 
 ### Detailed Permission Formulas
 
@@ -504,7 +506,7 @@ DELETE Check:
 
 **Key characteristics:**
 - DocumentRelationship connects two Document objects (not annotations)
-- NO individual guardian permissions - inherits from source_doc + target_doc + corpus
+- NO individual object permissions - inherits from source_doc + target_doc + corpus
 - Types: `RELATIONSHIP` (labeled semantic link) or `NOTES` (free-form notes between docs)
 - Permission model matches annotation Relationship for consistency
 - Anonymous readers can see active endpoints in a public corpus. Standalone endpoints must be public.
@@ -581,7 +583,7 @@ Visibility Check:
   # Superusers are computed like a normal user (no is_superuser disjunct) —
   # scoped admin access, 2026-05.
   can_see = is_creator
-            OR has_explicit_guardian_permission (read_conversation)
+            OR has_explicit_object_permission (read_conversation)
             OR is_public
 
 Note: CHAT type does NOT inherit visibility from corpus/document context.
@@ -665,7 +667,7 @@ assert thread_msg in visible_to_alice
 
 A `CorpusGroup` bundles several corpora so an agent can retrieve across all of
 them at once (`search_across_corpora`, issue #2056). The group is an ordinary
-`BaseOCModel` — creator / `is_public` / guardian — but its **membership is not a
+`BaseOCModel` — creator / `is_public` / explicit grant — but its **membership is not a
 permission grant**:
 
 ```
@@ -1129,12 +1131,12 @@ path that applies the privacy gate (`AnnotationQuerySet.visible_to_user`,
 `AnnotationService.get_document_annotations` / `get_corpus_annotations`,
 `RelationshipManager.visible_to_user`, and
 `RelationshipService.get_document_relationships`). The builders honour
-**user- and group-level** guardian grants — matching `user_can`'s privacy
+**user- and group-level** explicit grants — matching `user_can`'s privacy
 recursion, which resolves group grants by default — and encode the
 anonymous rules (public analyses only; extracts never).
 
 **Performance note:** each privacy gate embeds the visible-analysis and
-visible-extract subqueries, including user- and group-level guardian grant
+visible-extract subqueries, including user- and group-level explicit grant
 lookups. The concrete Guardian tables already carry unique B-tree indexes on
 `(user, permission, content_object)` / `(group, permission, content_object)`;
 the 2026-06 audit also adds hot-path companion indexes on
@@ -1427,7 +1429,7 @@ if corpus_id and not corpus.user_can(user, PermissionTypes.READ, request=request
 ```
 
 `user_can` grants READ if the object is public, the user is the creator, or
-the user holds an explicit guardian grant (user- or group-level). Superusers
+the user holds an explicit grant (user- or group-level). Superusers
 are computed exactly like a normal user.
 
 ### Integration with Other Optimizers
@@ -2543,7 +2545,7 @@ async def _check_user_permissions(ctx: RunContext[PydanticAIDependencies]) -> No
         return
 
     # Authenticated user - uses visible_to_user() which properly handles
-    # creator access, public status, and guardian permissions
+    # creator access, public status, and object permissions
     user = await User.objects.aget(pk=user_id)
 
     if document_id:
@@ -2597,7 +2599,7 @@ if not obj.user_can(user, PermissionTypes.UPDATE):
 ```
 
 Notes:
-- `obj.user_can(user, perm)` honours creator status uniformly (Phase A): a creator who never received an explicit guardian grant still passes, matching the read-side `visible_to_user` filter. Migrated tool sites (`image_tools.py`, `extracts_and_analyzers.py`, `memory.py`, `caml_article.py`) rely on this — do not re-add bare `creator_id == user.pk` OR-branches.
+- `obj.user_can(user, perm)` honours creator status uniformly (Phase A): a creator who never received an explicit grant still passes, matching the read-side `visible_to_user` filter. Migrated tool sites (`image_tools.py`, `extracts_and_analyzers.py`, `memory.py`, `caml_article.py`) rely on this — do not re-add bare `creator_id == user.pk` OR-branches.
 - `user_can` defaults to `include_group_permissions=True`; users holding a permission via a group pass the gate.
 - Agent tools run without a GraphQL request in scope, so omit the `request=` kwarg — they degrade gracefully to Tier-1 instance caching (see [the two-tier cache](#two-tier-permission-cache)).
 - All production agent tools are async; call `database_sync_to_async(obj.user_can)(user, perm)` from async tool bodies.
@@ -2804,13 +2806,13 @@ Key test scenarios:
 
 When you add a new model whose rows must be permission-filtered, work through this checklist:
 
-1. **Manager + queryset.** Give the model a manager inheriting `BaseVisibilityManager` (and a queryset inheriting `PermissionQuerySet`) so it gets `user_can` and `visible_to_user` for free with the default creator / `is_public` / guardian rules.
+1. **Manager + queryset.** Give the model a manager inheriting `BaseVisibilityManager` (and a queryset inheriting `PermissionQuerySet`) so it gets `user_can` and `visible_to_user` for free with the default creator / `is_public` / explicit grant rules.
 2. **Instance surface.** Make the model inherit `InstanceUserCanMixin` so callers can use `obj.user_can(...)`. The mixin raises a clear `TypeError` if the default manager has no `user_can` — so step 1 must be done first.
 3. **Override in lockstep.** If the model has non-standard visibility (permission inheritance, privacy recursion, structural locking, type bifurcation), override **both** `Manager.user_can` and `QuerySet.visible_to_user`. Never change one without the other — the parity invariant will fail.
 4. **Resolve the user uniformly.** Use `resolve_user_for_user_can(user)` at the top of a custom `user_can` so `int` / `str` ids, `None`, `AnonymousUser`, and invalid strings all resolve consistently (it returns `None` for anything unresolvable; deny on `None`).
-5. **Honour creator status uniformly.** Per Phase A, a creator passes `user_can` without an explicit guardian grant, matching `visible_to_user`'s `Q(creator=user)` predicate. Do not gate creators behind guardian rows.
+5. **Honour creator status uniformly.** Per Phase A, a creator passes `user_can` without an explicit grant, matching `visible_to_user`'s `Q(creator=user)` predicate. Do not gate creators behind object-permission rows.
 6. **Add an invariant test class.** In `test_authorization_invariants.py`, subclass `_UserCanInvariantsMixin` + `TransactionTestCase`, and in `setUp` populate `model_cls`, `_superuser`, `_matrix_users`, and `_matrix_instances`. The mixin's equivalence / surface-agreement / admin-data-parity tests then come for free (the `_superuser` is asserted to have NO blanket access — `test_superuser_has_no_blanket_data_access` — matching the scoped-admin contract).
-7. **Cover the fixture matrix.** `_matrix_users` must include: superuser, creator, a non-creator with an explicit guardian grant, an unshared stranger, a public-only viewer (stranger × a public instance), and `AnonymousUser()`.
+7. **Cover the fixture matrix.** `_matrix_users` must include: superuser, creator, a non-creator with an explicit grant, an unshared stranger, a public-only viewer (stranger × a public instance), and `AnonymousUser()`.
 8. **Pin model-specific invariants.** Add a focused test for any special rule: structural locking, recursive privacy, `is_public` write asymmetry, or CHAT/THREAD-style bifurcation.
 
 ### Two-Tier Permission Cache

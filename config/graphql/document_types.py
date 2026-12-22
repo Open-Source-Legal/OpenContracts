@@ -392,7 +392,7 @@ def _resolve_DocumentType_all_doc_relationships(root, info, corpus_id=None):
 
     Uses DocumentRelationshipService for proper permission filtering.
     DocumentRelationship inherits visibility from source_document,
-    target_document, and corpus — its own guardian tables were dropped in
+    target_document, and corpus — its own permission tables were dropped in
     migration ``documents/0029``. The service enforces the AND-of-all-three
     rule (see ``DocumentRelationshipService.get_visible_relationships``).
 

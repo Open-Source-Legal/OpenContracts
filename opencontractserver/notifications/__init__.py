@@ -4,7 +4,7 @@ Notifications app for OpenContracts.
 This app uses a deliberately simpler ownership model than other domain
 apps: a :class:`~opencontractserver.notifications.models.Notification`
 belongs to exactly one ``recipient`` (the user who should see it), and
-that field alone determines visibility. No guardian rows are created,
+that field alone determines visibility. No object-permission rows are created,
 and the app does **not** inherit
 :class:`~config.graphql.permissioning.permission_annotator.mixins.AnnotatePermissionsForReadMixin`
 or any other per-object permission machinery.

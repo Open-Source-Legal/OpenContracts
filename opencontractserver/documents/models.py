@@ -13,9 +13,9 @@ from django.contrib.postgres.constraints import ExclusionConstraint
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import models, transaction
 from django.utils import timezone
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 from pgvector.django import VectorField
 from tree_queries.models import TreeNode
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
@@ -500,7 +500,7 @@ class Document(TreeNode, BaseOCModel, HasEmbeddingMixin):
         return False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class DocumentUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Document", on_delete=django.db.models.CASCADE
@@ -508,7 +508,7 @@ class DocumentUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class DocumentGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Document", on_delete=django.db.models.CASCADE
@@ -592,7 +592,7 @@ class DocumentAnalysisRowUserObjectPermission(UserObjectPermissionBase):
     # enabled = Falses
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class DocumentAnalysisRowGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "DocumentAnalysisRow", on_delete=django.db.models.CASCADE
@@ -656,7 +656,7 @@ class DocumentRelationship(BaseOCModel):
     )
 
     # Note: DocumentRelationship inherits permissions from source_document,
-    # target_document, and corpus - no individual guardian permissions needed.
+    # target_document, and corpus - no individual object permissions needed.
     # Use DocumentRelationshipService for permission-aware queries.
 
     class Meta:
@@ -802,14 +802,14 @@ class IngestionSource(BaseOCModel):
         return f"IngestionSource({self.name}, type={self.source_type}, active={self.active})"
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class IngestionSourceUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "IngestionSource", on_delete=django.db.models.CASCADE
     )
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class IngestionSourceGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "IngestionSource", on_delete=django.db.models.CASCADE
@@ -1029,14 +1029,14 @@ class DocumentPath(TreeNode, BaseOCModel):
         return f"DocumentPath(doc={self.document_id}, path={self.path}, v{self.version_number}, {status}, {current})"
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class DocumentPathUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "DocumentPath", on_delete=django.db.models.CASCADE
     )
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class DocumentPathGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "DocumentPath", on_delete=django.db.models.CASCADE

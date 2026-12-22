@@ -1,4 +1,4 @@
-"""User-scoped Guardian prefetches with a shared grant-snapshot lifetime.
+"""User-scoped Walls prefetches with a shared grant-snapshot lifetime.
 
 ``Managers._apply_document_prefetches`` records the snapshot before permission
 SQL. The grant collector and GraphQL permission fields consume it through

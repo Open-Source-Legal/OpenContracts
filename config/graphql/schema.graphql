@@ -1102,7 +1102,7 @@ type RelationshipTypeEdge {
 """
 Read-only view of an enrichment cross-reference.
 
-No ``AnnotatePermissionsForReadMixin``: ``CorpusReference`` has no guardian
+No ``AnnotatePermissionsForReadMixin``: ``CorpusReference`` has no object
 permission tables — visibility derives from the parent corpus and is
 enforced by ``CorpusReferenceService`` in the resolver.
 """
@@ -3509,7 +3509,7 @@ type CorpusDescriptionRevisionType {
 """
 Counts of corpuses visible to the user, broken down by tab filter.
 
-Each count respects guardian permissions (matches BaseService.filter_visible(Corpus, user))
+Each count respects object permissions (matches BaseService.filter_visible(Corpus, user))
 so tab badges in the corpus list view stay accurate without paginating every
 page on the client.
 """
@@ -6185,7 +6185,7 @@ Deep-research job + final report.
 
 Permissions are intentionally **creator-only** in v1 — there is no
 sharing surface (no `is_public`, no `object_shared_with`), so we
-skip `AnnotatePermissionsForReadMixin` (which assumes guardian
+skip `AnnotatePermissionsForReadMixin` (which assumes object
 permission tables that ``ResearchReport`` does not allocate, and
 would silently swallow the resulting AttributeError as ``[]``).
 The custom ``my_permissions`` resolver below mirrors what the mixin

@@ -199,6 +199,8 @@ nav:
       - Corpus Optional Features: permissioning/corpus_optional_features.md
       - Mention Permissioning Spec: permissioning/mention_permissioning_spec.md
       - Testing Permissions: permissioning/testing_permissions.md
+      - Django Walls (object-permission library): permissioning/django_walls.md
+      - Ethical Walls: permissioning/ethical_walls.md
   - Frontend:
       - Routing System: frontend/routing_system.md
       - Auth Flow: frontend/auth_flow.md

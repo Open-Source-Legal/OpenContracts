@@ -70,6 +70,7 @@ from opencontractserver.shared.services import ServiceResult
 from opencontractserver.shared.services.authorization.corpuses import (
     active_paths,
     annotated_import_target,
+    readable_paths,
 )
 from opencontractserver.shared.services.authorization.sources import analysis_details
 from opencontractserver.shared.services.base import BaseService
@@ -1472,10 +1473,10 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                 )
 
             # TODO(#816): refactor export path to use collect_corpus_objects
-            # Collect doc_ids in the corpus via DocumentPath
-            doc_ids = DocumentPath.objects.filter(
-                corpus_id=corpus_pk, is_current=True, is_deleted=False
-            ).values_list("document_id", flat=True)
+            # Collect the readable doc_ids in the corpus via DocumentPath
+            doc_ids = readable_paths(info.context.user, corpus_pk).values_list(
+                "document_id", flat=True
+            )
             logger.info(f"Doc ids: {list(doc_ids)}")
 
             # Build the Celery chain: label lookups -> burn doc annotations -> package -> optional post-proc

@@ -43,6 +43,8 @@ from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
     version_tree_owner_id,
 )
+from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.users.models import User
@@ -1094,6 +1096,11 @@ def permanently_delete_document(
         Does not raise - returns (False, error_message) on failure
     """
     from opencontractserver.annotations.models import Annotation, Relationship
+
+    # DELETE on the corpus is the caller's to check. A screen or a legal hold
+    # on the document itself stands whatever the corpus allows.
+    if walled(user, document, PermissionTypes.DELETE):
+        return False, "You do not have permission to delete this document"
 
     with transaction.atomic():
         # Step 1: Verify document is currently soft-deleted in this corpus

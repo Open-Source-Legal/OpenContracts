@@ -71,7 +71,7 @@ production the default is `random.SystemRandom`.
   migrations that pre-date the column don't explode).
 - `handle` is in the saved field set (or `update_fields=None`).
 - The current value is empty.
-- The username is not `Anonymous` (the django-guardian system account never
+- The username is not `Anonymous` (the Django Walls system account never
   surfaces to other users and never gets a handle — the migration and the
   management command apply the same exclusion to stay symmetric).
 

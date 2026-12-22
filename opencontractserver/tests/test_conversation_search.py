@@ -1200,7 +1200,7 @@ class ConversationPermissionTest(TestCase):
 
     def test_permission_revocation(self):
         """Test that revoking permissions excludes conversations from search."""
-        from guardian.shortcuts import remove_perm
+        from walls.shortcuts import remove_perm
 
         # Initially, user2 should see shared conversation
         store = CoreConversationVectorStore(

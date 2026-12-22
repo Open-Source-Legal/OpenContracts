@@ -98,7 +98,7 @@ filetype==1.2.0  # https://github.com/h2non/filetype.py
 
 # Permissioning
 # ------------------------------------------------------------------------------
-django-guardian
+django-walls==0.2.0  # https://github.com/Open-Source-Legal/Django-Walls
 
 # GraphQL
 # ------------------------------------------------------------------------------

@@ -1089,7 +1089,7 @@ AnnotationTypeConnection = make_connection_types(
 def _resolve_AnnotationLabelType_my_permissions(root, info):
     """Inherit permissions from the LabelSet(s) that include this label.
 
-    AnnotationLabels deliberately carry no django-guardian object-permission
+    AnnotationLabels deliberately carry no object-permission
     tables of their own — the LabelSet is the permissioned entity that
     governs its labels. A label can belong to multiple labelsets; the
     caller's effective permissions are the union of their permissions
@@ -1116,7 +1116,7 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
         and user.id != anon_id
     ):
         # ``get_users_permissions_for_obj`` returns only the perms the
-        # caller actually holds on each labelset (creator / guardian /
+        # caller actually holds on each labelset (creator / direct /
         # group / is_public), so labelsets they cannot see contribute
         # nothing.
         #
@@ -2093,7 +2093,7 @@ RelationshipTypeConnection = make_connection_types(
 
 @strawberry.type(
     name="CorpusReferenceType",
-    description="Read-only view of an enrichment cross-reference.\n\nNo ``AnnotatePermissionsForReadMixin``: ``CorpusReference`` has no guardian\npermission tables — visibility derives from the parent corpus and is\nenforced by ``CorpusReferenceService`` in the resolver.",
+    description="Read-only view of an enrichment cross-reference.\n\nNo ``AnnotatePermissionsForReadMixin``: ``CorpusReference`` has no object\npermission tables — visibility derives from the parent corpus and is\nenforced by ``CorpusReferenceService`` in the resolver.",
 )
 class CorpusReferenceType(Node):
     user_lock: None | (

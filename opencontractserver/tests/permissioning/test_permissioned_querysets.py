@@ -859,7 +859,7 @@ class UserCanPrefetchFastPathTest(TestCase):
 
         # Group-based UPDATE on the first document so the group-perm prefetch
         # path has at least one row to traverse.
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         assign_perm("update_document", self.group, self.docs[0])
 
@@ -1037,7 +1037,7 @@ class UserCanPrefetchFastPathTest(TestCase):
         # Fallback path: Corpus instances don't carry the user-id-suffixed
         # prefetch attrs, so resolve_my_permissions takes the ``.filter()``
         # branch. Verifies the path still surfaces direct + group perms.
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         corpus = Corpus.objects.create(
             title="Fallback Corpus", creator=self.owner, is_public=False
@@ -1082,7 +1082,7 @@ class GroupObjectPermissionVisibilityTest(TestCase):
 
     def setUp(self):
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         self.owner = User.objects.create_user(username="grp_owner", password="x")
         # ``group_user``'s ONLY path to the objects below is group
