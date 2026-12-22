@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Case, When
 from django.db.models.deletion import ProtectedError
 
 from opencontractserver.shared.services.base import BaseService
@@ -45,6 +46,30 @@ class CorpusService(BaseService):
     (``Corpus.objects.visible_to_user`` / ``get_for_user_or_none``); this
     service owns the *write* surface of the corpus row.
     """
+
+    @classmethod
+    def get_by_slug(cls, user: Any, slug: str) -> Corpus:
+        """The corpus that ``slug`` means to ``user``.
+
+        A slug is unique per creator, so several visible corpuses can share one.
+        The user's own comes first, then the one that had the slug first.
+
+        Raises:
+            Corpus.DoesNotExist: No corpus with this slug is visible to ``user``.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        own = Case(When(creator_id=getattr(user, "pk", None), then=0), default=1)
+        corpus = (
+            cls.filter_visible(Corpus, user)
+            .filter(slug=slug)
+            .select_related("label_set")
+            .order_by(own, "pk")
+            .first()
+        )
+        if corpus is None:
+            raise Corpus.DoesNotExist("Corpus matching query does not exist.")
+        return corpus
 
     @classmethod
     def update_description(

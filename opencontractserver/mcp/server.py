@@ -23,6 +23,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, MutableMapping
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable
 
 from opencontractserver.shared.services import BaseService
@@ -484,6 +485,12 @@ class URIParser:
         ),
         "thread": re.compile(rf"^thread://({SLUG_PATTERN})/threads/(\d+)$"),
     }
+
+    @classmethod
+    def corpus_of(cls, uri: Any) -> str | None:
+        """The corpus_slug of any resource URI, or None if it matches no pattern."""
+        matches = (pattern.match(str(uri)) for pattern in cls.PATTERNS.values())
+        return next((match.group(1) for match in matches if match), None)
 
     @classmethod
     def parse_corpus(cls, uri: str) -> str | None:
@@ -967,9 +974,15 @@ def _build_memory_injector(corpus_slug: str) -> ServerMiddleware[Any]:
 
 
 async def _on_read_resource(
-    ctx: ServerRequestContext, params: ReadResourceRequestParams
+    ctx: ServerRequestContext,
+    params: ReadResourceRequestParams,
+    *,
+    corpus_slug: str | None = None,
 ) -> ReadResourceResult:
     """``on_read_resource`` handler shared by the global and scoped servers.
+
+    ``corpus_slug`` is the URL-bound corpus of a scoped server, which serves the
+    resources of that corpus only.
 
     ``read_resource_handler`` returns the JSON payload as a string; this wraps
     it in the ``TextResourceContents`` envelope. Caller-side failures (a URI
@@ -979,6 +992,8 @@ async def _on_read_resource(
     reports a generic internal error without leaking the exception text.
     """
     try:
+        if corpus_slug is not None and corpus_slug != URIParser.corpus_of(params.uri):
+            raise ValueError(f"{params.uri} is not a resource of '{corpus_slug}'")
         text = await read_resource_handler(params.uri)
     except (ValueError, PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
         raise MCPError(INVALID_PARAMS, str(e)) from e
@@ -1557,15 +1572,16 @@ def get_scoped_resource_definitions(
         ConversationTypeChoices,
     )
     from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     resources: list[Resource] = []
     effective_user = user or AnonymousUser()
 
     try:
-        corpus = BaseService.filter_visible(Corpus, effective_user).get(
-            slug=corpus_slug
-        )
+        corpus = CorpusService.get_by_slug(effective_user, corpus_slug)
     except Corpus.DoesNotExist:
         return resources
 
@@ -1792,7 +1808,7 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
             get_scoped_resource_template_definitions(corpus_slug)
         ),
         # Resource reads reuse the global handler (it validates corpus access).
-        on_read_resource=_on_read_resource,
+        on_read_resource=partial(_on_read_resource, corpus_slug=corpus_slug),
         on_list_tools=_build_on_list_tools(scoped_tools),
         on_call_tool=_build_on_call_tool(
             call_tool, scoped_tools, corpus_slug=corpus_slug
