@@ -122,7 +122,8 @@ For complete implementation details, see the decorator source at [`opencontracts
 Analyzer-generated annotations can be reviewed and curated by humans through the
 `UserFeedback` system (`opencontractserver/feedback/models.py`).
 
-Each `UserFeedback` row links to a single `Annotation` and stores:
+Each reviewer has one `UserFeedback` row per `Annotation`. The most recently
+changed row is the status that the viewer shows. A row stores:
 
 - `approved` / `rejected` — mutually exclusive boolean flags (enforced via
   `clean()`).

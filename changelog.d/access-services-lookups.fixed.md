@@ -2,4 +2,5 @@
 - **Lookups by corpus slug have one rule.** Slugs are unique per creator, so MCP requests and `/api/search/` failed when several visible corpuses shared one. The caller's own corpus is used, or else the only match. If several match and none is the caller's, MCP answers with a clear error and `/api/search/` with a 409 (`CorpusService.get_by_slug`).
 - A corpus-scoped MCP endpoint reads the resources of its own corpus only (`opencontractserver/mcp/server.py`).
 - Citations prefer the registered authority corpus, then the user's own documents, but not their forks of someone else's (`enrichment/authorities.py`).
+- **Each reviewer has their own `UserFeedback`.** Approving an annotation used to overwrite another person's review. The viewer shows the most recent one (`feedback/services/user_feedback_service.py`, `frontend/src/utils/transform.tsx`). Migration `feedback/0007` sets the default order.
 - Pipeline components are imported from the `opencontractserver` package, or used when their module is loaded already (`pipeline/utils.py`). A deployment that uses a component from another package must import its module at startup.

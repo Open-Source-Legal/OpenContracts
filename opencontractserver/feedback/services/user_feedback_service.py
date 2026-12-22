@@ -123,8 +123,8 @@ class UserFeedbackService(BaseService):
 
         user_feedback, created = UserFeedback.objects.get_or_create(
             commented_annotation=annotation,
+            creator=user,
             defaults={
-                "creator": user,
                 "approved": approved,
                 "rejected": rejected,
                 "comment": comment or "",

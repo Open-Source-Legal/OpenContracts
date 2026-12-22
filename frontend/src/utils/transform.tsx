@@ -127,14 +127,10 @@ export function convertToServerAnnotation(
 ): ServerTokenAnnotation | ServerSpanAnnotation {
   const permissions = getPermissions(annotation.myPermissions);
 
-  let approved = false;
-  let rejected = false;
-  if (annotation.userFeedback?.edges.length === 1) {
-    approved =
-      Boolean(annotation.userFeedback.edges[0]?.node?.approved) ?? false;
-    rejected =
-      Boolean(annotation.userFeedback.edges[0]?.node?.rejected) ?? false;
-  }
+  // One row per reviewer, oldest review first. The latest one is the status.
+  const latestReview = annotation.userFeedback?.edges.at(-1)?.node;
+  const approved = Boolean(latestReview?.approved);
+  const rejected = Boolean(latestReview?.rejected);
 
   if (isSpanAnnotation(annotation)) {
     return new ServerSpanAnnotation(
