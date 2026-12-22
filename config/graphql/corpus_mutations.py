@@ -431,6 +431,7 @@ def _mutate_StartCorpusFork(
         # Clone the corpus: https://docs.djangoproject.com/en/3.1/topics/db/queries/copying-model-instances
         corpus.pk = None
         corpus.slug = ""  # Clear slug so save() generates a new unique one
+        corpus.memory_document = None  # A memory belongs to one corpus
 
         # Adjust the title to indicate it's a fork
         corpus.title = f"[FORK] {corpus.title}"

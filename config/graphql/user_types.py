@@ -403,8 +403,8 @@ def _resolve_UserType_total_documents_uploaded(root, info, **kwargs):
 
     return (
         BaseService.filter_visible(Document, info.context.user, request=info.context)
-        .filter(creator=root)
-        .count()
+        # A corpus's shared memory is stored for its owner, not uploaded by them.
+        .filter(creator=root, memory_for_corpus__isnull=True).count()
     )
 
 

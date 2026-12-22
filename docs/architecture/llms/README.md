@@ -518,10 +518,13 @@ People see and edit both in the corpus's Memory tab
 goes through `memory.write_memory`, which holds a row lock and records an
 `agents.CorpusMemoryRevision`. A writer whose text depends on the current
 memory passes a function, so it works from the text as it stands under the lock.
+Each write of the shared memory stores a new file and deletes the replaced one
+only after the commit, so a write that fails or is rolled back loses nothing.
 
 The shared memory document has no `DocumentPath`, so the corpus does not list,
 count, search, copy or export it, and writing it runs no corpus action. The
-document library and @-mentions leave it out as well.
+document library, @-mentions and its owner's upload quota
+(`DocumentService.count_toward_quota`) leave it out as well.
 
 `opencontractserver/tasks/memory_tasks.py` is the Celery pipeline that
 distils idle conversations:
@@ -540,8 +543,9 @@ written in it (a shared chat can be continued by whoever can see it).
 What a curation model may change is bounded in code, not by its prompt
 (`memory.plan_curation`): it adds a limited number of single-line insights
 of limited length per run, never a heading, and may replace one existing
-insight line with another. A personal memory keeps only its newest insights
-per section (`PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION`).
+insight line with another. New insights push the oldest out of a personal
+memory's section once it is full (`PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION`),
+but a run never removes more than it adds.
 
 Shared memory is queued for every agent's system prompt by
 `llms/agents/agent_factory.py::_inject_corpus_memory`. Personal memory is

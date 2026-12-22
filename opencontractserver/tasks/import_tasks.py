@@ -37,6 +37,7 @@ from opencontractserver.constants.zip_import import (
     get_zip_max_single_file_size_bytes,
 )
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
+from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import (
     Document,
     PendingDocumentAnnotations,
@@ -263,7 +264,7 @@ def process_documents_zip(
 
         # Calculate user doc limit if capped
         if user_obj.is_usage_capped:
-            current_doc_count = user_obj.document_set.count()
+            current_doc_count = DocumentService.count_toward_quota(user_obj)
             remaining_quota = (
                 settings.USAGE_CAPPED_USER_DOC_CAP_COUNT - current_doc_count
             )
@@ -300,7 +301,7 @@ def process_documents_zip(
                 try:
                     # Check if we've hit the user cap
                     if user_obj.is_usage_capped:
-                        current_doc_count = user_obj.document_set.count()
+                        current_doc_count = DocumentService.count_toward_quota(user_obj)
                         if (
                             current_doc_count
                             >= settings.USAGE_CAPPED_USER_DOC_CAP_COUNT
@@ -866,7 +867,7 @@ def import_zip_with_folder_structure(
 
         # Check user quota
         if user_obj.is_usage_capped:
-            current_doc_count = user_obj.document_set.count()
+            current_doc_count = DocumentService.count_toward_quota(user_obj)
             remaining_quota = (
                 settings.USAGE_CAPPED_USER_DOC_CAP_COUNT - current_doc_count
             )
@@ -1090,7 +1091,7 @@ def import_zip_with_folder_structure(
                 try:
                     # Check user quota during processing
                     if user_obj.is_usage_capped:
-                        current_doc_count = user_obj.document_set.count()
+                        current_doc_count = DocumentService.count_toward_quota(user_obj)
                         if (
                             current_doc_count
                             >= settings.USAGE_CAPPED_USER_DOC_CAP_COUNT

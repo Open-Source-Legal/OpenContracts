@@ -32,6 +32,7 @@ def build_fork_corpus_task(corpus_pk_to_fork: str, user: "User"):
     # Clone the corpus: https://docs.djangoproject.com/en/3.1/topics/db/queries/copying-model-instances
     source_corpus.pk = None
     source_corpus.slug = ""  # Clear slug so save() generates a new unique one
+    source_corpus.memory_document = None  # A memory belongs to one corpus
 
     # At this point the in-memory instance is detached from the original row;
     # saving it will INSERT a new Corpus.  Rename for clarity.

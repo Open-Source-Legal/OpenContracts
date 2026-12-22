@@ -47,7 +47,8 @@ MEMORY_MAX_INSIGHTS_PER_CURATION: int = 5
 
 # Maximum number of insights kept in each section of a personal memory. When a
 # curation run would exceed it, the oldest insights in that section are
-# dropped. Shared memory is written by people on purpose and is not pruned.
+# dropped, but never more than the run adds: a longer list was written by its
+# owner. Shared memory is written by people on purpose and is not pruned.
 PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION: int = 40
 
 # ---------------------------------------------------------------------------
@@ -85,6 +86,7 @@ MEMORY_INSIGHT_MAX_LENGTH: int = 500
 # personal memory that curation has filled (two sections of
 # PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION insights of
 # MEMORY_INSIGHT_MAX_LENGTH), so its owner can always save a correction to it.
+# Agents may take shared memory past this. It can then be edited but not grow.
 MEMORY_MAX_LENGTH: int = 50_000
 
 # How many changes the memory history lists, newest first. Older ones are kept.
