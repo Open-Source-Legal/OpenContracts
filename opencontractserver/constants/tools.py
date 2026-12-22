@@ -30,6 +30,36 @@ TOOL_ACTOR_IDENTITY_PARAMS = frozenset(
 
 
 # ---------------------------------------------------------------------------
+# Tools whose answer follows the acting user rather than the agent's corpus
+# ---------------------------------------------------------------------------
+# These list or read whatever the actor can see, in any corpus, or the actor's
+# own fieldsets, extracts and analyses. In a chat the actor is also the reader,
+# so that is what they asked for. An unattended corpus action answers everyone
+# who can read the corpus, so ``RunScope`` leaves these out unless the person
+# who triggered the run is the person who installed the action.
+ACTOR_SCOPED_TOOLS = frozenset(
+    {
+        "search_across_corpora",
+        "get_document_references",
+        "read_reference_target",
+        "find_documents_citing",
+        "get_reference_neighborhood",
+        "list_fieldsets",
+        "list_analyzers",
+        "list_recent_extracts",
+        "list_recent_analyses",
+        "start_deep_research",
+        "check_deep_research_status",
+    }
+)
+
+# These create corpuses, or write to one they find by its title, so the corpus
+# of the agent says nothing about where they act. ``RunScope`` leaves them out
+# of every unattended run.
+CORPUS_CREATING_TOOLS = frozenset({"bootstrap_authority_corpus", "crawl_authorities"})
+
+
+# ---------------------------------------------------------------------------
 # Pagination limits for extract/analyzer discovery tools
 # ---------------------------------------------------------------------------
 # Hard cap that callers cannot exceed regardless of requested ``limit``.

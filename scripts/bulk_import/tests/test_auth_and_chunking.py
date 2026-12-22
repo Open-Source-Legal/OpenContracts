@@ -8,6 +8,8 @@ import io
 import os
 import sys
 
+import pytest
+
 _spec = importlib.util.spec_from_file_location(
     "ocbi",
     os.path.join(os.path.dirname(__file__), "..", "oc_bulk_import.py"),
@@ -45,6 +47,14 @@ def test_can_reauth_only_with_password_and_not_worker_token():
     w = ocbi.OCClient("http://x", worker_token="wk")
     w.set_password_credentials("u", "p")
     assert w._can_reauth is False  # worker-token mode never re-exchanges
+
+
+def test_run_refuses_make_public_with_a_worker_token():
+    args = ocbi.build_parser().parse_args(
+        ["run", "--root-dir", ".", "--worker-token", "wk", "--make-public"]
+    )
+    with pytest.raises(SystemExit, match="worker token"):
+        ocbi.cmd_run(args, ledger=None)
 
 
 # --- GraphQL contract fixes ------------------------------------------------

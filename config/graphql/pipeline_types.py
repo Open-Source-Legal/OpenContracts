@@ -37,6 +37,7 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
+from opencontractserver.utils.logging import redact_sensitive_kwargs
 
 
 @strawberry.type(
@@ -378,3 +379,24 @@ class PipelineSettingsType:
 
 
 register_type("PipelineSettingsType", PipelineSettingsType, model=None)
+
+
+def pipeline_settings_payload(settings) -> PipelineSettingsType:
+    """The settings as any signed-in user may read them, without credentials."""
+    return PipelineSettingsType(
+        preferred_parsers=settings.preferred_parsers or {},
+        preferred_embedders=settings.preferred_embedders or {},
+        preferred_thumbnailers=settings.preferred_thumbnailers or {},
+        preferred_enrichers=settings.preferred_enrichers or {},
+        parser_kwargs=redact_sensitive_kwargs(settings.parser_kwargs or {}),
+        component_settings=redact_sensitive_kwargs(settings.component_settings or {}),
+        default_embedder=settings.default_embedder or "",
+        default_reranker=settings.default_reranker or "",
+        default_file_converter=settings.default_file_converter or "",
+        default_llm=settings.default_llm or "",
+        components_with_secrets=settings.get_components_with_secrets(),
+        tools_with_secrets=settings.get_tools_with_secrets(),
+        enabled_components=settings.enabled_components or [],
+        modified=settings.modified,
+        modified_by=settings.modified_by,
+    )

@@ -230,6 +230,7 @@ def trigger_corpus_actions_on_message_creation(
 #   * not a fixture/test save (``_skip_signals``)
 #   * install-wide kill-switch ``settings.CORPUS_AUTO_BRANDING_ENABLED``
 #   * not a personal "My Documents" corpus (auto-provisioned per user)
+#   * not a fork, which gets its article and icon from its source
 #   * the per-corpus opt-out flag ``auto_branding_enabled``
 #   * no icon uploaded at creation (uploading one opts the corpus out)
 #
@@ -253,6 +254,9 @@ def trigger_corpus_branding_on_creation(
     if not created:
         return
     if hasattr(instance, "_skip_signals"):
+        return
+    if instance.parent_id:
+        # ``fork_corpus`` copies the source's README to the same path.
         return
     # Shared create-time gate (kill-switch, personal-corpus, opt-out, creator).
     # The mutation's deterministic-default path keys off the same predicate so

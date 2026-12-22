@@ -24,10 +24,10 @@ def get_corpus_resource(corpus_slug: str, user: UserOrAnonymous | None = None) -
     URI: corpus://{corpus_slug}
     Returns: JSON with corpus metadata and summary statistics
     """
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     # Get label set info if available
     label_set_data = None
@@ -72,12 +72,14 @@ def get_document_resource(
     corpus read access and current DocumentPath state are enforced consistently
     with list_documents.
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     user = user or AnonymousUser()
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
@@ -131,12 +133,14 @@ def get_annotation_resource(
     permission checks.
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     user = user or AnonymousUser()
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
@@ -191,12 +195,12 @@ def get_thread_resource(
         Conversation,
         ConversationTypeChoices,
     )
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
 
     from .formatters import format_message_with_replies
 
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     thread = (
         BaseService.filter_visible(Conversation, user)

@@ -77,7 +77,9 @@ The driver supports three auth modes, resolved in this priority order:
    whether the backend uses Auth0, is corpus-scoped, revocable, and bypasses the
    per-user usage cap by design (minting one already requires the corpus
    creator/superuser). The corpus must already exist — `create-corpus` is **not**
-   available in this mode. Mint a token via GraphQL (corpus creator/superuser):
+   available in this mode, and neither is `--make-public`, because the token
+   does not carry the right to publish. Mint a token via GraphQL (corpus
+   creator/superuser):
 
    ```graphql
    mutation { createWorkerAccount(name: "bulk-importer") { workerAccount { id } } }

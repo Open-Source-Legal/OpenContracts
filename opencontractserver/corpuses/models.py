@@ -12,6 +12,7 @@ from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
+from tree_queries.fields import TreeNodeForeignKey
 from tree_queries.models import TreeNode
 
 from opencontractserver.constants.artifacts import ARTIFACT_SLUG_RETRY_ATTEMPTS
@@ -146,6 +147,17 @@ class Corpus(InstanceUserCanMixin, TreeNode):
     ``PermissionedTreeQuerySet``'s ``UserCanMixin``), matching the
     ``BaseOCModel`` surface for non-TreeNode models.
     """
+
+    # The corpus this one was forked from. A fork has an owner of its own, so it
+    # outlives its source. ``TreeNode`` declares this field with CASCADE.
+    parent = TreeNodeForeignKey(
+        "self",
+        blank=True,
+        null=True,
+        on_delete=django.db.models.SET_NULL,
+        related_name="children",
+        verbose_name="parent",
+    )
 
     # Model variables
     title = django.db.models.CharField(max_length=1024, db_index=True)
@@ -559,8 +571,10 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             super().save(*args, **kwargs)
             return
 
+        from opencontractserver.corpuses.services.visibility import (
+            CorpusVisibilityService,
+        )
         from opencontractserver.shared.services.authorization.corpuses import (
-            active_paths,
             check_publication,
         )
 
@@ -573,77 +587,52 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             )
             changed = previous is not None and previous != self.is_public
             doc_ids: list[int] = []
-            if changed:
-                doc_ids = (
-                    check_publication(self, lock=True)
-                    if self.is_public
-                    else list(
-                        active_paths(self.pk).values_list("document_id", flat=True)
-                    )
-                )
+            if changed and self.is_public:
+                doc_ids = check_publication(self, lock=True)
             super().save(*args, **kwargs)
-            if changed and doc_ids:
+            if doc_ids:
                 self._propagate_public_status_to_documents(doc_ids)
+            elif changed and not self.is_public:
+                CorpusVisibilityService.retract(self)
 
     def _propagate_public_status_to_documents(self, doc_ids: list[int]) -> None:
-        """Apply a validated visibility transition inside the corpus save transaction."""
-        from opencontractserver.documents.models import Document, DocumentPath
+        """Publish checked documents inside the corpus save transaction."""
+        from opencontractserver.documents.models import Document
         from opencontractserver.notifications.models import (
             Notification,
             NotificationTypeChoices,
         )
 
-        if self.is_public:
-            transitioning = list(
-                Document.objects.select_for_update()
-                .filter(id__in=doc_ids, is_public=False)
-                .values("id", "creator_id", "title")
-            )
-            Document.objects.filter(id__in=doc_ids, is_public=False).update(
-                is_public=True
-            )
+        transitioning = list(
+            Document.objects.select_for_update()
+            .filter(id__in=doc_ids, is_public=False)
+            .values("id", "creator_id", "title")
+        )
+        Document.objects.filter(id__in=doc_ids, is_public=False).update(is_public=True)
 
-            notifications = [
-                Notification(
-                    recipient_id=row["creator_id"],
-                    notification_type=(NotificationTypeChoices.DOCUMENT_PUBLICIZED),
-                    actor=self.creator,
-                    data={
-                        "document_id": row["id"],
-                        "document_title": row["title"],
-                        "corpus_id": self.pk,
-                        "corpus_title": self.title,
-                    },
-                )
-                for row in transitioning
-                if row["creator_id"] and row["creator_id"] != self.creator_id
-            ]
-            if notifications:
-                # Cap each INSERT batch so a corpus with thousands of
-                # cross-owner documents does not blow up a single SQL
-                # statement.
-                Notification.objects.bulk_create(
-                    notifications,
-                    batch_size=NOTIFICATION_BULK_CREATE_BATCH_SIZE,
-                )
-        else:
-            # Corpus became private → revoke public only for documents
-            # NOT in any other public corpus
-            in_other_public = set(
-                DocumentPath.objects.filter(
-                    document_id__in=doc_ids,
-                    corpus__is_public=True,
-                    is_current=True,
-                    is_deleted=False,
-                )
-                .exclude(corpus=self)
-                .values_list("document_id", flat=True)
+        notifications = [
+            Notification(
+                recipient_id=row["creator_id"],
+                notification_type=(NotificationTypeChoices.DOCUMENT_PUBLICIZED),
+                actor=self.creator,
+                data={
+                    "document_id": row["id"],
+                    "document_title": row["title"],
+                    "corpus_id": self.pk,
+                    "corpus_title": self.title,
+                },
             )
-            revoke_ids = [d for d in doc_ids if d not in in_other_public]
-            if revoke_ids:
-                Document.objects.filter(id__in=revoke_ids, is_public=True).update(
-                    is_public=False
-                )
+            for row in transitioning
+            if row["creator_id"] and row["creator_id"] != self.creator_id
+        ]
+        if notifications:
+            # Cap each INSERT batch so a corpus with thousands of
+            # cross-owner documents does not blow up a single SQL
+            # statement.
+            Notification.objects.bulk_create(
+                notifications,
+                batch_size=NOTIFICATION_BULK_CREATE_BATCH_SIZE,
+            )
 
     def has_documents(self) -> bool:
         """Check whether this corpus has any active documents (via DocumentPath)."""
@@ -865,6 +854,8 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                 path_kwargs[key] = doc_kwargs.pop(key)
 
         with transaction.atomic():
+            # A long import can hold an instance from before the corpus was closed.
+            self.refresh_from_db(fields=["is_public"])
             # Always create corpus-isolated copy (no content-based deduplication)
             # Each add_document() call creates a new document regardless of content hash
             tree_id = uuid.uuid4()
@@ -1061,6 +1052,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         Raises:
             ValueError: If user is missing, or if neither/both of ``content``
                 and ``content_file`` are provided.
+            PermissionError: If ``path`` holds a document ``user`` can't update.
         """
         if not user:
             raise ValueError("User is required for document operations (audit trail)")
@@ -1084,12 +1076,12 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         if not path:
             if filename:
                 # Use filename to generate path
+                from opencontractserver.corpuses.services.paths import (
+                    CorpusPathService,
+                )
+
                 safe_filename = sanitize_corpus_filename(filename)
                 if folder:
-                    from opencontractserver.corpuses.services.paths import (
-                        CorpusPathService,
-                    )
-
                     path = CorpusPathService.resolve_folder_import_path(
                         self,
                         folder,
@@ -1097,7 +1089,12 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                         user,  # type: ignore[arg-type]
                     )
                 else:
-                    path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{safe_filename}"
+                    path = CorpusPathService.resolve_default_import_path(
+                        self,
+                        safe_filename,
+                        user,  # type: ignore[arg-type]
+                        doc_kwargs.get("title"),
+                    )
             else:
                 path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/doc_{uuid.uuid4().hex[:8]}"
 
@@ -1216,27 +1213,16 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                         f"{path_record.path} from corpus {self.pk}"
                     )
 
-        # After removal, revoke is_public for documents no longer in any
-        # public corpus.  This mirrors the revocation logic in
-        # _propagate_public_status_to_documents and ensures documents
-        # don't remain publicly visible after removal.
+        # A document removed from a public corpus is no longer public because of
+        # it. In a private corpus the flag was set on the document itself.
         if deleted_paths and self.is_public:
-            removed_doc_ids = list({dp.document_id for dp in deleted_paths})
-            still_in_public = set(
-                DocumentPath.objects.filter(
-                    document_id__in=removed_doc_ids,
-                    corpus__is_public=True,
-                    is_current=True,
-                    is_deleted=False,
-                ).values_list("document_id", flat=True)
+            from opencontractserver.corpuses.services.visibility import (
+                CorpusVisibilityService,
             )
-            revoke_ids = [d for d in removed_doc_ids if d not in still_in_public]
-            if revoke_ids:
-                from opencontractserver.documents.models import Document
 
-                Document.objects.filter(id__in=revoke_ids, is_public=True).update(
-                    is_public=False
-                )
+            CorpusVisibilityService.retract_documents(
+                [path.document_id for path in deleted_paths]
+            )
 
         return deleted_paths
 

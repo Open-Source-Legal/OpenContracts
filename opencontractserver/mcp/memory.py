@@ -30,11 +30,10 @@ from opencontractserver.constants.mcp import (
     MCP_SCOPED_INSTRUCTIONS,
     MCP_SHARED_MEMORY_ABOUT,
 )
+from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.llms.context_guardrails import estimate_token_count
-from opencontractserver.shared.services import BaseService
 
 if TYPE_CHECKING:
-    from opencontractserver.corpuses.models import Corpus
     from opencontractserver.users.types import UserOrAnonymous
 
 
@@ -79,7 +78,7 @@ def _memory_answer(
     corpus_slug: str, user: UserOrAnonymous | None, *, personal: bool
 ) -> dict:
     user = user or AnonymousUser()
-    corpus = _find_corpus(corpus_slug, user)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
     memory = None
     if corpus.memory_enabled:
         memory = CorpusMemoryService.get_memory(user, corpus.pk, personal=personal)
@@ -103,7 +102,7 @@ def instructions_with_memory(
     At most ``MCP_INSTRUCTIONS_MAX_CHARS`` long.
     """
     user = user or AnonymousUser()
-    corpus = _find_corpus(corpus_slug, user)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
     if not corpus.memory_enabled:
         return MCP_SCOPED_INSTRUCTIONS
     shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)
@@ -119,17 +118,6 @@ def instructions_with_memory(
         shown = fit_memory_for_injection(shared.content, max_tokens=budget)
         text = _with_quoted_memory(shown, shared.content)
     return text
-
-
-def _find_corpus(corpus_slug: str, user: UserOrAnonymous) -> Corpus:
-    """The one corpus with this slug that ``user`` can see.
-
-    A slug is unique per creator only. ``get`` raises when the caller can see
-    several corpuses with this one, so a memory is never taken from a guess.
-    """
-    from opencontractserver.corpuses.models import Corpus
-
-    return BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
 
 def _with_quoted_memory(shown: str, whole: str) -> str:

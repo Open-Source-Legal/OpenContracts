@@ -33,3 +33,18 @@ def use_legacy_document_paths():
     connection.check_constraints()
     with connection.schema_editor(atomic=False) as editor:
         editor.remove_constraint(DocumentPath, constraint)
+
+
+def execute_as(user, query: str, /, **variables) -> dict:
+    """Run a GraphQL operation as ``user`` and return ``data``, or raise on errors."""
+    from django.test import RequestFactory
+
+    from config.graphql.schema import schema
+    from config.graphql.testing import Client
+
+    request = RequestFactory().post("/graphql/")
+    request.user = user
+    result = Client(schema).execute(query, variables=variables, context_value=request)
+    if result.get("errors"):
+        raise AssertionError(result["errors"])
+    return result["data"]

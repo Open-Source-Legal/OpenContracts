@@ -663,7 +663,7 @@ def _import_document_with_annotations(
                     skip_if_unchanged=True,
                     record_metadata_event=True,
                 )
-                if status in {"created", "updated"}:
+                if status == "created":
                     set_permissions_for_obj_to_user(
                         user_obj, corpus_doc, [PermissionTypes.ALL], is_new=True
                     )
@@ -870,7 +870,7 @@ def _reingest_document_with_deferred_remap(
                 backend_lock=True,
                 **import_kwargs,
             )
-            if status in {"created", "updated"}:
+            if status == "created":
                 set_permissions_for_obj_to_user(
                     user_obj, corpus_doc, [PermissionTypes.ALL], is_new=True
                 )

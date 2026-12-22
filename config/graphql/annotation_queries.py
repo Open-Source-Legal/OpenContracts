@@ -36,7 +36,7 @@ from django.db.models import Q
 from graphql import GraphQLError
 
 from config.graphql import enums
-from config.graphql._util import strip_unset
+from config.graphql._util import ordered, strip_unset
 from config.graphql.annotation_types import (
     AuthorityDetailType,
     AuthorityFrontierStateCountType,
@@ -817,14 +817,12 @@ def _resolve_Query_annotations(
     if structural is not None:
         queryset = queryset.filter(structural=structural)
 
-    # Ordering
-    order_by = kwargs.get("order_by")
-    if order_by:
-        queryset = queryset.order_by(order_by)
-    else:
-        queryset = queryset.order_by("-modified")
-
-    return queryset
+    return ordered(
+        queryset,
+        kwargs.get("order_by"),
+        ("created", "modified", "page"),
+        default="-modified",
+    )
 
 
 def q_annotations(
@@ -1619,17 +1617,12 @@ def _resolve_Query_notes(root, info, **kwargs):
         django_pk = from_global_id(annotation_id)[1]
         queryset = queryset.filter(annotation_id=django_pk)
 
-    # Ordering
-    order_by = kwargs.get("order_by")
-    if order_by:
-        logger.info(f"Ordering by: {order_by}")
-        queryset = queryset.order_by(order_by)
-    else:
-        logger.info("Ordering by default: -modified")
-        queryset = queryset.order_by("-modified")
-
-    logger.info(f"Final queryset: {queryset}")
-    return queryset
+    return ordered(
+        queryset,
+        kwargs.get("order_by"),
+        ("created", "modified", "title"),
+        default="-modified",
+    )
 
 
 def q_notes(

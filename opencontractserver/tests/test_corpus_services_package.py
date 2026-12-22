@@ -93,6 +93,7 @@ class TestServicesPackageStructure(SimpleTestCase):
                     "CorpusService",
                     "DocumentLifecycleService",
                     "CorpusPathService",
+                    "CorpusVisibilityService",
                     "CorpusVoteService",
                     "CorpusActionService",
                     "CorpusCategoryService",

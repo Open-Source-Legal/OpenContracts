@@ -306,6 +306,21 @@ class Analysis(BaseOCModel):
             self._hash_callback_token(candidate),
         )
 
+    def redeem_callback_token(self, candidate: str | None) -> bool:
+        """Verify ``candidate`` and use it up: a run reports its results once.
+
+        The conditional update lets one of several simultaneous callbacks
+        through. Call it in the transaction that stores the results, so that the
+        analyzer can try again if storing them fails.
+        """
+        if not self.verify_callback_token(candidate):
+            return False
+        redeemed = Analysis.objects.filter(
+            pk=self.pk, callback_token_hash=self.callback_token_hash
+        ).update(callback_token_hash="")
+        self.callback_token_hash = ""
+        return bool(redeemed)
+
 
 # Model for Django Guardian permissions.
 class AnalysisUserObjectPermission(UserObjectPermissionBase):

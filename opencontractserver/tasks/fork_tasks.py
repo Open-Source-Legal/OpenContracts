@@ -11,8 +11,8 @@ lineage; differing behavior on off-labelset annotation labels; etc.).
 The current implementation flips the relationship: forking is now defined
 as *export the source corpus to an in-memory ZIP, then import it into a
 fresh shell corpus*.  Fork-specific tweaks (``[FORK]`` title prefix on
-the corpus / labelset / documents, ``parent_id`` lineage, optional
-``preferred_embedder`` override) are applied after the import returns.
+the corpus / labelset / documents, optional ``preferred_embedder``
+override) are applied after the import returns.
 
 This guarantees fork ≡ export+import by construction, so any future
 addition to the V2 schema flows through to fork automatically.
@@ -207,9 +207,11 @@ def fork_corpus(
             # so that multi-generation forks stack the prefix
             # ("[FORK] [FORK] X") — that's the historical fork contract used
             # by the lineage UI to communicate "this came from another fork".
+            #
+            # ``parent`` is left as it is. It is cleared when the source was
+            # deleted after the export, and the fork is kept.
             new_corpus.title = f"{FORK_TITLE_PREFIX}{new_corpus.title}"
-            new_corpus.parent_id = source_pk
-            updates: list[str] = ["title", "parent"]
+            updates: list[str] = ["title"]
 
             if (
                 requested_embedder

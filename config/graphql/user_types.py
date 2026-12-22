@@ -116,6 +116,26 @@ def _self_only(user_obj: Any, info: Any, attr: str) -> Any | None:
     return value
 
 
+def _can_open_profile(user_obj: Any, info: Any) -> bool:
+    """Whether the viewer may open that user's profile, as for ``userBySlug``.
+
+    A ``creator`` field names its user to every reader of the row. The profile
+    behind the name needs this check.
+    """
+    from opencontractserver.users.services import UserService
+
+    return _is_self_view(user_obj, info) or UserService.check_user_visibility(
+        info.context.user, user_obj.pk, request=info.context
+    )
+
+
+def _profile_only(user_obj: Any, info: Any, attr: str, default: Any = None) -> Any:
+    """Return ``user_obj.attr`` when the viewer may open that user's profile."""
+    if _can_open_profile(user_obj, info):
+        return getattr(user_obj, attr, default)
+    return default
+
+
 def redacted_handle(user_obj: Any) -> str:
     """Stable, non-PII fallback when no ``slug`` is available.
 
@@ -316,8 +336,11 @@ def _resolve_UserType_reputation_global(root, info, **kwargs):
     to avoid N+1 queries. Falls back to database query for single-user
     lookups.
     """
+    # The leaderboard attaches this to visible profiles only.
     if hasattr(root, "_reputation_global") and root._reputation_global is not None:
         return root._reputation_global
+    if not _can_open_profile(root, info):
+        return 0
 
     from opencontractserver.conversations.models import UserReputation
 
@@ -334,11 +357,21 @@ def _resolve_UserType_reputation_for_corpus(root, info, corpus_id):
     Port of UserType.resolve_reputation_for_corpus
     """
     from opencontractserver.conversations.models import UserReputation
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.shared.services.authorization.standard import (
+        readable_rows,
+    )
     from opencontractserver.utils.ids import from_global_id
+
+    if not _can_open_profile(root, info):
+        return 0
 
     try:
         _, corpus_pk = from_global_id(corpus_id)
-        rep = UserReputation.objects.get(user=root, corpus_id=corpus_pk)
+        corpuses = readable_rows(Corpus, info.context.user)
+        rep = UserReputation.objects.get(
+            user=root, corpus__in=corpuses.filter(pk=corpus_pk)
+        )
         return rep.reputation_score
     except UserReputation.DoesNotExist:
         return 0
@@ -399,12 +432,13 @@ def _resolve_UserType_total_documents_uploaded(root, info, **kwargs):
 
     Port of UserType.resolve_total_documents_uploaded
     """
+    from opencontractserver.documents.document_service import DocumentService
     from opencontractserver.documents.models import Document
 
     return (
         BaseService.filter_visible(Document, info.context.user, request=info.context)
-        # A corpus's shared memory is stored for its owner, not uploaded by them.
-        .filter(creator=root, memory_for_corpus__isnull=True).count()
+        .filter(pk__in=DocumentService.uploaded_by(root).values("pk"))
+        .count()
     )
 
 
@@ -459,17 +493,27 @@ def _filter_visible_transfers(
 
 @strawberry.type(name="UserType")
 class UserType(Node):
-    is_superuser: bool = strawberry.field(
+
+    @strawberry.field(
         name="isSuperuser",
-        description="Designates that this user has all permissions without explicitly assigning them.",
-        default=None,
+        description="Whether the viewer has all permissions without explicitly assigning them. Self-only: ``false`` when viewing anyone else.",
     )
-    is_staff: bool = strawberry.field(
+    def is_superuser(self, info: strawberry.Info) -> bool:
+        return bool(_self_only(self, info, "is_superuser"))
+
+    @strawberry.field(
         name="isStaff",
-        description="Designates whether the user can log into this admin site.",
-        default=None,
+        description="Whether the viewer can log into the admin site. Self-only: ``false`` when viewing anyone else.",
     )
-    date_joined: datetime.datetime = strawberry.field(name="dateJoined", default=None)
+    def is_staff(self, info: strawberry.Info) -> bool:
+        return bool(_self_only(self, info, "is_staff"))
+
+    @strawberry.field(
+        name="dateJoined",
+        description="When the account was created. ``null`` when the viewer cannot open this user's profile.",
+    )
+    def date_joined(self, info: strawberry.Info) -> datetime.datetime | None:
+        return _profile_only(self, info, "date_joined")
 
     @strawberry.field(
         name="username",
@@ -561,16 +605,20 @@ class UserType(Node):
     def handle(self, info: strawberry.Info) -> str | None:
         return coerce_str(getattr(self, "handle", None))
 
-    cookie_consent_accepted: bool = strawberry.field(
+    @strawberry.field(
         name="cookieConsentAccepted",
-        description="Whether the user has accepted cookie consent",
-        default=None,
+        description="Whether the user has accepted cookie consent. Self-only.",
     )
-    cookie_consent_date: datetime.datetime | None = strawberry.field(
+    def cookie_consent_accepted(self, info: strawberry.Info) -> bool:
+        return bool(_self_only(self, info, "cookie_consent_accepted"))
+
+    @strawberry.field(
         name="cookieConsentDate",
-        description="When the user accepted cookie consent",
-        default=None,
+        description="When the user accepted cookie consent. Self-only.",
     )
+    def cookie_consent_date(self, info: strawberry.Info) -> datetime.datetime | None:
+        return _self_only(self, info, "cookie_consent_date")
+
     is_profile_public: bool = strawberry.field(
         name="isProfilePublic",
         description="Whether this user's profile is visible to other users",
@@ -582,27 +630,28 @@ class UserType(Node):
         description="Short one-line tagline shown at the top of the profile page.",
     )
     def profile_headline(self, info: strawberry.Info) -> str:
-        return coerce_str(getattr(self, "profile_headline", None))
+        return _profile_only(self, info, "profile_headline", "")
 
     @strawberry.field(
         name="profileAboutMarkdown",
         description="Free-form Markdown bio rendered on the public profile.",
     )
     def profile_about_markdown(self, info: strawberry.Info) -> str:
-        return coerce_str(getattr(self, "profile_about_markdown", None))
+        return _profile_only(self, info, "profile_about_markdown", "")
 
     @strawberry.field(
         name="profileLinksMarkdown",
         description="Markdown list of links rendered on the public profile.",
     )
     def profile_links_markdown(self, info: strawberry.Info) -> str:
-        return coerce_str(getattr(self, "profile_links_markdown", None))
+        return _profile_only(self, info, "profile_links_markdown", "")
 
-    dismissed_getting_started: bool = strawberry.field(
+    @strawberry.field(
         name="dismissedGettingStarted",
-        description="Whether the user has dismissed the Getting Started guide on the Discover page",
-        default=None,
+        description="Whether the user has dismissed the Getting Started guide on the Discover page. Self-only.",
     )
+    def dismissed_getting_started(self, info: strawberry.Info) -> bool:
+        return bool(_self_only(self, info, "dismissed_getting_started"))
 
     @strawberry.field(name="createdAssignments")
     def created_assignments(

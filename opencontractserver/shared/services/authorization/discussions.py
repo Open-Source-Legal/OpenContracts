@@ -2,7 +2,9 @@
 
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:
+    """Threads are moderated by their context's owners. A chat has no moderators."""
     from opencontractserver.conversations.models import (
+        ConversationTypeChoices,
         CorpusModerator,
     )
     from opencontractserver.conversations.models import (
@@ -13,6 +15,9 @@ def can_moderate(conversation, user, action: str | None = None) -> bool:
         return False
     if user.is_superuser or conversation.creator_id == user.pk:
         return True
+    if conversation.conversation_type != ConversationTypeChoices.THREAD:
+        # Owning the corpus or document a chat is about gives no say over it.
+        return False
     corpus = conversation.chat_with_corpus
     if corpus and corpus.creator_id == user.pk:
         return True
@@ -40,6 +45,19 @@ def can_moderate(conversation, user, action: str | None = None) -> bool:
     }.get(action)
     # No delegated edit-message power exists.
     return required is not None and moderator.has_permission(required)
+
+
+def readers(conversation, user_ids):
+    """The active users among ``user_ids`` who can read ``conversation`` now."""
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import AnonymousUser
+
+    from opencontractserver.types.enums import PermissionTypes as P
+
+    users = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
+    if conversation.user_can(AnonymousUser(), P.READ):
+        return list(users)
+    return [user for user in users if conversation.user_can(user, P.READ)]
 
 
 def conversations(rows, user):
@@ -88,8 +106,10 @@ def messages(rows, user):
 
 
 def moderation_history(rows, user):
-    """The corpus history listing includes all assigned moderators."""
+    """The corpus history covers its threads, for every assigned moderator."""
     from django.db.models import Q
+
+    from opencontractserver.conversations.models import ConversationTypeChoices
 
     from .roles import site_admin
 
@@ -97,7 +117,8 @@ def moderation_history(rows, user):
         return rows
     return rows.filter(
         Q(conversation__chat_with_corpus__creator=user)
-        | Q(conversation__chat_with_corpus__moderators__user=user)
+        | Q(conversation__chat_with_corpus__moderators__user=user),
+        conversation__conversation_type=ConversationTypeChoices.THREAD,
     ).distinct()
 
 

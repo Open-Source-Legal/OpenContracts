@@ -176,6 +176,13 @@ Resources use URI patterns for direct access:
 | `annotation://{corpus_slug}/{document_slug}/{annotation_id}` | Specific annotation |
 | `thread://{corpus_slug}/threads/{thread_id}` | Thread with messages |
 
+A corpus-scoped endpoint reads the resources of its own corpus only.
+
+Slugs are unique per creator, so several corpuses can share one. On every
+endpoint, a slug means the caller's own corpus first. If the caller can see
+several and owns none of them, the request is refused with an error that says so
+(`CorpusService.get_by_slug`).
+
 ---
 
 ## Transport Options
