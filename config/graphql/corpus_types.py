@@ -253,6 +253,26 @@ def _resolve_CorpusType_description_revisions(root, info):
     return list(reversed(oldest_first))
 
 
+def _readable_description_revisions(root, info):
+    """As for any file, corpus READ covers the current version only.
+
+    The description belongs to the corpus, so its creator sees every version,
+    whoever wrote it.
+    """
+    from opencontractserver.documents.models import Document
+    from opencontractserver.shared.services.authorization.roles import is_creator
+
+    revisions = _resolve_CorpusType_description_revisions(root, info)
+    if is_creator(info.context.user, root):
+        return revisions
+    readable = {root.readme_caml_document_id} | set(
+        BaseService.filter_visible(Document, info.context.user)
+        .filter(pk__in=[revision.pk for revision in revisions])
+        .values_list("pk", flat=True)
+    )
+    return [revision for revision in revisions if revision.pk in readable]
+
+
 def _resolve_CorpusType_memory_active_warning(root, info):
     if not root.memory_enabled:
         return None
@@ -1641,8 +1661,7 @@ class CorpusType(Node):
     def description_revisions(
         self, info: strawberry.Info
     ) -> list[CorpusDescriptionRevisionType | None] | None:
-        kwargs = strip_unset({})
-        return _resolve_CorpusType_description_revisions(self, info, **kwargs)
+        return _readable_description_revisions(self, info)
 
     @strawberry.field(
         name="memoryActiveWarning",

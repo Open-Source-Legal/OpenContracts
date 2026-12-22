@@ -187,7 +187,7 @@ register_type("RetryDocumentProcessing", RetryDocumentProcessing, model=None)
 
 @strawberry.type(
     name="RestoreDeletedDocument",
-    description="Restore a soft-deleted document path within a corpus.\n\nDelegates to DocumentLifecycleService.restore_document() for:\n- Permission checking (corpus UPDATE permission)\n- Creating new DocumentPath with is_deleted=False",
+    description="Restore a soft-deleted document path within a corpus.\n\nDelegates to DocumentLifecycleService.restore_document() for:\n- Permission checking (corpus UPDATE and document READ)\n- Creating new DocumentPath with is_deleted=False",
 )
 class RestoreDeletedDocument:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -232,7 +232,7 @@ register_type("PermanentlyDeleteDocument", PermanentlyDeleteDocument, model=None
 
 @strawberry.type(
     name="EmptyTrash",
-    description="Permanently delete ALL soft-deleted documents in a corpus (empty trash).\n\nThis is IRREVERSIBLE and removes all documents currently in the corpus trash.\n\nRequires DELETE permission on the corpus.",
+    description="Permanently delete the documents that a corpus's trash shows you (empty trash).\n\nThis is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.\n\nRequires DELETE permission on the corpus.",
 )
 class EmptyTrash:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -1826,7 +1826,7 @@ MUTATION_FIELDS = {
     "restore_deleted_document": strawberry.field(
         resolver=m_restore_deleted_document,
         name="restoreDeletedDocument",
-        description="Restore a soft-deleted document path within a corpus.\n\nDelegates to DocumentLifecycleService.restore_document() for:\n- Permission checking (corpus UPDATE permission)\n- Creating new DocumentPath with is_deleted=False",
+        description="Restore a soft-deleted document path within a corpus.\n\nDelegates to DocumentLifecycleService.restore_document() for:\n- Permission checking (corpus UPDATE and document READ)\n- Creating new DocumentPath with is_deleted=False",
     ),
     "restore_document_to_version": strawberry.field(
         resolver=m_restore_document_to_version,
@@ -1841,7 +1841,7 @@ MUTATION_FIELDS = {
     "empty_trash": strawberry.field(
         resolver=m_empty_trash,
         name="emptyTrash",
-        description="Permanently delete ALL soft-deleted documents in a corpus (empty trash).\n\nThis is IRREVERSIBLE and removes all documents currently in the corpus trash.\n\nRequires DELETE permission on the corpus.",
+        description="Permanently delete the documents that a corpus's trash shows you (empty trash).\n\nThis is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.\n\nRequires DELETE permission on the corpus.",
     ),
     "empty_corpus": strawberry.field(
         resolver=m_empty_corpus,

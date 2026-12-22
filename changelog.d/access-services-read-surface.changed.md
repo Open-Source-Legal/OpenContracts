@@ -1,3 +1,9 @@
 - **More read paths go through the services.**
+  - Trash and corpus description history need READ on the document itself, like all version history (`corpuses/services/lifecycle.py`, `config/graphql/corpus_types.py`). Restoring from trash does too. The corpus creator still sees every version of its description.
+  - Emptying the trash deletes the documents that it lists. Documents you cannot read stay, and the message says how many.
+  - Link previews show what a signed-out reader can open (`config/graphql/og_metadata_queries.py`). An extract preview needs the extract and its corpus to be public. The counts cover live documents and messages only.
+  - Leaderboards, badges and reputation follow profile and corpus visibility (`config/graphql/social_queries.py`, `badges/services/badge_service.py`).
+  - `UserType`: headline, about, links and `dateJoined` follow the profile's visibility, and `dateJoined` is now nullable. `isStaff`, `isSuperuser` and the preference fields report the viewer's own values only.
   - `pipelineSettings` masks sensitive entries in `parserKwargs` and `componentSettings`, and `updatePipelineSettings` accepts them back (`config/graphql/pipeline_types.py::pipeline_settings_payload`).
   - API keys in `parser_kwargs` move to the encrypted component secrets the next time the settings are saved or `migrate_pipeline_settings` runs (`documents/models.py::PipelineSettings.store_parser_credentials`). Parsers still receive them, and a stored key is kept unless `updatePipelineSettings` or `--sync-preferences --force` replaces it.
+  - `annotations`, `notes`, `chatMessages` and `userMessages` sort by the columns they offer. Any other `orderBy` value gives the default order (`config/graphql/_util.py::ordered`).

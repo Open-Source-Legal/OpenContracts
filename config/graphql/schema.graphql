@@ -3814,7 +3814,7 @@ type RetryDocumentProcessing {
 Restore a soft-deleted document path within a corpus.
 
 Delegates to DocumentLifecycleService.restore_document() for:
-- Permission checking (corpus UPDATE permission)
+- Permission checking (corpus UPDATE and document READ)
 - Creating new DocumentPath with is_deleted=False
 """
 type RestoreDeletedDocument {
@@ -3852,9 +3852,9 @@ type PermanentlyDeleteDocument {
 }
 
 """
-Permanently delete ALL soft-deleted documents in a corpus (empty trash).
+Permanently delete the documents that a corpus's trash shows you (empty trash).
 
-This is IRREVERSIBLE and removes all documents currently in the corpus trash.
+This is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.
 
 Requires DELETE permission on the corpus.
 """
@@ -6888,26 +6888,32 @@ type UserType implements Node {
   id: ID!
 
   """
-  Designates that this user has all permissions without explicitly assigning them.
+  Whether the viewer has all permissions without explicitly assigning them. Self-only: ``false`` when viewing anyone else.
   """
   isSuperuser: Boolean!
 
-  """Designates whether the user can log into this admin site."""
+  """
+  Whether the viewer can log into the admin site. Self-only: ``false`` when viewing anyone else.
+  """
   isStaff: Boolean!
-  dateJoined: DateTime!
+
+  """
+  When the account was created. ``null`` when the viewer cannot open this user's profile.
+  """
+  dateJoined: DateTime
   isActive: Boolean!
 
-  """Whether the user has accepted cookie consent"""
+  """Whether the user has accepted cookie consent. Self-only."""
   cookieConsentAccepted: Boolean!
 
-  """When the user accepted cookie consent"""
+  """When the user accepted cookie consent. Self-only."""
   cookieConsentDate: DateTime
 
   """Whether this user's profile is visible to other users"""
   isProfilePublic: Boolean!
 
   """
-  Whether the user has dismissed the Getting Started guide on the Discover page
+  Whether the user has dismissed the Getting Started guide on the Discover page. Self-only.
   """
   dismissedGettingStarted: Boolean!
 
@@ -9592,7 +9598,7 @@ type Mutation {
   Restore a soft-deleted document path within a corpus.
 
   Delegates to DocumentLifecycleService.restore_document() for:
-  - Permission checking (corpus UPDATE permission)
+  - Permission checking (corpus UPDATE and document READ)
   - Creating new DocumentPath with is_deleted=False
   """
   restoreDeletedDocument(
@@ -9636,9 +9642,9 @@ type Mutation {
   ): PermanentlyDeleteDocument
 
   """
-  Permanently delete ALL soft-deleted documents in a corpus (empty trash).
+  Permanently delete the documents that a corpus's trash shows you (empty trash).
 
-  This is IRREVERSIBLE and removes all documents currently in the corpus trash.
+  This is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.
 
   Requires DELETE permission on the corpus.
   """
