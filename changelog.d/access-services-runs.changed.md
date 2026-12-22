@@ -1,0 +1,3 @@
+- **Analyses and extracts share one set of rules for starting runs and reading results.**
+  - An extract column accepts registered extract tasks only (`utils/celery_tasks.py::get_extract_task_by_name`).
+  - The passages an extract cites belong to that extract and are removed with it. Migration `annotations/0107` adds the source extract to the uniqueness rule, so two extracts can cite the same passage. It also attributes existing evidence that a single extract cites. Evidence shared by several extracts stays as it is.

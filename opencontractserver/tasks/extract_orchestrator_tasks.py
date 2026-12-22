@@ -24,7 +24,7 @@ from opencontractserver.shared.services.authorization.sources import (
     fieldset_details,
 )
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.celery_tasks import get_task_by_name
+from opencontractserver.utils.celery_tasks import get_extract_task_by_name
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 logger = logging.getLogger(__name__)
@@ -205,7 +205,7 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
                 row_results.data.add(cell)
 
                 # Get the task function dynamically based on the column's task_name
-                task_func = get_task_by_name(column.task_name)
+                task_func = get_extract_task_by_name(column.task_name)
                 if task_func is None:
                     logger.error(
                         f"Task {column.task_name} not found for column {column.id}"

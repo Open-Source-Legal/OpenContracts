@@ -1028,7 +1028,7 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
         "extracts.Extract",
         null=True,
         blank=True,
-        on_delete=django.db.models.SET_NULL,
+        on_delete=django.db.models.CASCADE,
         related_name="created_annotations",
         help_text="If set, this annotation is private to the extract that created it",
     )
@@ -1422,7 +1422,8 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
             # could both miss on the SELECT and both succeed on the CREATE,
             # producing duplicate source annotations. ``creator`` is in the
             # key so two distinct users manually creating identical rows
-            # are not blocked. Scoped to ``is_grounding_source=True`` so
+            # are not blocked, and ``created_by_extract`` because evidence is
+            # private to its extract. Scoped to ``is_grounding_source=True`` so
             # legitimate non-grounding flows that happen to produce the
             # same key tuple (e.g. ``add_annotations_from_exact_strings``
             # finding multiple occurrences of the same word on a page,
@@ -1435,12 +1436,14 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
                     "page",
                     "raw_text",
                     "creator",
+                    "created_by_extract",
                 ],
                 condition=django.db.models.Q(
                     structural=False,
                     annotation_type=TOKEN_LABEL,
                     is_grounding_source=True,
                 ),
+                nulls_distinct=False,
                 name="annotation_unique_token_label_grounding_key",
             ),
             # Span counterpart: ``json={"start", "end"}`` is the identity
@@ -1456,12 +1459,14 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
                     "raw_text",
                     "json",
                     "creator",
+                    "created_by_extract",
                 ],
                 condition=django.db.models.Q(
                     structural=False,
                     annotation_type=SPAN_LABEL,
                     is_grounding_source=True,
                 ),
+                nulls_distinct=False,
                 name="annotation_unique_span_label_grounding_key",
             ),
         ]
