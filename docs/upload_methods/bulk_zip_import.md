@@ -21,7 +21,7 @@ root provide metadata overrides and document-to-document relationships.
 | `titlePrefix` | String | No | Prefix prepended to all document titles |
 | `description` | String | No | Description applied to all documents |
 | `customMeta` | GenericScalar | No | Custom metadata applied to all documents |
-| `makePublic` | Boolean | Yes | Public visibility for imported documents |
+| `makePublic` | Boolean | Yes | Public visibility for imported documents. In a private corpus this takes PERMISSION on the corpus |
 
 The import runs asynchronously via Celery and returns a `jobId` for progress
 tracking.

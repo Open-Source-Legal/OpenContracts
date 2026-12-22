@@ -17,37 +17,45 @@ lists the people it is shared with. Grants are written by
 
 ## Publishing and closing a corpus
 
-`setCorpusVisibility` takes the PERMISSION right on the corpus. Its creator and
-superusers have it. `updateCorpus` cannot change visibility.
+`setCorpusVisibility` takes the PERMISSION right on the corpus. Its creator has
+it. Superusers need a grant like anyone else, or use the admin action "Make
+selected corpuses public". `updateCorpus` cannot change visibility.
 
 `opencontractserver/corpuses/services/visibility.py::CorpusVisibilityService`
-decides what changes along with the flag. `Corpus.save` calls it, so the admin
-site and commands follow the same rules.
+decides what changes along with the flag. `Corpus.save` closes a corpus by the
+same rules. Saving the flag to publish one opens its documents only, so use the
+mutation or the admin action for that.
 
 - **Publishing** runs in the background. It opens the current documents, and
   the annotations and relationships that aren't private to someone else's run.
   It also opens the extracts, analyses, fieldsets, analyzers and label set that
-  the publisher made. Other members' work keeps the visibility its owner chose.
+  the publisher made. Other members' work keeps the visibility it has. Nothing
+  shows until the corpus itself opens, and a failure takes everything back.
+- **Publishing a public corpus again** changes nothing, so a second member can't
+  open their work that way. The admin action opens the creator's work, also in
+  a corpus that is public already.
 - **While publication is queued** the corpus is locked. Changing its visibility
-  again has to wait.
+  or its settings has to wait. A lock whose job has died is released after a
+  day (`tasks/corpus_tasks.py::release_abandoned_corpus_locks`).
 - **Closing** takes effect at once. Documents that no other public corpus shows
-  become private, with their earlier versions and trash. So do extracts and
-  analyses in the corpus. Label sets, fieldsets and analyzers stay as they are,
-  because other corpuses can use them.
+  become private, with their earlier versions and trash. So do all extracts and
+  analyses in the corpus, whoever made them. Label sets, fieldsets and
+  analyzers stay as they are, because other corpuses can use them.
 - **A new document version** starts with the visibility of its corpus. It does
   not take over the public flag of the version it replaces.
 - **Uploads with `make_public`** into a private corpus take the same right as
-  publishing that corpus.
+  publishing that corpus. A worker token doesn't carry it.
 - **Forks** start private and don't depend on their source, see
   [corpus forking](corpus_forking.md).
 
 ### Rows from earlier releases
 
 Closing a corpus used to leave older versions, trash, extracts and analyses
-public. `python manage.py reconcile_corpus_visibility` lists such rows and
-changes nothing. Review the report, then add `--apply`, with `--corpus <id>`
-for selected corpuses. A document that was published on purpose in a private
-corpus is listed too.
+public, and some ways of trashing a document in a public corpus left it public.
+`python manage.py reconcile_corpus_visibility` lists such rows and changes
+nothing. Review the report, then add `--apply`, with `--corpus <id>` for
+selected corpuses. A document that was published on purpose in a private corpus
+is listed too. Personal corpuses are skipped unless you name them.
 
 ## Not available yet
 

@@ -1008,7 +1008,7 @@ def _check_bulk_upload_allowed(user) -> None:
         )
 
 
-def _gate_chunked_corpus(corpus_ref, *, user, access_token) -> None:
+def _gate_chunked_corpus(corpus_ref, *, user, access_token, make_public=False) -> None:
     """Fast-fail corpus permission gate for a chunked-upload ``start``.
 
     A worker token is self-authorizing: validate the requested corpus against
@@ -1029,9 +1029,13 @@ def _gate_chunked_corpus(corpus_ref, *, user, access_token) -> None:
         # enforced at complete time, not here.
         return
     if access_token is not None:
-        _, corpus_error = _resolve_corpus_for_access_token(access_token, corpus_ref)
+        corpus, corpus_error = _resolve_corpus_for_access_token(
+            access_token, corpus_ref
+        )
     else:
-        _, corpus_error = _resolve_corpus_for_edit(user, corpus_ref)
+        corpus, corpus_error = _resolve_corpus_for_edit(user, corpus_ref)
+    if corpus is not None:
+        corpus_error = _publication_error(user, corpus, make_public, access_token)
     if corpus_error is not None:
         raise ChunkedUploadError(corpus_error, http_status=403)
 
@@ -1106,6 +1110,7 @@ def start_chunked_upload(
             metadata["add_to_corpus_id"] = str(access_token.corpus_id)
 
     # --- per-kind fast-fail permission gates (see _gate_chunked_corpus) ----------
+    make_public = bool(metadata.get("make_public", False))
     if kind == ChunkedUploadKind.DOCUMENT:
         if access_token is None:
             check_usage_cap(user)
@@ -1125,6 +1130,7 @@ def start_chunked_upload(
             normalise_optional(metadata.get("add_to_corpus_id")),
             user=user,
             access_token=access_token,
+            make_public=make_public,
         )
     else:
         if access_token is None:
@@ -1133,12 +1139,18 @@ def start_chunked_upload(
             corpus_ref = normalise_optional(metadata.get("corpus_id"))
             if corpus_ref is None:
                 raise ChunkedUploadError("corpus_id is required for zip_to_corpus")
-            _gate_chunked_corpus(corpus_ref, user=user, access_token=access_token)
+            _gate_chunked_corpus(
+                corpus_ref,
+                user=user,
+                access_token=access_token,
+                make_public=make_public,
+            )
         elif kind == ChunkedUploadKind.DOCUMENTS_ZIP:
             _gate_chunked_corpus(
                 normalise_optional(metadata.get("add_to_corpus_id")),
                 user=user,
                 access_token=access_token,
+                make_public=make_public,
             )
         elif kind == ChunkedUploadKind.CORPUS_EXPORT:
             metadata["reingest_and_remap"] = _corpus_export_reingest_mode(metadata)

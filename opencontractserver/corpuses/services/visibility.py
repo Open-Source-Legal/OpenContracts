@@ -1,18 +1,21 @@
 """What becomes public with a corpus, and what goes back when it is closed.
 
-``Corpus.save`` calls this module on every visibility change, so the admin
-site, commands and services all follow the same rules.
+``Corpus.save`` closes a corpus by these rules wherever the change comes from.
+It opens the documents only. ``publish`` opens the rest.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
+from opencontractserver.constants.corpus_lifecycle import PUBLISH_BATCH_SIZE
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -50,9 +53,12 @@ class CorpusVisibilityService(BaseService):
 
         Publishing decides for the publisher's own rows. Another member's
         extract, analysis, fieldset, analyzer or label set keeps the
-        visibility its owner chose. ``publisher_id`` defaults to the corpus
-        creator. Everything changes in one transaction, so a request to close
-        the corpus waits for it and then undoes all of it.
+        visibility it has. ``publisher_id`` defaults to the corpus creator.
+
+        Cells and annotations can be very many, so they change first, while
+        the corpus row is free. Their flag shows nobody anything as long as
+        their corpus, extract or analysis is closed. Those open together, in
+        one short transaction.
         """
         from opencontractserver.analyzer.models import Analysis, Analyzer
         from opencontractserver.annotations.models import (
@@ -65,25 +71,41 @@ class CorpusVisibilityService(BaseService):
         from opencontractserver.documents.models import DocumentAnalysisRow
         from opencontractserver.extracts.models import Datacell, Extract, Fieldset
 
-        with transaction.atomic():
+        corpus = Corpus.objects.get(pk=corpus_id)
+        was_public = corpus.is_public
+        owner = {"creator_id": publisher_id or corpus.creator_id}
+        extracts = Extract.objects.filter(corpus=corpus, **owner)
+        analyses = Analysis.objects.filter(analyzed_corpus=corpus, **owner)
+        contents = (
+            Datacell.objects.filter(extract__in=extracts),
+            DocumentAnalysisRow.objects.filter(
+                Q(analysis__in=analyses) | Q(extract__in=extracts)
+            ),
+            *(
+                model.objects.filter(
+                    Q(created_by_analysis__isnull=True)
+                    | Q(created_by_analysis__in=analyses),
+                    Q(created_by_extract__isnull=True)
+                    | Q(created_by_extract__in=extracts),
+                    corpus=corpus,
+                )
+                for model in (Annotation, Relationship)
+            ),
+        )
+        with cls._opened(contents), transaction.atomic():
             corpus = Corpus.objects.select_for_update().get(pk=corpus_id)
-            owner = {"creator_id": publisher_id or corpus.creator_id}
+            if was_public and not corpus.is_public:
+                raise ValidationError("The corpus was made private meanwhile.")
             corpus.is_public = True
             corpus.backend_lock = False
             # ``Corpus.save`` checks and publishes the documents.
             corpus.save(update_fields=["is_public", "backend_lock", "modified"])
 
-            extracts = Extract.objects.filter(corpus=corpus, **owner)
-            analyses = Analysis.objects.filter(analyzed_corpus=corpus, **owner)
             label_sets = LabelSet.objects.filter(pk=corpus.label_set_id, **owner)
             for rows in (
                 extracts,
                 analyses,
                 label_sets,
-                Datacell.objects.filter(extract__in=extracts),
-                DocumentAnalysisRow.objects.filter(
-                    Q(analysis__in=analyses) | Q(extract__in=extracts)
-                ),
                 Fieldset.objects.filter(extracts__in=extracts, **owner),
                 Analyzer.objects.filter(
                     Q(analysis__in=analyses) | Q(corpusaction__corpus=corpus), **owner
@@ -91,22 +113,30 @@ class CorpusVisibilityService(BaseService):
                 AnnotationLabel.objects.filter(
                     included_in_labelset__in=label_sets
                 ).exclude(included_in_labelset__in=LabelSet.objects.exclude(**owner)),
-                *(
-                    model.objects.filter(
-                        Q(created_by_analysis__isnull=True)
-                        | Q(created_by_analysis__in=analyses),
-                        Q(created_by_extract__isnull=True)
-                        | Q(created_by_extract__in=extracts),
-                        corpus=corpus,
-                    )
-                    for model in (Annotation, Relationship)
-                ),
             ):
                 # The subquery keeps UPDATE valid for filters that join.
                 rows.model.objects.filter(
                     pk__in=rows.values_list("pk", flat=True)
                 ).update(is_public=True)
         logger.info("Published corpus %s", corpus_id)
+
+    @staticmethod
+    @contextmanager
+    def _opened(contents: Iterable[Any]) -> Iterator[None]:
+        """Set the public flag of these rows, and take it back if the body fails."""
+        changed = []
+        try:
+            for rows in contents:
+                ids = list(rows.filter(is_public=False).values_list("pk", flat=True))
+                for start in range(0, len(ids), PUBLISH_BATCH_SIZE):
+                    batch = ids[start : start + PUBLISH_BATCH_SIZE]
+                    changed.append(rows.model.objects.filter(pk__in=batch))
+                    changed[-1].update(is_public=True)
+            yield
+        except Exception:
+            for rows in changed:
+                rows.update(is_public=False)
+            raise
 
     @classmethod
     def rows_to_close(cls, corpus: Corpus) -> list[QuerySet]:

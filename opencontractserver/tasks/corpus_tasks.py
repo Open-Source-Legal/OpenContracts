@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.constants.celery import CORPUS_LOCK_ABANDONED_SECONDS
 from opencontractserver.constants.corpus_branding import (
     CORPUS_BRANDING_HARD_TIME_LIMIT_SECONDS,
     CORPUS_BRANDING_SOFT_TIME_LIMIT_SECONDS,
@@ -1199,3 +1200,19 @@ def discover_selected_authorities(
         frontier_ids=frontier_ids,
         make_public=make_public,
     )
+
+
+@shared_task
+def release_abandoned_corpus_locks() -> int:
+    """Unlock corpuses whose job died before it could do so (periodic safety net).
+
+    Every job that locks a corpus unlocks it when it ends, also when it fails.
+    ``modified`` is at least as recent as the lock.
+    """
+    cutoff = timezone.now() - timedelta(seconds=CORPUS_LOCK_ABANDONED_SECONDS)
+    released = Corpus.objects.filter(backend_lock=True, modified__lt=cutoff).update(
+        backend_lock=False
+    )
+    if released:
+        logger.warning("Unlocked %s corpus(es) abandoned by their job", released)
+    return released

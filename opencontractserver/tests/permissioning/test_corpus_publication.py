@@ -1,16 +1,23 @@
 """Publishing a corpus, closing it again, and what moves along with it."""
 
 from contextlib import nullcontext
+from datetime import timedelta
 from io import BytesIO, StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from django.contrib.admin.sites import AdminSite
 from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
+from config.graphql.schema import schema
+from config.graphql.testing import Client
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import (
     TOKEN_LABEL,
@@ -19,6 +26,8 @@ from opencontractserver.annotations.models import (
     LabelSet,
     Relationship,
 )
+from opencontractserver.constants.celery import CORPUS_LOCK_ABANDONED_SECONDS
+from opencontractserver.corpuses.admin import CorpusAdmin
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import (
     CorpusService,
@@ -26,15 +35,20 @@ from opencontractserver.corpuses.services import (
     DocumentLifecycleService,
 )
 from opencontractserver.document_imports.services import (
+    ChunkedUploadError,
     import_document_for_user,
     import_documents_zip_for_user,
     import_zip_to_corpus_for_user,
+    start_chunked_upload,
 )
 from opencontractserver.documents.models import Document, DocumentAnalysisRow
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.services.authorization import sources
+from opencontractserver.tasks.corpus_tasks import release_abandoned_corpus_locks
 from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.worker_uploads.models import CorpusAccessToken, WorkerAccount
 
@@ -180,6 +194,56 @@ class OwnRowsTests(PublicationCase):
             ),
         )
 
+    def contents(self, creator, document):
+        """One row of each kind that an extract or analysis can have many of."""
+        fieldset, _, extract, analysis = self.rows(creator)
+        column = Column.objects.create(
+            fieldset=fieldset, name="Rent", output_type="str", creator=creator
+        )
+        row = {"document": document, "creator": creator}
+        placed = {"corpus": self.corpus, **row}
+        return (
+            Datacell.objects.create(extract=extract, column=column, **row),
+            DocumentAnalysisRow.objects.create(analysis=analysis, **row),
+            Annotation.objects.create(created_by_extract=extract, **placed),
+            Relationship.objects.create(created_by_analysis=analysis, **placed),
+        )
+
+    def test_contents_open_with_the_extract_or_analysis_that_made_them(self):
+        document = self.upload("Rent is 10")
+        own = self.contents(self.owner, document)
+        others = self.contents(self.member, document)
+        self.assertTrue(self.set_public(True).ok)
+        self.assertEqual(self.is_public(*own), [True] * 4)
+        self.assertEqual(self.is_public(*others), [False] * 4)
+
+    def test_nothing_shows_before_the_corpus_opens_or_after_a_failure(self):
+        own = self.contents(self.owner, self.upload("Rent is 10"))
+        set_permissions_for_obj_to_user(self.member, self.corpus, [P.READ])
+        stranger = User.objects.create_user(username="stranger")
+        flags: list[bool] = []
+        seen: list[object] = []
+
+        def save(**kwargs):
+            flags.extend(self.is_public(*own))
+            for user in (self.member, stranger):
+                for rows in (
+                    sources.extract_details(user),
+                    sources.datacell_details(Datacell.objects.all(), user),
+                    sources.analysis_details(user),
+                    sources.analysis_rows(DocumentAnalysisRow.objects.all(), user),
+                    Annotation.objects.visible_to_user(user),
+                    Relationship.objects.visible_to_user(user),
+                ):
+                    seen.extend(rows)
+            raise ValidationError("conflict")
+
+        with patch.object(Corpus, "save", side_effect=save):
+            self.set_public(True)
+        self.assertEqual((flags, seen), ([True] * 4, []))
+        self.assertEqual(self.is_public(self.corpus, *own), [False] * 5)
+        self.assertFalse(self.corpus.backend_lock)
+
     def test_owner_publishes_and_closes_own_rows(self):
         own, others = self.rows(self.owner), self.rows(self.member)
         self.assertTrue(self.set_public(True).ok)
@@ -207,12 +271,18 @@ class OwnRowsTests(PublicationCase):
                 label = AnnotationLabel.objects.create(
                     text="Clause", label_type=TOKEN_LABEL, creator=owner
                 )
-                labels.annotation_labels.add(label)
+                shared = AnnotationLabel.objects.create(
+                    text="Shared", label_type=TOKEN_LABEL, creator=owner
+                )
+                labels.annotation_labels.add(label, shared)
+                other = LabelSet.objects.create(title="Other", creator=self.member)
+                other.annotation_labels.add(shared)
                 Corpus.objects.filter(pk=self.corpus.pk).update(
                     label_set=labels, is_public=False
                 )
                 self.assertTrue(self.set_public(True).ok)
                 self.assertEqual(self.is_public(labels, label), [expected] * 2)
+                self.assertEqual(self.is_public(shared), [False])
 
 
 class QueuedPublicationTests(PublicationCase):
@@ -232,6 +302,48 @@ class QueuedPublicationTests(PublicationCase):
         self.assertTrue(self.set_public(False).ok)
         self.corpus.refresh_from_db()
         self.assertFalse(self.corpus.is_public or self.corpus.backend_lock)
+
+    def test_only_an_abandoned_lock_is_released(self):
+        def age(**since):
+            Corpus.objects.update(modified=timezone.now() - timedelta(**since))
+
+        age(days=30)
+        self.assertTrue(CorpusService.claim_lock(self.corpus.pk))
+        self.assertEqual(release_abandoned_corpus_locks(), 0)
+        age(seconds=CORPUS_LOCK_ABANDONED_SECONDS + 1)
+        self.assertEqual(release_abandoned_corpus_locks(), 1)
+        self.assertTrue(CorpusService.claim_lock(self.corpus.pk))
+
+    def test_locked_corpus_says_why_it_cannot_be_edited(self):
+        CorpusService.claim_lock(self.corpus.pk)
+        corpus_id = to_global_id("CorpusType", self.corpus.pk)
+        result = Client(schema, context_value=SimpleNamespace(user=self.owner)).execute(
+            f'mutation {{ updateCorpus(id: "{corpus_id}", slug: "new") {{ message }} }}'
+        )
+        self.assertIn(
+            "locked by the backend", result["data"]["updateCorpus"]["message"]
+        )
+
+    def test_admin_action_skips_locked_corpuses(self):
+        free = Corpus.objects.create(title="Free", creator=self.owner)
+        CorpusService.claim_lock(self.corpus.pk)
+        action = CorpusAdmin(Corpus, AdminSite())
+        selected = Corpus.objects.filter(pk__in=[self.corpus.pk, free.pk])
+        with patch(self.TASK) as task, patch.object(action, "message_user") as tell:
+            action.make_public(None, selected)
+        task.assert_called_once_with(corpus_id=free.pk)
+        self.assertIn("Skipped 1", tell.call_args.args[1])
+
+    def test_closing_wins_over_publishing_a_public_corpus_again(self):
+        self.set_public(True)
+
+        def closed_meanwhile(contents):
+            self.set_public(False)
+            return nullcontext()
+
+        with patch.object(CorpusVisibilityService, "_opened", closed_meanwhile):
+            self.assertFalse(make_corpus_public_task(self.corpus.pk)["ok"])
+        self.assertEqual(self.is_public(self.corpus), [False])
 
     def test_failed_work_releases_the_corpus(self):
         for case, failure, outcome in (
@@ -309,7 +421,30 @@ class PublicUploadTests(PublicationCase):
                 access_token=access_token,
             )
 
+        def chunked(user, kind, field, access_token=None):
+            return start_chunked_upload(
+                user=user,
+                kind=kind,
+                filename="lease.zip",
+                total_size=1,
+                chunk_size=1,
+                total_chunks=1,
+                metadata={field: self.corpus.pk, "title": "x", "make_public": True},
+                access_token=access_token,
+            )
+
         denied = CorpusVisibilityService.PUBLISH_DENIED
+        for user, *upload in (
+            (self.member, "document", "add_to_corpus_id"),
+            (self.member, "documents_zip", "add_to_corpus_id"),
+            (self.member, "zip_to_corpus", "corpus_id"),
+            (self.owner, "zip_to_corpus", "corpus_id", token),
+        ):
+            with self.subTest(upload), self.assertRaisesMessage(
+                ChunkedUploadError, denied
+            ):
+                chunked(user, *upload)
+        chunked(self.owner, "zip_to_corpus", "corpus_id")
         for result in (bulk(self.member), tree(self.member), tree(self.owner, token)):
             self.assertEqual((result.job_id, result.error), (None, denied))
         for result in (bulk(self.owner), tree(self.owner)):

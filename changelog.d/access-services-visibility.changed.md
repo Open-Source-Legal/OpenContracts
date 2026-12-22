@@ -3,5 +3,5 @@
   - Moving a document of a public corpus to the trash makes it private, whichever way it is done. Restoring it makes it public again.
   - An import that is still running when the corpus is closed stops adding documents as public because of it.
   - **After upgrading:** run `python manage.py reconcile_corpus_visibility` to list what earlier releases left public in private corpuses and in the trash of public ones. It changes nothing without `--apply`. A document that was uploaded to a private corpus as public on purpose is listed too, so check the document IDs first and use `--corpus` to choose. Personal corpuses, which hold uploads made without a corpus, are skipped unless named with `--corpus`. Keep the output of `--apply`: it is the record of what was closed.
-  - Publishing covers the publisher's own extracts, analyses, fieldsets, analyzers and label set. Other members' work keeps the visibility its owner chose.
-  - A new document version starts with the visibility of its corpus. Uploads with `make_public` into a private corpus take PERMISSION on it, like publishing the corpus.
+- **Publishing a corpus** covers the publisher's own extracts, analyses, fieldsets, analyzers and label set. Other members' work keeps the visibility it has. The corpus can't be edited until its publication has finished, and a lock left by a dead job is released after a day.
+- A new document version starts with the visibility of its corpus. Uploads with `make_public` into a private corpus take PERMISSION on it, like publishing the corpus. Worker tokens can't use it there.

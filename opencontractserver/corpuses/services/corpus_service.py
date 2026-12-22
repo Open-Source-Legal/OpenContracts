@@ -51,6 +51,21 @@ class CorpusService(BaseService):
 
     BUSY = "This corpus is still being processed. Try again when it has finished."
 
+    @staticmethod
+    def claim_lock(corpus_id: Any) -> bool:
+        """Lock a corpus for a background job. ``False`` when it is locked already.
+
+        The job unlocks it. ``modified`` tells how old the lock is, see
+        ``release_abandoned_corpus_locks``.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        return bool(
+            Corpus.objects.filter(pk=corpus_id, backend_lock=False).update(
+                backend_lock=True, modified=timezone.now()
+            )
+        )
+
     @classmethod
     def get_by_slug(cls, user: Any, slug: str) -> Corpus:
         """The corpus that ``slug`` means to ``user``.
@@ -364,7 +379,7 @@ class CorpusService(BaseService):
             return ServiceResult.success("Corpus is already public")
 
         if corpus.is_public:
-            # Waits for a publication in progress, then undoes all of it.
+            # Takes effect at once, also while a job has the corpus locked.
             corpus.is_public = False
             corpus.save(update_fields=["is_public"])
             cls.log_action("Made private", corpus, user)
@@ -389,7 +404,7 @@ class CorpusService(BaseService):
         # Claims the lock, so of two concurrent requests only one publishes.
         # ``make_corpus_public`` releases it.
         rows = type(corpus).objects.filter(pk=corpus.pk)
-        if not rows.filter(backend_lock=False).update(backend_lock=True):
+        if not cls.claim_lock(corpus.pk):
             return ServiceResult.failure(cls.BUSY)
 
         # Imported locally to avoid a circular import: the tasks module
