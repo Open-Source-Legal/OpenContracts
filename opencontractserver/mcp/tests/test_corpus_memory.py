@@ -430,6 +430,38 @@ class CallersShareOneServer(McpMemory):
             self.assert_reveals(handshake.text, OLIVIAS_TIP)
         self.assertEqual(kept, MCP_SCOPED_INSTRUCTIONS)
 
+    def test_corpuses_with_the_same_slug_keep_their_memories_apart(self):
+        """Slugs are unique per creator, so the readers of two private corpuses
+        can meet on one server without either corpus being visible to the other.
+        """
+        Corpus.objects.filter(pk=self.room.pk).update(is_public=False)
+        theirs = Corpus.objects.create(
+            title="Deal room",
+            slug=self.room.slug,
+            creator=self.stranger,
+            memory_enabled=True,
+        )
+        self.remember(STRANGERS_NOTE, corpus=theirs)
+        shared = {self.alice: OLIVIAS_TIP, self.stranger: STRANGERS_NOTE}
+        callers = [self.alice, self.stranger, self.alice]
+
+        async def scenario(http):
+            return [
+                [
+                    await self.post(http, self.scoped, method, params, headers)
+                    for method, params in (
+                        ("initialize", HANDSHAKE),
+                        ("tools/call", MEMORY_CALL),
+                    )
+                ]
+                for headers in map(self.bearer, callers)
+            ]
+
+        for user, (handshake, answer) in zip(callers, self.over_http(scenario)):
+            own = {ALICES_SECRET} if user == self.alice else set()
+            self.assert_reveals(handshake.text, shared[user])
+            self.assert_reveals(answer.text, shared[user], *own)
+
     def test_callers_at_the_same_moment_do_not_mix(self):
         callers = [*self.expected] * 5
         headers = [self.bearer(user) for user in callers]
