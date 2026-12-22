@@ -40,10 +40,14 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
-from config.graphql.pipeline_types import PipelineSettingsType
+from config.graphql.pipeline_types import (
+    PipelineSettingsType,
+    pipeline_settings_payload,
+)
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.pipeline.base.settings_schema import get_secret_settings
 from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.utils.logging import restore_redacted
 
 # All pipeline mutations use RateLimits.WRITE_LIGHT (30 requests/minute).
 # This is appropriate for superuser-only admin operations that are
@@ -578,6 +582,12 @@ def _mutate_UpdatePipelineSettingsMutation(
                     message="parser_kwargs must be a dictionary.",
                     pipeline_settings=None,
                 )
+            # Move what is there first. A credential that ``parser_kwargs`` holds
+            # afterwards came with this call, and replaces the stored one.
+            settings_instance.store_parser_credentials()
+            parser_kwargs = restore_redacted(
+                parser_kwargs, settings_instance.parser_kwargs
+            )
             merged_parser_kwargs = merge_mapping_field(
                 settings_instance.parser_kwargs, parser_kwargs
             )
@@ -617,6 +627,7 @@ def _mutate_UpdatePipelineSettingsMutation(
                         pipeline_settings=None,
                     )
             settings_instance.parser_kwargs = merged_parser_kwargs
+            settings_instance.store_parser_credentials(overwrite=True)
 
         # Validate and merge component_settings (per component class path —
         # setting one component's settings must not drop another
@@ -628,6 +639,9 @@ def _mutate_UpdatePipelineSettingsMutation(
                     message="component_settings must be a dictionary.",
                     pipeline_settings=None,
                 )
+            component_settings = restore_redacted(
+                component_settings, settings_instance.component_settings
+            )
             merged_component_settings = merge_mapping_field(
                 settings_instance.component_settings, component_settings
             )
@@ -982,24 +996,7 @@ def _mutate_UpdatePipelineSettingsMutation(
         return payload_cls(
             ok=True,
             message="Pipeline settings updated successfully.",
-            pipeline_settings=PipelineSettingsType(
-                preferred_parsers=settings_instance.preferred_parsers or {},
-                preferred_embedders=settings_instance.preferred_embedders or {},
-                preferred_thumbnailers=settings_instance.preferred_thumbnailers or {},
-                preferred_enrichers=settings_instance.preferred_enrichers or {},
-                parser_kwargs=settings_instance.parser_kwargs or {},
-                component_settings=settings_instance.component_settings or {},
-                default_embedder=settings_instance.default_embedder or "",
-                default_reranker=settings_instance.default_reranker or "",
-                default_file_converter=settings_instance.default_file_converter or "",
-                default_llm=settings_instance.default_llm or "",
-                enabled_components=settings_instance.enabled_components or [],
-                components_with_secrets=(
-                    settings_instance.get_components_with_secrets()
-                ),
-                modified=settings_instance.modified,
-                modified_by=settings_instance.modified_by,
-            ),
+            pipeline_settings=pipeline_settings_payload(settings_instance),
         )
 
     except (ValidationError, ValueError) as e:
@@ -1129,8 +1126,7 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
     require_authenticated(info)
     _write_light_rate_gate(root, info)
 
-    from django.conf import settings as django_settings
-
+    from opencontractserver.documents._pipeline_settings_seed import singleton_defaults
     from opencontractserver.documents.models import PipelineSettings
 
     user = info.context.user
@@ -1146,35 +1142,8 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
     try:
         settings_instance = PipelineSettings.get_instance()
 
-        # Reset to Django settings defaults
-        settings_instance.preferred_parsers = getattr(
-            django_settings, "PREFERRED_PARSERS", {}
-        )
-        settings_instance.preferred_embedders = getattr(
-            django_settings, "PREFERRED_EMBEDDERS", {}
-        )
-        settings_instance.preferred_thumbnailers = {}
-        settings_instance.preferred_enrichers = getattr(
-            django_settings, "PREFERRED_ENRICHERS", {}
-        )
-        settings_instance.parser_kwargs = getattr(django_settings, "PARSER_KWARGS", {})
-        settings_instance.component_settings = getattr(
-            django_settings, "PIPELINE_SETTINGS", {}
-        )
-        settings_instance.default_embedder = (
-            getattr(django_settings, "DEFAULT_EMBEDDER", "") or ""
-        )
-        settings_instance.default_reranker = (
-            getattr(django_settings, "DEFAULT_RERANKER", "") or ""
-        )
-        settings_instance.default_file_converter = (
-            getattr(django_settings, "DEFAULT_FILE_CONVERTER", "") or ""
-        )
-        # ``DEFAULT_LLM`` may be explicitly None; coerce to "" so the NOT NULL
-        # default_llm column is never assigned a null value.
-        settings_instance.default_llm = (
-            getattr(django_settings, "DEFAULT_LLM", "") or ""
-        )
+        for field, value in singleton_defaults().items():
+            setattr(settings_instance, field, value)
         settings_instance.enabled_components = []
         settings_instance.modified_by = user
         settings_instance.save()
@@ -1184,24 +1153,7 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
         return payload_cls(
             ok=True,
             message="Pipeline settings reset to defaults successfully.",
-            pipeline_settings=PipelineSettingsType(
-                preferred_parsers=settings_instance.preferred_parsers or {},
-                preferred_embedders=settings_instance.preferred_embedders or {},
-                preferred_thumbnailers=settings_instance.preferred_thumbnailers or {},
-                preferred_enrichers=settings_instance.preferred_enrichers or {},
-                parser_kwargs=settings_instance.parser_kwargs or {},
-                component_settings=settings_instance.component_settings or {},
-                default_embedder=settings_instance.default_embedder or "",
-                default_reranker=settings_instance.default_reranker or "",
-                default_file_converter=settings_instance.default_file_converter or "",
-                default_llm=settings_instance.default_llm or "",
-                enabled_components=[],
-                components_with_secrets=(
-                    settings_instance.get_components_with_secrets()
-                ),
-                modified=settings_instance.modified,
-                modified_by=settings_instance.modified_by,
-            ),
+            pipeline_settings=pipeline_settings_payload(settings_instance),
         )
 
     except (ValidationError, ValueError) as e:

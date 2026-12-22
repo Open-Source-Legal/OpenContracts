@@ -1,0 +1,2 @@
+- **Auth0 profile sync** applies profiles without optional name fields (`users/tasks.py`). An account with an unverified email address is inactive until the address is verified and its owner signs in again.
+- Pipeline components are imported from the `opencontractserver` package, or used when their module is loaded already (`pipeline/utils.py`). A deployment that uses a component from another package must import its module at startup.

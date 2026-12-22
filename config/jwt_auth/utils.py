@@ -97,6 +97,13 @@ def get_user_by_natural_key(username):
         return None
 
 
+def _issued_at(payload):
+    # ``origIat`` is left out when refreshing is turned off.
+    if "origIat" in payload:
+        return payload["origIat"]
+    return payload.get("exp", 0) - jwt_settings.JWT_EXPIRATION_DELTA.total_seconds()
+
+
 def get_user_by_payload(payload):
     username = jwt_settings.JWT_PAYLOAD_GET_USERNAME_HANDLER(payload)
     if not username:
@@ -104,7 +111,19 @@ def get_user_by_payload(payload):
     user = jwt_settings.JWT_GET_USER_BY_NATURAL_KEY_HANDLER(username)
     if user is not None and not getattr(user, "is_active", True):
         raise JSONWebTokenError(_("User is disabled"))
+    if user is not None and predates_password_change(user, _issued_at(payload)):
+        raise JSONWebTokenExpired()
     return user
+
+
+def predates_password_change(user, issued_at) -> bool:
+    """Whether a token issued at ``issued_at`` is older than the user's password.
+
+    Claims count in whole seconds, so a token issued in the second of the change
+    is taken as the login that followed it.
+    """
+    changed = getattr(user, "password_changed_at", None)
+    return changed is not None and issued_at < int(changed.timestamp())
 
 
 def refresh_has_expired(orig_iat, context=None):

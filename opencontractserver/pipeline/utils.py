@@ -2,9 +2,12 @@ import importlib
 import inspect
 import logging
 import pkgutil
+import sys
 import threading
+from types import ModuleType
 from typing import Any, Optional, Union
 
+from opencontractserver.constants.document_processing import COMPONENT_IMPORT_ROOT
 from opencontractserver.pipeline.base.base_component import PipelineComponentBase
 from opencontractserver.pipeline.base.embedder import BaseEmbedder
 from opencontractserver.pipeline.base.enricher import BaseEnricher
@@ -284,6 +287,21 @@ def get_metadata_by_component_name(component_name: str) -> dict[str, Any]:
     return get_metadata_for_component(component_class)
 
 
+def _component_module(module_path: str) -> ModuleType:
+    """The module a component lives in.
+
+    Importing a module runs it, and corpus owners and exporters name components
+    too. A module outside this package has to be loaded already, as registered
+    plug-ins are.
+    """
+    if module_path not in sys.modules and not module_path.startswith(
+        COMPONENT_IMPORT_ROOT
+    ):
+        raise ModuleNotFoundError(module_path)
+    # Also for loaded modules: it waits for one that is still being imported.
+    return importlib.import_module(module_path)
+
+
 def get_component_by_name(component_name: str) -> type[PipelineComponentBase]:
     """
     Given the script name or full path of a pipeline component, return the class itself.
@@ -298,7 +316,7 @@ def get_component_by_name(component_name: str) -> type[PipelineComponentBase]:
     if "." in component_name:
         try:
             module_path, class_name = component_name.rsplit(".", 1)
-            module = importlib.import_module(module_path)
+            module = _component_module(module_path)
             for name, obj in inspect.getmembers(module, inspect.isclass):
                 if name == class_name and (
                     issubclass(obj, BaseParser)

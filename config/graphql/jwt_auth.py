@@ -45,7 +45,7 @@ from config.jwt_auth.refresh_token.shortcuts import (
     refresh_token_lazy,
 )
 from config.jwt_auth.settings import jwt_settings
-from config.jwt_auth.utils import get_payload
+from config.jwt_auth.utils import get_payload, predates_password_change
 from config.jwt_auth.utils import refresh_expires_in as _refresh_expires_in
 
 
@@ -112,7 +112,9 @@ def _mutate_Refresh(payload_cls, root, info, refresh_token=None):
 
     old_refresh_token = get_refresh_token(refresh_token, context)
 
-    if old_refresh_token.is_expired(context):
+    if old_refresh_token.is_expired(context) or predates_password_change(
+        old_refresh_token.user, old_refresh_token.created.timestamp()
+    ):
         raise JSONWebTokenError("Refresh token is expired")
 
     payload = jwt_settings.JWT_PAYLOAD_HANDLER(old_refresh_token.user, context)
