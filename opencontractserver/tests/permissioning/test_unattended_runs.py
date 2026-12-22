@@ -17,6 +17,7 @@ from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusGroup
+from opencontractserver.corpuses.services import DocumentLifecycleService
 from opencontractserver.documents.models import Document
 from opencontractserver.llms import agents
 from opencontractserver.llms.tools.pydantic_ai_tools import (
@@ -666,3 +667,19 @@ class ActionAgentTests(TestCase):
             self.assertTrue(data["updateCorpusAction"]["ok"], data)
             action.refresh_from_db()
             self.assertEqual(action.pre_authorized_tools, listed)
+
+
+class TrashTests(TestCase):
+    def test_every_way_to_trash_a_document_unpublishes_it(self):
+        owner = User.objects.create_user(username="owner")
+        corpus = Corpus.objects.create(title="Public", creator=owner, is_public=True)
+        document = corpus.add_document(
+            document=Document.objects.create(title="Doc", creator=owner), user=owner
+        )[0]
+        Document.objects.filter(pk=document.pk).update(is_public=True)
+        ok, error = DocumentLifecycleService.soft_delete_document(
+            owner, document, corpus
+        )
+        self.assertTrue(ok, error)
+        document.refresh_from_db()
+        self.assertFalse(document.is_public)

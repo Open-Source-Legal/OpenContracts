@@ -108,7 +108,7 @@ register_type("ReEmbedCorpus", ReEmbedCorpus, model=None)
 
 @strawberry.type(
     name="SetCorpusVisibility",
-    description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private only affects the corpus flag (child objects remain public)",
+    description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
 )
 class SetCorpusVisibility:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -2581,7 +2581,7 @@ MUTATION_FIELDS = {
     "set_corpus_visibility": strawberry.field(
         resolver=m_set_corpus_visibility,
         name="setCorpusVisibility",
-        description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private only affects the corpus flag (child objects remain public)",
+        description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
     ),
     "create_corpus": strawberry.field(resolver=m_create_corpus, name="createCorpus"),
     "update_corpus": strawberry.field(resolver=m_update_corpus, name="updateCorpus"),

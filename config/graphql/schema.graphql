@@ -2771,7 +2771,7 @@ Requires one of:
 Security notes:
 - Permission check prevents users from escalating access
 - Uses existing make_corpus_public_task for cascading public visibility
-- Making private only affects the corpus flag (child objects remain public)
+- Making private also closes the documents, extracts and analyses in the corpus
 """
 type SetCorpusVisibility {
   ok: Boolean
@@ -9160,7 +9160,7 @@ type Mutation {
   Security notes:
   - Permission check prevents users from escalating access
   - Uses existing make_corpus_public_task for cascading public visibility
-  - Making private only affects the corpus flag (child objects remain public)
+  - Making private also closes the documents, extracts and analyses in the corpus
   """
   setCorpusVisibility(
     """ID of the corpus to change visibility for"""

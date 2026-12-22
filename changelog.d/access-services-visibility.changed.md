@@ -1,0 +1,2 @@
+  - Closing a corpus also closes its earlier document versions, trash, extracts and analyses. Label sets, fieldsets and analyzers stay as they are, since other corpuses can use them.
+  - **After upgrading:** run `python manage.py reconcile_corpus_visibility` to list rows in private corpuses that earlier releases left public, and add `--apply` to close them. It changes nothing without that flag. See `docs/architecture/sharing.md`.

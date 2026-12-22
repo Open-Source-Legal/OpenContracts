@@ -345,7 +345,8 @@ class CorpusService(BaseService):
         Requires PERMISSION on the corpus (changing visibility escalates
         access, so it is gated more strictly than UPDATE). Callers MUST have
         already gated corpus READ. The success value is the user-facing
-        status message.
+        status message. ``CorpusVisibilityService`` holds the rules for what
+        changes along with the corpus.
         """
         error = cls.require_permission(
             corpus,
@@ -393,8 +394,6 @@ class CorpusService(BaseService):
                 "Making corpus public. This may take a moment for large corpuses."
             )
 
-        # Make private — only the corpus flag changes. Child objects stay
-        # public if they were made public, to avoid breaking existing links.
         corpus.is_public = False
         corpus.save(update_fields=["is_public"])
         cls.log_action("Made private", corpus, user)
