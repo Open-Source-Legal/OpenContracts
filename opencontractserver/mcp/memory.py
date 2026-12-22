@@ -36,12 +36,18 @@ if TYPE_CHECKING:
     from opencontractserver.users.types import UserOrAnonymous
 
 
-def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> dict:
+def get_corpus_memory(
+    corpus_slug: str,
+    creator_slug: str | None = None,
+    user: UserOrAnonymous | None = None,
+) -> dict:
     """
     Get the memories of a corpus that the caller may read.
 
     Args:
         corpus_slug: Corpus identifier
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
         user: Optional authenticated user; defaults to AnonymousUser.
 
     Returns:
@@ -54,7 +60,7 @@ def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> 
             empty memory would read as "nothing recorded".
     """
     user = user or AnonymousUser()
-    corpus = CorpusService.get_by_slug(user, corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     shared = personal = None
     if corpus.memory_enabled:
         shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)
@@ -70,14 +76,14 @@ def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> 
 
 
 def instructions_with_memory(
-    corpus_slug: str, user: UserOrAnonymous | None = None
+    corpus_address: str, user: UserOrAnonymous | None = None
 ) -> str:
     """The scoped server's instructions, with the shared memory if there is any.
 
     At most ``MCP_INSTRUCTIONS_MAX_CHARS`` long.
     """
     user = user or AnonymousUser()
-    corpus = CorpusService.get_by_slug(user, corpus_slug)
+    corpus = CorpusService.get_by_address(user, corpus_address)
     if not corpus.memory_enabled:
         return MCP_SCOPED_INSTRUCTIONS
     shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)

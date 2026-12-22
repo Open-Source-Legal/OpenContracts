@@ -61,7 +61,8 @@ def create_http_router(django_app, mcp_app):
     Routes MCP endpoints to the MCP ASGI app, everything else to Django.
     The MCP server supports multiple transports:
     - Streamable HTTP at /mcp (recommended, stateless mode)
-    - Corpus-scoped HTTP at /mcp/corpus/{slug}/ (scoped to single corpus)
+    - Corpus-scoped HTTP at /mcp/corpus/{creator_slug}/{corpus_slug}/ (scoped to
+      single corpus)
     - SSE at /sse (deprecated, for backward compatibility)
     """
 

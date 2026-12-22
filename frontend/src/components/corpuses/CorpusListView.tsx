@@ -748,6 +748,7 @@ export const CorpusListView: React.FC<CorpusListViewProps> = ({
                         <MCPButtonOverlay>
                           <MCPShareButton
                             corpusSlug={corpus.slug}
+                            creatorSlug={corpus.creator?.slug}
                             isPublic={Boolean(corpus.isPublic)}
                             size="sm"
                             showLabel={false}

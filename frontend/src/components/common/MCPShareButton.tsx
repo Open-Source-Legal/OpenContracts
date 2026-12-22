@@ -160,6 +160,11 @@ export interface MCPShareButtonProps {
   /** Corpus slug used to construct the MCP endpoint URL */
   corpusSlug: string;
   /**
+   * Slug of the corpus creator. Corpus slugs are unique per creator only, so
+   * a link without it may stop working, or lead to another corpus.
+   */
+  creatorSlug?: string | null;
+  /**
    * Whether the corpus is publicly accessible. When false, the popover
    * explains that the corpus must be made public to expose an MCP endpoint
    * (the backend MCP server only serves public corpora).
@@ -186,6 +191,7 @@ export interface MCPShareButtonProps {
  */
 export const MCPShareButton: React.FC<MCPShareButtonProps> = ({
   corpusSlug,
+  creatorSlug,
   isPublic = true,
   showLabel = true,
   size = "md",
@@ -203,7 +209,10 @@ export const MCPShareButton: React.FC<MCPShareButtonProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Construct the MCP endpoint URL
-  const mcpUrl = `${window.location.origin}/mcp/corpus/${corpusSlug}`;
+  const corpusAddress = creatorSlug
+    ? `${creatorSlug}/${corpusSlug}`
+    : corpusSlug;
+  const mcpUrl = `${window.location.origin}/mcp/corpus/${corpusAddress}`;
 
   // Compute popover position from the trigger's viewport rect, clamped so it
   // never overflows the viewport horizontally (responsive mode fix).

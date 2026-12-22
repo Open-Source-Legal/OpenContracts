@@ -9,3 +9,7 @@ MAX_PUBLIC_CORPUSES = 500
 
 # Maximum number of results the public search API will return per request.
 MAX_SEARCH_RESULTS = 50
+
+# How many corpuses an "ambiguous slug" error names. Anyone can publish a corpus
+# under an existing slug, so the list needs a limit.
+MAX_AMBIGUOUS_CORPUSES_LISTED = 10

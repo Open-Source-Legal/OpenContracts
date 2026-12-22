@@ -2,7 +2,8 @@
 
 ``CorpusService`` owns operations on the :class:`Corpus` row itself —
 deletion, visibility changes, markdown-description versioning, the
-create-time creator-permission grant, and the update-time embedder guard.
+create-time creator-permission grant, and the update-time embedder guard. It
+also owns the lookup of a corpus by its slugs (``get_by_slug``).
 This closes the design-doc §3 Problem 3 gap: corpus *contents* had a service
 (:mod:`opencontractserver.corpuses.services.corpus_documents` and siblings)
 but the corpus *row* had none, so its business logic lived inline in
@@ -28,8 +29,13 @@ from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
+from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.shared.slug_utils import (
+    format_corpus_address,
+    parse_corpus_address,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -37,6 +43,7 @@ if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
     from opencontractserver.users.models import User
+    from opencontractserver.users.types import UserOrAnonymous
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +53,8 @@ class CorpusService(BaseService):
 
     Read access to corpora stays on the Tier-0 manager
     (``Corpus.objects.visible_to_user`` / ``get_for_user_or_none``); this
-    service owns the *write* surface of the corpus row.
+    service owns the *write* surface of the corpus row, and the one lookup by
+    slug, because a corpus slug alone does not identify a corpus.
     """
 
     BUSY = "This corpus is still being processed. Try again when it has finished."
@@ -67,35 +75,56 @@ class CorpusService(BaseService):
         )
 
     @classmethod
-    def get_by_slug(cls, user: Any, slug: str) -> Corpus:
+    def get_by_slug(
+        cls, user: UserOrAnonymous, slug: str, creator_slug: str | None = None
+    ) -> Corpus:
         """The corpus that ``slug`` means to ``user``.
 
-        A slug is unique per creator, so several visible corpuses can share one.
-        The user's own comes first. Other people's are never chosen between,
-        because any owner can take a slug that is in use elsewhere.
+        A slug is unique per creator, so with ``creator_slug`` it names at most
+        one corpus. Without it (or with an empty one) several visible corpuses can
+        share the slug. The user's own comes first. Other people's are never
+        chosen between, because any owner can take a slug that is in use elsewhere.
 
         Raises:
-            Corpus.DoesNotExist: No corpus with this slug is visible to ``user``.
-            Corpus.MultipleObjectsReturned: Several are, and none is their own.
+            Corpus.DoesNotExist: No such corpus is visible to ``user``. The error
+                is the same for a hidden corpus as for a missing one.
+            Corpus.MultipleObjectsReturned: ``creator_slug`` was left out, several
+                corpuses are visible, and none is the user's own. The message
+                names each, and no corpus that ``user`` cannot see.
         """
         from opencontractserver.corpuses.models import Corpus
 
         user_id = getattr(user, "pk", None)
         own = Case(When(creator_id=user_id, then=0), default=1)
-        matches = (
-            cls.filter_visible(Corpus, user)
-            .filter(slug=slug)
-            .select_related("label_set")
-            .order_by(own, "pk")[:2]
+        matches = cls.filter_visible(Corpus, user).filter(slug=slug)
+        if creator_slug:
+            matches = matches.filter(creator__slug=creator_slug)
+        # One more than an error lists, to tell whether there are others.
+        found = list(
+            matches.select_related("creator", "label_set").order_by(
+                own, "creator__slug"
+            )[: MAX_AMBIGUOUS_CORPUSES_LISTED + 1]
         )
-        if not matches:
+        if not found:
             raise Corpus.DoesNotExist("Corpus matching query does not exist.")
-        if len(matches) > 1 and matches[0].creator_id != user_id:
+        if len(found) > 1 and found[0].creator_id != user_id:
+            listed = [
+                format_corpus_address(slug, corpus.creator.slug)
+                for corpus in found[:MAX_AMBIGUOUS_CORPUSES_LISTED]
+            ]
+            if len(found) > MAX_AMBIGUOUS_CORPUSES_LISTED:
+                listed.append("and others")
             raise Corpus.MultipleObjectsReturned(
-                f"Several corpuses share the slug '{slug}', so it does not say "
-                "which one is meant. One of their owners has to change it."
+                f"Several corpuses share the slug '{slug}'. Name the creator too, "
+                "by their creator_slug. The matches, as creator_slug/corpus_slug: "
+                f"{', '.join(listed)}"
             )
-        return matches[0]
+        return found[0]
+
+    @classmethod
+    def get_by_address(cls, user: UserOrAnonymous, corpus_address: str) -> Corpus:
+        """``get_by_slug`` for a ``{creator_slug}/{corpus_slug}`` address."""
+        return cls.get_by_slug(user, *parse_corpus_address(corpus_address))
 
     @classmethod
     def update_description(

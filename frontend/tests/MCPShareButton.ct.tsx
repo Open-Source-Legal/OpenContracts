@@ -34,6 +34,27 @@ test.describe("MCPShareButton", () => {
     await docScreenshot(page, "corpus--mcp-share-button--public");
   });
 
+  test("endpoint URL names the creator, so it leads to one corpus only", async ({
+    mount,
+    page,
+  }) => {
+    await mount(
+      <MCPShareButtonTestWrapper>
+        <MCPShareButton
+          corpusSlug="Private-room"
+          creatorSlug="Olivia-Owner"
+          isPublic={true}
+        />
+      </MCPShareButtonTestWrapper>
+    );
+
+    await page.getByTestId("mcp-share-button-trigger").click();
+
+    await expect(page.getByTestId("mcp-share-button-url-input")).toHaveValue(
+      /\/mcp\/corpus\/Olivia-Owner\/Private-room$/
+    );
+  });
+
   test("renders private variant with Lock icon and explanation", async ({
     mount,
     page,
