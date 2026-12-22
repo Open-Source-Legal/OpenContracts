@@ -64,7 +64,9 @@ from opencontractserver.document_imports.services import (
     import_documents_zip_for_user,
 )
 from opencontractserver.documents.models import Document, DocumentPath, IngestionSource
+from opencontractserver.documents.services import DocumentVersionService
 from opencontractserver.extracts.services import ExtractService
+from opencontractserver.shared.services import ServiceResult
 from opencontractserver.shared.services.authorization.corpuses import (
     active_paths,
     annotated_import_target,
@@ -187,7 +189,7 @@ register_type("RetryDocumentProcessing", RetryDocumentProcessing, model=None)
 
 @strawberry.type(
     name="RestoreDeletedDocument",
-    description="Restore a soft-deleted document path within a corpus.\n\nDelegates to DocumentLifecycleService.restore_document() for:\n- Permission checking (corpus UPDATE permission)\n- Creating new DocumentPath with is_deleted=False",
+    description="Restore a soft-deleted document path within a corpus.\n\nDelegates to DocumentLifecycleService.restore_document() for:\n- Permission checking (corpus UPDATE and document READ)\n- Creating new DocumentPath with is_deleted=False",
 )
 class RestoreDeletedDocument:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -232,7 +234,7 @@ register_type("PermanentlyDeleteDocument", PermanentlyDeleteDocument, model=None
 
 @strawberry.type(
     name="EmptyTrash",
-    description="Permanently delete ALL soft-deleted documents in a corpus (empty trash).\n\nThis is IRREVERSIBLE and removes all documents currently in the corpus trash.\n\nRequires DELETE permission on the corpus.",
+    description="Permanently delete the documents that a corpus's trash shows you (empty trash).\n\nThis is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.\n\nRequires DELETE permission on the corpus.",
 )
 class EmptyTrash:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -1044,160 +1046,25 @@ def _mutate_RestoreDocumentToVersion(payload_cls, root, info, **kwargs):
     @login_required
     @graphql_ratelimit(rate=RateLimits.WRITE_MEDIUM)
     def mutate(root, info, document_id, corpus_id) -> RestoreDocumentToVersion:
-        user = info.context.user
-
         try:
-            doc_pk = from_global_id(document_id)[1]
-            corpus_pk = from_global_id(corpus_id)[1]
-
-            # Unified error message prevents IDOR enumeration of document/corpus IDs
-            not_found_msg = (
-                "Document or corpus not found, or you do not have permission "
-                "to access them"
+            result = DocumentVersionService.restore_to_version(
+                info.context.user,
+                from_global_id(document_id)[1],
+                from_global_id(corpus_id)[1],
+                request=info.context,
             )
-
-            old_version = BaseService.get_or_none(
-                Document, doc_pk, user, request=info.context
+        except Exception:
+            logger.exception("Failed to restore document to version")
+            result = ServiceResult.failure(
+                "Failed to restore document: unexpected error."
             )
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
-            if old_version is None or corpus is None:
-                return RestoreDocumentToVersion(
-                    ok=False,
-                    message=not_found_msg,
-                    document=None,
-                    new_version_number=None,
-                )
-
-            # Check UPDATE permission on both document and corpus.
-            if BaseService.require_permission(
-                old_version, user, PermissionTypes.UPDATE, request=info.context
-            ):
-                return RestoreDocumentToVersion(
-                    ok=False,
-                    message=not_found_msg,
-                    document=None,
-                    new_version_number=None,
-                )
-
-            if BaseService.require_permission(
-                corpus, user, PermissionTypes.UPDATE, request=info.context
-            ):
-                return RestoreDocumentToVersion(
-                    ok=False,
-                    message=not_found_msg,
-                    document=None,
-                    new_version_number=None,
-                )
-
-            # Find the current version in the same version tree
-            current_version = Document.objects.filter(
-                version_tree_id=old_version.version_tree_id, is_current=True
-            ).first()
-
-            if not current_version:
-                return RestoreDocumentToVersion(
-                    ok=False,
-                    message="Cannot find current version of this document",
-                    document=None,
-                    new_version_number=None,
-                )
-
-            if old_version.id == current_version.id:
-                return RestoreDocumentToVersion(
-                    ok=False,
-                    message="Cannot restore to current version",
-                    document=None,
-                    new_version_number=None,
-                )
-
-            # Find the current path in the corpus
-            current_path = DocumentPath.objects.filter(
-                document__version_tree_id=old_version.version_tree_id,
-                corpus=corpus,
-                is_current=True,
-                is_deleted=False,
-            ).first()
-
-            if not current_path:
-                return RestoreDocumentToVersion(
-                    ok=False,
-                    message="Document not found in this corpus",
-                    document=None,
-                    new_version_number=None,
-                )
-
-            # Create a new document version as a copy of the old version
-            with transaction.atomic():
-                # Mark old current as not current
-                current_version.is_current = False
-                current_version.save()
-
-                # Create new document version
-                new_document = Document.objects.create(
-                    title=old_version.title,
-                    description=old_version.description,
-                    custom_meta=old_version.custom_meta,
-                    pdf_file=old_version.pdf_file,
-                    txt_extract_file=old_version.txt_extract_file,
-                    pawls_parse_file=old_version.pawls_parse_file,
-                    icon=old_version.icon,
-                    page_count=old_version.page_count,
-                    file_type=old_version.file_type,
-                    pdf_file_hash=old_version.pdf_file_hash,
-                    creator=user,
-                    # Versioning fields
-                    version_tree_id=old_version.version_tree_id,
-                    is_current=True,
-                    parent=current_version,  # Parent is the old current, not the restored version
-                )
-
-                # Copy permissions from old version
-                set_permissions_for_obj_to_user(
-                    user,
-                    new_document,
-                    [PermissionTypes.CRUD],
-                    request=info.context,
-                )
-
-                # Mark old path as not current FIRST to avoid unique constraint violation
-                current_path.is_current = False
-                current_path.save()
-
-                # Create new path entry with incremented version number
-                new_path = DocumentPath.objects.create(
-                    document=new_document,
-                    corpus=corpus,
-                    folder=current_path.folder,
-                    path=current_path.path,
-                    version_number=current_path.version_number + 1,
-                    is_current=True,
-                    is_deleted=False,
-                    parent=current_path,
-                    creator=user,
-                )
-
-            logger.info(
-                f"User {user.id} restored document to version {old_version.id} "
-                f"in corpus {corpus_pk}, new version number: {new_path.version_number}"
-            )
-
-            return RestoreDocumentToVersion(
-                ok=True,
-                message="Document restored to version successfully",
-                document=new_document,
-                new_version_number=new_path.version_number,
-            )
-
-        except Exception as e:
-            logger.error(f"Failed to restore document to version: {str(e)}")
-            return RestoreDocumentToVersion(
-                ok=False,
-                message=f"Failed to restore document: {str(e)}",
-                document=None,
-                new_version_number=None,
-            )
+        path = result.value
+        return RestoreDocumentToVersion(
+            ok=result.ok,
+            message=result.error or "Document restored to version successfully",
+            document=path.document if path else None,
+            new_version_number=path.version_number if path else None,
+        )
 
     return mutate(root, info, **kwargs)
 
@@ -1826,7 +1693,7 @@ MUTATION_FIELDS = {
     "restore_deleted_document": strawberry.field(
         resolver=m_restore_deleted_document,
         name="restoreDeletedDocument",
-        description="Restore a soft-deleted document path within a corpus.\n\nDelegates to DocumentLifecycleService.restore_document() for:\n- Permission checking (corpus UPDATE permission)\n- Creating new DocumentPath with is_deleted=False",
+        description="Restore a soft-deleted document path within a corpus.\n\nDelegates to DocumentLifecycleService.restore_document() for:\n- Permission checking (corpus UPDATE and document READ)\n- Creating new DocumentPath with is_deleted=False",
     ),
     "restore_document_to_version": strawberry.field(
         resolver=m_restore_document_to_version,
@@ -1841,7 +1708,7 @@ MUTATION_FIELDS = {
     "empty_trash": strawberry.field(
         resolver=m_empty_trash,
         name="emptyTrash",
-        description="Permanently delete ALL soft-deleted documents in a corpus (empty trash).\n\nThis is IRREVERSIBLE and removes all documents currently in the corpus trash.\n\nRequires DELETE permission on the corpus.",
+        description="Permanently delete the documents that a corpus's trash shows you (empty trash).\n\nThis is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.\n\nRequires DELETE permission on the corpus.",
     ),
     "empty_corpus": strawberry.field(
         resolver=m_empty_corpus,

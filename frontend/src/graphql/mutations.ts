@@ -2773,7 +2773,8 @@ export interface RejectAnnotationOutput {
   };
 }
 
-// Mutations
+// Both mutations return the latest review in the shape the queries select, so
+// that Apollo replaces the cached one.
 export const APPROVE_ANNOTATION = gql`
   mutation ApproveAnnotation($annotationId: ID!, $comment: String) {
     approveAnnotation(annotationId: $annotationId, comment: $comment) {
@@ -2785,6 +2786,16 @@ export const APPROVE_ANNOTATION = gql`
         comment
         commentedAnnotation {
           id
+          userFeedback(last: 1) {
+            edges {
+              node {
+                id
+                approved
+                rejected
+              }
+            }
+            totalCount
+          }
         }
       }
     }
@@ -2802,6 +2813,16 @@ export const REJECT_ANNOTATION = gql`
         comment
         commentedAnnotation {
           id
+          userFeedback(last: 1) {
+            edges {
+              node {
+                id
+                approved
+                rejected
+              }
+            }
+            totalCount
+          }
         }
       }
     }

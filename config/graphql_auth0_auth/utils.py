@@ -224,6 +224,23 @@ def configure_user(user):
     return user
 
 
+def recheck_held_account(user):
+    """Ask Auth0 again about an account that waits for a verified email address.
+
+    The profile sync leaves such an account inactive and unsynced. One that an
+    admin disabled has been synced, or has never been looked up.
+    """
+    from django.core.cache import cache
+
+    from opencontractserver.constants import HELD_ACCOUNT_RECHECK_SECONDS
+    from opencontractserver.users.tasks import sync_remote_user
+
+    if user.synced or not user.last_synced:
+        return
+    if cache.add(f"auth0_recheck:{user.pk}", True, HELD_ACCOUNT_RECHECK_SECONDS):
+        sync_remote_user.delay(user.username)
+
+
 def get_auth0_user_from_token(remote_username):
     logger.debug(
         "get_auth0_user_from_token() - Starting with remote_username: %s",
@@ -310,6 +327,7 @@ def get_auth0_user_from_token(remote_username):
                 "get_auth0_user_from_token() - User %s is not active, returning None",
                 user.username,
             )
+            recheck_held_account(user)
         return user if is_active else None
 
 

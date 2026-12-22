@@ -43,6 +43,7 @@ from config.graphql.pipeline_types import (
     PipelineSettingsType,
     StageCoverageType,
     SupportedMimeTypeType,
+    pipeline_settings_payload,
 )
 from opencontractserver.pipeline.base.file_types import FILE_TYPE_TO_MIME
 from opencontractserver.pipeline.registry import (
@@ -332,28 +333,7 @@ def _resolve_Query_pipeline_settings(root, info):
     """
     from opencontractserver.documents.models import PipelineSettings
 
-    settings_instance = PipelineSettings.get_instance()
-
-    # Get list of components that have secrets (don't expose actual secrets)
-    components_with_secrets = settings_instance.get_components_with_secrets()
-
-    return PipelineSettingsType(
-        preferred_parsers=settings_instance.preferred_parsers or {},
-        preferred_embedders=settings_instance.preferred_embedders or {},
-        preferred_thumbnailers=settings_instance.preferred_thumbnailers or {},
-        preferred_enrichers=settings_instance.preferred_enrichers or {},
-        parser_kwargs=settings_instance.parser_kwargs or {},
-        component_settings=settings_instance.component_settings or {},
-        default_embedder=settings_instance.default_embedder or "",
-        default_reranker=settings_instance.default_reranker or "",
-        default_file_converter=settings_instance.default_file_converter or "",
-        default_llm=settings_instance.default_llm or "",
-        components_with_secrets=components_with_secrets,
-        tools_with_secrets=settings_instance.get_tools_with_secrets(),
-        enabled_components=settings_instance.enabled_components or [],
-        modified=settings_instance.modified,
-        modified_by=settings_instance.modified_by,
-    )
+    return pipeline_settings_payload(PipelineSettings.get_instance())
 
 
 def q_pipeline_settings(

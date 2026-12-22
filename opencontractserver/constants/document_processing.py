@@ -95,6 +95,9 @@ BLOB_HASH_CHUNK_BYTES = 1024 * 1024
 # Used when generating document paths in corpus operations
 DEFAULT_DOCUMENT_PATH_PREFIX = "/documents"
 
+# Pipeline components named by their full path are imported from below here only
+COMPONENT_IMPORT_ROOT = "opencontractserver."
+
 # Default batch size for embedding generation tasks
 # Controls how many annotations are processed per Celery task to prevent queue flooding
 EMBEDDING_BATCH_SIZE = 100

@@ -47,7 +47,8 @@ CREATOR_SLUG_PARAMETER = (
 )
 CORPUS_SLUG_URI_NOTE = (
     "Write `{creator_slug}/{corpus_slug}` in place of `{corpus_slug}` to name one "
-    "corpus. The corpus slug alone works while only one corpus has it."
+    "corpus. The corpus slug alone means your own corpus, or else the only one "
+    "you can access with that slug."
 )
 
 # Budget for ``/api/search/``, which can embed a query on every request.
@@ -622,9 +623,9 @@ def llms_full_txt(request: HttpRequest) -> HttpResponse:
         ),
         "",
         (
-            f"The older form `{base_url}/mcp/corpus/{{corpus_slug}}/` works while "
-            "you can access only one corpus with that slug, and returns HTTP 409 "
-            "otherwise."
+            f"The older form `{base_url}/mcp/corpus/{{corpus_slug}}/` leads to your "
+            "own corpus with that slug, or else to the only one you can access. It "
+            "returns HTTP 409 when several other people's corpuses match."
         ),
         "",
     ]
@@ -932,7 +933,7 @@ def search_api(request: HttpRequest) -> JsonResponse:
         q (required): Search query text.
         corpus (optional): Corpus slug to scope the search.
         creator (optional): Slug of the creator of that corpus. Without it the
-            corpus slug must match only one public corpus.
+            response is a 409 when several public corpuses share the slug.
         limit (optional): Max results, capped at MAX_SEARCH_RESULTS (default 10).
 
     When ``corpus`` is provided the endpoint attempts semantic (vector)
@@ -976,15 +977,12 @@ def _search_within_corpus(
         CorpusDocumentService,
         CorpusService,
     )
-    from opencontractserver.corpuses.services.corpus_service import (
-        AmbiguousCorpusSlug,
-    )
 
     try:
-        corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+        corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     except Corpus.DoesNotExist:
         return JsonResponse({"error": "Corpus not found."}, status=404)
-    except AmbiguousCorpusSlug as e:
+    except Corpus.MultipleObjectsReturned as e:
         return JsonResponse(
             {
                 "error": str(e),

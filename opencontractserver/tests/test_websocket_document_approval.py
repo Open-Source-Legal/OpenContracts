@@ -11,6 +11,7 @@ import json
 import logging
 from collections.abc import AsyncGenerator
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.test.utils import override_settings
@@ -89,19 +90,17 @@ class WebsocketApprovalGateTestCase(WebsocketFixtureBaseTestCase):
 
     @pytest.mark.asyncio
     async def test_pause_and_approve_via_websocket(self):  # noqa: D401 – async test
-        # ------------------------------------------------------------------
-        # Monkey-patch the high-level factory so the consumer gets our dummy.
-        # ------------------------------------------------------------------
-        from opencontractserver.llms import agents as _agents_module
-
         async def _fake_for_document(*args, **kwargs):  # noqa: D401 – stub
             return _DummyPauseAgent()
 
+        # Remove the override on exit so the shared instance still resolves
+        # for_document on AgentAPI when subsequent tests patch the class.
         with override_settings(
             LLMS_DEFAULT_AGENT_FRAMEWORK="pydantic_ai",
-        ), pytest.MonkeyPatch().context() as mp:
-            mp.setattr(_agents_module, "for_document", _fake_for_document, raising=True)
-
+        ), patch(
+            "config.websocket.consumers.unified_agent_conversation.agents.for_document",
+            new=_fake_for_document,
+        ):
             # Build websocket path using unified agent-chat endpoint
             ws_path = (
                 f"ws/agent-chat/?document_id={self.doc.id}"

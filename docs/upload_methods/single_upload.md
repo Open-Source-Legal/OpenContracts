@@ -41,7 +41,7 @@ The `UploadDocument` mutation handles single-file uploads:
 | `addToCorpusId` | ID | No | Corpus to add the document to |
 | `addToFolderId` | ID | No | Target folder within the corpus |
 | `slug` | String | No | URL-friendly slug |
-| `makePublic` | Boolean | Yes | Whether the document is publicly visible |
+| `makePublic` | Boolean | Yes | Whether the document is publicly visible. In a private corpus this takes PERMISSION on the corpus |
 
 This mutation is synchronous -- it creates the document record immediately and
 returns the document ID. The document then enters the asynchronous processing

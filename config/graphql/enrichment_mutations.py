@@ -354,7 +354,6 @@ def _mutate_RunCorpusEnrichmentMutation(
                     corpus_pk=corpus_pk,
                     analysis_input_data=enrichment_input,
                     request=info.context,
-                    require_corpus_update=True,
                 )
                 if not res.ok:
                     return payload_cls(
@@ -381,7 +380,6 @@ def _mutate_RunCorpusEnrichmentMutation(
                     corpus_pk=corpus_pk,
                     analysis_input_data=bounds or None,
                     request=info.context,
-                    require_corpus_update=True,
                 )
                 if not res.ok:
                     if created:

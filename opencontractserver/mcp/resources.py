@@ -3,8 +3,8 @@
 Resources provide static content for context windows, representing specific entities.
 
 Each function takes the corpus part of its URI as ``corpus_address``:
-``{creator_slug}/{corpus_slug}``, or the corpus slug alone as long as the caller can
-read only one corpus with that slug.
+``{creator_slug}/{corpus_slug}``, or the corpus slug alone (see
+``CorpusService.get_by_slug``).
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ def get_corpus_resource(
     from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_address(user, corpus_address)
+    corpus = CorpusService.get_by_address(user, corpus_address)
 
     # Get label set info if available
     label_set_data = None
@@ -89,7 +89,7 @@ def get_document_resource(
 
     user = user or AnonymousUser()
 
-    corpus = CorpusService.get_visible_by_address(user, corpus_address)
+    corpus = CorpusService.get_by_address(user, corpus_address)
 
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
@@ -151,7 +151,7 @@ def get_annotation_resource(
 
     user = user or AnonymousUser()
 
-    corpus = CorpusService.get_visible_by_address(user, corpus_address)
+    corpus = CorpusService.get_by_address(user, corpus_address)
 
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
@@ -211,7 +211,7 @@ def get_thread_resource(
     from .formatters import format_message_with_replies
 
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_address(user, corpus_address)
+    corpus = CorpusService.get_by_address(user, corpus_address)
 
     thread = (
         BaseService.filter_visible(Conversation, user)

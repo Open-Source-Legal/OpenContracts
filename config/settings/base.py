@@ -101,6 +101,10 @@ LOCALE_PATHS = [str(ROOT_DIR / "locale")]
 # https://docs.djangoproject.com/en/dev/ref/settings/#databases
 DATABASES = {"default": env.db("DATABASE_URL")}
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
+# CONN_MAX_AGE for the fixed pool of threads that serves WebSockets
+# (config/websocket/database_threads.py). ``config.asgi`` turns the ordinary
+# CONN_MAX_AGE off, because ASGI request threads are never reused.
+WEBSOCKET_CONN_MAX_AGE = env.int("WEBSOCKET_CONN_MAX_AGE", default=60)
 
 # https://docs.djangoproject.com/en/stable/ref/settings/#std:setting-DEFAULT_AUTO_FIELD
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
@@ -924,6 +928,12 @@ CELERY_BEAT_SCHEDULE = {
     "documents-reconcile-stuck-processing": {
         "task": "opencontractserver.tasks.doc_tasks.reconcile_stuck_documents",
         "schedule": 300.0,  # every 5 minutes
+        "options": {"queue": "celery"},
+    },
+    # Safety net for corpuses whose publication, re-embed or fork died.
+    "corpuses-release-abandoned-locks": {
+        "task": "opencontractserver.tasks.corpus_tasks.release_abandoned_corpus_locks",
+        "schedule": 3600.0,  # hourly
         "options": {"queue": "celery"},
     },
     # Materialise install-wide headline counts so dashboards/landing tiles

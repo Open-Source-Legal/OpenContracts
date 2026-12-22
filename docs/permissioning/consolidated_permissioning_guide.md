@@ -4,7 +4,7 @@
 >
 > **Structural items.** The shared `can_access_row` policy protects structural annotations and relationships from writes, with an explicit repair exception for superusers.
 
-> **🛡️ ADMIN (SUPERUSER) ACCESS MODEL (scoped admin access, 2026-05)**: A superuser is authorized over **user data** (corpuses, documents, annotations, relationships, notes, conversations, analyses, extracts, datacells, folders, feedback, profiles, badge awards, agents, …) **exactly like a normal user** — there is **no blanket bypass**. With no grants, an admin sees only public + own + explicitly-shared rows and is denied writes on private data it does not own. The blanket `if user.is_superuser: return all()/True` short-circuits were removed from every visibility manager / queryset / `user_can` / permission-enumeration / query-optimizer path. **Three things are retained for superusers:** (1) the **structural-write break-glass** above; (2) **moderation** of conversations/threads (`Conversation.can_moderate` / `Corpus.user_can_moderate` — the directory accepts any moderator assignment, while delegated actions need a matching power); and (3) **admin-only configuration/restriction gates** enforced in mutations/services — e.g. `PipelineSettings`, `Badge` and `CorpusCategory` management, "create global agents", "make analyses public", worker-upload provisioning, and **triggering reference-enrichment / authority-crawl analyses on any *readable* corpus** (the superuser-gated admin enrichment runner: `AnalysisLifecycleService.start_document_analysis(..., require_corpus_update=True)` exempts superusers from the corpus-`UPDATE` requirement so an admin can run/seed enrichment + the authority-crawl frontier on corpora they can see without owning them — but the exemption is scoped to write-trigger only; superusers are **not** exempt from the READ visibility check, so a private corpus they cannot see stays unreachable). The legitimate **break-glass for inspecting/repairing arbitrary user data is the Django admin site** (`is_staff`), which uses unfiltered ORM and is unaffected by these manager changes. (Follow-up: an explicit, audited support/impersonation mechanism may be added later.)
+> **🛡️ ADMIN (SUPERUSER) ACCESS MODEL (scoped admin access, 2026-05)**: A superuser is authorized over **user data** (corpuses, documents, annotations, relationships, notes, conversations, analyses, extracts, datacells, folders, feedback, profiles, badge awards, agents, …) **exactly like a normal user** — there is **no blanket bypass**. With no grants, an admin sees only public + own + explicitly-shared rows and is denied writes on private data it does not own. The blanket `if user.is_superuser: return all()/True` short-circuits were removed from every visibility manager / queryset / `user_can` / permission-enumeration / query-optimizer path. **Three things are retained for superusers:** (1) the **structural-write break-glass** above; (2) **moderation** of conversations/threads (`Conversation.can_moderate` / `Corpus.user_can_moderate` — the directory accepts any moderator assignment, while delegated actions need a matching power); and (3) **admin-only configuration/restriction gates** enforced in mutations/services — e.g. `PipelineSettings`, `Badge` and `CorpusCategory` management, "create global agents", "make analyses public", worker-upload provisioning, and **triggering reference-enrichment / authority-crawl analyses on any *readable* corpus** (the superuser-gated admin enrichment runner: `AnalysisLifecycleService.start_document_analysis` exempts superusers from the corpus-`UPDATE` requirement so an admin can run/seed enrichment + the authority-crawl frontier on corpora they can see without owning them — but the exemption is scoped to write-trigger only; superusers are **not** exempt from the READ visibility check, so a private corpus they cannot see stays unreachable). The legitimate **break-glass for inspecting/repairing arbitrary user data is the Django admin site** (`is_staff`), which uses unfiltered ORM and is unaffected by these manager changes. (Follow-up: an explicit, audited support/impersonation mechanism may be added later.)
 >
 > **Permanent document deletion (escape hatch):** `DocumentLifecycleService.permanently_delete_document` and empty-trash now gate on `corpus.user_can(user, DELETE)` computed like a normal user — there is **no superuser override**. An admin who must purge orphaned/malicious documents they do not own has two paths: (1) grant themselves `DELETE` on the owning corpus (the ordinary permission flow), after which the app-level operation succeeds; or (2) use the Django admin site's unfiltered ORM for direct deletion. Both no-grant-denied and granted-success cases are pinned by `opencontractserver/tests/test_permanent_deletion.py::TestPermanentDeletionPermissions::test_permanent_delete_requires_delete_permission_computed_like_normal_user`.
 
@@ -455,12 +455,22 @@ PostgreSQL enforces Rule I1 with `one_corpus_per_document`. All paths for a docu
 
 **Before applying documents migration 0047**, run `python manage.py check_document_isolation` on the target database. It reads paths and reports document IDs and corpus IDs. A nonzero result requires operator review. The migration repeats the check and stops on conflicts without altering any records. Resolve each conflict with the data owners, preserve history, then rerun the check. PostgreSQL must allow installing `btree_gist` or have it installed already. Schedule the migration for a maintenance window on large tables because PostgreSQL builds and validates the exclusion index under a table lock.
 
-Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public. A private transition preserves any legacy document still in a public corpus.
+Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public.
+
+Closing a corpus also closes the earlier versions, trash, extracts and analyses in it, and preserves any legacy document still in a public corpus. Label sets, fieldsets and analyzers keep their flag, because other corpuses can use them. So do annotations and relationships: no access rule reads their flag, access comes from the document, the corpus and the analysis or extract that made them. Publishing the corpus again opens its current documents only; earlier versions stay private.
+
+A document moved to the trash of a public corpus becomes private, and public again when it is restored. `python manage.py reconcile_corpus_visibility` lists rows that earlier releases left public, and closes them with `--apply`. Its docstring says what it can't tell apart.
 
 **Implementation**:
-- `Corpus._propagate_public_status_to_documents()` in `opencontractserver/corpuses/models.py`
-- `import_document()` in `opencontractserver/documents/versioning.py` sets `is_public=corpus.is_public`
+- `CorpusVisibilityService` in `opencontractserver/corpuses/services/visibility.py`, called by `Corpus.save()`
+- `import_document()` in `opencontractserver/documents/versioning.py` starts a version with the corpus's visibility
 - `Corpus.add_document()` sets `is_public=self.is_public or source_doc.is_public`
+
+#### New Versions of a Document
+
+Uploading over a path and restoring an earlier version both replace the document there. Either takes UPDATE on the corpus and on the document being replaced (`authorization/corpuses.py::can_replace_document`). The creator of the first version may always replace it, given UPDATE on the corpus. Restoring also takes READ on the version being restored.
+
+The new version belongs to the creator of the first version and keeps the grants of the document it replaces. It is public only if its corpus is, or if the upload asks for it. The person who added it is recorded on its path. Version history shows them (`DocumentVersionService.get_contributors`), and it counts against their usage cap (`DocumentService.uploaded_by`). An upload that only names a file gets a path of its own when that name belongs to a document the uploader may not replace, and the next one with the same title updates that document. An explicit path is refused instead.
 
 #### DocumentRelationship (Inherited Permissions)
 
@@ -530,6 +540,8 @@ Can See Content = can_see_object AND can_read_document_in_context
 
 Extract filters and summaries require READ on the extract and on its parent corpus when present. A denied or missing extract produces no rows, labels, page numbers or counts.
 
+Running an analyzer over a corpus takes UPDATE on it. Superusers can run one on any corpus they can read. Results of a run on a standalone document are private to the analysis, and the passages an extract cites are private to the extract. An analyzer's callback token works once, and results count only for the documents that were submitted (`Analysis.redeem_callback_token`, `import_annotations_from_analysis`).
+
 #### Metadata (Datacell) - Corpus-Primary Model
 
 Metadata values (Datacells) follow a **corpus-primary** permission model, which differs from annotations:
@@ -591,7 +603,7 @@ Context Inheritance (AND logic when both set):
     can_see = user can READ corpus AND user can READ document
 ```
 
-##### Moderation (Applies to Both Types)
+##### Moderation
 ```
 Moderation Check:
   # Moderation is a RETAINED admin capability — superusers keep can_moderate
@@ -599,9 +611,9 @@ Moderation Check:
   # data *visibility*, which is computed normally for superusers above.
   can_moderate = is_superuser
                  OR is_conversation_creator
-                 OR corpus.creator == user
-                 OR document.creator == user
-                 OR user is CorpusModerator with permissions
+                 OR (is_thread AND (corpus.creator == user
+                                    OR document.creator == user
+                                    OR user is CorpusModerator with permissions))
 ```
 
 ##### Key Differences Summary
@@ -811,9 +823,9 @@ there are no inline permission checks:
 | Reply to message | READ on conversation | `ReplyToMessageMutation` → `BaseService.require_permission` |
 | Vote on message/thread | READ on conversation | Visibility-based (`BaseService.get_or_none` in `voting_mutations.py`) |
 | Save message to My Documents | READ on conversation | Visibility-based (`SaveMessageToWorkspaceMutation` → `BaseService.filter_visible`). Copies a message you can already read into **your own** personal corpus, so it is strictly weaker than editing; the author never gains access to the saver's private copy. |
-| Edit own message | Creator OR moderator | `UpdateMessage` → `BaseService.filter_visible` + `BaseService.user_has` |
+| Edit message | READ on conversation, and message creator, thread creator, or owner of the thread's corpus or document. Superusers need no READ. | `UpdateMessage` → `ConversationService.get_message_for_edit` |
 | Delete own message | Creator OR moderator | `DeleteMessage` → `get_for_user_or_none(ChatMessage, …)` + `BaseService.user_has` |
-| Moderate thread (lock/pin/delete) | See below | `conversation.can_moderate(user, action)` |
+| Moderate thread (lock/pin/delete) | See below | `ConversationService.moderate` → `conversation.can_moderate(user, action)` |
 
 **Moderator Access:**
 A user can moderate a thread if any of the following are true (`Conversation.can_moderate`, `opencontractserver/conversations/models.py`):
@@ -822,6 +834,8 @@ A user can moderate a thread if any of the following are true (`Conversation.can
 - User owns the corpus (`chat_with_corpus.creator == user`)
 - User owns the document (`chat_with_document.creator == user`)
 - User is a `CorpusModerator` for the corpus with the specific power required for the action
+
+The last three apply to threads only. A chat about a corpus or document is its creator's. Moderating a thread is not a way to read it: a moderator without READ gets the outcome, not the thread. Notifications and agent replies go to active participants who can read the thread at that moment (`ConversationService.filter_readers`). An agent reply also needs READ on the thread's corpus and document.
 
 Lock and unlock require `lock_threads`. Pin and unpin require `pin_threads`. Removing or restoring threads and messages requires the corresponding `delete_threads` or `delete_messages` power. Rollback checks the inverse action. There is no delegated edit-message power. An assignment with a nonempty powers list can view thread history. An empty assignment still appears in the corpus directory.
 
@@ -1092,7 +1106,7 @@ class Annotation(BaseOCModel):
     created_by_extract = ForeignKey(
         'extracts.Extract',
         null=True, blank=True,
-        on_delete=SET_NULL,
+        on_delete=CASCADE,
         related_name='created_annotations',
         help_text='If set, this annotation is private to the extract that created it'
     )
@@ -1246,6 +1260,9 @@ User profiles have a `is_profile_public` boolean field that controls visibility:
 3. **Private Profiles** (`is_profile_public=False`): Only visible via corpus membership with > READ permission
 4. **Inactive Users** (`is_active=False`): Never visible through the app (incl. to superusers, scoped admin access 2026-05) — reachable only via the Django admin site
 5. **Anonymous Users**: Can only see public profiles
+
+Attribution (`creator`, `createdBy`) identifies the user by display name and slug. Their remaining profile fields follow the rules above, and staff flags and preferences are shown to the user themselves only (`config/graphql/user_types.py`).
+
 6. **Superusers (scoped admin access, 2026-05)**: computed like a normal user — they see private profiles ONLY via the same shared-corpus-membership rule as anyone else; there is **no** `UserProfileManager` superuser bypass. Admin/moderation surfaces that legitimately need to reach a private-profile user (e.g. badge awarding) **authorize the action first and then resolve the target with a direct, unfiltered lookup** (`User.objects.filter(pk=..., is_active=True)`) rather than relying on profile visibility. Auditing arbitrary profiles is done via the Django admin site.
 
 **Corpus Membership Visibility:**
@@ -2815,7 +2832,7 @@ When you add a new model whose rows must be permission-filtered, work through th
 Authorization checks answer "may this user do X to this object." *Fetching* the right objects for a user is the job of the service layer, and request-context code should go through it rather than composing `visible_to_user` filters by hand:
 
 - **`DocumentService`** (`opencontractserver/documents/document_service.py`) — the single source of truth for document-level operations: creation, quota, lifecycle, document-level permissions, and standalone single-document lookup. Use it when the document is the noun and corpus context is incidental.
-- **The `opencontractserver/corpuses/services/` package** — the single source of truth for corpus-scoped operations: "give me X inside corpus Y for user Z" (issue #1716 split the former `CorpusObjsService` monolith into segmented services). Import the specific service from `opencontractserver.corpuses.services`: `CorpusDocumentService` (document-in-corpus reads/writes + membership: `get_corpus_documents`, `get_corpus_documents_visible_to_user`, `get_corpus_document_by_slug`, `get_corpus_document_by_id`, `is_document_in_corpus`, CAML articles), `FolderCRUDService` (folder CRUD, tree, search), `FolderDocumentService` (document-in-folder placement), `DocumentLifecycleService` (soft-delete/restore/trash), `CorpusPathService` (`DocumentPath` disambiguation internals), and `CorpusService` (Corpus-row CRUD: delete, visibility, description versioning).
+- **The `opencontractserver/corpuses/services/` package** — the single source of truth for corpus-scoped operations: "give me X inside corpus Y for user Z" (issue #1716 split the former `CorpusObjsService` monolith into segmented services). Import the specific service from `opencontractserver.corpuses.services`: `CorpusDocumentService` (document-in-corpus reads/writes + membership: `get_corpus_documents`, `get_corpus_documents_visible_to_user`, `get_corpus_document_by_slug`, `get_corpus_document_by_id`, `is_document_in_corpus`, CAML articles), `FolderCRUDService` (folder CRUD, tree, search), `FolderDocumentService` (document-in-folder placement), `DocumentLifecycleService` (soft-delete/restore/trash), `CorpusPathService` (`DocumentPath` disambiguation internals), `CorpusVisibilityService` (what follows the public flag), and `CorpusService` (Corpus-row CRUD: delete, visibility, forks, slug lookup, description versioning).
 
 #### Corpus document access
 

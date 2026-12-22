@@ -15,6 +15,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from mcp.types import CallToolRequestParams
 
 from config.jwt_auth.shortcuts import get_token
 from opencontractserver.conversations.models import (
@@ -24,7 +25,6 @@ from opencontractserver.conversations.models import (
     MessageTypeChoices,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.corpuses.services.corpus_service import AmbiguousCorpusSlug
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.mcp import server, tools
 from opencontractserver.mcp.tests.test_mcp import _MCPAsyncRunMixin
@@ -193,7 +193,10 @@ class SameSlugToolsTest(_SameSlugFixture, TestCase):
             },
         }
         for tool, arguments in calls.items():
-            with self.subTest(tool=tool), self.assertRaises(AmbiguousCorpusSlug):
+            with (
+                self.subTest(tool=tool),
+                self.assertRaises(Corpus.MultipleObjectsReturned),
+            ):
                 getattr(tools, tool)(
                     corpus_slug=SHARED_SLUG, **arguments, user=self.alice
                 )
@@ -253,10 +256,17 @@ class SameSlugErrorsTest(_SameSlugFixture, _MCPAsyncRunMixin, TransactionTestCas
         return json.loads(content[0].text)["error"]
 
     def test_ambiguous_slug_error_says_how_to_name_each_corpus(self):
-        error = self.tool_error(self.alice, corpus_slug=SHARED_SLUG)
-        self.assertIn(OLIVIA_ROOM, error)
-        self.assertIn(ZED_ROOM, error)
-        self.assertIn("creator_slug", error)
+        entry = server.mcp_server.get_request_handler("tools/call")
+        assert entry is not None
+        call = CallToolRequestParams(
+            name="list_documents", arguments={"corpus_slug": SHARED_SLUG}
+        )
+        result = self.as_user(self.alice, entry.handler, None, call)
+        self.assertTrue(result.is_error)
+        self.assertIn(
+            f"creator_slug/corpus_slug: {OLIVIA_ROOM}, {ZED_ROOM}",
+            result.content[0].text,
+        )
 
     def test_hidden_corpus_looks_like_a_missing_one(self):
         """Zed cannot read Olivia's corpus. No answer may say that it exists."""
@@ -291,7 +301,7 @@ class SameSlugErrorsTest(_SameSlugFixture, _MCPAsyncRunMixin, TransactionTestCas
             ZED_TEXT,
         )
 
-        with self.assertRaises(AmbiguousCorpusSlug):
+        with self.assertRaises(Corpus.MultipleObjectsReturned):
             read(self.alice, f"document://{SHARED_SLUG}/House-rules")
         self.assertEqual(
             read(self.zed, f"document://{SHARED_SLUG}/House-rules")["full_text"],
@@ -333,7 +343,7 @@ class SameSlugScopedEndpointTest(
     def post(self, *requests) -> list[tuple[int, dict]]:
         """Send ``(user, address, method, params)`` requests to one MCP app.
 
-        Returns the HTTP status and the JSON body (or JSON-RPC result) of each. The
+        Returns the HTTP status and the JSON body (or JSON-RPC answer) of each. The
         caches are fresh, because a session manager is bound to its event loop.
         """
 
@@ -372,7 +382,8 @@ class SameSlugScopedEndpointTest(
             for line in response.text.split("\n")
             if line.startswith("data:")
         ]
-        return response.status_code, json.loads(event)["result"]
+        message = json.loads(event)
+        return response.status_code, message.get("result") or message["error"]
 
     @staticmethod
     def call(tool: str, **arguments) -> tuple[str, dict]:
@@ -490,6 +501,36 @@ class SameSlugScopedEndpointTest(
         )
         document = json.loads(responses[1][1]["contents"][0]["text"])
         self.assertEqual(document["full_text"], OLIVIA_TEXT)
+
+    def test_endpoint_reads_only_resources_of_its_corpus(self):
+        """Alice can read both corpuses, but each endpoint serves one of them."""
+        self.create_zeds_room()
+
+        def read(endpoint, corpus):
+            uri = {"uri": f"document://{corpus}/House-rules"}
+            [(_, answer)] = self.post((self.alice, endpoint, "resources/read", uri))
+            return answer
+
+        # Without a creator, a URI means the corpus of the endpoint.
+        for endpoint, text in ((OLIVIA_ROOM, OLIVIA_TEXT), (ZED_ROOM, ZED_TEXT)):
+            with self.subTest(endpoint=endpoint):
+                [content] = read(endpoint, SHARED_SLUG)["contents"]
+                self.assertEqual(json.loads(content["text"])["full_text"], text)
+        self.assertIn(
+            f"not a resource of '{OLIVIA_ROOM}'", read(OLIVIA_ROOM, ZED_ROOM)["message"]
+        )
+
+    def test_slug_alone_means_the_callers_own_corpus(self):
+        """Zed's public corpus does not get in the way of Olivia's own link."""
+        self.create_zeds_room()
+        info = self.call("get_corpus_info")
+        responses = self.post(
+            (self.olivia, SHARED_SLUG, *info), (self.olivia, ZED_ROOM, *info)
+        )
+        self.assertEqual(
+            [self.payload(result)["creator_slug"] for _, result in responses],
+            ["Olivia-Owner", "Zed-Zebra"],
+        )
 
     def test_telemetry_has_the_corpus_slug_without_its_creator(self):
         with patch.object(

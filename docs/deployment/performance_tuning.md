@@ -1,6 +1,23 @@
-# Performance Tuning — Document Ingestion
+# Performance Tuning
 
-This document captures what we've measured and changed about the OpenContracts
+## Web server capacity
+
+`production.yml` serves HTTP from `django-web` (gunicorn, `compose/production/django/start-web`) and WebSockets and MCP from `django` (Daphne). Daphne is a single process, so sending it ordinary requests limits the whole site to about one CPU core.
+
+| Setting | Default | Effect |
+|---|---:|---|
+| `WEB_CONCURRENCY` | 4 | gunicorn processes. Each uses about 300 MB and up to one core. |
+| `WEB_THREADS` | 4 | Requests that each process handles at once. |
+| `CONN_MAX_AGE` | 60 | Seconds that gunicorn and Celery keep a database connection open. `config/asgi.py` overrides it with 0 for Daphne, whose request threads are never reused. |
+| `WEBSOCKET_CONN_MAX_AGE` | 60 | The same setting for the threads that serve WebSockets (`config/websocket/database_threads.py`). |
+
+gunicorn can hold `WEB_CONCURRENCY × (WEB_THREADS + 1)` database connections. Daphne keeps up to `WEBSOCKET_DATABASE_THREADS + 1`, plus one per HTTP request in progress. Keep the total, including Celery, below Postgres' `max_connections` (100 by default).
+
+Postgres runs with `jit = off` (`compose/postgres/shared.conf`): compiling the visibility queries took far longer than running them.
+
+## Document ingestion
+
+The rest of this document captures what we've measured and changed about the OpenContracts
 ingestion pipeline, what's left, and the operator-facing knobs available for
 tuning a deployment. It exists because "ingestion is slow" is the most common
 production complaint and the codebase has accumulated several layered

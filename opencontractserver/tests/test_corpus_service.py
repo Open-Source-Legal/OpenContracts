@@ -17,7 +17,6 @@ from django.test import TestCase
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusService
-from opencontractserver.corpuses.services.corpus_service import AmbiguousCorpusSlug
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -266,8 +265,8 @@ class TestCorpusServiceGrantCreatorPermissions(TestCase):
             self.assertTrue(corpus.user_can(grantee, perm))
 
 
-class TestCorpusServiceGetVisibleBySlug(TestCase):
-    """``CorpusService.get_visible_by_slug`` when several creators use one slug."""
+class TestCorpusServiceGetBySlug(TestCase):
+    """``CorpusService.get_by_slug`` when several creators use one slug."""
 
     slug = "Private-room"
 
@@ -288,13 +287,13 @@ class TestCorpusServiceGetVisibleBySlug(TestCase):
         return Corpus.objects.create(title="Private room", creator=creator, **kwargs)
 
     def find(self, user, creator_slug=None) -> Corpus:
-        return CorpusService.get_visible_by_slug(user, self.slug, creator_slug)
+        return CorpusService.get_by_slug(user, self.slug, creator_slug)
 
     def test_creator_slug_selects_the_corpus(self):
         self.assertEqual(self.find(self.alice, "Olivia"), self.private)
         self.assertEqual(self.find(self.alice, "Zed"), self.public)
         self.assertEqual(
-            CorpusService.get_visible_by_address(self.alice, f"Olivia/{self.slug}"),
+            CorpusService.get_by_address(self.alice, f"Olivia/{self.slug}"),
             self.private,
         )
 
@@ -308,13 +307,15 @@ class TestCorpusServiceGetVisibleBySlug(TestCase):
         hidden_owner = User.objects.create_user(username="Hidden", slug="Hidden")
         self.create_room(hidden_owner)
 
-        for user in (self.alice, self.olivia):
-            with self.subTest(user=str(user)):
-                with self.assertRaises(AmbiguousCorpusSlug) as caught:
-                    self.find(user)
-                message = str(caught.exception)
-                self.assertIn(f"Olivia/{self.slug}, Zed/{self.slug}", message)
-                self.assertNotIn("Hidden", message)
+        with self.assertRaises(Corpus.MultipleObjectsReturned) as caught:
+            self.find(self.alice)
+        message = str(caught.exception)
+        self.assertIn(f"Olivia/{self.slug}, Zed/{self.slug}", message)
+        self.assertNotIn("Hidden", message)
+
+    def test_owner_reaches_their_own_and_the_other_corpus(self):
+        self.assertEqual(self.find(self.olivia), self.private)
+        self.assertEqual(self.find(self.olivia, "Zed"), self.public)
 
     def test_long_ambiguous_list_is_cut(self):
         # Zed's corpus is public too, so this is one more than an error lists.
@@ -323,7 +324,7 @@ class TestCorpusServiceGetVisibleBySlug(TestCase):
             self.create_room(
                 User.objects.create_user(username=slug, slug=slug), is_public=True
             )
-        with self.assertRaises(AmbiguousCorpusSlug) as caught:
+        with self.assertRaises(Corpus.MultipleObjectsReturned) as caught:
             self.find(AnonymousUser())
         message = str(caught.exception)
         self.assertEqual(message.count(f"/{self.slug}"), MAX_AMBIGUOUS_CORPUSES_LISTED)
@@ -339,8 +340,6 @@ class TestCorpusServiceGetVisibleBySlug(TestCase):
         ):
             with self.subTest(corpus=corpus_slug, creator=creator_slug):
                 with self.assertRaises(Corpus.DoesNotExist) as caught:
-                    CorpusService.get_visible_by_slug(
-                        self.zed, corpus_slug, creator_slug
-                    )
+                    CorpusService.get_by_slug(self.zed, corpus_slug, creator_slug)
                 errors.add(str(caught.exception))
         self.assertEqual(len(errors), 1, errors)

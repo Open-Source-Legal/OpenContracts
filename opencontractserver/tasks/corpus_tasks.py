@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.constants.celery import CORPUS_LOCK_ABANDONED_SECONDS
 from opencontractserver.constants.corpus_branding import (
     CORPUS_BRANDING_HARD_TIME_LIMIT_SECONDS,
     CORPUS_BRANDING_SOFT_TIME_LIMIT_SECONDS,
@@ -38,13 +39,15 @@ from opencontractserver.tasks.analyzer_tasks import (
     mark_analysis_complete,
     start_analysis,
 )
-from opencontractserver.tasks.extract_orchestrator_tasks import dispatch_extract_cells
+from opencontractserver.tasks.extract_orchestrator_tasks import (
+    dispatch_extract_cells,
+    task_for_cell,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.analysis import create_and_setup_analysis
 from opencontractserver.utils.celery_tasks import (
     get_corpus_analyzer_task_by_name,
     get_doc_analyzer_task_by_name,
-    get_task_by_name,
 )
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -362,12 +365,8 @@ def process_corpus_action(
                                 "datacell", cell.id, column_name=column.name
                             )
 
-                        # Get the task function dynamically based on the column's task_name
-                        task_func = get_task_by_name(column.task_name)
+                        task_func = task_for_cell(cell)
                         if task_func is None:
-                            logger.error(
-                                f"Task {column.task_name} not found for column {column.id}"
-                            )
                             continue
 
                         # Add the task to the group
@@ -1201,3 +1200,19 @@ def discover_selected_authorities(
         frontier_ids=frontier_ids,
         make_public=make_public,
     )
+
+
+@shared_task
+def release_abandoned_corpus_locks() -> int:
+    """Unlock corpuses whose job died before it could do so (periodic safety net).
+
+    Every job that locks a corpus unlocks it when it ends, also when it fails.
+    ``modified`` is at least as recent as the lock.
+    """
+    cutoff = timezone.now() - timedelta(seconds=CORPUS_LOCK_ABANDONED_SECONDS)
+    released = Corpus.objects.filter(backend_lock=True, modified__lt=cutoff).update(
+        backend_lock=False
+    )
+    if released:
+        logger.warning("Unlocked %s corpus(es) abandoned by their job", released)
+    return released

@@ -127,7 +127,7 @@ def list_documents(
     user = user or AnonymousUser()
 
     # Raises Corpus.DoesNotExist if not found or not visible to the caller
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     # Use CorpusDocumentService for optimized single-query document retrieval
     # This handles corpus membership and visibility in one query
@@ -189,7 +189,7 @@ def get_document_text(
 
     user = user or AnonymousUser()
 
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     # Route document lookup through CorpusDocumentService so tools.py uses
     # the same permission chain as resources.py (corpus READ gate +
     # corpus membership) and IDOR-safely raises Document.DoesNotExist
@@ -269,7 +269,7 @@ def list_annotations(
     limit = min(limit, 100)
     user = user or AnonymousUser()
 
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     document = CorpusDocumentService.get_corpus_document_by_slug(
         user=user, corpus=corpus, slug=document_slug
     )
@@ -346,7 +346,7 @@ def list_relationships(
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     if document_slug:
         document = CorpusDocumentService.get_corpus_document_by_slug(
@@ -425,7 +425,7 @@ def search_corpus(
     # the feed below ``limit`` distinct hits.
     candidate_k = _candidate_fetch_size(limit)
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     embedder_path: str | None = None
     query_vector: list[float] | None = None
@@ -570,7 +570,7 @@ def list_threads(
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     qs = (
         BaseService.filter_visible(Conversation, user)
@@ -628,7 +628,7 @@ def get_thread_messages(
     from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     thread = (
         BaseService.filter_visible(Conversation, user)
@@ -695,8 +695,8 @@ def create_thread_message(
             ``MAX_THREAD_MESSAGE_LENGTH``.
         Conversation.DoesNotExist / Corpus.DoesNotExist / ChatMessage.DoesNotExist:
             the corpus, thread, or parent is not visible to the caller.
-        AmbiguousCorpusSlug: ``creator_slug`` was left out and the caller can
-            read several corpuses with this slug.
+        Corpus.MultipleObjectsReturned: ``creator_slug`` was left out and the caller can
+            read several corpuses with this slug, none of them their own.
     """
     from django.core.exceptions import PermissionDenied, ValidationError
 
@@ -732,7 +732,7 @@ def create_thread_message(
             f"{MAX_THREAD_MESSAGE_LENGTH} characters"
         )
 
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     thread = BaseService.filter_visible(Conversation, user).get(
         id=thread_id,
         conversation_type=ConversationTypeChoices.THREAD,
@@ -817,7 +817,7 @@ def get_corpus_info(
     from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     # Get label set info if available. Only surface labels that are ACTUALLY
     # used on this corpus's annotations — the seeded "Default Labels" set

@@ -16,6 +16,7 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import TYPE_CHECKING, Any, cast
 
@@ -27,6 +28,10 @@ from opencontractserver.constants.document_processing import (
     MAX_PATH_CREATE_RETRIES,
     MAX_PATH_DISAMBIGUATION_SUFFIX,
     PATH_CONFLICT_MSG,
+)
+from opencontractserver.shared.services.authorization.corpuses import (
+    active_paths,
+    can_replace_document,
 )
 from opencontractserver.shared.services.base import BaseService
 
@@ -42,9 +47,9 @@ class CorpusPathService(BaseService):
     """Low-level :class:`DocumentPath` path-manipulation + signal-replay helpers.
 
     Shared across the corpus/document layers; they perform NO corpus permission
-    checks — the calling code gates those first. The two ``resolve_*`` methods do
-    check UPDATE on each document they match, because a name match must not
-    supersede a document the caller can't change.
+    checks — the calling code gates those first. The ``resolve_*`` methods do
+    check ``can_replace_document`` on each document they match, because a name
+    match must not supersede a document the caller can't change.
 
     The naming convention is mixed. ``disambiguate_path``,
     ``reconcile_paths_after_folder_change`` and the ``resolve_*`` import-path
@@ -137,7 +142,7 @@ class CorpusPathService(BaseService):
     def _updatable_paths_named(
         cls, corpus: Corpus, filename: str, user: User, **scope: Any
     ) -> set[str]:
-        """Active paths ending in ``filename`` whose document ``user`` can UPDATE.
+        """Active paths ending in ``filename`` whose document ``user`` can replace.
 
         Versioning replaces a document's current content, so a name match must
         require what an explicit new version does: UPDATE on the document as well
@@ -145,20 +150,11 @@ class CorpusPathService(BaseService):
         lets a corpus editor supersede a document they can't change, hiding it
         from its owner.
         """
-        from opencontractserver.documents.models import DocumentPath
-        from opencontractserver.types.enums import PermissionTypes
-
-        rows = DocumentPath.objects.filter(
-            corpus=corpus,
-            path__endswith=f"/{filename}",
-            is_current=True,
-            is_deleted=False,
-            **scope,
-        ).select_related("document")
+        rows = active_paths(corpus.pk).filter(path__endswith=f"/{filename}", **scope)
         return {
             row.path
-            for row in rows
-            if cls.user_has(row.document, user, PermissionTypes.UPDATE)
+            for row in rows.select_related("document")
+            if can_replace_document(user, row)
         }
 
     @classmethod
@@ -214,8 +210,36 @@ class CorpusPathService(BaseService):
         return cls.disambiguate_path(folder_path, corpus)
 
     @classmethod
+    def resolve_default_import_path(
+        cls, corpus: Corpus, filename: str, user: User, title: str | None = None
+    ) -> str:
+        """
+        Choose the path for importing ``filename`` with no folder or path given.
+
+        ``/documents/<filename>`` if it is free or ``user`` can update the document
+        there, which the import then versions. Otherwise that path disambiguated,
+        so that the import adds a document of its own, as rule 3 of
+        :meth:`resolve_folder_import_path` does. The next import with that
+        ``title`` versions it, rather than adding another each time.
+        """
+        default_path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{filename}"
+        if default_path in cls._updatable_paths_named(corpus, filename, user):
+            return default_path
+        path = cls.disambiguate_path(default_path, corpus)
+        if title and path != default_path:
+            stem, ext = os.path.splitext(default_path)
+            numbered = active_paths(corpus.pk).filter(
+                path__regex=rf"^{re.escape(stem)}_[0-9]+{re.escape(ext)}$",
+                document__title=title,
+            )
+            for row in numbered.select_related("document").order_by("pk"):
+                if can_replace_document(user, row):
+                    return row.path
+        return path
+
+    @classmethod
     def resolve_named_update_path(
-        cls, corpus: Corpus, filename: str, user: User
+        cls, corpus: Corpus, filename: str, user: User, title: str
     ) -> str:
         """
         Choose the path for a create-or-update by name, with no folder given.
@@ -228,10 +252,12 @@ class CorpusPathService(BaseService):
             filename: A filename already passed through
                 :func:`opencontractserver.shared.utils.sanitize_corpus_filename`.
             user: The user performing the write.
+            title: The title the document is saved under.
 
         Returns:
-            ``/documents/<filename>`` if that is taken or nothing matches, otherwise
-            the only path ending in ``filename`` whose document ``user`` can update.
+            The path of :meth:`resolve_default_import_path` if nothing matches or
+            the match is there, otherwise the only path ending in ``filename``
+            whose document ``user`` can update.
 
         Raises:
             ValueError: If several folders hold an updatable match and none of them
@@ -240,7 +266,7 @@ class CorpusPathService(BaseService):
         default_path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{filename}"
         existing_paths = cls._updatable_paths_named(corpus, filename, user)
         if default_path in existing_paths or not existing_paths:
-            return default_path
+            return cls.resolve_default_import_path(corpus, filename, user, title)
         if len(existing_paths) > 1:
             raise ValueError(
                 f"Several documents are named {filename!r}: "

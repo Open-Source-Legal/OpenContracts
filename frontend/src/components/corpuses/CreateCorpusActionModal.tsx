@@ -448,9 +448,7 @@ export const CreateCorpusActionModal: React.FC<
             taskInstructions:
               actionType === "agent" ? taskInstructions : undefined,
             preAuthorizedTools:
-              actionType === "agent" && preAuthorizedTools.length > 0
-                ? preAuthorizedTools
-                : undefined,
+              actionType === "agent" ? preAuthorizedTools : undefined,
             disabled,
             runOnAllCorpuses: isSuperuser && runOnAllCorpuses,
           },
@@ -1204,9 +1202,12 @@ export const CreateCorpusActionModal: React.FC<
                             display: "block",
                           }}
                         >
-                          Pre-authorized tools will execute without requiring
-                          approval. Leave empty to use all available tools with
-                          approval gates.
+                          Nobody is asked for approval while this action runs.
+                          If you select tools, the others that need approval are
+                          not used. Leave empty to allow all of the agent's
+                          tools, except those it marks as needing permission. A
+                          thread action can then also use every moderation tool,
+                          such as deleting messages.
                         </small>
                       </FormField>
                     )}

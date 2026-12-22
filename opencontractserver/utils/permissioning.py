@@ -123,6 +123,21 @@ def set_permissions_for_obj_to_user(
                 assign_perm(f"{app_name}.{verb}_{model_name}", user, instance)
 
 
+def copy_grants(source: django.db.models.Model, target: django.db.models.Model) -> None:
+    """Give a new ``target`` every user and group grant that ``source`` has."""
+    for holder in ("user", "group"):
+        accessor = f"{source._meta.model_name}{holder}objectpermission_set"
+        grants = getattr(target, accessor)
+        grants.bulk_create(
+            grants.model(
+                content_object=target,
+                permission_id=grant.permission_id,
+                **{f"{holder}_id": getattr(grant, f"{holder}_id")},
+            )
+            for grant in getattr(source, accessor).all()
+        )
+
+
 def get_users_group_ids(user_instance: UserModel) -> list[str | int]:
     """
     For a given user, return list of group ids it belongs to.

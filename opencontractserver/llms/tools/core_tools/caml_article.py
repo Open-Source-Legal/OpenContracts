@@ -47,6 +47,7 @@ from opencontractserver.constants.document_processing import (
 )
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 
 from ._helpers import _db_sync_to_async
@@ -332,6 +333,7 @@ async def apropose_caml_citation_match(
     author_id: int,
     query_text: str,
     limit: int = 5,
+    run_scope: RunScope | None = None,
 ) -> list[dict[str, Any]]:
     """Propose annotation citation candidates for a CAML prose snippet.
 
@@ -350,6 +352,7 @@ async def apropose_caml_citation_match(
             sentence or paragraph from ``aread_corpus_caml_article``).
         limit: Maximum number of candidates to return (default 5, capped at
             25).
+        run_scope: Limits of an unattended run (injected).
 
     Returns:
         List of candidate dicts with ``annotation_id``, ``raw_text``,
@@ -428,6 +431,8 @@ async def apropose_caml_citation_match(
             }
         )
 
+    if run_scope is not None:
+        return await _db_sync_to_async(run_scope.filter_hits)(candidates)
     return candidates
 
 

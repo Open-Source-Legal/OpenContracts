@@ -59,6 +59,7 @@ from config.graphql.social_types import (
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.badges.criteria_registry import BadgeCriteriaRegistry
 from opencontractserver.badges.models import Badge, UserBadge
+from opencontractserver.badges.services import BadgeService
 from opencontractserver.constants.community_stats import COMMUNITY_STATS_CACHE_TTL
 from opencontractserver.conversations.models import (
     ChatMessage,
@@ -68,6 +69,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.users.services import UserService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -704,7 +706,12 @@ def _resolve_Query_corpus_leaderboard(root, info, corpus_id, limit=10):
         # Get top users by reputation for this corpus
         # Prefetch user badges to avoid N+1 queries
         top_reputations = (
-            UserReputation.objects.filter(corpus_id=corpus_pk)
+            UserReputation.objects.filter(
+                corpus_id=corpus_pk,
+                user__in=UserService.get_visible_users(
+                    info.context.user, request=info.context
+                ),
+            )
             .select_related("user")
             .prefetch_related("user__badges__badge")
             .order_by("-reputation_score")[:limit]
@@ -752,7 +759,12 @@ def _resolve_Query_global_leaderboard(root, info, limit=10):
     # Get top users by global reputation (corpus__isnull=True)
     # Prefetch user badges to avoid N+1 queries when frontend requests userBadges
     top_reputations = (
-        UserReputation.objects.filter(corpus__isnull=True)
+        UserReputation.objects.filter(
+            corpus__isnull=True,
+            user__in=UserService.get_visible_users(
+                info.context.user, request=info.context
+            ),
+        )
         .select_related("user")
         .prefetch_related("user__badges__badge")
         .order_by("-reputation_score")[:limit]
@@ -844,8 +856,10 @@ def _resolve_Query_leaderboard(
     current_user = info.context.user
 
     if metric == "badges":
-        # Count badges per user (UserBadge imported at top level)
-        badge_query = UserBadge.objects.filter(user__in=users)
+        # Count the badges the viewer can see, per user
+        badge_query = BadgeService.get_visible_user_badges(
+            current_user, request=info.context
+        ).filter(user__in=users)
         if cutoff_date:
             badge_query = badge_query.filter(awarded_at__gte=cutoff_date)
         if corpus_django_pk:
@@ -1180,7 +1194,7 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     total_annotations = annotation_query.count()
 
     # Total badges awarded
-    badge_query = UserBadge.objects.all()
+    badge_query = BadgeService.get_visible_user_badges(user, request=info.context)
     if corpus_django_pk:
         badge_query = badge_query.filter(
             Q(corpus_id=corpus_django_pk) | Q(corpus__isnull=True)

@@ -283,15 +283,34 @@ class ConnectionValue:
     ``make_connection_types`` read ``edges`` / ``page_info`` off it via
     default (getattr) resolution, and the ``totalCount`` / page-aware
     resolvers read ``iterable`` / ``length``.
+
+    Either value may be a zero-argument callable, which runs on first read. A
+    query that selects only ``totalCount`` then never loads the rows.
     """
 
-    __slots__ = ("edges", "page_info", "iterable", "length")
+    __slots__ = ("_edges", "_page_info", "iterable", "length")
 
-    def __init__(self, edges: list[Any], page_info: PageInfo) -> None:
-        self.edges = edges
-        self.page_info = page_info
+    def __init__(
+        self,
+        edges: list[EdgeValue] | Callable[[], list[EdgeValue]],
+        page_info: PageInfo | Callable[[], PageInfo],
+    ) -> None:
+        self._edges = edges
+        self._page_info = page_info
         self.iterable: Any = None
         self.length: int | None = None
+
+    @property
+    def edges(self) -> list[EdgeValue]:
+        if callable(self._edges):
+            self._edges = self._edges()
+        return self._edges
+
+    @property
+    def page_info(self) -> PageInfo:
+        if callable(self._page_info):
+            self._page_info = self._page_info()
+        return self._page_info
 
 
 class EdgeValue:
@@ -304,6 +323,8 @@ class EdgeValue:
 
 def _resolve_total_count(root: ConnectionValue, info: strawberry.Info) -> int:
     """Port of ``config.graphql.base.CountableConnection.resolve_total_count``."""
+    if root.length is not None:
+        return root.length
     iterable = root.iterable
     if isinstance(iterable, QuerySet):
         if iterable._result_cache is not None:
@@ -460,21 +481,25 @@ def resolve_connection_from_iterable(
     window = iterable[slice_start:][
         start_offset - slice_start : end_offset - slice_start
     ]
-    edges = [
-        EdgeValue(node=value, cursor=offset_to_cursor(start_offset + index))
-        for index, value in enumerate(window)
-    ]
-    connection = ConnectionValue(
-        edges,
-        PageInfo(
+
+    def load_edges() -> list[EdgeValue]:
+        return [
+            EdgeValue(node=value, cursor=offset_to_cursor(start_offset + index))
+            for index, value in enumerate(window)
+        ]
+
+    def build_page_info() -> PageInfo:
+        edges = connection.edges
+        return PageInfo(
             start_cursor=edges[0].cursor if edges else None,
             end_cursor=edges[-1].cursor if edges else None,
             has_previous_page=isinstance(last, int)
             and start_offset > (after_offset + 1 if after else 0),
             has_next_page=isinstance(first, int)
             and end_offset < (before_offset if before else array_length),
-        ),
-    )
+        )
+
+    connection = ConnectionValue(load_edges, build_page_info)
     connection.iterable = iterable
     connection.length = array_length
     return connection

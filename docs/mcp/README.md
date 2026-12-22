@@ -74,19 +74,20 @@ corpus, as `slug` and `creator_slug`.
 | Resource URIs | `document://{creator_slug}/{corpus_slug}/{document_slug}` | `document://{corpus_slug}/{document_slug}` |
 | `GET /api/search/` | `corpus` and `creator` | `corpus` |
 
-The corpus slug alone keeps older links and clients working, as long as the
-caller can read only one corpus with that slug. If the caller can read several,
-the request fails with an error that lists the full form of each (HTTP `409` on
-the scoped endpoint and `/api/search/`). If the caller can read none, the answer
-is the same whether or not such a corpus exists.
+The corpus slug alone keeps older links and clients working. It means the
+caller's own corpus first, or else the only one with that slug that the caller
+can read. If several match and none is the caller's own, the request fails with
+an error that lists the full form of each (HTTP `409` on the scoped endpoint and
+`/api/search/`). If the caller can read none, the answer is the same whether or
+not such a corpus exists.
 
-> **Share the full form.** A link with only the corpus slug leads each person to
-> the corpus with that slug that *they* can read. For someone without access to
-> yours, that can be another user's public corpus. `get_corpus_info` shows whose
+> **Share the full form.** A link with only the corpus slug can lead each person
+> to a different corpus: their own, or another user's public one if they cannot
+> read yours. `get_corpus_info` shows whose
 > corpus a link leads to, as `creator_slug`.
 
 The lookup is
-[`CorpusService.get_visible_by_slug`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/corpuses/services/corpus_service.py).
+[`CorpusService.get_by_slug`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/corpuses/services/corpus_service.py).
 
 ---
 
@@ -205,6 +206,9 @@ Resources use URI patterns for direct access:
 
 Each pattern also works without `{creator_slug}/`; see
 [Naming a Corpus](#naming-a-corpus).
+
+A corpus-scoped endpoint reads the resources of its own corpus only. A URI
+without the creator means that corpus there.
 
 ---
 
@@ -361,9 +365,9 @@ Contract preserved from 1.x and pinned by `MCPSdkClientRoundTripTest`
 - Tool arguments are validated against the advertised `inputSchema`; a
   mismatch returns an `isError` result (`Input validation error: ...`) and
   still consumes the per-tool rate-limit bucket and records telemetry.
-- Exceptions escaping a dispatcher (unknown tool, rate limit) become `isError`
-  results, never transport errors. Django `PermissionDenied` /
-  `ValidationError` / `DoesNotExist` and `AmbiguousCorpusSlug` are structured
+- Exceptions escaping a dispatcher (unknown tool, rate limit, ambiguous corpus
+  slug) become `isError` results, never transport errors. Django
+  `PermissionDenied` / `ValidationError` / `DoesNotExist` are structured
   `{"error": ...}` payloads.
 - `resources/read` returns `application/json` text contents; a URI the caller
   cannot resolve (unknown pattern, invisible corpus, ambiguous corpus slug) is a

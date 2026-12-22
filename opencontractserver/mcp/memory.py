@@ -60,7 +60,7 @@ def get_corpus_memory(
             empty memory would read as "nothing recorded".
     """
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     shared = personal = None
     if corpus.memory_enabled:
         shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)
@@ -83,7 +83,7 @@ def instructions_with_memory(
     At most ``MCP_INSTRUCTIONS_MAX_CHARS`` long.
     """
     user = user or AnonymousUser()
-    corpus = CorpusService.get_visible_by_address(user, corpus_address)
+    corpus = CorpusService.get_by_address(user, corpus_address)
     if not corpus.memory_enabled:
         return MCP_SCOPED_INSTRUCTIONS
     shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)

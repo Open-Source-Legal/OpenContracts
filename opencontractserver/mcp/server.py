@@ -23,6 +23,7 @@ from collections import OrderedDict
 from collections.abc import Awaitable, MutableMapping
 from contextlib import AbstractAsyncContextManager
 from contextvars import ContextVar
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable
 
 from opencontractserver.shared.services import BaseService
@@ -38,6 +39,7 @@ import jsonschema
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.exceptions import (
+    MultipleObjectsReturned,
     ObjectDoesNotExist,
     PermissionDenied,
     ValidationError,
@@ -84,10 +86,7 @@ from opencontractserver.constants.mcp import (
     MCP_RESOURCE_MIME_TYPE,
     MCP_SCOPED_INSTRUCTIONS,
 )
-from opencontractserver.corpuses.services.corpus_service import (
-    AmbiguousCorpusSlug,
-    CorpusService,
-)
+from opencontractserver.corpuses.services import CorpusService
 
 from .memory import get_corpus_memory, instructions_with_memory
 from .resources import (
@@ -501,6 +500,22 @@ class URIParser:
     }
 
     @classmethod
+    def bind(cls, uri: Any, corpus_address: str) -> str:
+        """``uri`` with the full address of the corpus of a scoped endpoint.
+
+        The URI may leave out the creator, because the endpoint names them.
+
+        Raises:
+            ValueError: ``uri`` is not a resource of that corpus
+        """
+        corpus_slug, _ = parse_corpus_address(corpus_address)
+        matches = (pattern.match(str(uri)) for pattern in cls.PATTERNS.values())
+        address = next((match.group(1) for match in matches if match), None)
+        if address not in (corpus_address, corpus_slug):
+            raise ValueError(f"{uri} is not a resource of '{corpus_address}'")
+        return str(uri).replace(f"://{address}", f"://{corpus_address}", 1)
+
+    @classmethod
     def parse_corpus(cls, uri: str) -> str | None:
         """Parse corpus URI, returns corpus_address or None."""
         match = cls.PATTERNS["corpus"].match(uri)
@@ -614,18 +629,6 @@ async def read_resource_handler(uri: str) -> str:
         raise
 
 
-# Failures a caller can act on. Tool dispatchers report them as a structured
-# ``{"error": ...}`` payload, and resource reads as ``INVALID_PARAMS``.
-CALLER_ERRORS: tuple[type[Exception], ...] = (
-    PermissionDenied,
-    ValidationError,
-    ObjectDoesNotExist,
-    AmbiguousCorpusSlug,
-)
-# ``read_resource_handler`` also raises ``ValueError`` for a URI it cannot parse.
-RESOURCE_READ_ERRORS: tuple[type[Exception], ...] = (ValueError, *CALLER_ERRORS)
-
-
 def _format_tool_error_text(e: BaseException) -> str:
     """Render a permission/validation/not-found error into the LLM-facing string.
 
@@ -640,8 +643,6 @@ def _format_tool_error_text(e: BaseException) -> str:
         return "; ".join(e.messages) or "Validation error"
     if isinstance(e, PermissionDenied):
         return str(e) or "Permission denied"
-    if isinstance(e, AmbiguousCorpusSlug):
-        return f"{e}. In a tool call, pass the part before the slash as creator_slug."
     if isinstance(e, ObjectDoesNotExist):
         # ``Document.DoesNotExist`` / ``Corpus.DoesNotExist`` subclass this.
         # Match by identity, not name prefix — a future ``DocumentVersion``
@@ -786,13 +787,12 @@ async def call_tool_handler(name: str, arguments: dict) -> list[TextContent]:
             document_slug=_document_slug,
         )
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
-    except CALLER_ERRORS as e:
+    except (PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
         # Surface permission failures (e.g., write tools called by anonymous
-        # callers), input-validation errors (blank/oversized content, etc.),
-        # not-found lookups (bad slug / cross-corpus / hidden corpus) and
-        # ambiguous corpus slugs as structured error results so the LLM can
-        # reason about them and retry/correct, rather than receiving an opaque
-        # transport error.
+        # callers), input-validation errors (blank/oversized content, etc.) and
+        # not-found lookups (bad slug / cross-corpus / hidden corpus) as
+        # structured error results so the LLM can reason about them and
+        # retry/correct, rather than receiving an opaque transport error.
         return await _record_and_return_tool_error(
             e,
             name=name,
@@ -881,9 +881,9 @@ def _build_on_call_tool(
       same net catches a ``jsonschema.SchemaError`` from a malformed tool
       definition — ``MCPToolSchemaValidityTest`` keeps that from shipping.
 
-    ``CALLER_ERRORS`` never reach the ``except`` here — both dispatchers already
-    convert those into a structured ``{"error": ...}`` payload
-    (``_record_and_return_tool_error``).
+    ``PermissionDenied`` / ``ValidationError`` / ``ObjectDoesNotExist`` never
+    reach the ``except`` here — both dispatchers already convert those into a
+    structured ``{"error": ...}`` payload (``_record_and_return_tool_error``).
 
     ``corpus_slug`` is the URL-bound corpus of a scoped server (``None`` for
     the global server, whose tools carry the slug in their arguments); it only
@@ -998,9 +998,15 @@ def _build_memory_injector(corpus_address: str) -> ServerMiddleware[Any]:
 
 
 async def _on_read_resource(
-    ctx: ServerRequestContext, params: ReadResourceRequestParams
+    ctx: ServerRequestContext,
+    params: ReadResourceRequestParams,
+    *,
+    corpus_address: str | None = None,
 ) -> ReadResourceResult:
     """``on_read_resource`` handler shared by the global and scoped servers.
+
+    ``corpus_address`` is the URL-bound corpus of a scoped server, which serves the
+    resources of that corpus only.
 
     ``read_resource_handler`` returns the JSON payload as a string; this wraps
     it in the ``TextResourceContents`` envelope. Caller-side failures (a URI
@@ -1011,8 +1017,17 @@ async def _on_read_resource(
     exception text.
     """
     try:
-        text = await read_resource_handler(params.uri)
-    except RESOURCE_READ_ERRORS as e:
+        uri = params.uri
+        if corpus_address is not None:
+            uri = URIParser.bind(uri, corpus_address)
+        text = await read_resource_handler(uri)
+    except (
+        ValueError,
+        PermissionDenied,
+        ValidationError,
+        ObjectDoesNotExist,
+        MultipleObjectsReturned,
+    ) as e:
         raise MCPError(INVALID_PARAMS, str(e)) from e
     return ReadResourceResult(
         contents=[
@@ -1027,12 +1042,12 @@ def get_resource_template_definitions() -> list[ResourceTemplate]:
     """Resource URI templates advertised by the global (non-scoped) server.
 
     Each resource is advertised under the full corpus address and under the
-    corpus slug alone, which works while it matches one readable corpus.
+    corpus slug alone, which ``CorpusService.get_by_slug`` may refuse.
     """
     templates: list[ResourceTemplate] = []
     for corpus_address, qualifier in (
         ("{creator_slug}/{corpus_slug}", ""),
-        ("{corpus_slug}", " (by corpus slug alone; fails if several corpuses match)"),
+        ("{corpus_slug}", " (by corpus slug alone; may be ambiguous)"),
     ):
         templates += [
             ResourceTemplate(
@@ -1629,13 +1644,16 @@ def get_scoped_resource_definitions(
         ConversationTypeChoices,
     )
     from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     resources: list[Resource] = []
     effective_user = user or AnonymousUser()
 
     try:
-        corpus = CorpusService.get_visible_by_address(effective_user, corpus_address)
+        corpus = CorpusService.get_by_address(effective_user, corpus_address)
     except Corpus.DoesNotExist:
         return resources
 
@@ -1747,9 +1765,12 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
     ) -> ListResourcesResult:
         """List concrete resources visible to the caller in this scoped corpus."""
         # Use sync_to_async since this queries the database
-        resources = await sync_to_async(get_scoped_resource_definitions)(
-            corpus_address, user=_mcp_user.get()
-        )
+        try:
+            resources = await sync_to_async(get_scoped_resource_definitions)(
+                corpus_address, user=_mcp_user.get()
+            )
+        except MultipleObjectsReturned as e:
+            raise MCPError(INVALID_PARAMS, str(e)) from e
         return ListResourcesResult(resources=resources)
 
     async def call_tool(name: str, arguments: dict) -> list[TextContent]:
@@ -1822,7 +1843,7 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
                 document_slug=_document_slug,
             )
             return [TextContent(type="text", text=json.dumps(result, indent=2))]
-        except CALLER_ERRORS as e:
+        except (PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
             # Same rationale as the non-scoped dispatcher: surface permission
             # failures, Django input-validation errors and not-found lookups
             # as structured tool results so the LLM can react to them.
@@ -1850,7 +1871,7 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
             get_scoped_resource_template_definitions(corpus_address)
         ),
         # Resource reads reuse the global handler (it validates corpus access).
-        on_read_resource=_on_read_resource,
+        on_read_resource=partial(_on_read_resource, corpus_address=corpus_address),
         on_list_tools=_build_on_list_tools(scoped_tools),
         on_call_tool=_build_on_call_tool(
             call_tool, scoped_tools, corpus_slug=corpus_slug
@@ -2100,8 +2121,8 @@ async def validate_corpus_slug(
         corpus
 
     Raises:
-        AmbiguousCorpusSlug: A bare slug matches several corpuses the caller can
-            read
+        Corpus.MultipleObjectsReturned: A bare slug matches several corpuses the
+            caller can read, and none is their own
     """
     from django.contrib.auth.models import AnonymousUser
 
@@ -2109,7 +2130,7 @@ async def validate_corpus_slug(
 
     def _resolve() -> str | None:
         try:
-            corpus = CorpusService.get_visible_by_address(
+            corpus = CorpusService.get_by_address(
                 user or AnonymousUser(), corpus_address
             )
         except Corpus.DoesNotExist:
@@ -2368,7 +2389,7 @@ def create_mcp_asgi_app() -> ASGIApp:
                 scoped_address = await validate_corpus_slug(
                     corpus_address, _mcp_user.get()
                 )
-            except AmbiguousCorpusSlug as e:
+            except MultipleObjectsReturned as e:
                 status, error = 409, str(e)
             if not scoped_address:
                 try:
@@ -2594,8 +2615,7 @@ def create_mcp_asgi_app() -> ASGIApp:
                                         "methods": ["POST", "GET"],
                                         "description": (
                                             "Older shareable link for single corpus; "
-                                            "works while only one accessible corpus "
-                                            "has the slug"
+                                            "refused when the slug is ambiguous"
                                         ),
                                     },
                                     "sse": {

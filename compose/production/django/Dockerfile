@@ -146,6 +146,9 @@ RUN sed -i 's/\r$//g' /entrypoint && chmod +x /entrypoint
 COPY --chown=django:django ./compose/production/django/start /start
 RUN sed -i 's/\r$//g' /start && chmod +x /start
 
+COPY --chown=django:django ./compose/production/django/start-web /start-web
+RUN sed -i 's/\r$//g' /start-web && chmod +x /start-web
+
 COPY --chown=django:django ./compose/production/django/celery/worker/start /start-celeryworker
 RUN sed -i 's/\r$//g' /start-celeryworker && chmod +x /start-celeryworker
 

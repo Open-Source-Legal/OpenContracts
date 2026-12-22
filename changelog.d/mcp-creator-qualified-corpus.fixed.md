@@ -8,12 +8,12 @@
     `document://{creator_slug}/{corpus_slug}/{document_slug}`, and an optional
     `creator` on `/api/search/`. Corpus results, `list_public_corpuses` included,
     return `creator_slug`.
-  - Links, URIs and calls with only a corpus slug still work while the caller can read
-    one such corpus. Otherwise the error lists the full forms (HTTP 409), naming only
-    corpuses the caller can read.
+  - A corpus slug alone still means the caller's own corpus, or else the only one they
+    can read. If several others match, the error lists the full forms (HTTP 409),
+    naming only corpuses the caller can read.
   - The scoped server caches in `opencontractserver/mcp/server.py` are keyed by
     creator and corpus slug.
-  - The lookup is `CorpusService.get_visible_by_slug`
+  - The lookup is `CorpusService.get_by_slug`
     (`opencontractserver/corpuses/services/corpus_service.py`).
   - The MCP button (`frontend/src/components/common/MCPShareButton.tsx`),
     `/llms.txt`, `/llms-full.txt` and `/.well-known/mcp.json` give the full form.

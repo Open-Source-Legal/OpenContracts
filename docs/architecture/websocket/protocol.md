@@ -90,8 +90,14 @@ The client sends a JSON payload with the user's prompt:
 For approval gates, the client replies with an approval decision:
 
 ```json
-{ "approval_decision": "approve" | "deny", "tool_call_id": "…" }
+{ "approval_decision": true, "llm_message_id": 123 }
 ```
+
+The client can refresh its token and respond to a waiting sub-agent while an answer streams, even when the question queue is full. If several sub-agents ask for approval in parallel, the server shows one prompt at a time. It sends the decision for that prompt before presenting the next one.
+
+The server checks the question rate limit when each question arrives. One turn can run and up to four more can wait per socket (`AGENT_MAX_PENDING_TURNS`). The server rejects overflow with `RATE_LIMITED`. It answers accepted questions in order and checks access again before starting each queued turn.
+
+After a disconnect, a running answer has eight seconds (`AGENT_TURN_DISCONNECT_GRACE_SECONDS`) to finish and be saved. The server marks unfinished replies as cancelled, including replies resumed after tool approval. Both limits are defined in `opencontractserver/constants/websocket.py`.
 
 ## Connection Lifecycle (agent-chat)
 
@@ -105,7 +111,7 @@ sequenceDiagram
     Consumer->>Client: ASYNC_THOUGHT (optional, repeating)
     Consumer->>Client: ASYNC_CONTENT (streaming tokens)
     Consumer->>Client: ASYNC_APPROVAL_NEEDED (if a tool call needs human approval)
-    Client->>Consumer: {"approval_decision": "approve"}
+    Client->>Consumer: {"approval_decision": true, "llm_message_id": 123}
     Consumer->>Client: ASYNC_RESUME
     Consumer->>Client: ASYNC_SOURCES (optional)
     Consumer->>Client: ASYNC_FINISH

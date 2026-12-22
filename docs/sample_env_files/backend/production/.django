@@ -7,7 +7,7 @@ DJANGO_SECURE_SSL_REDIRECT=false
 
 # Django Username and Password for Initial Admin Login
 # ------------------------------------------------------------------------------
-DJANGO_SUPERUSER_PASSWORD=Openc0ntracts_def@ult
+DJANGO_SUPERUSER_PASSWORD=change-this-secure-password
 DJANGO_SUPERUSER_EMAIL=support@opensource.legal
 DJANGO_SUPERUSER_USERNAME=admin
 
