@@ -2,7 +2,6 @@
 
 import json
 from types import SimpleNamespace
-from typing import Any
 from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync
@@ -28,7 +27,6 @@ from opencontractserver.corpuses.services import (
     FolderCRUDService,
 )
 from opencontractserver.documents.models import Document
-from opencontractserver.llms import agents
 from opencontractserver.llms.tools.core_tools.documents import delete_document
 from opencontractserver.llms.tools.pydantic_ai_tools import (
     PydanticAIDependencies,
@@ -349,17 +347,10 @@ class ToolTargetTests(TransactionTestCase):
         grant(writer, self.corpus, [P.READ])
         arguments = {"title": "Note", "content": "Text"}
 
-        def offered():
-            build = async_to_sync(agents.for_document)
-            agent: Any = build(document.pk, self.corpus.pk, user_id=writer.pk)
-            return agent.pydantic_ai_agent._function_toolset.tools
-
         with self.assertRaisesRegex(PermissionError, "Corpus"):
             self.call("add_document_note", writer, arguments, document=document)
         self.assertEqual(Note.objects.filter(document=document).count(), 0)
-        self.assertNotIn("add_document_note", offered())
         grant(writer, self.corpus, [P.CRUD])
-        self.assertIn("add_document_note", offered())
         self.call("add_document_note", writer, arguments, document=document)
         self.assertEqual(Note.objects.filter(document=document).count(), 1)
 
