@@ -74,7 +74,6 @@ class RoutingTests(SimpleTestCase):
         self.assertEqual(services["django-web"]["image"], services["django"]["image"])
 
 
-
 class RateLimitTests(SimpleTestCase):
     def _limits(self, name: str) -> tuple[dict, dict]:
         config = yaml.safe_load((TRAEFIK / name).read_text())
