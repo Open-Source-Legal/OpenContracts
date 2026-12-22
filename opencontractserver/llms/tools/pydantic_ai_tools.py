@@ -66,6 +66,7 @@ async def _check_user_permissions(
     ctx: "RunContext[PydanticAIDependencies]",
     *,
     require_write: bool = False,
+    writes_corpus: bool = False,
 ) -> "User | None":
     """
     Validate current context READ and, for writer tools, its CRUD capability.
@@ -88,6 +89,7 @@ async def _check_user_permissions(
     Args:
         ctx: The RunContext containing PydanticAIDependencies with user/resource IDs
         require_write: Require the same CRUD capability used by factory filtering.
+        writes_corpus: The tool also writes in the corpus, not only the document.
 
     Raises:
         PermissionError: If current READ or the requested CRUD capability is missing
@@ -195,6 +197,16 @@ async def _check_user_permissions(
             raise PermissionError(
                 f"User {user_id} lacks WRITE permission on {model.__name__} {resource_id}"
             )
+        # A document agent also carries its corpus. What it adds there takes
+        # both permissions, the same as writing through any other surface.
+        if writes_corpus and document_id is not None and corpus_id is not None:
+            corpus = await sync_to_async(BaseService.get_or_none)(
+                Corpus, corpus_id, user, PermissionTypes.UPDATE
+            )
+            if corpus is None:
+                raise PermissionError(
+                    f"User {user_id} lacks WRITE permission on Corpus {corpus_id}"
+                )
 
     return user
 
@@ -273,6 +285,14 @@ async def _check_target_permissions(
                     for pk in (value if isinstance(value, (list, tuple)) else [value])
                 )
         return ids
+
+    def require_moderator(thread_id):
+        thread = Conversation.objects.filter(pk=thread_id).first()
+        if thread is None or user is None or not thread.can_moderate(user):
+            raise PermissionError("Only a moderator can include deleted messages")
+
+    if parameters.get("include_deleted") and parameters.get("thread_id"):
+        await sync_to_async(require_moderator)(parameters["thread_id"])
 
     if scope is not None:
         # The model checks below leave some tools to their services. None of
@@ -778,7 +798,19 @@ class PydanticAIToolWrapper:
             try:
                 # Context and selected-target authorization precede approval/body.
                 if self.core_tool.requires_write_permission:
-                    user = await _check_user_permissions(ctx, require_write=True)
+                    user = await _check_user_permissions(
+                        ctx,
+                        require_write=True,
+                        # A summary belongs to the document's owner, who
+                        # writes it for a corpus they can read.
+                        writes_corpus=(
+                            self.core_tool.name != "update_document_summary"
+                            and (
+                                self.core_tool.requires_corpus
+                                or "corpus_id" in sig.parameters
+                            )
+                        ),
+                    )
                 else:
                     user = await _check_user_permissions(ctx)
 

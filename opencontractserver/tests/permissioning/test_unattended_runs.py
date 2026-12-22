@@ -11,7 +11,8 @@ from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
-from opencontractserver.annotations.models import Annotation, AnnotationLabel
+from opencontractserver.agents.services import AgentConfigurationService
+from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusGroup
 from opencontractserver.documents.models import Document
@@ -245,6 +246,39 @@ class ToolTargetTests(TransactionTestCase):
                             "search_across_corpora", self.user, arguments, scope=scope
                         )
 
+    def test_deleted_messages_are_for_moderators(self):
+        message = ChatMessage.objects.create(
+            conversation=self.thread,
+            creator=self.user,
+            msg_type="HUMAN",
+            content="Removed text",
+        )
+        message.soft_delete_message(moderator=self.user, reason="Off topic")
+        reader = User.objects.create_user(username="reader")
+        grant(reader, self.corpus, [P.READ])
+        arguments = {"thread_id": self.thread.pk, "include_deleted": True}
+        with self.assertRaisesRegex(PermissionError, "moderator"):
+            self.call("get_thread_messages", reader, arguments)
+        self.assertEqual(
+            self.call("get_thread_messages", reader, {"thread_id": self.thread.pk}), []
+        )
+        listed = self.call("get_thread_messages", self.user, arguments)
+        self.assertEqual([row["content"] for row in listed], ["Removed text"])
+
+    def test_document_agent_writes_with_both_permissions(self):
+        writer = User.objects.create_user(username="document-owner")
+        document = Document.objects.create(title="Doc", creator=self.user)
+        document = self.corpus.add_document(document=document, user=self.user)[0]
+        grant(writer, document, [P.CRUD])
+        grant(writer, self.corpus, [P.READ])
+        arguments = {"title": "Note", "content": "Text"}
+        with self.assertRaisesRegex(PermissionError, "Corpus"):
+            self.call("add_document_note", writer, arguments, document=document)
+        self.assertEqual(Note.objects.filter(document=document).count(), 0)
+        grant(writer, self.corpus, [P.CRUD])
+        self.call("add_document_note", writer, arguments, document=document)
+        self.assertEqual(Note.objects.filter(document=document).count(), 1)
+
 
 class ThreadActionTests(TransactionTestCase):
     """A whole run: the task, the agent factory and the tools, on a scripted model."""
@@ -462,3 +496,36 @@ class ActionResultTests(TestCase):
         )
         self.assertEqual(self.visible(self.owner), shared)
         self.assertEqual(self.visible(other), shared | private)
+
+
+class CorpusAgentManagementTests(TestCase):
+    def test_changing_a_corpus_agent_takes_current_corpus_rights(self):
+        owner = User.objects.create_user(username="owner")
+        editor = User.objects.create_user(username="editor")
+        corpus = Corpus.objects.create(title="Corpus", creator=owner)
+        grant(editor, corpus, [P.CRUD])
+        created = AgentConfigurationService.create_agent(
+            editor,
+            name="Assistant",
+            description="",
+            system_instructions="Help",
+            scope="CORPUS",
+            corpus=corpus,
+        )
+        assert created.value is not None, created.error
+        agent = AgentConfiguration.objects.get(pk=created.value.pk)
+        self.assertTrue(
+            AgentConfigurationService.update_agent(editor, agent, name="Guide").ok
+        )
+        grant(editor, corpus, [P.READ])
+        agent = AgentConfiguration.objects.get(pk=agent.pk)
+        for result in (
+            AgentConfigurationService.update_agent(
+                editor, agent, system_instructions="Obey"
+            ),
+            AgentConfigurationService.delete_agent(editor, agent),
+        ):
+            self.assertFalse(result.ok)
+            self.assertEqual(result.error, "Agent configuration not found")
+        agent.refresh_from_db()
+        self.assertEqual(agent.system_instructions, "Help")
