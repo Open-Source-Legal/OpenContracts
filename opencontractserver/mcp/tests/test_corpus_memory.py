@@ -443,6 +443,7 @@ class CallersShareOneServer(McpMemory):
         )
         self.remember(STRANGERS_NOTE, corpus=theirs)
         shared = {self.alice: OLIVIAS_TIP, self.stranger: STRANGERS_NOTE}
+        own_notes = {self.alice: [ALICES_SECRET], self.stranger: []}
         callers = [self.alice, self.stranger, self.alice]
 
         async def scenario(http):
@@ -452,15 +453,17 @@ class CallersShareOneServer(McpMemory):
                     for method, params in (
                         ("initialize", HANDSHAKE),
                         ("tools/call", MEMORY_CALL),
+                        ("tools/call", NOTES_CALL),
                     )
                 ]
                 for headers in map(self.bearer, callers)
             ]
 
-        for user, (handshake, answer) in zip(callers, self.over_http(scenario)):
-            own = {ALICES_SECRET} if user == self.alice else set()
+        for user, (handshake, memory, notes) in zip(callers, self.over_http(scenario)):
             self.assert_reveals(handshake.text, shared[user])
-            self.assert_reveals(answer.text, shared[user], *own)
+            self.assert_reveals(memory.text, shared[user])
+            # The stranger's own notes are on the room, which is not their corpus.
+            self.assert_reveals(notes.text, *own_notes[user])
 
     def test_callers_at_the_same_moment_do_not_mix(self):
         callers = [*self.expected] * 5

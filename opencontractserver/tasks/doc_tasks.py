@@ -1133,7 +1133,7 @@ def convert_doc_to_funsd(
     export, corpus, doc = UserExportService.get_document_context(
         export_id, corpus_id, doc_id
     )
-    user_id = cast(int, export.creator_id)
+    user_id = export.creator_id
     annotation_map: dict[int, list[FunsdAnnotationType]] = {}
     doc_annotations = export_rows(
         Annotation, export.creator, corpus.pk, analysis_ids, annotation_filter_mode

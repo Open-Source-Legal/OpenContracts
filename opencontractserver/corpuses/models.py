@@ -207,11 +207,13 @@ class Corpus(InstanceUserCanMixin, TreeNode):
     )
 
     # Categories and Labels in the Corpus
-    categories = django.db.models.ManyToManyField(
-        "CorpusCategory",
-        blank=True,
-        related_name="corpuses",
-        help_text="Categories assigned to this corpus for discovery filtering",
+    categories: django.db.models.ManyToManyField[Any, Any] = (
+        django.db.models.ManyToManyField(
+            "CorpusCategory",
+            blank=True,
+            related_name="corpuses",
+            help_text="Categories assigned to this corpus for discovery filtering",
+        )
     )
     label_set = django.db.models.ForeignKey(
         "annotations.LabelSet",

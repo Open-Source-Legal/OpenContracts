@@ -1,7 +1,7 @@
 Pillow>=13.0.0  # https://github.com/python-pillow/Pillow
 argon2-cffi==25.1.0  # https://github.com/hynek/argon2_cffi
 hiredis==3.5.0  # https://github.com/redis/hiredis-py
-redis==8.2.0  # https://github.com/redis/redis-py
+redis==8.2.1  # https://github.com/redis/redis-py
 celery==5.6.3  # pyup: < 6.0  # https://github.com/celery/celery
 kombu==5.6.2  # https://github.com/celery/kombu
 # ^ Celery only declares kombu>=5.6.0, so without this pin each image build
@@ -34,6 +34,8 @@ django-cte==5.0.1  # https://github.com/dimagi/django-cte
 pgvector>=0.5.1  # Python binding for pgvector; PostgreSQL extension v0.8.2+ required for HNSW iterative scan (installed separately)
 channels==4.3.2  # https://github.com/django/channels
 daphne==4.2.3  # https://github.com/django/daphne
+gunicorn==27.0.1  # https://github.com/benoitc/gunicorn
+asgiref>=3.14.0,<4  # ThreadSensitiveContext(executor=...), used by config/websocket/database_threads.py
 channels-redis==4.3.0
 Twisted[tls,http2]>=26.10.0
 
@@ -45,10 +47,10 @@ drf-extra-fields==3.7.0  # https://github.com/Hipo/drf-extra-fields
 
 # Doc Analysis (NLP dependencies, placeholder) - WARNING, these are all in same environment... not ideal.
 # ------------------------------------------------------------------------------
-pypdf>=7.2.0,<8  # https://github.com/py-pdf/pypdf
+pypdf>=7.4.1,<8  # https://github.com/py-pdf/pypdf
 plasmapdf==0.2.2  # https://github.com/Jsv4/plasmapdf
 pdf2image>=1.17.1
-openai>=3.62.2,<4  # https://github.com/openai/openai-python
+openai>=3.73.0,<4  # https://github.com/openai/openai-python
 # Bumping pydantic-ai is a deliberate decision: this codebase relies on the
 # precedence rule that ``instructions=`` (not ``system_prompt=``) is the only
 # way to deliver a system instruction when ``message_history`` is non-empty
@@ -86,7 +88,7 @@ contract-data-model==0.1.1
 spacy
 # preshed 3.0.14 breaks spaCy model loading during fresh CI image builds.
 preshed==3.0.15
-pdfplumber>=0.11.10  # https://github.com/jsvine/pdfplumber - PDF token extraction
+pdfplumber>=0.11.11  # https://github.com/jsvine/pdfplumber - PDF token extraction
 shapely>=2.2.0  # https://github.com/shapely/shapely - spatial operations for bbox intersection
 
 # Data Processing Tools

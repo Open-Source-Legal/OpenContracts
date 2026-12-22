@@ -65,7 +65,7 @@ def conversations(rows, user):
     allowed = Q(conversation_type=Kind.THREAD) & (direct | context)
     if getattr(user, "is_authenticated", False):
         allowed |= Q(conversation_type=Kind.CHAT) & direct
-    return rows.filter(allowed).distinct().order_by("-created")
+    return rows.filter(allowed).order_by("-created")
 
 
 def messages(rows, user):
@@ -84,7 +84,6 @@ def messages(rows, user):
             | Q(pk__in=grant_ids(rows.model, user, action=P.READ))
             | Q(pk__in=grant_ids(rows.model, user, groups=True, action=P.READ))
         )
-        rows = rows.distinct()
     return rows.filter(allowed, deleted_at__isnull=True).order_by("created")
 
 

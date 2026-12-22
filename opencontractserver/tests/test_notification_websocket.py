@@ -21,7 +21,6 @@ from unittest.mock import patch
 import pytest
 from channels.db import database_sync_to_async
 from channels.layers import get_channel_layer
-from channels.testing import WebsocketCommunicator
 from django.contrib.auth import get_user_model
 from django.test.utils import override_settings
 
@@ -37,6 +36,7 @@ from opencontractserver.notifications.models import (
     NotificationTypeChoices,
 )
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
+from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 
 User = get_user_model()
 logger = logging.getLogger(__name__)

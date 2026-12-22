@@ -1,8 +1,10 @@
 """Core agent functionality independent of any specific agent framework."""
 
+import asyncio
 import logging
 from abc import ABC
 from collections.abc import AsyncGenerator, Awaitable
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import (
@@ -884,7 +886,21 @@ class CoreAgentBase(ABC):
                 metadata={"error": str(exc), "error_type": type(exc).__name__},
             )
 
-    # NOTE: Streaming wrapper is more involved but follows same pattern
+    @asynccontextmanager
+    async def _streaming_placeholder(self) -> AsyncGenerator[int, None]:
+        """Cancel an unfinished reply even if the stream closes between events."""
+        # A database insert running in a worker thread can commit after its
+        # caller is cancelled. Keep the task so cleanup can still get its ID.
+        creating = asyncio.create_task(self.create_placeholder_message("LLM"))
+        try:
+            yield await asyncio.shield(creating)
+        except (asyncio.CancelledError, GeneratorExit):
+            try:
+                await self.cancel_message(await creating)
+            except Exception:
+                logger.exception("Could not cancel the unfinished chat message")
+            raise
+
     async def stream(
         self, message: str, **kwargs: Any
     ) -> AsyncGenerator[UnifiedStreamEvent, None]:
@@ -900,111 +916,114 @@ class CoreAgentBase(ABC):
         if store_messages and self.conversation_manager.config.store_user_messages:
             user_msg_id = await self.store_user_message(message)
 
-        if store_messages and self.conversation_manager.config.store_llm_messages:
-            llm_msg_id = await self.create_placeholder_message("LLM")
+        persist = store_messages and self.conversation_manager.config.store_llm_messages
+        async with (
+            self._streaming_placeholder() if persist else nullcontext(None)
+        ) as llm_msg_id:
+            accumulated_content: str = ""
+            accumulated_sources: list[SourceNode] = []
+            token_counter = 0
 
-        accumulated_content: str = ""
-        accumulated_sources: list[SourceNode] = []
-        token_counter = 0
+            try:
+                async for evt in self._stream_raw(message, **kwargs):
 
-        try:
-            async for evt in self._stream_raw(message, **kwargs):
+                    # ➊ Ensure every event carries the DB message identifiers so the
+                    #    websocket consumer can reliably emit the mandatory
+                    #    `ASYNC_START` envelope *before* any granular event.
+                    if isinstance(evt, dict):
+                        # Events coming from legacy adapters might still be plain dicts –
+                        # skip automatic augmentation to avoid type errors.
+                        pass
+                    else:
+                        # Set identifiers only if the adapter has not already done so.
+                        if getattr(evt, "user_message_id", None) is None:
+                            evt.user_message_id = user_msg_id
+                        if getattr(evt, "llm_message_id", None) is None:
+                            evt.llm_message_id = llm_msg_id
 
-                # ➊ Ensure every event carries the DB message identifiers so the
-                #    websocket consumer can reliably emit the mandatory
-                #    `ASYNC_START` envelope *before* any granular event.
-                if isinstance(evt, dict):
-                    # Events coming from legacy adapters might still be plain dicts –
-                    # skip automatic augmentation to avoid type errors.
-                    pass
-                else:
-                    # Set identifiers only if the adapter has not already done so.
-                    if getattr(evt, "user_message_id", None) is None:
-                        evt.user_message_id = user_msg_id
-                    if getattr(evt, "llm_message_id", None) is None:
-                        evt.llm_message_id = llm_msg_id
+                    # A FinalEvent is an authoritative snapshot, not another text
+                    # delta.  Adapters stream ContentEvents and then emit that same
+                    # complete answer in FinalEvent.content / accumulated_content;
+                    # appending it here would persist every completed answer twice.
+                    # Its sources are likewise the authoritative terminal set,
+                    # rather than a new batch to append to intermediate sources.
+                    if isinstance(evt, FinalEvent):
+                        if evt.accumulated_content or evt.content:
+                            accumulated_content = evt.accumulated_content or evt.content
+                        if evt.sources:
+                            accumulated_sources = list(evt.sources)
+                    else:
+                        # Merge intermediate sources for later finalisation.
+                        if hasattr(evt, "sources") and evt.sources:
+                            accumulated_sources.extend(evt.sources)
 
-                # A FinalEvent is an authoritative snapshot, not another text
-                # delta.  Adapters stream ContentEvents and then emit that same
-                # complete answer in FinalEvent.content / accumulated_content;
-                # appending it here would persist every completed answer twice.
-                # Its sources are likewise the authoritative terminal set,
-                # rather than a new batch to append to intermediate sources.
-                if isinstance(evt, FinalEvent):
-                    if evt.accumulated_content or evt.content:
-                        accumulated_content = evt.accumulated_content or evt.content
-                    if evt.sources:
-                        accumulated_sources = list(evt.sources)
-                else:
-                    # Merge intermediate sources for later finalisation.
-                    if hasattr(evt, "sources") and evt.sources:
-                        accumulated_sources.extend(evt.sources)
+                        # Track content deltas for incremental updates.
+                        if hasattr(evt, "content") and evt.content:
+                            accumulated_content += evt.content
+                            token_counter += 1
 
-                    # Track content deltas for incremental updates.
-                    if hasattr(evt, "content") and evt.content:
-                        accumulated_content += evt.content
-                        token_counter += 1
+                    # Periodic DB update
+                    if (
+                        llm_msg_id
+                        and token_counter % self.config.stream_update_freq == 0
+                        and accumulated_content
+                    ):
+                        await self.conversation_manager.update_message_content(
+                            llm_msg_id, accumulated_content
+                        )
 
-                # Periodic DB update
-                if (
-                    llm_msg_id
-                    and token_counter % self.config.stream_update_freq == 0
-                    and accumulated_content
-                ):
-                    await self.conversation_manager.update_message_content(
-                        llm_msg_id, accumulated_content
+                    # Side-channel: forward to observer if configured.
+                    await self._emit_observer_event(evt)
+
+                    yield evt  # Pass through
+
+                # After generator exhausted – finalise message
+                if llm_msg_id:
+                    await self.complete_message(
+                        llm_msg_id,
+                        accumulated_content,
+                        accumulated_sources,
+                        {},
                     )
 
-                # Side-channel: forward to observer if configured.
-                await self._emit_observer_event(evt)
+            except ToolConfirmationRequired as e:
+                # Finalise as awaiting approval and emit ApprovalNeededEvent.
+                # ``pause_for_approval`` requires a real placeholder message id;
+                # if persistence was disabled we skip the DB side-effect.
+                if llm_msg_id is not None:
+                    await self.pause_for_approval(
+                        llm_msg_id,
+                        tool_name=e.tool_name,
+                        tool_args=e.tool_args,
+                        tool_call_id=e.tool_call_id,
+                    )
 
-                yield evt  # Pass through
-
-            # After generator exhausted – finalise message
-            if llm_msg_id:
-                await self.complete_message(
-                    llm_msg_id,
-                    accumulated_content,
-                    accumulated_sources,
-                    {},
+                yield ApprovalNeededEvent(
+                    pending_tool_call={
+                        "name": e.tool_name,
+                        "arguments": e.tool_args,
+                        "tool_call_id": e.tool_call_id,
+                    },
+                    user_message_id=user_msg_id,
+                    llm_message_id=llm_msg_id,
                 )
 
-        except ToolConfirmationRequired as e:
-            # Finalise as awaiting approval and emit ApprovalNeededEvent.
-            # ``pause_for_approval`` requires a real placeholder message id;
-            # if persistence was disabled we skip the DB side-effect.
-            if llm_msg_id is not None:
-                await self.pause_for_approval(
-                    llm_msg_id,
-                    tool_name=e.tool_name,
-                    tool_args=e.tool_args,
-                    tool_call_id=e.tool_call_id,
+            except Exception as exc:
+                if llm_msg_id:
+                    await self.conversation_manager.mark_message_error(
+                        llm_msg_id, str(exc)
+                    )
+
+                # Emit error event so front-end can conclude the stream cleanly
+                yield ErrorEvent(
+                    error=str(exc),
+                    content="",  # no delta
+                    is_complete=True,
+                    user_message_id=user_msg_id,
+                    llm_message_id=llm_msg_id,
+                    metadata={"error": str(exc)},
                 )
-
-            yield ApprovalNeededEvent(
-                pending_tool_call={
-                    "name": e.tool_name,
-                    "arguments": e.tool_args,
-                    "tool_call_id": e.tool_call_id,
-                },
-                user_message_id=user_msg_id,
-                llm_message_id=llm_msg_id,
-            )
-
-        except Exception as exc:
-            if llm_msg_id:
-                await self.conversation_manager.mark_message_error(llm_msg_id, str(exc))
-
-            # Emit error event so front-end can conclude the stream cleanly
-            yield ErrorEvent(
-                error=str(exc),
-                content="",  # no delta
-                is_complete=True,
-                user_message_id=user_msg_id,
-                llm_message_id=llm_msg_id,
-                metadata={"error": str(exc)},
-            )
-            return
+                return
 
     # ------------------------------------------------------------------
     # Helper for lightweight source normalisation (framework-agnostic)
@@ -1648,8 +1667,8 @@ class CoreConversationManager:
 
         message = await ChatMessage.objects.aget(id=message_id)
         message.content = content
-        message.state = MessageState.COMPLETED
-        await message.asave(update_fields=["content", "state"])
+        # A periodic checkpoint is still a partial answer.
+        await message.asave(update_fields=["content"])
 
     async def complete_message(
         self,
@@ -1691,6 +1710,8 @@ class CoreConversationManager:
         message.state = MessageState.COMPLETED
 
         data = message.data or {}
+        if data.get("state") == MessageState.IN_PROGRESS:
+            data["state"] = MessageState.COMPLETED
         data["completed_at"] = timezone.now().isoformat()
         data.setdefault("model_name", self.config.model_name)
 
@@ -1714,13 +1735,27 @@ class CoreConversationManager:
             # Ephemeral sessions have no placeholder rows to cancel.
             return
 
-        message = await ChatMessage.objects.aget(id=message_id)
-        message.content = reason
-        message.state = MessageState.CANCELLED
-        data = message.data or {}
-        data["cancelled_at"] = timezone.now().isoformat()
-        message.data = data
-        await message.asave()
+        # A final event may already have committed before the socket closed.
+        # Keep the state predicate on the UPDATE as well as the read.
+        unfinished = ChatMessage.objects.filter(
+            pk=message_id,
+            conversation=self.conversation,
+            state=MessageState.IN_PROGRESS,
+        )
+        message = await unfinished.afirst()
+        if message is None:
+            return
+        now = timezone.now()
+        await unfinished.aupdate(
+            content=reason,
+            state=MessageState.CANCELLED,
+            modified=now,
+            data={
+                **(message.data or {}),
+                "state": MessageState.CANCELLED,
+                "cancelled_at": now.isoformat(),
+            },
+        )
 
     async def store_user_message(self, content: str) -> int:
         """Store a user message in the conversation."""
@@ -1905,6 +1940,7 @@ class CoreConversationManager:
         message.state = MessageState.ERROR
 
         data = message.data or {}
+        data["state"] = MessageState.ERROR
         data["error"] = error
         data["errored_at"] = timezone.now().isoformat()
         data.setdefault("model_name", self.config.model_name)
