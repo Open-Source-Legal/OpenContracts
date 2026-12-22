@@ -1,5 +1,7 @@
 """Who takes part in a chat or a thread, and who hears about it."""
 
+from unittest.mock import AsyncMock, patch
+
 from django.contrib.auth.models import AnonymousUser
 from django.test import TestCase
 from django.utils import timezone
@@ -13,9 +15,13 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
+from opencontractserver.llms.agents.core_agents import FinalEvent
+from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.authorization.discussions import (
     moderation_history,
 )
+from opencontractserver.tasks.agent_tasks import generate_agent_response
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -40,6 +46,11 @@ MODERATION_OVERVIEW = """
         moderationMetrics(corpusId: $corpus) { totalActions actionsByType }
     }
 """
+
+
+async def answer(*args, **kwargs):
+    """Stands in for the stream of an agent."""
+    yield FinalEvent(accumulated_content="Rent is 10", content="Rent is 10")
 
 
 class DiscussionCase(TestCase):
@@ -117,6 +128,21 @@ class ChatOwnershipTests(DiscussionCase):
         self.assertFalse(self.chat.is_locked)
         self.assertIsNone(self.chat.deleted_at)
 
+    def test_only_the_participant_edits_a_chat_message(self):
+        with patch(
+            "config.graphql.conversation_mutations"
+            ".trigger_agent_responses_for_message.delay"
+        ) as trigger:
+            with self.captureOnCommitCallbacks(execute=True):
+                refused = self.edit(
+                    self.owner, self.question, f"[@h](/agents/{self.agent.slug}) recap"
+                )
+        self.assertFalse(refused["ok"])
+        trigger.assert_not_called()
+        self.question.refresh_from_db()
+        self.assertEqual(self.question.content, "Our floor is 2M")
+        self.assertTrue(self.edit(self.member, self.question)["ok"])
+
     def test_chat_moderation_stays_out_of_the_corpus_history(self):
         thread = self.discussion(self.member, "thread")
         for conversation in (self.chat, thread):
@@ -166,6 +192,27 @@ class ThreadAccessTests(DiscussionCase):
         self.thread = self.discussion(self.owner, "thread")
         self.post = self.say(self.thread, self.member)
 
+    def test_author_edits_while_the_thread_is_readable(self):
+        self.assertTrue(self.edit(self.member, self.post)["ok"])
+        grant(self.member, self.corpus, [])
+        with patch(
+            "config.graphql.conversation_mutations"
+            ".trigger_agent_responses_for_message.delay"
+        ) as trigger:
+            refused = self.edit(
+                self.member, self.post, f"[@h](/agents/{self.agent.slug}) recap"
+            )
+        self.assertFalse(refused["ok"])
+        trigger.assert_not_called()
+        self.post.refresh_from_db()
+        self.assertEqual(self.post.content, "Edited")
+
+    def test_unseen_and_missing_messages_look_the_same(self):
+        grant(self.member, self.corpus, [])
+        refused = self.edit(self.member, self.post)
+        self.post.pk = 999_999_999
+        self.assertEqual(refused, self.edit(self.member, self.post))
+
     def test_moderator_without_read_acts_but_is_not_shown_the_thread(self):
         moderator = User.objects.create_user(username="moderator")
         CorpusModerator.objects.create(
@@ -214,6 +261,89 @@ class ThreadAccessTests(DiscussionCase):
                     self.assertTrue(data["ok"], data["message"])
         logged = ModerationAction.objects.filter(conversation=self.thread)
         self.assertEqual(list(logged.values_list("reason", flat=True)), [""] * 4)
+
+    def test_replies_notify_current_readers_only(self):
+        Notification.objects.all().delete()
+        other = User.objects.create_user(username="other-member")
+        grant(other, self.corpus, [P.READ])
+        self.say(self.thread, other)
+        Notification.objects.all().delete()
+        grant(self.member, self.corpus, [])
+
+        self.say(self.thread, self.owner, "We settle at 4.2M", parent_message=self.post)
+        self.assertFalse(Notification.objects.filter(recipient=self.member).exists())
+        self.assertTrue(Notification.objects.filter(recipient=other).exists())
+
+        grant(self.member, self.corpus, [P.READ])
+        self.say(self.thread, self.owner, "Welcome back", parent_message=self.post)
+        self.assertTrue(Notification.objects.filter(recipient=self.member).exists())
+
+    def test_mentions_reach_readers_only(self):
+        Notification.objects.all().delete()
+        outsider = User.objects.create_user(username="outsider")
+        self.say(
+            self.thread, self.owner, f"@{outsider.username} @{self.member.username}"
+        )
+        mentioned = Notification.objects.filter(notification_type="MENTION")
+        self.assertEqual(
+            set(mentioned.values_list("recipient_id", flat=True)), {self.member.pk}
+        )
+
+    def test_agent_does_not_answer_for_someone_who_lost_access(self):
+        grant(self.member, self.corpus, [])
+        with patch(
+            "opencontractserver.llms.api.agents.for_corpus", new_callable=AsyncMock
+        ) as generate:
+            result = generate_agent_response.apply(
+                args=(self.post.pk, self.agent.pk, self.member.pk)
+            ).result
+        self.assertEqual(result["status"], "error")
+        generate.assert_not_called()
+        self.assertEqual(self.thread.chat_messages.count(), 1)
+
+    def test_agent_answers_about_what_the_conversation_is_on(self):
+        document = Document.objects.create(title="Doc", creator=self.owner)
+        for fields, builder in (
+            ({"chat_with_corpus": self.corpus}, "for_corpus"),
+            ({"chat_with_document": document}, "for_document"),
+            ({}, None),
+        ):
+            thread = Conversation.objects.create(
+                title="T", creator=self.owner, conversation_type="thread", **fields
+            )
+            question = self.say(thread, self.owner)
+            with self.subTest(builder=builder), patch(
+                "opencontractserver.llms.api.agents.for_corpus", AsyncMock()
+            ) as for_corpus, patch(
+                "opencontractserver.llms.api.agents.for_document", AsyncMock()
+            ) as for_document:
+                for mock in (for_corpus, for_document):
+                    mock.return_value.stream = answer
+                generate_agent_response.apply(
+                    args=(question.pk, self.agent.pk, self.owner.pk)
+                )
+                self.assertEqual(for_corpus.called, builder == "for_corpus")
+                self.assertEqual(for_document.called, builder == "for_document")
+                self.assertIn(
+                    "Rent is 10" if builder else "not attached to a corpus",
+                    question.replies.get().content,
+                )
+
+    def test_filter_readers_matches_can_read(self):
+        outsider = User.objects.create_user(username="outsider")
+        inactive = User.objects.create_user(username="inactive", is_active=False)
+        everyone = [self.owner.pk, self.member.pk, outsider.pk, inactive.pk]
+        self.assertEqual(
+            ConversationService.filter_readers(self.thread, everyone),
+            {self.owner.pk, self.member.pk},
+        )
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=True)
+        self.assertEqual(
+            ConversationService.filter_readers(
+                Conversation.objects.get(pk=self.thread.pk), everyone
+            ),
+            {self.owner.pk, self.member.pk, outsider.pk},
+        )
 
 
 class LinkPreviewTests(DiscussionCase):

@@ -118,6 +118,7 @@ def generate_agent_response(
 
     from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.conversations.models import ChatMessage
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.llms.agents.core_agents import (
         ContentEvent,
         FinalEvent,
@@ -135,12 +136,24 @@ def generate_agent_response(
         # 1. Load entities
         user = User.objects.get(pk=user_id)
         source_message = ChatMessage.objects.select_related(
-            "conversation", "conversation__chat_with_corpus"
+            "conversation",
+            "conversation__chat_with_corpus",
+            "conversation__chat_with_document",
         ).get(pk=source_message_id)
         agent_config = AgentConfiguration.objects.get(pk=agent_config_id)
         conversation = source_message.conversation
         conversation_id = conversation.pk
         corpus = conversation.chat_with_corpus
+        document = conversation.chat_with_document
+
+        # The agent answers with the whole conversation in its context, and the
+        # reply belongs to ``user``. Access can change while the job is queued.
+        if not ConversationService.can_read(user, conversation):
+            logger.info(
+                f"[AgentTask] User {user_id} cannot read conversation "
+                f"{conversation_id}; no response generated"
+            )
+            return {"status": "error", "error": "Conversation not available"}
 
         logger.info(
             f"[AgentTask] Generating response for message {source_message_id} "
@@ -196,18 +209,17 @@ def generate_agent_response(
                     agent_preferred_llm=agent_config.preferred_llm,
                     conversation=conversation,
                 )
-            else:
-                # No corpus context - create a minimal agent
-                # This shouldn't normally happen for thread agents
-                logger.warning(
-                    f"[AgentTask] No corpus found for conversation {conversation_id}"
-                )
-                agent = await agent_api.for_corpus(
-                    corpus=1,  # Fallback - will need proper handling
+            elif document:
+                agent = await agent_api.for_document(
+                    document=document,
                     user_id=user.pk,
                     system_prompt=agent_config.system_instructions,
                     agent_preferred_llm=agent_config.preferred_llm,
                     conversation=conversation,
+                )
+            else:
+                raise ValueError(
+                    "Conversation is not attached to a corpus or a document"
                 )
 
             # Stream the agent response

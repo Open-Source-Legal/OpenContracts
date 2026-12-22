@@ -811,7 +811,7 @@ there are no inline permission checks:
 | Reply to message | READ on conversation | `ReplyToMessageMutation` → `BaseService.require_permission` |
 | Vote on message/thread | READ on conversation | Visibility-based (`BaseService.get_or_none` in `voting_mutations.py`) |
 | Save message to My Documents | READ on conversation | Visibility-based (`SaveMessageToWorkspaceMutation` → `BaseService.filter_visible`). Copies a message you can already read into **your own** personal corpus, so it is strictly weaker than editing; the author never gains access to the saver's private copy. |
-| Edit own message | Creator OR moderator | `UpdateMessage` → `BaseService.filter_visible` + `BaseService.user_has` |
+| Edit message | READ on conversation, and creator OR thread owner | `UpdateMessage` → `ConversationService.get_message_for_edit` |
 | Delete own message | Creator OR moderator | `DeleteMessage` → `get_for_user_or_none(ChatMessage, …)` + `BaseService.user_has` |
 | Moderate thread (lock/pin/delete) | See below | `ConversationService.moderate` → `conversation.can_moderate(user, action)` |
 
@@ -822,6 +822,8 @@ A user can moderate a thread if any of the following are true (`Conversation.can
 - User owns the corpus (`chat_with_corpus.creator == user`)
 - User owns the document (`chat_with_document.creator == user`)
 - User is a `CorpusModerator` for the corpus with the specific power required for the action
+
+The last three apply to threads only. A chat about a corpus or document is its creator's. Moderating a thread is not a way to read it: a moderator without READ gets the outcome, not the thread. Notifications and agent replies go to participants who can read the thread at that moment (`ConversationService.filter_readers`).
 
 Lock and unlock require `lock_threads`. Pin and unpin require `pin_threads`. Removing or restoring threads and messages requires the corresponding `delete_threads` or `delete_messages` power. Rollback checks the inverse action. There is no delegated edit-message power. An assignment with a nonempty powers list can view thread history. An empty assignment still appears in the corpus directory.
 
