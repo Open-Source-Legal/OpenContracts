@@ -43,6 +43,10 @@ def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> 
         Dict with the shared memory and the caller's personal memory, each with
         a description of whose it is. Both are ``None`` when memory is off for
         the corpus, and the personal one also for an anonymous caller.
+
+    Raises:
+        MemoryUnreadable: Storage failed. The client is told so, because an
+            empty memory would read as "nothing recorded".
     """
     enabled, shared, personal = _readable_memories(corpus_slug, user)
     return {

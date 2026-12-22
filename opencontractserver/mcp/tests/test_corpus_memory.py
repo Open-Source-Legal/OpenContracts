@@ -578,6 +578,24 @@ class WhatTheAgentIsTold(McpMemory):
             self.assertEqual(self.instructions(self.alice), MCP_SCOPED_INSTRUCTIONS)
         self.assert_reveals("\n".join(logs.output))
 
+    def test_a_storage_failure_is_not_reported_as_an_empty_memory(self):
+        path = "/srv/media/corpus_memory.md"
+        with patch(
+            "opencontractserver.agents.memory.read_field_file_text",
+            side_effect=OSError(path),
+        ):
+            self.assertEqual(self.instructions(self.alice), MCP_SCOPED_INSTRUCTIONS)
+            for endpoint, arguments in (
+                (self.scoped, {}),
+                ("/mcp/me/", {"corpus_slug": self.room.slug}),
+            ):
+                call = {"name": "get_corpus_memory", "arguments": arguments}
+                response = self.request(endpoint, "tools/call", call, self.alice)
+                result = self.reply(response)["result"]
+                self.assertTrue(result["isError"])
+                self.assertIn("could not be read", result["content"][0]["text"])
+                self.assertNotIn(path, response.text)
+
     def test_telemetry_does_not_record_what_a_memory_says(self):
         with (
             patch("opencontractserver.mcp.server.arecord_mcp_tool_call") as tool,

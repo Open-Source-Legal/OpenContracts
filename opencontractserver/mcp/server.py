@@ -933,7 +933,7 @@ def _build_memory_injector(corpus_slug: str) -> ServerMiddleware[Any]:
     be stored on the server: ``Server.instructions`` would hand one user's notes
     to the next. For the same reason the result may not be cached for others.
 
-    A memory that cannot be read is left out, and the handshake succeeds.
+    If the memories cannot be read, the handshake succeeds without them.
     """
 
     async def inject_memory(
