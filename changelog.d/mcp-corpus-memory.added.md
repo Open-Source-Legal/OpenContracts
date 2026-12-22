@@ -2,5 +2,5 @@
   - The caller is the user of the verified bearer token, and no argument names another user. All callers of a corpus share one scoped server, so memory is read per request and written to that response only (`opencontractserver/mcp/server.py::_build_memory_injector`).
   - The `instructions` stay within `MCP_INSTRUCTIONS_MAX_CHARS` (`opencontractserver/constants/mcp.py`), because clients cut longer text silently, and say so when the memory was shortened or could not be read.
   - Both tools are annotated as read-only and `create_thread_message` as a write, so clients can ask before posting.
-  - No memory is returned when memory is off for the corpus, when the caller cannot read it, or when its slug matches several corpuses the caller can see and none is their own.
+  - No memory is returned when memory is off for the corpus, when the caller cannot read it, or when the request names only a slug that several corpuses the caller can see share, none of them their own.
   - The notices that say who reads personal notes (the Memory tab and `memoryActiveWarning`) now mention MCP.

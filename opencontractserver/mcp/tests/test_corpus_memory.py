@@ -88,6 +88,11 @@ class McpMemory(_MCPAsyncRunMixin, DealRoomMemory):
     def scoped(self):
         return f"/mcp/corpus/{self.room.slug}/"
 
+    @property
+    def address(self):
+        """What the room's scoped server is cached under."""
+        return f"{self.room.creator.slug}/{self.room.slug}"
+
     # -- talking to the server -------------------------------------------
     def over_http(self, scenario):
         """Run ``scenario(http)`` against the MCP app, in one event loop.
@@ -119,8 +124,8 @@ class McpMemory(_MCPAsyncRunMixin, DealRoomMemory):
                     try:
                         return await scenario(http)
                     finally:
-                        room = await server.get_scoped_lifespan_manager(self.room.slug)
-                        await room.shutdown()
+                        for lifespan, _ in list(lifespans._cache.values()):
+                            await lifespan.shutdown()
 
         return self._run(run())
 
@@ -303,13 +308,28 @@ class WhoReceivesWhichMemory(McpMemory):
         self.remember(planted, corpus=decoy)
 
         response = self.request(self.scoped, "initialize", HANDSHAKE, self.alice)
-        self.assertEqual(self.reply(response)["result"]["instructions"], UNREADABLE)
-        self.assertNotIn(planted, response.text)
-        for call in (MEMORY_CALL, NOTES_CALL):
-            answer = self.request(self.scoped, "tools/call", call, self.alice)
-            self.assertTrue(self.reply(answer)["result"]["isError"])
-            self.assert_reveals(answer.text)
-            self.assertNotIn(planted, answer.text)
+        answers = [
+            self.request(self.scoped, "tools/call", call, self.alice)
+            for call in (MEMORY_CALL, NOTES_CALL)
+        ]
+        for refusal in (response, *answers):
+            self.assert_refused(refusal, 409)
+            self.assertNotIn(planted, refusal.text)
+
+        # With its creator, the corpus is named and its own memories come back.
+        room = f"/mcp/corpus/{self.address}/"
+        self.assertIn(OLIVIAS_TIP, self.instructions(self.alice, room))
+        creator = {"creator_slug": self.room.creator.slug}
+        for call, ask, expected in (
+            (MEMORY_CALL, self.ask_for_memory, OLIVIAS_TIP),
+            (NOTES_CALL, self.ask_for_notes, ALICES_SECRET),
+        ):
+            for memory in (
+                self.request(room, "tools/call", call, self.alice).text,
+                json.dumps(ask(self.alice, "/mcp/me/", creator)),
+            ):
+                self.assert_reveals(memory, expected)
+                self.assertNotIn(planted, memory)
 
     def test_a_slug_someone_else_uses_too_means_the_callers_own_corpus(self):
         """Olivia still gets the memories of her room, not those of a second
@@ -445,7 +465,7 @@ class CallersShareOneServer(McpMemory):
                 ]
                 for headers in map(self.bearer, callers)
             ]
-            manager = await server.get_scoped_session_manager(self.room.slug)
+            manager = await server.get_scoped_session_manager(self.address)
             return replies, manager.app.instructions
 
         replies, kept = self.over_http(scenario)
@@ -456,7 +476,7 @@ class CallersShareOneServer(McpMemory):
 
     def test_corpuses_with_the_same_slug_keep_their_memories_apart(self):
         """Slugs are unique per creator, so the readers of two private corpuses
-        can meet on one server without either corpus being visible to the other.
+        can use the same link without either corpus being visible to the other.
         """
         Corpus.objects.filter(pk=self.room.pk).update(is_public=False)
         theirs = Corpus.objects.create(
@@ -529,7 +549,7 @@ class CallersShareOneServer(McpMemory):
 
         async def scenario(http):
             await self.post(http, self.scoped, "initialize", HANDSHAKE)
-            manager = await server.get_scoped_session_manager(self.room.slug)
+            manager = await server.get_scoped_session_manager(self.address)
             manager.app.cache_hints["server/discover"] = CacheHint(
                 ttl_ms=60_000, scope="public"
             )
