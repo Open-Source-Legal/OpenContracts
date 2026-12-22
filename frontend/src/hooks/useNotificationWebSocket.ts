@@ -10,7 +10,8 @@
  * - Moderation actions (THREAD_LOCKED, MESSAGE_DELETED, etc.)
  *
  * Features:
- * - Automatic WebSocket connection management (via useWebSocketAuth)
+ * - One WebSocket per tab, however many components use this hook
+ *   (via useNotificationConnection)
  * - Real-time notification delivery (no polling latency)
  * - In-band token refresh (no socket churn on auth rotation)
  * - Heartbeat/ping-pong for connection health
@@ -19,10 +20,11 @@
  * Issue #637: Migrate badge notifications from polling to WebSocket
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getNotificationUpdatesWebSocket } from "../components/chat/get_websockets";
-import { useNetworkStatus } from "./useNetworkStatus";
-import { useWebSocketAuth } from "./useWebSocketAuth";
+import { useCallback, useState } from "react";
+import {
+  PING_FRAME,
+  useNotificationConnection,
+} from "./useNotificationConnection";
 
 // ============================================================================
 // Types
@@ -128,7 +130,7 @@ export interface UseNotificationWebSocketOptions {
   onNotificationUpdated?: (notificationId: string, isRead: boolean) => void;
   /** Callback when notification is deleted */
   onNotificationDeleted?: (notificationId: string) => void;
-  /** Heartbeat interval in ms (default: 30000) */
+  /** Heartbeat interval in ms (default: 30000). The first user's value applies. */
   heartbeatInterval?: number;
   /** Enable the hook (default: true) */
   enabled?: boolean;
@@ -173,147 +175,63 @@ export function useNotificationWebSocket(
     enabled = true,
   } = options;
 
-  const url = getNotificationUpdatesWebSocket();
-  const recentNotificationsRef = useRef<NotificationUpdate[]>([]);
-  const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const [sessionId, setSessionId] = useState<string | null>(null);
   const [recentNotifications, setRecentNotifications] = useState<
     NotificationUpdate[]
   >([]);
-  const [connectionState, setConnectionState] =
-    useState<ConnectionState>("disconnected");
 
-  const updateRecent = useCallback(() => {
-    setRecentNotifications([...recentNotificationsRef.current]);
-  }, []);
-
-  const addToRecent = useCallback(
-    (n: NotificationUpdate) => {
-      recentNotificationsRef.current = [
-        n,
-        ...recentNotificationsRef.current,
-      ].slice(0, 50);
-      updateRecent();
-    },
-    [updateRecent]
-  );
-
-  const clearRecent = useCallback(() => {
-    recentNotificationsRef.current = [];
-    updateRecent();
-  }, [updateRecent]);
+  const clearRecent = useCallback(() => setRecentNotifications([]), []);
 
   const handleMessage = useCallback(
-    (event: MessageEvent) => {
-      try {
-        const data: NotificationUpdateMessage = JSON.parse(event.data);
-
-        switch (data.type) {
-          case "CONNECTED":
-            setSessionId(data.session_id || null);
-            break;
-
-          case "NOTIFICATION_CREATED": {
-            if (!data.notificationId || !data.notificationType) break;
-            const n: NotificationUpdate = {
-              id: data.notificationId,
-              notificationType: data.notificationType,
-              createdAt: data.createdAt || new Date().toISOString(),
-              isRead: data.isRead || false,
-              data: data.data || {},
-              actor: data.actor,
-              messageId: data.messageId,
-              conversationId: data.conversationId,
-            };
-            addToRecent(n);
-            onNotificationCreated?.(n);
-            break;
-          }
-
-          case "NOTIFICATION_UPDATED":
-            if (data.notificationId)
-              onNotificationUpdated?.(
-                data.notificationId,
-                data.isRead || false
-              );
-            break;
-
-          case "NOTIFICATION_DELETED":
-            if (data.notificationId)
-              onNotificationDeleted?.(data.notificationId);
-            break;
-
-          case "pong":
-          case "heartbeat_ack":
-            break;
+    (data: NotificationUpdateMessage) => {
+      switch (data.type) {
+        case "NOTIFICATION_CREATED": {
+          if (!data.notificationId || !data.notificationType) break;
+          const n: NotificationUpdate = {
+            id: data.notificationId,
+            notificationType: data.notificationType,
+            createdAt: data.createdAt || new Date().toISOString(),
+            isRead: data.isRead || false,
+            data: data.data || {},
+            actor: data.actor,
+            messageId: data.messageId,
+            conversationId: data.conversationId,
+          };
+          setRecentNotifications((recent) => [n, ...recent].slice(0, 50));
+          onNotificationCreated?.(n);
+          break;
         }
-      } catch (e) {
-        console.error("[useNotificationWebSocket] Failed to parse:", e);
+
+        case "NOTIFICATION_UPDATED":
+          if (data.notificationId)
+            onNotificationUpdated?.(data.notificationId, data.isRead || false);
+          break;
+
+        case "NOTIFICATION_DELETED":
+          if (data.notificationId) onNotificationDeleted?.(data.notificationId);
+          break;
       }
     },
-    [
-      addToRecent,
-      onNotificationCreated,
-      onNotificationUpdated,
-      onNotificationDeleted,
-    ]
+    [onNotificationCreated, onNotificationUpdated, onNotificationDeleted]
   );
 
-  const sendRef = useRef<((data: string) => boolean) | null>(null);
-
-  const { isConnected, isAuthenticated, send, reconnect } = useWebSocketAuth({
-    url,
-    enabled,
-    // Notifications are inherently per-user; the server rejects
-    // anonymous connections. Without this gate the hook would open a
-    // token-less socket on app mount, the consumer would close 4001,
-    // and reconnects would be suppressed for the rest of the session.
-    requireAuth: true,
-    onMessage: handleMessage,
-    onOpen: () => {
-      setConnectionState("connected");
-      recentNotificationsRef.current = [];
-      updateRecent();
-      if (heartbeatRef.current) clearInterval(heartbeatRef.current);
-      heartbeatRef.current = setInterval(() => {
-        sendRef.current?.(JSON.stringify({ type: "ping" }));
-      }, heartbeatInterval);
-    },
-    onClose: () => {
-      setConnectionState("disconnected");
-      setSessionId(null);
-      if (heartbeatRef.current) clearInterval(heartbeatRef.current);
-      heartbeatRef.current = null;
-    },
-  });
-
-  useEffect(() => {
-    sendRef.current = send;
-  }, [send]);
-
-  useEffect(() => {
-    if (!isConnected) setConnectionState("disconnected");
-    else setConnectionState(isAuthenticated ? "connected" : "connecting");
-  }, [isConnected, isAuthenticated]);
-
-  useNetworkStatus({
-    onResume: () => {
-      if (enabled && !isConnected) reconnect();
-    },
-    onOnline: () => {
-      if (enabled && !isConnected) reconnect();
-    },
-    resumeThreshold: 1000,
-    enabled,
-  });
+  const { isConnected, isAuthenticated, sessionId, send, reconnect } =
+    useNotificationConnection<NotificationUpdateMessage>({
+      enabled,
+      heartbeatInterval,
+      onOpen: clearRecent,
+      onMessage: handleMessage,
+    });
 
   const sendPing = useCallback(() => {
-    send(JSON.stringify({ type: "ping" }));
+    send(PING_FRAME);
   }, [send]);
 
   return {
-    connectionState,
+    connectionState: !isConnected
+      ? "disconnected"
+      : isAuthenticated
+        ? "connected"
+        : "connecting",
     sessionId,
     recentNotifications,
     reconnect,
