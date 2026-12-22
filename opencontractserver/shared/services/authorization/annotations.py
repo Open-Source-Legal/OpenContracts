@@ -93,6 +93,48 @@ def can_use_label(user, corpus, label_pk):
         return False
 
 
+def label_reaches_beyond(user, label, action):
+    """Whether ``action`` on a label also acts on something the user may not touch.
+
+    That is a label set they cannot update, or a row that carries the label. A
+    new name or color takes UPDATE on the row's corpus. Deleting a label deletes
+    the row, so it takes the same rights as deleting that row.
+    """
+    from opencontractserver.annotations.models import (
+        Annotation,
+        LabelSet,
+        Relationship,
+    )
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document, DocumentRelationship
+
+    from .sources import source_visible
+    from .standard import authorized
+
+    editable = LabelSet.objects.filter(authorized(LabelSet, user, P.UPDATE))
+    if label.included_in_labelsets.exclude(pk__in=editable.values("pk")).exists():
+        return True
+    documents = Document.objects.filter(authorized(Document, user, action))
+    corpuses = Corpus.objects.filter(authorized(Corpus, user, action))
+    in_corpus = Q(corpus__in=corpuses.without_tree_fields())
+    in_scope = in_corpus | Q(corpus__isnull=True)
+    own = in_scope & Q(structural=False, document__in=documents)
+    own &= source_visible(user, action)
+    own_links = in_scope & Q(source_document__in=documents)
+    own_links &= Q(target_document__in=documents)
+    if action == P.UPDATE:
+        own |= in_corpus
+        own_links |= in_corpus
+    return any(
+        model.objects.filter(**{field: label}).exclude(allowed).exists()
+        for model, field, allowed in (
+            (Annotation, "annotation_label", own),
+            (Relationship, "relationship_label", own),
+            (DocumentRelationship, "annotation_label", own_links),
+        )
+    )
+
+
 def valid_endpoints(user, document, corpus, ids):
     """A relationship may link visible annotations in its own document scope."""
     from opencontractserver.annotations.models import Annotation

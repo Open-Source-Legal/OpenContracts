@@ -16,6 +16,7 @@ from opencontractserver.annotations.services.geographic_service import (
     GeographicAnnotationService,
     GeographicPin,
 )
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.annotations.services.relationship_service import (
     RelationshipService,
 )
@@ -25,5 +26,6 @@ __all__ = [
     "BBox",
     "GeographicAnnotationService",
     "GeographicPin",
+    "LabelService",
     "RelationshipService",
 ]

@@ -3,23 +3,34 @@
 import asyncio
 import json
 import sys
+from threading import Thread
 from types import SimpleNamespace
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection, transaction
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from mcp.shared.exceptions import MCPError
 
-from opencontractserver.annotations.models import AuthorityNamespace
+from opencontractserver.annotations.models import (
+    TOKEN_LABEL,
+    Annotation,
+    AnnotationLabel,
+    AuthorityNamespace,
+)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment.authorities import find_authority_target
+from opencontractserver.feedback.models import UserFeedback
+from opencontractserver.feedback.services import UserFeedbackService
 from opencontractserver.mcp.memory import get_corpus_memory
 from opencontractserver.mcp.server import create_scoped_mcp_server, mcp_server
 from opencontractserver.mcp.tools import get_corpus_info, list_documents
 from opencontractserver.pipeline.utils import get_component_by_name
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.utils.corpus_forking import build_fork_corpus_task
+from opencontractserver.utils.ids import to_global_id
 
 User = get_user_model()
 
@@ -212,3 +223,86 @@ class AuthorityPreferenceTests(TestCase):
             ).exists()
         )
         self.assertEqual(find_authority_target(self.KEY, self.reader), document)
+
+
+class ReviewCase(TransactionTestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username="owner")
+        self.colleague = User.objects.create_user(username="colleague")
+        self.corpus = Corpus.objects.create(
+            title="Deals", creator=self.owner, is_public=True, allow_comments=True
+        )
+        document = self.corpus.add_document(
+            document=Document.objects.create(title="Lease", creator=self.owner),
+            user=self.owner,
+        )[0]
+        self.annotation = Annotation.objects.create(
+            document=document,
+            corpus=self.corpus,
+            creator=self.owner,
+            raw_text="Rent",
+            annotation_label=AnnotationLabel.objects.create(
+                text="Term", label_type=TOKEN_LABEL, creator=self.owner
+            ),
+        )
+
+    def review(self, user, approve):
+        review = (
+            UserFeedbackService.approve_annotation
+            if approve
+            else UserFeedbackService.reject_annotation
+        )
+        result = review(user, self.annotation.pk, comment=f"By {user}")
+        self.assertTrue(result.ok, result.error)
+        return result.value
+
+
+class ReviewTests(ReviewCase, TestCase):
+    """Each reviewer has their own review of an annotation."""
+
+    def reviews(self):
+        data = execute_as(
+            self.owner,
+            """query ($id: ID!) { annotation(id: $id) { userFeedback {
+                edges { node { approved rejected comment } }
+            } } }""",
+            id=to_global_id("AnnotationType", self.annotation.pk),
+        )
+        return [
+            (node["approved"], node["comment"])
+            for node in (
+                edge["node"] for edge in data["annotation"]["userFeedback"]["edges"]
+            )
+        ]
+
+    def test_reviews_are_kept_side_by_side_with_the_latest_last(self):
+        own = self.review(self.owner, True)
+        self.assertEqual(self.review(self.colleague, False).creator, self.colleague)
+        self.assertEqual(self.reviews(), [(True, "By owner"), (False, "By colleague")])
+        # A second look updates the reviewer's own row and makes it the latest.
+        self.assertEqual(self.review(self.owner, False).pk, own.pk)
+        self.assertEqual(self.reviews(), [(False, "By colleague"), (False, "By owner")])
+
+    def test_a_stored_duplicate_does_not_block_the_reviewer(self):
+        stored = {"commented_annotation": self.annotation, "creator": self.owner}
+        UserFeedback.objects.create(**stored)
+        latest = UserFeedback.objects.create(**stored)
+        self.assertEqual(self.review(self.owner, True).pk, latest.pk)
+        self.assertEqual(self.reviews()[-1], (True, "By owner"))
+
+
+class ReviewRaceTests(ReviewCase):
+    def test_two_clicks_at_once_make_one_review(self):
+        updated = []
+
+        def click_again():
+            updated.append(self.review(self.owner, True))
+            connection.close()
+
+        second = Thread(target=click_again)
+        with transaction.atomic():
+            created = self.review(self.owner, True)
+            second.start()
+            second.join(1)
+        second.join()
+        self.assertEqual(updated, [created])

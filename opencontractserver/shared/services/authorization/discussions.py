@@ -47,6 +47,19 @@ def can_moderate(conversation, user, action: str | None = None) -> bool:
     return required is not None and moderator.has_permission(required)
 
 
+def readers(conversation, user_ids):
+    """The active users among ``user_ids`` who can read ``conversation`` now."""
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import AnonymousUser
+
+    from opencontractserver.types.enums import PermissionTypes as P
+
+    users = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
+    if conversation.user_can(AnonymousUser(), P.READ):
+        return list(users)
+    return [user for user in users if conversation.user_can(user, P.READ)]
+
+
 def conversations(rows, user):
     """Only threads inherit their context. Chats require independent access."""
     from django.db.models import Q

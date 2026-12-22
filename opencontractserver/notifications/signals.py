@@ -24,6 +24,7 @@ from opencontractserver.conversations.models import (
     ModerationAction,
     ModerationActionType,
 )
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.enrichment import constants as _EC
 from opencontractserver.notifications.models import (
     Notification,
@@ -250,8 +251,10 @@ def create_reply_notification(
     if message.parent_message and message.parent_message.creator:
         parent_creator = message.parent_message.creator
 
-        # Don't notify self
-        if parent_creator != message.creator:
+        # Don't notify self, or an author who can no longer read the conversation
+        if parent_creator != message.creator and ConversationService.filter_readers(
+            message.conversation, [parent_creator.pk]
+        ):
             try:
                 notification = Notification.objects.create(
                     recipient=parent_creator,
@@ -281,12 +284,16 @@ def create_reply_notification(
         try:
             # Get all users who have posted in this thread
             # Exclude the new message itself to prevent race conditions
-            participant_ids = (
+            author_ids = (
                 ChatMessage.objects.filter(conversation=message.conversation)
                 .exclude(pk=message.pk)  # Exclude the new message itself
                 .exclude(creator=message.creator)  # Don't notify self
                 .values_list("creator_id", flat=True)
                 .distinct()
+            )
+            # The notification quotes the message, so it goes to current readers.
+            participant_ids = ConversationService.filter_readers(
+                message.conversation, author_ids
             )
 
             # Build list of notifications to create in bulk (performance optimization)
@@ -375,10 +382,13 @@ def create_mention_notification(
     # Find users who were mentioned
     try:
         mentioned_users = User.objects.filter(username__in=mentioned_usernames)
+        reader_ids = ConversationService.filter_readers(
+            message.conversation, mentioned_users.values_list("pk", flat=True)
+        )
 
         for user in mentioned_users:
-            # Don't notify self
-            if user == message.creator:
+            # Don't notify self, or anyone the conversation is not shared with
+            if user == message.creator or user.pk not in reader_ids:
                 continue
 
             try:
