@@ -698,8 +698,8 @@ def _resolve_Query_moderation_metrics(
     end_time = timezone.now()
     start_time = end_time - timedelta(hours=time_range_hours)
 
-    # Get actions in time range
-    actions = ModerationAction.objects.filter(
+    # Get actions in time range, out of the rows ``moderationActions`` lists
+    actions = moderation_history(ModerationAction.objects.all(), user).filter(
         conversation__chat_with_corpus=corpus,
         created__gte=start_time,
         created__lte=end_time,
@@ -709,10 +709,11 @@ def _resolve_Query_moderation_metrics(
     automated = actions.filter(moderator__isnull=True).count()
     manual = total - automated
 
-    # Actions by type
+    # Actions by type. The history joins the corpus's moderators, so an action
+    # can come up once per moderator.
     by_type = dict(
         actions.values("action_type")
-        .annotate(count=Count("id"))
+        .annotate(count=Count("id", distinct=True))
         .values_list("action_type", "count")
     )
 

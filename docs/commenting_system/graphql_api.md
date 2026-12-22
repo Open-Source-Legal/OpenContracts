@@ -283,9 +283,9 @@ mutation DeleteConversation($conversationId: ID!) {
 
 **Implementation** (`conversation_mutations.py:240-287`):
 1. Validates conversation exists
-2. Checks the user may moderate the thread (`ConversationService.moderate`)
-3. Calls `conversation.soft_delete_thread(user)`
-4. Creates ModerationAction record
+2. Checks user is creator OR has moderation permission
+3. Sets `deleted_at`
+4. Writes no ModerationAction record. `deleteThread` does
 
 **Permissions**:
 - Conversation creator can always delete
@@ -310,8 +310,8 @@ mutation DeleteMessage($messageId: ID!) {
 **Implementation** (`conversation_mutations.py:290-338`):
 1. Validates message exists
 2. Checks user is creator OR has moderation permission
-3. Calls `message.soft_delete_message(user)`
-4. Creates ModerationAction record
+3. Sets `deleted_at`
+4. Writes no ModerationAction record
 
 ### Voting Mutations
 

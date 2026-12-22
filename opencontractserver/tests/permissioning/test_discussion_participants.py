@@ -34,6 +34,12 @@ MODERATE = """
         %s(conversationId: $id) { ok message obj { title isLocked } }
     }
 """
+MODERATION_OVERVIEW = """
+    query ($corpus: ID!) {
+        moderationActions(corpusId: $corpus) { edges { node { actionType } } }
+        moderationMetrics(corpusId: $corpus) { totalActions actionsByType }
+    }
+"""
 
 
 class DiscussionCase(TestCase):
@@ -120,6 +126,39 @@ class ChatOwnershipTests(DiscussionCase):
             set(listed.values_list("conversation_id", flat=True)), {thread.pk}
         )
 
+    def test_metrics_count_the_actions_the_history_lists(self):
+        thread = self.discussion(self.member, "thread")
+        for conversation in (self.chat, thread):
+            conversation.lock(self.member, "Done")
+        thread.unlock(self.member)
+        moderators = [
+            User.objects.create_user(username=name) for name in ("first", "second")
+        ]
+        for moderator in moderators:
+            CorpusModerator.objects.create(
+                corpus=self.corpus,
+                user=moderator,
+                permissions=["lock_threads"],
+                creator=self.owner,
+            )
+        # Superusers list the actions on chats too.
+        admin = User.objects.create_superuser(username="admin")
+        for user, locks in ((self.owner, 1), (moderators[0], 1), (admin, 2)):
+            with self.subTest(user=user.username):
+                data = execute_as(
+                    user,
+                    MODERATION_OVERVIEW,
+                    corpus=to_global_id("CorpusType", self.corpus.pk),
+                )
+                self.assertEqual(len(data["moderationActions"]["edges"]), locks + 1)
+                self.assertEqual(
+                    data["moderationMetrics"],
+                    {
+                        "totalActions": locks + 1,
+                        "actionsByType": {"lock_thread": locks, "unlock_thread": 1},
+                    },
+                )
+
 
 class ThreadAccessTests(DiscussionCase):
     def setUp(self):
@@ -160,6 +199,21 @@ class ThreadAccessTests(DiscussionCase):
         failed = moderate("lockThread", to_global_id("ConversationType", "x"))
         self.assertFalse(failed["ok"])
         self.assertIn("Failed to lock conversation", failed["message"])
+
+    def test_the_reason_can_be_omitted_or_null(self):
+        thread_id = to_global_id("ConversationType", self.thread.pk)
+        for name, id_type in (("lockThread", "String"), ("restoreThread", "ID")):
+            for reason in ("", ", reason: null"):
+                with self.subTest(name=name, reason=reason):
+                    data = execute_as(
+                        self.owner,
+                        "mutation ($id: %s!) { %s(conversationId: $id%s) { ok message } }"
+                        % (id_type, name, reason),
+                        id=thread_id,
+                    )[name]
+                    self.assertTrue(data["ok"], data["message"])
+        logged = ModerationAction.objects.filter(conversation=self.thread)
+        self.assertEqual(list(logged.values_list("reason", flat=True)), [""] * 4)
 
 
 class LinkPreviewTests(DiscussionCase):

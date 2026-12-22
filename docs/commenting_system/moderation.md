@@ -501,7 +501,8 @@ mutation {
 - Message marked as deleted (`deleted_at` timestamp set)
 - Hidden from default queries (via `SoftDeleteManager`)
 - Can be restored later
-- Preserves data for audit trail
+- Preserves the message, but writes no `ModerationAction`.
+  `ChatMessage.soft_delete_message`, which the agent moderation tools use, does
 
 ### 9. Deleting Threads
 
@@ -511,8 +512,9 @@ mutation {
 
 ```graphql
 mutation {
-  deleteConversation(
+  deleteThread(
     conversationId: "Q29udmVyc2F0aW9uVHlwZTo1MA=="
+    reason: "Spam"
   ) {
     ok
     message
@@ -529,10 +531,14 @@ mutation {
 - Conversation and all messages hidden
 - Data preserved for audit trail
 - Can be restored
+- `deleteConversation` hides a thread too, but writes no `ModerationAction`
 
 ### 10. Restoring Deleted Content
 
-**Note**: GraphQL mutations for restore not yet implemented, but model methods exist.
+- `restoreThread` brings back a thread. It takes the same power as deleting one.
+- `rollbackModerationAction` undoes a logged deletion of a thread or a message.
+- A message removed with `deleteMessage` has no log entry to roll back, and no
+  mutation restores it. `ChatMessage.restore_message` does.
 
 ## Permission Checking
 

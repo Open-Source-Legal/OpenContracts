@@ -112,7 +112,7 @@ Updates both global (`corpus=None`) and corpus-specific reputation for the messa
 
 ### Moderation Permission Check
 
-`opencontractserver/shared/services/authorization/discussions.py::can_moderate(conversation, user, action)` holds the rule. Owners of a thread's corpus or document moderate it, designated moderators need the power for that `action`, and chats have no moderators besides their creator. The mutations call `ConversationService.moderate`, which runs the check and the action.
+`opencontractserver/shared/services/authorization/discussions.py::can_moderate(conversation, user, action)` holds the rule. Owners of a thread's corpus or document moderate it, designated moderators need the power for that `action`, and chats have no moderators besides their creator and superusers. Both can also moderate threads. The thread mutations in `config/graphql/moderation_mutations.py` call `ConversationService.moderate`, which runs the check and the action.
 
 ### Integration with Django Guardian
 

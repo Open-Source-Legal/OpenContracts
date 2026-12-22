@@ -103,7 +103,7 @@ class ConversationService(BaseService):
 
     @classmethod
     def moderate(
-        cls, user: Any, conversation_id: Any, action: str, reason: str = ""
+        cls, user: Any, conversation_id: Any, action: str, reason: str | None = ""
     ) -> "ServiceResult[Any]":
         """Run one moderation ``action`` on a conversation.
 
@@ -129,7 +129,7 @@ class ConversationService(BaseService):
         readable = conversations(
             Conversation.all_objects.filter(pk=conversation.pk), user
         ).exists()
-        getattr(conversation, action)(user, reason)
+        getattr(conversation, action)(user, reason or "")
         return ServiceResult.success(conversation if readable else None)
 
     @staticmethod
