@@ -262,7 +262,11 @@ async def _check_target_permissions(
             raise PermissionError(f"WRITE denied for selected {model.__name__} target")
 
     scope = getattr(ctx.deps, "run_scope", None)
-    if scope is not None and parameters.get("corpus_group"):
+    if (
+        scope is not None
+        and parameters.get("corpus_group")
+        and not scope.is_installers_own
+    ):
         raise PermissionError("This run is limited to its own corpus")
 
     def require_scope(model, ids):

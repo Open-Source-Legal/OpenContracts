@@ -47,6 +47,11 @@ CREATE_COLUMN = """
         ) { ok message }
     }
 """
+UPDATE_COLUMN = """
+    mutation ($column: ID!, $task: String) {
+        updateColumn(id: $column, taskName: $task) { ok message }
+    }
+"""
 
 
 @doc_analyzer_task()
@@ -239,9 +244,18 @@ class ExtractTaskTests(RunCase):
         )
         with self.assertRaisesMessage(AssertionError, "registered extract tasks"):
             execute_as(self.owner, CREATE_COLUMN, fieldset=target, task=OTHER_TASK)
-        self.assertEqual(
-            [column.task_name for column in fieldset.columns.all()], [EXTRACT_TASK]
-        )
+        column = fieldset.columns.get()
+        for task, accepted in ((OTHER_TASK, False), (EXTRACT_TASK, True)):
+            with self.subTest(task=task):
+                updated = execute_as(
+                    self.owner,
+                    UPDATE_COLUMN,
+                    column=to_global_id("ColumnType", column.pk),
+                    task=task,
+                )["updateColumn"]
+                self.assertEqual(updated["ok"], accepted)
+                column.refresh_from_db()
+                self.assertEqual(column.task_name, EXTRACT_TASK)
 
 
 class EvidenceTests(RunCase):

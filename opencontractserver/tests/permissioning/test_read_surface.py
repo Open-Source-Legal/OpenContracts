@@ -6,7 +6,9 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
+from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.conversations.models import UserReputation
@@ -71,6 +73,46 @@ class SortKeyTests(ReadSurfaceCase):
         # Any other key gives the default order, whatever the related values are.
         for key in ("creator__email", "-creator__email", "no_such_column"):
             self.assertEqual(self.texts(query, key, "rawText"), ["second", "first"])
+
+    def test_annotations_of_a_document_sort_by_modified_only(self):
+        document = self.upload()
+        for text in ("first", "second"):
+            Annotation.objects.create(
+                document=document,
+                corpus=self.corpus,
+                creator=self.owner,
+                raw_text=text,
+            )
+        Annotation.objects.create(
+            document=document,
+            corpus=self.corpus,
+            creator=self.owner,
+            raw_text="draft",
+            created_by_analysis=Analysis.objects.create(
+                analyzer=Analyzer.objects.create(
+                    description="A", creator=self.owner, task_name="t"
+                ),
+                analyzed_corpus=self.corpus,
+                creator=self.owner,
+            ),
+        )
+
+        def texts(order):
+            data = execute_as(
+                self.reader,
+                """query ($id: ID!, $order: String) { document(id: $id) {
+                    docAnnotations(orderBy: $order) { edges { node { rawText } } }
+                } }""",
+                id=to_global_id("DocumentType", document.pk),
+                order=order,
+            )
+            edges = data["document"]["docAnnotations"]["edges"]
+            return [edge["node"]["rawText"] for edge in edges]
+
+        self.assertEqual(texts("modified"), ["first", "second"])
+        self.assertEqual(texts("-modified"), ["second", "first"])
+        with self.assertRaisesMessage(AssertionError, "invalid_choice"):
+            texts("creator__email")
 
     def test_notes_sort_by_offered_columns_only(self):
         document = self.upload()
@@ -155,6 +197,7 @@ class ProfileFieldTests(ReadSurfaceCase):
     QUERY = """query ($id: ID!, $other: ID!) {
         corpus(id: $id) { creator {
             slug isSuperuser isStaff dateJoined cookieConsentAccepted
+            cookieConsentDate dismissedGettingStarted
             profileHeadline profileAboutMarkdown profileLinksMarkdown
             reputationForCorpus(corpusId: $other)
         } }
@@ -173,6 +216,8 @@ class ProfileFieldTests(ReadSurfaceCase):
             is_staff=True,
             is_superuser=True,
             cookie_consent_accepted=True,
+            cookie_consent_date=timezone.now(),
+            dismissed_getting_started=True,
             is_profile_public=False,
         )
         self.owner.refresh_from_db()
@@ -196,6 +241,8 @@ class ProfileFieldTests(ReadSurfaceCase):
                         "isStaff": False,
                         "dateJoined": None,
                         "cookieConsentAccepted": False,
+                        "cookieConsentDate": None,
+                        "dismissedGettingStarted": False,
                         "profileHeadline": "",
                         "profileAboutMarkdown": "",
                         "profileLinksMarkdown": "",
@@ -214,6 +261,8 @@ class ProfileFieldTests(ReadSurfaceCase):
         shown = self.creator(self.owner)
         self.assertEqual(shown["profileAboutMarkdown"], "bio")
         self.assertEqual(shown["reputationForCorpus"], 7)
+        self.assertIsNotNone(shown["cookieConsentDate"])
+        self.assertTrue(shown["dismissedGettingStarted"])
         self.assertTrue(
             shown["isSuperuser"] and shown["isStaff"] and shown["cookieConsentAccepted"]
         )
@@ -296,6 +345,14 @@ class PipelineSettingsTests(ReadSurfaceCase):
         PipelineSettings.clear_cache()
         self.assertEqual(self.shown(), {"api_key": "***"})
         settings = self.sync("--init-only")
+        self.assertEqual(settings.parser_kwargs, {PARSER: {"api_key": ""}})
+        self.assertEqual(settings.get_parser_kwargs(PARSER)["api_key"], self.KEY)
+
+    def test_a_partial_save_moves_the_key_too(self):
+        settings = PipelineSettings.get_instance(use_cache=False)
+        settings.parser_kwargs = {PARSER: {"api_key": self.KEY}}
+        settings.save(update_fields=["parser_kwargs"])
+        settings = PipelineSettings.get_instance(use_cache=False)
         self.assertEqual(settings.parser_kwargs, {PARSER: {"api_key": ""}})
         self.assertEqual(settings.get_parser_kwargs(PARSER)["api_key"], self.KEY)
 

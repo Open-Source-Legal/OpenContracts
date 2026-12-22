@@ -114,8 +114,6 @@ def _moderate_thread(payload_cls, info, action_name, conversation_id, reason="")
                 action.method,
                 reason,
             )
-        except PermissionError as e:
-            return payload_cls(ok=False, message=str(e))
         except Exception as e:
             logger.error(f"Failed to {action.failed}: {e}", exc_info=True)
             return payload_cls(ok=False, message=f"Failed to {action.failed}: {str(e)}")

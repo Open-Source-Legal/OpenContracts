@@ -1,7 +1,8 @@
 """Publishing a corpus, closing it again, and what moves along with it."""
 
-from io import StringIO
+from io import BytesIO, StringIO
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from django.core.management import call_command
 from django.test import TestCase
@@ -14,13 +15,18 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusService, CorpusVisibilityService
-from opencontractserver.document_imports.services import import_document_for_user
+from opencontractserver.document_imports.services import (
+    import_document_for_user,
+    import_documents_zip_for_user,
+    import_zip_to_corpus_for_user,
+)
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+from opencontractserver.worker_uploads.models import CorpusAccessToken, WorkerAccount
 
 
 class PublicationCase(TestCase):
@@ -153,6 +159,9 @@ class QueuedPublicationTests(PublicationCase):
         for value in (False, True):
             result = self.set_public(value)
             self.assertEqual((result.ok, result.error), (False, CorpusService.BUSY))
+        # ``self.corpus`` was read before the lock was taken.
+        late = CorpusService.set_visibility(self.owner, self.corpus, True)
+        self.assertEqual((late.ok, late.error), (False, CorpusService.BUSY))
 
         self.assertTrue(make_corpus_public_task(self.corpus.pk)["ok"])
         self.assertTrue(self.set_public(False).ok)
@@ -196,6 +205,42 @@ class PublicUploadTests(PublicationCase):
 
         self.set_public(True)
         self.assertTrue(self.import_as(self.member).document.is_public)
+
+    def test_public_archives_take_the_right_to_publish(self):
+        set_permissions_for_obj_to_user(self.member, self.corpus, [P.CRUD])
+        for user in (self.owner, self.member):
+            user.is_usage_capped = False
+            user.save()
+        worker = WorkerAccount.create_with_user(name="Scanner", creator=self.owner)
+        token, _ = CorpusAccessToken.create_token(
+            worker_account=worker, corpus=self.corpus
+        )
+        archive = BytesIO()
+        with ZipFile(archive, "w") as files:
+            files.writestr("lease.txt", "Rent is 10")
+
+        def bulk(user):
+            return import_documents_zip_for_user(
+                user=user,
+                zip_source=archive.getvalue(),
+                add_to_corpus_id=self.corpus.pk,
+                make_public=True,
+            )
+
+        def tree(user, access_token=None):
+            return import_zip_to_corpus_for_user(
+                user=user,
+                zip_source=archive.getvalue(),
+                corpus_id=self.corpus.pk,
+                make_public=True,
+                access_token=access_token,
+            )
+
+        denied = CorpusVisibilityService.PUBLISH_DENIED
+        for result in (bulk(self.member), tree(self.member), tree(self.owner, token)):
+            self.assertEqual((result.job_id, result.error), (None, denied))
+        for result in (bulk(self.owner), tree(self.owner)):
+            self.assertIsNone(result.error)
 
 
 class ReconcileCommandTests(PublicationCase):

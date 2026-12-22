@@ -13,6 +13,8 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
+from opencontractserver.llms.agents.core_agents import FinalEvent
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.authorization.discussions import (
     moderation_history,
@@ -36,6 +38,11 @@ MODERATE = """
         %s(conversationId: $id) { ok message obj { title isLocked } }
     }
 """
+
+
+async def answer(*args, **kwargs):
+    """Stands in for the stream of an agent."""
+    yield FinalEvent(accumulated_content="Rent is 10", content="Rent is 10")
 
 
 class DiscussionCase(TestCase):
@@ -186,6 +193,19 @@ class ThreadAccessTests(DiscussionCase):
         )["unlockThread"]
         self.assertEqual(shown["obj"], {"title": "Strategy", "isLocked": False})
 
+    def test_moderation_mutations_report_the_outcome(self):
+        def moderate(name, thread_id):
+            return execute_as(self.owner, MODERATE % name, id=thread_id)[name]
+
+        thread_id = to_global_id("ConversationType", self.thread.pk)
+        for name, pinned in (("pinThread", True), ("unpinThread", False)):
+            self.assertTrue(moderate(name, thread_id)["ok"])
+            self.thread.refresh_from_db()
+            self.assertEqual(self.thread.is_pinned, pinned)
+        failed = moderate("lockThread", to_global_id("ConversationType", "x"))
+        self.assertFalse(failed["ok"])
+        self.assertIn("Failed to lock conversation", failed["message"])
+
     def test_replies_notify_current_readers_only(self):
         Notification.objects.all().delete()
         other = User.objects.create_user(username="other-member")
@@ -224,6 +244,34 @@ class ThreadAccessTests(DiscussionCase):
         self.assertEqual(result["status"], "error")
         generate.assert_not_called()
         self.assertEqual(self.thread.chat_messages.count(), 1)
+
+    def test_agent_answers_about_what_the_conversation_is_on(self):
+        document = Document.objects.create(title="Doc", creator=self.owner)
+        for fields, builder in (
+            ({"chat_with_corpus": self.corpus}, "for_corpus"),
+            ({"chat_with_document": document}, "for_document"),
+            ({}, None),
+        ):
+            thread = Conversation.objects.create(
+                title="T", creator=self.owner, conversation_type="thread", **fields
+            )
+            question = self.say(thread, self.owner)
+            with self.subTest(builder=builder), patch(
+                "opencontractserver.llms.api.agents.for_corpus", AsyncMock()
+            ) as for_corpus, patch(
+                "opencontractserver.llms.api.agents.for_document", AsyncMock()
+            ) as for_document:
+                for mock in (for_corpus, for_document):
+                    mock.return_value.stream = answer
+                generate_agent_response.apply(
+                    args=(question.pk, self.agent.pk, self.owner.pk)
+                )
+                self.assertEqual(for_corpus.called, builder == "for_corpus")
+                self.assertEqual(for_document.called, builder == "for_document")
+                self.assertIn(
+                    "Rent is 10" if builder else "not attached to a corpus",
+                    question.replies.get().content,
+                )
 
     def test_filter_readers_matches_can_read(self):
         outsider = User.objects.create_user(username="outsider")

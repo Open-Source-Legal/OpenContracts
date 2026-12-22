@@ -14,7 +14,7 @@ from opencontractserver.agents.models import AgentActionResult, AgentConfigurati
 from opencontractserver.agents.services import AgentConfigurationService
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.conversations.models import ChatMessage, Conversation
-from opencontractserver.corpuses.models import Corpus, CorpusAction
+from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusGroup
 from opencontractserver.corpuses.services import DocumentLifecycleService
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.tools.pydantic_ai_tools import (
@@ -29,7 +29,10 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
     RunScope,
     runnable_tools,
 )
-from opencontractserver.tasks.agent_tasks import run_agent_thread_action
+from opencontractserver.tasks.agent_tasks import (
+    run_agent_corpus_action,
+    run_agent_thread_action,
+)
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.permissioning import (
@@ -121,6 +124,19 @@ class RunScopeTests(TestCase):
                 self.assertFalse(self.scope.covers(model, [outside.pk]))
                 self.assertFalse(self.scope.covers(model, [inside.pk, outside.pk]))
 
+    def test_messages_follow_their_thread(self):
+        inside, outside = (
+            ChatMessage.objects.create(
+                conversation=thread, creator=self.poster, msg_type="HUMAN", content="Hi"
+            )
+            for thread in (self.thread, self.discussion(self.corpus, "chat"))
+        )
+        self.assertTrue(self.scope.covers(ChatMessage, [inside.pk]))
+        self.assertFalse(self.scope.covers(ChatMessage, [outside.pk]))
+
+    def test_rows_of_any_other_kind_are_outside(self):
+        self.assertFalse(self.scope.covers(User, [self.poster.pk]))
+
     def test_trashed_documents_leave_the_scope(self):
         self.corpus.remove_document(document=self.document, user=self.installer)
         self.assertFalse(self.scope.covers(Document, [self.document.pk]))
@@ -199,6 +215,37 @@ class ToolTargetTests(TransactionTestCase):
         self.call("lock_thread", self.user, arguments)
         elsewhere.refresh_from_db()
         self.assertTrue(elsewhere.is_locked)
+
+    def test_links_stay_in_the_corpus_of_the_run(self):
+        elsewhere = Corpus.objects.create(title="B", creator=self.user)
+        scope = RunScope(self.corpus.pk, self.user.pk, self.user.pk)
+
+        def link(corpus, scope=scope):
+            arguments = {"entity_type": "corpus", "entity_id": corpus.pk}
+            return self.call("create_markdown_link", self.user, arguments, scope=scope)
+
+        self.assertIn("[Forum]", link(self.corpus))
+        with self.assertRaisesRegex(PermissionError, "outside this run"):
+            link(elsewhere)
+        self.assertIn("[B]", link(elsewhere, scope=None))
+
+    def test_group_search_is_for_the_installers_own_runs(self):
+        group = CorpusGroup.objects.create(title="Precedents", creator=self.user)
+        arguments = {"query": "rent", "corpus_group": group.slug}
+        installer = User.objects.create_user(username="installer")
+        for installer_id, allowed in ((self.user.pk, True), (installer.pk, False)):
+            scope = RunScope(self.corpus.pk, installer_id, self.user.pk)
+            with self.subTest(allowed=allowed):
+                if allowed:
+                    found = self.call(
+                        "search_across_corpora", self.user, arguments, scope=scope
+                    )
+                    self.assertEqual(found["corpus_group_slug"], group.slug)
+                else:
+                    with self.assertRaisesRegex(PermissionError, "its own corpus"):
+                        self.call(
+                            "search_across_corpora", self.user, arguments, scope=scope
+                        )
 
     def test_deleted_messages_are_for_moderators(self):
         message = ChatMessage.objects.create(
@@ -339,6 +386,64 @@ class ThreadActionTests(TransactionTestCase):
             self.assertNotIn(name, offered)
         self.thread.refresh_from_db()
         self.assertFalse(self.thread.is_locked)
+
+
+class DocumentActionTests(TransactionTestCase):
+    """The same, for an action that runs when a document is added."""
+
+    def test_run_writes_to_its_own_document_only(self):
+        user = User.objects.create_user(username="installer")
+        corpus, other = (
+            Corpus.objects.create(title=title, creator=user) for title in "AB"
+        )
+        document, elsewhere = (
+            target.add_document(
+                document=Document.objects.create(title="Doc", creator=user), user=user
+            )[0]
+            for target in (corpus, other)
+        )
+        self.assertTrue(elsewhere.slug)
+        action = CorpusAction.objects.create(
+            name="Summarise",
+            corpus=corpus,
+            creator=user,
+            trigger="add_document",
+            task_instructions="Describe the document",
+            agent_config=AgentConfiguration.objects.create(
+                name="Editor",
+                system_instructions="Help",
+                scope="GLOBAL",
+                creator=user,
+                available_tools=["update_document_description", "create_markdown_link"],
+            ),
+        )
+        calls = [
+            ToolCallPart("update_document_description", {"new_description": "A lease"}),
+            ToolCallPart(
+                "create_markdown_link",
+                {"entity_type": "document", "entity_id": elsewhere.pk},
+            ),
+        ]
+
+        def respond(messages, info):
+            if calls:
+                return ModelResponse(parts=[calls.pop(0)])
+            last = " ".join(str(part.content) for part in messages[-1].parts)
+            return ModelResponse(parts=[TextPart(f"Told: {last}")])
+
+        with patch(
+            "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
+            AsyncMock(return_value=FunctionModel(respond)),
+        ):
+            run_agent_corpus_action.apply(
+                args=(action.pk, document.pk, user.pk), throw=False
+            )
+        document.refresh_from_db()
+        self.assertEqual(document.description, "A lease")
+        result = AgentActionResult.objects.get(corpus_action=action)
+        self.assertEqual(result.status, AgentActionResult.Status.COMPLETED)
+        self.assertIn("outside this run", result.agent_response)
+        self.assertNotIn(elsewhere.slug, result.agent_response)
 
 
 class ActionResultTests(TestCase):

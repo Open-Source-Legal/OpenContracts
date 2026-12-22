@@ -60,10 +60,7 @@ def _published(model):
 
 def _primary_key(value):
     """Accept a relay global ID or a bare primary key."""
-    try:
-        return from_global_id(value)[1] or value
-    except Exception:
-        return value
+    return from_global_id(value)[1] or value
 
 
 @graphql_ratelimit(key="ip", rate="60/m", group="og_metadata")

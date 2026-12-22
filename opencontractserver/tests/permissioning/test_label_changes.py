@@ -135,6 +135,13 @@ class LabelChangeTests(TestCase):
                     change(self.uploader, label)["message"], LabelService.NOT_FOUND
                 )
 
+    def test_malformed_id_is_reported_as_missing(self):
+        result = execute_as(self.owner, DELETE, id="not-an-id")
+        self.assertEqual(
+            result["deleteAnnotationLabel"],
+            {"ok": False, "message": LabelService.NOT_FOUND},
+        )
+
     def test_bulk_delete_is_all_or_nothing(self):
         free = AnnotationLabel.objects.create(text="Free", creator=self.uploader)
         result = LabelService.delete_labels(self.uploader, [free.pk, self.label.pk])

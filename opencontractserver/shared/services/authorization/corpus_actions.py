@@ -71,8 +71,13 @@ class RunScope:
     actor_id: int
     thread_id: int | None = None
 
+    @property
+    def is_installers_own(self) -> bool:
+        """Whether whoever triggered the run also set up its action."""
+        return self.actor_id == self.installer_id
+
     def allows_tool(self, name: str) -> bool:
-        return self.actor_id == self.installer_id or name not in ACTOR_SCOPED_TOOLS
+        return self.is_installers_own or name not in ACTOR_SCOPED_TOOLS
 
     def _rows(self, model):
         from opencontractserver.annotations.models import Annotation, Note
