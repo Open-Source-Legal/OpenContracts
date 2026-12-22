@@ -2154,10 +2154,8 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             )
             return
 
-        # If approved – continue via streaming and yield downstream events.
-        else:
-            # New placeholder LLM message to track resumed run
-            resumed_llm_id = await self.create_placeholder_message("LLM")
+        # The resumed answer has its own placeholder and cancellation lifecycle.
+        async with self._streaming_placeholder() as resumed_llm_id:
 
             # ----------------------------------------------------------
             # Determine the *actual* user message that triggered the pause

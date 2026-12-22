@@ -31,7 +31,18 @@ http:
       priority: 1
 
     web-router:
-      rule: "Host(`localhost`) && (PathPrefix(`/graphql`) || PathPrefix(`/admin`) || PathPrefix(`/mcp`) || PathPrefix(`/sse`) || Path(`/robots.txt`) || Path(`/llms.txt`) || Path(`/llms-full.txt`) || Path(`/sitemap.xml`) || PathPrefix(`/.well-known`))"
+      rule: "Host(`localhost`) && (PathPrefix(`/graphql`) || PathPrefix(`/admin`) || Path(`/robots.txt`) || Path(`/llms.txt`) || Path(`/llms-full.txt`) || Path(`/sitemap.xml`) || PathPrefix(`/.well-known`))"
+      entryPoints:
+        - "web"
+      middlewares:
+        - "api-ratelimit"
+        - "csrf"
+      service: django-web
+      priority: 2
+
+    # WebSockets and the streaming MCP transports need the ASGI server.
+    realtime-router:
+      rule: "Host(`localhost`) && (PathPrefix(`/ws`) || PathPrefix(`/mcp`) || PathPrefix(`/sse`))"
       entryPoints:
         - "web"
       middlewares:
@@ -118,6 +129,11 @@ http:
       loadBalancer:
         servers:
           - url: http://django:5000
+
+    django-web:
+      loadBalancer:
+        servers:
+          - url: http://django-web:5000
 
     flower:
       loadBalancer:

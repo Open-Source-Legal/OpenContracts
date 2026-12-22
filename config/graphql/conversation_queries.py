@@ -33,7 +33,7 @@ from datetime import timedelta
 from typing import Annotated
 
 import strawberry
-from django.db.models import Count, Prefetch
+from django.db.models import Count
 from django.utils import timezone
 
 from config.graphql import enums
@@ -78,12 +78,6 @@ def _resolve_Query_conversations(root, info, **kwargs):
             Conversation, info.context.user, request=info.context
         )
         .select_related("creator", "chat_with_corpus", "chat_with_corpus__creator")
-        .prefetch_related(
-            Prefetch(
-                "chat_messages",
-                queryset=ChatMessage.objects.order_by("created_at"),
-            )
-        )
         .order_by("-created")
     )
 
