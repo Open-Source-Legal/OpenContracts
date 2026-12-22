@@ -33,7 +33,9 @@ MCP_RESOURCE_MIME_TYPE: str = "application/json"
 MCP_GLOBAL_INSTRUCTIONS: str = (
     "OpenContracts serves collections of documents, called corpuses. A corpus "
     "can have memory: what earlier work on it taught. Call `get_corpus_memory` "
-    "when you start work on a corpus."
+    "when you start work on a corpus. In a signed-in session, "
+    "`get_my_corpus_notes` returns your user's own private notes on it, for when "
+    "they would help."
 )
 MCP_SCOPED_INSTRUCTIONS: str = (
     "This server gives access to one OpenContracts corpus, a collection of "

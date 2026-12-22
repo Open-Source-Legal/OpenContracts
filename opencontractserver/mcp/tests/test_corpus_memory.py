@@ -311,6 +311,30 @@ class WhoReceivesWhichMemory(McpMemory):
             self.assert_reveals(answer.text)
             self.assertNotIn(planted, answer.text)
 
+    def test_a_slug_someone_else_uses_too_means_the_callers_own_corpus(self):
+        """Olivia still gets the memories of her room, not those of a second
+        "Deal-room" that she can see as well.
+        """
+        decoy = Corpus.objects.create(
+            title="Deal room",
+            slug=self.room.slug,
+            creator=self.stranger,
+            is_public=True,
+            memory_enabled=True,
+        )
+        own_note = "- **Room**: ask Priya for the index"
+        self.remember("- **Wire**: send the deposit to Finch Bank", corpus=decoy)
+        self.remember(own_note, self.olivia)
+        self.remember("- **Decoy**: not this room", self.olivia, decoy)
+
+        self.assert_reveals(self.instructions(self.olivia), OLIVIAS_TIP)
+        for path in (None, "/mcp/me/", "/mcp/"):
+            with self.subTest(path=path):
+                shared = self.ask_for_memory(self.olivia, path)["shared_memory"]
+                self.assertEqual(shared["content"], OLIVIAS_TIP)
+                notes = self.ask_for_notes(self.olivia, path)["personal_memory"]
+                self.assertEqual(notes["content"], own_note)
+
 
 class OnlyAValidTokenMakesASession(McpMemory):
     def setUp(self):
@@ -684,11 +708,21 @@ class WhatTheAgentIsTold(McpMemory):
         self.assertIn(MCP_MEMORY_CUT_NOTICE, told)
         self.assertIn("> xxx", told)
 
-    def test_a_server_for_many_corpuses_only_points_to_the_tool(self):
+    def test_a_server_for_many_corpuses_only_points_to_the_tools(self):
         for path in ("/mcp/me/", "/mcp/"):
             self.assertEqual(
                 self.instructions(self.alice, path), MCP_GLOBAL_INSTRUCTIONS
             )
+
+    def test_every_server_names_both_memory_tools(self):
+        """Shared memory comes without the notes, so an agent has to be told
+        that they have a tool of their own.
+        """
+        for path in (self.scoped, "/mcp/me/", "/mcp/"):
+            told = self.instructions(self.alice, path)
+            for name in MEMORY_TOOLS:
+                with self.subTest(path=path, tool=name):
+                    self.assertIn(f"`{name}`", told)
 
     def test_a_failing_memory_does_not_break_the_connection(self):
         with (

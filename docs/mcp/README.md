@@ -144,7 +144,7 @@ A client gets them in two ways:
   silently, so the whole text stays within `MCP_INSTRUCTIONS_MAX_CHARS`
   (`constants/mcp.py`) and says so when the memory was shortened. If the memory
   cannot be read, the `instructions` say that too. The other endpoints cover many
-  corpuses, so their `instructions` only point to the tool.
+  corpuses, so their `instructions` only point to the tools.
 
 Personal notes come only on request and from their own tool. Anywhere else they
 would sit next to text that other people wrote, on a server that can also post
