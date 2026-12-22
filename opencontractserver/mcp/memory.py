@@ -29,20 +29,25 @@ from opencontractserver.constants.mcp import (
     MCP_SCOPED_INSTRUCTIONS,
     MCP_SHARED_MEMORY_ABOUT,
 )
+from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.llms.context_guardrails import estimate_token_count
-from opencontractserver.shared.services import BaseService
 
 if TYPE_CHECKING:
-    from opencontractserver.corpuses.models import Corpus
     from opencontractserver.users.types import UserOrAnonymous
 
 
-def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> dict:
+def get_corpus_memory(
+    corpus_slug: str,
+    creator_slug: str | None = None,
+    user: UserOrAnonymous | None = None,
+) -> dict:
     """
     Get the memories of a corpus that the caller may read.
 
     Args:
         corpus_slug: Corpus identifier
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
         user: Optional authenticated user; defaults to AnonymousUser.
 
     Returns:
@@ -55,7 +60,7 @@ def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> 
             empty memory would read as "nothing recorded".
     """
     user = user or AnonymousUser()
-    corpus = _find_corpus(corpus_slug, user)
+    corpus = CorpusService.get_visible_by_slug(user, corpus_slug, creator_slug)
     shared = personal = None
     if corpus.memory_enabled:
         shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)
@@ -71,14 +76,14 @@ def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> 
 
 
 def instructions_with_memory(
-    corpus_slug: str, user: UserOrAnonymous | None = None
+    corpus_address: str, user: UserOrAnonymous | None = None
 ) -> str:
     """The scoped server's instructions, with the shared memory if there is any.
 
     At most ``MCP_INSTRUCTIONS_MAX_CHARS`` long.
     """
     user = user or AnonymousUser()
-    corpus = _find_corpus(corpus_slug, user)
+    corpus = CorpusService.get_visible_by_address(user, corpus_address)
     if not corpus.memory_enabled:
         return MCP_SCOPED_INSTRUCTIONS
     shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)
@@ -94,17 +99,6 @@ def instructions_with_memory(
         shown = fit_memory_for_injection(shared.content, max_tokens=budget)
         text = _with_quoted_memory(shown, shared.content)
     return text
-
-
-def _find_corpus(corpus_slug: str, user: UserOrAnonymous) -> Corpus:
-    """The one corpus with this slug that ``user`` can see.
-
-    A slug is unique per creator only. ``get`` raises when the caller can see
-    several corpuses with this one, so a memory is never taken from a guess.
-    """
-    from opencontractserver.corpuses.models import Corpus
-
-    return BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
 
 def _with_quoted_memory(shown: str, whole: str) -> str:

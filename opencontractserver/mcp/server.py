@@ -26,6 +26,10 @@ from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any, Callable
 
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.slug_utils import (
+    format_corpus_address,
+    parse_corpus_address,
+)
 
 if TYPE_CHECKING:
     from opencontractserver.users.types import UserOrAnonymous
@@ -79,6 +83,10 @@ from opencontractserver.constants.mcp import (
     MCP_MEMORY_UNREADABLE_NOTICE,
     MCP_RESOURCE_MIME_TYPE,
     MCP_SCOPED_INSTRUCTIONS,
+)
+from opencontractserver.corpuses.services.corpus_service import (
+    AmbiguousCorpusSlug,
+    CorpusService,
 )
 
 from .memory import get_corpus_memory, instructions_with_memory
@@ -476,36 +484,43 @@ class URIParser:
     # Slug pattern: alphanumeric and hyphens only
     SLUG_PATTERN = r"[A-Za-z0-9\-]+"
 
+    # ``{creator_slug}/{corpus_slug}`` or a bare corpus slug (see
+    # ``parse_corpus_address``). Each URI type has a fixed number of other
+    # segments, so the two forms cannot be confused.
+    CORPUS_ADDRESS_PATTERN = rf"(?:{SLUG_PATTERN}/)?{SLUG_PATTERN}"
+
     PATTERNS = {
-        "corpus": re.compile(rf"^corpus://({SLUG_PATTERN})$"),
-        "document": re.compile(rf"^document://({SLUG_PATTERN})/({SLUG_PATTERN})$"),
-        "annotation": re.compile(
-            rf"^annotation://({SLUG_PATTERN})/({SLUG_PATTERN})/(\d+)$"
+        "corpus": re.compile(rf"^corpus://({CORPUS_ADDRESS_PATTERN})$"),
+        "document": re.compile(
+            rf"^document://({CORPUS_ADDRESS_PATTERN})/({SLUG_PATTERN})$"
         ),
-        "thread": re.compile(rf"^thread://({SLUG_PATTERN})/threads/(\d+)$"),
+        "annotation": re.compile(
+            rf"^annotation://({CORPUS_ADDRESS_PATTERN})/({SLUG_PATTERN})/(\d+)$"
+        ),
+        "thread": re.compile(rf"^thread://({CORPUS_ADDRESS_PATTERN})/threads/(\d+)$"),
     }
 
     @classmethod
     def parse_corpus(cls, uri: str) -> str | None:
-        """Parse corpus URI, returns corpus_slug or None."""
+        """Parse corpus URI, returns corpus_address or None."""
         match = cls.PATTERNS["corpus"].match(uri)
         return match.group(1) if match else None
 
     @classmethod
     def parse_document(cls, uri: str) -> tuple[str, str] | None:
-        """Parse document URI, returns (corpus_slug, document_slug) or None."""
+        """Parse document URI, returns (corpus_address, document_slug) or None."""
         match = cls.PATTERNS["document"].match(uri)
         return (match.group(1), match.group(2)) if match else None
 
     @classmethod
     def parse_annotation(cls, uri: str) -> tuple[str, str, int] | None:
-        """Parse annotation URI, returns (corpus_slug, document_slug, annotation_id) or None."""
+        """Parse annotation URI, returns (corpus_address, document_slug, annotation_id) or None."""
         match = cls.PATTERNS["annotation"].match(uri)
         return (match.group(1), match.group(2), int(match.group(3))) if match else None
 
     @classmethod
     def parse_thread(cls, uri: str) -> tuple[str, int] | None:
-        """Parse thread URI, returns (corpus_slug, thread_id) or None."""
+        """Parse thread URI, returns (corpus_address, thread_id) or None."""
         match = cls.PATTERNS["thread"].match(uri)
         return (match.group(1), int(match.group(2))) if match else None
 
@@ -521,16 +536,17 @@ async def read_resource_handler(uri: str) -> str:
     uri_str = str(uri)
 
     resource_type = "unknown"
+    # Telemetry gets the corpus slug alone: a creator slug identifies a user.
     _corpus_slug: str | None = None
     _document_slug: str | None = None
     user = _mcp_user.get()
     try:
         # Try corpus URI
-        corpus_slug = URIParser.parse_corpus(uri_str)
-        if corpus_slug:
+        corpus_address = URIParser.parse_corpus(uri_str)
+        if corpus_address:
             resource_type = "corpus"
-            _corpus_slug = corpus_slug
-            result = await sync_to_async(get_corpus_resource)(corpus_slug, user=user)
+            _corpus_slug, _ = parse_corpus_address(corpus_address)
+            result = await sync_to_async(get_corpus_resource)(corpus_address, user=user)
             await arecord_mcp_resource_read(
                 resource_type, success=True, corpus_slug=_corpus_slug
             )
@@ -540,11 +556,11 @@ async def read_resource_handler(uri: str) -> str:
         doc_parts = URIParser.parse_document(uri_str)
         if doc_parts:
             resource_type = "document"
-            corpus_slug, document_slug = doc_parts
-            _corpus_slug = corpus_slug
+            corpus_address, document_slug = doc_parts
+            _corpus_slug, _ = parse_corpus_address(corpus_address)
             _document_slug = document_slug
             result = await sync_to_async(get_document_resource)(
-                corpus_slug, document_slug, user=user
+                corpus_address, document_slug, user=user
             )
             await arecord_mcp_resource_read(
                 resource_type,
@@ -558,11 +574,11 @@ async def read_resource_handler(uri: str) -> str:
         ann_parts = URIParser.parse_annotation(uri_str)
         if ann_parts:
             resource_type = "annotation"
-            corpus_slug, document_slug, annotation_id = ann_parts
-            _corpus_slug = corpus_slug
+            corpus_address, document_slug, annotation_id = ann_parts
+            _corpus_slug, _ = parse_corpus_address(corpus_address)
             _document_slug = document_slug
             result = await sync_to_async(get_annotation_resource)(
-                corpus_slug, document_slug, annotation_id, user=user
+                corpus_address, document_slug, annotation_id, user=user
             )
             await arecord_mcp_resource_read(
                 resource_type,
@@ -576,10 +592,10 @@ async def read_resource_handler(uri: str) -> str:
         thread_parts = URIParser.parse_thread(uri_str)
         if thread_parts:
             resource_type = "thread"
-            corpus_slug, thread_id = thread_parts
-            _corpus_slug = corpus_slug
+            corpus_address, thread_id = thread_parts
+            _corpus_slug, _ = parse_corpus_address(corpus_address)
             result = await sync_to_async(get_thread_resource)(
-                corpus_slug, thread_id, user=user
+                corpus_address, thread_id, user=user
             )
             await arecord_mcp_resource_read(
                 resource_type, success=True, corpus_slug=_corpus_slug
@@ -598,6 +614,18 @@ async def read_resource_handler(uri: str) -> str:
         raise
 
 
+# Failures a caller can act on. Tool dispatchers report them as a structured
+# ``{"error": ...}`` payload, and resource reads as ``INVALID_PARAMS``.
+CALLER_ERRORS: tuple[type[Exception], ...] = (
+    PermissionDenied,
+    ValidationError,
+    ObjectDoesNotExist,
+    AmbiguousCorpusSlug,
+)
+# ``read_resource_handler`` also raises ``ValueError`` for a URI it cannot parse.
+RESOURCE_READ_ERRORS: tuple[type[Exception], ...] = (ValueError, *CALLER_ERRORS)
+
+
 def _format_tool_error_text(e: BaseException) -> str:
     """Render a permission/validation/not-found error into the LLM-facing string.
 
@@ -612,6 +640,8 @@ def _format_tool_error_text(e: BaseException) -> str:
         return "; ".join(e.messages) or "Validation error"
     if isinstance(e, PermissionDenied):
         return str(e) or "Permission denied"
+    if isinstance(e, AmbiguousCorpusSlug):
+        return f"{e}. In a tool call, pass the part before the slash as creator_slug."
     if isinstance(e, ObjectDoesNotExist):
         # ``Document.DoesNotExist`` / ``Corpus.DoesNotExist`` subclass this.
         # Match by identity, not name prefix — a future ``DocumentVersion``
@@ -628,7 +658,7 @@ def _format_tool_error_text(e: BaseException) -> str:
         if isinstance(e, Corpus.DoesNotExist):
             return (
                 "No matching corpus was found. Call list_public_corpuses to "
-                "see valid corpus_slug values."
+                "see valid corpus_slug values, each with its creator_slug."
             )
         return "The requested item was not found."
     # Anything else reaching this helper is an unexpected exception type
@@ -756,12 +786,13 @@ async def call_tool_handler(name: str, arguments: dict) -> list[TextContent]:
             document_slug=_document_slug,
         )
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
-    except (PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
+    except CALLER_ERRORS as e:
         # Surface permission failures (e.g., write tools called by anonymous
-        # callers), input-validation errors (blank/oversized content, etc.) and
-        # not-found lookups (bad slug / cross-corpus / hidden corpus) as
-        # structured error results so the LLM can reason about them and
-        # retry/correct, rather than receiving an opaque transport error.
+        # callers), input-validation errors (blank/oversized content, etc.),
+        # not-found lookups (bad slug / cross-corpus / hidden corpus) and
+        # ambiguous corpus slugs as structured error results so the LLM can
+        # reason about them and retry/correct, rather than receiving an opaque
+        # transport error.
         return await _record_and_return_tool_error(
             e,
             name=name,
@@ -850,9 +881,9 @@ def _build_on_call_tool(
       same net catches a ``jsonschema.SchemaError`` from a malformed tool
       definition — ``MCPToolSchemaValidityTest`` keeps that from shipping.
 
-    ``PermissionDenied`` / ``ValidationError`` / ``ObjectDoesNotExist`` never
-    reach the ``except`` here — both dispatchers already convert those into a
-    structured ``{"error": ...}`` payload (``_record_and_return_tool_error``).
+    ``CALLER_ERRORS`` never reach the ``except`` here — both dispatchers already
+    convert those into a structured ``{"error": ...}`` payload
+    (``_record_and_return_tool_error``).
 
     ``corpus_slug`` is the URL-bound corpus of a scoped server (``None`` for
     the global server, whose tools carry the slug in their arguments); it only
@@ -927,7 +958,7 @@ def _build_on_list_resource_templates(
 _HANDSHAKE_METHODS = frozenset({"initialize", "server/discover"})
 
 
-def _build_memory_injector(corpus_slug: str) -> ServerMiddleware[Any]:
+def _build_memory_injector(corpus_address: str) -> ServerMiddleware[Any]:
     """Middleware that adds the shared memory to the handshake's instructions.
 
     One scoped ``Server`` answers every caller of a corpus, and access to it can
@@ -947,12 +978,12 @@ def _build_memory_injector(corpus_slug: str) -> ServerMiddleware[Any]:
             return result
         try:
             instructions = await sync_to_async(instructions_with_memory)(
-                corpus_slug, user=_mcp_user.get()
+                corpus_address, user=_mcp_user.get()
             )
         except Exception as e:
             logger.warning(
                 "MCP: no memory in the handshake of corpus %s: %s",
-                corpus_slug,
+                corpus_address,
                 type(e).__name__,
             )
             instructions = (
@@ -974,13 +1005,14 @@ async def _on_read_resource(
     ``read_resource_handler`` returns the JSON payload as a string; this wraps
     it in the ``TextResourceContents`` envelope. Caller-side failures (a URI
     that matches no pattern, a corpus/document the caller cannot see, a
-    missing object) are surfaced as ``INVALID_PARAMS`` JSON-RPC errors carrying
-    the human-readable message — anything else is left to the SDK, which
-    reports a generic internal error without leaking the exception text.
+    missing object, an ambiguous corpus slug) are surfaced as ``INVALID_PARAMS``
+    JSON-RPC errors carrying the human-readable message — anything else is left
+    to the SDK, which reports a generic internal error without leaking the
+    exception text.
     """
     try:
         text = await read_resource_handler(params.uri)
-    except (ValueError, PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
+    except RESOURCE_READ_ERRORS as e:
         raise MCPError(INVALID_PARAMS, str(e)) from e
     return ReadResourceResult(
         contents=[
@@ -992,33 +1024,57 @@ async def _on_read_resource(
 
 
 def get_resource_template_definitions() -> list[ResourceTemplate]:
-    """Resource URI templates advertised by the global (non-scoped) server."""
-    return [
-        ResourceTemplate(
-            uri_template="corpus://{corpus_slug}",
-            name="Public Corpus",
-            description="Access public corpus metadata and contents",
-            mime_type=MCP_RESOURCE_MIME_TYPE,
-        ),
-        ResourceTemplate(
-            uri_template="document://{corpus_slug}/{document_slug}",
-            name="Public Document",
-            description="Access public document with extracted text",
-            mime_type=MCP_RESOURCE_MIME_TYPE,
-        ),
-        ResourceTemplate(
-            uri_template="annotation://{corpus_slug}/{document_slug}/{annotation_id}",
-            name="Document Annotation",
-            description="Access specific annotation on a document",
-            mime_type=MCP_RESOURCE_MIME_TYPE,
-        ),
-        ResourceTemplate(
-            uri_template="thread://{corpus_slug}/threads/{thread_id}",
-            name="Discussion Thread",
-            description="Access public discussion thread with messages",
-            mime_type=MCP_RESOURCE_MIME_TYPE,
-        ),
-    ]
+    """Resource URI templates advertised by the global (non-scoped) server.
+
+    Each resource is advertised under the full corpus address and under the
+    corpus slug alone, which works while it matches one readable corpus.
+    """
+    templates: list[ResourceTemplate] = []
+    for corpus_address, qualifier in (
+        ("{creator_slug}/{corpus_slug}", ""),
+        ("{corpus_slug}", " (by corpus slug alone; fails if several corpuses match)"),
+    ):
+        templates += [
+            ResourceTemplate(
+                uri_template=f"corpus://{corpus_address}",
+                name="Public Corpus",
+                description=f"Access public corpus metadata and contents{qualifier}",
+                mime_type=MCP_RESOURCE_MIME_TYPE,
+            ),
+            ResourceTemplate(
+                uri_template=f"document://{corpus_address}/{{document_slug}}",
+                name="Public Document",
+                description=f"Access public document with extracted text{qualifier}",
+                mime_type=MCP_RESOURCE_MIME_TYPE,
+            ),
+            ResourceTemplate(
+                uri_template=(
+                    f"annotation://{corpus_address}/{{document_slug}}/{{annotation_id}}"
+                ),
+                name="Document Annotation",
+                description=f"Access specific annotation on a document{qualifier}",
+                mime_type=MCP_RESOURCE_MIME_TYPE,
+            ),
+            ResourceTemplate(
+                uri_template=f"thread://{corpus_address}/threads/{{thread_id}}",
+                name="Discussion Thread",
+                description=(
+                    f"Access public discussion thread with messages{qualifier}"
+                ),
+                mime_type=MCP_RESOURCE_MIME_TYPE,
+            ),
+        ]
+    return templates
+
+
+# Shared by every global tool that takes a ``corpus_slug``.
+_CREATOR_SLUG_SCHEMA = {
+    "type": "string",
+    "description": (
+        "creator_slug of the corpus, from list_public_corpuses. Corpus slugs are "
+        "unique per creator only, so pass it whenever you know it"
+    ),
+}
 
 
 # Shared by the global and the scoped definition of ``get_corpus_memory``.
@@ -1043,8 +1099,10 @@ def get_tool_definitions() -> list[Tool]:
                 "List corpuses visible to the caller. Anonymous callers "
                 "see only public, published corpuses. Authenticated "
                 "callers additionally see private corpuses they own or "
-                "have been granted read access to. (Name retained for "
-                "backwards compatibility with existing MCP clients.)"
+                "have been granted read access to. The slug and "
+                "creator_slug of a result together name that corpus to "
+                "the other tools. (Name retained for backwards "
+                "compatibility with existing MCP clients.)"
             ),
             input_schema={
                 "type": "object",
@@ -1078,6 +1136,7 @@ def get_tool_definitions() -> list[Tool]:
                         "type": "string",
                         "description": "Corpus identifier",
                     },
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                 },
                 "required": ["corpus_slug"],
             },
@@ -1092,6 +1151,7 @@ def get_tool_definitions() -> list[Tool]:
                         "type": "string",
                         "description": "Corpus identifier",
                     },
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "limit": {"type": "integer", "default": 50},
                     "offset": {"type": "integer", "default": 0},
                     "search": {"type": "string", "default": ""},
@@ -1109,6 +1169,7 @@ def get_tool_definitions() -> list[Tool]:
                         "type": "string",
                         "description": "Corpus identifier",
                     },
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "document_slug": {
                         "type": "string",
                         "description": "Document identifier",
@@ -1136,6 +1197,7 @@ def get_tool_definitions() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "corpus_slug": {"type": "string"},
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "document_slug": {"type": "string"},
                     "page": {
                         "type": "integer",
@@ -1169,6 +1231,7 @@ def get_tool_definitions() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "corpus_slug": {"type": "string"},
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "document_slug": {
                         "type": "string",
                         "description": "Optional document filter (corpus-wide when omitted)",
@@ -1197,6 +1260,7 @@ def get_tool_definitions() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "corpus_slug": {"type": "string"},
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "query": {"type": "string", "description": "Search query"},
                     "limit": {
                         "type": "integer",
@@ -1227,6 +1291,7 @@ def get_tool_definitions() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "corpus_slug": {"type": "string"},
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "document_slug": {
                         "type": "string",
                         "description": "Optional document filter",
@@ -1244,6 +1309,7 @@ def get_tool_definitions() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "corpus_slug": {"type": "string"},
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "thread_id": {"type": "integer"},
                     "flatten": {
                         "type": "boolean",
@@ -1262,6 +1328,7 @@ def get_tool_definitions() -> list[Tool]:
                 "type": "object",
                 "properties": {
                     "corpus_slug": {"type": "string"},
+                    "creator_slug": _CREATOR_SLUG_SCHEMA,
                     "thread_id": {"type": "integer"},
                     "content": {
                         "type": "string",
@@ -1309,19 +1376,24 @@ mcp_server = create_mcp_server()
 # =============================================================================
 # CORPUS-SCOPED MCP SERVER SUPPORT
 # =============================================================================
-# Supports scoped MCP endpoints at /mcp/corpus/{corpus_slug}/ where all tools
-# are automatically scoped to a specific corpus.
+# Supports scoped MCP endpoints at /mcp/corpus/{creator_slug}/{corpus_slug}/ where
+# all tools are automatically scoped to a specific corpus.
+#
+# ``corpus_address`` below is ``{creator_slug}/{corpus_slug}``. A bare corpus slug
+# is an address too, but the ASGI app resolves it to the full address first
+# (``validate_corpus_slug``), so a cached server never depends on which corpus a
+# bare slug happens to mean to one caller.
 
 
-def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
+def get_scoped_tool_definitions(corpus_address: str) -> list[Tool]:
     """
     Get tool definitions for a corpus-scoped MCP endpoint.
 
-    These tools have corpus_slug removed from required parameters since it's
-    auto-injected from the URL path.
+    These tools have no corpus parameters since the corpus is auto-injected
+    from the URL path.
 
     Args:
-        corpus_slug: The corpus slug this endpoint is scoped to
+        corpus_address: The corpus this endpoint is scoped to
 
     Returns:
         List of Tool definitions for the scoped endpoint
@@ -1329,7 +1401,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
     return [
         Tool(
             name="get_corpus_info",
-            description=f"Get detailed information about the '{corpus_slug}' corpus",
+            description=f"Get detailed information about the '{corpus_address}' corpus",
             input_schema={
                 "type": "object",
                 "properties": {},
@@ -1339,7 +1411,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
             name="get_corpus_memory",
             annotations=ToolAnnotations(read_only_hint=True),
             description=(
-                f"Get the memories of the '{corpus_slug}' corpus. "
+                f"Get the memories of the '{corpus_address}' corpus. "
                 f"{_MEMORY_TOOL_DETAILS}"
             ),
             input_schema={
@@ -1349,7 +1421,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
         ),
         Tool(
             name="list_documents",
-            description=f"List documents in the '{corpus_slug}' corpus",
+            description=f"List documents in the '{corpus_address}' corpus",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1418,7 +1490,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
             name="list_relationships",
             description=(
                 f"List labeled source→target relationships in the "
-                f"'{corpus_slug}' corpus (or a single document)"
+                f"'{corpus_address}' corpus (or a single document)"
             ),
             input_schema={
                 "type": "object",
@@ -1438,7 +1510,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
                     "limit": {"type": "integer", "default": 50},
                     "offset": {"type": "integer", "default": 0},
                 },
-                # No "required" key: the scoped endpoint binds corpus_slug from
+                # No "required" key: the scoped endpoint binds the corpus from
                 # the URL, so every remaining parameter is genuinely optional
                 # (unlike the global schema, which requires "corpus_slug").
             },
@@ -1446,7 +1518,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
         Tool(
             name="search_corpus",
             description=(
-                f"Search the '{corpus_slug}' corpus. Returns a ranked feed of "
+                f"Search the '{corpus_address}' corpus. Returns a ranked feed of "
                 f"passage and block hits (each tagged 'type'); semantic with a "
                 f"text fallback"
             ),
@@ -1478,7 +1550,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
         ),
         Tool(
             name="list_threads",
-            description=f"List discussion threads in the '{corpus_slug}' corpus",
+            description=f"List discussion threads in the '{corpus_address}' corpus",
             input_schema={
                 "type": "object",
                 "properties": {
@@ -1512,8 +1584,8 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
             annotations=ToolAnnotations(read_only_hint=False),
             description=(
                 "Create a new message in a thread within the "
-                f"'{corpus_slug}' corpus (requires authenticated MCP session). "
-                "Note: corpus_slug is injected from the endpoint URL and must "
+                f"'{corpus_address}' corpus (requires authenticated MCP session). "
+                "Note: the corpus is injected from the endpoint URL and must "
                 "not be supplied by the client."
             ),
             input_schema={
@@ -1534,7 +1606,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
 
 
 def get_scoped_resource_definitions(
-    corpus_slug: str, limit: int = 50, user: UserOrAnonymous | None = None
+    corpus_address: str, limit: int = 50, user: UserOrAnonymous | None = None
 ) -> list[Resource]:
     """
     Get concrete resource definitions for a corpus-scoped MCP endpoint.
@@ -1544,7 +1616,7 @@ def get_scoped_resource_definitions(
     proper document retrieval.
 
     Args:
-        corpus_slug: The corpus slug this endpoint is scoped to
+        corpus_address: The corpus this endpoint is scoped to
         limit: Maximum number of documents/threads to include (default 50 each)
 
     Returns:
@@ -1563,18 +1635,16 @@ def get_scoped_resource_definitions(
     effective_user = user or AnonymousUser()
 
     try:
-        corpus = BaseService.filter_visible(Corpus, effective_user).get(
-            slug=corpus_slug
-        )
+        corpus = CorpusService.get_visible_by_address(effective_user, corpus_address)
     except Corpus.DoesNotExist:
         return resources
 
     # Add corpus resource
     resources.append(
         Resource(
-            uri=f"corpus://{corpus_slug}",
+            uri=f"corpus://{corpus_address}",
             name="Corpus",
-            description=f"Access the '{corpus_slug}' corpus metadata and contents",
+            description=f"Access the '{corpus_address}' corpus metadata and contents",
             mime_type=MCP_RESOURCE_MIME_TYPE,
         )
     )
@@ -1586,7 +1656,7 @@ def get_scoped_resource_definitions(
     for doc in documents:
         resources.append(
             Resource(
-                uri=f"document://{corpus_slug}/{doc.slug}",
+                uri=f"document://{corpus_address}/{doc.slug}",
                 name=f"Document: {doc.title or doc.slug}",
                 description=doc.description[:100] if doc.description else "Document",
                 mime_type=MCP_RESOURCE_MIME_TYPE,
@@ -1605,7 +1675,7 @@ def get_scoped_resource_definitions(
     for thread in threads:
         resources.append(
             Resource(
-                uri=f"thread://{corpus_slug}/threads/{thread.id}",
+                uri=f"thread://{corpus_address}/threads/{thread.id}",
                 name=f"Thread: {thread.title or f'Thread {thread.id}'}",
                 description=(
                     thread.description[:100]
@@ -1620,32 +1690,32 @@ def get_scoped_resource_definitions(
 
 
 def get_scoped_resource_template_definitions(
-    corpus_slug: str,
+    corpus_address: str,
 ) -> list[ResourceTemplate]:
     """
     Get resource template definitions for a corpus-scoped MCP endpoint.
 
     Args:
-        corpus_slug: The corpus slug this endpoint is scoped to
+        corpus_address: The corpus this endpoint is scoped to
 
     Returns:
         List of ResourceTemplate definitions for parameterized resources
     """
     return [
         ResourceTemplate(
-            uri_template=f"document://{corpus_slug}/{{document_slug}}",
+            uri_template=f"document://{corpus_address}/{{document_slug}}",
             name="Document",
             description="Access document with extracted text",
             mime_type=MCP_RESOURCE_MIME_TYPE,
         ),
         ResourceTemplate(
-            uri_template=f"annotation://{corpus_slug}/{{document_slug}}/{{annotation_id}}",
+            uri_template=f"annotation://{corpus_address}/{{document_slug}}/{{annotation_id}}",
             name="Annotation",
             description="Access specific annotation on a document",
             mime_type=MCP_RESOURCE_MIME_TYPE,
         ),
         ResourceTemplate(
-            uri_template=f"thread://{corpus_slug}/threads/{{thread_id}}",
+            uri_template=f"thread://{corpus_address}/threads/{{thread_id}}",
             name="Discussion Thread",
             description="Access discussion thread with messages",
             mime_type=MCP_RESOURCE_MIME_TYPE,
@@ -1653,7 +1723,7 @@ def get_scoped_resource_template_definitions(
     ]
 
 
-def create_scoped_mcp_server(corpus_slug: str) -> Server:
+def create_scoped_mcp_server(corpus_address: str) -> Server:
     """
     Create an MCP server instance scoped to a specific corpus.
 
@@ -1662,26 +1732,15 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
     corpus becomes private.
 
     Args:
-        corpus_slug: The corpus slug to scope the server to
+        corpus_address: The corpus to scope the server to
 
     Returns:
         Configured MCP Server instance scoped to the corpus
     """
-    scoped_handlers = get_scoped_tool_handlers(corpus_slug)
-    scoped_tools = get_scoped_tool_definitions(corpus_slug)
-
-    def _validate_corpus_sync(user: UserOrAnonymous | None = None) -> bool:
-        """Synchronously validate the scoped corpus is still visible to the caller."""
-        from django.contrib.auth.models import AnonymousUser
-
-        from opencontractserver.corpuses.models import Corpus
-
-        effective_user = user or AnonymousUser()
-        return (
-            BaseService.filter_visible(Corpus, effective_user)
-            .filter(slug=corpus_slug)
-            .exists()
-        )
+    scoped_handlers = get_scoped_tool_handlers(corpus_address)
+    scoped_tools = get_scoped_tool_definitions(corpus_address)
+    # Telemetry gets the corpus slug alone: a creator slug identifies a user.
+    corpus_slug, _ = parse_corpus_address(corpus_address)
 
     async def on_list_resources(
         ctx: ServerRequestContext, params: PaginatedRequestParams | None
@@ -1689,7 +1748,7 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
         """List concrete resources visible to the caller in this scoped corpus."""
         # Use sync_to_async since this queries the database
         resources = await sync_to_async(get_scoped_resource_definitions)(
-            corpus_slug, user=_mcp_user.get()
+            corpus_address, user=_mcp_user.get()
         )
         return ListResourcesResult(resources=resources)
 
@@ -1745,9 +1804,8 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
             # by the structured-error branch below (Python's ``PermissionError``
             # would route through ``except Exception`` and bubble up as a raw
             # transport error — do not change to ``PermissionError``).
-            is_valid = await sync_to_async(_validate_corpus_sync)(user)
-            if not is_valid:
-                raise PermissionDenied(f"Corpus '{corpus_slug}' is not accessible")
+            if not await validate_corpus_slug(corpus_address, user):
+                raise PermissionDenied(f"Corpus '{corpus_address}' is not accessible")
 
             # Run synchronous Django ORM handlers in thread pool. All scoped
             # handlers accept an optional `user`; passing None preserves
@@ -1764,7 +1822,7 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
                 document_slug=_document_slug,
             )
             return [TextContent(type="text", text=json.dumps(result, indent=2))]
-        except (PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
+        except CALLER_ERRORS as e:
             # Same rationale as the non-scoped dispatcher: surface permission
             # failures, Django input-validation errors and not-found lookups
             # as structured tool results so the LLM can react to them.
@@ -1785,11 +1843,11 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
             raise
 
     server: Server = Server(
-        f"opencontracts-corpus-{corpus_slug}",
+        f"opencontracts-corpus-{corpus_address}",
         instructions=MCP_SCOPED_INSTRUCTIONS,
         on_list_resources=on_list_resources,
         on_list_resource_templates=_build_on_list_resource_templates(
-            get_scoped_resource_template_definitions(corpus_slug)
+            get_scoped_resource_template_definitions(corpus_address)
         ),
         # Resource reads reuse the global handler (it validates corpus access).
         on_read_resource=_on_read_resource,
@@ -1798,7 +1856,7 @@ def create_scoped_mcp_server(corpus_slug: str) -> Server:
             call_tool, scoped_tools, corpus_slug=corpus_slug
         ),
     )
-    server.middleware.append(_build_memory_injector(corpus_slug))
+    server.middleware.append(_build_memory_injector(corpus_address))
     return server
 
 
@@ -1928,7 +1986,9 @@ def _cleanup_session_manager(key: str, manager: StreamableHTTPSessionManager) ->
     # StreamableHTTPSessionManager doesn't require explicit cleanup in stateless mode
 
 
-# Caches for scoped managers with TTL (1 hour) and LRU eviction (max 100 entries)
+# Caches for scoped managers with TTL (1 hour) and LRU eviction (max 100 entries).
+# Keyed by the full corpus address: a bare slug can mean a different corpus to
+# each caller.
 _scoped_session_managers: TTLLRUCache = TTLLRUCache(
     maxsize=100, ttl_seconds=3600, cleanup_callback=_cleanup_session_manager
 )
@@ -1944,8 +2004,9 @@ class ScopedMCPLifespanManager:
     Handles proper startup and shutdown of async contexts.
     """
 
-    def __init__(self, corpus_slug: str) -> None:
-        self.corpus_slug = corpus_slug
+    def __init__(self, corpus_address: str) -> None:
+        self.corpus_address = corpus_address
+        self.corpus_slug, _ = parse_corpus_address(corpus_address)
         self._started = False
         self._run_context: AbstractAsyncContextManager[None] | None = None
         self._lock = asyncio.Lock()
@@ -1959,14 +2020,14 @@ class ScopedMCPLifespanManager:
         """
         async with self._lock:
             if not self._started:
-                manager = await get_scoped_session_manager(self.corpus_slug)
+                manager = await get_scoped_session_manager(self.corpus_address)
                 self._run_context = manager.run()
                 await self._run_context.__aenter__()
                 self._started = True
                 logger.info(
                     f"MCP Scoped StreamableHTTP session manager started for corpus: {self.corpus_slug}"
                 )
-            return await get_scoped_session_manager(self.corpus_slug)
+            return await get_scoped_session_manager(self.corpus_address)
 
     async def shutdown(self) -> None:
         """
@@ -1990,64 +2051,73 @@ class ScopedMCPLifespanManager:
                     self._run_context = None
 
 
-async def get_scoped_session_manager(corpus_slug: str) -> StreamableHTTPSessionManager:
+async def get_scoped_session_manager(
+    corpus_address: str,
+) -> StreamableHTTPSessionManager:
     """
     Get or create a session manager for a corpus-scoped MCP endpoint.
 
     Uses TTL+LRU cache to prevent unbounded memory growth.
     """
-    manager = await _scoped_session_managers.get(corpus_slug)
+    manager = await _scoped_session_managers.get(corpus_address)
     if manager is None:
-        scoped_server = create_scoped_mcp_server(corpus_slug)
+        scoped_server = create_scoped_mcp_server(corpus_address)
         manager = StreamableHTTPSessionManager(
             app=scoped_server,
             event_store=None,
             json_response=False,
             stateless=True,
         )
-        await _scoped_session_managers.set(corpus_slug, manager)
+        await _scoped_session_managers.set(corpus_address, manager)
     return manager
 
 
-async def get_scoped_lifespan_manager(corpus_slug: str) -> ScopedMCPLifespanManager:
+async def get_scoped_lifespan_manager(corpus_address: str) -> ScopedMCPLifespanManager:
     """
     Get or create a lifespan manager for a corpus-scoped MCP endpoint.
 
     Uses TTL+LRU cache to prevent unbounded memory growth.
     """
-    manager = await _scoped_lifespan_managers.get(corpus_slug)
+    manager = await _scoped_lifespan_managers.get(corpus_address)
     if manager is None:
-        manager = ScopedMCPLifespanManager(corpus_slug)
-        await _scoped_lifespan_managers.set(corpus_slug, manager)
+        manager = ScopedMCPLifespanManager(corpus_address)
+        await _scoped_lifespan_managers.set(corpus_address, manager)
     return manager
 
 
 async def validate_corpus_slug(
-    corpus_slug: str, user: UserOrAnonymous | None = None
-) -> bool:
+    corpus_address: str, user: UserOrAnonymous | None = None
+) -> str | None:
     """
-    Validate that a corpus slug exists and is accessible to the caller.
+    Resolve a corpus address to the one corpus it names for the caller.
 
     Args:
-        corpus_slug: The corpus slug to validate
+        corpus_address: ``{creator_slug}/{corpus_slug}``, or a bare corpus slug
         user: Optional authenticated user; None preserves anonymous behavior.
 
     Returns:
-        True if the corpus exists and is visible to the caller, False otherwise
+        The full address of the corpus, or None if the caller can read no such
+        corpus
+
+    Raises:
+        AmbiguousCorpusSlug: A bare slug matches several corpuses the caller can
+            read
     """
     from django.contrib.auth.models import AnonymousUser
 
     from opencontractserver.corpuses.models import Corpus
 
-    def _check() -> bool:
-        effective_user = user or AnonymousUser()
-        return (
-            BaseService.filter_visible(Corpus, effective_user)
-            .filter(slug=corpus_slug)
-            .exists()
-        )
+    def _resolve() -> str | None:
+        try:
+            corpus = CorpusService.get_visible_by_address(
+                user or AnonymousUser(), corpus_address
+            )
+        except Corpus.DoesNotExist:
+            return None
+        corpus_slug, _ = parse_corpus_address(corpus_address)
+        return format_corpus_address(corpus_slug, corpus.creator.slug)
 
-    return await sync_to_async(_check)()
+    return await sync_to_async(_resolve)()
 
 
 # Session manager for stateless HTTP transport
@@ -2143,15 +2213,19 @@ def create_mcp_asgi_app() -> ASGIApp:
 
     Supports multiple transports and scoping modes:
     - Streamable HTTP at /mcp (recommended, stateless mode)
-    - Corpus-scoped HTTP at /mcp/corpus/{corpus_slug}/ (scoped to single corpus)
+    - Corpus-scoped HTTP at /mcp/corpus/{creator_slug}/{corpus_slug}/ (scoped to
+      single corpus); /mcp/corpus/{corpus_slug}/ also works while the slug matches
+      one corpus the caller can read
     - SSE at /sse (deprecated, for backward compatibility)
 
     All requests are delegated to the appropriate transport handler.
     Telemetry context is set for each request to track client IP and transport.
     """
-    # Regex to match corpus-scoped endpoints: /mcp/corpus/{slug}/ or /mcp/corpus/{slug}
-    # Reuses URIParser.SLUG_PATTERN to ensure consistency
-    corpus_path_pattern = re.compile(rf"^/mcp/corpus/({URIParser.SLUG_PATTERN})/?$")
+    # Regex to match corpus-scoped endpoints: /mcp/corpus/{corpus_address}, with or
+    # without a trailing slash. Shares the address pattern of the resource URIs.
+    corpus_path_pattern = re.compile(
+        rf"^/mcp/corpus/({URIParser.CORPUS_ADDRESS_PATTERN})/?$"
+    )
 
     async def app(scope: ASGIScope, receive: ASGIReceive, send: ASGISend) -> None:
         if scope["type"] != "http":
@@ -2268,10 +2342,12 @@ def create_mcp_asgi_app() -> ASGIApp:
     ) -> None:
         path = scope.get("path", "")
 
-        # Check for corpus-scoped endpoint: /mcp/corpus/{corpus_slug}/
+        # Check for corpus-scoped endpoint: /mcp/corpus/{corpus_address}/
         corpus_match = corpus_path_pattern.match(path)
         if corpus_match:
-            corpus_slug = corpus_match.group(1)
+            corpus_address = corpus_match.group(1)
+            # Telemetry gets the corpus slug alone: a creator slug identifies a user.
+            corpus_slug, _ = parse_corpus_address(corpus_address)
 
             # Set telemetry context for this request
             client_ip = get_client_ip_from_scope(scope)
@@ -2282,13 +2358,24 @@ def create_mcp_asgi_app() -> ASGIApp:
                 user_agent=user_agent,
             )
 
-            # Validate the corpus exists and is visible to this request's user.
-            if not await validate_corpus_slug(corpus_slug, _mcp_user.get()):
+            # Find the one corpus this address names for this request's user. Its
+            # full address binds the scoped server, also when the URL has only
+            # the corpus slug.
+            scoped_address: str | None = None
+            status = 404
+            error = f"Corpus '{corpus_address}' not found or not accessible"
+            try:
+                scoped_address = await validate_corpus_slug(
+                    corpus_address, _mcp_user.get()
+                )
+            except AmbiguousCorpusSlug as e:
+                status, error = 409, str(e)
+            if not scoped_address:
                 try:
                     await send(
                         {
                             "type": "http.response.start",
-                            "status": 404,
+                            "status": status,
                             "headers": [[b"content-type", b"application/json"]],
                         }
                     )
@@ -2297,8 +2384,11 @@ def create_mcp_asgi_app() -> ASGIApp:
                             "type": "http.response.body",
                             "body": json.dumps(
                                 {
-                                    "error": f"Corpus '{corpus_slug}' not found or not accessible",
-                                    "hint": "Use /mcp/corpus/{corpus_slug}/ with a valid accessible corpus slug",
+                                    "error": error,
+                                    "hint": (
+                                        "Use /mcp/corpus/{creator_slug}/{corpus_slug}/ "
+                                        "with the slugs of an accessible corpus"
+                                    ),
                                 }
                             ).encode(),
                         }
@@ -2308,7 +2398,7 @@ def create_mcp_asgi_app() -> ASGIApp:
                 return
 
             # Ensure scoped session manager is running and get the manager
-            scoped_lifespan = await get_scoped_lifespan_manager(corpus_slug)
+            scoped_lifespan = await get_scoped_lifespan_manager(scoped_address)
             scoped_manager = await scoped_lifespan.ensure_started()
 
             try:
@@ -2494,10 +2584,19 @@ def create_mcp_asgi_app() -> ASGIApp:
                                             "private + public resources)"
                                         ),
                                     },
+                                    "corpus_scoped_qualified": {
+                                        "path": "/mcp/corpus/{creator_slug}/{corpus_slug}/",
+                                        "methods": ["POST", "GET"],
+                                        "description": "Corpus-scoped MCP endpoint (shareable link for single corpus)",
+                                    },
                                     "corpus_scoped": {
                                         "path": "/mcp/corpus/{corpus_slug}/",
                                         "methods": ["POST", "GET"],
-                                        "description": "Corpus-scoped MCP endpoint (shareable link for single corpus)",
+                                        "description": (
+                                            "Older shareable link for single corpus; "
+                                            "works while only one accessible corpus "
+                                            "has the slug"
+                                        ),
                                     },
                                     "sse": {
                                         "path": "/sse",

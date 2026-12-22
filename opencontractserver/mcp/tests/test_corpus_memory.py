@@ -84,6 +84,11 @@ class McpMemory(_MCPAsyncRunMixin, DealRoomMemory):
     def scoped(self):
         return f"/mcp/corpus/{self.room.slug}/"
 
+    @property
+    def address(self):
+        """What the room's scoped server is cached under."""
+        return f"{self.room.creator.slug}/{self.room.slug}"
+
     # -- talking to the server -------------------------------------------
     def over_http(self, scenario):
         """Run ``scenario(http)`` against the MCP app, in one event loop.
@@ -115,8 +120,8 @@ class McpMemory(_MCPAsyncRunMixin, DealRoomMemory):
                     try:
                         return await scenario(http)
                     finally:
-                        room = await server.get_scoped_lifespan_manager(self.room.slug)
-                        await room.shutdown()
+                        for lifespan, _ in list(lifespans._cache.values()):
+                            await lifespan.shutdown()
 
         return self._run(run())
 
@@ -284,13 +289,23 @@ class WhoReceivesWhichMemory(McpMemory):
         self.remember(planted, corpus=decoy)
 
         response = self.request(self.scoped, "initialize", HANDSHAKE, self.alice)
-        self.assertEqual(self.reply(response)["result"]["instructions"], UNREADABLE)
         answer = self.request(
             self.scoped, "tools/call", {"name": "get_corpus_memory"}, self.alice
         )
-        self.assertTrue(self.reply(answer)["result"]["isError"])
-        self.assert_reveals(answer.text)
-        self.assertNotIn(planted, response.text + answer.text)
+        for refusal in (response, answer):
+            self.assert_refused(refusal, 409)
+            self.assertNotIn(planted, refusal.text)
+
+        # With its creator, the corpus is named and its own memory comes back.
+        room = f"/mcp/corpus/{self.address}/"
+        self.assertIn(OLIVIAS_TIP, self.instructions(self.alice, room))
+        arguments = {"creator_slug": self.room.creator.slug}
+        for memory in (
+            self.request(room, "tools/call", MEMORY_CALL, self.alice).text,
+            json.dumps(self.ask_for_memory(self.alice, "/mcp/me/", arguments)),
+        ):
+            self.assert_reveals(memory, OLIVIAS_TIP, ALICES_SECRET)
+            self.assertNotIn(planted, memory)
 
 
 class OnlyAValidTokenMakesASession(McpMemory):
@@ -399,7 +414,7 @@ class CallersShareOneServer(McpMemory):
                 ]
                 for headers in map(self.bearer, callers)
             ]
-            manager = await server.get_scoped_session_manager(self.room.slug)
+            manager = await server.get_scoped_session_manager(self.address)
             return replies, manager.app.instructions
 
         replies, kept = self.over_http(scenario)
@@ -410,7 +425,7 @@ class CallersShareOneServer(McpMemory):
 
     def test_corpuses_with_the_same_slug_keep_their_memories_apart(self):
         """Slugs are unique per creator, so the readers of two private corpuses
-        can meet on one server without either corpus being visible to the other.
+        can use the same link without either corpus being visible to the other.
         """
         Corpus.objects.filter(pk=self.room.pk).update(is_public=False)
         theirs = Corpus.objects.create(
@@ -480,7 +495,7 @@ class CallersShareOneServer(McpMemory):
 
         async def scenario(http):
             await self.post(http, self.scoped, "initialize", HANDSHAKE)
-            manager = await server.get_scoped_session_manager(self.room.slug)
+            manager = await server.get_scoped_session_manager(self.address)
             manager.app.cache_hints["server/discover"] = CacheHint(
                 ttl_ms=60_000, scope="public"
             )

@@ -201,6 +201,7 @@ export const CorpusDetailsView: React.FC<CorpusDetailsViewProps> = ({
                     <MetadataSeparator />
                     <MCPShareButton
                       corpusSlug={fullCorpus.slug}
+                      creatorSlug={fullCorpus.creator?.slug}
                       isPublic={Boolean(fullCorpus.isPublic)}
                       size="sm"
                       testId={`${testId}-mcp-share`}

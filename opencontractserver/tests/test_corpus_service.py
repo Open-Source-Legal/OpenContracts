@@ -10,12 +10,16 @@ existing corpus-mutation tests).
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
 from django.test import TestCase
 
+from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.corpuses.services.corpus_service import AmbiguousCorpusSlug
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
 
@@ -260,3 +264,83 @@ class TestCorpusServiceGrantCreatorPermissions(TestCase):
             PermissionTypes.PERMISSION,
         ):
             self.assertTrue(corpus.user_can(grantee, perm))
+
+
+class TestCorpusServiceGetVisibleBySlug(TestCase):
+    """``CorpusService.get_visible_by_slug`` when several creators use one slug."""
+
+    slug = "Private-room"
+
+    def setUp(self):
+        self.olivia, self.alice, self.zed = (
+            User.objects.create_user(username=slug, slug=slug)
+            for slug in ("Olivia", "Alice", "Zed")
+        )
+        self.private = self.create_room(self.olivia)
+        self.public = self.create_room(self.zed, is_public=True)
+        self.assertEqual((self.private.slug, self.public.slug), (self.slug,) * 2)
+        set_permissions_for_obj_to_user(
+            self.alice, self.private, [PermissionTypes.READ]
+        )
+
+    @staticmethod
+    def create_room(creator, **kwargs) -> Corpus:
+        return Corpus.objects.create(title="Private room", creator=creator, **kwargs)
+
+    def find(self, user, creator_slug=None) -> Corpus:
+        return CorpusService.get_visible_by_slug(user, self.slug, creator_slug)
+
+    def test_creator_slug_selects_the_corpus(self):
+        self.assertEqual(self.find(self.alice, "Olivia"), self.private)
+        self.assertEqual(self.find(self.alice, "Zed"), self.public)
+        self.assertEqual(
+            CorpusService.get_visible_by_address(self.alice, f"Olivia/{self.slug}"),
+            self.private,
+        )
+
+    def test_slug_alone_finds_the_only_readable_corpus(self):
+        for user in (self.zed, AnonymousUser()):
+            for no_creator in (None, ""):
+                with self.subTest(user=str(user), creator=no_creator):
+                    self.assertEqual(self.find(user, no_creator), self.public)
+
+    def test_ambiguous_slug_error_names_only_readable_corpuses(self):
+        hidden_owner = User.objects.create_user(username="Hidden", slug="Hidden")
+        self.create_room(hidden_owner)
+
+        for user in (self.alice, self.olivia):
+            with self.subTest(user=str(user)):
+                with self.assertRaises(AmbiguousCorpusSlug) as caught:
+                    self.find(user)
+                message = str(caught.exception)
+                self.assertIn(f"Olivia/{self.slug}, Zed/{self.slug}", message)
+                self.assertNotIn("Hidden", message)
+
+    def test_long_ambiguous_list_is_cut(self):
+        # Zed's corpus is public too, so this is one more than an error lists.
+        for n in range(MAX_AMBIGUOUS_CORPUSES_LISTED):
+            slug = f"Creator-{n:02}"
+            self.create_room(
+                User.objects.create_user(username=slug, slug=slug), is_public=True
+            )
+        with self.assertRaises(AmbiguousCorpusSlug) as caught:
+            self.find(AnonymousUser())
+        message = str(caught.exception)
+        self.assertEqual(message.count(f"/{self.slug}"), MAX_AMBIGUOUS_CORPUSES_LISTED)
+        self.assertTrue(message.endswith("and others"))
+
+    def test_hidden_corpus_and_missing_corpus_give_the_same_error(self):
+        errors = set()
+        for corpus_slug, creator_slug in (
+            (self.slug, "Olivia"),
+            (self.slug, "Nobody"),
+            ("No-such-room", "Olivia"),
+            ("No-such-room", ""),
+        ):
+            with self.subTest(corpus=corpus_slug, creator=creator_slug):
+                with self.assertRaises(Corpus.DoesNotExist) as caught:
+                    CorpusService.get_visible_by_slug(
+                        self.zed, corpus_slug, creator_slug
+                    )
+                errors.add(str(caught.exception))
+        self.assertEqual(len(errors), 1, errors)

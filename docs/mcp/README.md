@@ -7,7 +7,7 @@ OpenContracts exposes a read-mostly [Model Context Protocol (MCP)](https://model
 **Endpoints**:
 - **Global** (all public corpuses, anonymous): `POST /mcp/` or `GET /mcp/`
 - **Authenticated** (public + your private resources): `POST /mcp/me/` or `GET /mcp/me/`
-- **Corpus-Scoped** (single corpus): `POST /mcp/corpus/{corpus_slug}/` or `GET /mcp/corpus/{corpus_slug}/`
+- **Corpus-Scoped** (single corpus): `POST /mcp/corpus/{creator_slug}/{corpus_slug}/` or `GET /mcp/corpus/{creator_slug}/{corpus_slug}/`
 - **SSE** (deprecated): `GET /sse/`, `POST /sse/messages/`
 
 **Scope**: `/mcp/` and `/mcp/corpus/...` expose public resources to anonymous
@@ -49,14 +49,44 @@ Add to `~/.config/Claude/claude_desktop_config.json`:
       "command": "npx",
       "args": [
         "mcp-remote",
-        "https://your-instance.com/mcp/corpus/my-corpus-slug/"
+        "https://your-instance.com/mcp/corpus/creator-slug/my-corpus-slug/"
       ]
     }
   }
 }
 ```
 
-> **Tip**: Corpus-scoped links are ideal for sharing with collaborators. They provide focused access to a specific corpus without needing to know the corpus slug.
+> **Tip**: Corpus-scoped links are ideal for sharing with collaborators. They provide focused access to a specific corpus without needing to know the corpus slug. The MCP button on a corpus page copies the link.
+
+---
+
+## Naming a Corpus
+
+A corpus slug is unique per creator only, so two users can each have a corpus
+with the same slug. Two slugs together name one corpus, as in the web app's
+`/c/{creator}/{corpus}` links. `list_public_corpuses` returns both for every
+corpus, as `slug` and `creator_slug`.
+
+| Where | One corpus | Corpus slug alone |
+|-------|------------|-------------------|
+| Scoped endpoint | `/mcp/corpus/{creator_slug}/{corpus_slug}/` | `/mcp/corpus/{corpus_slug}/` |
+| Global tools | `corpus_slug` and `creator_slug` | `corpus_slug` |
+| Resource URIs | `document://{creator_slug}/{corpus_slug}/{document_slug}` | `document://{corpus_slug}/{document_slug}` |
+| `GET /api/search/` | `corpus` and `creator` | `corpus` |
+
+The corpus slug alone keeps older links and clients working, as long as the
+caller can read only one corpus with that slug. If the caller can read several,
+the request fails with an error that lists the full form of each (HTTP `409` on
+the scoped endpoint and `/api/search/`). If the caller can read none, the answer
+is the same whether or not such a corpus exists.
+
+> **Share the full form.** A link with only the corpus slug leads each person to
+> the corpus with that slug that *they* can read. For someone without access to
+> yours, that can be another user's public corpus. `get_corpus_info` shows whose
+> corpus a link leads to, as `creator_slug`.
+
+The lookup is
+[`CorpusService.get_visible_by_slug`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/corpuses/services/corpus_service.py).
 
 ---
 
@@ -66,11 +96,12 @@ Add to `~/.config/Claude/claude_desktop_config.json`:
 
 Both endpoints advertise the same tools. Authentication determines which
 resources the caller can access; `create_thread_message` always requires an
-authenticated session.
+authenticated session. Every tool that takes a `corpus_slug` also takes an
+optional `creator_slug`; see [Naming a Corpus](#naming-a-corpus).
 
 | Tool | Description |
 |------|-------------|
-| `list_public_corpuses` | List visible corpuses (public for anonymous callers; also accessible private corpuses for authenticated callers), paginated and searchable |
+| `list_public_corpuses` | List visible corpuses (public for anonymous callers; also accessible private corpuses for authenticated callers) with their `slug` and `creator_slug`, paginated and searchable |
 | `get_corpus_memory` | Get a corpus's shared memory and the signed-in user's own notes (requires `corpus_slug`; see [Corpus memory](#corpus-memory)) |
 | `list_documents` | List documents in a corpus (requires `corpus_slug`) |
 | `get_document_text` | Get a bounded slice of extracted text (`char_offset`, `max_chars`) |
@@ -81,9 +112,9 @@ authenticated session.
 | `get_thread_messages` | Get messages in a thread (flat or hierarchical) |
 | `create_thread_message` | Post to a visible, unlocked thread; requires authentication, `corpus_slug`, `thread_id`, and `content`, with optional `parent_message_id` |
 
-### Corpus-Scoped Endpoint (`/mcp/corpus/{corpus_slug}/`)
+### Corpus-Scoped Endpoint (`/mcp/corpus/{creator_slug}/{corpus_slug}/`)
 
-When using a corpus-scoped endpoint, tools are simplified - no `corpus_slug` parameter needed:
+When using a corpus-scoped endpoint, tools are simplified - no `corpus_slug` or `creator_slug` parameter needed:
 
 | Tool | Description |
 |------|-------------|
@@ -167,10 +198,13 @@ Resources use URI patterns for direct access:
 
 | URI Pattern | Description |
 |-------------|-------------|
-| `corpus://{corpus_slug}` | Corpus metadata and document list |
-| `document://{corpus_slug}/{document_slug}` | Document with extracted text |
-| `annotation://{corpus_slug}/{document_slug}/{annotation_id}` | Specific annotation |
-| `thread://{corpus_slug}/threads/{thread_id}` | Thread with messages |
+| `corpus://{creator_slug}/{corpus_slug}` | Corpus metadata and document list |
+| `document://{creator_slug}/{corpus_slug}/{document_slug}` | Document with extracted text |
+| `annotation://{creator_slug}/{corpus_slug}/{document_slug}/{annotation_id}` | Specific annotation |
+| `thread://{creator_slug}/{corpus_slug}/threads/{thread_id}` | Thread with messages |
+
+Each pattern also works without `{creator_slug}/`; see
+[Naming a Corpus](#naming-a-corpus).
 
 ---
 
@@ -194,13 +228,13 @@ Scoped endpoints provide access to a single corpus. Perfect for sharing with col
 
 ```bash
 # Get corpus info (no corpus_slug needed in arguments)
-curl -X POST https://your-instance.com/mcp/corpus/my-corpus-slug/ \
+curl -X POST https://your-instance.com/mcp/corpus/creator-slug/my-corpus-slug/ \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "get_corpus_info", "arguments": {}}, "id": 1}'
 
 # Search within the scoped corpus
-curl -X POST https://your-instance.com/mcp/corpus/my-corpus-slug/ \
+curl -X POST https://your-instance.com/mcp/corpus/creator-slug/my-corpus-slug/ \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "search_corpus", "arguments": {"query": "indemnification clause"}}, "id": 2}'
@@ -257,6 +291,7 @@ python -m opencontractserver.mcp.server
     "name": "search_corpus",
     "arguments": {
       "corpus_slug": "my-corpus",
+      "creator_slug": "jane-doe",
       "query": "indemnification clause",
       "limit": 5
     }
@@ -272,7 +307,7 @@ python -m opencontractserver.mcp.server
   "jsonrpc": "2.0",
   "method": "resources/read",
   "params": {
-    "uri": "document://my-corpus/contract-2024"
+    "uri": "document://jane-doe/my-corpus/contract-2024"
   },
   "id": 3
 }
@@ -284,18 +319,19 @@ python -m opencontractserver.mcp.server
 
 HTTP requests are routed through ASGI to the global or corpus-scoped MCP
 server; SSE remains available for older clients, and stdio supports local
-use. Both servers advertise ten tools and four resource URI patterns.
+use. Both servers advertise ten tools and URI patterns for four kinds of
+resource.
 Handlers use the anonymous or authenticated user context for resource
 visibility checks.
 
 ### Scoped vs Global Endpoints
 
-| Aspect | Global (`/mcp/`) | Corpus-Scoped (`/mcp/corpus/{slug}/`) |
-|--------|------------------|---------------------------------------|
+| Aspect | Global (`/mcp/`) | Corpus-Scoped (`/mcp/corpus/{creator_slug}/{corpus_slug}/`) |
+|--------|------------------|--------------------------------------------------------------|
 | **Use Case** | Discover and explore all public corpuses | Share focused access to specific corpus |
-| **Tool Parameters** | Requires `corpus_slug` for most tools | `corpus_slug` auto-injected |
-| **Server Instance** | Single global server | One server per corpus (cached) |
-| **Shareable** | Yes, but requires knowing corpus slug | Yes, link contains the corpus |
+| **Tool Parameters** | Requires `corpus_slug` for most tools, with `creator_slug` | Both auto-injected |
+| **Server Instance** | Single global server | One server per corpus, cached by creator and corpus slug |
+| **Shareable** | Yes, but requires knowing the corpus | Yes, link contains the corpus |
 
 **Key files**:
 - `opencontractserver/mcp/server.py` - Server setup, ASGI app, URI parsing, transport handlers
@@ -327,10 +363,11 @@ Contract preserved from 1.x and pinned by `MCPSdkClientRoundTripTest`
   still consumes the per-tool rate-limit bucket and records telemetry.
 - Exceptions escaping a dispatcher (unknown tool, rate limit) become `isError`
   results, never transport errors. Django `PermissionDenied` /
-  `ValidationError` / `DoesNotExist` are structured `{"error": ...}` payloads.
+  `ValidationError` / `DoesNotExist` and `AmbiguousCorpusSlug` are structured
+  `{"error": ...}` payloads.
 - `resources/read` returns `application/json` text contents; a URI the caller
-  cannot resolve (unknown pattern, invisible corpus) is a JSON-RPC
-  `INVALID_PARAMS` error carrying the message.
+  cannot resolve (unknown pattern, invisible corpus, ambiguous corpus slug) is a
+  JSON-RPC `INVALID_PARAMS` error carrying the message.
 
 ---
 
@@ -388,7 +425,9 @@ must validate here:
   authenticated callers see only resources they own or are shared on
 - **Identifiers**: corpuses and documents use URL-safe slugs; annotations,
   relationships, threads, and messages also expose numeric identifiers.
-  Knowing an identifier does not bypass the relevant visibility checks.
+  Knowing an identifier does not bypass the relevant visibility checks. A corpus
+  slug is looked up only among the corpuses the caller can read, so an error
+  never reveals that a hidden corpus uses it.
 - **Personal notes**: only `get_corpus_memory` returns a user's notes on a
   corpus, only to a session with that user's valid token, and only while that
   user can read the corpus. No argument names another user.

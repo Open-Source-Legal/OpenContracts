@@ -2,7 +2,8 @@
 
 ``CorpusService`` owns operations on the :class:`Corpus` row itself —
 deletion, visibility changes, markdown-description versioning, the
-create-time creator-permission grant, and the update-time embedder guard.
+create-time creator-permission grant, and the update-time embedder guard. It
+also owns the lookup of a corpus by its slugs (``get_visible_by_slug``).
 This closes the design-doc §3 Problem 3 gap: corpus *contents* had a service
 (:mod:`opencontractserver.corpuses.services.corpus_documents` and siblings)
 but the corpus *row* had none, so its business logic lived inline in
@@ -21,12 +22,17 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import MultipleObjectsReturned, ValidationError
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
 
+from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.shared.slug_utils import (
+    format_corpus_address,
+    parse_corpus_address,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -34,8 +40,29 @@ if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
     from opencontractserver.users.models import User
+    from opencontractserver.users.types import UserOrAnonymous
 
 logger = logging.getLogger(__name__)
+
+
+class AmbiguousCorpusSlug(MultipleObjectsReturned):
+    """A slug given without a creator matches several corpuses the caller can read.
+
+    The message names only those corpuses. It never hints at a corpus that has
+    the same slug and that the caller cannot read.
+    """
+
+    def __init__(self, corpus_slug: str, creator_slugs: list[str | None]) -> None:
+        listed = [
+            format_corpus_address(corpus_slug, creator_slug)
+            for creator_slug in creator_slugs[:MAX_AMBIGUOUS_CORPUSES_LISTED]
+        ]
+        if len(creator_slugs) > MAX_AMBIGUOUS_CORPUSES_LISTED:
+            listed.append("and others")
+        super().__init__(
+            f"More than one corpus you can access has the slug '{corpus_slug}'. "
+            f"Name its creator too, as creator_slug/corpus_slug: {', '.join(listed)}"
+        )
 
 
 class CorpusService(BaseService):
@@ -43,8 +70,52 @@ class CorpusService(BaseService):
 
     Read access to corpora stays on the Tier-0 manager
     (``Corpus.objects.visible_to_user`` / ``get_for_user_or_none``); this
-    service owns the *write* surface of the corpus row.
+    service owns the *write* surface of the corpus row, and the one lookup by
+    slug, because a corpus slug alone does not identify a corpus.
     """
+
+    @classmethod
+    def get_visible_by_slug(
+        cls,
+        user: UserOrAnonymous,
+        corpus_slug: str,
+        creator_slug: str | None = None,
+    ) -> Corpus:
+        """The one corpus with these slugs that ``user`` can read.
+
+        Corpus slugs are unique per creator, so ``corpus_slug`` with
+        ``creator_slug`` names at most one corpus. Without ``creator_slug`` (or
+        with an empty one) the slug must match a single corpus among those
+        ``user`` can read.
+
+        Raises:
+            Corpus.DoesNotExist: No readable corpus matches. The same error
+                whether the corpus or its creator is missing or the corpus is
+                private.
+            AmbiguousCorpusSlug: ``creator_slug`` was left out and several
+                readable corpuses match.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        matches = cls.filter_visible(Corpus, user).filter(slug=corpus_slug)
+        if creator_slug:
+            matches = matches.filter(creator__slug=creator_slug)
+        # One more than an error lists, to tell whether there are others.
+        found = list(
+            matches.order_by("creator__slug")[: MAX_AMBIGUOUS_CORPUSES_LISTED + 1]
+        )
+        if not found:
+            raise Corpus.DoesNotExist("Corpus matching query does not exist.")
+        if len(found) > 1:
+            raise AmbiguousCorpusSlug(corpus_slug, [c.creator.slug for c in found])
+        return found[0]
+
+    @classmethod
+    def get_visible_by_address(
+        cls, user: UserOrAnonymous, corpus_address: str
+    ) -> Corpus:
+        """``get_visible_by_slug`` for a ``{creator_slug}/{corpus_slug}`` address."""
+        return cls.get_visible_by_slug(user, *parse_corpus_address(corpus_address))
 
     @classmethod
     def update_description(
