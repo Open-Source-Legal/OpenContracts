@@ -490,6 +490,14 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
         error = json.loads(await socket.receive_from(timeout=10))
         self.assertEqual(error["data"]["error"], "Malformed JSON payload.")
 
+        # Valid JSON can also fail during admission or in a background turn.
+        # Both paths must return an error and keep the socket usable.
+        for payload in (None, {"query": None}):
+            await socket.send_json_to(payload)
+            error = await socket.receive_json_from(timeout=10)
+            self.assertEqual(error["type"], "SYNC_CONTENT")
+            self.assertTrue(error["data"]["error"])
+
         await socket.send_json_to({"query": "Hello"})
         await self._receive(socket, "ASYNC_FINISH")
         await socket.disconnect()

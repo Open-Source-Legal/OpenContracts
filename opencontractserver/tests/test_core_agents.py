@@ -2,6 +2,8 @@
 Tests for core agent components: AgentConfig, Contexts, and CoreConversationManager.
 """
 
+import asyncio
+from contextlib import aclosing
 from unittest.mock import MagicMock, patch
 
 from asgiref.sync import sync_to_async
@@ -18,15 +20,19 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import (
     AgentConfig,
+    ApprovalNeededEvent,
     ContentEvent,
     CoreAgentBase,
     CoreConversationManager,
     CoreCorpusAgentFactory,
     CoreDocumentAgentFactory,
     DocumentAgentContext,
+    ErrorEvent,
     FinalEvent,
+    MessageState,
     get_default_config,
 )
+from opencontractserver.llms.exceptions import ToolConfirmationRequired
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
 )
@@ -433,6 +439,74 @@ class TestCoreConversationManager(TestCoreAgentComponentsSetup):
         message = await ChatMessage.objects.aget(id=msg_id)
         self.assertEqual(message.data["model_name"], "claude-3-opus")
         self.assertEqual(message.data["error"], "Something went wrong")
+
+    async def test_cancellation_while_waiting_for_placeholder_id(self):
+        """A worker may commit the insert after the caller has been cancelled."""
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class SlowInsertAgent(CoreAgentBase):
+            async def create_placeholder_message(self, msg_type="LLM"):
+                started.set()
+                await finish.wait()
+                return await super().create_placeholder_message(msg_type)
+
+        config = AgentConfig(user_id=self.user.id)
+        manager = CoreConversationManager(self.conversation1, self.user.id, config)
+        agent = SlowInsertAgent(config, manager)
+        async with aclosing(agent.stream("Question")) as stream:
+            turn = asyncio.create_task(anext(stream))
+            await asyncio.wait_for(started.wait(), timeout=5)
+            turn.cancel()
+            finish.set()
+            with self.assertRaises(asyncio.CancelledError):
+                await turn
+
+        message = await ChatMessage.objects.aget(
+            conversation=self.conversation1, msg_type="LLM"
+        )
+        self.assertEqual(message.state, MessageState.CANCELLED)
+        self.assertEqual(message.data["state"], MessageState.CANCELLED)
+
+    async def test_closing_stream_after_error_preserves_failure(self):
+        """Closing on an error event must not cancel an already failed reply."""
+
+        class FailingAgent(CoreAgentBase):
+            async def _stream_raw(self, message, **kwargs):
+                yield ContentEvent(content="Partial answer")
+                raise RuntimeError("Model unavailable")
+
+        config = AgentConfig(user_id=self.user.id, stream_update_freq=1)
+        manager = CoreConversationManager(self.conversation1, self.user.id, config)
+        agent = FailingAgent(config, manager)
+        async with aclosing(agent.stream("Question")) as stream:
+            await anext(stream)
+            failure = await anext(stream)
+            self.assertIsInstance(failure, ErrorEvent)
+
+        message = await ChatMessage.objects.aget(pk=failure.llm_message_id)
+        self.assertEqual(message.state, MessageState.ERROR)
+        self.assertEqual(message.data["state"], MessageState.ERROR)
+        self.assertEqual(message.data["error"], "Model unavailable")
+
+    async def test_closing_stream_at_approval_preserves_pending_tool(self):
+        class PausingAgent(CoreAgentBase):
+            async def _stream_raw(self, message, **kwargs):
+                yield ContentEvent(content="I need permission")
+                raise ToolConfirmationRequired("file_document", tool_call_id="call-1")
+
+        config = AgentConfig(user_id=self.user.id)
+        manager = CoreConversationManager(self.conversation1, self.user.id, config)
+        agent = PausingAgent(config, manager)
+        async with aclosing(agent.stream("File this")) as stream:
+            await anext(stream)
+            approval = await anext(stream)
+            self.assertIsInstance(approval, ApprovalNeededEvent)
+
+        message = await ChatMessage.objects.aget(pk=approval.llm_message_id)
+        self.assertEqual(message.data["state"], MessageState.AWAITING_APPROVAL)
+        self.assertEqual(message.data["pending_tool_call"]["tool_call_id"], "call-1")
+        self.assertNotIn("cancelled_at", message.data)
 
     async def test_cancellation_after_final_save_preserves_answer(self):
         config = AgentConfig(user_id=self.user.id)
