@@ -12,7 +12,7 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
-    "@floating-ui/dom": "^1.6.0",
+    "@floating-ui/dom": "^1.8.1",
     "@hello-pangea/dnd": "^18.0.1",
     "@os-legal/caml": "0.1.2",
     "@os-legal/caml-react": "0.1.2",
