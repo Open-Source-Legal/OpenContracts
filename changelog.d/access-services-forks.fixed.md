@@ -1,0 +1,1 @@
+- **Forks outlive their source and start private.** Deleting a corpus used to delete every fork of it, because `Corpus.parent` cascaded. Migration `corpuses/0062` changes it to `SET_NULL`. A fork also took over the public flag of its source; it now starts private and its owner decides (`opencontractserver/utils/corpus_forking.py`, `docs/architecture/corpus_forking.md`).

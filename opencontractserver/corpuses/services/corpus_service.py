@@ -25,7 +25,9 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Case, When
 from django.db.models.deletion import ProtectedError
+from django.utils import timezone
 
+from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -385,6 +387,56 @@ class CorpusService(BaseService):
         corpus.save(update_fields=["is_public"])
         cls.log_action("Made private", corpus, user)
         return ServiceResult.success("Corpus is now private")
+
+    @classmethod
+    def create_fork(
+        cls,
+        user: User,
+        source: Corpus,
+        *,
+        preferred_embedder: str | None = None,
+        request: Any = None,
+    ) -> Corpus:
+        """Create the locked, empty corpus that ``fork_corpus`` then fills.
+
+        The fork takes over the source's settings, not its standing: it starts
+        private, with no votes, no lock, and none of the rows that belong to
+        the source alone. Its owner publishes it like any other corpus.
+        Callers MUST have already gated READ on ``source``.
+        """
+        from opencontractserver.agents.models import AgentConfiguration
+        from opencontractserver.corpuses.models import Corpus
+
+        fork = Corpus.objects.get(pk=source.pk)
+        fork.pk = None
+        fork.slug = ""  # ``save`` generates a new one.
+        fork.title = f"{FORK_TITLE_PREFIX}{fork.title}"
+        fork.creator = user
+        fork.parent_id = source.pk
+        fork.is_public = False
+        fork.is_personal = False
+        fork.user_lock = None
+        fork.error = False
+        fork.upvote_count = fork.downvote_count = fork.score = 0
+        fork.created = timezone.now()
+        fork.readme_caml_document = None
+        fork.memory_document = None
+        if (
+            fork.default_agent is not None
+            and fork.default_agent.scope != AgentConfiguration.SCOPE_GLOBAL
+        ):
+            fork.default_agent = None
+        if preferred_embedder:
+            fork.preferred_embedder = preferred_embedder
+        # Shown as loading until ``fork_corpus`` has copied the contents.
+        fork.backend_lock = True
+        fork.save()
+        set_permissions_for_obj_to_user(
+            user, fork, [PermissionTypes.CRUD], request=request
+        )
+        # The saved row names the source's set until the task installs a copy.
+        fork.label_set = None
+        return fork
 
     @classmethod
     def assert_embedder_change_allowed(
