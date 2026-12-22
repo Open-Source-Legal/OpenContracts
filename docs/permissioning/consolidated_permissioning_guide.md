@@ -1246,6 +1246,9 @@ User profiles have a `is_profile_public` boolean field that controls visibility:
 3. **Private Profiles** (`is_profile_public=False`): Only visible via corpus membership with > READ permission
 4. **Inactive Users** (`is_active=False`): Never visible through the app (incl. to superusers, scoped admin access 2026-05) — reachable only via the Django admin site
 5. **Anonymous Users**: Can only see public profiles
+
+Attribution (`creator`, `createdBy`) identifies the user by display name and slug. Their remaining profile fields follow the rules above, and staff flags and preferences are shown to the user themselves only (`config/graphql/user_types.py`).
+
 6. **Superusers (scoped admin access, 2026-05)**: computed like a normal user — they see private profiles ONLY via the same shared-corpus-membership rule as anyone else; there is **no** `UserProfileManager` superuser bypass. Admin/moderation surfaces that legitimately need to reach a private-profile user (e.g. badge awarding) **authorize the action first and then resolve the target with a direct, unfiltered lookup** (`User.objects.filter(pk=..., is_active=True)`) rather than relying on profile visibility. Auditing arbitrary profiles is done via the Django admin site.
 
 **Corpus Membership Visibility:**

@@ -1,11 +1,17 @@
 """What each query returns to a viewer, down to the individual field."""
 
+from unittest.mock import patch
+
+from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from django.core.management import call_command
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, Note
+from opencontractserver.badges.models import Badge, UserBadge
+from opencontractserver.conversations.models import UserReputation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import PipelineSettings
 from opencontractserver.tests.helpers import execute_as
@@ -118,6 +124,122 @@ class SortKeyTests(ReadSurfaceCase):
         self.assertEqual(self.texts(query, "title", "title"), ["A", "B"])
         for key in ("creator__email", "-creator__email"):
             self.assertEqual(self.texts(query, key, "title"), ["B", "A"])
+
+
+class ProfileFieldTests(ReadSurfaceCase):
+    QUERY = """query ($id: ID!, $other: ID!) {
+        corpus(id: $id) { creator {
+            slug isSuperuser isStaff dateJoined cookieConsentAccepted
+            cookieConsentDate dismissedGettingStarted
+            profileHeadline profileAboutMarkdown profileLinksMarkdown
+            reputationForCorpus(corpusId: $other)
+        } }
+    }"""
+
+    def setUp(self):
+        super().setUp()
+        self.other = Corpus.objects.create(title="Private", creator=self.owner)
+        UserReputation.objects.create(
+            user=self.owner, corpus=self.other, reputation_score=7, creator=self.owner
+        )
+        User.objects.filter(pk=self.owner.pk).update(
+            profile_headline="Counsel",
+            profile_about_markdown="bio",
+            profile_links_markdown="links",
+            is_staff=True,
+            is_superuser=True,
+            cookie_consent_accepted=True,
+            cookie_consent_date=timezone.now(),
+            dismissed_getting_started=True,
+            is_profile_public=False,
+        )
+        self.owner.refresh_from_db()
+
+    def creator(self, user):
+        return execute_as(
+            user,
+            self.QUERY,
+            id=self.corpus_id,
+            other=to_global_id("CorpusType", self.other.pk),
+        )["corpus"]["creator"]
+
+    def test_naming_a_creator_does_not_open_a_private_profile(self):
+        for user in (self.reader, AnonymousUser()):
+            with self.subTest(user=user):
+                self.assertEqual(
+                    self.creator(user),
+                    {
+                        "slug": self.owner.slug,
+                        "isSuperuser": False,
+                        "isStaff": False,
+                        "dateJoined": None,
+                        "cookieConsentAccepted": False,
+                        "cookieConsentDate": None,
+                        "dismissedGettingStarted": False,
+                        "profileHeadline": "",
+                        "profileAboutMarkdown": "",
+                        "profileLinksMarkdown": "",
+                        "reputationForCorpus": 0,
+                    },
+                )
+
+    def test_public_profile_is_readable_but_account_details_are_not(self):
+        User.objects.filter(pk=self.owner.pk).update(is_profile_public=True)
+        shown = self.creator(self.reader)
+        self.assertEqual(shown["profileHeadline"], "Counsel")
+        self.assertIsNotNone(shown["dateJoined"])
+        self.assertFalse(shown["isSuperuser"] or shown["isStaff"])
+
+    def test_owner_sees_everything(self):
+        shown = self.creator(self.owner)
+        self.assertEqual(shown["profileAboutMarkdown"], "bio")
+        self.assertEqual(shown["reputationForCorpus"], 7)
+        self.assertIsNotNone(shown["cookieConsentDate"])
+        self.assertTrue(shown["dismissedGettingStarted"])
+        self.assertTrue(
+            shown["isSuperuser"] and shown["isStaff"] and shown["cookieConsentAccepted"]
+        )
+
+    def test_leaderboards_list_visible_profiles(self):
+        for corpus in (None, self.corpus):
+            UserReputation.objects.create(
+                user=self.owner, corpus=corpus, reputation_score=7, creator=self.owner
+            )
+        query = """query ($id: ID!) {
+            globalLeaderboard { slug } corpusLeaderboard(corpusId: $id) { slug }
+        }"""
+        for user, count in ((self.reader, 0), (self.owner, 1)):
+            boards = execute_as(user, query, id=self.corpus_id)
+            self.assertEqual([len(board) for board in boards.values()], [count] * 2)
+
+
+class BadgeStatisticsTests(ReadSurfaceCase):
+    def test_statistics_cover_badges_the_viewer_can_see(self):
+        private = Corpus.objects.create(title="Private", creator=self.owner)
+        for name, corpus in (("Welcome", None), ("Private team", private)):
+            badge = Badge.objects.create(
+                name=name,
+                description=name,
+                icon="Star",
+                badge_type="CORPUS" if corpus else "GLOBAL",
+                corpus=corpus,
+                creator=self.owner,
+            )
+            UserBadge.objects.create(user=self.owner, badge=badge, corpus=corpus)
+        query = """{ communityStats {
+            totalBadgesAwarded badgeDistribution { badge { name } }
+        } }"""
+        for user, names in (
+            (self.owner, {"Welcome", "Private team"}),
+            (self.reader, {"Welcome"}),
+            (AnonymousUser(), {"Welcome"}),
+        ):
+            with self.subTest(user=user):
+                stats = execute_as(user, query)["communityStats"]
+                self.assertEqual(stats["totalBadgesAwarded"], len(names))
+                self.assertEqual(
+                    {row["badge"]["name"] for row in stats["badgeDistribution"]}, names
+                )
 
 
 class PipelineSettingsTests(ReadSurfaceCase):
@@ -255,3 +377,20 @@ class PipelineSettingsTests(ReadSurfaceCase):
             settings.get_secrets(),
             {PARSER: {"api_key": self.KEY}, "tool:web": {"k": "v"}},
         )
+
+
+class RequestCacheTests(ReadSurfaceCase):
+    def test_profile_visibility_is_asked_once_per_user(self):
+        for title in ("One", "Two", "Three"):
+            Corpus.objects.create(title=title, creator=self.owner, is_public=True)
+        from opencontractserver.users.services import UserService
+
+        with patch.object(
+            UserService, "get_visible_users", wraps=UserService.get_visible_users
+        ) as visible:
+            data = execute_as(
+                self.reader,
+                "{ corpuses { edges { node { creator { profileHeadline } } } } }",
+            )
+        self.assertGreaterEqual(len(data["corpuses"]["edges"]), 4)
+        self.assertEqual(visible.call_count, 1)

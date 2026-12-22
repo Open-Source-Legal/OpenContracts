@@ -1,4 +1,6 @@
 - **More read paths go through the services.**
+  - Leaderboards, badges and reputation follow profile and corpus visibility (`config/graphql/social_queries.py`, `badges/services/badge_service.py`).
+  - `UserType`: headline, about, links and `dateJoined` follow the profile's visibility, and `dateJoined` is now nullable. `isStaff`, `isSuperuser` and the preference fields report the viewer's own values only.
   - `pipelineSettings` masks sensitive entries in `parserKwargs` and `componentSettings`, and `updatePipelineSettings` accepts them back (`config/graphql/pipeline_types.py::pipeline_settings_payload`).
   - API keys in `parser_kwargs` move to the encrypted component secrets the next time the settings are saved or `migrate_pipeline_settings` runs (`documents/models.py::PipelineSettings.store_parser_credentials`). Parsers still receive them, and a stored key is kept unless `updatePipelineSettings` or `--sync-preferences --force` replaces it.
   - List fields sort by the fields they document. Other `orderBy` values fall back to the default order (`config/graphql/_util.py::ordered`).
