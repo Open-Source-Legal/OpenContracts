@@ -1,13 +1,14 @@
 import inspect
 import logging
 from functools import lru_cache
-from typing import Optional
+from typing import Callable, Optional
 
 from celery import chord, group, shared_task
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
+from opencontractserver.constants.extracts import EXTRACT_TASK_MODULE
 from opencontractserver.documents.models import DocumentAnalysisRow
 from opencontractserver.extracts.models import Datacell, Extract
 from opencontractserver.extracts.services import ExtractService
@@ -24,7 +25,7 @@ from opencontractserver.shared.services.authorization.sources import (
     fieldset_details,
 )
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.celery_tasks import get_task_by_name
+from opencontractserver.utils.celery_tasks import get_extract_task_by_name
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 logger = logging.getLogger(__name__)
@@ -47,6 +48,21 @@ def _task_accepts_kwarg(task_func, kwarg_name: str) -> bool:
         if param.kind == inspect.Parameter.VAR_KEYWORD:
             return True
     return False
+
+
+def task_for_cell(cell: Datacell) -> Optional[Callable]:
+    """The task that fills ``cell``. Without one the cell fails and says why."""
+    task_name = cell.column.task_name
+    task = get_extract_task_by_name(task_name)
+    if task is None:
+        logger.error(f"Task {task_name} not found for column {cell.column_id}")
+        cell.failed = timezone.now()
+        cell.stacktrace = (
+            f"Task {task_name} is not a registered extract task. "
+            f"Extract tasks are defined in {EXTRACT_TASK_MODULE}."
+        )
+        cell.save(update_fields=["failed", "stacktrace", "modified"])
+    return task
 
 
 @shared_task
@@ -204,12 +220,8 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
                 # Add data cell to tracking
                 row_results.data.add(cell)
 
-                # Get the task function dynamically based on the column's task_name
-                task_func = get_task_by_name(column.task_name)
+                task_func = task_for_cell(cell)
                 if task_func is None:
-                    logger.error(
-                        f"Task {column.task_name} not found for column {column.id}"
-                    )
                     continue
 
                 logger.info(
