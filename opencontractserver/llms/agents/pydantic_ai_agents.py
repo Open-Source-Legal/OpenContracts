@@ -102,9 +102,7 @@ from opencontractserver.llms.tools.tool_factory import (
 from opencontractserver.llms.vector_stores.pydantic_ai_vector_stores import (
     PydanticAIAnnotationVectorStore,
 )
-from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.embeddings import aget_embedder
 from opencontractserver.utils.llm import is_anthropic_model
 from opencontractserver.utils.prompt_sanitization import (
@@ -112,11 +110,7 @@ from opencontractserver.utils.prompt_sanitization import (
     fence_user_content,
     warn_if_content_large,
 )
-from opencontractserver.utils.tools import (
-    as_core_tool,
-    deduplicate_tools,
-    get_tool_name,
-)
+from opencontractserver.utils.tools import deduplicate_tools, get_tool_name
 
 from .pydantic_ai_factory import make_pydantic_ai_agent
 from .timeline_schema import TimelineEntry
@@ -3030,13 +3024,6 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
             )
 
         effective_tools = _tools_in_scope(effective_tools, kwargs.get("run_scope"))
-        # Calling these without UPDATE on the corpus ends the turn with an error.
-        if context.corpus is not None and not await sync_to_async(BaseService.user_has)(
-            context.corpus, config.user_id, PermissionTypes.UPDATE
-        ):
-            effective_tools = [
-                tool for tool in effective_tools if not as_core_tool(tool).writes_corpus
-            ]
         tool_names = [get_tool_name(t) for t in effective_tools]
         logger.info(
             "Creating pydantic-ai agent: model=%s, tools=%s",
