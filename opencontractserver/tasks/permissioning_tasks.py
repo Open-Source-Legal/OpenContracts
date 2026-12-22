@@ -9,13 +9,15 @@ from opencontractserver.utils.sharing import (
 
 
 @celery_app.task()
-def make_corpus_public_task(corpus_id: str | int) -> MakePublicReturnType:
+def make_corpus_public_task(
+    corpus_id: str | int, publisher_id: int | None = None
+) -> MakePublicReturnType:
     """
     Async celery wrapper for the logic to make a corpus public... This
     is necessary because we can't guarantee the size of a corpus and it's very possible
     it'll be so large that it will cause an http timeout or take a long, long time.
     """
-    return make_corpus_public(corpus_id)
+    return make_corpus_public(corpus_id, publisher_id)
 
 
 @celery_app.task()

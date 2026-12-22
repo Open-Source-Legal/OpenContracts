@@ -212,7 +212,7 @@ export const CorpusSettings: React.FC<CorpusSettingsProps> = ({ corpus }) => {
       setPublicDraft(Boolean(corpus.isPublic));
       toast.error(err.message);
     },
-    update: (cache, { data }) => {
+    update: (cache, { data }, { variables }) => {
       if (data?.setCorpusVisibility?.ok && corpus.id) {
         const cacheId = cache.identify({
           __typename: "CorpusType",
@@ -222,7 +222,7 @@ export const CorpusSettings: React.FC<CorpusSettingsProps> = ({ corpus }) => {
           cache.modify({
             id: cacheId,
             fields: {
-              isPublic: () => publicDraft,
+              isPublic: () => Boolean(variables?.isPublic),
             },
           });
         }
@@ -292,25 +292,26 @@ export const CorpusSettings: React.FC<CorpusSettingsProps> = ({ corpus }) => {
     }
   };
 
-  // Handle visibility/slug save
-  const handleVisibilitySlugSave = () => {
+  // Publishing locks the corpus, so the slug has to be saved first.
+  const handleVisibilitySlugSave = async () => {
     const visibilityChanged = publicDraft !== Boolean(corpus.isPublic);
     const slugChanged = slugDraft !== originalSlug;
+
+    if (canUpdate && slugChanged) {
+      const { data } = await updateCorpusMutation({
+        variables: {
+          id: corpus.id,
+          slug: slugDraft || undefined,
+        },
+      });
+      if (!data?.updateCorpus?.ok) return;
+    }
 
     if (canChangeVisibility && visibilityChanged) {
       setCorpusVisibility({
         variables: {
           corpusId: corpus.id,
           isPublic: publicDraft,
-        },
-      });
-    }
-
-    if (canUpdate && slugChanged) {
-      updateCorpusMutation({
-        variables: {
-          id: corpus.id,
-          slug: slugDraft || undefined,
         },
       });
     }

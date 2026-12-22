@@ -203,6 +203,13 @@ class CallbackTests(RunCase):
         self.assertEqual(self.report(token), (200, True))
         self.assertEqual(self.report(token), (403, False))
 
+    def test_one_of_two_simultaneous_reports_redeems_the_token(self):
+        token = self.analysis.rotate_callback_token()
+        first, second = (Analysis.objects.get(pk=self.analysis.pk) for _ in range(2))
+        self.assertFalse(first.redeem_callback_token("guess"))
+        self.assertTrue(first.redeem_callback_token(token))
+        self.assertFalse(second.redeem_callback_token(token))
+
     def test_a_failed_save_leaves_the_token_for_a_second_try(self):
         token = self.analysis.rotate_callback_token()
         with patch.object(Analysis, "save", side_effect=OSError("storage is down")):
@@ -260,6 +267,25 @@ class CallbackTests(RunCase):
         self.assertIn("bad labels", self.analysis.import_log or "")
         self.assertEqual(self.analysis.status, JobStatus.COMPLETED)
         self.assertEqual(self.report(token), (403, False))
+
+    def test_annotations_that_cannot_be_imported_are_logged(self):
+        entry = {"doc_labels": ["7"], "labelled_text": [{"annotationLabel": "8"}]}
+        results: Any = {
+            **self.RESULTS,
+            "annotated_docs": {str(self.document.pk): entry},
+        }
+        Analysis.objects.filter(pk=self.analysis.pk).update(import_log="Started")
+        with patch(
+            "opencontractserver.utils.analyzer.install_labels_for_analyzer",
+            return_value={},
+        ):
+            import_annotations_from_analysis(self.analysis.pk, self.owner.pk, results)
+        self.analysis.refresh_from_db()
+        started, document_label, span = (self.analysis.import_log or "").split("\n")
+        self.assertEqual(started, "Started")
+        self.assertIn("failed to import doc annotation 7", document_label)
+        self.assertIn("failed to import span annotation", span)
+        self.assertFalse(Annotation.objects.filter(analysis=self.analysis).exists())
 
     def test_results_are_kept_for_submitted_documents_only(self):
         other = self.text_document("Unrelated")

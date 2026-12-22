@@ -16,7 +16,11 @@ from opencontractserver.constants.document_processing import (
     CAML_ARTICLE_TITLE,
     MARKDOWN_MIME_TYPE,
 )
-from opencontractserver.conversations.models import UserReputation
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    UserReputation,
+)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import (
     CorpusService,
@@ -141,6 +145,31 @@ class SortKeyTests(ReadSurfaceCase):
         for key in ("creator__email", "-creator__email"):
             self.assertEqual(self.texts(query, key, "title"), ["B", "A"])
 
+    def test_messages_sort_by_offered_columns_only(self):
+        thread = Conversation.objects.create(
+            title="Rent", creator=self.owner, chat_with_corpus=self.corpus
+        )
+        for content, creator in (("first", self.reader), ("second", self.owner)):
+            ChatMessage.objects.create(
+                conversation=thread, creator=creator, content=content, msg_type="HUMAN"
+            )
+        for order, expected in (
+            ("created_at", ["first", "second"]),
+            ("-created_at", ["second", "first"]),
+            ("creator__email", ["first", "second"]),
+            ("-creator__email", ["first", "second"]),
+        ):
+            with self.subTest(order=order):
+                rows = execute_as(
+                    self.owner,
+                    """query ($id: ID!, $order: String) {
+                        chatMessages(conversationId: $id, orderBy: $order) { content }
+                    }""",
+                    id=to_global_id("ConversationType", thread.pk),
+                    order=order,
+                )["chatMessages"]
+                self.assertEqual([row["content"] for row in rows], expected)
+
 
 class TrashTests(ReadSurfaceCase):
     QUERY = """query ($id: ID!) {
@@ -188,6 +217,22 @@ class TrashTests(ReadSurfaceCase):
             self.assertIn("1 document(s) stay in the trash", result["message"])
         self.assertFalse(Document.objects.filter(pk=self.document.pk).exists())
         self.assertEqual(self.listed(self.reader), 1)
+
+    def test_emptying_names_the_first_failures_and_counts_the_rest(self):
+        for number in range(4):
+            document = self.upload(path=f"/{number}.txt")
+            self.corpus.remove_document(document=document, user=self.owner)
+        with patch(
+            "opencontractserver.documents.versioning.permanently_delete_document",
+            side_effect=[(True, "")] + [(False, "in use")] * 4,
+        ):
+            deleted, message = DocumentLifecycleService.empty_trash(
+                self.owner, self.corpus
+            )
+        self.assertEqual(deleted, 1)
+        self.assertIn("Deleted 1 documents with 4 errors", message)
+        self.assertEqual(message.count("in use"), 3)
+        self.assertTrue(message.endswith("(and 1 more)"), message)
 
 
 class DescriptionHistoryTests(ReadSurfaceCase):
@@ -503,6 +548,16 @@ class PipelineSettingsTests(ReadSurfaceCase):
             settings.get_secrets(),
             {PARSER: {"api_key": self.KEY}, "tool:web": {"k": "v"}},
         )
+
+    def test_damaged_secrets_are_not_replaced(self):
+        PipelineSettings.get_instance()
+        PipelineSettings.objects.update(encrypted_secrets=b"cut off")
+        PipelineSettings.clear_cache()
+        with self.configured():
+            settings = self.sync("--force")
+        self.assertEqual(bytes(settings.encrypted_secrets), b"cut off")
+        self.assertEqual(settings.get_secrets(), {})
+        self.assertEqual(settings.get_parser_kwargs(PARSER)["api_key"], self.KEY)
 
 
 class RequestCacheTests(ReadSurfaceCase):

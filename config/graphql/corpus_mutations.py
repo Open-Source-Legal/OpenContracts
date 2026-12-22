@@ -560,12 +560,7 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
         )
 
     # Atomically lock the corpus to prevent concurrent re-embed operations.
-    # Uses UPDATE ... WHERE to avoid TOCTOU race conditions.
-    locked = Corpus.objects.filter(pk=corpus.pk, backend_lock=False).update(
-        backend_lock=True, modified=timezone.now()
-    )
-
-    if locked == 0:
+    if not CorpusService.claim_lock(corpus.pk):
         return payload_cls(
             ok=False,
             message="Corpus is currently locked by another operation. "

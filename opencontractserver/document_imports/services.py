@@ -198,6 +198,24 @@ def _resolve_corpus_for_edit(user, corpus_id: Any) -> tuple[Corpus | None, str |
     return corpus, None
 
 
+def _publication_error(
+    user, corpus: Corpus, make_public: bool, access_token=None
+) -> str | None:
+    """Why this import may not make its documents public, or ``None`` if it may.
+
+    A worker token adds documents. It does not carry its issuer's right to
+    publish them.
+    """
+    # Deferred for the same reason as FolderCRUDService below.
+    from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
+
+    if not make_public:
+        return None
+    if access_token is not None and not corpus.is_public:
+        return CorpusVisibilityService.PUBLISH_DENIED
+    return CorpusVisibilityService.publish_error(user, corpus) or None
+
+
 def _resolve_corpus_for_access_token(
     access_token, requested_corpus_id: Any
 ) -> tuple[Corpus | None, str | None]:
@@ -455,6 +473,10 @@ def import_document_for_user(
         corpus = Corpus.get_or_create_personal_corpus(user)
         effective_user = user
 
+    publication_error = _publication_error(user, corpus, make_public, access_token)
+    if publication_error:
+        return ImportResult(document=None, error=publication_error)
+
     # Folder placement: a POSIX path (``add_to_folder_path``) creates/reuses the
     # nested folder via the same helper the zip importer uses; otherwise an
     # existing folder id (``add_to_folder_id``) is resolved as before.
@@ -579,6 +601,9 @@ def import_documents_zip_for_user(
         corpus, corpus_error = _resolve_corpus_for_edit(user, add_to_corpus_id)
         if corpus is None:
             return ZipImportResult(job_id=None, error=corpus_error)
+        publication_error = _publication_error(user, corpus, make_public)
+        if publication_error:
+            return ZipImportResult(job_id=None, error=publication_error)
         corpus_id = corpus.id
 
     # IDOR protection: bind this job_id to the requesting user so the
@@ -696,6 +721,10 @@ def import_zip_to_corpus_for_user(
         if corpus is None:
             return ZipImportResult(job_id=None, error=corpus_error)
         effective_user = user
+
+    publication_error = _publication_error(user, corpus, make_public, access_token)
+    if publication_error:
+        return ZipImportResult(job_id=None, error=publication_error)
 
     target_folder_pk: int | None = None
     if target_folder_id is not None:
@@ -979,7 +1008,7 @@ def _check_bulk_upload_allowed(user) -> None:
         )
 
 
-def _gate_chunked_corpus(corpus_ref, *, user, access_token) -> None:
+def _gate_chunked_corpus(corpus_ref, *, user, access_token, make_public=False) -> None:
     """Fast-fail corpus permission gate for a chunked-upload ``start``.
 
     A worker token is self-authorizing: validate the requested corpus against
@@ -1000,9 +1029,13 @@ def _gate_chunked_corpus(corpus_ref, *, user, access_token) -> None:
         # enforced at complete time, not here.
         return
     if access_token is not None:
-        _, corpus_error = _resolve_corpus_for_access_token(access_token, corpus_ref)
+        corpus, corpus_error = _resolve_corpus_for_access_token(
+            access_token, corpus_ref
+        )
     else:
-        _, corpus_error = _resolve_corpus_for_edit(user, corpus_ref)
+        corpus, corpus_error = _resolve_corpus_for_edit(user, corpus_ref)
+    if corpus is not None:
+        corpus_error = _publication_error(user, corpus, make_public, access_token)
     if corpus_error is not None:
         raise ChunkedUploadError(corpus_error, http_status=403)
 
@@ -1077,6 +1110,7 @@ def start_chunked_upload(
             metadata["add_to_corpus_id"] = str(access_token.corpus_id)
 
     # --- per-kind fast-fail permission gates (see _gate_chunked_corpus) ----------
+    make_public = bool(metadata.get("make_public", False))
     if kind == ChunkedUploadKind.DOCUMENT:
         if access_token is None:
             check_usage_cap(user)
@@ -1096,6 +1130,7 @@ def start_chunked_upload(
             normalise_optional(metadata.get("add_to_corpus_id")),
             user=user,
             access_token=access_token,
+            make_public=make_public,
         )
     else:
         if access_token is None:
@@ -1104,12 +1139,18 @@ def start_chunked_upload(
             corpus_ref = normalise_optional(metadata.get("corpus_id"))
             if corpus_ref is None:
                 raise ChunkedUploadError("corpus_id is required for zip_to_corpus")
-            _gate_chunked_corpus(corpus_ref, user=user, access_token=access_token)
+            _gate_chunked_corpus(
+                corpus_ref,
+                user=user,
+                access_token=access_token,
+                make_public=make_public,
+            )
         elif kind == ChunkedUploadKind.DOCUMENTS_ZIP:
             _gate_chunked_corpus(
                 normalise_optional(metadata.get("add_to_corpus_id")),
                 user=user,
                 access_token=access_token,
+                make_public=make_public,
             )
         elif kind == ChunkedUploadKind.CORPUS_EXPORT:
             metadata["reingest_and_remap"] = _corpus_export_reingest_mode(metadata)
