@@ -150,8 +150,12 @@ With enforcement **off**: none.
 
 With enforcement **on**:
 
-- List queries carry one extra `NOT IN` subquery per model they filter. With
-  no walls defined the subquery is empty.
+- List queries carry extra `NOT IN` subqueries, one for each place where
+  corpus or document access is decided. An annotation listing has nine. With no
+  walls defined they are empty.
+- Django takes longer to build those queries: tens of milliseconds for each
+  listing of documents or annotations, even with no walls defined. Measure this
+  on your own install during the rollout.
 - A single-object check costs one extra indexed query. When the caller passes
   its request (GraphQL resolvers do), the answer is remembered per object and
   permission for that request.

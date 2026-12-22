@@ -580,6 +580,22 @@ class EnforcementSwitchTests(EthicalWallCase):
                 Corpus.objects.get(pk=self.matter.pk).user_can(self.conflicted, P.READ)
             )
 
+    def test_enforcement_does_not_walk_the_corpus_tree(self):
+        """Otherwise every check would cost more with each corpus in the install."""
+        barriers.screen("S", parties=[self.conflicted], objects=[self.matter])
+        note = Note.objects.create(
+            title="n", creator=self.owner, document=self.document, corpus=self.matter
+        )
+        with enforced, CaptureQueriesContext(connection) as queries:
+            for user in (self.owner, self.conflicted):
+                for row in (self.document, self.annotation, note, self.thread):
+                    self.sees(user, row)
+                    row.user_can(user, P.READ)
+                self.matter.user_can(user, P.READ)
+        lookups = [q["sql"] for q in queries if "walls_wall" in q["sql"]]
+        self.assertTrue(lookups)
+        self.assertNotIn("RECURSIVE", " ".join(lookups))
+
     def test_a_request_remembers_wall_checks(self):
         request = RequestFactory().get("/")
         with enforced:

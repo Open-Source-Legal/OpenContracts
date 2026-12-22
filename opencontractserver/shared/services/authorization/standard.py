@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django.apps import apps
 from django.db.models import Q, QuerySet
 
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.permission_cache import (
     MISS,
     cached_user_can,
@@ -86,15 +87,9 @@ def readable(model, user, *, include_groups=True):
 
 
 def readable_rows(model, user, *, include_groups=True):
-    """Readable rows of ``model``, for use as a permission subquery.
-
-    A tree model's default manager orders every query with a recursive walk of
-    its whole table. A subquery pays for that walk and uses none of it, so the
-    cost of each permission check would grow with the number of corpora.
-    """
+    """Readable rows of ``model``, for use as a permission subquery."""
     rows = model.objects.filter(readable(model, user, include_groups=include_groups))
-    plain = getattr(rows, "without_tree_fields", None)
-    return plain() if plain else rows
+    return without_tree_walk(rows)
 
 
 def can_access(

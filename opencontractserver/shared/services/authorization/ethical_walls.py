@@ -24,6 +24,7 @@ from typing import Any
 from django.db.models import Model, Q
 from walls import barriers
 
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import ALL, CRUD, VERBS
@@ -71,11 +72,9 @@ def walled(user: Any, instance: Model, permission: P, *, request: Any = None) ->
     if cache is not None and key in cache:
         return cache[key]
     model = type(instance)
-    result = (
-        model._base_manager.filter(pk=instance.pk)
-        .filter(barriers.blocked_any_q(user, model, _codenames(model, permission)))
-        .exists()
-    )
+    blocked = barriers.blocked_any_q(user, model, _codenames(model, permission))
+    row = without_tree_walk(model._base_manager.filter(pk=instance.pk))
+    result = row.filter(blocked).exists()
     if cache is not None:
         cache[key] = result
     return result
@@ -103,7 +102,7 @@ def scope_fence(
         walled_off = model._base_manager.filter(
             barriers.blocked_any_q(user, model, _codenames(model, P.READ))
         )
-        outside &= ~Q(**{f"{lookup}__in": walled_off.values("pk")})
+        outside &= ~Q(**{f"{lookup}__in": without_tree_walk(walled_off).values("pk")})
     return outside
 
 
@@ -146,7 +145,9 @@ def register_cascades() -> None:
     def documents_in(corpus_pks: Any) -> Q:
         return Q(
             pk__in=DocumentPath.objects.filter(
-                corpus_id__in=corpus_pks, is_current=True, is_deleted=False
+                corpus_id__in=without_tree_walk(corpus_pks),
+                is_current=True,
+                is_deleted=False,
             ).values("document_id")
         )
 
