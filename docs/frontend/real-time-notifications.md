@@ -126,21 +126,11 @@ def create_badge_notification(sender, instance, created, **kwargs):
 
 ### Broadcasting Function
 
-```python
-def broadcast_notification_via_websocket(notification: Notification) -> None:
-    channel_layer = get_channel_layer()
-    group_name = get_notification_channel_group(notification.recipient_id)
-
-    async_to_sync(channel_layer.group_send)(
-        group_name,
-        {
-            "type": "notification_created",
-            "notification_id": str(notification.id),
-            "notification_type": notification.notification_type,
-            # ... additional fields
-        }
-    )
-```
+`opencontractserver/notifications/signals.py::broadcast_notification_via_websocket`
+sends the notification to the recipient's own channel group. It waits until the
+transaction has committed, so a browser that refetches on the message finds the
+row, and a rolled-back notification is never announced. Tests in a `TestCase`
+need `captureOnCommitCallbacks(execute=True)` to see a broadcast.
 
 ### ASGI Routing
 

@@ -18,6 +18,9 @@ from asgiref.sync import async_to_sync
 from celery import shared_task
 from channels.layers import get_channel_layer
 
+from opencontractserver.constants.websocket import (
+    AGENT_STREAM_PUBLISH_INTERVAL_SECONDS,
+)
 from opencontractserver.conversations.models import (
     MessageStateChoices,
     MessageTypeChoices,
@@ -28,6 +31,7 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
     runnable_tools,
 )
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.text_stream import PacedText
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import CorpusAction
@@ -230,6 +234,15 @@ def generate_agent_response(
                     "Conversation is not attached to a corpus or a document"
                 )
 
+            async def publish(text: str) -> None:
+                await async_broadcast_to_thread(
+                    conversation_id,
+                    "agent.stream_token",
+                    {"message_id": str(response_message.pk), "token": text},
+                )
+
+            reply = PacedText(publish, AGENT_STREAM_PUBLISH_INTERVAL_SECONDS)
+
             # Stream the agent response
             # Pass store_messages=False since we handle message persistence ourselves
             # (we already created response_message above with parent_message set)
@@ -241,15 +254,7 @@ def generate_agent_response(
                         accumulated_content + token
                     )
 
-                    # Broadcast token (use async version inside async context)
-                    await async_broadcast_to_thread(
-                        conversation_id,
-                        "agent.stream_token",
-                        {
-                            "message_id": str(response_message.pk),
-                            "token": token,
-                        },
-                    )
+                    reply.add(token)
 
                 elif isinstance(event, ThoughtEvent):
                     # Agent thinking/tool usage
@@ -258,6 +263,8 @@ def generate_agent_response(
                     tool_name = metadata.get("tool_name")
 
                     if tool_name:
+                        # Viewers see the text before the tool call it led to.
+                        await reply.flush()
                         timeline_data.append(
                             {
                                 "type": "tool_call",
@@ -296,6 +303,8 @@ def generate_agent_response(
                         for source in event.sources:
                             if source.to_dict() not in sources_data:
                                 sources_data.append(source.to_dict())
+
+            await reply.flush()
 
         # Run the async generator
         try:

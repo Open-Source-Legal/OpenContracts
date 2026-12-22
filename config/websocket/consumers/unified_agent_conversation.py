@@ -277,26 +277,28 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
     async def _validate_resource_permissions(self, user) -> bool:
         """
-        Re-run the same checks performed in connect() for the resources
-        this consumer is currently bound to. Used by AuthHandshakeMixin on
-        refresh to detect mid-connection access revocation.
+        Whether the user may still read what this consumer is bound to.
+
+        AuthHandshakeMixin asks for every client frame and periodically, so
+        nothing is loaded and all checks share one trip to a database thread.
         """
         from opencontractserver.conversations.models import Conversation
         from opencontractserver.shared.services.base import BaseService
 
-        for model, pk in (
-            (Corpus, self.corpus.pk if self.corpus is not None else None),
-            (Document, self.document.pk if self.document is not None else None),
-            (Conversation, self.conversation_id),
-        ):
-            if pk is not None:
-                visible = await database_sync_to_async(BaseService.get_or_none)(
-                    model, pk, user
-                )
-                if visible is None:
-                    return False
+        bound = [
+            (model, pk)
+            for model, pk in (
+                (Corpus, self.corpus.pk if self.corpus is not None else None),
+                (Document, self.document.pk if self.document is not None else None),
+                (Conversation, self.conversation_id),
+            )
+            if pk is not None
+        ]
 
-        return True
+        def all_readable() -> bool:
+            return all(BaseService.is_readable(model, pk, user) for model, pk in bound)
+
+        return await database_sync_to_async(all_readable)()
 
     # -------------------------------------------------------------------------
     #  Query param parsing

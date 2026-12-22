@@ -1,6 +1,17 @@
 """Shared authorization rules. Domain services choose the operation and own side effects."""
 
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
+
+
+def is_readable(manager, pk, user):
+    """Whether ``lookup`` finds the row, without loading it.
+
+    For checks that are repeated and discard the row. Loading a document also
+    prefetches its annotations, notes and relationships.
+    """
+    rows = without_tree_walk(manager.visible_to_user(user))
+    return rows.filter(pk=pk).exists()
 
 
 def lookup(manager, pk, user, permission=None, *, request=None):

@@ -4,7 +4,8 @@ Every concrete service (``opencontractserver/*/services/*.py``) inherits
 ``BaseService``. It centralises the cross-cutting behaviour so per-model
 services stay small and contain only model-specific fetch/mutate logic:
 
-- IDOR-safe single-object lookup (``get_or_none``)
+- IDOR-safe single-object lookup (``get_or_none``; ``is_readable`` when only the
+  answer matters)
 - permission-filtered queryset access (``filter_visible`` for new querysets
   from a model manager; ``filter_visible_qs`` for chaining onto an
   existing queryset or related manager in a single SQL pass)
@@ -26,6 +27,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from opencontractserver.shared.services.authorization import is_readable
 from opencontractserver.shared.services.conventions import get_for_user_or_none
 
 logger = logging.getLogger(__name__)
@@ -50,6 +52,11 @@ class BaseService:
         ``PermissionTypes.READ`` when omitted.
         """
         return get_for_user_or_none(model, pk, user, permission, request=request)
+
+    @staticmethod
+    def is_readable(model: Any, pk: Any, user: Any) -> bool:
+        """Whether ``get_or_none`` finds the row, in one query and without it."""
+        return is_readable(model.objects, pk, user)
 
     @staticmethod
     def filter_visible(
