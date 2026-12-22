@@ -11,13 +11,20 @@ import {
 } from "../../../graphql/mutations";
 import { PermissionTypes } from "../../types";
 
-it("saves the slug before publishing locks the corpus", async () => {
+/** Change the slug and the visibility, save, and return what was sent. */
+const publishWithSlug = (slug: string, slugSaved: boolean) => {
   const sent: string[] = [];
-  const mock = (query: DocumentNode, field: string, variables: object) => ({
+  const mock = (
+    query: DocumentNode,
+    field: string,
+    variables: object,
+    ok = true
+  ) => ({
     request: { query, variables },
     result: () => {
       sent.push(field);
-      return { data: { [field]: { ok: true, message: "Saved" } } };
+      const message = ok ? "Saved" : "Slug is taken";
+      return { data: { [field]: { ok, message } } };
     },
   });
   const mocks = [
@@ -25,7 +32,7 @@ it("saves the slug before publishing locks the corpus", async () => {
       corpusId: "1",
       isPublic: true,
     }),
-    mock(UPDATE_CORPUS, "updateCorpus", { id: "1", slug: "new" }),
+    mock(UPDATE_CORPUS, "updateCorpus", { id: "1", slug }, slugSaved),
   ];
   const corpus = {
     id: "1",
@@ -44,10 +51,23 @@ it("saves the slug before publishing locks the corpus", async () => {
   );
 
   fireEvent.click(container.querySelector("#corpus-is-public-checkbox")!);
-  const slug = container.querySelector("#corpus-slug-input")!;
-  fireEvent.change(slug, { target: { value: "new" } });
+  const slugInput = container.querySelector("#corpus-slug-input")!;
+  fireEvent.change(slugInput, { target: { value: slug } });
   fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+  return { sent, slugInput };
+};
+
+it("saves the slug before publishing locks the corpus", async () => {
+  const { sent } = publishWithSlug("new", true);
 
   await waitFor(() => expect(sent).toHaveLength(2));
   expect(sent).toEqual(["updateCorpus", "setCorpusVisibility"]);
+});
+
+it("does not publish a corpus whose new slug was refused", async () => {
+  const { sent, slugInput } = publishWithSlug("taken", false);
+
+  await waitFor(() => expect(slugInput).toHaveValue("deals"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(sent).toEqual(["updateCorpus"]);
 });

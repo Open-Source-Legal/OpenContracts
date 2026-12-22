@@ -30,6 +30,7 @@ from opencontractserver.constants.celery import CORPUS_LOCK_ABANDONED_SECONDS
 from opencontractserver.corpuses.admin import CorpusAdmin
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import (
+    CorpusDocumentService,
     CorpusService,
     CorpusVisibilityService,
     DocumentLifecycleService,
@@ -41,7 +42,11 @@ from opencontractserver.document_imports.services import (
     import_zip_to_corpus_for_user,
     start_chunked_upload,
 )
-from opencontractserver.documents.models import Document, DocumentAnalysisRow
+from opencontractserver.documents.models import (
+    Document,
+    DocumentAnalysisRow,
+    DocumentPath,
+)
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.services.authorization import sources
 from opencontractserver.tasks.corpus_tasks import release_abandoned_corpus_locks
@@ -162,6 +167,26 @@ class ClosingCorpusTests(PublicationCase):
         other = self.upload("stays", path="/other.txt")
         self.corpus.remove_document(document=versions[-1], user=self.owner)
         self.assertEqual(self.is_public(*versions, other), [False] * 3 + [True])
+
+    def test_one_of_two_simultaneous_deletions_is_refused(self):
+        document = self.upload("Rent is 10")
+
+        def deleted_meanwhile(document, corpus):
+            self.assertTrue(corpus.remove_document(document=document, user=self.owner))
+            return True
+
+        with patch.object(
+            CorpusDocumentService,
+            "_check_document_in_corpus",
+            side_effect=deleted_meanwhile,
+        ):
+            deleted, error = DocumentLifecycleService.soft_delete_document(
+                self.owner, document, self.corpus
+            )
+        self.assertFalse(deleted)
+        self.assertIn("no active path", error)
+        trash = DocumentPath.objects.filter(document=document, is_deleted=True)
+        self.assertEqual(trash.count(), 1)
 
     def test_new_version_in_a_private_corpus_starts_private(self):
         shared = self.upload("Public summary", is_public=True)
@@ -497,6 +522,22 @@ class ReconcileCommandTests(PublicationCase):
         Document.objects.filter(pk=trashed.pk).update(is_public=True)  # legacy row
         self.assertIn(f"Documents: {trashed.pk}\n", self.run_command("--apply"))
         self.assertEqual(self.is_public(trashed, live), [False, True])
+
+    def test_corpus_deleted_during_the_run_is_skipped(self):
+        first = self.upload("Rent is 10", is_public=True)
+        later = Corpus.objects.create(title="Later", creator=self.owner)
+
+        class Output(StringIO):
+            def write(self, text):
+                if text.startswith("Corpus "):
+                    Corpus.objects.filter(pk=later.pk).delete()
+                return super().write(text)
+
+        out = Output()
+        call_command("reconcile_corpus_visibility", "--apply", stdout=out)
+        self.assertFalse(Corpus.objects.filter(pk=later.pk).exists())
+        self.assertIn("Closed 1 row(s)", out.getvalue())
+        self.assertEqual(self.is_public(first), [False])
 
     def test_corpus_published_during_the_run_stays_open(self):
         first, own = self.corpus, {"creator": self.owner}
