@@ -1,5 +1,6 @@
 """Publishing a corpus, closing it again, and what moves along with it."""
 
+from contextlib import nullcontext
 from io import BytesIO, StringIO
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -169,15 +170,23 @@ class QueuedPublicationTests(PublicationCase):
         self.assertFalse(self.corpus.is_public or self.corpus.backend_lock)
 
     def test_failed_work_releases_the_corpus(self):
-        for target in (
-            patch(self.TASK, side_effect=ConnectionError),
-            patch.object(CorpusVisibilityService, "publish", side_effect=ValueError),
+        for case, failure, outcome in (
+            (
+                "queueing fails, and the caller hears about it",
+                patch(self.TASK, side_effect=ConnectionError),
+                self.assertRaises(ConnectionError),
+            ),
+            (
+                "the queued work fails later",
+                patch.object(
+                    CorpusVisibilityService, "publish", side_effect=ValueError
+                ),
+                nullcontext(),
+            ),
         ):
-            with self.subTest(target=target), target:
-                try:
+            with self.subTest(case):
+                with failure, outcome:
                     self.set_public(True)
-                except ConnectionError:
-                    pass
                 self.corpus.refresh_from_db()
                 self.assertFalse(self.corpus.is_public or self.corpus.backend_lock)
 
