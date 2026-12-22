@@ -22,7 +22,8 @@ from typing import Any, Optional
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import QuerySet
 
-from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services import BaseService, ServiceResult
+from opencontractserver.shared.services.authorization.discussions import conversations
 
 
 class ConversationService(BaseService):
@@ -33,6 +34,8 @@ class ConversationService(BaseService):
     visible-conversation-id set. When ``request`` is ``None`` (Celery /
     internal callers) each call recomputes — there is no cross-request state.
     """
+
+    NOT_FOUND = "Conversation not found"
 
     # Request attribute prefix for the cached visible-conversation-id set.
     _VISIBLE_CONVERSATION_IDS_CACHE_KEY = "_conversation_visible_ids"
@@ -95,6 +98,39 @@ class ConversationService(BaseService):
         return conversation_id in cls._get_visible_conversation_ids(
             user, request=request
         )
+
+    # --- participation and moderation ---------------------------------------
+
+    @classmethod
+    def moderate(
+        cls, user: Any, conversation_id: Any, action: str, reason: str = ""
+    ) -> "ServiceResult[Any]":
+        """Run one moderation ``action`` on a conversation.
+
+        ``action`` is the ``Conversation`` method to call: ``lock``,
+        ``unlock``, ``pin``, ``unpin``, ``soft_delete_thread`` or
+        ``restore_thread``. The method logs the ``ModerationAction``. A missing
+        conversation and one the user may not moderate give the same error.
+
+        The result carries the conversation only for someone who can also read
+        it: moderating a thread is not a way to read one.
+        """
+        from opencontractserver.conversations.models import Conversation
+
+        rows = (
+            Conversation.all_objects
+            if action == "restore_thread"
+            else Conversation.objects
+        )
+        conversation = rows.filter(pk=conversation_id).first()
+        if conversation is None or not conversation.can_moderate(user, action):
+            return ServiceResult.failure(cls.NOT_FOUND)
+        # Asked of ``all_objects`` so a removed or restored thread still counts.
+        readable = conversations(
+            Conversation.all_objects.filter(pk=conversation.pk), user
+        ).exists()
+        getattr(conversation, action)(user, reason)
+        return ServiceResult.success(conversation if readable else None)
 
     @staticmethod
     def is_private_chat_of(conversation_id: int, user_id: int) -> bool:

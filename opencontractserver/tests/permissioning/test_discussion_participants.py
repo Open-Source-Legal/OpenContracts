@@ -5,8 +5,17 @@ from django.test import TestCase
 from django.utils import timezone
 
 from opencontractserver.agents.models import AgentConfiguration
-from opencontractserver.conversations.models import ChatMessage, Conversation
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    CorpusModerator,
+    ModerationAction,
+)
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services.authorization.discussions import (
+    moderation_history,
+)
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -18,6 +27,11 @@ from opencontractserver.utils.permissioning import (
 UPDATE_MESSAGE = """
     mutation ($id: ID!, $content: String!) {
         updateMessage(messageId: $id, content: $content) { ok message }
+    }
+"""
+MODERATE = """
+    mutation ($id: String!) {
+        %s(conversationId: $id) { ok message obj { title isLocked } }
     }
 """
 
@@ -60,6 +74,92 @@ class DiscussionCase(TestCase):
             id=to_global_id("MessageType", message.pk),
             content=content,
         )["updateMessage"]
+
+
+class ChatOwnershipTests(DiscussionCase):
+    """A chat belongs to the person who started it, whatever it is about."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat = self.discussion(self.member, "chat")
+        self.question = self.say(self.chat, self.member, "Our floor is 2M")
+
+    def test_corpus_owner_and_moderator_do_not_moderate_chats(self):
+        moderator = User.objects.create_user(username="moderator")
+        CorpusModerator.objects.create(
+            corpus=self.corpus,
+            user=moderator,
+            permissions=["lock_threads", "edit_messages", "delete_messages"],
+            creator=self.owner,
+        )
+        for user in (self.owner, moderator):
+            with self.subTest(user=user.username):
+                self.assertFalse(self.chat.can_moderate(user))
+                for name in ("lockThread", "pinThread"):
+                    data = execute_as(
+                        user,
+                        MODERATE % name,
+                        id=to_global_id("ConversationType", self.chat.pk),
+                    )[name]
+                    self.assertFalse(data["ok"])
+                    self.assertIsNone(data["obj"])
+                deleted = ConversationService.moderate(
+                    user, self.chat.pk, "soft_delete_thread"
+                )
+                self.assertFalse(deleted.ok)
+        self.chat.refresh_from_db()
+        self.assertFalse(self.chat.is_locked)
+        self.assertIsNone(self.chat.deleted_at)
+
+    def test_chat_moderation_stays_out_of_the_corpus_history(self):
+        thread = self.discussion(self.member, "thread")
+        for conversation in (self.chat, thread):
+            conversation.lock(self.member, "Done")
+        listed = moderation_history(ModerationAction.objects.all(), self.owner)
+        self.assertEqual(
+            set(listed.values_list("conversation_id", flat=True)), {thread.pk}
+        )
+
+
+class ThreadAccessTests(DiscussionCase):
+    def setUp(self):
+        super().setUp()
+        self.thread = self.discussion(self.owner, "thread")
+        self.post = self.say(self.thread, self.member)
+
+    def test_moderator_without_read_acts_but_is_not_shown_the_thread(self):
+        moderator = User.objects.create_user(username="moderator")
+        CorpusModerator.objects.create(
+            corpus=self.corpus,
+            user=moderator,
+            permissions=["lock_threads"],
+            creator=self.owner,
+        )
+        result = ConversationService.moderate(moderator, self.thread.pk, "lock", "")
+        self.assertTrue(result.ok)
+        self.assertIsNone(result.value)
+        self.thread.refresh_from_db()
+        self.assertTrue(self.thread.is_locked)
+        # A reader gets the updated thread back, as before.
+        shown = execute_as(
+            self.owner,
+            MODERATE % "unlockThread",
+            id=to_global_id("ConversationType", self.thread.pk),
+        )["unlockThread"]
+        self.assertEqual(shown["obj"], {"title": "Strategy", "isLocked": False})
+
+    def test_moderation_mutations_report_the_outcome(self):
+        def moderate(name, thread_id):
+            return execute_as(self.owner, MODERATE % name, id=thread_id)[name]
+
+        thread_id = to_global_id("ConversationType", self.thread.pk)
+        for name, pinned in (("pinThread", True), ("unpinThread", False)):
+            self.assertTrue(moderate(name, thread_id)["ok"])
+            self.thread.refresh_from_db()
+            self.assertEqual(self.thread.is_pinned, pinned)
+        failed = moderate("lockThread", to_global_id("ConversationType", "x"))
+        self.assertFalse(failed["ok"])
+        self.assertIn("Failed to lock conversation", failed["message"])
 
 
 class LinkPreviewTests(DiscussionCase):

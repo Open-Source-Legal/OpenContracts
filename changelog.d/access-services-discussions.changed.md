@@ -1,0 +1,1 @@
+  - Only threads have moderators. A personal chat about a corpus or document is managed by its creator.

@@ -66,7 +66,7 @@ The frontend has partial implementation:
 - Thread pinning to highlight important discussions
 - Soft deletion of threads and messages (reversible)
 - Complete audit trail of all moderation actions
-- Permission hierarchy: superusers > corpus owners > designated moderators > creators
+- Permission hierarchy: superusers > corpus owners > designated moderators > creators. Personal chats have no moderators besides their creator
 
 ### 4. Badge System
 
