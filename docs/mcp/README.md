@@ -138,13 +138,20 @@ A client gets them in two ways:
   `null` when memory is off, and `personal_memory` is `null` for an anonymous
   caller.
 - **With the handshake**, on the corpus-scoped endpoint only: the server's
-  `instructions` carry both, up to a size limit each. The other endpoints cover
-  many corpuses, so their `instructions` only point to the tool.
+  `instructions` carry the shared memory. Clients cut long `instructions`
+  silently, so the whole text stays within `MCP_INSTRUCTIONS_MAX_CHARS`
+  (`constants/mcp.py`) and says so when the memory was shortened. If the memory
+  cannot be read, the `instructions` say that too. The other endpoints cover many
+  corpuses, so their `instructions` only point to the tool.
+
+Personal notes come only on request. In the handshake they would sit in every
+session next to text that other people wrote, on a server that can also post
+messages.
 
 Both ways tell the agent whose words it is reading: shared memory comes from
 other people, and personal notes must not be repeated where others can read.
 Shared memory is untrusted text in a client's system prompt, so every line of a
-memory in the `instructions` is quoted (`mcp/memory.py::_quote`).
+memory in the `instructions` is quoted (`mcp/memory.py::_with_quoted_memory`).
 
 All callers of a corpus share one scoped `Server`. Memory is therefore added to
 each response for that request's user (`server.py::_build_memory_injector`) and
@@ -382,9 +389,9 @@ must validate here:
 - **Identifiers**: corpuses and documents use URL-safe slugs; annotations,
   relationships, threads, and messages also expose numeric identifiers.
   Knowing an identifier does not bypass the relevant visibility checks.
-- **Personal notes**: `get_corpus_memory` and the scoped handshake give a
-  user's notes on a corpus only to a session with that user's valid token, and
-  only while that user can read the corpus. No argument names another user.
+- **Personal notes**: only `get_corpus_memory` returns a user's notes on a
+  corpus, only to a session with that user's valid token, and only while that
+  user can read the corpus. No argument names another user.
 - **Bearer auth**: optional on `/mcp/`, required on `/mcp/me/` (see above)
 
 ---

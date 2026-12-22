@@ -59,6 +59,7 @@ from mcp.types import (
     TextContent,
     TextResourceContents,
     Tool,
+    ToolAnnotations,
 )
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -75,11 +76,12 @@ from config.ratelimit.keys import get_client_ip_from_scope
 from opencontractserver.constants.mcp import (
     MAX_THREAD_MESSAGE_LENGTH,
     MCP_GLOBAL_INSTRUCTIONS,
+    MCP_MEMORY_UNREADABLE_NOTICE,
     MCP_RESOURCE_MIME_TYPE,
     MCP_SCOPED_INSTRUCTIONS,
 )
 
-from .memory import get_corpus_memory, memory_instructions
+from .memory import get_corpus_memory, instructions_with_memory
 from .resources import (
     get_annotation_resource,
     get_corpus_resource,
@@ -926,14 +928,15 @@ _HANDSHAKE_METHODS = frozenset({"initialize", "server/discover"})
 
 
 def _build_memory_injector(corpus_slug: str) -> ServerMiddleware[Any]:
-    """Middleware that adds the corpus's memory to the handshake's instructions.
+    """Middleware that adds the shared memory to the handshake's instructions.
 
-    One scoped ``Server`` answers every caller of a corpus, so the memory is read
-    for the user of this request and written to this response only. It must never
-    be stored on the server: ``Server.instructions`` would hand one user's notes
-    to the next. For the same reason the result may not be cached for others.
+    One scoped ``Server`` answers every caller of a corpus, and access to it can
+    change between requests. The memory is therefore read for the user of this
+    request and written to this response only, never stored on the server, and
+    the result may not be cached for others.
 
-    If the memories cannot be read, the handshake succeeds without them.
+    If the memory cannot be read, the handshake succeeds and says so, because
+    leaving it out would read as "nothing recorded".
     """
 
     async def inject_memory(
@@ -943,7 +946,7 @@ def _build_memory_injector(corpus_slug: str) -> ServerMiddleware[Any]:
         if ctx.method not in _HANDSHAKE_METHODS or not isinstance(result, dict):
             return result
         try:
-            memory = await sync_to_async(memory_instructions)(
+            instructions = await sync_to_async(instructions_with_memory)(
                 corpus_slug, user=_mcp_user.get()
             )
         except Exception as e:
@@ -952,16 +955,13 @@ def _build_memory_injector(corpus_slug: str) -> ServerMiddleware[Any]:
                 corpus_slug,
                 type(e).__name__,
             )
-            return result
-        if not memory:
-            return result
-        personalised = {
-            **result,
-            "instructions": f"{MCP_SCOPED_INSTRUCTIONS}\n\n{memory}",
-        }
+            instructions = (
+                f"{MCP_SCOPED_INSTRUCTIONS}\n\n{MCP_MEMORY_UNREADABLE_NOTICE}"
+            )
+        answer = {**result, "instructions": instructions}
         if "cacheScope" in result:
-            personalised["cacheScope"] = "private"
-        return personalised
+            answer["cacheScope"] = "private"
+        return answer
 
     return inject_memory
 
@@ -1069,6 +1069,7 @@ def get_tool_definitions() -> list[Tool]:
         ),
         Tool(
             name="get_corpus_memory",
+            annotations=ToolAnnotations(read_only_hint=True),
             description=f"Get the memories of a corpus. {_MEMORY_TOOL_DETAILS}",
             input_schema={
                 "type": "object",
@@ -1255,6 +1256,7 @@ def get_tool_definitions() -> list[Tool]:
         ),
         Tool(
             name="create_thread_message",
+            annotations=ToolAnnotations(read_only_hint=False),
             description="Create a new message in a thread (requires authenticated MCP session)",
             input_schema={
                 "type": "object",
@@ -1335,6 +1337,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
         ),
         Tool(
             name="get_corpus_memory",
+            annotations=ToolAnnotations(read_only_hint=True),
             description=(
                 f"Get the memories of the '{corpus_slug}' corpus. "
                 f"{_MEMORY_TOOL_DETAILS}"
@@ -1506,6 +1509,7 @@ def get_scoped_tool_definitions(corpus_slug: str) -> list[Tool]:
         ),
         Tool(
             name="create_thread_message",
+            annotations=ToolAnnotations(read_only_hint=False),
             description=(
                 "Create a new message in a thread within the "
                 f"'{corpus_slug}' corpus (requires authenticated MCP session). "

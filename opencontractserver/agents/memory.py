@@ -423,15 +423,17 @@ async def get_memory_for_injection(
     return fitted
 
 
-def fit_memory_for_injection(body: str, query: str = "") -> str:
+def fit_memory_for_injection(
+    body: str, query: str = "", max_tokens: int = MEMORY_FULL_INJECTION_MAX_TOKENS
+) -> str:
     """As much of a memory as may be put in front of an agent unasked.
 
-    A memory of at most ``MEMORY_FULL_INJECTION_MAX_TOKENS`` estimated tokens is
-    returned whole. Of a larger one, the sections most relevant to ``query`` are
-    kept, scored by simple keyword overlap (no embedding call is needed for this
-    lightweight first pass), as far as the same budget allows.
+    A memory of at most ``max_tokens`` estimated tokens is returned whole. Of a
+    larger one, the sections most relevant to ``query`` are kept, scored by
+    simple keyword overlap (no embedding call is needed for this lightweight
+    first pass), as far as the same budget allows.
     """
-    if estimate_token_count(body) <= MEMORY_FULL_INJECTION_MAX_TOKENS:
+    if estimate_token_count(body) <= max_tokens:
         return body
 
     sections = split_memory_sections(body)
@@ -447,7 +449,7 @@ def fit_memory_for_injection(body: str, query: str = "") -> str:
         scored.sort(key=lambda x: x[0], reverse=True)
         sections = [s for _, s in scored[:MEMORY_KEYWORD_SEARCH_TOP_K]]
 
-    return _fit_sections_to_budget(sections, MEMORY_FULL_INJECTION_MAX_TOKENS)
+    return _fit_sections_to_budget(sections, max_tokens)
 
 
 def _fit_sections_to_budget(sections: list[str], budget: int) -> str:

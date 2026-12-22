@@ -2,8 +2,11 @@
 
 A corpus has a shared memory and one private memory per user
 (``opencontractserver/agents/memory.py``). An MCP client gets the memories its
-caller may read, on request (``get_corpus_memory``) and, on a corpus-scoped
-endpoint, with the handshake (``memory_instructions``).
+caller may read on request (``get_corpus_memory``). A corpus-scoped endpoint also
+sends the shared memory with the handshake (``instructions_with_memory``).
+
+The handshake never carries personal notes. It would load them into every session
+next to text that other people wrote, on a server that can also post messages.
 
 ``CorpusMemoryService`` decides who reads what. The caller is the user of the
 verified bearer token, or anonymous. Nothing here takes the name of another
@@ -20,14 +23,17 @@ from django.contrib.auth.models import AnonymousUser
 from opencontractserver.agents.memory import fit_memory_for_injection
 from opencontractserver.agents.services import CorpusMemoryService
 from opencontractserver.constants.mcp import (
+    MCP_INSTRUCTIONS_MAX_CHARS,
     MCP_MEMORY_CUT_NOTICE,
     MCP_PERSONAL_MEMORY_ABOUT,
+    MCP_SCOPED_INSTRUCTIONS,
     MCP_SHARED_MEMORY_ABOUT,
 )
+from opencontractserver.llms.context_guardrails import estimate_token_count
 from opencontractserver.shared.services import BaseService
 
 if TYPE_CHECKING:
-    from opencontractserver.agents.services.corpus_memory_service import CorpusMemory
+    from opencontractserver.corpuses.models import Corpus
     from opencontractserver.users.types import UserOrAnonymous
 
 
@@ -48,10 +54,15 @@ def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> 
         MemoryUnreadable: Storage failed. The client is told so, because an
             empty memory would read as "nothing recorded".
     """
-    enabled, shared, personal = _readable_memories(corpus_slug, user)
+    user = user or AnonymousUser()
+    corpus = _find_corpus(corpus_slug, user)
+    shared = personal = None
+    if corpus.memory_enabled:
+        shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)
+        personal = CorpusMemoryService.get_memory(user, corpus.pk, personal=True)
     return {
         "corpus_slug": corpus_slug,
-        "memory_enabled": enabled,
+        "memory_enabled": corpus.memory_enabled,
         "shared_memory": shared
         and {"about": MCP_SHARED_MEMORY_ABOUT, "content": shared.content},
         "personal_memory": personal
@@ -59,49 +70,53 @@ def get_corpus_memory(corpus_slug: str, user: UserOrAnonymous | None = None) -> 
     }
 
 
-def memory_instructions(corpus_slug: str, user: UserOrAnonymous | None = None) -> str:
-    """The same memories as text for the agent's instructions, or ``""``."""
-    _, shared, personal = _readable_memories(corpus_slug, user)
-    blocks = [
-        _quote(title, about, memory.content)
-        for title, about, memory in (
-            ("Your user's private notes", MCP_PERSONAL_MEMORY_ABOUT, personal),
-            ("Shared memory", MCP_SHARED_MEMORY_ABOUT, shared),
-        )
-        if memory and memory.content
-    ]
-    return "\n\n".join(blocks)
+def instructions_with_memory(
+    corpus_slug: str, user: UserOrAnonymous | None = None
+) -> str:
+    """The scoped server's instructions, with the shared memory if there is any.
+
+    At most ``MCP_INSTRUCTIONS_MAX_CHARS`` long.
+    """
+    user = user or AnonymousUser()
+    corpus = _find_corpus(corpus_slug, user)
+    if not corpus.memory_enabled:
+        return MCP_SCOPED_INSTRUCTIONS
+    shared = CorpusMemoryService.get_memory(user, corpus.pk, personal=False)
+    if not shared or not shared.content:
+        return MCP_SCOPED_INSTRUCTIONS
+
+    text = _with_quoted_memory(shared.content, shared.content)
+    # The budget is in estimated tokens and leaves out the quote marks, so it is
+    # lowered until the finished text fits.
+    budget = estimate_token_count(shared.content)
+    while len(text) > MCP_INSTRUCTIONS_MAX_CHARS and budget > 0:
+        budget = min(budget - 1, budget * MCP_INSTRUCTIONS_MAX_CHARS // len(text))
+        shown = fit_memory_for_injection(shared.content, max_tokens=budget)
+        text = _with_quoted_memory(shown, shared.content)
+    return text
 
 
-def _readable_memories(
-    corpus_slug: str, user: UserOrAnonymous | None
-) -> tuple[bool, CorpusMemory | None, CorpusMemory | None]:
-    """Whether memory is on, the shared memory and ``user``'s own.
+def _find_corpus(corpus_slug: str, user: UserOrAnonymous) -> Corpus:
+    """The one corpus with this slug that ``user`` can see.
 
     A slug is unique per creator only. ``get`` raises when the caller can see
     several corpuses with this one, so a memory is never taken from a guess.
     """
     from opencontractserver.corpuses.models import Corpus
 
-    user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
-    if not corpus.memory_enabled:
-        return False, None, None
-    return (
-        True,
-        CorpusMemoryService.get_memory(user, corpus.pk, personal=False),
-        CorpusMemoryService.get_memory(user, corpus.pk, personal=True),
-    )
+    return BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
 
 
-def _quote(title: str, about: str, content: str) -> str:
-    """One memory under a heading, with every line of it marked as quoted.
+def _with_quoted_memory(shown: str, whole: str) -> str:
+    """The scoped instructions, then ``shown`` with every line marked as quoted.
 
     Clients put instructions in the system prompt, and shared memory is written
-    by other people. Quoting each line keeps a memory from passing for a heading,
-    for the user's own notes or for this server's words.
+    by other people. Quoting each line keeps it from passing for a heading or for
+    this server's words. That it was cut is said first, because a client may cut
+    the end off again.
     """
-    shown = fit_memory_for_injection(content)
-    if shown != content:
-        about = f"{about} {MCP_MEMORY_CUT_NOTICE}"
-    return f"## {title}\n{about}\n\n{textwrap.indent(shown, '> ', lambda _: True)}"
+    about = MCP_SHARED_MEMORY_ABOUT
+    if shown != whole:
+        about = f"{MCP_MEMORY_CUT_NOTICE} {about}"
+    quoted = textwrap.indent(shown, "> ", lambda _: True)
+    return f"{MCP_SCOPED_INSTRUCTIONS}\n\n## Shared memory\n{about}\n\n{quoted}"
