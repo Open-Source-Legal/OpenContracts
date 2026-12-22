@@ -1687,6 +1687,7 @@ register_type(
     model=LabelSet,
     get_node=_get_node_LabelSetType,
     get_queryset=visible_model_queryset,
+    batch_fk=True,
 )
 
 

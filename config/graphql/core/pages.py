@@ -1,0 +1,70 @@
+"""Answer a per-row field once for all the rows that were listed together.
+
+A resolver runs once per row, so a field that queries the database turns a list
+of twenty rows into twenty queries. Rows passed through ``as_page`` remember
+each other, and the first row asked loads the answer for all of them. A field
+that nobody selected still costs nothing.
+"""
+
+from __future__ import annotations
+
+import weakref
+from collections.abc import Callable, Iterable
+from typing import Any
+
+from django.db.models import Model
+
+_PAGE_ATTR = "_oc_listed_page"
+
+
+class _Page:
+    __slots__ = ("_rows", "answers")
+
+    def __init__(self, rows: list[Any]) -> None:
+        # Each row holds its page. Strong references back would form a cycle
+        # that keeps every listed row in memory until a full collection.
+        self._rows = [weakref.ref(row) for row in rows]
+        self.answers: dict[tuple, dict[Any, Any]] = {}
+
+    def rows(self) -> list[Any]:
+        return [row for ref in self._rows if (row := ref()) is not None]
+
+
+def as_page(rows: Iterable[Any]) -> list[Any]:
+    """Load ``rows`` and let them share the answers to per-row fields."""
+    listed = list(rows)
+    # Primary keys tell rows apart only within one model.
+    by_model: dict[type[Model], list[Model]] = {}
+    for row in listed:
+        if isinstance(row, Model):
+            by_model.setdefault(type(row), []).append(row)
+    for instances in by_model.values():
+        page = _Page(instances)
+        for row in instances:
+            setattr(row, _PAGE_ATTR, page)
+    return listed
+
+
+def is_listed(row: Any) -> bool:
+    return getattr(row, _PAGE_ATTR, None) is not None
+
+
+def listed_with(row: Any) -> list[Any]:
+    """``row`` and the rows it was listed with."""
+    page = getattr(row, _PAGE_ATTR, None)
+    return [row] if page is None else page.rows()
+
+
+def answer_for_page(
+    row: Any, info: Any, field: Any, load: Callable[[list[Any]], dict[Any, Any]]
+) -> Any:
+    """``row``'s entry in ``load(rows)``, which runs once per page and viewer.
+
+    ``load`` maps primary keys to answers and may leave out rows without one.
+    """
+    page = getattr(row, _PAGE_ATTR, None)
+    answers = {} if page is None else page.answers
+    key = (field, getattr(info.context.user, "pk", None))
+    if key not in answers:
+        answers[key] = load(listed_with(row))
+    return answers[key].get(row.pk)
