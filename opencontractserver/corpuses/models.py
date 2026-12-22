@@ -1073,6 +1073,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         Raises:
             ValueError: If user is missing, or if neither/both of ``content``
                 and ``content_file`` are provided.
+            PermissionError: If ``path`` holds a document ``user`` can't update.
         """
         if not user:
             raise ValueError("User is required for document operations (audit trail)")
@@ -1096,12 +1097,12 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         if not path:
             if filename:
                 # Use filename to generate path
+                from opencontractserver.corpuses.services.paths import (
+                    CorpusPathService,
+                )
+
                 safe_filename = sanitize_corpus_filename(filename)
                 if folder:
-                    from opencontractserver.corpuses.services.paths import (
-                        CorpusPathService,
-                    )
-
                     path = CorpusPathService.resolve_folder_import_path(
                         self,
                         folder,
@@ -1109,7 +1110,12 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                         user,  # type: ignore[arg-type]
                     )
                 else:
-                    path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{safe_filename}"
+                    path = CorpusPathService.resolve_default_import_path(
+                        self,
+                        safe_filename,
+                        user,  # type: ignore[arg-type]
+                        doc_kwargs.get("title"),
+                    )
             else:
                 path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/doc_{uuid.uuid4().hex[:8]}"
 

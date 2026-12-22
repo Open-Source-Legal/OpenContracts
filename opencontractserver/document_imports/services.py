@@ -32,7 +32,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.base import ContentFile, File
 from django.core.files.uploadedfile import UploadedFile
-from django.db import models, transaction
+from django.db import DatabaseError, models, transaction
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from filetype import filetype
@@ -510,9 +510,14 @@ def import_document_for_user(
         )
     except Exception as e:  # noqa: BLE001
         logger.error(f"[IMPORT] Error importing document: {e}")
-        return ImportResult(document=None, error=f"Import failed due to error: {e}")
+        # A database error quotes the conflicting row, which may be someone else's.
+        reason = "it could not be saved" if isinstance(e, DatabaseError) else e
+        return ImportResult(
+            document=None, error=f"Import failed due to error: {reason}"
+        )
 
-    if status in {"created", "updated"}:
+    # A new version keeps the grants of the document it replaces.
+    if status == "created":
         set_permissions_for_obj_to_user(
             effective_user, document, [PermissionTypes.CRUD]
         )

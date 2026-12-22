@@ -115,6 +115,31 @@ def can_change_contents(user, corpus, *, request=None):
     return corpus.user_can(user, PermissionTypes.UPDATE, request=request)
 
 
+def can_replace_document(user, path, *, request=None):
+    """Put a new version at ``path``: by upload, or by restoring an earlier one.
+
+    Changing the corpus is checked separately, by ``can_change_contents``. The
+    document at the path must be the user's to change as well, or theirs from the
+    first version: a version from an earlier release belongs to its uploader.
+    """
+    document = path.document
+    return document.user_can(user, PermissionTypes.UPDATE, request=request) or (
+        user.is_authenticated and version_tree_owner_id(document) == user.pk
+    )
+
+
+def version_tree_owner_id(document):
+    """The creator of the first version, whom new versions of it belong to."""
+    from opencontractserver.documents.models import Document
+
+    return (
+        Document.objects.filter(version_tree_id=document.version_tree_id)
+        .order_by("pk")
+        .values_list("creator_id", flat=True)
+        .first()
+    )
+
+
 def can_extend_labels(user, corpus, *, request=None):
     """Attaching a new set edits the corpus. Adding to a shared set edits the set."""
     label_set = corpus.label_set

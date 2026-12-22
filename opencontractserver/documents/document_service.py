@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q, QuerySet
 
 from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_TYPE
 from opencontractserver.pipeline.registry import get_allowed_mime_types
@@ -69,17 +70,26 @@ class DocumentService:
     # =========================================================================
 
     @staticmethod
-    def count_toward_quota(user: User) -> int:
-        """How many documents ``user`` has, as far as their usage cap goes.
+    def uploaded_by(user: User) -> QuerySet[Document]:
+        """The documents and versions ``user`` added, whoever they belong to.
 
         A corpus's shared memory is stored as a document of the corpus owner,
         who neither uploaded it nor sees it among their documents.
         """
         from opencontractserver.documents.models import Document
+        from opencontractserver.documents.services import DocumentVersionService
 
+        added = DocumentVersionService.introducing_paths().filter(creator=user)
         return Document.objects.filter(
-            creator=user, memory_for_corpus__isnull=True
-        ).count()
+            Q(parent__isnull=True, creator=user)
+            | Q(parent__isnull=False, pk__in=added.values("document_id")),
+            memory_for_corpus__isnull=True,
+        )
+
+    @classmethod
+    def count_toward_quota(cls, user: User) -> int:
+        """How many documents count against the usage cap of ``user``."""
+        return cls.uploaded_by(user).count()
 
     @classmethod
     def check_user_upload_quota(

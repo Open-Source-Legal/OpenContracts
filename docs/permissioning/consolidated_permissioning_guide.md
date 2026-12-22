@@ -459,8 +459,14 @@ Publication checks the current paths before queueing work and again inside the t
 
 **Implementation**:
 - `Corpus._propagate_public_status_to_documents()` in `opencontractserver/corpuses/models.py`
-- `import_document()` in `opencontractserver/documents/versioning.py` sets `is_public=corpus.is_public`
+- `import_document()` in `opencontractserver/documents/versioning.py` starts a version with the corpus's visibility
 - `Corpus.add_document()` sets `is_public=self.is_public or source_doc.is_public`
+
+#### New Versions of a Document
+
+Uploading over a path and restoring an earlier version both replace the document there. Either takes UPDATE on the corpus and on the document being replaced (`authorization/corpuses.py::can_replace_document`). The creator of the first version may always replace it, given UPDATE on the corpus. Restoring also takes READ on the version being restored.
+
+The new version belongs to the creator of the first version and keeps the grants of the document it replaces. It is public only if its corpus is, or if the upload asks for it. The person who added it is recorded on its path. Version history shows them (`DocumentVersionService.get_contributors`), and it counts against their usage cap (`DocumentService.uploaded_by`). An upload that only names a file gets a path of its own when that name belongs to a document the uploader may not replace, and the next one with the same title updates that document. An explicit path is refused instead.
 
 #### DocumentRelationship (Inherited Permissions)
 

@@ -155,7 +155,12 @@ class CorpusService(BaseService):
             user=user,
             file_type=MARKDOWN_MIME_TYPE,
             title=CAML_ARTICLE_TITLE,
+            # The corpus creator decides its description, whoever wrote the
+            # current one.
+            require_update=False,
         )
+        if not cls.user_has(doc, user, PermissionTypes.CRUD):
+            set_permissions_for_obj_to_user(user, doc, [PermissionTypes.CRUD])
         cls.log_action("Updated description for", corpus, user)
         return ServiceResult.success(doc)
 

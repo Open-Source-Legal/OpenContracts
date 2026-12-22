@@ -432,12 +432,13 @@ def _resolve_UserType_total_documents_uploaded(root, info, **kwargs):
 
     Port of UserType.resolve_total_documents_uploaded
     """
+    from opencontractserver.documents.document_service import DocumentService
     from opencontractserver.documents.models import Document
 
     return (
         BaseService.filter_visible(Document, info.context.user, request=info.context)
-        # A corpus's shared memory is stored for its owner, not uploaded by them.
-        .filter(creator=root, memory_for_corpus__isnull=True).count()
+        .filter(pk__in=DocumentService.uploaded_by(root).values("pk"))
+        .count()
     )
 
 
