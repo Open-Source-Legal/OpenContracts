@@ -209,14 +209,14 @@ agree by `opencontractserver/tests/permissioning/test_authorization_invariants.p
 
 | Object | Own Permissions | Inherited From | Pattern |
 |--------|----------------|----------------|---------|
-| Corpus | Guardian (direct) | — | `read_corpus` via `corpususerobjectpermission` |
-| CorpusGroup | Guardian (direct) | — | `read_corpusgroup` via `corpusgroupuserobjectpermission`; member corpora additionally gated per-user at read time (`CorpusGroupService.get_group_corpora_visible_to_user`) |
-| Document | Guardian (direct) | — | `read_document` via `documentuserobjectpermission` |
+| Corpus | Object (direct) | — | `read_corpus` via `corpususerobjectpermission` |
+| CorpusGroup | Object (direct) | — | `read_corpusgroup` via `corpusgroupuserobjectpermission`; member corpora additionally gated per-user at read time (`CorpusGroupService.get_group_corpora_visible_to_user`) |
+| Document | Object (direct) | — | `read_document` via `documentuserobjectpermission` |
 | Annotation | None (inherited) | Document + Corpus | Active corpus membership supplies READ. Writes retain both checks. |
 | Relationship | None (inherited) | Document + Corpus | Same as Annotation |
 | Note | None (inherited) | Document + Corpus | Same as Annotation |
-| Analysis | Hybrid | Own + Corpus | Own guardian permissions + corpus visibility |
-| Extract | Hybrid | Own + Corpus | Own guardian permissions + corpus visibility |
+| Analysis | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
+| Extract | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
 | Conversation | Simple | Corpus + Document | Corpus and document visibility checks |
 
 ## Key patterns
@@ -280,7 +280,7 @@ non-superusers. Implementation: `opencontractserver/shared/QuerySets.py`
 
 ## Enforcement
 
-CI also runs `test_authorization_consumers.py` against GraphQL, MCP, discovery, LLM tools, vector stores, REST views, socket consumers and tasks. It flags direct manager checks, Guardian imports, object permission tables and common inline actor checks. The explicit `CorpusReferenceService.visible_to_user` exception is a domain service that checks both endpoints. E001 remains scoped to GraphQL.
+CI also runs `test_authorization_consumers.py` against GraphQL, MCP, discovery, LLM tools, vector stores, REST views, socket consumers and tasks. It flags direct manager checks, `walls` imports, object permission tables and common inline actor checks. The explicit `CorpusReferenceService.visible_to_user` exception is a domain service that checks both endpoints. E001 remains scoped to GraphQL.
 
 See [`docs/development/architecture_invariants.md`](../development/architecture_invariants.md)
 for the invariant index and the pattern for adding new ones.

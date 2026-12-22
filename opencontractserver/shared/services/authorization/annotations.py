@@ -10,7 +10,10 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .actions import INHERITED, allows
-from .corpuses import active_paths
+from .corpuses import active_paths, covered_by_row_corpus, covered_paths
+
+# Lookups from an annotation, relationship or note to what it belongs to.
+_PARENTS = {"corpus": "corpus", "document": "document"}
 
 
 class Rights(NamedTuple):
@@ -203,8 +206,7 @@ def parent_rights(
         if (
             corpus
             and can(corpus, P.READ)
-            and not ethical_walls.walled(user, document, P.READ, request=context)
-            and active_paths(corpus.pk).filter(document_id=document.pk).exists()
+            and covered_paths(user, corpus.pk).filter(document_id=document.pk).exists()
         ):
             return Rights(read=True)
         return Rights()
@@ -410,7 +412,8 @@ def attached_corpus_annotations(user, corpus_id):
     from .sources import source_visible
     from .standard import readable
 
-    rows = Annotation.objects.filter(
+    return Annotation.objects.filter(
+        ethical_walls.scope_fence(user, document="document"),
         Q(corpus_id=corpus_id)
         | Q(
             corpus__isnull=True,
@@ -421,7 +424,6 @@ def attached_corpus_annotations(user, corpus_id):
         document__path_records__is_current=True,
         document__path_records__is_deleted=False,
     )
-    return ethical_walls.scoped_rows(rows, user, document="document")
 
 
 def browse_annotations(rows, user):
@@ -431,7 +433,7 @@ def browse_annotations(rows, user):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    from .corpuses import member_of_row_corpus, without_deleted_documents
+    from .corpuses import without_deleted_documents
     from .sources import source_visible
     from .standard import readable, readable_rows
 
@@ -446,12 +448,8 @@ def browse_annotations(rows, user):
     allowed = without_deleted_documents(rows).filter(corpus)
     if not getattr(user, "is_authenticated", False):
         return allowed.filter(direct | shared_structure, structural=True)
-    return ethical_walls.scoped_rows(
-        allowed.filter(
-            direct | shared_structure | member_of_row_corpus(), source_visible(user)
-        ),
-        user,
-        document="document",
+    return allowed.filter(
+        direct | shared_structure | covered_by_row_corpus(user), source_visible(user)
     )
 
 
@@ -483,26 +481,21 @@ def readable_parents(user, *, include_groups=True):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    from .corpuses import member_of_row_corpus
     from .standard import readable_rows
 
     def visible(model):
         return readable_rows(model, user, include_groups=include_groups)
 
-    parents = (Q(document__in=visible(Document)) | member_of_row_corpus()) & (
+    return (Q(document__in=visible(Document)) | covered_by_row_corpus(user)) & (
         Q(corpus__isnull=True) | Q(corpus__in=visible(Corpus))
     )
-    # Membership of a readable corpus must not reach past a walled document.
-    return ethical_walls.scoped(parents, user, document="document")
 
 
 def readable_notes(user, *, include_groups=True):
     allowed = readable_parents(user, include_groups=include_groups)
     if getattr(user, "is_authenticated", False):
         # Authors keep their own notes, but not inside a walled-off matter.
-        allowed |= ethical_walls.scoped(
-            Q(creator=user), user, corpus="corpus", document="document"
-        )
+        allowed |= Q(creator=user) & ethical_walls.scope_fence(user, **_PARENTS)
     else:
         allowed &= Q(is_public=True)
     return allowed
@@ -530,9 +523,7 @@ def can_access_note(
     if not user.is_authenticated:
         return False
     if is_creator(user, note):
-        return not ethical_walls.scope_walled(
-            user, note.corpus, note.document, request=request
-        )
+        return not ethical_walls.scope_walled(user, note, **_PARENTS)
     # Note writes deliberately do not inherit the corpus open-comment option.
     if note.document_id is None:
         return False

@@ -150,7 +150,7 @@ After a successful fork, `set_permissions_for_obj_to_user(user, obj, [Permission
 - `Datacell` (manual metadata)
 - `Relationship`
 
-**Notable omissions:** `LabelSet` and individual `AnnotationLabel` rows do **not** receive guardian permissions. Whether this matters in practice depends on the labelset/label visibility model the rest of the app relies on — but it is a real divergence from "the user owns everything they just forked".
+**Notable omissions:** `LabelSet` and individual `AnnotationLabel` rows do **not** receive object permissions. Whether this matters in practice depends on the labelset/label visibility model the rest of the app relies on — but it is a real divergence from "the user owns everything they just forked".
 
 ## Two entry points, one task
 
@@ -208,11 +208,11 @@ These are the spots most likely to surprise a reader of the code:
   `None` rather than kept or having the annotation skipped. Compare with the
   V2 import path, which logs a warning and **skips** the annotation. This is a
   drift between the two ID-remap pipelines.
-- **Per-annotation guardian permissions on the fork path.** `fork_corpus` runs
+- **Per-annotation object permissions on the fork path.** `fork_corpus` runs
   `set_permissions_for_obj_to_user(user_id, annotation, [CRUD])` for every new
   annotation. The V2 import path's `import_annotations` deliberately skips
   this — annotation visibility is computed from doc + corpus, not from
-  guardian rows. The fork path's per-row writes are dead work; locked-in
+  permission rows. The fork path's per-row writes are dead work; locked-in
   visibility tests live in `test_import_utils.py`. Consider unifying.
 - **`structural_set_map` comment is misleading.** Its comment says
   "duplicated structural_annotation_sets" but the values are the *originals*
@@ -308,7 +308,7 @@ two entry points have feature parity.
 ## Performance considerations
 
 1. `prefetch_related("source_annotations", "target_annotations")` on relationships avoids N+1 M2M loads.
-2. Per-annotation guardian writes are an avoidable ~14 DB ops/annotation (see "Known oddities").
+2. Per-annotation permission writes are an avoidable ~14 DB ops/annotation (see "Known oddities").
 3. Fork runs as a single Celery task to avoid request timeouts; `transaction.atomic()` keeps partial state invisible.
 4. Folder cloning relies on `with_tree_fields()` instead of recursive Python — single CTE query.
 

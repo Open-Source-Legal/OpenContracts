@@ -3,8 +3,6 @@
 from django.db.models import Q
 from walls.shortcuts import get_objects_for_user
 
-from opencontractserver.types.enums import PermissionTypes
-
 from . import ethical_walls
 
 
@@ -26,9 +24,7 @@ def mentionable_corpuses(user):
     if user.is_anonymous:
         return Corpus.objects.none()
     allowed = Q(creator=user) | Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
-    return Corpus.objects.filter(
-        ethical_walls.fenced(allowed, Corpus, user, PermissionTypes.READ)
-    ).distinct()
+    return Corpus.objects.filter(allowed, ethical_walls.fence(Corpus, user)).distinct()
 
 
 def mentionable_documents(user):
@@ -53,6 +49,7 @@ def mentionable_documents(user):
     )
     # A corpus's shared memory is not a document anyone refers to.
     return Document.objects.filter(
-        ethical_walls.fenced(allowed, Document, user, PermissionTypes.READ),
+        allowed,
+        ethical_walls.fence(Document, user),
         memory_for_corpus__isnull=True,
     ).distinct()

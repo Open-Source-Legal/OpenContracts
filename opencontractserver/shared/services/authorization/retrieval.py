@@ -20,7 +20,7 @@ caller cannot probe for IDs.
 from django.db.models import Exists, OuterRef, Q
 
 from . import ethical_walls
-from .corpuses import active_paths, documents_in_corpus
+from .corpuses import covered_paths, documents_in_corpus
 from .sources import source_visible
 from .standard import readable, readable_rows
 
@@ -90,9 +90,6 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
         Q(corpus__isnull=True) | _in_own_corpus(user, documents, history),
         source_visible(user),
     )
-    # ``covered`` lets the corpus stand in for the document, so a wall around
-    # one document has to be applied explicitly.
-    rows = ethical_walls.scoped_rows(rows, user, document="document")
     # The cross-corpus listing shows visitors parser output only.
     if not getattr(user, "is_authenticated", False):
         rows = rows.filter(structural=True)
@@ -104,10 +101,12 @@ def _in_own_corpus(user, documents, history):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import DocumentPath
 
-    paths = active_paths(OuterRef("corpus_id"))
+    paths = covered_paths(user, OuterRef("corpus_id"))
     if history:
         paths = DocumentPath.objects.filter(
-            corpus_id=OuterRef("corpus_id"), is_deleted=False
+            ethical_walls.scope_fence(user, document="document"),
+            corpus_id=OuterRef("corpus_id"),
+            is_deleted=False,
         )
     # A shared row has no document FK. Match the set through the eligible
     # copies so a grant on a copy elsewhere cannot supply this membership.

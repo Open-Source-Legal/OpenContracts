@@ -185,16 +185,13 @@ class CorpusDocumentService(BaseService):
         if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
-        # Corpus READ stands in for document READ here (corpus-as-gate), so a
-        # wall around a single document has to be applied explicitly.
-        return ethical_walls.fenced_rows(
-            cls._build_corpus_documents_queryset(
-                corpus,
-                include_deleted=include_deleted,
-                include_caml=include_caml,
-            ),
-            user,
-        )
+        # Corpus READ stands in for document READ here (corpus-as-gate), but
+        # not past a wall around the document itself.
+        return cls._build_corpus_documents_queryset(
+            corpus,
+            include_deleted=include_deleted,
+            include_caml=include_caml,
+        ).filter(ethical_walls.fence(Document, user))
 
     @classmethod
     def get_corpus_documents_visible_to_user(
@@ -379,9 +376,9 @@ class CorpusDocumentService(BaseService):
         not require a signature change; today the queryset is expected
         to contain at most one row.
 
-        Reuses :meth:`_build_corpus_documents_queryset` so the
-        ``DocumentPath`` join and CAML toggle stay consistent with the
-        rest of the corpus-scoped read surface.
+        Narrows :meth:`get_corpus_documents`, so access and the
+        ``DocumentPath`` join stay consistent with the rest of the
+        corpus-scoped read surface.
 
         Args:
             user: Requesting user.
@@ -403,17 +400,10 @@ class CorpusDocumentService(BaseService):
             CAML_ARTICLE_TITLE,
             MARKDOWN_MIME_TYPE,
         )
-        from opencontractserver.documents.models import Document
 
-        if not access.can_read_contents(user, corpus, request=request):
-            return Document.objects.none()
-
-        return ethical_walls.fenced_rows(
-            cls._build_corpus_documents_queryset(corpus, include_caml=True).filter(
-                title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE
-            ),
-            user,
-        )
+        return cls.get_corpus_documents(
+            user, corpus, include_caml=True, request=request
+        ).filter(title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE)
 
     @classmethod
     def upload_document_to_corpus(

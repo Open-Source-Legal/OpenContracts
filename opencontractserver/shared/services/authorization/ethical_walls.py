@@ -8,12 +8,13 @@ query changes and no query is added.
 ``standard.authorized`` and ``standard.can_access`` call in here, so every
 visibility rule built on them inherits walls. Two kinds of rule need more:
 
-* a rule that shows a row for a reason of its own ("the user wrote it");
 * a rule that lets membership of a readable corpus stand in for READ on the
-  document, which would otherwise let a wall around a single document leak.
+  document starts from ``corpuses.covered_paths``, which applies the wall
+  around a single document;
+* a rule that lets someone in for a reason of its own ("the user wrote it",
+  "the user moderates it") adds :func:`scope_fence` or :func:`scope_walled`.
 
-Both call :func:`scoped` / :func:`scoped_rows`. See
-``docs/permissioning/ethical_walls.md``.
+See ``docs/permissioning/ethical_walls.md``.
 """
 
 from __future__ import annotations
@@ -42,23 +43,14 @@ def _codenames(model: type[Model], permission: P) -> list[str]:
     return [f"{VERBS[action]}_{name}" for action in actions if action in VERBS]
 
 
-def fence(model: type[Model], user: Any, action: P) -> Q | None:
-    """``Q`` to AND onto an "allowed" predicate for ``model``.
+def fence(model: type[Model], user: Any, action: P = P.READ) -> Q:
+    """``Q`` matching the rows of ``model`` that no wall keeps ``user`` away from.
 
-    ``None`` when walls do not apply, so callers leave their query untouched.
+    Empty when walls do not apply, and an empty ``Q`` leaves a query as it is.
     """
     if not barriers.enforced_for(user):
-        return None
-    fenced = Q()
-    for codename in _codenames(model, action):
-        fenced &= ~barriers.blocked_q(user, model, codename)
-    return fenced
-
-
-def fenced(allowed: Q, model: type[Model], user: Any, action: P) -> Q:
-    """``allowed``, minus the rows a wall keeps ``user`` away from."""
-    extra = fence(model, user, action)
-    return allowed if extra is None else allowed & extra
+        return Q()
+    return ~barriers.blocked_any_q(user, model, _codenames(model, action))
 
 
 def walled(user: Any, instance: Model, permission: P, *, request: Any = None) -> bool:
@@ -78,10 +70,11 @@ def walled(user: Any, instance: Model, permission: P, *, request: Any = None) ->
     cache = _request_cache(request)
     if cache is not None and key in cache:
         return cache[key]
-    result = bool(
-        barriers.blocked_codenames(
-            user, instance, _codenames(type(instance), permission)
-        )
+    model = type(instance)
+    result = (
+        model._base_manager.filter(pk=instance.pk)
+        .filter(barriers.blocked_any_q(user, model, _codenames(model, permission)))
+        .exists()
     )
     if cache is not None:
         cache[key] = result
@@ -90,60 +83,40 @@ def walled(user: Any, instance: Model, permission: P, *, request: Any = None) ->
 
 def scope_fence(
     user: Any, *, corpus: str | None = None, document: str | None = None
-) -> Q | None:
-    """``Q`` that drops rows whose corpus or document is walled off.
+) -> Q:
+    """``Q`` matching rows whose corpus and document are not walled off.
 
     ``corpus`` and ``document`` are lookups from the row being filtered to its
-    corpus and document. Use this where a rule lets a user see a row for a
-    reason of its own (typically "they wrote it") without asking whether they
-    may still read the matter it belongs to. ``None`` when walls do not apply.
+    corpus and document. Use this where a rule lets a user see a row without
+    asking whether they may still read the matter it belongs to. Empty when
+    walls do not apply.
     """
+    outside = Q()
     if not barriers.enforced_for(user):
-        return None
+        return outside
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    outside = Q()
     for lookup, model in ((corpus, Corpus), (document, Document)):
         if lookup is None:
             continue
-        codename = _codenames(model, P.READ)[0]
         walled_off = model._base_manager.filter(
-            barriers.blocked_q(user, model, codename)
-        ).values("pk")
-        outside &= ~Q(**{f"{lookup}__in": walled_off})
+            barriers.blocked_any_q(user, model, _codenames(model, P.READ))
+        )
+        outside &= ~Q(**{f"{lookup}__in": walled_off.values("pk")})
     return outside
 
 
-def scoped(allowed: Q, user: Any, **lookups: str | None) -> Q:
-    """``allowed``, minus rows that belong to a walled-off corpus or document."""
-    extra = scope_fence(user, **lookups)
-    return allowed if extra is None else allowed & extra
+def scope_walled(user: Any, row: Model, **lookups: str) -> bool:
+    """Whether the corpus or document ``row`` belongs to is walled off.
 
-
-def fenced_rows(rows: Any, user: Any, action: P = P.READ) -> Any:
-    """``rows`` without the ones a wall keeps ``user`` away from."""
-    extra = fence(rows.model, user, action)
-    return rows if extra is None else rows.filter(extra)
-
-
-def scoped_rows(rows: Any, user: Any, **lookups: str | None) -> Any:
-    """``rows`` without those whose corpus or document is walled off.
-
-    Use it wherever membership of a readable corpus stands in for READ on the
-    document itself, so that a wall around one document still holds.
+    The single-object form of :func:`scope_fence`, with the same lookups. Costs
+    one query when walls are enforced, none otherwise.
     """
-    extra = scope_fence(user, **lookups)
-    return rows if extra is None else rows.filter(extra)
-
-
-def scope_walled(user: Any, *parents: Model | None, request: Any = None) -> bool:
-    """Whether any of a row's parents (corpus, document) is walled off."""
-    return any(
-        walled(user, parent, P.READ, request=request)
-        for parent in parents
-        if parent is not None
-    )
+    if not barriers.enforced_for(user):
+        return False
+    rows = type(row)._base_manager.filter(pk=row.pk)
+    return not rows.filter(scope_fence(user, **lookups)).exists()
 
 
 def _request_cache(request: Any) -> dict | None:

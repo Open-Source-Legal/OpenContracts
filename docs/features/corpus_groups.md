@@ -46,7 +46,7 @@ Deleting a group removes only the group; the member corpora are untouched.
 ## Who can see what
 
 Group visibility is the ordinary object-permission surface (creator,
-`is_public`, or an explicit guardian grant). Membership, however, is **not** a
+`is_public`, or an explicit object-permission grant). Membership, however, is **not** a
 permission grant: a member corpus you cannot READ is never searched for you and
 never disclosed to you. The intersection is recomputed on every call by
 `opencontractserver/corpuses/services/corpus_groups.py::CorpusGroupService.get_group_corpora_visible_to_user`,

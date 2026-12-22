@@ -238,7 +238,7 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
             # Create the document relationship
             #
             # PERMISSION MODEL: DocumentRelationship uses inherited permissions
-            # (not guardian object permissions). Access is determined by:
+            # (not object permissions). Access is determined by:
             #   Effective Permission = MIN(source_doc_perm, target_doc_perm, corpus_perm)
             # See: docs/permissioning/consolidated_permissioning_guide.md
             #

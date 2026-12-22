@@ -3,7 +3,7 @@
   guardian's public API (abstract permission models, managers, `shortcuts`,
   authentication backend, `GuardedModelAdmin`, view mixins, decorators,
   template tag). It is published from `Open-Source-Legal/Django-Walls` and
-  pinned in `requirements/base.txt` (`django-walls==0.1.0`). See
+  pinned in `requirements/base.txt` (`django-walls==0.2.0`). See
   `docs/permissioning/django_walls.md`.
   - `config/settings/base.py`: `"guardian"` → `"walls"` in `INSTALLED_APPS`,
     `walls.backends.ObjectPermissionBackend` in `AUTHENTICATION_BACKENDS`,
@@ -29,7 +29,7 @@
   - `opencontractserver/shared/architecture_audit.py::OBJECT_PERMISSION_LIBRARIES`:
     the inline-authorization audit rejects direct `walls` imports in consumer
     code, as it did for `guardian`.
-  - Tooling: `django-walls==0.1.0` replaces `django-guardian` in the mypy
+  - Tooling: `django-walls==0.2.0` replaces `django-guardian` in the mypy
     hook's `additional_dependencies` (`.pre-commit-config.yaml`), and joins
     the exact-pinned first-party packages in
     `docs/development/dependency_pinning.md`.

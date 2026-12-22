@@ -118,7 +118,7 @@ class CorpusService(BaseService):
         ``Corpus.description`` / ``.description_preview`` /
         ``.readme_caml_document_id``.
 
-        Creator-only by design: even collaborators with a object-permission UPDATE
+        Creator-only by design: even collaborators with an object-permission UPDATE
         grant cannot edit the description, so revision history stays
         attributable to a single author. Callers MUST have already gated
         corpus READ (the GraphQL wrapper does so via ``get_for_user_or_none``).

@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection
+from django.db.models import Q
 from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from walls import barriers
@@ -551,7 +552,10 @@ class EnforcementSwitchTests(EthicalWallCase):
     def test_walls_are_ignored_while_enforcement_is_off(self):
         for row in (self.matter, self.document, self.annotation, self.thread):
             self.assert_reach(self.conflicted, row, True)
-        self.assertIsNone(ethical_walls.fence(Corpus, self.conflicted, P.READ))
+        self.assertEqual(ethical_walls.fence(Corpus, self.conflicted), Q())
+        self.assertEqual(
+            ethical_walls.scope_fence(self.conflicted, corpus="corpus"), Q()
+        )
         self.assertFalse(ethical_walls.walled(self.conflicted, self.matter, P.READ))
 
     def test_no_query_is_added_while_enforcement_is_off(self):

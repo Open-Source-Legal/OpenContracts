@@ -283,7 +283,7 @@ def _resolve_Query_corpus_filter_counts(root, info, text_search=None, **kwargs):
 
     # Single aggregation produces all four counts in one query plan
     # rather than four separate COUNT(*) round-trips against the same
-    # (non-trivial, guardian-filtered) visible queryset.
+    # (non-trivial, permission-filtered) visible queryset.
     is_authed = user is not None and user.is_authenticated
     aggregations: dict[str, Any] = {
         "all": Count("id"),
@@ -334,7 +334,7 @@ def _resolve_Query_corpus_categories(root, info, **kwargs):
     For anonymous users, counts only public corpuses. For authenticated users,
     counts all corpuses the user can see (public + those with permissions).
 
-    Uses ``BaseService.filter_visible(Corpus, user)`` to ensure guardian
+    Uses ``BaseService.filter_visible(Corpus, user)`` to ensure object
     permissions are respected - users with explicit READ permissions on
     private corpuses will see them in counts.
     """

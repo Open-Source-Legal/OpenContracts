@@ -118,8 +118,8 @@ separate change worth measuring on production-sized data.
 
 ## Verification
 
-- The package's own suite (149 tests) runs in its repository's CI, on SQLite
-  and PostgreSQL across Django 5.0 to 6.1, and against the built wheel.
+- The package's own suite runs in its repository's CI, on SQLite and
+  PostgreSQL across Django 5.0 to 6.1, and against the built wheel.
 - django-guardian's own test-suite was run against Walls: 482 of 505 pass
   unchanged; the rest assert guardian internals or the deliberate differences
   listed in the package [README](https://github.com/Open-Source-Legal/Django-Walls#readme).

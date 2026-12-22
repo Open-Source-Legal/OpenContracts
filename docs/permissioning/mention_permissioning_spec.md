@@ -57,7 +57,7 @@ Users can autocomplete/mention a corpus if they have **at least one of**:
 
 #### Backend implementation
 
-Use `mentionable_corpuses(user)` in [the shared mention policy](../../opencontractserver/shared/services/authorization/mentions.py). Superusers need the same object access as other users. The query excludes both global grants and the Guardian superuser shortcut.
+Use `mentionable_corpuses(user)` in [the shared mention policy](../../opencontractserver/shared/services/authorization/mentions.py). Superusers need the same object access as other users. The query excludes both global grants and the Walls superuser shortcut.
 
 #### Rendering for Viewers
 
@@ -82,7 +82,7 @@ Users can autocomplete/mention a document if they have **at least one of**:
 
 #### Backend implementation
 
-Use `mentionable_documents(user)` in [the shared mention policy](../../opencontractserver/shared/services/authorization/mentions.py). Superusers need the same object access as other users. The query excludes both global grants and the Guardian superuser shortcut.
+Use `mentionable_documents(user)` in [the shared mention policy](../../opencontractserver/shared/services/authorization/mentions.py). Superusers need the same object access as other users. The query excludes both global grants and the Walls superuser shortcut.
 
 #### Rendering for Viewers
 
@@ -512,7 +512,7 @@ test("renders mention as chip when user has permission", () => {
 - [x] mentionedResources field filters by viewer permissions (implemented in GraphQL types)
 - [x] Frontend doesn't bypass backend filtering (all autocomplete goes through backend)
 - [x] IDOR protection tested with malicious queries (3 dedicated IDOR tests)
-- [x] Permission changes immediately affect mention visibility (uses real-time guardian permissions)
+- [x] Permission changes immediately affect mention visibility (uses real-time object permissions)
 - [x] Deleted resources gracefully degrade to plain text (handled by mentionedResources filtering)
 - [x] No timing attacks reveal resource existence (consistent query performance)
 

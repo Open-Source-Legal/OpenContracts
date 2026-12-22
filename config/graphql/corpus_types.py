@@ -2001,7 +2001,7 @@ def _resolve_CorpusFolderType_parent(root, info):
     graphene-django's auto-generated FK resolver re-queried through
     ``CorpusFolderType.get_queryset`` (which chains
     ``visible_to_user().with_tree_fields()``), firing a recursive
-    CTE plus two guardian-permission subqueries per row on the
+    CTE plus two object-permission subqueries per row on the
     folder-list view — the exact ``N`` fan-out the
     :meth:`FolderCRUDService.get_visible_folders_with_aggregates`
     rewrite was supposed to kill. The parent is already
@@ -2031,7 +2031,7 @@ def _resolve_CorpusFolderType_children(root, info):
 def _resolve_CorpusFolderType_my_permissions(root, info):
     """Permissions are inherited from the parent corpus.
 
-    ``CorpusFolder`` rows never carry guardian permission rows (see
+    ``CorpusFolder`` rows never carry object-permission rows (see
     ``opencontractserver/corpuses/models.py`` ``CorpusFolder`` class
     docstring), so the default
     :meth:`AnnotatePermissionsForReadMixin.resolve_my_permissions`
@@ -2080,7 +2080,7 @@ def _resolve_CorpusFolderType_my_permissions(root, info):
 
 
 def _resolve_CorpusFolderType_is_published(root, info):
-    """``CorpusFolder`` rows never carry guardian permission rows, so the
+    """``CorpusFolder`` rows never carry object-permission rows, so the
     ``DEFAULT_PERMISSIONS_GROUP`` is never granted on a folder; the
     answer is always ``False``. Override the mixin's
     :meth:`resolve_is_published` to skip the per-folder
@@ -2456,7 +2456,7 @@ register_type(
 
 @strawberry.type(
     name="CorpusFilterCountsType",
-    description="Counts of corpuses visible to the user, broken down by tab filter.\n\nEach count respects guardian permissions (matches BaseService.filter_visible(Corpus, user))\nso tab badges in the corpus list view stay accurate without paginating every\npage on the client.",
+    description="Counts of corpuses visible to the user, broken down by tab filter.\n\nEach count respects object permissions (matches BaseService.filter_visible(Corpus, user))\nso tab badges in the corpus list view stay accurate without paginating every\npage on the client.",
 )
 class CorpusFilterCountsType:
     all: int = strawberry.field(name="all", default=None)

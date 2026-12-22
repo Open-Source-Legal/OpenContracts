@@ -60,17 +60,21 @@ visibility is derived from corpus and document READ.
 
 A document filed in two corpuses is walled off if **either** corpus is.
 
+Protect corpuses and documents, not what hangs off them. A thread or an
+annotation is reached through its corpus and document, so a wall around the
+thread or annotation itself does not hide it.
+
 A wall can also go around a **single document**. The corpus stays readable;
 that document, its annotations, notes and relationships, and anything search
 would return from it, are hidden. OpenContracts normally lets READ on a corpus
-stand in for READ on the documents filed in it, so each of those paths applies
-the document's wall explicitly (`ethical_walls.py::scoped_rows` /
-`fenced_rows`, called from `corpuses.py`, `annotations.py`, `retrieval.py`,
-`CorpusDocumentService` and `DocumentRelationshipService`).
+stand in for READ on the documents filed in it. The document's wall is applied
+where that happens: `shared/services/authorization/corpuses.py::covered_paths`.
 
 A legal hold that should freeze a corpus's documents must list the document
 permissions too (`documents.update_document`, `documents.remove_document`): a
-permission-limited wall cascades for the child's own permissions.
+permission-limited wall cascades for the child's own permissions. A held
+document can still be moved to a corpus's trash, which changes the corpus. It
+cannot be deleted from there.
 
 ## How it is enforced
 
@@ -81,19 +85,18 @@ Two functions decide almost all access, and both consult walls:
 - `shared/services/authorization/standard.py::can_access` answers
   `obj.user_can(user, permission)`.
 
-The policy itself is in
-`shared/services/authorization/ethical_walls.py`:
+A rule that lets someone in for any other reason applies the wall itself:
 
-| Function | Use |
+| The rule says | Use |
 | --- | --- |
-| `fenced(allowed, model, user, action)` | AND the wall onto an "allowed" `Q` for `model`. |
-| `scoped(allowed, user, corpus=..., document=...)` | Drop rows whose corpus or document is walled off. For rules that show a row for a reason of its own, such as "the user wrote it", and for rules where corpus READ stands in for document READ. |
-| `fenced_rows(rows, user)` / `scoped_rows(rows, user, ...)` | The same two, applied to a queryset. |
-| `walled(user, instance, permission)` | Single-object check. |
+| "The document is in a corpus they can read" | `corpuses.py::covered_paths`, or `covered_by_row_corpus` as a condition on a row. Never `active_paths`, which only says that the document is there. |
+| "They wrote it", "they moderate it" | `ethical_walls.py::scope_fence(user, corpus=..., document=...)`, a `Q` that drops rows whose corpus or document is walled off. `scope_walled` asks the same about one row. |
+| Something about a corpus or document itself | `ethical_walls.py::fence(model, user, action)`, a `Q` on that model. `walled` asks the same about one object. |
 
-A new visibility rule that does not go through `authorized` must call one of
-these. `opencontractserver/tests/permissioning/test_ethical_walls.py` shows
-the expected behaviour for each surface.
+Each `Q` is empty while enforcement is off, so it can be added without a
+condition. The expected behaviour of each surface is in
+`opencontractserver/tests/permissioning/test_ethical_walls.py` and
+`test_ethical_wall_surfaces.py`.
 
 ## What is and is not covered
 
@@ -102,11 +105,16 @@ the expected behaviour for each surface.
 - Corpuses and documents, for reads and writes, through both
   `visible_to_user` and `user_can`.
 - Rows whose rule requires corpus or document READ: annotations,
-  relationships, notes, discussion threads, document relationships, and
-  corpus document listings (`CorpusDocumentService`, both variants).
+  relationships, notes, discussion threads, document relationships, document
+  metadata, agent results, and corpus and folder document listings.
 - Search: the retrieval scope every search surface starts from
   (`BaseService.filter_retrievable`).
-- Exports: the documents a corpus export may include.
+- Exports and forks: the documents, metadata and paths they include.
+- Moderation: a screened owner, moderator or administrator cannot moderate the
+  matter's threads or read their history, and is not notified of replies.
+- Replacing a document, and deleting it permanently.
+- Visitors. A restricted wall shuts them out of public content too, sitemap
+  included.
 - A screened user's **own** notes, threads, private chats and chat messages
   on the walled matter. Authorship does not reach back over the wall.
 - `@`-mention search.
@@ -115,6 +123,9 @@ the expected behaviour for each surface.
 
 **Not covered:**
 
+- **Totals.** Corpus and folder document counts include walled documents.
+- **Names that repeat a title.** A folder name or a corpus description is part
+  of the corpus, whatever it mentions.
 - **Work that runs without a user.** Ingestion, embedding, analysis and other
   background pipelines read documents as the system. A wall does not stop
   processing; it stops people.

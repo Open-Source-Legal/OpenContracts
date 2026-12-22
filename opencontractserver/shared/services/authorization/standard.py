@@ -69,7 +69,7 @@ def authorized(model, user, action, *, include_groups=True):
         allowed |= Q(pk__in=grant_ids(model, user, action=action))
         if include_groups:
             allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
-    return ethical_walls.fenced(allowed, model, user, action)
+    return allowed & ethical_walls.fence(model, user, action)
 
 
 def readable_tree(model, user):
@@ -78,7 +78,7 @@ def readable_tree(model, user):
         return readable(model, user)
     except Exception:
         logger.exception("Could not resolve tree grants for %s", model._meta.label)
-        return ethical_walls.fenced(_without_grants(user, P.READ), model, user, P.READ)
+        return _without_grants(user, P.READ) & ethical_walls.fence(model, user)
 
 
 def readable(model, user, *, include_groups=True):

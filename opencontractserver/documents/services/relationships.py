@@ -70,9 +70,8 @@ class DocumentRelationshipService(BaseService):
     def _readable_relationships(cls, user, request, include_historical):
         """Lists, lookups and counts require both endpoints in the same scope."""
         from opencontractserver.documents.models import DocumentRelationship
-        from opencontractserver.shared.services.authorization import ethical_walls
         from opencontractserver.shared.services.authorization.corpuses import (
-            member_of_row_corpus,
+            covered_by_row_corpus,
         )
 
         documents = cls._get_visible_document_ids(user, request=request)
@@ -80,14 +79,10 @@ class DocumentRelationshipService(BaseService):
         rows = DocumentRelationship.objects.filter(
             Q(corpus__isnull=True) | Q(corpus_id__in=corpuses),
             Q(source_document_id__in=documents)
-            | member_of_row_corpus("source_document_id"),
+            | covered_by_row_corpus(user, "source_document_id"),
             Q(target_document_id__in=documents)
-            | member_of_row_corpus("target_document_id"),
+            | covered_by_row_corpus(user, "target_document_id"),
         )
-        # Corpus membership stands in for document READ above, so a wall
-        # around either endpoint has to be applied explicitly.
-        for endpoint in ("source_document", "target_document"):
-            rows = ethical_walls.scoped_rows(rows, user, document=endpoint)
         return rows if include_historical else cls.current_endpoints(rows)
 
     # Cache key prefixes for request-level caching
