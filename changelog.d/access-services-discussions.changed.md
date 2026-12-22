@@ -1,0 +1,3 @@
+  - Only threads have moderators. A personal chat about a corpus or document is managed by its creator.
+  - `moderationMetrics` counts the same actions that `moderationActions` lists.
+  - `deleteThread` and `restoreThread` work without a reason, and all thread moderation mutations accept `reason: null`.

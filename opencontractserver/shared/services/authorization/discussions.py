@@ -2,7 +2,9 @@
 
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:
+    """Threads are moderated by their context's owners. A chat has no moderators."""
     from opencontractserver.conversations.models import (
+        ConversationTypeChoices,
         CorpusModerator,
     )
     from opencontractserver.conversations.models import (
@@ -13,6 +15,9 @@ def can_moderate(conversation, user, action: str | None = None) -> bool:
         return False
     if user.is_superuser or conversation.creator_id == user.pk:
         return True
+    if conversation.conversation_type != ConversationTypeChoices.THREAD:
+        # Owning the corpus or document a chat is about gives no say over it.
+        return False
     corpus = conversation.chat_with_corpus
     if corpus and corpus.creator_id == user.pk:
         return True
@@ -88,8 +93,10 @@ def messages(rows, user):
 
 
 def moderation_history(rows, user):
-    """The corpus history listing includes all assigned moderators."""
+    """The corpus history covers its threads, for every assigned moderator."""
     from django.db.models import Q
+
+    from opencontractserver.conversations.models import ConversationTypeChoices
 
     from .roles import site_admin
 
@@ -97,7 +104,8 @@ def moderation_history(rows, user):
         return rows
     return rows.filter(
         Q(conversation__chat_with_corpus__creator=user)
-        | Q(conversation__chat_with_corpus__moderators__user=user)
+        | Q(conversation__chat_with_corpus__moderators__user=user),
+        conversation__conversation_type=ConversationTypeChoices.THREAD,
     ).distinct()
 
 

@@ -591,7 +591,7 @@ Context Inheritance (AND logic when both set):
     can_see = user can READ corpus AND user can READ document
 ```
 
-##### Moderation (Applies to Both Types)
+##### Moderation
 ```
 Moderation Check:
   # Moderation is a RETAINED admin capability — superusers keep can_moderate
@@ -599,9 +599,9 @@ Moderation Check:
   # data *visibility*, which is computed normally for superusers above.
   can_moderate = is_superuser
                  OR is_conversation_creator
-                 OR corpus.creator == user
-                 OR document.creator == user
-                 OR user is CorpusModerator with permissions
+                 OR (is_thread AND (corpus.creator == user
+                                    OR document.creator == user
+                                    OR user is CorpusModerator with permissions))
 ```
 
 ##### Key Differences Summary
@@ -813,7 +813,7 @@ there are no inline permission checks:
 | Save message to My Documents | READ on conversation | Visibility-based (`SaveMessageToWorkspaceMutation` → `BaseService.filter_visible`). Copies a message you can already read into **your own** personal corpus, so it is strictly weaker than editing; the author never gains access to the saver's private copy. |
 | Edit own message | Creator OR moderator | `UpdateMessage` → `BaseService.filter_visible` + `BaseService.user_has` |
 | Delete own message | Creator OR moderator | `DeleteMessage` → `get_for_user_or_none(ChatMessage, …)` + `BaseService.user_has` |
-| Moderate thread (lock/pin/delete) | See below | `conversation.can_moderate(user, action)` |
+| Moderate thread (lock/pin/delete) | See below | `ConversationService.moderate` → `conversation.can_moderate(user, action)` |
 
 **Moderator Access:**
 A user can moderate a thread if any of the following are true (`Conversation.can_moderate`, `opencontractserver/conversations/models.py`):
