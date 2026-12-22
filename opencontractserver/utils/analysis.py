@@ -18,7 +18,7 @@ def create_and_setup_analysis(
     Canonical chokepoint for Analysis creation. Every user-facing
     dispatch path (``process_analyzer`` → GraphQL mutations,
     CorpusActions, the ``start_analysis`` agent tool) routes through
-    this helper. The guardian CRUD grant via
+    this helper. The object-permission CRUD grant via
     :func:`set_permissions_for_obj_to_user` is part of the contract —
     implementers do not need to remember it. Removing or skipping the
     grant will break GraphQL ``my_permissions`` / ``object_shared_with``

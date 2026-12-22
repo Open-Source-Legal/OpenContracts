@@ -18,7 +18,7 @@ no-grant superuser cannot modify a private stranger corpus.
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group
 from django.test import TestCase
-from guardian.shortcuts import assign_perm
+from walls.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.types.enums import PermissionTypes

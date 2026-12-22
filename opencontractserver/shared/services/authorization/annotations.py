@@ -8,6 +8,7 @@ from django.db.models import BooleanField, Case, Q, Value, When
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
 from opencontractserver.types.enums import PermissionTypes as P
 
+from . import ethical_walls
 from .actions import INHERITED, allows
 from .corpuses import active_paths
 
@@ -202,6 +203,7 @@ def parent_rights(
         if (
             corpus
             and can(corpus, P.READ)
+            and not ethical_walls.walled(user, document, P.READ, request=context)
             and active_paths(corpus.pk).filter(document_id=document.pk).exists()
         ):
             return Rights(read=True)
@@ -267,7 +269,7 @@ def project_rights(user, read, create, update, delete, comment):
 def row_rights(row, user, context):
     """Effective grants for authorized rows returned without a queryset projection.
 
-    This includes mutation payloads. Guardian grants on an annotation do not
+    This includes mutation payloads. Walls grants on an annotation do not
     confer write permission on its parents.
     """
     if row.document_id is None:
@@ -369,6 +371,8 @@ def document_rows(
             structural=True,
             structural_set_id=document.structural_annotation_set_id,
         )
+    if ethical_walls.walled(user, document, P.READ):
+        return model.objects.none()
     rows = model.objects.filter(direct, source_visible(user))
     if structural is not None:
         rows = rows.filter(structural=structural)
@@ -406,7 +410,7 @@ def attached_corpus_annotations(user, corpus_id):
     from .sources import source_visible
     from .standard import readable
 
-    return Annotation.objects.filter(
+    rows = Annotation.objects.filter(
         Q(corpus_id=corpus_id)
         | Q(
             corpus__isnull=True,
@@ -417,6 +421,7 @@ def attached_corpus_annotations(user, corpus_id):
         document__path_records__is_current=True,
         document__path_records__is_deleted=False,
     )
+    return ethical_walls.scoped_rows(rows, user, document="document")
 
 
 def browse_annotations(rows, user):
@@ -441,8 +446,12 @@ def browse_annotations(rows, user):
     allowed = without_deleted_documents(rows).filter(corpus)
     if not getattr(user, "is_authenticated", False):
         return allowed.filter(direct | shared_structure, structural=True)
-    return allowed.filter(
-        direct | shared_structure | member_of_row_corpus(), source_visible(user)
+    return ethical_walls.scoped_rows(
+        allowed.filter(
+            direct | shared_structure | member_of_row_corpus(), source_visible(user)
+        ),
+        user,
+        document="document",
     )
 
 
@@ -480,15 +489,20 @@ def readable_parents(user, *, include_groups=True):
     def visible(model):
         return readable_rows(model, user, include_groups=include_groups)
 
-    return (Q(document__in=visible(Document)) | member_of_row_corpus()) & (
+    parents = (Q(document__in=visible(Document)) | member_of_row_corpus()) & (
         Q(corpus__isnull=True) | Q(corpus__in=visible(Corpus))
     )
+    # Membership of a readable corpus must not reach past a walled document.
+    return ethical_walls.scoped(parents, user, document="document")
 
 
 def readable_notes(user, *, include_groups=True):
     allowed = readable_parents(user, include_groups=include_groups)
     if getattr(user, "is_authenticated", False):
-        allowed |= Q(creator=user)
+        # Authors keep their own notes, but not inside a walled-off matter.
+        allowed |= ethical_walls.scoped(
+            Q(creator=user), user, corpus="corpus", document="document"
+        )
     else:
         allowed &= Q(is_public=True)
     return allowed
@@ -516,7 +530,9 @@ def can_access_note(
     if not user.is_authenticated:
         return False
     if is_creator(user, note):
-        return True
+        return not ethical_walls.scope_walled(
+            user, note.corpus, note.document, request=request
+        )
     # Note writes deliberately do not inherit the corpus open-comment option.
     if note.document_id is None:
         return False

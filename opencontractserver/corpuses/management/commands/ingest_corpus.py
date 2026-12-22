@@ -165,10 +165,10 @@ class Command(BaseCommand):
             label_set=labelset,
             preferred_embedder=options["embedder"],
         )
-        # A bare ORM create() does NOT grant guardian object-level permissions
+        # A bare ORM create() does NOT grant object-level permissions
         # (the Corpus post_save signal only queues branding). Without this the
         # corpus is invisible to its own owner via ``visible_to_user`` (only
-        # superusers bypass guardian), so mirror the GraphQL CreateCorpus path.
+        # superusers bypass object permissions), so mirror the GraphQL CreateCorpus path.
         CorpusService.grant_creator_permissions(owner, corpus)
         self.stdout.write(
             self.style.SUCCESS(f"Created corpus {corpus.pk} ({corpus.slug!r}).")

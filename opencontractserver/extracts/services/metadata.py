@@ -42,7 +42,7 @@ class MetadataService(BaseService):
         Bulk check which documents the user can read.
 
         This method avoids O(n) individual permission checks by querying
-        guardian permission tables directly.
+        object-permission tables directly.
 
         Returns: Set of document IDs the user has read access to
         """
@@ -220,7 +220,7 @@ class MetadataService(BaseService):
                 documents.filter(is_public=True).values_list("id", flat=True)
             )
         else:
-            # Bulk permission check using guardian tables directly
+            # Bulk permission check using object-permission tables directly
             # This avoids O(n) individual permission checks for large document lists
             readable_doc_ids = cls._get_readable_document_ids_bulk(
                 user, document_ids, documents

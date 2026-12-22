@@ -4,6 +4,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization import ethical_walls
 from opencontractserver.users.models import UserExport
 
 
@@ -37,7 +38,12 @@ class UserExportService(BaseService):
     ) -> tuple[UserExport, Corpus, Document]:
         """Recheck the active path selected at enqueue, including CAML sources."""
         export, corpus = cls.get_corpus_context(export_id, corpus_id)
-        document = CorpusDocumentService._build_corpus_documents_queryset(
-            corpus, include_caml=True
+        # Corpus READ stands in for document READ here; a wall around the
+        # document itself still keeps it out of the requester's export.
+        document = ethical_walls.fenced_rows(
+            CorpusDocumentService._build_corpus_documents_queryset(
+                corpus, include_caml=True
+            ),
+            export.creator,
         ).get(pk=document_id)
         return export, corpus, document

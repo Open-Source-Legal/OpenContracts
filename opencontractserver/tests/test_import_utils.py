@@ -285,7 +285,7 @@ class TestImportAnnotationsPermissionInvariants(TestCase):
         # Grant collaborator doc+corpus read so they can see annotations
         # via the doc/corpus path (this is the legitimate sharing flow,
         # NOT per-annotation perms).
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         assign_perm("documents.read_document", cls.collaborator, cls.private_doc)
         assign_perm("corpuses.read_corpus", cls.collaborator, cls.private_corpus)

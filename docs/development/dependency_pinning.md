@@ -16,6 +16,7 @@ arrives as its own reviewed diff, with the test suites run against it.
 | `tabula-razer` | `requirements/base.txt` | Extraction core. See [Standalone extraction](../extract_and_retrieval/standalone_extraction.md). |
 | `plasmapdf` | `requirements/base.txt` | PDF data layer. |
 | `contract-data-model` | `requirements/base.txt` | The JSON types of the data model (PAWLS, annotations, exports) and their JSON Schema. Re-exported by `opencontractserver/types/`. See its [README](https://github.com/Open-Source-Legal/contract-data-model#readme). |
+| `django-walls` | `requirements/base.txt` | Object permissions and ethical walls. See [Django Walls](../permissioning/django_walls.md). |
 | `@os-legal/ui` | `frontend/package.json` | Design system. |
 | `@os-legal/react-contract-annotate` | `frontend/package.json` | PDF/DOCX viewer. See [Document viewer](../frontend/document_viewer.md). |
 | `@os-legal/caml`, `@os-legal/caml-react` | `frontend/package.json` | Released together. `@os-legal/caml` is also in `resolutions`. |
@@ -30,7 +31,7 @@ see "A split-out package is imported only at its seam" in
 
 - **A Python pin and the type-check hook.** The mypy hook in
   `.pre-commit-config.yaml` installs its own copy of `doc-chipper`,
-  `tabula-razer`, `plasmapdf` and `contract-data-model`
+  `tabula-razer`, `plasmapdf`, `contract-data-model` and `django-walls`
   (`additional_dependencies`). Change it in the same commit as
   `requirements/base.txt`.
 - **`contract-data-model` and the packages that share its types.** Doc

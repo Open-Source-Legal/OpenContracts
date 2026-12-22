@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from django.db.models import QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
+from opencontractserver.shared.services.authorization import ethical_walls
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -184,10 +185,15 @@ class CorpusDocumentService(BaseService):
         if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
-        return cls._build_corpus_documents_queryset(
-            corpus,
-            include_deleted=include_deleted,
-            include_caml=include_caml,
+        # Corpus READ stands in for document READ here (corpus-as-gate), so a
+        # wall around a single document has to be applied explicitly.
+        return ethical_walls.fenced_rows(
+            cls._build_corpus_documents_queryset(
+                corpus,
+                include_deleted=include_deleted,
+                include_caml=include_caml,
+            ),
+            user,
         )
 
     @classmethod
@@ -230,7 +236,7 @@ class CorpusDocumentService(BaseService):
 
         Permissions:
             Requires corpus READ permission AND, per document, document-level
-            READ (creator / ``is_public`` / guardian grant). IDOR-safe: a
+            READ (creator / ``is_public`` / object-permission grant). IDOR-safe: a
             user without corpus READ gets an empty queryset, indistinguishable
             from an empty corpus.
         """
@@ -402,8 +408,11 @@ class CorpusDocumentService(BaseService):
         if not access.can_read_contents(user, corpus, request=request):
             return Document.objects.none()
 
-        return cls._build_corpus_documents_queryset(corpus, include_caml=True).filter(
-            title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE
+        return ethical_walls.fenced_rows(
+            cls._build_corpus_documents_queryset(corpus, include_caml=True).filter(
+                title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE
+            ),
+            user,
         )
 
     @classmethod
@@ -547,7 +556,7 @@ class CorpusDocumentService(BaseService):
             )
 
         # Single centralised READ check on the source document — encapsulates
-        # superuser / creator / is_public / guardian rules and participates in
+        # superuser / creator / is_public / object-permission rules and participates in
         # the request-scoped permission cache.
         if not document.user_can(user, PermissionTypes.READ, request=request):
             return (
@@ -622,7 +631,7 @@ class CorpusDocumentService(BaseService):
             )
 
         # Get accessible documents in a single query — ``visible_to_user``
-        # encapsulates the creator / is_public / guardian-READ rules that the
+        # encapsulates the creator / is_public / object-permission-READ rules that the
         # singular ``add_document_to_corpus`` runs per-doc, but in one
         # ``Q(creator=user) | Q(is_public=True) | Q(id__in=permitted_ids)``
         # filter. Closes the N+1 the previous per-doc shim loop introduced.

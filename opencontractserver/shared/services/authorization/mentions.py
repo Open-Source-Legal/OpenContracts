@@ -1,7 +1,11 @@
 """Mention discovery requires contribution rights on private resources."""
 
 from django.db.models import Q
-from guardian.shortcuts import get_objects_for_user
+from walls.shortcuts import get_objects_for_user
+
+from opencontractserver.types.enums import PermissionTypes
+
+from . import ethical_walls
 
 
 def _writable(user, model):
@@ -21,8 +25,9 @@ def mentionable_corpuses(user):
 
     if user.is_anonymous:
         return Corpus.objects.none()
+    allowed = Q(creator=user) | Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
     return Corpus.objects.filter(
-        Q(creator=user) | Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
+        ethical_walls.fenced(allowed, Corpus, user, PermissionTypes.READ)
     ).distinct()
 
 
@@ -40,11 +45,14 @@ def mentionable_documents(user):
 
     standalone = ~Q(pk__in=paths.values("document_id"))
     readable_parent = in_corpuses(Corpus.objects.visible_to_user(user))
-    # A corpus's shared memory is not a document anyone refers to.
-    return Document.objects.filter(
-        Q(memory_for_corpus__isnull=True),
+    allowed = (
         Q(creator=user)
         | Q(pk__in=_writable(user, Document))
         | in_corpuses(_writable(user, Corpus))
-        | (Q(is_public=True) & (standalone | readable_parent)),
+        | (Q(is_public=True) & (standalone | readable_parent))
+    )
+    # A corpus's shared memory is not a document anyone refers to.
+    return Document.objects.filter(
+        ethical_walls.fenced(allowed, Document, user, PermissionTypes.READ),
+        memory_for_corpus__isnull=True,
     ).distinct()

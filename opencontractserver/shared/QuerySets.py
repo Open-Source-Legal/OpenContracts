@@ -221,7 +221,7 @@ class PermissionQuerySet(models.QuerySet):
 class DocumentQuerySet(PermissionQuerySet, VectorSearchViaEmbeddingMixin):
     """
     Custom QuerySet for Document that includes permission filtering
-    with guardian checks and vector-based search.
+    with object-permission checks and vector-based search.
     """
 
 

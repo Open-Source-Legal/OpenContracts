@@ -357,7 +357,7 @@ def _process_single_upload(
             f"cannot process worker upload."
         )
 
-    # Guardian permission writes use the default DB connection, so they
+    # Walls permission writes use the default DB connection, so they
     # participate in the same transaction.atomic() block and roll back on failure.
     with transaction.atomic():
         # 1. Create the standalone Document

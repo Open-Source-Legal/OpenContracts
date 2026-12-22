@@ -29,6 +29,14 @@ class DocumentsConfig(AppConfig):
             # Connect the m2m_changed signal for when documents are added to corpuses
             connect_corpus_document_signals()
 
+            # ETHICAL WALLS ############################################################################################
+            # A wall around a corpus also covers the documents filed in it.
+            from opencontractserver.shared.services.authorization import (
+                ethical_walls,
+            )
+
+            ethical_walls.register_cascades()
+
             # STORAGE WARMING ##########################################################################################
             # Pre-warm the storage backend to avoid ~400ms cold start on first file URL access
             # Run synchronously to ensure the main process gets warmed

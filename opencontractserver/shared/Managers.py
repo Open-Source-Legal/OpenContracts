@@ -50,7 +50,7 @@ def _apply_document_prefetches(
 
     Shared by ``BaseVisibilityManager`` and ``DocumentManager``. ``lightweight``
     skips heavy fan-outs (full doc_annotations, rows, relationships, notes) but
-    keeps cheap JOINs and user-scoped guardian permission prefetches — fields
+    keeps cheap JOINs and user-scoped object-permission prefetches — fields
     like ``myPermissions`` are commonly requested even on list views.
     Permission prefetches land on each instance under user-id-suffixed attrs
     (see ``shared/prefetch_attrs.py``); consumed by ``user_can`` and
@@ -164,7 +164,7 @@ class BaseVisibilityManager(UserCanMixin, Manager[_ModelT, QuerySet[Any, Any]]):
           scoped admin access, 2026-05)
         - Anonymous users see only public objects
         - Authenticated users see: public objects, objects they created, or
-          objects with an explicit guardian READ grant (user- or group-level)
+          objects with an explicit object-permission READ grant (user- or group-level)
 
         Args:
             user: The requesting user (None treated as anonymous).
@@ -261,9 +261,9 @@ class UserFeedbackManager(BaseVisibilityManager):
         comments on: ``user`` can READ a feedback row when they can
         READ the commented annotation (per
         ``Annotation.objects.visible_to_user``), in addition to the
-        default creator / ``is_public`` / guardian branches on the
+        default creator / ``is_public`` / object-permission branches on the
         feedback row itself. Non-READ permissions do NOT inherit from
-        the annotation — write access is creator or explicit guardian
+        the annotation — write access is creator or explicit object-permission
         grant on the feedback row only.
 
         Mirrors ``UserFeedbackQuerySet.visible_to_user``

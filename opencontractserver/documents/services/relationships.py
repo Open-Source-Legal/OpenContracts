@@ -70,6 +70,7 @@ class DocumentRelationshipService(BaseService):
     def _readable_relationships(cls, user, request, include_historical):
         """Lists, lookups and counts require both endpoints in the same scope."""
         from opencontractserver.documents.models import DocumentRelationship
+        from opencontractserver.shared.services.authorization import ethical_walls
         from opencontractserver.shared.services.authorization.corpuses import (
             member_of_row_corpus,
         )
@@ -83,6 +84,10 @@ class DocumentRelationshipService(BaseService):
             Q(target_document_id__in=documents)
             | member_of_row_corpus("target_document_id"),
         )
+        # Corpus membership stands in for document READ above, so a wall
+        # around either endpoint has to be applied explicitly.
+        for endpoint in ("source_document", "target_document"):
+            rows = ethical_walls.scoped_rows(rows, user, document=endpoint)
         return rows if include_historical else cls.current_endpoints(rows)
 
     # Cache key prefixes for request-level caching
@@ -263,7 +268,7 @@ class DocumentRelationshipService(BaseService):
             queryset = queryset.filter(relationship_type=relationship_type)
 
         # Pre-compute permission flags so AnnotatePermissionsForReadMixin
-        # can use them instead of querying non-existent guardian tables.
+        # can use them instead of querying non-existent object-permission tables.
         # All returned results passed the visibility filter → _can_read=True.
         # Creators get CRUD; others get read only. Superusers are treated like
         # any other user (scoped admin access, 2026-05).

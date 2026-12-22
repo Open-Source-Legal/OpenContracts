@@ -73,7 +73,7 @@ class PermissionQueryOptimizer:
         *,
         include_group_permissions: bool = True,
     ) -> set[str]:
-        """Return the set of guardian permission codenames the user has on
+        """Return the set of object-permission codenames the user has on
         ``instance``, consulting the request-scoped cache first.
 
         ``include_group_permissions`` defaults to ``True`` here, matching

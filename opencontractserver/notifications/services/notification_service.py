@@ -2,7 +2,7 @@
 
 ``Notification`` uses a **simple ownership model**: a notification belongs to
 its ``recipient`` and is visible / mutable only to that user. There is no
-``AnnotatePermissionsForReadMixin``, no guardian permission table, and no
+``AnnotatePermissionsForReadMixin``, no object-permission table, and no
 ``user_can`` manager method. Accordingly this service inherits ``BaseService``
 for the shared ``log_action`` helper and architectural conformance, but does
 not — and cannot — use ``get_or_none`` / ``filter_visible`` /

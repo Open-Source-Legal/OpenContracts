@@ -4,6 +4,8 @@ from django.core.exceptions import ValidationError
 
 from opencontractserver.types.enums import PermissionTypes
 
+from . import ethical_walls
+
 PUBLICATION_BLOCKED = (
     "Cannot publish this corpus. Remove or copy documents shared with another "
     "owner's private corpus before publishing."
@@ -32,7 +34,11 @@ def readable_paths(user, corpus_id, *, history=False):
         return paths.filter(
             document__in=Document.objects.filter(readable(Document, user))
         )
-    return paths.filter(is_current=True, is_deleted=False)
+    # Corpus READ stands in for document READ here, so a wall around one
+    # document has to be applied explicitly.
+    return ethical_walls.scoped_rows(
+        paths.filter(is_current=True, is_deleted=False), user, document="document"
+    )
 
 
 def check_publication(corpus, *, lock=False):
@@ -102,7 +108,11 @@ def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
     if include_history:
         direct = rows.model.objects.filter(readable(rows.model, user))
         allowed |= Q(document__in=direct)
-    return rows.filter(pk__in=paths.filter(allowed).values("document_id"))
+    # Corpus READ stands in for document READ here, so a wall around one
+    # document has to be applied explicitly.
+    return ethical_walls.fenced_rows(
+        rows.filter(pk__in=paths.filter(allowed).values("document_id")), user
+    )
 
 
 def can_read_contents(user, corpus, *, request=None):

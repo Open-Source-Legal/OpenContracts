@@ -97,7 +97,7 @@ class Command(BaseCommand):
             queryset = User.objects.filter(missing)
             mode = "missing only"
 
-        # The django-guardian Anonymous user is a system account that
+        # The Django Walls Anonymous user is a system account that
         # never surfaces to other users; exclude it from every mode so the
         # backfill stays a no-op for it (and so test fixtures that create a
         # known number of users get the count they expect).
