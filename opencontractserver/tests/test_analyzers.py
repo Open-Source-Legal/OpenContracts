@@ -74,13 +74,14 @@ class TestOpenContractsAnalyzers(TestCase):
                 pdf_contents = ContentFile(
                     pdf_file.read(), name=f"test_doc_{index}.pdf"
                 )
-                Document.objects.create(
+                document = Document.objects.create(
                     title=f"TestDoc{index}",
                     description="Sample PDF Document",
                     pdf_file=pdf_contents,
                     creator=self.user,
                     page_count=1,
                 )
+                self.corpus.add_document(document=document, user=self.user)
         logger.info(f"{len(sample_pdfs)} pdfs loaded for analysis")
 
     @factory.django.mute_signals(post_save)
@@ -264,7 +265,7 @@ class TestOpenContractsAnalyzers(TestCase):
 
         # Here's where we deviate from the callback test... we actually just manually
         # call the import_analysis task *synchronously*
-        doc_ids = list(Document.objects.all().values_list("id", flat=True))
+        doc_ids = list(analysis.analyzed_documents.values_list("id", flat=True))
         logger.info(f"Doc_ids is {doc_ids}")
         mock_gremlin_response_data = generate_random_analyzer_return_values(
             doc_ids=doc_ids

@@ -29,3 +29,6 @@ MAX_FULL_DATACELL_LIST_LIMIT = 500
 # silently clamps every request and the slim list query is back to the
 # pre-#1602 broken-pagination shape.
 EXTRACT_LIST_MAX_PAGE_SIZE = 20
+
+# A column's ``task_name`` names a task in this module. It gets a datacell id.
+EXTRACT_TASK_MODULE = "opencontractserver.tasks.data_extract_tasks"

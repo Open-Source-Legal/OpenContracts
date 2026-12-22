@@ -115,6 +115,15 @@ def can_change_contents(user, corpus, *, request=None):
     return corpus.user_can(user, PermissionTypes.UPDATE, request=request)
 
 
+def can_replace_document(user, path, *, request=None):
+    """Put a new version at ``path``: by upload, or by restoring an earlier one.
+
+    Changing the corpus is checked separately, by ``can_change_contents``. The
+    document at the path must be the user's to change as well.
+    """
+    return path.document.user_can(user, PermissionTypes.UPDATE, request=request)
+
+
 def can_extend_labels(user, corpus, *, request=None):
     """Attaching a new set edits the corpus. Adding to a shared set edits the set."""
     label_set = corpus.label_set

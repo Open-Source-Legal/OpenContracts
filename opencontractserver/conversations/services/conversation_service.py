@@ -17,12 +17,19 @@ threaded into the request-scoped cache. See
 docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
+from collections.abc import Iterable
 from typing import Any, Optional
 
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import QuerySet
 
-from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services import BaseService, ServiceResult
+from opencontractserver.shared.services.authorization.discussions import (
+    conversations,
+    readers,
+)
+from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.types.enums import PermissionTypes
 
 
 class ConversationService(BaseService):
@@ -33,6 +40,8 @@ class ConversationService(BaseService):
     visible-conversation-id set. When ``request`` is ``None`` (Celery /
     internal callers) each call recomputes — there is no cross-request state.
     """
+
+    NOT_FOUND = "Conversation not found"
 
     # Request attribute prefix for the cached visible-conversation-id set.
     _VISIBLE_CONVERSATION_IDS_CACHE_KEY = "_conversation_visible_ids"
@@ -95,6 +104,96 @@ class ConversationService(BaseService):
         return conversation_id in cls._get_visible_conversation_ids(
             user, request=request
         )
+
+    # --- participation and moderation ---------------------------------------
+
+    @classmethod
+    def can_read(
+        cls, user: Optional[Any], conversation: Any, *, request: Optional[Any] = None
+    ) -> bool:
+        """Whether ``user`` can read this loaded conversation right now."""
+        return cls.user_has(
+            conversation,
+            cls._normalize_user(user),
+            PermissionTypes.READ,
+            request=request,
+        )
+
+    @staticmethod
+    def filter_readers(conversation: Any, user_ids: Iterable[int]) -> set[int]:
+        """The ids among ``user_ids`` whose users can read ``conversation`` now.
+
+        Having written in a thread does not keep it readable. Anything that
+        carries a thread's content to its participants asks this first.
+        """
+        return {user.pk for user in readers(conversation, user_ids)}
+
+    @classmethod
+    def get_message_for_edit(
+        cls, user: Any, message_id: Any, *, request: Optional[Any] = None
+    ) -> Any | None:
+        """Return a message ``user`` may edit, or ``None``.
+
+        Editing takes part in the conversation, so it needs READ on it. An
+        author who can no longer read a thread keeps their message but cannot
+        change what the remaining participants see. After that, the editor
+        needs rights on the message itself or to moderate the thread.
+
+        Soft-deleted messages are returned too, so the caller can say so.
+        """
+        from opencontractserver.conversations.models import ChatMessage
+
+        message = (
+            ChatMessage.all_objects.select_related(
+                "conversation",
+                "conversation__chat_with_corpus",
+                "conversation__chat_with_document",
+                "creator",
+            )
+            .filter(pk=message_id)
+            .first()
+        )
+        if message is None:
+            return None
+        conversation = message.conversation
+        if not (site_admin(user) or cls.can_read(user, conversation, request=request)):
+            return None
+        if cls.user_has(
+            message, user, PermissionTypes.CRUD, request=request
+        ) or conversation.can_moderate(user, "edit_message"):
+            return message
+        return None
+
+    @classmethod
+    def moderate(
+        cls, user: Any, conversation_id: Any, action: str, reason: str = ""
+    ) -> "ServiceResult[Any]":
+        """Run one moderation ``action`` on a conversation.
+
+        ``action`` is the ``Conversation`` method to call: ``lock``,
+        ``unlock``, ``pin``, ``unpin``, ``soft_delete_thread`` or
+        ``restore_thread``. The method logs the ``ModerationAction``. A missing
+        conversation and one the user may not moderate give the same error.
+
+        The result carries the conversation only for someone who can also read
+        it: moderating a thread is not a way to read one.
+        """
+        from opencontractserver.conversations.models import Conversation
+
+        rows = (
+            Conversation.all_objects
+            if action == "restore_thread"
+            else Conversation.objects
+        )
+        conversation = rows.filter(pk=conversation_id).first()
+        if conversation is None or not conversation.can_moderate(user, action):
+            return ServiceResult.failure(cls.NOT_FOUND)
+        # Asked of ``all_objects`` so a removed or restored thread still counts.
+        readable = conversations(
+            Conversation.all_objects.filter(pk=conversation.pk), user
+        ).exists()
+        getattr(conversation, action)(user, reason)
+        return ServiceResult.success(conversation if readable else None)
 
     @staticmethod
     def is_private_chat_of(conversation_id: int, user_id: int) -> bool:

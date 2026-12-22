@@ -1,0 +1,5 @@
+- **One service publishes and closes a corpus.** `opencontractserver/corpuses/services/visibility.py::CorpusVisibilityService` replaces the logic that was spread over `Corpus.save`, `utils/sharing.py`, `tasks/permissioning_tasks.py` and the import tasks.
+  - Closing a corpus also closes its earlier document versions, trash, extracts and analyses. Label sets, fieldsets and analyzers stay as they are, since other corpuses can use them.
+  - Publishing covers the publisher's own extracts, analyses, fieldsets, analyzers and label set. Other members' work keeps the visibility its owner chose.
+  - A new document version starts with the visibility of its corpus. Uploads with `make_public` into a private corpus take PERMISSION on it, like publishing the corpus.
+  - **After upgrading:** run `python manage.py reconcile_corpus_visibility` to list rows in private corpuses that earlier releases left public, and add `--apply` to close them. It changes nothing without that flag. See `docs/architecture/sharing.md`.

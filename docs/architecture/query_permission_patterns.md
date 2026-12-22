@@ -185,14 +185,15 @@ agree by `opencontractserver/tests/permissioning/test_authorization_invariants.p
 | `documents` | `document_service.py` (`DocumentService`) | `get_document_by_id`, `create_document`, `set_document_permissions`, `check_user_upload_quota`, `validate_file_type` |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions`, `get_extracts_for_document`, `get_analysis_rows_for_document` |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission` |
-| `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree` |
+| `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree`, `get_contributors`, `can_restore`, `restore_to_version` |
 | `annotations` | `services/annotation_service.py` (`AnnotationService`) | `get_document_annotations`, `get_corpus_annotations`, `get_extract_annotation_summary` |
 | `annotations` | `services/relationship_service.py` (`RelationshipService`) | `get_document_relationships`, `get_relationship_summary` |
+| `annotations` | `services/label_service.py` (`LabelService`) | `require_change`, `delete_labels` |
 | `analyzer` | `services/analysis_service.py` (`AnalysisService`) | `check_analysis_permission`, `get_visible_analyses`, `get_analysis_annotations` |
 | `analyzer` | `services/analysis_lifecycle_service.py` (`AnalysisLifecycleService`) | `make_public`, `start_document_analysis`, `delete_analysis` |
 | `extracts` | `services/extract_service.py` (`ExtractService`) | `check_extract_permission`, `get_visible_extracts`, `get_extract_datacells` |
 | `extracts` | `services/metadata.py` (`MetadataService`) | `get_corpus_metadata_columns`, `get_document_metadata`, `get_documents_metadata_batch`, `check_metadata_mutation_permission` |
-| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_threads_for_document`, `get_chats_for_user`, `check_conversation_visibility`, `get_corpus_conversation_counts` |
+| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_threads_for_document`, `get_chats_for_user`, `check_conversation_visibility`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate` |
 | `users` | `services/user_service.py` (`UserService`) | `get_visible_users`, `check_user_visibility`, `get_users_for_mention` |
 | `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility`, `get_badges_for_user` |
 | `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, agent CRUD |

@@ -23,6 +23,8 @@ Each service inherits :class:`opencontractserver.shared.services.base.BaseServic
   — CRUD for the runtime-configurable corpus category (tag) set.
 - :class:`~opencontractserver.corpuses.services.lifecycle.DocumentLifecycleService`
   — soft-delete / restore / trash.
+- :class:`~opencontractserver.corpuses.services.visibility.CorpusVisibilityService`
+  — what becomes public with a corpus, and what goes back when it is closed.
 - :class:`~opencontractserver.corpuses.services.paths.CorpusPathService`
   — low-level :class:`DocumentPath` disambiguation internals.
 
@@ -54,6 +56,7 @@ from opencontractserver.corpuses.services.intelligence_setup import (
 )
 from opencontractserver.corpuses.services.lifecycle import DocumentLifecycleService
 from opencontractserver.corpuses.services.paths import CorpusPathService
+from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.corpuses.services.votes import CorpusVoteService
 from opencontractserver.corpuses.services.workspace import WorkspaceService
 
@@ -71,6 +74,7 @@ __all__ = [
     "CorpusService",
     "DocumentLifecycleService",
     "CorpusPathService",
+    "CorpusVisibilityService",
     "CorpusVoteService",
     "WorkspaceService",
 ]

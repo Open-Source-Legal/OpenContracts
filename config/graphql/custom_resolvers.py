@@ -315,14 +315,12 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
 
     order_value = kwargs.get("order_by")
     if order_value:
-        if "__" in order_value:
+        # The one order that ``AnnotationFilter`` offers.
+        if order_value.removeprefix("-") != "modified":
             return self.doc_annotations.all()
-        reverse = order_value.startswith("-")
-        attribute = order_value.lstrip("-")
-        try:
-            annotations.sort(key=lambda item: getattr(item, attribute), reverse=reverse)
-        except AttributeError:
-            return self.doc_annotations.all()
+        annotations.sort(
+            key=lambda item: item.modified, reverse=order_value.startswith("-")
+        )
 
     offset = kwargs.get("offset")
     if isinstance(offset, int) and offset > 0:

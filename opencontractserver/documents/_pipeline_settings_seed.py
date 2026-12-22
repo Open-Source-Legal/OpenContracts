@@ -11,11 +11,11 @@ import logging
 logger = logging.getLogger(__name__)
 
 
-def _singleton_defaults() -> dict:
+def singleton_defaults() -> dict:
     """Field defaults for the singleton, sourced from Django settings.
 
-    Kept in one place so this receiver and ``PipelineSettings.get_instance``
-    cannot drift into seeding two different "default" rows.
+    Shared by this receiver, ``PipelineSettings.get_instance`` and the reset
+    mutation, so they cannot drift into different "default" rows.
     """
     from django.conf import settings as django_settings
 
@@ -93,7 +93,7 @@ def ensure_pipeline_settings_seeded(
 
     # ``id=1`` is the singleton contract (see ``PipelineSettings.save``); passing
     # it explicitly keeps ``save()`` off its "already exists" guard.
-    _instance, created = manager.get_or_create(id=1, defaults=_singleton_defaults())
+    _instance, created = manager.get_or_create(id=1, defaults=singleton_defaults())
 
     if created:
         logger.info(

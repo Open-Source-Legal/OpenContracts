@@ -16,6 +16,9 @@ Corpus Actions automate processing when specific events occur in a corpus. You c
 > the action's `pre_authorized_tools` (e.g. `["start_extract"]`) to skip
 > approval prompts in the automation path.
 
+> What an agent may do without anyone watching is described under
+> [unattended runs](../architecture/llms/README.md#unattended-runs).
+
 ## Trigger Types
 
 | Trigger | Event | Supported Actions |

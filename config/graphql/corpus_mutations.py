@@ -108,7 +108,7 @@ register_type("ReEmbedCorpus", ReEmbedCorpus, model=None)
 
 @strawberry.type(
     name="SetCorpusVisibility",
-    description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private only affects the corpus flag (child objects remain public)",
+    description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
 )
 class SetCorpusVisibility:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -428,36 +428,14 @@ def _mutate_StartCorpusFork(
         # Collect all object IDs using the shared collector
         collected = collect_corpus_objects(corpus, include_metadata=True)
 
-        # Clone the corpus: https://docs.djangoproject.com/en/3.1/topics/db/queries/copying-model-instances
-        corpus.pk = None
-        corpus.slug = ""  # Clear slug so save() generates a new unique one
-        corpus.memory_document = None  # A memory belongs to one corpus
-
-        # Adjust the title to indicate it's a fork
-        corpus.title = f"[FORK] {corpus.title}"
-
-        # Issue #437: Allow specifying a different embedder for the forked corpus.
-        # If provided, the fork's ensure_embeddings_for_corpus will automatically
-        # generate new embeddings using the target embedder when documents are added.
-        if preferred_embedder:
-            corpus.preferred_embedder = preferred_embedder
-
-        # lock the corpus which will tell frontend to show this as loading and disable selection
-        corpus.backend_lock = True
-        corpus.creator = info.context.user  # switch the creator to the current user
-        corpus.parent_id = corpus_pk
-        corpus.save()
-
-        set_permissions_for_obj_to_user(
+        # Issue #437: a fork may use another embedder. Its documents are then
+        # embedded with it as they are added.
+        corpus = CorpusService.create_fork(
             info.context.user,
             corpus,
-            [PermissionTypes.CRUD],
+            preferred_embedder=preferred_embedder,
             request=info.context,
         )
-
-        # Now remove references to related objects on our new object, as these point to original docs and labels
-        # Note: New forked corpus has no DocumentPath records yet, so no document cleanup needed
-        corpus.label_set = None
 
         # Copy docs, annotations, folders, relationships, and metadata using async task
         # to avoid massive lag if we have large dataset or lots of users requesting copies.
@@ -2600,7 +2578,7 @@ MUTATION_FIELDS = {
     "set_corpus_visibility": strawberry.field(
         resolver=m_set_corpus_visibility,
         name="setCorpusVisibility",
-        description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private only affects the corpus flag (child objects remain public)",
+        description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
     ),
     "create_corpus": strawberry.field(resolver=m_create_corpus, name="createCorpus"),
     "update_corpus": strawberry.field(resolver=m_update_corpus, name="updateCorpus"),

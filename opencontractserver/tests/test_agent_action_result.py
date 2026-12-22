@@ -23,6 +23,10 @@ class AgentActionResultModelTestCase(TestCase):
             description="Test description",
             creator=self.user,
         )
+        # An action runs on the documents of its corpus.
+        self.document, _, _ = self.corpus.add_document(
+            document=self.document, user=self.user
+        )
         self.agent_config = AgentConfiguration.objects.create(
             name="Test Agent Config",
             description="Test agent configuration",

@@ -46,11 +46,11 @@ from opencontractserver.conversations.models import (
     Conversation,
     MessageTypeChoices,
 )
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization.corpuses import active_paths
-from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.agent_tasks import trigger_agent_responses_for_message
 from opencontractserver.types.enums import PermissionTypes
@@ -634,56 +634,13 @@ def _mutate_UpdateMessageMutation(payload_cls, root, info, content, message_id):
                     obj=None,
                 )
 
-            # Use the service-layer visibility filter (which includes moderator
-            # access). This prevents IDOR enumeration while properly handling
-            # moderator access.
-            #
-            # NOTE: We do not use select_for_update() here because:
-            # 1. The visibility filter uses DISTINCT, which is incompatible
-            #    with FOR UPDATE
-            # 2. select_related() with nullable FKs uses outer joins, also
-            #    incompatible
-            # The @transaction.atomic decorator provides sufficient transactional
-            # integrity for message editing, which is not a high-concurrency
-            # operation.
-            #
-            # Use select_related() to avoid N+1 queries when accessing
-            # conversation/corpus for mention parsing and moderator checks.
-            try:
-                chat_message = (
-                    BaseService.filter_visible(ChatMessage, user, request=info.context)
-                    .select_related(
-                        "conversation",
-                        "conversation__chat_with_corpus",
-                        "conversation__chat_with_document",
-                        "creator",
-                    )
-                    .get(pk=message_pk)
-                )
-            except ChatMessage.DoesNotExist:
-                # Check if this is a deleted message that user should be able to see
-                # (to give proper "message is deleted" error instead of generic permission error)
-                candidate = ChatMessage.all_objects.filter(pk=message_pk).first()
-                if candidate and (
-                    is_creator(user, candidate)
-                    or candidate.conversation.can_moderate(user, "edit_message")
-                ):
-                    chat_message = candidate
-                else:
-                    return payload_cls(
-                        ok=False,
-                        message="You do not have permission to edit this message",
-                        obj=None,
-                    )
-
-            # Check if user has permission to update (CRUD includes update)
-            # Moderators can always edit messages in conversations they moderate.
-            has_update_permission = BaseService.user_has(
-                chat_message, user, PermissionTypes.CRUD, request=info.context
+            # The service decides who may edit: missing, unreadable and
+            # not-yours all give the same answer. Soft-deleted messages come
+            # back so the check below can name the reason.
+            chat_message = ConversationService.get_message_for_edit(
+                user, message_pk, request=info.context
             )
-            is_moderator = chat_message.conversation.can_moderate(user, "edit_message")
-
-            if not has_update_permission and not is_moderator:
+            if chat_message is None:
                 return payload_cls(
                     ok=False,
                     message="You do not have permission to edit this message",

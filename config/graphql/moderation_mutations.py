@@ -28,7 +28,7 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 from __future__ import annotations
 
 import logging
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import strawberry
 
@@ -44,6 +44,7 @@ from opencontractserver.conversations.models import (
     CorpusModerator,
     ModeratorPermissionChoices,
 )
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.utils.ids import from_global_id
 
@@ -59,32 +60,74 @@ logger = logging.getLogger(__name__)
 # ``__name__``) stays "mutate", exactly as in the graphene layer.
 
 
-def get_conversation_with_moderation_check(conversation_id, user, action):
+class _ThreadAction(NamedTuple):
+    """How one thread moderation mutation reports ``ConversationService.moderate``."""
+
+    method: str
+    done: str
+    failed: str
+    field: str = "obj"
+    missing: str = ConversationService.NOT_FOUND
+    rate: str = "20/m"
+
+
+_THREAD_REMOVED = "Thread not found or access denied"
+_THREAD_ACTIONS = {
+    "lock": _ThreadAction("lock", "Conversation locked", "lock conversation"),
+    "unlock": _ThreadAction("unlock", "Conversation unlocked", "unlock conversation"),
+    "pin": _ThreadAction("pin", "Conversation pinned", "pin conversation"),
+    "unpin": _ThreadAction("unpin", "Conversation unpinned", "unpin conversation"),
+    "delete": _ThreadAction(
+        "soft_delete_thread",
+        "Thread deleted",
+        "delete thread",
+        field="conversation",
+        missing=_THREAD_REMOVED,
+        rate="10/m",
+    ),
+    "restore": _ThreadAction(
+        "restore_thread",
+        "Thread restored",
+        "restore thread",
+        field="conversation",
+        missing=_THREAD_REMOVED,
+        rate="10/m",
+    ),
+}
+
+
+def _moderate_thread(payload_cls, info, action_name, conversation_id, reason=""):
+    """Shared body of the thread moderation mutations.
+
+    ``ConversationService.moderate`` owns the lookup, the permission and the
+    action itself; this only maps its result onto the payload.
     """
-    Get conversation with moderation verification (IDOR-safe).
+    require_authenticated(info)
+    action = _THREAD_ACTIONS[action_name]
 
-    Returns the same error message whether the conversation doesn't exist
-    or the user lacks permission, preventing enumeration of valid conversation IDs.
+    @graphql_ratelimit(rate=action.rate)
+    def mutate(root, info, conversation_id, reason):
+        try:
+            conversation, error = ConversationService.moderate(
+                info.context.user,
+                from_global_id(conversation_id)[1],
+                action.method,
+                reason,
+            )
+        except PermissionError as e:
+            return payload_cls(ok=False, message=str(e))
+        except Exception as e:
+            logger.error(f"Failed to {action.failed}: {e}", exc_info=True)
+            return payload_cls(ok=False, message=f"Failed to {action.failed}: {str(e)}")
+        if error:
+            return payload_cls(ok=False, message=action.missing)
+        return payload_cls(
+            ok=True,
+            message=f"{action.done} successfully",
+            **{action.field: conversation},
+        )
 
-    Args:
-        conversation_id: Global relay ID of the conversation
-        user: User requesting access
-
-    Returns:
-        tuple: (conversation_object, error_message)
-            - On success: (Conversation, None)
-            - On failure: (None, "Conversation not found")
-    """
-    try:
-        pk = from_global_id(conversation_id)[1]
-        conversation = Conversation.objects.get(pk=pk)
-        if not conversation.can_moderate(user, action):
-            # User doesn't have permission - same message as DoesNotExist
-            return None, "Conversation not found"
-        return conversation, None
-    except Conversation.DoesNotExist:
-        # Conversation doesn't exist - same message as permission denied
-        return None, "Conversation not found"
+    return mutate(None, info, conversation_id, reason)
 
 
 @strawberry.type(
@@ -246,49 +289,6 @@ register_type(
 )
 
 
-def _mutate_LockThreadMutation(payload_cls, root, info, conversation_id, reason=""):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/moderation_mutations.py:83
-
-    Port of LockThreadMutation.mutate
-    """
-    # @login_required — inlined (see module NOTE above).
-    require_authenticated(info)
-
-    @graphql_ratelimit(rate="20/m")
-    def mutate(root, info, conversation_id, reason=""):
-        ok = False
-        obj = None
-        message_text = ""
-
-        try:
-            user = info.context.user
-
-            # Get conversation with IDOR-safe permission check
-            conversation, error = get_conversation_with_moderation_check(
-                conversation_id, user, "lock"
-            )
-            if error:
-                # Either not found or no permission - same message
-                return LockThreadMutation(ok=False, message=error, obj=None)
-
-            # Lock the conversation
-            conversation.lock(user, reason)
-
-            ok = True
-            obj = conversation
-            message_text = "Conversation locked successfully"
-
-        except PermissionError as e:
-            message_text = str(e)
-        except Exception as e:
-            logger.error(f"Error locking conversation: {e}", exc_info=True)
-            message_text = f"Failed to lock conversation: {str(e)}"
-
-        return LockThreadMutation(ok=ok, message=message_text, obj=obj)
-
-    return mutate(root, info, conversation_id, reason=reason)
-
-
 def m_lock_thread(
     info: strawberry.Info,
     conversation_id: Annotated[
@@ -303,50 +303,7 @@ def m_lock_thread(
     ] = strawberry.UNSET,
 ) -> LockThreadMutation | None:
     kwargs = strip_unset({"conversation_id": conversation_id, "reason": reason})
-    return _mutate_LockThreadMutation(LockThreadMutation, None, info, **kwargs)
-
-
-def _mutate_UnlockThreadMutation(payload_cls, root, info, conversation_id, reason=""):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/moderation_mutations.py:135
-
-    Port of UnlockThreadMutation.mutate
-    """
-    # @login_required — inlined (see module NOTE above).
-    require_authenticated(info)
-
-    @graphql_ratelimit(rate="20/m")
-    def mutate(root, info, conversation_id, reason=""):
-        ok = False
-        obj = None
-        message_text = ""
-
-        try:
-            user = info.context.user
-
-            # Get conversation with IDOR-safe permission check
-            conversation, error = get_conversation_with_moderation_check(
-                conversation_id, user, "unlock"
-            )
-            if error:
-                # Either not found or no permission - same message
-                return UnlockThreadMutation(ok=False, message=error, obj=None)
-
-            # Unlock the conversation
-            conversation.unlock(user, reason)
-
-            ok = True
-            obj = conversation
-            message_text = "Conversation unlocked successfully"
-
-        except PermissionError as e:
-            message_text = str(e)
-        except Exception as e:
-            logger.error(f"Error unlocking conversation: {e}", exc_info=True)
-            message_text = f"Failed to unlock conversation: {str(e)}"
-
-        return UnlockThreadMutation(ok=ok, message=message_text, obj=obj)
-
-    return mutate(root, info, conversation_id, reason=reason)
+    return _moderate_thread(LockThreadMutation, info, "lock", **kwargs)
 
 
 def m_unlock_thread(
@@ -363,50 +320,7 @@ def m_unlock_thread(
     ] = strawberry.UNSET,
 ) -> UnlockThreadMutation | None:
     kwargs = strip_unset({"conversation_id": conversation_id, "reason": reason})
-    return _mutate_UnlockThreadMutation(UnlockThreadMutation, None, info, **kwargs)
-
-
-def _mutate_PinThreadMutation(payload_cls, root, info, conversation_id, reason=""):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/moderation_mutations.py:187
-
-    Port of PinThreadMutation.mutate
-    """
-    # @login_required — inlined (see module NOTE above).
-    require_authenticated(info)
-
-    @graphql_ratelimit(rate="20/m")
-    def mutate(root, info, conversation_id, reason=""):
-        ok = False
-        obj = None
-        message_text = ""
-
-        try:
-            user = info.context.user
-
-            # Get conversation with IDOR-safe permission check
-            conversation, error = get_conversation_with_moderation_check(
-                conversation_id, user, "pin"
-            )
-            if error:
-                # Either not found or no permission - same message
-                return PinThreadMutation(ok=False, message=error, obj=None)
-
-            # Pin the conversation
-            conversation.pin(user, reason)
-
-            ok = True
-            obj = conversation
-            message_text = "Conversation pinned successfully"
-
-        except PermissionError as e:
-            message_text = str(e)
-        except Exception as e:
-            logger.error(f"Error pinning conversation: {e}", exc_info=True)
-            message_text = f"Failed to pin conversation: {str(e)}"
-
-        return PinThreadMutation(ok=ok, message=message_text, obj=obj)
-
-    return mutate(root, info, conversation_id, reason=reason)
+    return _moderate_thread(UnlockThreadMutation, info, "unlock", **kwargs)
 
 
 def m_pin_thread(
@@ -423,50 +337,7 @@ def m_pin_thread(
     ] = strawberry.UNSET,
 ) -> PinThreadMutation | None:
     kwargs = strip_unset({"conversation_id": conversation_id, "reason": reason})
-    return _mutate_PinThreadMutation(PinThreadMutation, None, info, **kwargs)
-
-
-def _mutate_UnpinThreadMutation(payload_cls, root, info, conversation_id, reason=""):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/moderation_mutations.py:239
-
-    Port of UnpinThreadMutation.mutate
-    """
-    # @login_required — inlined (see module NOTE above).
-    require_authenticated(info)
-
-    @graphql_ratelimit(rate="20/m")
-    def mutate(root, info, conversation_id, reason=""):
-        ok = False
-        obj = None
-        message_text = ""
-
-        try:
-            user = info.context.user
-
-            # Get conversation with IDOR-safe permission check
-            conversation, error = get_conversation_with_moderation_check(
-                conversation_id, user, "unpin"
-            )
-            if error:
-                # Either not found or no permission - same message
-                return UnpinThreadMutation(ok=False, message=error, obj=None)
-
-            # Unpin the conversation
-            conversation.unpin(user, reason)
-
-            ok = True
-            obj = conversation
-            message_text = "Conversation unpinned successfully"
-
-        except PermissionError as e:
-            message_text = str(e)
-        except Exception as e:
-            logger.error(f"Error unpinning conversation: {e}", exc_info=True)
-            message_text = f"Failed to unpin conversation: {str(e)}"
-
-        return UnpinThreadMutation(ok=ok, message=message_text, obj=obj)
-
-    return mutate(root, info, conversation_id, reason=reason)
+    return _moderate_thread(PinThreadMutation, info, "pin", **kwargs)
 
 
 def m_unpin_thread(
@@ -483,53 +354,7 @@ def m_unpin_thread(
     ] = strawberry.UNSET,
 ) -> UnpinThreadMutation | None:
     kwargs = strip_unset({"conversation_id": conversation_id, "reason": reason})
-    return _mutate_UnpinThreadMutation(UnpinThreadMutation, None, info, **kwargs)
-
-
-def _mutate_DeleteThreadMutation(payload_cls, root, info, conversation_id, reason=None):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/moderation_mutations.py:289
-
-    Port of DeleteThreadMutation.mutate
-    """
-    # @login_required — inlined (see module NOTE above).
-    require_authenticated(info)
-
-    @graphql_ratelimit(rate="10/m")
-    def mutate(root, info, conversation_id, reason=None):
-        user = info.context.user
-        ok = False
-        message_text = ""
-        conversation_obj = None
-
-        try:
-            thread_pk = from_global_id(conversation_id)[1]
-            conversation = Conversation.objects.get(pk=thread_pk)
-
-            # IDOR-safe: same error for not found and no permission
-            if not conversation.can_moderate(user, "soft_delete_thread"):
-                return DeleteThreadMutation(
-                    ok=False,
-                    message="Thread not found or access denied",
-                    conversation=None,
-                )
-
-            conversation.soft_delete_thread(moderator=user, reason=reason)
-            ok = True
-            message_text = "Thread deleted successfully"
-            conversation_obj = conversation
-
-        except Conversation.DoesNotExist:
-            message_text = "Thread not found or access denied"
-
-        except Exception as e:
-            logger.error(f"Error deleting thread: {e}", exc_info=True)
-            message_text = f"Failed to delete thread: {str(e)}"
-
-        return DeleteThreadMutation(
-            ok=ok, message=message_text, conversation=conversation_obj
-        )
-
-    return mutate(root, info, conversation_id, reason=reason)
+    return _moderate_thread(UnpinThreadMutation, info, "unpin", **kwargs)
 
 
 def m_delete_thread(
@@ -546,56 +371,7 @@ def m_delete_thread(
     ] = strawberry.UNSET,
 ) -> DeleteThreadMutation | None:
     kwargs = strip_unset({"conversation_id": conversation_id, "reason": reason})
-    return _mutate_DeleteThreadMutation(DeleteThreadMutation, None, info, **kwargs)
-
-
-def _mutate_RestoreThreadMutation(
-    payload_cls, root, info, conversation_id, reason=None
-):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/moderation_mutations.py:342
-
-    Port of RestoreThreadMutation.mutate
-    """
-    # @login_required — inlined (see module NOTE above).
-    require_authenticated(info)
-
-    @graphql_ratelimit(rate="10/m")
-    def mutate(root, info, conversation_id, reason=None):
-        user = info.context.user
-        ok = False
-        message_text = ""
-        conversation_obj = None
-
-        try:
-            thread_pk = from_global_id(conversation_id)[1]
-            # Use all_objects to include deleted threads
-            conversation = Conversation.all_objects.get(pk=thread_pk)
-
-            # IDOR-safe: same error for not found and no permission
-            if not conversation.can_moderate(user, "restore_thread"):
-                return RestoreThreadMutation(
-                    ok=False,
-                    message="Thread not found or access denied",
-                    conversation=None,
-                )
-
-            conversation.restore_thread(moderator=user, reason=reason)
-            ok = True
-            message_text = "Thread restored successfully"
-            conversation_obj = conversation
-
-        except Conversation.DoesNotExist:
-            message_text = "Thread not found or access denied"
-
-        except Exception as e:
-            logger.error(f"Error restoring thread: {e}", exc_info=True)
-            message_text = f"Failed to restore thread: {str(e)}"
-
-        return RestoreThreadMutation(
-            ok=ok, message=message_text, conversation=conversation_obj
-        )
-
-    return mutate(root, info, conversation_id, reason=reason)
+    return _moderate_thread(DeleteThreadMutation, info, "delete", **kwargs)
 
 
 def m_restore_thread(
@@ -612,7 +388,7 @@ def m_restore_thread(
     ] = strawberry.UNSET,
 ) -> RestoreThreadMutation | None:
     kwargs = strip_unset({"conversation_id": conversation_id, "reason": reason})
-    return _mutate_RestoreThreadMutation(RestoreThreadMutation, None, info, **kwargs)
+    return _moderate_thread(RestoreThreadMutation, info, "restore", **kwargs)
 
 
 def _mutate_AddModeratorMutation(

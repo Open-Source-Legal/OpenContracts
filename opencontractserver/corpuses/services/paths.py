@@ -214,6 +214,23 @@ class CorpusPathService(BaseService):
         return cls.disambiguate_path(folder_path, corpus)
 
     @classmethod
+    def resolve_default_import_path(
+        cls, corpus: Corpus, filename: str, user: User
+    ) -> str:
+        """
+        Choose the path for importing ``filename`` with no folder or path given.
+
+        ``/documents/<filename>`` if it is free or ``user`` can update the document
+        there, which the import then versions. Otherwise that path disambiguated,
+        so that the import adds a document of its own, as rule 3 of
+        :meth:`resolve_folder_import_path` does.
+        """
+        default_path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{filename}"
+        if default_path in cls._updatable_paths_named(corpus, filename, user):
+            return default_path
+        return cls.disambiguate_path(default_path, corpus)
+
+    @classmethod
     def resolve_named_update_path(
         cls, corpus: Corpus, filename: str, user: User
     ) -> str:
@@ -230,8 +247,9 @@ class CorpusPathService(BaseService):
             user: The user performing the write.
 
         Returns:
-            ``/documents/<filename>`` if that is taken or nothing matches, otherwise
-            the only path ending in ``filename`` whose document ``user`` can update.
+            The path of :meth:`resolve_default_import_path` if nothing matches or
+            the match is there, otherwise the only path ending in ``filename``
+            whose document ``user`` can update.
 
         Raises:
             ValueError: If several folders hold an updatable match and none of them
@@ -240,7 +258,7 @@ class CorpusPathService(BaseService):
         default_path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{filename}"
         existing_paths = cls._updatable_paths_named(corpus, filename, user)
         if default_path in existing_paths or not existing_paths:
-            return default_path
+            return cls.resolve_default_import_path(corpus, filename, user)
         if len(existing_paths) > 1:
             raise ValueError(
                 f"Several documents are named {filename!r}: "

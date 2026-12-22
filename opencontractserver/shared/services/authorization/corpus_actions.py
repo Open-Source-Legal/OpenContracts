@@ -1,8 +1,12 @@
 """Authorizations for configuring actions and processing their events."""
 
+from collections.abc import Iterable
+from dataclasses import dataclass
+
 from django.db import transaction
 from django.db.models import Q
 
+from opencontractserver.constants.tools import ACTOR_SCOPED_TOOLS
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .corpuses import active_paths
@@ -50,6 +54,86 @@ def can_start(user, action, *, request=None):
         and action.user_can(user, P.READ, request=request)
         and configuration_allowed(action)
     )
+
+
+@dataclass(frozen=True)
+class RunScope:
+    """What one unattended agent run may reach.
+
+    The run acts as ``actor_id``, whose event triggered it, on instructions
+    written by ``installer_id``, and its answer is shown to everyone who can
+    read the corpus. So it stays inside that corpus, and inside what both of
+    them can read. ``thread_id`` is the discussion that triggered it, if any.
+    """
+
+    corpus_id: int
+    installer_id: int
+    actor_id: int
+    thread_id: int | None = None
+
+    def allows_tool(self, name: str) -> bool:
+        return self.actor_id == self.installer_id or name not in ACTOR_SCOPED_TOOLS
+
+    def _rows(self, model):
+        from opencontractserver.annotations.models import Annotation, Note
+        from opencontractserver.conversations.models import (
+            ChatMessage,
+            Conversation,
+            ConversationTypeChoices,
+        )
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.documents.models import Document
+
+        documents = active_paths(self.corpus_id).values("document_id")
+        # A thread about a document has a narrower audience than its corpus.
+        threads = Conversation.objects.filter(
+            Q(chat_with_document__isnull=True) | Q(pk=self.thread_id),
+            chat_with_corpus_id=self.corpus_id,
+            conversation_type=ConversationTypeChoices.THREAD,
+        )
+        if model is Corpus:
+            return Corpus.objects.filter(pk=self.corpus_id)
+        if model is Document:
+            return Document.objects.filter(pk__in=documents)
+        if model is Conversation:
+            return threads
+        if model is ChatMessage:
+            return ChatMessage.objects.filter(conversation__in=threads)
+        if model in (Annotation, Note):
+            in_corpus = Q(corpus_id=self.corpus_id) | Q(
+                corpus__isnull=True, document__in=documents
+            )
+            if model is Annotation:
+                in_corpus |= Q(structural_set__documents__in=documents)
+            return model.objects.visible_to_user(self._installer()).filter(in_corpus)
+        return model.objects.none()
+
+    def _installer(self):
+        from django.contrib.auth import get_user_model
+
+        return get_user_model().objects.filter(pk=self.installer_id).first()
+
+    def covers(self, model, ids: Iterable[int]) -> bool:
+        """Whether every row named in ``ids`` is inside the run's scope."""
+        wanted = set(ids)
+        found = self._rows(model).filter(pk__in=wanted).values("pk").distinct()
+        return found.count() == len(wanted)
+
+
+def runnable_tools(action, names):
+    """The tools an unattended run of ``action`` may use, in order.
+
+    Nobody is there to answer an approval prompt, so a tool that needs one runs
+    only if it was authorized in advance. ``pre_authorized_tools`` lists those.
+    Left empty, configuring a tool on the action authorizes it, except for the
+    tools its agent marks as needing permission every time.
+    """
+    from opencontractserver.llms.tools.tool_registry import TOOLS_REQUIRING_APPROVAL
+
+    marked = set(getattr(action.agent_config, "permission_required_tools", None) or [])
+    authorized = set(action.pre_authorized_tools or []) or set(names) - marked
+    gated = TOOLS_REQUIRING_APPROVAL | marked
+    return [name for name in names if name not in gated or name in authorized]
 
 
 def triggered_actions(corpus_id, trigger):

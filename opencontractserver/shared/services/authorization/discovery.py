@@ -33,12 +33,36 @@ def active_agents(rows, user):
 
 
 def agent_results(rows, user):
+    """A result is read by whoever can read the corpus and what the run was about.
+
+    A run can answer a thread with a narrower audience than its corpus, and an
+    installation-wide action runs on documents of other corpuses.
+    """
+    from django.db.models import Exists, OuterRef
+
+    from opencontractserver.conversations.models import Conversation
     from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document, DocumentPath
 
     from .standard import readable
 
+    member = DocumentPath.objects.filter(
+        corpus_id=OuterRef("corpus_action__corpus_id"),
+        document_id=OuterRef("document_id"),
+        is_current=True,
+        is_deleted=False,
+    )
+    about_thread = Q(triggering_conversation__isnull=True) | Q(
+        triggering_conversation__in=Conversation.objects.visible_to_user(user)
+    )
+    if getattr(user, "is_authenticated", False):
+        about_thread |= Q(creator=user)
     return rows.filter(
-        corpus_action__corpus__in=Corpus.objects.filter(readable(Corpus, user))
+        Q(document__isnull=True)
+        | Exists(member)
+        | Q(document__in=Document.objects.filter(readable(Document, user))),
+        about_thread,
+        corpus_action__corpus__in=Corpus.objects.filter(readable(Corpus, user)),
     ).distinct()
 
 

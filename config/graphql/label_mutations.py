@@ -46,8 +46,8 @@ from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
 from config.graphql.validation_utils import validate_color
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
+from opencontractserver.annotations.services import LabelService
 from opencontractserver.shared.services import get_for_user_or_none
-from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
@@ -354,6 +354,15 @@ def m_update_annotation_label(
             "text": text,
         }
     )
+    require_authenticated(info)
+    result = LabelService.require_change(
+        info.context.user,
+        from_global_id(id)[1],
+        PermissionTypes.UPDATE,
+        request=info.context,
+    )
+    if not result.ok:
+        return UpdateLabelMutation(ok=False, message=result.error, obj_id=None)
     return drf_mutation(
         payload_cls=UpdateLabelMutation,
         model=AnnotationLabel,
@@ -367,68 +376,26 @@ def m_update_annotation_label(
     )
 
 
+def _delete_labels(payload_cls, info, label_ids):
+    """Shared body of the single and the bulk label deletion."""
+    require_authenticated(info)
+    _write_medium_rate_gate(None, info)
+    try:
+        _, error = LabelService.delete_labels(
+            info.context.user,
+            [from_global_id(label_id)[1] for label_id in label_ids],
+            request=info.context,
+        )
+    except ValueError:
+        error = LabelService.NOT_FOUND
+    return payload_cls(ok=not error, message=error or "Success")
+
+
 def m_delete_annotation_label(
     info: strawberry.Info,
     id: Annotated[str, strawberry.argument(name="id")] = strawberry.UNSET,
 ) -> DeleteLabelMutation | None:
-    kwargs = strip_unset({"id": id})
-    return drf_deletion(
-        payload_cls=DeleteLabelMutation,
-        model=AnnotationLabel,
-        lookup_field="id",
-        root=None,
-        info=info,
-        kwargs=kwargs,
-    )
-
-
-def _mutate_DeleteMultipleLabelMutation(
-    payload_cls, root, info, annotation_label_ids_to_delete
-):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/label_mutations.py:170
-
-    Port of DeleteMultipleLabelMutation.mutate
-    """
-    # @login_required — inlined (mutate stub takes ``payload_cls`` first).
-    require_authenticated(info)
-    user = info.context.user
-    try:
-        label_pks = list(
-            map(
-                lambda label_id: from_global_id(label_id)[1],
-                annotation_label_ids_to_delete,
-            )
-        )
-        for label_pk in label_pks:
-            # IDOR protection: collapse "label doesn't exist", "hidden
-            # from caller", and "caller can READ but is not the creator"
-            # into the same response. AnnotationLabel uses creator-based
-            # permissions (no guardian tables); the service-layer
-            # IDOR-safe lookup enforces creator/public (superusers are
-            # computed like a normal user — scoped admin access, 2026-05).
-            label = get_for_user_or_none(AnnotationLabel, label_pk, user)
-            if label is None:
-                return payload_cls(ok=False, message="Label not found")
-            # Run the creator gate BEFORE the ``read_only`` check so a
-            # non-creator who happens to be able to READ a public
-            # built-in label gets the unified "Label not found" response
-            # — surfacing "Cannot delete read-only labels" would reveal
-            # the label's existence + read-only flag to anyone with a
-            # guessable pk.
-            if not is_creator(user, label):
-                return payload_cls(ok=False, message="Label not found")
-            # read_only labels cannot be deleted (built-in system labels)
-            if label.read_only:
-                return payload_cls(ok=False, message="Cannot delete read-only labels")
-            label.delete()
-        ok = True
-        message = "Success"
-
-    except Exception as e:
-        ok = False
-        message = f"Delete failed due to error: {e}"
-
-    return payload_cls(ok=ok, message=message)
+    return _delete_labels(DeleteLabelMutation, info, [id])
 
 
 def m_delete_multiple_annotation_labels(
@@ -441,11 +408,8 @@ def m_delete_multiple_annotation_labels(
         ),
     ] = strawberry.UNSET,
 ) -> DeleteMultipleLabelMutation | None:
-    kwargs = strip_unset(
-        {"annotation_label_ids_to_delete": annotation_label_ids_to_delete}
-    )
-    return _mutate_DeleteMultipleLabelMutation(
-        DeleteMultipleLabelMutation, None, info, **kwargs
+    return _delete_labels(
+        DeleteMultipleLabelMutation, info, annotation_label_ids_to_delete
     )
 
 

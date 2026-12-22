@@ -56,6 +56,9 @@ With password auth, all user management is done through the Django admin dashboa
 at `/admin/`. Log in with your superuser account and use the Users section to
 create, modify, or deactivate users.
 
+API tokens from a password login last seven days. Changing the password ends the
+tokens issued before the change.
+
 ### Admin Dashboard Access
 
 The Django admin is available at `/admin/`. Log in with any user that has
@@ -436,9 +439,9 @@ asynchronously within a few seconds of first login.
 | `AUTH0_SUPERUSER_SUB_ALLOWLIST` | No | `[]` | Comma-separated Auth0 subs eligible for `is_superuser` elevation. Empty list blocks all JWT-driven superuser elevation (defense-in-depth). |
 | `AUTH0_CREATE_NEW_USERS` | No | `True` | When True, any valid Auth0 token from the configured tenant auto-provisions a Django user. Set False to require out-of-band provisioning. |
 | `AUTH0_ADMIN_CLAIMS_CACHE_TTL` | No | `30` | Seconds between automatic resyncs of `is_staff`/`is_superuser` from each verified token. Lower values give a tighter revocation SLA at the cost of slightly more frequent claim-sync writes on the per-request auth path. Admin login always bypasses this cache. |
-| `DJANGO_SUPERUSER_USERNAME` | No | `admin` | Initial admin username |
-| `DJANGO_SUPERUSER_PASSWORD` | No | `Openc0ntracts_def@ult` | Initial admin password |
-| `DJANGO_SUPERUSER_EMAIL` | No | `support@opensource.legal` | Initial admin email |
+| `DJANGO_SUPERUSER_USERNAME` | No | -- | Initial admin username. The first migration creates the account only when all three values are set; otherwise run `createsuperuser` |
+| `DJANGO_SUPERUSER_PASSWORD` | No | -- | Initial admin password. The local sample file has a shared development password; choose your own anywhere else |
+| `DJANGO_SUPERUSER_EMAIL` | No | -- | Initial admin email |
 
 ### Frontend Variables
 

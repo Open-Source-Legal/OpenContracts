@@ -54,8 +54,6 @@ class BadgeService(BaseService):
         Returns:
             QuerySet of UserBadge objects visible to the requesting user
         """
-        from django.contrib.auth.models import AnonymousUser
-
         from opencontractserver.badges.models import UserBadge
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.users.services import UserService
@@ -71,22 +69,11 @@ class BadgeService(BaseService):
         # Filter to badges of visible users
         qs = UserBadge.objects.filter(user__in=visible_users)
 
-        # For corpus-specific badges, also check corpus permission
-        if requesting_user is not None and not isinstance(
-            requesting_user, AnonymousUser
-        ):
-            # Include badges from corpuses user can access
-            visible_corpuses = Corpus.objects.visible_to_user(requesting_user)
-
+        # A corpus badge needs that corpus, for the award and for the badge.
+        corpuses = Corpus.objects.visible_to_user(requesting_user)
+        for scope in ("corpus", "badge__corpus"):
             qs = qs.filter(
-                Q(corpus__isnull=True)  # Global badges
-                | Q(corpus__in=visible_corpuses)  # Corpus badges user can see
-            )
-        else:
-            # Anonymous users can only see global badges or public corpus badges
-            qs = qs.filter(
-                Q(corpus__isnull=True)  # Global badges
-                | Q(corpus__is_public=True)  # Public corpus badges
+                Q(**{f"{scope}__isnull": True}) | Q(**{f"{scope}__in": corpuses})
             )
 
         # Filter to specific user if requested

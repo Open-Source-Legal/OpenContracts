@@ -111,14 +111,16 @@ def list_documents(
     Returns:
         Dict with total_count and list of document summaries
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
 
     # Get corpus (raises Corpus.DoesNotExist if not found or not public)
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     # Use CorpusDocumentService for optimized single-query document retrieval
     # This handles corpus membership and visibility in one query
@@ -170,12 +172,14 @@ def get_document_text(
         MCP_DOCUMENT_TEXT_DEFAULT_CHARS,
         MCP_DOCUMENT_TEXT_MAX_CHARS,
     )
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     user = user or AnonymousUser()
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
     # Route document lookup through CorpusDocumentService so tools.py uses
     # the same permission chain as resources.py (corpus READ gate +
     # corpus membership) and IDOR-safely raises Document.DoesNotExist
@@ -244,13 +248,15 @@ def list_annotations(
         Dict with total_count and list of annotations (ordered by page)
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
     document = CorpusDocumentService.get_corpus_document_by_slug(
         user=user, corpus=corpus, slug=document_slug
     )
@@ -315,14 +321,16 @@ def list_relationships(
     from opencontractserver.annotations.services.relationship_service import (
         RelationshipService,
     )
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     from .formatters import format_relationship
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     if document_slug:
         document = CorpusDocumentService.get_corpus_document_by_slug(
@@ -388,7 +396,7 @@ def search_corpus(
         Dict with query and a ranked ``results`` list, each tagged ``type``.
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
     from opencontractserver.documents.models import Document
 
     from .formatters import format_search_block, format_search_passage
@@ -398,7 +406,7 @@ def search_corpus(
     # the feed below ``limit`` distinct hits.
     candidate_k = _candidate_fetch_size(limit)
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     embedder_path: str | None = None
     query_vector: list[float] | None = None
@@ -533,12 +541,14 @@ def list_threads(
         Conversation,
         ConversationTypeChoices,
     )
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     qs = (
         BaseService.filter_visible(Conversation, user)
@@ -590,10 +600,10 @@ def get_thread_messages(
         Conversation,
         ConversationTypeChoices,
     )
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     thread = (
         BaseService.filter_visible(Conversation, user)
@@ -668,7 +678,7 @@ def create_thread_message(
         ConversationTypeChoices,
         MessageTypeChoices,
     )
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
     from opencontractserver.tasks.agent_tasks import trigger_agent_responses_for_message
     from opencontractserver.types.enums import PermissionTypes
     from opencontractserver.utils.mention_parser import (
@@ -694,7 +704,7 @@ def create_thread_message(
             f"{MAX_THREAD_MESSAGE_LENGTH} characters"
         )
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
     thread = BaseService.filter_visible(Conversation, user).get(
         id=thread_id,
         conversation_type=ConversationTypeChoices.THREAD,
@@ -771,17 +781,10 @@ def get_corpus_info(corpus_slug: str, user: UserOrAnonymous | None = None) -> di
         Dict with detailed corpus information including label set
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    # Use select_related for label_set and prefetch_related for annotation_labels
-    # to avoid N+1 queries when accessing label data
-    corpus = (
-        BaseService.filter_visible(Corpus, user)
-        .select_related("label_set")
-        .prefetch_related("label_set__annotation_labels")
-        .get(slug=corpus_slug)
-    )
+    corpus = CorpusService.get_by_slug(user, corpus_slug)
 
     # Get label set info if available. Only surface labels that are ACTUALLY
     # used on this corpus's annotations — the seeded "Default Labels" set

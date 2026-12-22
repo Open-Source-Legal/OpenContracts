@@ -93,6 +93,37 @@ def can_use_label(user, corpus, label_pk):
         return False
 
 
+def label_reaches_beyond(user, label, action):
+    """Whether ``action`` on a label also acts on something the user may not touch.
+
+    That is a label set they cannot update, or a row carrying the label that is
+    parser output, or is in a corpus where they lack the same right.
+    """
+    from opencontractserver.annotations.models import (
+        Annotation,
+        LabelSet,
+        Relationship,
+    )
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import DocumentRelationship
+
+    from .standard import authorized
+
+    editable = LabelSet.objects.filter(authorized(LabelSet, user, P.UPDATE))
+    if label.included_in_labelsets.exclude(pk__in=editable.values("pk")).exists():
+        return True
+    corpuses = Corpus.objects.filter(authorized(Corpus, user, action))
+    own = Q(corpus__in=corpuses) | Q(corpus__isnull=True, creator=user)
+    return any(
+        model.objects.filter(**{field: label}).exclude(own & editable_rows).exists()
+        for model, field, editable_rows in (
+            (Annotation, "annotation_label", Q(structural=False)),
+            (Relationship, "relationship_label", Q(structural=False)),
+            (DocumentRelationship, "annotation_label", Q()),
+        )
+    )
+
+
 def valid_endpoints(user, document, corpus, ids):
     """A relationship may link visible annotations in its own document scope."""
     from opencontractserver.annotations.models import Annotation

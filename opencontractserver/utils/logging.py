@@ -24,6 +24,11 @@ SENSITIVE_KEY_PATTERNS = (
 )
 
 
+def is_sensitive_key(name: str) -> bool:
+    """Whether a setting of this name holds a credential."""
+    return any(pattern in name.lower() for pattern in SENSITIVE_KEY_PATTERNS)
+
+
 def _is_dataclass_instance(value: Any) -> bool:
     """A dataclass *instance* (a component's ``Settings``), not the class."""
     return dataclasses.is_dataclass(value) and not isinstance(value, type)
@@ -66,7 +71,7 @@ def redact_sensitive_kwargs(kwargs: Any) -> dict[str, Any]:
     """
     result: dict[str, Any] = {}
     for k, v in _items(kwargs):
-        if any(pattern in k.lower() for pattern in SENSITIVE_KEY_PATTERNS):
+        if is_sensitive_key(k):
             result[k] = "***"
         elif _is_redactable(v):
             result[k] = redact_sensitive_kwargs(v)

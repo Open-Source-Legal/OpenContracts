@@ -198,6 +198,24 @@ def _resolve_corpus_for_edit(user, corpus_id: Any) -> tuple[Corpus | None, str |
     return corpus, None
 
 
+def _publication_error(
+    user, corpus: Corpus, make_public: bool, access_token=None
+) -> str | None:
+    """Why this import may not make its documents public, or ``None`` if it may.
+
+    A worker token adds documents. It does not carry its issuer's right to
+    publish them.
+    """
+    # Deferred for the same reason as FolderCRUDService below.
+    from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
+
+    if not make_public:
+        return None
+    if access_token is not None and not corpus.is_public:
+        return CorpusVisibilityService.PUBLISH_DENIED
+    return CorpusVisibilityService.publish_error(user, corpus) or None
+
+
 def _resolve_corpus_for_access_token(
     access_token, requested_corpus_id: Any
 ) -> tuple[Corpus | None, str | None]:
@@ -455,6 +473,10 @@ def import_document_for_user(
         corpus = Corpus.get_or_create_personal_corpus(user)
         effective_user = user
 
+    publication_error = _publication_error(user, corpus, make_public, access_token)
+    if publication_error:
+        return ImportResult(document=None, error=publication_error)
+
     # Folder placement: a POSIX path (``add_to_folder_path``) creates/reuses the
     # nested folder via the same helper the zip importer uses; otherwise an
     # existing folder id (``add_to_folder_id``) is resolved as before.
@@ -512,7 +534,8 @@ def import_document_for_user(
         logger.error(f"[IMPORT] Error importing document: {e}")
         return ImportResult(document=None, error=f"Import failed due to error: {e}")
 
-    if status in {"created", "updated"}:
+    # A new version keeps the grants of the document it replaces.
+    if status == "created":
         set_permissions_for_obj_to_user(
             effective_user, document, [PermissionTypes.CRUD]
         )
@@ -574,6 +597,9 @@ def import_documents_zip_for_user(
         corpus, corpus_error = _resolve_corpus_for_edit(user, add_to_corpus_id)
         if corpus is None:
             return ZipImportResult(job_id=None, error=corpus_error)
+        publication_error = _publication_error(user, corpus, make_public)
+        if publication_error:
+            return ZipImportResult(job_id=None, error=publication_error)
         corpus_id = corpus.id
 
     # IDOR protection: bind this job_id to the requesting user so the
@@ -691,6 +717,10 @@ def import_zip_to_corpus_for_user(
         if corpus is None:
             return ZipImportResult(job_id=None, error=corpus_error)
         effective_user = user
+
+    publication_error = _publication_error(user, corpus, make_public, access_token)
+    if publication_error:
+        return ZipImportResult(job_id=None, error=publication_error)
 
     target_folder_pk: int | None = None
     if target_folder_id is not None:

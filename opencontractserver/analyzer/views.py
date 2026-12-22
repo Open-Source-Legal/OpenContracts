@@ -89,64 +89,47 @@ class AnalysisCallbackView(APIView):
         except Analysis.DoesNotExist:
             return auth_error_response
 
-        callback_token = request.META.get("HTTP_CALLBACK_TOKEN")
-        if callback_token is None:
-            return auth_error_response
-        else:
-
-            # Hash-and-compare via the model helper. Constant-time check
-            # is performed inside ``verify_callback_token``; the database
-            # only stores the SHA-256 of the plaintext token.
-            if not analysis.verify_callback_token(callback_token):
+        with transaction.atomic():
+            # Constant-time check against the stored SHA-256 of the token.
+            if not analysis.redeem_callback_token(
+                request.META.get("HTTP_CALLBACK_TOKEN")
+            ):
                 # Do NOT mark the analysis as FAILED here -- an attacker
                 # could enumerate analysis IDs and DoS legitimate runs by
                 # sending requests with invalid tokens.
                 logger.warning(f"Invalid callback token for analysis {analysis_id}")
                 return auth_error_response
-            else:
 
-                received_json = json.loads(request.body.decode("utf-8"))
-                logger.info(f"Received json data from analysis {analysis_id}")
+            received_json = json.loads(request.body.decode("utf-8"))
+            logger.info(f"Received json data from analysis {analysis_id}")
+            success = is_dict_instance_of_typed_dict(
+                received_json, OpenContractsGeneratedCorpusPythonType
+            )
+            if success:
+                analysis.received_callback_file.save(
+                    f"analysis_{analysis.id}_results.json",
+                    ContentFile(request.body),
+                    save=False,
+                )
+            analysis.analysis_completed = timezone.now()
+            analysis.status = JobStatus.COMPLETED if success else JobStatus.FAILED
+            analysis.save()
 
-                if is_dict_instance_of_typed_dict(
-                    received_json, OpenContractsGeneratedCorpusPythonType
-                ):
+        # Issue #624
+        _create_analysis_notification(analysis, success=success)
 
-                    with transaction.atomic():
-                        analysis.received_callback_file.save(
-                            f"analysis_{analysis.id}_results.json",
-                            ContentFile(request.body),
-                        )
-                        analysis.analysis_completed = timezone.now()
-                        analysis.status = JobStatus.COMPLETED
-                        analysis.save()
+        if not success:
+            return Response(
+                {
+                    "message": "Received data is not of the proper format.",
+                    "analysis_id": f"{analysis_id}",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-                    # Send success notification (Issue #624)
-                    _create_analysis_notification(analysis, success=True)
-
-                    # logger.info("Launch async import task!")
-                    import_analysis.si(
-                        creator_id=analysis.creator.id,
-                        analysis_id=analysis.id,
-                        analysis_results=received_json,
-                    ).apply_async()
-
-                else:
-
-                    with transaction.atomic():
-                        analysis.analysis_completed = timezone.now()
-                        analysis.status = JobStatus.FAILED
-                        analysis.save()
-
-                    # Send failure notification (Issue #624)
-                    _create_analysis_notification(analysis, success=False)
-
-                    return Response(
-                        {
-                            "message": "Received data is not of the proper format.",
-                            "analysis_id": f"{analysis_id}",
-                        },
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-
+        import_analysis.si(
+            creator_id=analysis.creator.id,
+            analysis_id=analysis.id,
+            analysis_results=received_json,
+        ).apply_async()
         return Response({"status": "OK", "analysis_id": analysis_id})

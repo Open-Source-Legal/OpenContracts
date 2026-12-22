@@ -39,6 +39,9 @@ from django.db.models import Q
 from opencontractserver.constants.document_processing import TEXT_MIMETYPES
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.services.authorization.corpuses import (
+    can_replace_document,
+)
 
 if TYPE_CHECKING:
     from opencontractserver.users.models import User
@@ -268,6 +271,71 @@ def _carry_document_relationships(old_doc, new_doc, corpus):
     DocumentRelationship.objects.bulk_create(copies)
 
 
+def add_version(
+    current_path: DocumentPath,
+    user: "User",
+    *,
+    folder: Optional[CorpusFolder] = None,
+    path_fields: Optional[dict] = None,
+    is_public: bool = False,
+    **doc_fields,
+) -> tuple[Document, DocumentPath]:
+    """Put a new version in the place of the document at ``current_path``.
+
+    Implements: Rules C2, C3, P1, P2, P3, P5. Uploading over a file and restoring
+    an earlier version both end here, inside the caller's transaction, with
+    ``current_path`` locked and ``can_replace_document`` checked.
+
+    The new version is still the document it replaces: it keeps the creator and
+    the grants, and only the path node records ``user``. It is public because its
+    corpus is, or because the caller asked for it; the flag of the version it
+    replaces was a decision about other content.
+    """
+    from opencontractserver.utils.permissioning import copy_grants
+
+    old_doc, corpus = current_path.document, current_path.corpus
+    Document.objects.filter(version_tree_id=old_doc.version_tree_id).update(
+        is_current=False
+    )
+    new_doc = Document.objects.create(
+        **doc_fields,
+        version_tree_id=old_doc.version_tree_id,
+        parent=old_doc,
+        is_current=True,
+        is_public=corpus.is_public or is_public,
+        creator_id=old_doc.creator_id,
+    )
+    copy_grants(old_doc, new_doc)
+
+    current_path.is_current = False
+    current_path.save(update_fields=["is_current"])
+
+    # Ingestion lineage carries forward to the new version unless the
+    # caller supplies fresh values — mirroring move/delete/restore,
+    # which all copy these three fields. Without this, a content
+    # re-import at the same path silently dropped the durable
+    # external_id stamped by an earlier import.
+    new_path = DocumentPath.objects.create(
+        document=new_doc,
+        corpus=corpus,
+        folder=folder or current_path.folder,
+        path=current_path.path,
+        version_number=current_path.version_number + 1,
+        parent=current_path,
+        is_current=True,
+        is_deleted=False,
+        creator=user,
+        **{
+            "ingestion_source": current_path.ingestion_source,
+            "external_id": current_path.external_id,
+            "ingestion_metadata": current_path.ingestion_metadata,
+            **(path_fields or {}),
+        },
+    )
+    _carry_document_relationships(old_doc, new_doc, corpus)
+    return new_doc, new_path
+
+
 def import_document(
     corpus: Corpus,
     path: str,
@@ -279,6 +347,7 @@ def import_document(
     content_file: "File | None" = None,
     skip_if_unchanged: bool = False,
     record_metadata_event: bool = False,
+    require_update: bool = True,
     **doc_kwargs,
 ) -> tuple[Document, str, DocumentPath]:
     """
@@ -323,6 +392,8 @@ def import_document(
             matches. Opt-in so the historical upload behavior remains unchanged.
         record_metadata_event: When matching content has changed document/path
             metadata, append a same-version ``DocumentPath`` lifecycle node.
+        require_update: ``user`` needs UPDATE on a document already at ``path``.
+            Only for a caller with a rule of its own to turn off.
 
     Returns:
         Tuple of (document, status, path_record) where status is one of:
@@ -330,6 +401,10 @@ def import_document(
         - 'updated': New version at existing path
         - 'metadata_updated': Existing content with changed metadata
         - 'unchanged': Existing content and metadata are identical
+
+    Raises:
+        PermissionError: ``path`` holds a document that ``user`` may not change.
+            Writing to the corpus is for the caller to check.
 
     Note: Content deduplication is opt-in via ``skip_if_unchanged``. User
     uploads retain their long-standing "every upload is a version" contract.
@@ -396,6 +471,11 @@ def import_document(
         )
 
         if current_path:
+            if require_update and not can_replace_document(user, current_path):
+                raise PermissionError(
+                    f"{path} holds a document that you do not have permission to "
+                    "replace."
+                )
             # Path exists - always create new version (no content-based deduplication)
             old_doc = current_path.document
 
@@ -480,11 +560,6 @@ def import_document(
                 f"in corpus {corpus.id}"
             )
 
-            # Mark old as not current in this version tree
-            Document.objects.filter(version_tree_id=old_doc.version_tree_id).update(
-                is_current=False
-            )
-
             # Determine file storage based on file type
             # Text files go to txt_extract_file, everything else to pdf_file.
             # Mirror the create-path logic (lines 324-343): if a File object
@@ -524,69 +599,27 @@ def import_document(
             else:
                 inherited_set = None
 
-            # Create new document version (isolated within corpus)
-            # Documents in public corpora inherit is_public=True so that
-            # the permissioning guide rule (both flags must be True) is
-            # naturally satisfied without queryset-level overrides.
-            new_doc = Document.objects.create(
-                ingestion_run_id=old_doc.ingestion_run_id,
-                title=doc_kwargs.get("title", old_doc.title),
-                description=doc_kwargs.get("description", old_doc.description),
-                file_type=file_type,
-                pdf_file=effective_pdf_file,
-                txt_extract_file=effective_txt_file,
-                pdf_file_hash=content_hash,
-                version_tree_id=old_doc.version_tree_id,  # Same tree
-                parent=old_doc,
-                is_current=True,
-                is_public=corpus.is_public
-                or old_doc.is_public
-                or doc_kwargs.get("is_public", False),
-                structural_annotation_set=inherited_set,
-                creator=user,
+            new_doc, new_path = add_version(
+                current_path,
+                user,
+                folder=folder,
+                path_fields=path_kwargs,
                 **{
-                    k: v
-                    for k, v in doc_kwargs.items()
-                    if k
-                    not in [
-                        "title",
-                        "description",
-                        "file_type",
-                        "is_public",
-                        "ingestion_run",
-                        "ingestion_run_id",
-                    ]
+                    "ingestion_run_id": old_doc.ingestion_run_id,
+                    "title": old_doc.title,
+                    "description": old_doc.description,
+                    **{
+                        k: v
+                        for k, v in doc_kwargs.items()
+                        if k not in ("ingestion_run", "ingestion_run_id")
+                    },
+                    "file_type": file_type,
+                    "pdf_file": effective_pdf_file,
+                    "txt_extract_file": effective_txt_file,
+                    "pdf_file_hash": content_hash,
+                    "structural_annotation_set": inherited_set,
                 },
             )
-
-            # Apply Rules P1, P2, P3
-            current_path.is_current = False
-            current_path.save(update_fields=["is_current"])
-
-            # Ingestion lineage carries forward to the new version unless the
-            # caller supplies fresh values — mirroring move/delete/restore,
-            # which all copy these three fields. Without this, a content
-            # re-import at the same path silently dropped the durable
-            # external_id stamped by an earlier import.
-            new_path = DocumentPath.objects.create(
-                document=new_doc,
-                corpus=corpus,
-                folder=folder or current_path.folder,
-                path=path,
-                version_number=current_path.version_number + 1,  # Rule P5
-                parent=current_path,  # Rule P2
-                is_current=True,  # Rule P3
-                is_deleted=False,
-                creator=user,
-                **{
-                    "ingestion_source": current_path.ingestion_source,
-                    "external_id": current_path.external_id,
-                    "ingestion_metadata": current_path.ingestion_metadata,
-                    **path_kwargs,
-                },
-            )
-
-            _carry_document_relationships(old_doc, new_doc, corpus)
 
             logger.info(
                 f"Updated {path} in corpus {corpus.id}: "

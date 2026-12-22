@@ -1,0 +1,2 @@
+- **Changing a password ends API tokens issued before the change.** Migration `users/0033` adds the nullable `User.password_changed_at`. Tokens keep working for accounts whose password has not changed since the upgrade (`config/jwt_auth/utils.py`).
+- The admin site at a custom `DJANGO_ADMIN_URL` uses the same rate-limited sign-in page as `/admin/` (`config/urls.py`). The production sample env file has a placeholder instead of a default admin password.
