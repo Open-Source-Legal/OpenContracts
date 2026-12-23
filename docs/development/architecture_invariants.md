@@ -181,6 +181,15 @@ The rules are `retrieval.py` and `discussions.py` in
 
 **How to fix a violation.** Change the rule there if the rule is wrong. Otherwise filter the queryset the store already has.
 
+### No table has the same index twice (tests only)
+
+Django already indexes foreign keys, `db_index` fields and unique constraints,
+so listing the same columns in `Meta.indexes` only slows down writes.
+`opencontractserver/tests/architecture/test_duplicate_indexes.py` reads the
+migrated schema and names both copies. Fix a failure by removing the
+`Meta.indexes` entry. An index with another order, condition or further columns
+is not a copy.
+
 ## Adding a new architecture invariant
 
 The Phase-6 invariant is the pattern. To add another:

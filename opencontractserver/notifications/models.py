@@ -173,8 +173,6 @@ class Notification(models.Model):
             models.Index(fields=["recipient", "-created_at"]),
             models.Index(fields=["recipient", "is_read"]),
             models.Index(fields=["notification_type"]),
-            models.Index(fields=["conversation"]),
-            models.Index(fields=["message"]),
         ]
 
     def __str__(self) -> str:

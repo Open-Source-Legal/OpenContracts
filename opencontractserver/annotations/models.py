@@ -194,9 +194,7 @@ class AnnotationLabel(BaseOCModel):
 
         indexes = [
             django.db.models.Index(fields=["label_type"]),
-            django.db.models.Index(fields=["analyzer"]),
             django.db.models.Index(fields=["text"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -338,15 +336,6 @@ class Relationship(BaseOCModel, HasEmbeddingMixin):
         )
 
         indexes = [
-            django.db.models.Index(fields=["relationship_label"]),
-            django.db.models.Index(fields=["corpus"]),
-            django.db.models.Index(fields=["document"]),
-            django.db.models.Index(fields=["analyzer"]),
-            django.db.models.Index(fields=["analysis"]),
-            django.db.models.Index(fields=["created_by_analysis"]),
-            django.db.models.Index(fields=["created_by_extract"]),
-            django.db.models.Index(fields=["structural_set"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -741,7 +730,6 @@ class StructuralAnnotationSet(BaseOCModel):
 
     class Meta:
         indexes = [
-            django.db.models.Index(fields=["content_hash"]),
             django.db.models.Index(fields=["parser_name"]),
             django.db.models.Index(fields=["created"]),
         ]
@@ -1335,20 +1323,11 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
 
         indexes = [
             django.db.models.Index(fields=["page"]),
-            django.db.models.Index(fields=["annotation_label"]),
-            django.db.models.Index(fields=["document"]),
             django.db.models.Index(fields=["document", "creator"]),
-            django.db.models.Index(fields=["corpus"]),
             django.db.models.Index(fields=["structural", "corpus"]),
             django.db.models.Index(fields=["corpus", "creator"]),
             django.db.models.Index(fields=["document", "corpus"]),
             django.db.models.Index(fields=["document", "corpus", "creator"]),
-            django.db.models.Index(fields=["analysis"]),
-            django.db.models.Index(fields=["created_by_analysis"]),
-            django.db.models.Index(fields=["created_by_extract"]),
-            django.db.models.Index(fields=["corpus_action"]),
-            django.db.models.Index(fields=["structural_set"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
             # Composite backing the structural-filtered "Browse annotations"
@@ -1592,9 +1571,6 @@ class LabelSet(BaseOCModel):
         )
 
         indexes = [
-            django.db.models.Index(fields=["title"]),
-            django.db.models.Index(fields=["analyzer"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -1882,14 +1858,8 @@ class Note(BaseOCModel, HasEmbeddingMixin):
             ("comment_note", "comment note"),
         )
         indexes = [
-            django.db.models.Index(fields=["title"]),
-            django.db.models.Index(fields=["document"]),
-            django.db.models.Index(fields=["annotation"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
-            django.db.models.Index(fields=["parent"]),
-            django.db.models.Index(fields=["corpus"]),
             GinIndex(
                 fields=["search_vector"],
                 name="note_search_vector_gin",
@@ -1948,11 +1918,6 @@ class NoteRevision(django.db.models.Model):
     created = django.db.models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
-        indexes = [
-            django.db.models.Index(fields=["note"]),
-            django.db.models.Index(fields=["author"]),
-            django.db.models.Index(fields=["created"]),
-        ]
         unique_together = ("note", "version")
         ordering = ("note_id", "version")
 
@@ -2078,7 +2043,6 @@ class CorpusReference(BaseOCModel):
     class Meta:
         indexes = [
             django.db.models.Index(fields=["corpus", "reference_type"]),
-            django.db.models.Index(fields=["canonical_key"]),
             # Composite index for the in-flight finalize UPDATE
             # (``filter(created_by_analysis=..., is_provisional=True)`` in
             # EnrichmentService.apply()): a single covering index beats merging

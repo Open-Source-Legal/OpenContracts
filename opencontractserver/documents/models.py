@@ -213,7 +213,6 @@ class Document(TreeNode, BaseOCModel, HasEmbeddingMixin):
         indexes = [
             django.db.models.Index(fields=["title"]),
             django.db.models.Index(fields=["page_count"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -661,12 +660,7 @@ class DocumentRelationship(BaseOCModel):
 
     class Meta:
         indexes = [
-            django.db.models.Index(fields=["source_document"]),
-            django.db.models.Index(fields=["target_document"]),
             django.db.models.Index(fields=["relationship_type"]),
-            django.db.models.Index(fields=["annotation_label"]),
-            django.db.models.Index(fields=["corpus"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -786,9 +780,6 @@ class IngestionSource(BaseOCModel):
             # databases.
             django.db.models.Index(
                 fields=["source_type"], name="documents_i_source__5c7a8e_idx"
-            ),
-            django.db.models.Index(
-                fields=["active"], name="documents_i_active_3f1b2a_idx"
             ),
         ]
         permissions = (
@@ -943,9 +934,7 @@ class DocumentPath(TreeNode, BaseOCModel):
                 fields=["document", "corpus", "is_current", "is_deleted"],
                 name="documents_d_documen_224610_idx",
             ),
-            django.db.models.Index(fields=["path"]),
             django.db.models.Index(fields=["version_number"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             # Name pinned to match migration 0036 so unrelated index
             # additions on this model don't generate a RenameIndex.
@@ -1080,8 +1069,6 @@ class DocumentSummaryRevision(django.db.models.Model):
         ordering = ("document_id", "corpus_id", "version")
         indexes = [
             django.db.models.Index(fields=["document", "corpus"]),
-            django.db.models.Index(fields=["author"]),
-            django.db.models.Index(fields=["created"]),
         ]
 
     def __str__(self) -> str:
