@@ -421,6 +421,23 @@ class ExplainAccessTests(PolicyCase):
         self.assertTrue(explain_access(visitor, labels, P.READ).allowed)
 
     @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_document_names_the_corpus_that_shows_it(self):
+        """READ on the document is refused, yet the reader finds it in the corpus."""
+        shown = f"corpus {self.corpus.pk} shows it anyway"
+        document = Document.objects.create(title="Memo", creator=self.owner)
+        copy, _, _ = self.corpus.add_document(document=document, user=self.owner)
+
+        self.assertFalse(explain_access(self.colleague, copy, P.READ).allowed)
+        self.assertIn(shown, self.reasons(self.colleague, copy))
+        self.assertNotIn(shown, self.reasons(self.colleague, copy, P.UPDATE))
+        self.assertNotIn(shown, self.reasons(self.superuser, copy))
+        self.assertNotIn(shown, self.reasons(self.colleague, document))
+        self.assertNotIn(shown, self.reasons(self.owner, copy))
+
+        barriers.screen("Conflict 43", objects=[copy], parties=[self.colleague])
+        self.assertNotIn(shown, self.reasons(self.colleague, copy))
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
     def test_a_wall_is_named_before_any_right(self):
         barriers.screen("Conflict 42", objects=[self.corpus], parties=[self.owner])
         explanation = explain_access(self.owner, self.corpus, P.READ)

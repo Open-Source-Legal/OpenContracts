@@ -9,15 +9,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from django.db.models import Exists, OuterRef
 from walls import barriers
 
+from opencontractserver.documents.models import Document
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import ALL, CRUD, VERBS
+from .corpuses import covered_paths
 from .labels import is_shown_by_public_corpus
 from .policies import can, policy_for
-from .standard import grant_table
+from .standard import grant_table, readable_rows
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,21 @@ def _own_rights(user, row, action) -> list[str]:
     return reasons
 
 
+def _shown_by_corpuses(user, document) -> list[str]:
+    """Corpuses that open ``document`` to ``user``, although READ on it is refused."""
+    from opencontractserver.corpuses.models import Corpus
+
+    corpuses = (
+        readable_rows(Corpus, user)
+        .filter(Exists(covered_paths(user, OuterRef("pk")).filter(document=document)))
+        .order_by("pk")
+    )
+    return [
+        f"corpus {pk} shows it anyway, to whoever can read that corpus"
+        for pk in corpuses.values_list("pk", flat=True)
+    ]
+
+
 def explain_access(user: Any, row: Any, action: P) -> Explanation:
     """Whether ``user`` may do ``action`` to ``row``, and which rule says so."""
     policy = policy_for(type(row))
@@ -134,6 +152,7 @@ def explain_access(user: Any, row: Any, action: P) -> Explanation:
         parent = getattr(row, name, None)
         if parent is not None:
             parents.append((name, explain_access(actor, parent, action)))
-    return Explanation(
-        can(actor, row, action), question, policy.rule, tuple(reasons), tuple(parents)
-    )
+    allowed = can(actor, row, action)
+    if action == P.READ and not allowed and isinstance(row, Document):
+        reasons += _shown_by_corpuses(actor, row)
+    return Explanation(allowed, question, policy.rule, tuple(reasons), tuple(parents))
