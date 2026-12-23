@@ -492,23 +492,67 @@ class ReportAccessTests(EthicalWallCase):
         self.assertEqual(report.cited_document_ids, [self.other_document.pk])
         self.assert_open(report, True)
 
+    def migrated(self, *cited, **fields) -> ResearchReport:
+        report = self.past_report(*cited, **fields)
+        self.record_past_sources()
+        report.refresh_from_db()
+        return report
+
     def test_the_migration_finds_a_parsed_copy_that_is_no_longer_there(self):
         """Trashed or replaced since, or its corpus was taken out of the group."""
         path = DocumentPath.objects.filter(document=self.other_document)
         clause = self.parsed_clause(self.other_document)
-        for change in ({"is_deleted": True}, {"is_current": False}, {}):
+        searched = [{"tool": "search_across_group"}]
+        for change, about in (
+            ({"is_deleted": True}, {"corpus_group": self.group}),
+            ({"is_current": False}, {"corpus_group": self.group}),
+            ({"is_current": True}, {"tool_call_log": searched}),
+        ):
             with self.subTest(change=change):
                 path.update(**change)
-                report = self.past_report(
-                    clause, corpus_group=self.group if change else None
-                )
-                self.record_past_sources()
-                report.refresh_from_db()
+                report = self.migrated(clause, **about)
                 self.assertEqual(
                     report.searched_corpus_ids,
                     sorted([self.matter.pk, self.other_matter.pk]),
                 )
                 self.assertEqual(report.cited_document_ids, [self.other_document.pk])
+
+    def test_the_migration_closes_no_report_over_a_copy_it_never_read(self):
+        """The run read the copy in its own corpus. Others hold the same file."""
+        hidden = Corpus.objects.create(title="Hidden", creator=self.owner)
+        source = Document.objects.create(title="Copy", creator=self.owner)
+        other, _, _ = hidden.add_document(document=source, user=self.owner)
+        clause = self.parsed_clause(self.document, other)
+        path = DocumentPath.objects.filter(document=self.document)
+
+        path.update(is_deleted=True)
+        self.group.corpora.add(hidden)
+        for about in ({}, {"corpus_group": self.group}):
+            with self.subTest(trashed=True, **about):
+                report = self.migrated(clause, **about)
+                self.assertEqual(report.searched_corpus_ids, [self.matter.pk])
+                self.assertEqual(report.cited_document_ids, [self.document.pk])
+                self.assert_open(report, True)
+
+        path.delete()
+        with self.subTest(purged=True):
+            report = self.migrated(clause)
+            self.assertEqual(report.searched_corpus_ids, [self.matter.pk])
+            self.assertEqual(report.cited_document_ids, [])
+            self.assert_open(report, True)
+
+    def test_a_passage_of_a_file_that_was_added_again_is_listed(self):
+        clause = self.parsed_clause(self.document)
+        report = self.run_report("Again", clause)
+        self.revoke(self.document)  # The corpus alone gives access.
+        DocumentPath.objects.filter(document=self.document).delete()
+        source = Document.objects.create(title="Copy", creator=self.owner)
+        again, _, _ = self.matter.add_document(document=source, user=self.owner)
+        Document.objects.filter(pk=again.pk).update(
+            structural_annotation_set=clause.structural_set
+        )
+        annotations, _ = ResearchReportService.readable_sources(report, self.colleague)
+        self.assertEqual(list(annotations), [clause])
 
     def test_the_migration_passes_over_malformed_findings(self):
         good = {"citations": [self.annotation.pk]}

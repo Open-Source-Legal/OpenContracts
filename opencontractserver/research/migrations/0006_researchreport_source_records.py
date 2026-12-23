@@ -3,7 +3,7 @@
 from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.db import migrations, models
-from django.db.models import Q
+from django.db.models import ExpressionWrapper, Q
 
 
 def _cited_ids(report):
@@ -33,6 +33,53 @@ def _readable_corpuses(apps, user_id):
     )
 
 
+def _copies_read(apps, report, cited):
+    """The ``(corpus, document)`` pairs that cited structural passages came from.
+
+    Such a passage belongs to a parse that all copies of a file share. A run reads
+    the copy in its own corpus. Only a run over a group can have read another one,
+    which may be in the trash, replaced or out of the group by now.
+    """
+    DocumentPath = apps.get_model("documents", "DocumentPath")
+    group = report.corpus_group
+    members = set(group.corpora.values_list("pk", flat=True)) if group else set()
+    parses = {}
+    for (
+        parse,
+        corpus_id,
+        document_id,
+        is_current,
+        is_deleted,
+    ) in DocumentPath.objects.filter(
+        document__structural_annotation_set__in=cited.exclude(
+            structural_set=None
+        ).values("structural_set_id")
+    ).values_list(
+        "document__structural_annotation_set_id",
+        "corpus_id",
+        "document_id",
+        "is_current",
+        "is_deleted",
+    ):
+        live = is_current and not is_deleted
+        parses.setdefault(parse, []).append((corpus_id, document_id, live))
+
+    for copies in parses.values():
+        own = [copy for copy in copies if copy[0] == report.corpus_id]
+        found = [copy for copy in own if copy[2]] or own
+        if (group or report.searched_group) and not any(live for *_, live in own):
+            found = own + [copy for copy in copies if copy[2] and copy[0] in members]
+            found = found or copies
+            readable = set(
+                _readable_corpuses(apps, report.creator_id)
+                .filter(pk__in=[corpus_id for corpus_id, *_ in found])
+                .values_list("pk", flat=True)
+            )
+            found = [copy for copy in found if copy[0] in readable] or found
+        for corpus_id, document_id, _ in found:
+            yield corpus_id, document_id
+
+
 def record_past_sources(apps, schema_editor):
     """Work out from the citations what an existing report drew on.
 
@@ -43,7 +90,14 @@ def record_past_sources(apps, schema_editor):
     DocumentPath = apps.get_model("documents", "DocumentPath")
     ResearchReport = apps.get_model("research", "ResearchReport")
 
-    reports = ResearchReport.objects.defer("content", "memory", "tool_call_log")
+    group_search = Q(tool_call_log__contains=[{"tool": "search_across_group"}])
+    reports = ResearchReport.objects.defer(
+        "content", "memory", "tool_call_log"
+    ).annotate(
+        searched_group=ExpressionWrapper(
+            group_search, output_field=models.BooleanField()
+        )
+    )
     for report in reports.iterator():
         cited = Annotation.objects.filter(pk__in=_cited_ids(report))
         documents = set(cited.values_list("document_id", flat=True)) - {None}
@@ -55,40 +109,9 @@ def record_past_sources(apps, schema_editor):
             ),
         } - {None}
 
-        # A structural annotation belongs to a parse that copies of a file
-        # share. The copy the run read is in its own corpus, or else in one of
-        # its group that the creator could read. It may have been replaced or
-        # trashed since, and the group changed, so then any copy can be it.
-        members = {report.corpus_id}
-        if report.corpus_group is not None:
-            members.update(report.corpus_group.corpora.values_list("pk", flat=True))
-        in_scope, elsewhere = {}, {}
-        for parse, current, deleted, *copy in DocumentPath.objects.filter(
-            document__structural_annotation_set__in=cited.exclude(
-                structural_set=None
-            ).values("structural_set_id"),
-        ).values_list(
-            "document__structural_annotation_set_id",
-            "is_current",
-            "is_deleted",
-            "corpus_id",
-            "document_id",
-        ):
-            live = current and not deleted and copy[0] in members
-            copies = in_scope if live else elsewhere
-            copies.setdefault(parse, []).append(copy)
-        for found in {**elsewhere, **in_scope}.values():
-            own = [copy for copy in found if copy[0] == report.corpus_id]
-            if not own and len(found) > 1:
-                readable = set(
-                    _readable_corpuses(apps, report.creator_id)
-                    .filter(pk__in=[corpus_id for corpus_id, _ in found])
-                    .values_list("pk", flat=True)
-                )
-                own = [copy for copy in found if copy[0] in readable]
-            for corpus_id, document_id in own or found:
-                corpuses.add(corpus_id)
-                documents.add(document_id)
+        for corpus_id, document_id in _copies_read(apps, report, cited):
+            corpuses.add(corpus_id)
+            documents.add(document_id)
 
         generated = cited.filter(structural=False).exclude(creator=report.creator_id)
         analyses = set(generated.values_list("created_by_analysis_id", flat=True))

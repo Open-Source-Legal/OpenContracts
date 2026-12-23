@@ -18,7 +18,8 @@
   This covers unfinished reports, and deleting a source does not open a closed
   report again (`shared/services/authorization/discovery.py::personal_reports`).
   Migration `research/0006` works out the sources of existing reports from their
-  citations. A corpus that a past group report searched but did not cite was
+  citations. It records a copy of a file in another corpus only for runs over a
+  corpus group. A corpus that a past group report searched but did not cite was
   never stored, so it is not covered. Stop the workers before you migrate: a
   group report finished by a worker on the old code has no record of its sources
   and closes only with its own corpus.

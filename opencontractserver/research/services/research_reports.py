@@ -435,9 +435,12 @@ class ResearchReportService(BaseService):
 
         annotations = Q(pk__in=cls.filter_retrievable(Annotation, user).values("pk"))
         documents = Q(pk__in=cls.filter_visible(Document, user).values("pk"))
-        # A group can have hundreds of corpora. Few of them hold what is cited.
+        # A group can have hundreds of corpora. Few of them hold what is cited, or
+        # another copy of a cited file, which shares the passages of its parse.
+        parses = report.source_annotations.values("structural_set_id")
         holding = DocumentPath.objects.filter(
-            document_id__in=report.cited_document_ids,
+            Q(document_id__in=report.cited_document_ids)
+            | Q(document__structural_annotation_set__in=parses),
             corpus_id__in={report.corpus_id, *report.searched_corpus_ids},
         )
         for corpus_id in set(holding.values_list("corpus_id", flat=True)):
@@ -481,7 +484,8 @@ class ResearchReportService(BaseService):
         """
         with transaction.atomic():
             locked = ResearchReport.objects.select_for_update().get(pk=report.pk)
-            if locked.is_terminal:
+            # A finding sent along with the final text may arrive just after it.
+            if locked.is_terminal and not report.finalized_here:
                 raise ResearchEnded(f"Research report {report.pk} has ended")
             findings = list(locked.findings or [])
             findings.append(finding)

@@ -72,7 +72,7 @@ class ResearchRunTests(TransactionTestCase):
         self.group.corpora.add(*self.corpora)
 
     def run_script(self, *script, **fields):
-        """Run the task. A callable step acts first, then returns a tool call."""
+        """Run the task. A callable step acts first, a list is several calls at once."""
         self.report = ResearchReport.objects.create(
             title="R", prompt="?", corpus=self.corpora[0], creator=self.actor, **fields
         )
@@ -86,7 +86,8 @@ class ResearchRunTests(TransactionTestCase):
                 step = step()
             if step is None:
                 return ModelResponse(parts=[TextPart(f"Done: {CLAUSE}")])
-            return ModelResponse(parts=[ToolCallPart(*step)])
+            calls = step if isinstance(step, list) else [step]
+            return ModelResponse(parts=[ToolCallPart(*call) for call in calls])
 
         with patch(
             "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
@@ -228,6 +229,18 @@ class ResearchRunTests(TransactionTestCase):
                     self.assertEqual(self.report.status, status.value)
                     self.assertEqual(self.report.content, "")
                     self.assertEqual(self.notices(), [])
+
+    def test_a_finding_sent_along_with_the_final_text_is_kept(self):
+        """The model may call both at once, and they run side by side."""
+        for together in (
+            [self.record(0), self.finish(0)],
+            [self.finish(0), self.record(0)],
+        ):
+            with self.subTest(first=together[0][0]):
+                result = self.run_script(SEARCH, together)
+                self.assertEqual(result["status"], "completed")
+                self.assertEqual(self.report.status, JobStatus.COMPLETED.value)
+                self.assertEqual(len(self.report.findings), 1)
 
     def test_a_tool_call_after_the_end_does_not_spoil_the_report(self):
         result = self.run_script(SEARCH, self.record(0), self.finish(0), MORE_WORK)
