@@ -99,6 +99,8 @@ extension `btree_gist` and locks the table of paths, so plan a maintenance windo
 **Publishing.** Making a corpus public makes its current documents public, and makes
 its label set readable for as long as a public corpus uses it, whatever the flag of the
 set says ([`labels.py`](../../opencontractserver/shared/services/authorization/labels.py)).
+So publishing a corpus with a private label set also takes UPDATE on the set, unless it is
+the corpus's own. So does choosing such a set for a public corpus.
 Closing the corpus closes its documents, earlier versions, trash, extracts and analyses.
 Earlier versions stay private when it is published again. A document in the trash of a
 public corpus is private until it is restored. [Sharing](../architecture/sharing.md) has
@@ -189,12 +191,27 @@ So with `allow_comments`, everyone who is signed in can comment in a public corp
 
 ### Labels
 
-Adding a label takes UPDATE on the label set, or on the corpus if it has none yet. The
-same goes for agents, imports and worker uploads
-([`corpuses/services/labels.py`](../../opencontractserver/corpuses/services/labels.py)
-lists the exceptions). The label selector also takes UPDATE on the corpus. Renaming or
-deleting a label is for its creator, and only if they may change every label set and row
-that carries it
+Adding a label takes UPDATE on the label set. The same goes for agents, imports and
+worker uploads, except for the labels of built-in features
+([`corpuses/services/labels.py`](../../opencontractserver/corpuses/services/labels.py)).
+The label selector also takes UPDATE on the corpus.
+
+New corpuses use the default label set, which everyone sees. The first label that it
+lacks gives the corpus a set of its own (`Corpus.ensure_labels_and_labelset`), which
+starts with the same labels. That takes UPDATE on the corpus, as it does for a corpus
+without a set.
+
+Such a set (`LabelSet.corpus`) follows its corpus for as long as the corpus uses it: READ
+and UPDATE on the corpus give the same on the set
+([`labels.py`](../../opencontractserver/shared/services/authorization/labels.py)). The set
+of an imported or forked corpus does so too. Rights on the set itself count as well. Any
+other private set needs a grant of its own, also from people who can read a corpus that
+uses it. Labels that are later added to or removed from the default set don't change the
+sets that started from it. A label itself is shared, so a new name or color shows
+everywhere.
+
+Renaming or deleting a label is for its creator, and only if they may change every label
+set and row that carries it
 ([`label_service.py`](../../opencontractserver/annotations/services/label_service.py)).
 
 ## Analyses and extracts
@@ -387,7 +404,7 @@ same answer for a missing object and a forbidden one. The rules are in the
 | Relationships between documents, citations | `links.py` |
 | Conversations, messages, moderation | `discussions.py` |
 | Profiles, agents, folders, reports, notifications | `discovery.py` |
-| Label sets shown by public corpuses | `labels.py` |
+| Label sets: the set of a corpus, and what a public corpus shows | `labels.py` |
 | What a search may return | `retrieval.py` |
 | What can be mentioned | `mentions.py` |
 | What runs unattended | `corpus_actions.py` |

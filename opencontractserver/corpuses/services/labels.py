@@ -6,7 +6,10 @@ from typing import Any
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.constants.annotations import BUILT_IN_LABELS
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.corpuses import can_extend_labels
+from opencontractserver.shared.services.authorization.corpuses import (
+    can_extend_labels,
+    has_labels_of_its_own,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import LabelType
 
@@ -31,7 +34,10 @@ class CorpusLabelService(BaseService):
         needed = {pair for group in wanted for pair in group.values()}
         known = cls._known(corpus, needed)
         if needed - set(known):
-            cls.require_right_to_add(user, corpus, needed)
+            # Worker uploads run as the creator of the corpus. An ethical wall stops
+            # that person, not the upload, as long as no other corpus is affected.
+            if user.pk != corpus.creator_id or not has_labels_of_its_own(corpus):
+                cls.require_right_to_add(user, corpus, needed)
             # This locks the label set, so other uploads wait for this one.
             corpus.ensure_labels_and_labelset(
                 creator_id=user.pk,
@@ -49,17 +55,12 @@ class CorpusLabelService(BaseService):
     def require_right_to_add(cls, user, corpus, labels: Iterable[KindAndText]) -> None:
         """Raise ``ValueError`` if the set lacks a label that ``user`` may not add.
 
-        A set can be shared with corpuses of other people, so adding to it takes
-        the right to edit it. Two exceptions: built-in features always have their
-        labels, and the install-wide default set belongs to nobody in particular.
+        ``can_extend_labels`` has the rule. Built-in features are exempt: they
+        always have their labels.
         """
         needed = {pair for pair in labels if pair[1] not in BUILT_IN_LABELS}
         missing = needed - set(cls._known(corpus, needed))
-        if not missing or (
-            corpus.label_set is not None and corpus.label_set.is_default
-        ):
-            return
-        if not can_extend_labels(user, corpus):
+        if missing and not can_extend_labels(user, corpus):
             raise ValueError(
                 f"The label set of corpus {corpus.pk} does not have these labels, and "
                 "this user may not add to it: "

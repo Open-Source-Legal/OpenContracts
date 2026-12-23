@@ -2,6 +2,8 @@ import React from "react";
 import { test, expect } from "./utils/coverage";
 import { EnhancedLabelSelectorTestWrapper } from "./EnhancedLabelSelectorTestWrapper";
 import { docScreenshot } from "./utils/docScreenshot";
+import { OS_LEGAL_COLORS } from "../src/assets/configurations/osLegalStyles";
+import { SMART_LABEL_SEARCH_OR_CREATE } from "../src/graphql/mutations";
 import { LabelType } from "../src/types/graphql-api";
 
 test.describe("EnhancedLabelSelector", () => {
@@ -92,6 +94,71 @@ test.describe("EnhancedLabelSelector", () => {
     await expect(page.getByText(/^Create "zzz-no-match"$/)).toBeVisible();
 
     await component.unmount();
+  });
+
+  test("keeps the labels of the corpus when a new one starts its own set", async ({
+    mount,
+    page,
+  }) => {
+    const waiver = {
+      id: "label-waiver",
+      text: "Waiver",
+      description: "",
+      color: "#1a75bc",
+      icon: "tag",
+      labelType: LabelType.SpanLabel,
+    };
+    await mount(
+      <EnhancedLabelSelectorTestWrapper
+        mocks={[
+          {
+            request: {
+              query: SMART_LABEL_SEARCH_OR_CREATE,
+              variables: {
+                corpusId: "corpus-1",
+                searchTerm: "Waiver",
+                labelType: LabelType.SpanLabel,
+                color: OS_LEGAL_COLORS.primaryBlueHover,
+                description: "",
+                createIfNotFound: true,
+              },
+            },
+            result: {
+              data: {
+                smartLabelSearchOrCreate: {
+                  ok: true,
+                  message: "",
+                  labels: [waiver],
+                  labelset: {
+                    id: "labelset-2",
+                    title: "Test Corpus Labels",
+                    description: "",
+                  },
+                  labelsetCreated: true,
+                  labelCreated: true,
+                },
+              },
+            },
+          },
+        ]}
+      />
+    );
+
+    const selector = page.getByTestId("annotation-tools");
+    await selector.hover();
+    await page.getByPlaceholder("Search or create label...").fill("Waiver");
+    await page.getByText('Create "Waiver"').click();
+    await page.getByRole("button", { name: "Create Label" }).click();
+
+    await expect(page.getByTestId("active-label-display")).toHaveText("Waiver");
+    await page.mouse.move(0, 0);
+    await selector.hover();
+    await page.getByPlaceholder("Search or create label...").fill("");
+    for (const name of ["Important Clause", "Risk", "Definition"]) {
+      await expect(
+        page.getByRole("button", { name, exact: true })
+      ).toBeVisible();
+    }
   });
 
   test("clicking a label selects it and shows active-label pill", async ({

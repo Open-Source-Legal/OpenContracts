@@ -103,6 +103,8 @@ class GraphQLResourceContractTests(TestCase):
         )
 
     def test_labelset_assignment_requires_read(self):
+        # A public corpus would show the set to everyone, which takes UPDATE.
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=False)
         labelset = LabelSet.objects.create(
             title="SYNTHETIC_PRIVATE_LABELS", creator=self.owner
         )

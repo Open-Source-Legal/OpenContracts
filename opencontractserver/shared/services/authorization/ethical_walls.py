@@ -134,6 +134,7 @@ _ABOUT_A_MATTER = {
         "corpus": "conversation__chat_with_corpus",
         "document": "conversation__chat_with_document",
     },
+    "annotations.LabelSet": {"corpus": "corpus"},
     "badges.Badge": {"corpus": "corpus"},
     "conversations.Conversation": {
         "corpus": "chat_with_corpus",

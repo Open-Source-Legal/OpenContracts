@@ -16,10 +16,12 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.corpus_lifecycle import PUBLISH_BATCH_SIZE
+from opencontractserver.shared.services.authorization.labels import can_show
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
+    from opencontractserver.annotations.models import LabelSet
     from opencontractserver.corpuses.models import Corpus
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,10 @@ class CorpusVisibilityService(BaseService):
     """Publication of a corpus and the rows that belong to it."""
 
     PUBLISH_DENIED = "You don't have permission to publish documents in this corpus."
+    PRIVATE_LABELS = (
+        "A public corpus shows its label set to everyone, and you may not edit this "
+        "private one. Choose another label set."
+    )
 
     @classmethod
     def publish_error(cls, user: Any, corpus: Corpus, *, request: Any = None) -> str:
@@ -46,6 +52,26 @@ class CorpusVisibilityService(BaseService):
             request=request,
             error_message=cls.PUBLISH_DENIED,
         )
+
+    @classmethod
+    def label_set_error(
+        cls,
+        user: Any,
+        corpus: Corpus,
+        label_set: LabelSet | None,
+        *,
+        request: Any = None,
+    ) -> str:
+        """Return ``""`` when ``user`` may have ``corpus`` show ``label_set``.
+
+        For a corpus that is public or about to be, because it shows its label
+        set to everyone (``authorization/labels.py``). The set that a public
+        corpus shows already is no question any more.
+        """
+        shown = corpus.label_set if corpus.is_public else None
+        if label_set == shown or can_show(user, corpus, label_set, request=request):
+            return ""
+        return cls.PRIVATE_LABELS
 
     @classmethod
     def publish(cls, corpus_id: int | str, publisher_id: int | None = None) -> None:

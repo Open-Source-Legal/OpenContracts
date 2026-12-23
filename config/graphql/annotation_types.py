@@ -39,10 +39,8 @@ from config.graphql.annotation_version_review import AnnotationVersionState
 from config.graphql.base_types import build_flat_tree
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import setup_filterset
-from config.graphql.core.permissions import (
-    get_anonymous_user_id,
-    is_shown_label_set,
-)
+from config.graphql.core.pages import answer_for_page, as_page
+from config.graphql.core.permissions import get_anonymous_user_id
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
@@ -80,10 +78,10 @@ from opencontractserver.enrichment.services.authority_mapping_service import (
 from opencontractserver.enrichment.services.authority_permissions import (
     is_authority_admin,
 )
+from opencontractserver.shared.services.authorization.labels import rights_on_labels
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.tree_traversal import TreeTraversalService
 from opencontractserver.utils.ids import to_global_id
-from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 
 @strawberry.input(name="RelationInputType")
@@ -1102,49 +1100,27 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
     tables of their own — the LabelSet is the permissioned entity that
     governs its labels. A label can belong to multiple labelsets; the
     caller's effective permissions are the union of their permissions
-    across those labelsets, with ``*_labelset`` codenames mapped onto
-    ``*_annotationlabel``. Public / built-in (``read_only``) labels are
+    across those labelsets. Public / built-in (``read_only``) labels are
     always readable.
 
-    This override replaces the generic mixin resolver, which assumes the
-    model exposes a ``{model}userobjectpermission_set`` reverse accessor
-    and otherwise raises ``AttributeError`` (caught + error-logged) for
-    every annotation-label node.
+    The starter labels are in the set of nearly every corpus, so the answer for
+    all listed labels comes from one query (``rights_on_labels``).
     """
-    permissions: set[str] = set()
-
+    verbs: set[str] = set()
+    user = getattr(getattr(info, "context", None), "user", None)
+    if user is not None:
+        found = answer_for_page(
+            root,
+            info,
+            "rights through label sets",
+            lambda labels: rights_on_labels(user, labels),
+        )
+        verbs = set(found or ())
+        if not user.is_authenticated or user.id == get_anonymous_user_id(info):
+            verbs &= {"read"}
     if getattr(root, "is_public", False) or getattr(root, "read_only", False):
-        permissions.add("read_annotationlabel")
-
-    context = getattr(info, "context", None)
-    user = getattr(context, "user", None)
-    anon_id = get_anonymous_user_id(info)
-    label_sets = list(root.included_in_labelsets.all())
-    if (
-        user is not None
-        and getattr(user, "is_authenticated", False)
-        and user.id != anon_id
-    ):
-        # ``get_users_permissions_for_obj`` returns only the perms the
-        # caller actually holds on each labelset (creator / direct /
-        # group / is_public), so labelsets they cannot see contribute
-        # nothing.
-        #
-        # Known limitation (accepted): this is a per-label N+1 — each label
-        # node runs ``included_in_labelsets.all()`` plus a permission lookup
-        # per labelset, with no resolver-level ``prefetch_related`` to
-        # collapse it. Acceptable only because label↔labelset membership is
-        # small (typically 1) in practice. If ``AnnotationLabelType`` is ever
-        # rendered inside a large connection that also selects
-        # ``myPermissions``, add ``prefetch_related("included_in_labelsets")``
-        # to the source queryset before this fans out.
-        for labelset in label_sets:
-            for perm in get_users_permissions_for_obj(user, labelset):
-                permissions.add(perm.replace("labelset", "annotationlabel"))
-    if user is not None and any(is_shown_label_set(row, info) for row in label_sets):
-        permissions.add("read_annotationlabel")
-
-    return list(permissions)
+        verbs.add("read")
+    return [f"{verb}_annotationlabel" for verb in verbs]
 
 
 @strawberry.type(name="AnnotationLabelType")
@@ -1492,7 +1468,7 @@ def _resolve_LabelSetType_corpus_count(root, info):
 
 
 def _resolve_LabelSetType_all_annotation_labels(root, info):
-    return root.annotation_labels.all()
+    return as_page(root.annotation_labels.all())
 
 
 @strawberry.type(name="LabelSetType")

@@ -1,16 +1,23 @@
 """Label sets are shared between corpuses. Work that writes annotations may use the
 labels of the set, but may only add to it for someone who can edit it."""
 
+import base64
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from importlib import import_module
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
+from unittest.mock import patch
 
 from asgiref.sync import async_to_sync
+from django.apps import apps
+from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection, transaction
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from walls import barriers
+from walls.shortcuts import assign_perm
 
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import (
@@ -33,8 +40,16 @@ from opencontractserver.llms.tools.core_tools import duplicate_annotations_with_
 from opencontractserver.llms.tools.core_tools._helpers import label_for_new_annotations
 from opencontractserver.llms.tools.pydantic_ai_tools import _check_target_permissions
 from opencontractserver.tasks.doc_tasks import _wire_pending_relationships
-from opencontractserver.tasks.import_tasks import import_zip_with_folder_structure
+from opencontractserver.tasks.import_tasks import (
+    import_document_to_corpus,
+    import_zip_with_folder_structure,
+)
+from opencontractserver.tasks.import_tasks_v2 import _setup_corpus_and_labels
 from opencontractserver.tests.fixtures import SAMPLE_PDF_FILE_ONE_PATH
+from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.test_import_tasks_v2_typing_coverage import (
+    _MINIMAL_EXPORT_DATA,
+)
 from opencontractserver.tests.test_sidecar_import import (
     _build_labels_json,
     _build_sidecar_json,
@@ -43,6 +58,7 @@ from opencontractserver.tests.test_sidecar_import import (
 )
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
@@ -160,15 +176,6 @@ class LabelCreationTests(_SidecarImportTestMixin, TestCase):
         self.assertEqual(results[0], results[1])
         self.assertEqual(self.names(), ["Clause", "Lease", "New"])
 
-    def test_the_default_set_takes_the_labels_of_an_upload(self):
-        """Corpuses get this set when nobody picks one, so uploads must work there."""
-        LabelSet.objects.filter(is_default=True).update(is_default=False)
-        self.labels.is_default = True
-        self.labels.save()
-        self.corpus.refresh_from_db()
-        _prepare_labels(self.metadata("New"), self.editor, self.corpus)
-        self.assertEqual(self.names(), ["Clause", "Lease", "New"])
-
     def test_a_corpus_without_a_set_gets_one(self):
         corpus = Corpus.objects.create(title="Bare", creator=self.editor)
         found = [
@@ -178,6 +185,21 @@ class LabelCreationTests(_SidecarImportTestMixin, TestCase):
         corpus.refresh_from_db()
         assert corpus.label_set is not None
         self.assertEqual(corpus.label_set.annotation_labels.count(), 2)
+
+    def test_the_set_of_a_corpus_belongs_to_its_creator(self):
+        """Whoever adds the first label can go on, and doesn't lock out the owner."""
+        corpus = Corpus.objects.create(title="Bare", creator=self.librarian)
+        grant(self.editor, corpus, [P.READ, P.UPDATE])
+        for user, text in (
+            (self.editor, "A"),
+            (self.editor, "B"),
+            (self.librarian, "C"),
+        ):
+            _prepare_labels(self.metadata(text), user, corpus)
+        corpus.refresh_from_db()
+        assert corpus.label_set is not None
+        self.assertEqual(corpus.label_set.creator, self.librarian)
+        self.assertEqual(corpus.label_set.annotation_labels.count(), 4)
 
     def test_known_labels_take_no_lock(self):
         """Uploads run in parallel, and many corpuses share one set."""
@@ -251,13 +273,412 @@ class LabelCreationTests(_SidecarImportTestMixin, TestCase):
         self.assertEqual(self.names(), ["Clause", "Refers to"])
 
 
+SMART_LABEL = """
+    mutation ($corpus: String!, $text: String!) {
+        smartLabelSearchOrCreate(
+            corpusId: $corpus, searchTerm: $text, labelType: "TOKEN_LABEL",
+            createIfNotFound: true
+        ) { ok labelCreated labelsetCreated labels { text } labelset { title } }
+    }
+"""
+
+
+class DefaultLabelSetTests(_SidecarImportTestMixin, TestCase):
+    """Everyone sees the default set, so the labels of a corpus stay out of it.
+
+    ``editor`` may edit the corpus of ``owner``, ``annotator`` may annotate in it,
+    and ``reader`` may read it.
+    """
+
+    def setUp(self):
+        librarian, self.owner, self.editor, self.annotator, self.reader = (
+            User.objects.create_user(username=name)
+            for name in ("librarian", "owner", "editor", "annotator", "reader")
+        )
+        LabelSet.objects.filter(is_default=True).update(is_default=False)
+        self.default = LabelSet.objects.create(
+            title="Default", creator=librarian, is_default=True, is_public=True
+        )
+        self.clause = AnnotationLabel.objects.create(
+            text="Clause", label_type=TOKEN_LABEL, creator=librarian, is_public=True
+        )
+        self.default.annotation_labels.add(self.clause)
+        self.corpus, self.other = (
+            Corpus.objects.create(
+                title=title, creator=self.owner, label_set=self.default
+            )
+            for title in ("Acme v. Beta", "Other")
+        )
+        grant(self.editor, self.corpus, [P.CRUD])
+        grant(self.annotator, self.corpus, [P.READ, P.CREATE])
+        group = Group.objects.create(name="Team")
+        group.user_set.add(self.reader)
+        assign_perm("read_corpus", group, self.corpus)
+
+    def upload(self, user, *texts):
+        return _prepare_labels(
+            {
+                "text_labels": {
+                    text: {"text": text, "label_type": TOKEN_LABEL} for text in texts
+                }
+            },
+            user,
+            self.corpus,
+        )[0]
+
+    def own_set(self) -> LabelSet:
+        """The set of the corpus. The default set and the other corpus are as before."""
+        self.assertEqual(list(self.default.annotation_labels.all()), [self.clause])
+        self.other.refresh_from_db()
+        self.assertEqual(self.other.label_set, self.default)
+        self.corpus.refresh_from_db()
+        assert self.corpus.label_set is not None
+        self.assertNotEqual(self.corpus.label_set, self.default)
+        return self.corpus.label_set
+
+    def names(self) -> list[str]:
+        return sorted(self.own_set().annotation_labels.values_list("text", flat=True))
+
+    def test_the_first_new_label_gives_the_corpus_a_set_of_its_own(self):
+        found = self.upload(self.editor, "Clause", "Beta waiver")
+        own = self.own_set()
+        self.assertEqual(found["Clause"], self.clause)
+        self.assertEqual(self.names(), ["Beta waiver", "Clause"])
+        self.assertFalse(own.is_public or own.is_default)
+
+        # The next one goes into the same set, also from an older instance.
+        self.corpus.label_set = self.default
+        self.upload(self.owner, "Beta waiver", "Acme notice")
+        self.assertEqual(self.own_set(), own)
+        self.assertEqual(self.names(), ["Acme notice", "Beta waiver", "Clause"])
+
+    def rights(self, user) -> set[P]:
+        """The rights of ``user`` on the set. The page is told the same."""
+        own = self.own_set()
+        held = {a for a in (P.READ, P.UPDATE, P.DELETE) if own.user_can(user, a)}
+        listed = LabelSet.objects.visible_to_user(user).filter(pk=own.pk).exists()
+        self.assertEqual(listed, P.READ in held)
+        if P.READ not in held:
+            return held
+        shown = execute_as(
+            user,
+            """query ($id: ID!) {
+                corpus(id: $id) {
+                    labelSet { myPermissions allAnnotationLabels { myPermissions } }
+                }
+            }""",
+            id=to_global_id("CorpusType", self.corpus.pk),
+        )["corpus"]
+        verbs = {P.READ: "read", P.UPDATE: "update", P.DELETE: "remove"}
+        for row in (shown["labelSet"], *shown["labelSet"]["allAnnotationLabels"]):
+            told = {name.split("_")[0] for name in row["myPermissions"]}
+            self.assertEqual(told & set(verbs.values()), {verbs[a] for a in held})
+        return held
+
+    def test_the_set_follows_the_corpus(self):
+        self.upload(self.editor, "Beta waiver")
+        own = self.own_set()
+        self.assertEqual(own.creator, self.owner)
+        self.assertNotIn(self.corpus.title, own.title)
+        self.assertEqual(self.rights(self.owner), {P.READ, P.UPDATE, P.DELETE})
+        self.assertEqual(self.rights(self.editor), {P.READ, P.UPDATE})
+        self.assertEqual(self.rights(self.annotator), {P.READ})
+        self.assertEqual(self.rights(self.reader), {P.READ})
+
+        # Also when someone gets the corpus later, or loses it.
+        newcomer = User.objects.create_user(username="newcomer")
+        self.assertEqual(self.rights(newcomer), set())
+        grant(newcomer, self.corpus, [P.READ, P.UPDATE])
+        self.assertEqual(self.rights(newcomer), {P.READ, P.UPDATE})
+        self.upload(newcomer, "Acme notice")
+        grant(self.editor, self.corpus, [])
+        self.assertEqual(self.rights(self.editor), set())
+        with self.assertRaises(ValueError):
+            self.upload(self.editor, "Too late")
+
+    def test_nobody_else_sees_the_labels(self):
+        self.upload(self.editor, "Beta waiver")
+        stranger = User.objects.create_user(username="stranger")
+        for user in (stranger, User.objects.get(username="librarian")):
+            with self.subTest(user=user.username):
+                answer = execute_as(
+                    user,
+                    """{
+                        defaultLabelset { allAnnotationLabels { text } }
+                        labelsets { edges { node { allAnnotationLabels { text } } } }
+                    }""",
+                )
+                self.assertIn("Clause", str(answer))
+                self.assertNotIn("Beta waiver", str(answer))
+
+    def test_a_set_that_the_corpus_left_follows_it_no_more(self):
+        """Its labels stay private when the corpus is published with another set."""
+        self.upload(self.editor, "Beta waiver")
+        own = self.own_set()
+        Corpus.objects.filter(pk=self.corpus.pk).update(
+            label_set=self.default, is_public=True
+        )
+        own.refresh_from_db()
+        for user in (self.editor, self.reader, AnonymousUser()):
+            with self.subTest(user=user.username):
+                self.assertFalse(own.user_can(user, P.READ))
+                self.assertNotIn(own, LabelSet.objects.visible_to_user(user))
+        self.assertTrue(own.user_can(self.owner, P.UPDATE))
+
+    def test_label_rights_take_no_query_per_corpus_or_label(self):
+        """Every set that starts from the default one contains the same labels."""
+
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                self.rights(self.reader)
+            return len(captured)
+
+        self.upload(self.editor, "Beta waiver")
+        queries()
+        few = queries()
+        stranger = User.objects.create_user(username="stranger")
+        for n in range(5):
+            Corpus.objects.create(
+                title=f"Elsewhere {n}", creator=stranger, label_set=self.default
+            ).ensure_label_and_labelset(label_text="Theirs", creator_id=stranger.pk)
+        self.upload(self.editor, *(f"Label {n}" for n in range(5)))
+        self.assertEqual(queries(), few)
+
+    def test_an_imported_corpus_shares_its_set_with_its_members(self):
+        """A fork goes the same way."""
+        corpus, labels, _, _ = _setup_corpus_and_labels(
+            cast(Any, _MINIMAL_EXPORT_DATA), self.owner, None
+        )
+        self.assertEqual(corpus.label_set, labels)
+        self.assertFalse(labels.user_can(self.editor, P.READ))
+        grant(self.editor, corpus, [P.READ, P.UPDATE])
+        self.assertTrue(labels.user_can(self.editor, P.UPDATE))
+
+    def test_a_deleted_corpus_leaves_the_set_to_its_creator(self):
+        self.upload(self.editor, "Beta waiver")
+        own = self.own_set()
+        self.corpus.delete()
+        own.refresh_from_db()
+        self.assertTrue(own.user_can(self.owner, P.UPDATE))
+        self.assertFalse(own.user_can(self.editor, P.READ))
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_around_the_corpus_covers_the_set(self):
+        """Uploads go on. They run as the creator, who may be the one kept out."""
+        barriers.screen(
+            "Conflict", objects=[self.corpus], parties=[self.editor, self.owner]
+        )
+        for text in ("Beta waiver", "Acme notice"):
+            self.upload(self.owner, text)
+        self.assertEqual(self.names(), ["Acme notice", "Beta waiver", "Clause"])
+        own = self.own_set()
+        for user in (self.editor, self.owner):
+            for action in (P.READ, P.UPDATE, P.DELETE):
+                with self.subTest(user=user.username, action=action):
+                    self.assertFalse(own.user_can(user, action))
+            self.assertNotIn(own, LabelSet.objects.visible_to_user(user))
+        self.assertEqual(self.rights(self.annotator), {P.READ})
+
+        # A set that another corpus uses as well is not the upload's to change.
+        Corpus.objects.create(title="Third", creator=self.owner, label_set=own)
+        with self.assertRaises(ValueError):
+            self.upload(self.owner, "Shared")
+
+    def test_a_change_of_the_corpus_during_an_upload_keeps_the_set(self):
+        """``updateCorpus`` can wait for an upload and must not undo what it did."""
+
+        def upload_meanwhile(*args):
+            self.upload(self.editor, "Beta waiver")
+            return False
+
+        with patch(
+            "config.graphql.core.mutations.is_locked_by_other",
+            side_effect=upload_meanwhile,
+        ):
+            answer = execute_as(
+                self.owner,
+                """mutation ($id: String!) {
+                    updateCorpus(id: $id, title: "Renamed") { ok message }
+                }""",
+                id=to_global_id("CorpusType", self.corpus.pk),
+            )["updateCorpus"]
+        self.assertTrue(answer["ok"], answer)
+        self.assertEqual(self.names(), ["Beta waiver", "Clause"])
+        self.assertEqual(self.corpus.title, "Renamed")
+
+    def test_labels_of_the_default_set_need_no_copy(self):
+        with CaptureQueriesContext(connection) as captured:
+            self.upload(self.editor, "Clause")
+        self.assertNotIn("FOR UPDATE", str(captured.captured_queries))
+        self.assertEqual(
+            self.corpus.ensure_label_and_labelset(
+                label_text="Clause", creator_id=self.editor.pk
+            ),
+            self.clause,
+        )
+        self.corpus.refresh_from_db()
+        self.assertEqual(self.corpus.label_set, self.default)
+
+    def test_a_new_label_takes_the_right_to_edit_the_corpus(self):
+        def ask(text):
+            return label_for_new_annotations(
+                self.annotator.pk, self.corpus, text, TOKEN_LABEL
+            )
+
+        with self.assertRaisesMessage(ValueError, "Beta waiver"):
+            ask("Beta waiver")
+        self.corpus.refresh_from_db()
+        self.assertEqual(self.corpus.label_set, self.default)
+
+        # A built-in feature works for them, and gives them no say over the set.
+        self.assertEqual(ask(KEY_TERM_LABEL).text, KEY_TERM_LABEL)
+        self.assertFalse(self.own_set().user_can(self.annotator, P.UPDATE))
+        with self.assertRaises(ValueError):
+            ask("Beta waiver")
+
+    def test_the_label_selector(self):
+        def create(user, text):
+            return execute_as(
+                user,
+                SMART_LABEL,
+                corpus=to_global_id("CorpusType", self.corpus.pk),
+                text=text,
+            )["smartLabelSearchOrCreate"]
+
+        self.assertFalse(create(self.annotator, "Waiver")["ok"])
+        for text, new_set in (("Waiver", True), ("Notice", False)):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    create(self.editor, text),
+                    {
+                        "ok": True,
+                        "labelCreated": True,
+                        "labelsetCreated": new_set,
+                        "labels": [{"text": text}],
+                        "labelset": {"title": "Acme v. Beta Labels"},
+                    },
+                )
+        self.assertEqual(self.names(), ["Clause", "Notice", "Waiver"])
+
+    def test_an_annotated_document(self):
+        """New labels go into the own set. Labels of the corpus need no definition."""
+        contract = _make_label_data("Contract")
+        data: dict[str, Any] = {
+            "doc_data": {
+                "title": "Lease",
+                "pawls_file_content": [],
+                "content": "",
+                "doc_labels": ["Contract"],
+                "labelled_text": [
+                    {
+                        "id": "1",
+                        "annotationLabel": "Waiver",
+                        "rawText": "waives",
+                        "page": 0,
+                        "annotation_json": {},
+                        "parent_id": None,
+                        "annotation_type": TOKEN_LABEL,
+                        "structural": False,
+                    }
+                ],
+            },
+            "pdf_name": "lease",
+            "pdf_base64": base64.b64encode(
+                SAMPLE_PDF_FILE_ONE_PATH.read_bytes()
+            ).decode(),
+            "text_labels": {"Waiver": _make_label_data("Waiver")},
+            "doc_labels": {"Contract": {**contract, "label_type": DOC_TYPE_LABEL}},
+        }
+        for defined in (True, False):
+            with self.subTest(defined=defined):
+                if not defined:
+                    data.update(text_labels={}, doc_labels={})
+                document_id = import_document_to_corpus.run(
+                    target_corpus_id=self.corpus.pk,
+                    user_id=self.editor.pk,
+                    document_import_data=data,
+                )
+                self.assertIsNotNone(document_id)
+                self.assertEqual(self.names(), ["Clause", "Contract", "Waiver"])
+                found = Annotation.objects.filter(document_id=document_id)
+                self.assertEqual(
+                    sorted(found.values_list("annotation_label__text", flat=True)),
+                    ["Contract", "Waiver"],
+                )
+
+    def test_a_zip_import(self):
+        files = {
+            "lease.pdf": SAMPLE_PDF_FILE_ONE_PATH.read_bytes(),
+            "lease.json": json.dumps(_build_sidecar_json()).encode(),
+            "labels.json": json.dumps(
+                _build_labels_json({"Waiver": _make_label_data("Waiver")})
+            ).encode(),
+        }
+        handle = self._create_temp_file_handle(self._create_test_zip(files))
+        with self.captureOnCommitCallbacks(execute=False):
+            result = import_zip_with_folder_structure(
+                temporary_file_handle_id=handle.pk,
+                user_id=self.editor.pk,
+                job_id="labels",
+                corpus_id=self.corpus.pk,
+            )
+        self.assertEqual(result["errors"], [])
+        self.assertTrue(result["labels_loaded"])
+        self.assertEqual(self.names(), ["Clause", "Waiver"])
+
+
+class LinkMadeForACorpusTests(TestCase):
+    """The data migration for sets that uploads created before the link existed."""
+
+    def test_only_a_set_that_an_upload_made_for_this_corpus(self):
+        owner, uploader = (
+            User.objects.create_user(username=name) for name in ("owner", "uploader")
+        )
+        corpuses = [
+            Corpus.objects.create(title=f"Corpus {n}", creator=owner) for n in range(4)
+        ]
+        auto = "Auto-created label set"
+
+        def use(title, description, *users):
+            labels = LabelSet.objects.create(
+                title=title, description=description, creator=uploader
+            )
+            Corpus.objects.filter(pk__in=[c.pk for c in users]).update(label_set=labels)
+            return labels
+
+        first, second, third, fourth = corpuses
+        made = use(f"Corpus {first.pk} Set", auto, first)
+        shared = use(f"Corpus {second.pk} Set", auto, second, third)
+        own_words = use(f"Corpus {fourth.pk} Set", "Mine", fourth)
+        import_module(
+            "opencontractserver.annotations.migrations."
+            "0112_link_label_sets_made_for_a_corpus"
+        ).link(apps, None)
+        for labels, corpus in ((made, first), (shared, None), (own_words, None)):
+            labels.refresh_from_db()
+            self.assertEqual(labels.corpus, corpus)
+        self.assertTrue(made.user_can(owner, P.UPDATE))
+        self.assertFalse(own_words.user_can(owner, P.READ))
+
+
 class ParallelUploadTests(TransactionTestCase):
     def test_two_uploads_at_once_create_a_label_once(self):
+        self.upload_twice(is_default=False)
+        self.assertEqual(LabelSet.objects.count(), 1)
+
+    def test_two_uploads_at_once_copy_the_default_set_once(self):
+        self.upload_twice(is_default=True)
+        self.assertEqual(LabelSet.objects.count(), 2)
+
+    def upload_twice(self, *, is_default):
+        LabelSet.objects.all().delete()
         owner = User.objects.create_user(username="uploader")
         corpus = Corpus.objects.create(
             title="Batch",
             creator=owner,
-            label_set=LabelSet.objects.create(title="Own", creator=owner),
+            label_set=LabelSet.objects.create(
+                title="Own", creator=owner, is_default=is_default
+            ),
         )
         metadata = {
             "text_labels": {"New": {"text": "New", "label_type": TOKEN_LABEL}},

@@ -1557,6 +1557,17 @@ class LabelSet(BaseOCModel):
         "analyzer.Analyzer", on_delete=django.db.models.SET_NULL, null=True, blank=True
     )
 
+    # The corpus that this set was made for. Whoever may read or edit that corpus
+    # may do the same to the set (``authorization/labels.py``). Empty for sets that
+    # people make and share themselves.
+    corpus = django.db.models.ForeignKey(
+        "corpuses.Corpus",
+        on_delete=django.db.models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="own_label_sets",
+    )
+
     # Marks the install-wide default labelset. Pre-selected in the new-corpus
     # modal and assigned automatically when a corpus is created without one.
     # A partial unique constraint guarantees at most one default exists.

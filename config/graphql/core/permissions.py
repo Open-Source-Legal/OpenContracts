@@ -27,6 +27,7 @@ from opencontractserver.shared.prefetch_attrs import (
 )
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.labels import (
+    label_sets,
     shown_label_sets,
 )
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
@@ -123,6 +124,29 @@ def is_shown_label_set(label_set: Any, info: Any) -> bool:
     return label_set.pk in memo[user.id]
 
 
+def rights_through_corpus(label_set: Any, info: Any) -> list[str]:
+    """READ and UPDATE on a set that was made for a corpus. Two queries a request."""
+    if label_set.corpus_id is None:
+        return []
+    from opencontractserver.annotations.models import LabelSet
+    from opencontractserver.shared.services.authorization.actions import VERBS
+    from opencontractserver.types.enums import PermissionTypes
+
+    user = info.context.user
+    memo = request_memo(info.context, "label sets made for a corpus")
+    if user.id not in memo:
+        made_for_one = LabelSet.objects.filter(corpus__isnull=False)
+        memo[user.id] = {
+            f"{VERBS[action]}_labelset": set(
+                made_for_one.filter(label_sets(user, action)).values_list(
+                    "pk", flat=True
+                )
+            )
+            for action in (PermissionTypes.READ, PermissionTypes.UPDATE)
+        }
+    return [name for name, ids in memo[user.id].items() if label_set.pk in ids]
+
+
 def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
     """Port of ``AnnotatePermissionsForReadMixin.resolve_my_permissions``."""
     anon_id = get_anonymous_user_id(info)
@@ -197,6 +221,8 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
         model_name == "labelset" and is_shown_label_set(instance, info)
     ):
         permissions.add(f"read_{model_name}")
+    if model_name == "labelset":
+        permissions.update(rights_through_corpus(instance, info))
 
     try:
         if user:

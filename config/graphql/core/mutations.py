@@ -170,7 +170,9 @@ def _drf_mutation_body(
             if permission_error:
                 raise PermissionError(permission_error)
 
-            obj_serializer = serializer(obj, data=kwargs, partial=True)
+            obj_serializer = serializer(
+                obj, data=kwargs, partial=True, context={"request": info.context}
+            )
             obj_serializer.is_valid(raise_exception=True)
             obj_serializer.save()
             ok = True

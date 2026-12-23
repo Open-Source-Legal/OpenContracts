@@ -52,7 +52,7 @@ if TYPE_CHECKING:
     from django.core.files.base import File
     from django.db.models import QuerySet
 
-    from opencontractserver.annotations.models import AnnotationLabel
+    from opencontractserver.annotations.models import AnnotationLabel, LabelSet
     from opencontractserver.documents.models import Document, DocumentPath
     from opencontractserver.users.models import User as UserModel
 
@@ -1328,13 +1328,46 @@ class Corpus(InstanceUserCanMixin, TreeNode):
     # Label helper                                                         #
     # --------------------------------------------------------------------- #
 
+    def _start_own_label_set(self, title: str, description: str) -> LabelSet:
+        """Give this corpus a label set of its own, with the labels it has now.
+
+        The set follows the corpus: who may read or edit it, and who may not.
+        """
+        from opencontractserver.annotations.models import LabelSet
+        from opencontractserver.types.enums import PermissionTypes
+        from opencontractserver.utils.permissioning import (
+            set_permissions_for_obj_to_user,
+        )
+
+        own = LabelSet.objects.create(
+            title=title or f"Corpus {self.pk} Set",
+            description=description or "Auto-created label set",
+            creator_id=self.creator_id,
+            corpus=self,
+        )
+        set_permissions_for_obj_to_user(
+            self.creator_id, own, [PermissionTypes.CRUD], is_new=True
+        )
+        if self.label_set is not None:
+            own.annotation_labels.set(self.label_set.annotation_labels.all())
+        self.label_set = own
+        self.save(update_fields=["label_set", "modified"])
+        return own
+
     def ensure_labels_and_labelset(
         self,
         *,
         label_data: Mapping[str, Mapping[str, Any]],
         creator_id: int,
+        set_title: str = "",
+        set_description: str = "",
     ) -> dict[str, AnnotationLabel]:
         """Return corpus-label-set labels keyed by the supplied label keys.
+
+        A new label goes into the label set of the corpus. The install-wide
+        default set is never changed this way, because everyone sees it: the
+        corpus gets a copy of it first. ``set_title`` and ``set_description``
+        are for a set that has to be created.
 
         Parser ingestion creates multiple documents concurrently.  A bare
         ``AnnotationLabel`` has no useful uniqueness guarantee when
@@ -1365,22 +1398,11 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             # separate parser workers hold independent, potentially stale
             # Corpus objects while they ingest the same batch.
             locked_corpus = Corpus.objects.select_for_update().get(pk=self.pk)
-
-            if locked_corpus.label_set_id is None:
-                label_set = LabelSet.objects.create(
-                    title=f"Corpus {locked_corpus.pk} Set",
-                    description="Auto-created label set",
-                    creator_id=creator_id,
-                )
-                locked_corpus.label_set = label_set
-                locked_corpus.save(update_fields=["label_set", "modified"])
-            else:
-                # A label set can be the install-wide default and therefore be
-                # shared across corpora. Lock it too so those callers converge
-                # on one label row for each (text, label_type) pair.
-                label_set = LabelSet.objects.select_for_update().get(
-                    pk=locked_corpus.label_set_id
-                )
+            label_set = locked_corpus.label_set
+            if label_set is not None and not label_set.is_default:
+                # Corpora can share a label set. Lock it too, so those callers
+                # converge on one label row for each (text, label_type) pair.
+                LabelSet.objects.select_for_update().get(pk=label_set.pk)
 
             requested_by_key: dict[str, tuple[str, str, Mapping[str, Any]]] = {}
             requested_pairs: set[tuple[str, str]] = set()
@@ -1400,15 +1422,25 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             # routing all newly ingested parser annotations through it.
             existing_by_pair: dict[tuple[str, str], AnnotationLabel] = {}
             for existing in (
-                label_set.annotation_labels.filter(
+                AnnotationLabel.objects.filter(
+                    included_in_labelset=label_set,
                     text__in={text for text, _ in requested_pairs},
                     label_type__in={label_type for _, label_type in requested_pairs},
                 )
                 .order_by("id")
                 .iterator()
+                if label_set is not None
+                else ()
             ):
                 existing_by_pair.setdefault(
                     (existing.text, existing.label_type), existing
+                )
+
+            if (label_set is None or label_set.is_default) and not (
+                requested_pairs <= existing_by_pair.keys()
+            ):
+                label_set = locked_corpus._start_own_label_set(
+                    set_title, set_description
                 )
 
             labels_by_key: dict[str, AnnotationLabel] = {}

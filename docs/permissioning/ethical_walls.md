@@ -134,6 +134,9 @@ condition. The expected behaviour of each surface is in
   behind a wall.
 - **Names that repeat a title.** A folder name or a corpus description is part
   of the corpus, whatever it mentions.
+- **Label sets that people made themselves.** The set that a corpus got for itself
+  (`LabelSet.corpus`) is behind the wall. Any other has rights of its own, also if only
+  the walled corpus uses it. Put a wall around it if its labels or title say too much.
 - **Work that runs without a user.** Ingestion, embedding, analysis and other
   background pipelines read documents as the system. A wall does not stop
   processing; it stops people.

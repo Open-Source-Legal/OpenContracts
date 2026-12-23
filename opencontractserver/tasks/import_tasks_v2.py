@@ -476,6 +476,8 @@ def _setup_corpus_and_labels(
     if corpus_obj is None:
         raise RuntimeError("Failed to unpack corpus from export")
     logger.info("Created corpus: %s", corpus_obj)
+    labelset_obj.corpus = corpus_obj
+    labelset_obj.save(update_fields=["corpus"])
 
     label_lookup, doc_label_lookup = prepare_import_labels(
         data_json,
