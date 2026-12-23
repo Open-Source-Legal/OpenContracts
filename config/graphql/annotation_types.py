@@ -43,8 +43,10 @@ from config.graphql.core.permissions import get_anonymous_user_id
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
+    is_loaded,
     make_connection_types,
     register_type,
+    related_count_for_page,
     resolve_django_connection,
     resolve_visible_fk,
     visible_model_queryset,
@@ -196,22 +198,11 @@ def _resolve_AnnotationType_content_modalities(root, info):
 
 
 def _resolve_AnnotationType_feedback_count(root, info):
-    # If ``feedback_count`` was annotated on the queryset (legacy callers),
-    # honour it — but the optimizer no longer adds the annotation because
-    # it forced a LEFT JOIN + GROUP BY for every annotation in the result.
-    if hasattr(root, "feedback_count"):
-        return root.feedback_count
-    # Prefer the prefetched ``user_feedback`` list when the parent resolver
-    # populated it (see ``AnnotationService.get_document_annotations``);
-    # ``QuerySet.count()`` always issues a fresh ``COUNT(*)`` and would
-    # produce one round-trip per annotation. ``_prefetched_objects_cache``
-    # is a Django internal — if it changes shape in a future release the
-    # ``self.user_feedback.count()`` fallback keeps correctness intact, only
-    # losing the per-row optimisation.
+    """The feedback that ``userFeedback`` lists."""
     prefetched = getattr(root, "_prefetched_objects_cache", {})
     if "user_feedback" in prefetched:
         return len(prefetched["user_feedback"])
-    return root.user_feedback.count()
+    return related_count_for_page(root, info, "user_feedback", "UserFeedbackType")
 
 
 def _resolve_AnnotationType_all_source_node_in_relationship(root, info):
@@ -1060,6 +1051,8 @@ def _get_queryset_AnnotationType(queryset, info):
     # browse cannot resolve shared structural sets through corpus membership.
     annotations = getattr(getattr(queryset, "query", None), "annotations", {})
     if "_can_read" in annotations or "_authorized_annotation_corpus" in annotations:
+        if is_loaded(queryset):
+            return queryset
         return queryset.select_related(*fk_joins)
 
     # Otherwise apply ``visible_to_user`` via the service layer

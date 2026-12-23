@@ -4836,22 +4836,8 @@ def _get_queryset_UserFeedbackType(queryset, info):
 
     Port of UserFeedbackType.get_queryset
     """
-    # https://docs.graphene-python.org/projects/django/en/latest/queries/#default-queryset
-    # When the parent resolver prefetched the reverse relation
-    # (see ``AnnotationService.get_document_annotations`` which
-    # registers a ``Prefetch("user_feedback", ...)``), the manager passed
-    # in here has its parent's ``_prefetched_objects_cache`` populated.
-    # Re-applying the visibility filter invalidates that cache and forces
-    # a fresh SELECT per parent row — the original N+1 storm we were
-    # trying to eliminate. Detect the prefetch and pass through.
-    # ``instance``, ``prefetch_cache_name``, and ``_prefetched_objects_cache``
-    # are Django RelatedManager internals — if their shape changes in a
-    # future release the service-layer fallback keeps correctness intact,
-    # only losing the per-row optimisation.
-    instance = getattr(queryset, "instance", None)
-    cache_name = getattr(queryset, "prefetch_cache_name", None)
-    prefetched = getattr(instance, "_prefetched_objects_cache", None) or {}
-    if instance is not None and cache_name is not None and cache_name in prefetched:
+    # Loaded and filtered by ``UserFeedbackService.prefetch_visible``.
+    if "_can_read" in queryset.query.annotations:
         return queryset
 
     # Chain ``visible_to_user`` on the incoming queryset/manager so the

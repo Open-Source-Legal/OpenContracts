@@ -340,8 +340,6 @@ def _resolve_total_count(root: ConnectionValue, info: strawberry.Info) -> int:
         return root.length
     iterable = root.iterable
     if isinstance(iterable, QuerySet):
-        if iterable._result_cache is not None:
-            return len(iterable._result_cache)
         return iterable.count()
     return len(iterable) if iterable is not None else 0
 
@@ -431,6 +429,14 @@ def maybe_queryset(value: Any) -> Any:
     if isinstance(value, Manager):
         return value.get_queryset()
     return value
+
+
+def is_loaded(queryset: QuerySet) -> bool:
+    """Whether ``queryset`` holds its rows, as a prefetched relation does.
+
+    Any further filter or join on it would query them again.
+    """
+    return queryset._result_cache is not None
 
 
 def resolve_connection_from_iterable(
@@ -604,13 +610,15 @@ def resolve_django_connection(
             for name, value in args.items()
             if filter_args is not None and name in filter_args
         }
-        filterset = filterset_class(
-            data=filter_kwargs, queryset=iterable, request=info.context
-        )
-        if filterset.is_valid():
-            iterable = filterset.qs
-        else:
-            raise ValidationError(filterset.form.errors.as_json())
+        is_filtered = any(value is not None for value in filter_kwargs.values())
+        if is_filtered or not is_loaded(iterable):
+            filterset = filterset_class(
+                data=filter_kwargs, queryset=iterable, request=info.context
+            )
+            if filterset.is_valid():
+                iterable = filterset.qs
+            else:
+                raise ValidationError(filterset.form.errors.as_json())
 
     if node_type_name == "DocumentType" and isinstance(iterable, QuerySet):
         from config.graphql.custom_resolvers import project_document_capabilities

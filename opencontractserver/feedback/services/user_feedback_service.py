@@ -24,6 +24,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
+from django.db.models import Prefetch, Value
 
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -43,6 +44,22 @@ _ANNOTATION_NOT_FOUND_MSG = (
 
 class UserFeedbackService(BaseService):
     """Annotation-level feedback CRUD."""
+
+    @classmethod
+    def prefetch_visible(cls, user: Any) -> Prefetch:
+        """Load the feedback that ``user`` may read along with annotations.
+
+        ``_can_read`` tells ``UserFeedbackType`` that the rows are filtered
+        already, so ``userFeedback`` does not query them again per annotation.
+        """
+        from opencontractserver.feedback.models import UserFeedback
+
+        return Prefetch(
+            "user_feedback",
+            queryset=cls.filter_visible(UserFeedback, user).annotate(
+                _can_read=Value(True)
+            ),
+        )
 
     @classmethod
     def approve_annotation(
