@@ -1,9 +1,13 @@
 import hashlib
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, Optional, TypeVar
 
 from django.db import models
+from django.db.models.sql import Query
+from django.db.models.sql.where import WhereNode
 from django.utils import timezone
+from tree_queries.compiler import TreeColumn
 from tree_queries.query import TreeQuerySet
 
 from opencontractserver.constants.annotations import (
@@ -128,11 +132,34 @@ def _exclude_soft_deleted_doc_orphans(qs: _QS) -> _QS:
     return without_deleted_documents(qs)
 
 
+def _parts(expression: Any) -> Iterator[Any]:
+    """An expression and everything inside it, conditions of a CASE included."""
+    if isinstance(expression, WhereNode):
+        for child in expression.children:
+            yield from _parts(child)
+    elif hasattr(expression, "flatten"):  # ``none()`` leaves a bare node.
+        for part in expression.flatten():
+            if isinstance(part, WhereNode):
+                yield from _parts(part)
+            else:
+                yield part
+
+
+def _needs_tree_walk(query: Query) -> bool:
+    """Whether the rows depend on the walk: its path, depth or order, or its filter."""
+    ranked = getattr(query, "rank_table_query", None)  # Set by ``tree_filter()``.
+    return bool(ranked is not None and ranked.query.where) or any(
+        isinstance(part, TreeColumn)
+        for expression in (query.where, *query.annotation_select.values())
+        for part in _parts(expression)
+    )
+
+
 class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
     """Tree-aware queryset that exposes the standard ``user_can`` surface.
 
     ``user_can`` is inherited from ``UserCanMixin`` (delegates to
-    ``_default_user_can``). See ``BaseVisibilityManager.user_can`` for the
+    ``can_access``). See ``BaseVisibilityManager.user_can`` for the
     contract — both surfaces converge on the same logic so that filter
     (``visible_to_user``) and check (``user_can``) decisions stay aligned.
     """
@@ -174,6 +201,20 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
             )
 
         return queryset.with_tree_fields()
+
+    def resolve_expression(self, *args: Any, **kwargs: Any) -> Any:
+        """
+        Leave the tree walk out when this queryset becomes a subquery.
+
+        The walk is a recursive query over the whole table. ``corpus__in=<rows>``
+        would pay for it on every permission check and use none of it. A slice
+        depends on its order, ``descendants()`` on its paths and ``tree_filter()``
+        on which rows were walked.
+        """
+        if self.query.is_sliced or _needs_tree_walk(self.query):
+            return super().resolve_expression(*args, **kwargs)
+        rows = self.all().without_tree_fields()  # It changes the queryset itself.
+        return super(PermissionedTreeQuerySet, rows).resolve_expression(*args, **kwargs)
 
     def with_tree_fields(self, tree_fields: bool = True) -> "PermissionedTreeQuerySet":
         # Keep the parent's signature: ``without_tree_fields()`` calls this

@@ -25,11 +25,10 @@ from django.db.models import Model, Q, QuerySet
 from walls import barriers
 
 from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import ALL, CRUD, VERBS
-
-_REQUEST_CACHE_ATTR = "_ethical_wall_checks"
 
 
 def _codenames(model: type[Model], permission: P) -> list[str]:
@@ -68,16 +67,14 @@ def walled(user: Any, instance: Model, permission: P, *, request: Any = None) ->
         instance.pk,
         permission.value,
     )
-    cache = _request_cache(request)
-    if cache is not None and key in cache:
-        return cache[key]
+    memo = request_memo(request, "ethical walls")
+    if key in memo:
+        return memo[key]
     model = type(instance)
     blocked = barriers.blocked_any_q(user, model, _codenames(model, permission))
     row = without_tree_walk(model._base_manager.filter(pk=instance.pk))
-    result = row.filter(blocked).exists()
-    if cache is not None:
-        cache[key] = result
-    return result
+    memo[key] = row.filter(blocked).exists()
+    return memo[key]
 
 
 def walled_rows(model: type[Model], user: Any) -> QuerySet:
@@ -127,19 +124,6 @@ def scope_walled(user: Any, row: Model, **lookups: str) -> bool:
     return not rows.filter(scope_fence(user, **lookups)).exists()
 
 
-def _request_cache(request: Any) -> dict | None:
-    if request is None:
-        return None
-    cache = getattr(request, _REQUEST_CACHE_ATTR, None)
-    if cache is None:
-        cache = {}
-        try:
-            setattr(request, _REQUEST_CACHE_ATTR, cache)
-        except AttributeError:  # an object that cannot carry attributes
-            return None
-    return cache
-
-
 def register_cascades() -> None:
     """Declare which parents pass their walls on to which children.
 
@@ -154,7 +138,7 @@ def register_cascades() -> None:
     def documents_in(corpus_pks: Any) -> Q:
         return Q(
             pk__in=DocumentPath.objects.filter(
-                corpus_id__in=without_tree_walk(corpus_pks),
+                corpus_id__in=corpus_pks,
                 is_current=True,
                 is_deleted=False,
             ).values("document_id")

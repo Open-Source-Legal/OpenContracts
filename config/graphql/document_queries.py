@@ -142,11 +142,9 @@ def _resolve_Query_documents(root, info, **kwargs):
     # Use lightweight mode to skip heavy prefetches (doc_annotations,
     # rows, relationships, notes) that are unnecessary for list/TOC
     # queries requesting only basic document fields.
-    # When the client asks for the ``doc_label_annotations`` alias
-    # (the corpus list view's DOC_TYPE_LABEL badge), opt in to a
-    # focused prefetch so the per-document
-    # AnnotationService.get_document_annotations fall-through
-    # in resolve_doc_annotations_optimized doesn't fire N times.
+    # When the client asks for document type labels (the badges of the
+    # corpus list view), one prefetch for all documents replaces a query
+    # for each of them.
     # ``requests_doc_type_labels`` walks graphene-style AST attributes
     # (``field_nodes``/``fragments``/``variable_values``); strawberry exposes
     # the underlying graphql-core ResolveInfo as ``info._raw_info``.

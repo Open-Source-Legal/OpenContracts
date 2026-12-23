@@ -14,7 +14,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -149,7 +148,7 @@ class CorpusAccessTokenService(BaseService):
         corpora = owned_rows(Corpus.objects.all(), user, admins=True)
         token = (
             CorpusAccessToken.objects.select_related("corpus")
-            .filter(id=token_id, corpus__in=without_tree_walk(corpora))
+            .filter(id=token_id, corpus__in=corpora)
             .first()
         )
         if token is None:

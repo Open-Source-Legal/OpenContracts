@@ -990,10 +990,8 @@ class UserCanPrefetchFastPathTest(TestCase):
         with CaptureQueriesContext(connection) as ctx:
             for d in docs:
                 self.assertFalse(d.user_can(self.other_user, PermissionTypes.READ))
-        # Legacy path issues at least 2 queries per row (user-perm filter +
-        # permission-id-to-name map). Asserting >= 2 * len(docs) pins both —
-        # >= len(docs) alone would mask a partial regression.
-        self.assertGreaterEqual(len(ctx.captured_queries), 2 * len(docs))
+        # One query per row reads the direct and the group grants together.
+        self.assertEqual(len(ctx.captured_queries), len(docs))
 
     def test_resolve_my_permissions_uses_prefetch_via_graphql(self):
         """
@@ -1066,7 +1064,7 @@ class GroupObjectPermissionVisibilityTest(TestCase):
     """Regression coverage for issue #1714 — ``QuerySet.visible_to_user``
     must honour *group* object-permissions, not just *user* ones.
 
-    ``Manager.user_can`` resolves group grants: ``_default_user_can``
+    ``Manager.user_can`` resolves group grants: ``can_access``
     runs with ``include_group_permissions=True``. Before the fix, the
     ``PermissionQuerySet`` / ``DocumentQuerySet`` / ``AnnotationQuerySet``
     bodies in ``shared/QuerySets.py`` only joined the *user*

@@ -36,12 +36,12 @@ def readable_paths(user, corpus_id, *, history=False):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document, DocumentPath
 
-    from .standard import readable, readable_rows
+    from .standard import readable_rows
 
     paths = (
         DocumentPath.objects.filter(
             corpus_id=corpus_id,
-            document__in=Document.objects.filter(readable(Document, user)),
+            document__in=readable_rows(Document, user),
         )
         if history
         else covered_paths(user, corpus_id)

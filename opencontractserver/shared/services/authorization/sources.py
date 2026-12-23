@@ -4,13 +4,13 @@ from django.db.models import Q
 
 from opencontractserver.types.enums import PermissionTypes as P
 
-from .standard import authorized, readable
+from .standard import authorized, authorized_rows, readable, readable_rows
 
 
 def visible_analyses_for(user, action=P.READ):
     from opencontractserver.analyzer.models import Analysis
 
-    return Analysis.objects.filter(authorized(Analysis, user, action))
+    return authorized_rows(Analysis, user, action)
 
 
 def visible_extracts_for(user, action=P.READ):
@@ -18,14 +18,14 @@ def visible_extracts_for(user, action=P.READ):
 
     if getattr(user, "is_anonymous", True):
         return Extract.objects.none()
-    return Extract.objects.filter(authorized(Extract, user, action))
+    return authorized_rows(Extract, user, action)
 
 
 def source_details(rows, user, corpus_field, corpus_id=None):
     """Also require READ on the parent corpus when there is one."""
     from opencontractserver.corpuses.models import Corpus
 
-    corpuses = Corpus.objects.filter(readable(Corpus, user))
+    corpuses = readable_rows(Corpus, user)
     parent = Q(**{f"{corpus_field}__in": corpuses})
     if corpus_id is not None:
         return rows.filter(parent, **{f"{corpus_field}_id": corpus_id})
@@ -54,7 +54,7 @@ def fieldset_details(user, *, editable=False):
     """A metadata schema also needs its corpus. Generic edits are for extraction schemas."""
     from opencontractserver.extracts.models import Fieldset
 
-    rows = Fieldset.objects.filter(readable(Fieldset, user))
+    rows = readable_rows(Fieldset, user)
     if editable:
         return rows.filter(authorized(Fieldset, user, P.UPDATE), corpus__isnull=True)
     return source_details(rows, user, "corpus")
@@ -68,7 +68,7 @@ def cell_columns(user):
     return Column.objects.filter(
         Q(fieldset__in=fieldset_details(user))
         | Q(
-            fieldset__corpus__in=Corpus.objects.filter(readable(Corpus, user)),
+            fieldset__corpus__in=readable_rows(Corpus, user),
             is_manual_entry=True,
         )
         | (Q(fieldset__corpus__isnull=True) & readable(Column, user))
@@ -115,7 +115,7 @@ def analysis_rows(rows, user, *, corpus_id=None):
     return rows.filter(
         Q(analysis__in=analysis_details(user, corpus_id), extract__isnull=True)
         | Q(extract__in=extract_details(user, corpus_id), analysis__isnull=True),
-        document__in=Document.objects.filter(readable(Document, user)),
+        document__in=readable_rows(Document, user),
     )
 
 
@@ -126,12 +126,12 @@ def datacell_details(rows, user):
 
     manual = Q(extract__isnull=True) & (
         Q(column__fieldset__corpus__isnull=True)
-        | Q(column__fieldset__corpus__in=Corpus.objects.filter(readable(Corpus, user)))
+        | Q(column__fieldset__corpus__in=readable_rows(Corpus, user))
     )
     return rows.filter(
         readable(rows.model, user),
         manual | Q(extract__in=extract_details(user)),
-        document__in=Document.objects.filter(readable(Document, user)),
+        document__in=readable_rows(Document, user),
     )
 
 

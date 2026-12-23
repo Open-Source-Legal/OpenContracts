@@ -30,6 +30,9 @@ from django.utils import timezone
 
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
+from opencontractserver.shared.services.authorization.standard import (
+    is_locked_by_other,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.shared.slug_utils import (
@@ -343,9 +346,7 @@ class CorpusService(BaseService):
         # User-lock check: the lock holder (or a superuser, via the
         # ``require_permission`` gate below) may proceed even on a
         # backend-held lock so users can abandon stalled corpora.
-        if corpus.user_lock is not None and getattr(user, "id", None) != (
-            corpus.user_lock_id
-        ):
+        if is_locked_by_other(user, corpus):
             return ServiceResult.failure(
                 "Specified object is locked by another user. Cannot be deleted."
             )

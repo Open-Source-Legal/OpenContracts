@@ -7,14 +7,15 @@ from django.db.models import QuerySet
 
 
 def without_tree_walk(rows: QuerySet) -> QuerySet:
-    """``rows`` for use as a permission subquery.
+    """``rows`` without the recursive walk over the whole table of a tree model.
 
-    A tree model's manager orders every query with a recursive walk of its
-    whole table. A subquery pays for that walk and uses none of it, so the cost
-    of each permission check would grow with the number of corpora.
+    Its manager adds the walk to order every query. A lookup of one row, or a
+    test whether there is any, pays for it and uses none of it. Subqueries leave
+    it out by themselves (``PermissionedTreeQuerySet.resolve_expression``).
     """
-    plain = getattr(rows, "without_tree_fields", None)
-    return plain() if plain else rows
+    if not hasattr(rows, "without_tree_fields"):
+        return rows
+    return rows.all().without_tree_fields()  # It changes the queryset itself.
 
 
 @lru_cache(maxsize=128)

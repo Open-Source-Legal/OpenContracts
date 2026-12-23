@@ -19,6 +19,9 @@ from rest_framework import serializers
 from config.graphql.core.auth import require_authenticated
 from config.ratelimit.decorators import graphql_ratelimit
 from config.ratelimit.rates import RateLimits
+from opencontractserver.shared.services.authorization.standard import (
+    is_locked_by_other,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
@@ -145,12 +148,11 @@ def _drf_mutation_body(
                     f"{model.__name__} matching query does not exist."
                 )
 
-            if hasattr(obj, "user_lock") and obj.user_lock is not None:
-                if info.context.user.id != obj.user_lock_id:
-                    raise PermissionError(
-                        "Specified object is locked by another user. Cannot be "
-                        "updated / edited."
-                    )
+            if is_locked_by_other(info.context.user, obj):
+                raise PermissionError(
+                    "Specified object is locked by another user. Cannot be "
+                    "updated / edited."
+                )
 
             if hasattr(obj, "backend_lock") and obj.backend_lock:
                 raise serializers.ValidationError(
@@ -248,11 +250,10 @@ def _drf_deletion_body(
             f"{model.__name__} matching query does not exist."
         )
 
-    if hasattr(obj, "user_lock") and obj.user_lock is not None:
-        if info.context.user.id != obj.user_lock_id:
-            raise PermissionError(
-                "Specified object is locked by another user. Cannot be " "deleted."
-            )
+    if is_locked_by_other(info.context.user, obj):
+        raise PermissionError(
+            "Specified object is locked by another user. Cannot be deleted."
+        )
 
     permission_error = BaseService.require_permission(
         obj,
