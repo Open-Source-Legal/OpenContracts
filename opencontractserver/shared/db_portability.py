@@ -7,7 +7,8 @@ stays vendor-neutral:
 * ``VectorField`` / ``CosineDistance`` / ``VectorNorm`` — pgvector on
   PostgreSQL; float32 BLOBs plus the SQL functions registered by
   ``opencontractserver.lite.db`` on SQLite.
-* ``ArrayField`` — a PostgreSQL array, or JSON text on SQLite.
+* ``ArrayField`` / ``ArraySubquery`` — a PostgreSQL array, or JSON text on
+  SQLite, and the rows of a query to compare one with.
 * ``full_text_q`` / ``rank_any_term_matches`` — ``tsvector`` search on
   PostgreSQL; token ``LIKE`` matching on SQLite (no stemming).
 * ``PostgresRunSQL`` — raw SQL in a migration that SQLite has no use for.
@@ -26,6 +27,7 @@ from functools import reduce
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from django.contrib.postgres.expressions import ArraySubquery as PostgresArraySubquery
 from django.contrib.postgres.fields import ArrayField as PostgresArrayField
 from django.contrib.postgres.fields import array as postgres_array
 from django.contrib.postgres.search import SearchQuery, SearchRank
@@ -170,7 +172,7 @@ class ArrayField(PostgresArrayField):
     """PostgreSQL array that is stored as JSON text on SQLite.
 
     Supports the lookups the codebase uses (``exact``, ``contains``,
-    ``isnull``). Deconstructs as the ``django.contrib.postgres`` field.
+    ``overlap``, ``isnull``). Deconstructs as the ``django.contrib.postgres`` field.
     """
 
     def __init__(self, *args, **kwargs):
@@ -215,6 +217,19 @@ def array_to_json(values: Iterable[Any]) -> str:
 # The lookups ArrayField registers; django-stubs does not export them.
 _PostgresArrayContains: Any = getattr(postgres_array, "ArrayContains")
 _PostgresArrayExact: Any = getattr(postgres_array, "ArrayExact")
+_PostgresArrayOverlap: Any = getattr(postgres_array, "ArrayOverlap")
+
+
+class ArraySubquery(PostgresArraySubquery):
+    """The rows of a one-column query, for ``ArrayField``'s ``overlap`` lookup.
+
+    ``ARRAY(SELECT ...)`` on PostgreSQL, the bare subquery on SQLite.
+    """
+
+    def as_sqlite(self, compiler, connection, **extra_context):
+        return self.as_sql(
+            compiler, connection, template="(%(subquery)s)", **extra_context
+        )
 
 
 class _SqliteArrayLookup:
@@ -245,6 +260,25 @@ class ArrayContains(_SqliteArrayLookup, _PostgresArrayContains):
         for value in values:
             params.extend([*column_params, value])
         return " AND ".join([member] * len(values)), params
+
+
+@ArrayField.register_lookup
+class ArrayOverlap(_SqliteArrayLookup, _PostgresArrayOverlap):
+    def as_sqlite(self, compiler, connection):
+        params: list
+        if isinstance(self.rhs, ArraySubquery):
+            wanted_sql, params = compiler.compile(self.rhs)
+        else:
+            params = self._require_plain_rhs()
+            if not params:
+                return "1 = 0", []  # nothing overlaps the empty array
+            wanted_sql = "({})".format(", ".join(["%s"] * len(params)))
+        column_sql, column_params = self.process_lhs(compiler, connection)
+        return (
+            f"EXISTS (SELECT 1 FROM json_each({column_sql}) "
+            f"WHERE value IN {wanted_sql})",
+            [*column_params, *params],
+        )
 
 
 @ArrayField.register_lookup

@@ -76,11 +76,12 @@ annotations), embedded and searchable about 8 seconds after upload.
   spelling for and leaves out GIN / HNSW / trigram indexes and the exclusion
   constraint. Unique constraints with `nulls_distinct=False`, which Django drops
   silently on SQLite, become expression indexes. `functions.py` registers
-  `oc_cosine_distance` and `oc_vector_norm` (numpy) on every connection, and a
-  `LIKE` that ignores case in every script (SQLite's own does for ASCII only).
+  `oc_cosine_distance` and `oc_vector_norm` (numpy) on every connection,
+  `JSON_CONTAINS` for a `JSONField`'s `contains`, and a `LIKE` that ignores case
+  in every script (SQLite's own does for ASCII only).
 - **Portability layer.** `opencontractserver/shared/db_portability.py` holds
-  `VectorField`, `ArrayField`, `CosineDistance`, `VectorNorm`, `full_text_q` and
-  `rank_any_term_matches`. On PostgreSQL each compiles to exactly what the
+  `VectorField`, `ArrayField`, `ArraySubquery`, `CosineDistance`, `VectorNorm`,
+  `full_text_q` and `rank_any_term_matches`. On PostgreSQL each compiles to exactly what the
   pgvector / `django.contrib.postgres` original does; the fields deconstruct as
   their parents, so the migration history is unchanged. New queries that need a
   PostgreSQL feature belong here:
@@ -114,9 +115,10 @@ the calling thread instead, for hosts that cannot start threads.
 starts `lite/recovery.py` reads from the database what a stopped or killed
 server left undone. Documents are processed again (one that was being parsed
 both times the server died is marked failed instead) and missing embeddings are
-computed. Extracts, analyses, corpus actions and exports are marked failed, to be
-started again by hand, because they may call a paid model. ZIP and corpus
-imports are not resumed: upload the file again.
+computed. Research runs that had not begun are queued again; the periodic
+`reap_stalled_research` resumes the others. Extracts, analyses, corpus actions
+and exports are marked failed, to be started again by hand, because they may
+call a paid model. ZIP and corpus imports are not resumed: upload the file again.
 
 A lock file keeps a second server off the same data directory
 (`lite/instance.py`). `run_lite --stop-with-stdin` stops the server when its

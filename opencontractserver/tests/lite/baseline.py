@@ -2,7 +2,8 @@
 
 ``python -m opencontractserver.tests.lite.baseline`` builds the schema from the
 migration state below, the way ``lite/bootstrap.py`` builds it from the models,
-and records those migrations as applied. ``test_upgrade.py`` then upgrades it.
+adds the rows that later data migrations look for, and records those migrations
+as applied. ``test_upgrade.py`` then upgrades it.
 """
 
 from __future__ import annotations
@@ -29,6 +30,29 @@ BASELINE = {
     "users": "0032_automationcredential",
     "worker_uploads": "0008_ingestion_run_policy",
 }
+
+
+def _create_rows(apps) -> None:
+    """A research report and the chat its run saved, as that release left them."""
+    creator = apps.get_model("users", "User").objects.create(username="researcher")
+    corpus = apps.get_model("corpuses", "Corpus").objects.create(
+        title="Leases", creator=creator
+    )
+    apps.get_model("research", "ResearchReport").objects.create(
+        corpus=corpus,
+        creator=creator,
+        prompt="When is rent due?",
+        tool_call_log=[{"tool": "search_across_group", "args": {"query": "rent"}}],
+    )
+    chat = apps.get_model("conversations", "Conversation").objects.create(
+        title="Chat about Leases", creator=creator
+    )
+    apps.get_model("conversations", "ChatMessage").objects.create(
+        conversation=chat,
+        creator=creator,
+        msg_type="HUMAN",
+        content="Execute the research task described in your instructions.",
+    )
 
 
 def create_baseline_database() -> None:
@@ -58,6 +82,7 @@ def create_baseline_database() -> None:
         for model in state.apps.get_models():
             if model._meta.can_migrate(connection):
                 editor.create_model(model)
+    _create_rows(state.apps)
     recorder = MigrationRecorder(connection)
     recorder.ensure_schema()
     for app_label, name in sorted(applied):

@@ -79,7 +79,7 @@ jobs:
       - name: Bootstrap a lite database
         run: python manage.py lite_bootstrap
 
-      - name: Lite profile tests and the search suites on SQLite
+      - name: Lite profile tests and the search and research suites on SQLite
         run: |
           pytest --ds=config.settings.lite -p no:cacheprovider -n 4 --dist loadscope --timeout=600 \
             opencontractserver/tests/lite \
@@ -87,6 +87,7 @@ jobs:
             opencontractserver/tests/test_lite_components.py \
             opencontractserver/tests/test_lite_bootstrap.py \
             opencontractserver/tests/test_lite_recovery.py \
+            opencontractserver/tests/research \
             opencontractserver/tests/test_embedding_search.py \
             opencontractserver/tests/test_embedding_manager.py \
             opencontractserver/tests/test_conversation_search.py \

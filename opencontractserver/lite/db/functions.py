@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from functools import lru_cache
+from typing import Any
 
 import numpy as np
 
@@ -59,12 +61,38 @@ def like(pattern, value, escape=None) -> bool | None:
     return bool(_like_regex(str(pattern), escape).fullmatch(str(value)))
 
 
+def _contains(container: Any, item: Any) -> bool:
+    if isinstance(container, dict):
+        return isinstance(item, dict) and all(
+            key in container and _contains(container[key], value)
+            for key, value in item.items()
+        )
+    if isinstance(container, list):
+        return isinstance(item, list) and all(
+            any(_contains(member, wanted) for member in container) for wanted in item
+        )
+    # Python takes True for 1; JSON does not.
+    return isinstance(container, bool) == isinstance(item, bool) and container == item
+
+
+def json_contains(target, candidate) -> bool | None:
+    """PostgreSQL's ``target @> candidate`` for two JSON documents."""
+    if target is None or candidate is None:
+        return None
+    container, item = json.loads(target), json.loads(candidate)
+    if isinstance(container, list) and not isinstance(item, (dict, list)):
+        item = [item]  # an array contains its own scalar members
+    return _contains(container, item)
+
+
 def register_functions(connection) -> None:
     """Register them on a raw ``sqlite3`` connection."""
     connection.create_function(
         "oc_cosine_distance", 2, cosine_distance, deterministic=True
     )
     connection.create_function("oc_vector_norm", 1, vector_norm, deterministic=True)
+    # What Django calls for a JSONField's ``contains`` and ``contained_by``.
+    connection.create_function("JSON_CONTAINS", 2, json_contains, deterministic=True)
     # SQLite calls these for the LIKE operator, in place of its own.
     connection.create_function("like", 2, like, deterministic=True)
     connection.create_function("like", 3, like, deterministic=True)

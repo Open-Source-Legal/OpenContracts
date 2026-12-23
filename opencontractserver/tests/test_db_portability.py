@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from pathlib import Path
-from unittest import mock
+from unittest import mock, skipUnless
 
 import numpy as np
 from django.apps import apps
@@ -29,13 +29,16 @@ from opencontractserver.annotations.models import Annotation, Embedding, Note
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.lite.db.functions import (
     cosine_distance,
+    json_contains,
     register_functions,
     vector_norm,
 )
 from opencontractserver.lite.db.schema import _is_postgres_only, _sqlite_column_type
+from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared import db_portability
 from opencontractserver.shared.db_portability import (
     ArrayField,
+    ArraySubquery,
     CosineDistance,
     VectorField,
     VectorNorm,
@@ -62,6 +65,32 @@ def _decoded(value) -> np.ndarray:
 
 def _sql(queryset, using) -> tuple[str, tuple]:
     return queryset.query.get_compiler(connection=using).as_sql()
+
+
+# (document, what it may contain), compared with PostgreSQL's ``@>``.
+JSON_CONTAINMENT_CASES = [
+    ('[{"tool": "a", "n": 1}, {"tool": "b"}]', '[{"tool": "a"}]'),
+    ('[{"tool": "a", "n": 1}, {"tool": "b"}]', '[{"tool": "b", "n": 1}]'),
+    ('[{"tool": "a"}, {"tool": "b"}]', '[{"tool": "b"}, {"tool": "a"}]'),
+    ('[{"tool": "a"}]', '{"tool": "a"}'),
+    ('{"a": {"b": [1, 2]}, "c": null}', '{"a": {"b": [2]}}'),
+    ('{"a": {"b": [1, 2]}, "c": null}', '{"c": null}'),
+    ('{"a": {"b": [1, 2]}}', '{"a": {}}'),
+    ('{"a": 1}', '{"a": 1, "b": 2}'),
+    ("[1, 2, 3]", "[3, 1, 1]"),
+    ("[1, 2, 3]", "2"),
+    ("[[1, 2]]", "1"),
+    ("[[1, 2]]", "[1]"),
+    ("[[1, 2]]", "[[1]]"),
+    ("[1]", "true"),
+    ("true", "1"),
+    ("1", "1.0"),
+    ('"a"', '"a"'),
+    ('"a"', '["a"]'),
+    ("[]", "[]"),
+    ("{}", "[]"),
+    ("null", "null"),
+]
 
 
 class VectorCodecTests(SimpleTestCase):
@@ -197,6 +226,7 @@ class SwappedFieldsNeedNoMigrationTests(TestCase):
             ("annotations", "embedding"),
             ("annotations", "content_modalities"),
             ("documents", "embedding"),
+            ("research", "cited_document_ids"),
         ):
             self.assertNotIn((app_label, field_name), touched)
 
@@ -238,12 +268,52 @@ class SqliteCompilationTests(SimpleTestCase):
         )
         self.assertIn("1 = 1", sql)
 
+    def test_array_overlap_looks_for_any_member(self):
+        overlap = ResearchReport._base_manager.filter
+        sql, params = _sql(overlap(cited_document_ids__overlap=[4, 5]), self.sqlite)
+        self.assertIn("WHERE value IN (%s, %s))", sql)
+        self.assertNotIn("&&", sql)
+        self.assertEqual(params[-2:], (4, 5))
+
+        sql, _ = _sql(overlap(cited_document_ids__overlap=[]), self.sqlite)
+        self.assertIn("1 = 0", sql)
+
+        rows = ArraySubquery(Document._base_manager.filter(title="x").values("pk"))
+        sql, params = _sql(overlap(cited_document_ids__overlap=rows), self.sqlite)
+        self.assertIn("WHERE value IN (SELECT ", sql)
+        self.assertNotIn("ARRAY(", sql)
+        self.assertEqual(params, ("x",))
+
     def test_array_exact_compares_the_stored_json(self):
         sql, params = _sql(
             Annotation.objects.filter(content_modalities=["TEXT"]), self.sqlite
         )
         self.assertNotIn("::", sql)
         self.assertIn(array_to_json(["TEXT"]), params)
+
+
+@skipUnless(connection.vendor == "postgresql", "Needs PostgreSQL")
+class PostgresParityTests(TestCase):
+    """The original operators, next to what stands in for them."""
+
+    def test_array_overlap_uses_the_postgres_operator(self):
+        overlap = ResearchReport._base_manager.filter
+        sql, params = _sql(overlap(cited_document_ids__overlap=[4, 5]), connection)
+        self.assertIn('."cited_document_ids" && (ARRAY[%s, %s])::bigint[]', sql)
+        self.assertEqual(params, (4, 5))
+
+        rows = ArraySubquery(Document._base_manager.filter(title="x").values("pk"))
+        sql, _ = _sql(overlap(cited_document_ids__overlap=rows), connection)
+        self.assertIn('."cited_document_ids" && (ARRAY(SELECT ', sql)
+
+    def test_json_contains_agrees_with_postgres(self):
+        with connection.cursor() as cursor:
+            for target, candidate in JSON_CONTAINMENT_CASES:
+                with self.subTest(target=target, candidate=candidate):
+                    cursor.execute("SELECT %s::jsonb @> %s::jsonb", [target, candidate])
+                    self.assertEqual(
+                        json_contains(target, candidate), cursor.fetchone()[0]
+                    )
 
 
 class SqliteFullTextCompilationTests(SimpleTestCase):
@@ -415,6 +485,7 @@ _DIRECT_POSTGRES_IMPORTS = {
         "SearchVectorField",
     },
     "opencontractserver/documents/models.py": {"ExclusionConstraint"},
+    "opencontractserver/research/models.py": {"GinIndex"},
     # A PostgreSQL-only diagnostic command.
     "opencontractserver/documents/management/commands/check_document_isolation.py": {
         "ArrayAgg"
@@ -451,8 +522,8 @@ class PostgresImportsStayBehindThePortabilityLayerTests(SimpleTestCase):
         self.assertFalse(
             offenders,
             "Import the vendor-neutral equivalent from "
-            f"{_PORTABILITY_MODULE} (VectorField, ArrayField, CosineDistance, "
-            "VectorNorm, full_text_q, rank_any_term_matches) instead, or add "
-            "one there, so the query also runs on the lite profile's SQLite "
+            f"{_PORTABILITY_MODULE} (VectorField, ArrayField, ArraySubquery, "
+            "CosineDistance, VectorNorm, full_text_q, rank_any_term_matches) "
+            "instead, or add one there, so the query also runs on the lite profile's SQLite "
             "backend:\n" + "\n".join(offenders),
         )

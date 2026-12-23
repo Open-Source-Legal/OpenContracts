@@ -14,13 +14,13 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models import Q
 from django.utils.text import slugify
 
 from opencontractserver.research.constants import DEFAULT_MAX_STEPS_FALLBACK
+from opencontractserver.shared.db_portability import ArrayField
 from opencontractserver.shared.Managers import BaseVisibilityManager
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can

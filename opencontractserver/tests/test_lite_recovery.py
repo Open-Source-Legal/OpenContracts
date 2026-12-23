@@ -28,7 +28,8 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.lite import recovery
-from opencontractserver.tasks import doc_tasks
+from opencontractserver.research.models import ResearchReport
+from opencontractserver.tasks import doc_tasks, research_tasks
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.users.models import UserExport
 from opencontractserver.utils.structural_sets import create_structural_annotation_set
@@ -250,6 +251,20 @@ class InterruptedJobTests(_RecoveryTestCase):
         self.assertEqual(analysis.error_message, recovery.INTERRUPTED_ERROR)
         self.assertFalse(export.backend_lock)
         self.assertEqual(export.errors, recovery.INTERRUPTED_ERROR)
+
+
+class WaitingResearchTests(_RecoveryTestCase):
+    def test_only_runs_that_had_not_begun_are_queued_again(self):
+        corpus = Corpus.objects.create(title="Leases", creator=self.user)
+        waiting, _, _ = (
+            ResearchReport.objects.create(
+                corpus=corpus, creator=self.user, prompt="?", status=status
+            )
+            for status in (JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.COMPLETED)
+        )
+        with mock.patch.object(research_tasks.run_deep_research, "delay") as queued:
+            recovery.recover_interrupted_work()
+        queued.assert_called_once_with(waiting.pk)
 
 
 class MissingEmbeddingTests(_RecoveryTestCase):

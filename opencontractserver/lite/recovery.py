@@ -30,6 +30,8 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.extracts.models import Datacell, Extract
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.research.models import ResearchReport
+from opencontractserver.research.services.research_reports import ResearchReportService
 from opencontractserver.tasks.doc_tasks import (
     _mark_document_failed,
     mark_doc_failed_on_chain_error,
@@ -62,6 +64,7 @@ def recover_interrupted_work() -> None:
     """Restart what can be restarted; report the rest as failed."""
     _fail_interrupted_jobs()
     _resume_documents()
+    _queue_waiting_research()
     _queue_missing_embeddings()
 
 
@@ -160,6 +163,15 @@ def _resume_documents() -> None:
             Document.objects.filter(pk=document.pk).update(
                 processing_error=INTERRUPTED_DOCUMENT_ERROR
             )
+
+
+def _queue_waiting_research() -> None:
+    """Queue the research runs that had not begun; their tasks are gone.
+
+    One that had begun is resumed by the periodic ``reap_stalled_research``.
+    """
+    for report in ResearchReport.objects.filter(status=JobStatus.QUEUED):
+        ResearchReportService.resume(report)
 
 
 def _discard_partial_parse(document: Document) -> None:

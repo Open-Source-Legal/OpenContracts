@@ -5,6 +5,7 @@ else in the suite notices a migration that SQLite cannot run. An existing
 installation would.
 """
 
+import json
 import re
 import sqlite3
 import subprocess
@@ -79,6 +80,20 @@ class LiteUpgradeTests(SimpleTestCase):
                 + upgraded.stderr[-3000:],
             )
             self.assertIn("Lite database is up to date.", upgraded.stdout)
+
+            # The data migrations worked on the rows that were there.
+            db = sqlite3.connect(old / LITE_DATABASE_FILENAME)
+            try:
+                corpus_id, searched = db.execute(
+                    "SELECT corpus_id, searched_corpus_ids FROM research_researchreport"
+                ).fetchone()
+                self.assertEqual(json.loads(searched), [corpus_id])
+                (deleted,) = db.execute(
+                    "SELECT deleted_at FROM conversations_conversation"
+                ).fetchone()
+                self.assertIsNotNone(deleted)
+            finally:
+                db.close()
 
             self.assertEqual(run_manage(new, "lite_bootstrap").returncode, 0)
             self.assertEqual(self._schema(old), self._schema(new))

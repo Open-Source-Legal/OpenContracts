@@ -536,6 +536,7 @@ NON_SEEDING_DATA_MIGRATIONS = frozenset("""
     agents.0002_create_default_agents
     agents.0003_add_slug_field
     analyzer.0021_hash_analysis_callback_token
+    analyzer.0024_publish_builtin_enrichment_analyzers
     annotations.0039_add_annotation_privacy_fields
     annotations.0053_backfill_content_modalities
     annotations.0055_isolate_structural_sets
@@ -553,6 +554,8 @@ NON_SEEDING_DATA_MIGRATIONS = frozenset("""
     annotations.0106_annotation_version_decision
     annotations.0107_grounding_annotation_source_extract
     annotations.0108_evidence_unique_per_extract
+    research.0006_researchreport_source_records
+    research.0007_hide_saved_run_chats
     sites.0003_set_site_domain_and_name
     corpuses.0027_grant_permission_to_corpus_creators
     corpuses.0028_fix_grant_permission_to_corpus_creators

@@ -12,7 +12,9 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.lite.bootstrap import (
     _install_one_corpus_per_document_triggers,
 )
+from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared.db_portability import (
+    ArraySubquery,
     VectorNorm,
     full_text_q,
     rank_any_term_matches,
@@ -91,6 +93,58 @@ class ArrayFieldOnSqliteTests(_Fixtures):
         self.assertEqual(
             Annotation.objects.filter(content_modalities__contains=["TEXT"]).count(), 3
         )
+
+    def test_overlap_with_values_and_with_the_rows_of_a_query(self):
+        corpus = Corpus.objects.create(title="Leases", creator=self.user)
+        other = Document.objects.create(title="Deed", creator=self.user)
+        lease, both, neither = (
+            ResearchReport.objects.create(
+                corpus=corpus, creator=self.user, prompt="?", cited_document_ids=ids
+            )
+            for ids in (
+                [self.document.pk],
+                [self.document.pk, other.pk],
+                [],
+            )
+        )
+        reports = ResearchReport._base_manager
+        overlap = reports.filter
+        self.assertCountEqual(
+            overlap(cited_document_ids__overlap=[other.pk, 10**9]), [both]
+        )
+        self.assertCountEqual(overlap(cited_document_ids__overlap=[]), [])
+
+        documents = Document._base_manager
+        titled = ArraySubquery(documents.filter(title="Lease").values("pk"))
+        nothing = ArraySubquery(documents.none().values("pk"))
+        self.assertCountEqual(
+            overlap(cited_document_ids__overlap=titled), [lease, both]
+        )
+        self.assertCountEqual(
+            reports.exclude(cited_document_ids__overlap=titled), [neither]
+        )
+        self.assertCountEqual(
+            reports.exclude(cited_document_ids__overlap=nothing),
+            [lease, both, neither],
+        )
+
+
+class JsonContainsOnSqliteTests(_Fixtures):
+    def test_contains_finds_an_entry_in_a_list_of_objects(self):
+        corpus = Corpus.objects.create(title="Leases", creator=self.user)
+        searched, _ = (
+            ResearchReport.objects.create(
+                corpus=corpus,
+                creator=self.user,
+                prompt="?",
+                tool_call_log=[{"tool": tool, "args": {"q": "rent"}}],
+            )
+            for tool in ("search_across_group", "similarity_search")
+        )
+        found = ResearchReport._base_manager.filter(
+            tool_call_log__contains=[{"tool": "search_across_group"}]
+        )
+        self.assertCountEqual(found, [searched])
 
 
 class VectorsOnSqliteTests(_Fixtures):
