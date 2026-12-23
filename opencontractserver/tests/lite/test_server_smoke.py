@@ -121,6 +121,11 @@ class LiteServerSmokeTests(SimpleTestCase):
         refused.exception.close()
         self.assertEqual(refused.exception.code, 403)
 
+    def test_the_administrator_can_accept_the_terms(self):
+        """Saves the account, which its name "admin" used to prevent."""
+        accepted = self.server.graphql("mutation{acceptCookieConsent{ok}}")
+        self.assertTrue(accepted["acceptCookieConsent"]["ok"])
+
     def test_worker_thread_pushes_notifications_over_the_websocket(self):
         try:
             import websockets

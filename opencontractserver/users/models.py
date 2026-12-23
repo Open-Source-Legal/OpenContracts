@@ -29,6 +29,7 @@ from opencontractserver.shared.fields import NullableJSONField
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.slug_utils import (
     generate_unique_slug,
+    get_reserved_user_slugs,
     sanitize_slug,
     validate_user_slug_or_raise,
 )
@@ -359,6 +360,7 @@ class User(PermissionStateMixin, AbstractUser):
                     slug_field="slug",
                     max_length=64,
                     fallback_prefix="user",
+                    reserved=get_reserved_user_slugs(),
                 )
             else:
                 sanitized = sanitize_slug(self.slug, max_length=64)
@@ -366,7 +368,17 @@ class User(PermissionStateMixin, AbstractUser):
                     from django.core.exceptions import ValidationError
 
                     raise ValidationError({"slug": "Slug cannot be empty."})
-                validate_user_slug_or_raise(sanitized)
+                # Accounts called "admin" and the like used to be given a
+                # reserved slug. They keep it: rejecting the stored value would
+                # make every later save of the account fail.
+                already_theirs = (
+                    sanitized in get_reserved_user_slugs()
+                    and get_user_model()
+                    .objects.filter(pk=self.pk, slug=sanitized)
+                    .exists()
+                )
+                if not already_theirs:
+                    validate_user_slug_or_raise(sanitized)
                 self.slug = sanitized
 
         # ── Step 3: save (with handle collision retry when needed) ────────────
