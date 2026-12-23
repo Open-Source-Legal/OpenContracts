@@ -14,6 +14,7 @@ extraResources:
   - { from: ../frontend/dist, to: frontend }
 # No update feed: the app does not update itself.
 publish: null
+beforePack: ./scripts/queue-open-files.js
 toolsets:
   # Its runtime is static. The default one needs libfuse2, which current Linux
   # distributions no longer install.
@@ -29,11 +30,9 @@ mac:
   # who made the app, so macOS asks before its first start.
   identity: "-"
   hardenedRuntime: false
-  # Every file that is not text would be signed, one by one. Only programs and
-  # libraries need it; the signature of the app covers the rest.
-  signIgnore:
-    - \.pyc$
-    - /Resources/(models|frontend)/
+  # Every file that is not text would be signed, one by one. Of the resources,
+  # only programs and libraries need it; the signature of the app covers the rest.
+  signIgnore: /Contents/Resources/(?!.*(\.so|\.dylib|/bin/[^/]+)$)
 
 win:
   target: [nsis]
