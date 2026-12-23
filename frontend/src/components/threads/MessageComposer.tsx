@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { useEditor, EditorContent, Editor } from "@tiptap/react";
+import { useEditor, EditorContent, Editor, Range } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
 import Mention from "@tiptap/extension-mention";
@@ -433,15 +433,16 @@ export function MessageComposer({
 
                   // Replaces "@query" with a link to the picked resource.
                   const insertMention =
-                    (props: any) => (resource: UnifiedMentionResource) => {
+                    ({ editor, range }: { editor: Editor; range: Range }) =>
+                    (resource: UnifiedMentionResource) => {
                       const { label, href } = buildMentionLink(
                         resource,
                         corpusIdRef.current
                       );
-                      props.editor
+                      editor
                         .chain()
                         .focus()
-                        .deleteRange(props.range)
+                        .deleteRange(range)
                         .insertContent([
                           {
                             type: "text",
