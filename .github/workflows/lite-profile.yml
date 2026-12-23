@@ -70,7 +70,9 @@ jobs:
           python -m nltk.downloader stopwords punkt
 
       - name: Desktop shell unit tests
-        run: node --test
+        run: |
+          npm ci --ignore-scripts # which would download Electron
+          npm test
         working-directory: desktop
 
       - name: Bootstrap a lite database
