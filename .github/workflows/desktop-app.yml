@@ -107,6 +107,10 @@ jobs:
         run: npm version --no-git-tag-version --allow-same-version "$(node scripts/version.js "$RELEASE_TAG")"
       - name: Build the installers
         run: npm run dist
+        env:
+          # electron-builder signs nothing on a pull request, to protect signing
+          # secrets. This step has none, and Apple Silicon runs no unsigned app.
+          CSC_FOR_PULL_REQUEST: "true"
 
       - name: Install and test (deb and AppImage)
         if: runner.os == 'Linux'
