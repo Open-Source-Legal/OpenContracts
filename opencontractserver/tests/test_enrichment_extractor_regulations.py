@@ -75,6 +75,33 @@ class RegulationCitationExtractionTests(SimpleTestCase):
     def test_section_symbol_with_spaced_alias(self) -> None:
         self.assertIn("itar:126.1", self.keys("22 C.F.R. § 126.1 denies the policy."))
 
+    def test_explicit_dotted_list_keeps_each_locator_and_its_offsets(self) -> None:
+        text = "See ITAR §§ 120.1, 120.2(a)(1), and 121.4."
+        hits = self.extractor.extract(text)
+        self.assertEqual(
+            [h.canonical_key for h in hits],
+            ["itar:120.1", "itar:120.2(a)(1)", "itar:121.4"],
+        )
+        self.assertEqual(
+            [text[h.start : h.end] for h in hits],
+            ["ITAR §§ 120.1", "120.2(a)(1)", "121.4"],
+        )
+        for hit in hits:
+            self.assertEqual(text[hit.start : hit.end], hit.raw_text)
+            self.assertEqual(hit.normalized_data["authority_text"], "ITAR")
+
+    def test_plural_sections_require_a_complete_peer_locator(self) -> None:
+        self.assertEqual(
+            self.keys("ITAR Sections 120.1 or 120.2."), ["itar:120.1", "itar:120.2"]
+        )
+        for text in (
+            "ITAR § 120.1, 120.2",
+            "ITAR §§ 120.1, 2024",
+            "ITAR §§ 120.1 and 120.2xyz",
+            "ITAR §§ 120.1–120.5",
+        ):
+            self.assertEqual(self.keys(text), ["itar:120.1"])
+
     def test_double_section_symbol(self) -> None:
         self.assertIn("itar:120.1", self.keys("See ITAR §§ 120.1 and 120.2."))
 
