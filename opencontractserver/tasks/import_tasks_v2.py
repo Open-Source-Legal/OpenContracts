@@ -1706,15 +1706,14 @@ def _reconstruct_document_paths(
     folder_path_map = _build_folder_path_lookup(folders_data, folder_export_id_to_obj)
 
     # Pre-build a document -> DocumentPath lookup to avoid N queries in the loop
+    live_paths = DocumentPath.objects.filter(
+        corpus=corpus_obj, is_current=True, is_deleted=False
+    )
     path_by_doc_id = {
         p.document_id: p
-        for p in DocumentPath.objects.filter(
-            corpus=corpus_obj,
-            document__in=doc_hash_to_corpus_doc.values(),
-            is_current=True,
-            is_deleted=False,
-        )
+        for p in live_paths.filter(document__in=doc_hash_to_corpus_doc.values())
     }
+    taken_paths = set(live_paths.values_list("path", flat=True))
 
     for path_data in document_paths_data:
         # Only reconstruct current, non-deleted paths
@@ -1739,7 +1738,22 @@ def _reconstruct_document_paths(
         if corpus_doc.pk not in preserve_path_doc_ids:
             exported_path = path_data.get("path")
             if exported_path and exported_path != existing_path.path:
-                updates["path"] = exported_path
+                if exported_path in taken_paths:
+                    # An import into a corpus that has documents of its own. Two
+                    # live documents cannot share a path; trying aborted the
+                    # rest of the import.
+                    logger.warning(
+                        "DocumentPath reconstruction: %r is already in use in "
+                        "corpus %s. Document %s stays at %r.",
+                        exported_path,
+                        corpus_obj.id,
+                        corpus_doc.id,
+                        existing_path.path,
+                    )
+                else:
+                    taken_paths.discard(existing_path.path)
+                    taken_paths.add(exported_path)
+                    updates["path"] = exported_path
 
             exported_version = path_data.get("version_number")
             if exported_version and exported_version != existing_path.version_number:
