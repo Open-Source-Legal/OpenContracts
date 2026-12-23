@@ -162,6 +162,38 @@ describe("useWebSocketAuth", () => {
     });
   }
 
+  for (const code of [
+    WS_CLOSE_UNAUTHENTICATED,
+    WS_CLOSE_TOKEN_EXPIRED,
+    WS_CLOSE_TOKEN_INVALID,
+    WS_CLOSE_PERMISSION_DENIED,
+  ]) {
+    it(`tries again with a new token after close ${code}`, () => {
+      authToken("old");
+      renderHook(() => useWebSocketAuth({ url: "ws://x/" }));
+      act(() => MockWebSocket.instances[0]._open());
+      act(() => MockWebSocket.instances[0]._serverClose(code));
+
+      act(() => {
+        authToken("new");
+      });
+      expect(MockWebSocket.instances).toHaveLength(2);
+      const [, retry] = MockWebSocket.instances;
+      expect(retry.protocols).toEqual([WS_AUTH_SUBPROTOCOL, "new"]);
+
+      // The new socket is not refused, so the next token goes over it.
+      act(() => retry._open());
+      act(() => {
+        authToken("newer");
+      });
+      expect(MockWebSocket.instances).toHaveLength(2);
+      expect(JSON.parse(retry.sent[0])).toEqual({
+        type: "AUTH",
+        token: "newer",
+      });
+    });
+  }
+
   it("does not open a socket when enabled=false", () => {
     authToken("t");
     const { result, rerender } = renderHook(
