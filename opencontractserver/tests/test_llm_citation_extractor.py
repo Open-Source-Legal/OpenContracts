@@ -62,6 +62,26 @@ class TestVerifyAndPlace:
         assert result["end"] == 36  # 12 + 24
         assert result["raw_text"] == "Section 141 of the DGCL"
 
+    def test_exact_offsets_cannot_borrow_text_outside_the_window(self):
+        full = "Start. No law. Section 42."
+        start = full.index("No")
+        local = full.index("Section") - start
+        cand = self._make_cand("Section 42", local, local + 10)
+        assert verify_and_place(full, start, "No law.", cand) is None
+        assert verify_and_place(full, start, "No law. Section", cand) is None
+
+    def test_drift_recovery_must_match_the_document_and_be_unambiguous(self):
+        cand = self._make_cand("Rule 1", 4, 10)
+        assert verify_and_place("Rule 1. Rule 1", 0, "Rule 1. Rule 1", cand) is None
+        assert verify_and_place("Rule 2", 0, "Rule 1", cand) is None
+        assert verify_and_place("   ", 0, "   ", self._make_cand("   ", 0, 3)) is None
+
+    def test_outside_exact_match_still_recovers_in_window(self):
+        full = "Rule 1. Rule 1"
+        placed = verify_and_place(full, 0, "Rule 1.", self._make_cand("Rule 1", 8, 14))
+        assert placed is not None
+        assert (placed["start"], placed["end"]) == (0, 6)
+
     def test_rejects_hallucination(self):
         full = "This text does not contain the citation at all."
         chunk_text = full
