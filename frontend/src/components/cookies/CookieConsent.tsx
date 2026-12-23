@@ -467,6 +467,16 @@ const Disclaimer = styled.p`
   }
 `;
 
+/**
+ * Close the dialog and remember the answer in this browser. `App.tsx` reads the
+ * key on load, so every way of accepting has to set it or the dialog returns.
+ */
+const rememberAcceptance = () => {
+  localStorage.setItem("oc_cookieAccepted", "true");
+  setAnalyticsConsent(true);
+  showCookieAcceptModal(false);
+};
+
 export const CookieConsentDialog = () => {
   const currentUser = useReactiveVar(userObj);
   // Use userObj for auth check - consistent with NavMenu pattern
@@ -480,23 +490,14 @@ export const CookieConsentDialog = () => {
     onCompleted: (data) => {
       if (data.acceptCookieConsent.ok) {
         toast.success("Consent recorded");
-        // Enable analytics tracking
-        setAnalyticsConsent(true);
-        showCookieAcceptModal(false);
       } else {
         toast.error("Failed to record consent");
-        // Still close the modal and set localStorage as fallback
-        localStorage.setItem("oc_cookieAccepted", "true");
-        setAnalyticsConsent(true);
-        showCookieAcceptModal(false);
       }
+      rememberAcceptance();
     },
     onError: (error) => {
       toast.error(`Error recording consent: ${error.message}`);
-      // Still close the modal and set localStorage as fallback
-      localStorage.setItem("oc_cookieAccepted", "true");
-      setAnalyticsConsent(true);
-      showCookieAcceptModal(false);
+      rememberAcceptance();
     },
   });
 
@@ -505,10 +506,8 @@ export const CookieConsentDialog = () => {
       // For authenticated users, call the mutation
       acceptCookieConsent();
     } else {
-      // For anonymous users, use localStorage only
-      localStorage.setItem("oc_cookieAccepted", "true");
-      setAnalyticsConsent(true);
-      showCookieAcceptModal(false);
+      // Anonymous users have no account to record it on
+      rememberAcceptance();
     }
   };
 

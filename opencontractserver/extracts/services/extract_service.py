@@ -143,7 +143,12 @@ class ExtractService(BaseService):
                 )
             )
             .select_related(
-                "column", "column__fieldset", "document", "approved_by", "rejected_by"
+                "extract",
+                "column",
+                "column__fieldset",
+                "document",
+                "approved_by",
+                "rejected_by",
             )
             .prefetch_related("sources")
             .distinct()

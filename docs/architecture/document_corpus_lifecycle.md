@@ -48,7 +48,7 @@ Document
 
 **Characteristics:**
 - Linked to corpus via DocumentPath
-- Has corpus-isolated StructuralAnnotationSet
+- Shares the StructuralAnnotationSet of the document it was copied from
 - Has both default AND corpus-specific embeddings (if different)
 - Searchable via global search AND corpus search
 - Can be used with all corpus features
@@ -96,7 +96,7 @@ Document
    └── Associated with corpus via DocumentPath
 
 2. PDF parsed → structural annotations created
-   └── StructuralAnnotationSet created with content_hash="{sha256}_{corpus_id}"
+   └── StructuralAnnotationSet created with content_hash="{sha256}"
 
 3. Embedding task triggered with corpus_id
    └── Creates DEFAULT_EMBEDDER embedding (always)
@@ -107,7 +107,7 @@ Document
 
 **Result:**
 - 1 Document (corpus-bound)
-- 1 StructuralAnnotationSet (corpus-specific)
+- 1 StructuralAnnotationSet
 - N Annotations (structural)
 - N or 2N Embeddings (default + corpus if different)
 
@@ -123,13 +123,11 @@ Document
    └── New Document record
    └── Associated with corpus via DocumentPath
 
-3. StructuralAnnotationSet DUPLICATED for corpus
-   └── New set with content_hash="{sha256}_{corpus_id}"
-   └── All structural annotations copied
+3. StructuralAnnotationSet SHARED with the original
+   └── The copy points at the same set
 
-4. Embedding task triggered for COPY only
-   └── Copy gets DEFAULT_EMBEDDER embedding
-   └── Copy gets corpus.preferred_embedder embedding (if different)
+4. Embedding task adds what the set still lacks
+   └── corpus.preferred_embedder embedding (if different)
 
 5. Both documents exist independently
    └── Original: standalone, unchanged
@@ -138,10 +136,8 @@ Document
 
 **Result:**
 - 2 Documents (original standalone + corpus copy)
-- 2 StructuralAnnotationSets (original + corpus-specific)
-- 2N Annotations (original + copied)
-- Original embeddings unchanged
-- Copy has new embeddings
+- 1 StructuralAnnotationSet with N Annotations, shared
+- Existing embeddings reused, missing ones added
 
 ### Operation 4: Add Corpus Document to Another Corpus
 
@@ -155,18 +151,15 @@ Document
    └── New Document record
    └── Associated with Corpus B via DocumentPath
 
-3. StructuralAnnotationSet DUPLICATED for Corpus B
-   └── New set with content_hash="{sha256}_{corpus_b_id}"
+3. StructuralAnnotationSet SHARED with Corpus A's document
 
-4. Embedding task triggered for copy
-   └── Copy gets DEFAULT_EMBEDDER embedding
-   └── Copy gets corpus_b.preferred_embedder embedding (if different)
+4. Embedding task adds what the set still lacks
+   └── corpus_b.preferred_embedder embedding (if different)
 ```
 
 **Result:**
 - 2 Documents (one per corpus)
-- 2 StructuralAnnotationSets (corpus-specific each)
-- Each has independent embeddings
+- 1 StructuralAnnotationSet, shared
 
 ---
 
@@ -292,9 +285,9 @@ ELSE:
 
 Document in 3 corpuses (all different embedders):
 - 3 Document records
-- 3 StructuralAnnotationSets
-- 3N Annotations
-- 3N default embeddings + 3N corpus embeddings = 6N embeddings
+- 1 StructuralAnnotationSet
+- N Annotations
+- N default embeddings + 3N corpus embeddings = 4N embeddings
 
 **Trade-off:** Storage cost for embedding flexibility and search capability.
 
@@ -328,8 +321,8 @@ Document in 3 corpuses (all different embedders):
 ### Q: Can I "move" a document from standalone to corpus without copying?
 **A:** No. Corpus isolation requires copying. The standalone remains.
 
-### Q: Why not share structural annotations across corpuses?
-**A:** Multi-embedder support. Each corpus may embed with different models, requiring corpus-specific embedding storage. See [Structural vs Non-Structural Annotations](./structural_vs_non_structural_annotations.md).
+### Q: Are structural annotations copied for each corpus?
+**A:** No. All copies of a document share them, and each annotation can hold one embedding per embedder. See [Structural vs Non-Structural Annotations](./structural_vs_non_structural_annotations.md).
 
 ### Q: What if I want the same document in 10 corpuses?
 **A:** You'll have 10 copies. Storage trade-off for isolation benefits.

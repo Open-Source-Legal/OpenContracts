@@ -91,3 +91,9 @@ CLAUDE.md
 .playwright-mcp/
 node_modules/
 screenshots/
+
+# The lite run profile's runtime state (SQLite database, media, secret key)
+lite_data/
+
+# The Electron reference shell is not part of any image
+desktop/

@@ -13,7 +13,7 @@ This document describes the V2 corpus export/import format, which captures the f
 
 V1 (the original export) only handled basic corpus metadata, documents with PAWLs tokens, user annotations (text and doc labels), and labelsets. Since then the platform grew several first-class features that V1 couldn't represent:
 
-- **Structural annotations** — corpus-isolated copies of parser-emitted structure
+- **Structural annotations** — parser output, shared by every copy of a document
 - **Conversations / messages** — chat threads against a corpus or document
 - **Corpus folders** — hierarchical organization
 - **Document versioning** — `DocumentPath` lineage
@@ -166,7 +166,7 @@ The entry point is `import_corpus_v2` in `tasks/import_tasks_v2.py`. The legacy 
 
 ### Structural Annotation Deduplication
 
-`content_hash` is computed during document processing and stored on the `StructuralAnnotationSet` model. On export the same Python object is added to a set, so each unique structural payload appears exactly once in `structural_annotation_sets`. On import, a `filter(content_hash=...).first()` lookup reuses the existing set rather than duplicating it. This is the main reason V2 exports remain manageable even for large corpora where many documents share parsed structure.
+`content_hash` is computed during document processing and stored on the `StructuralAnnotationSet` model. On export the same Python object is added to a set, so each unique structural payload appears exactly once in `structural_annotation_sets`. On import, a set with the same hash is reused if the importing user can see it. Its rows name no corpus, so they show in the new corpus too. This is the main reason V2 exports remain manageable even for large corpora where many documents share parsed structure.
 
 ### Folder Hierarchy Reconstruction
 

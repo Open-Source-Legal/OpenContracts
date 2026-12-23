@@ -4,6 +4,10 @@ Last Updated: 2026-01-09
 
 ## Deployment Options
 
+> **Just one machine and one user?** The [lite profile](lite_profile.md) runs
+> the whole application as a single process or container, with no PostgreSQL,
+> Redis or sidecar services.
+
 OpenContracts is designed to be deployed using Docker Compose. You can run it locally or in a production environment. Follow the instructions below for a local environment if you just want to test it or you want to use it for yourself and don't intend to make the application available to other users via the Internet.
 
 ### Local Deployment

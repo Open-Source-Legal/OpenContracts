@@ -206,6 +206,16 @@ ingestion pipeline uses to decide whether to retry:
 - End-to-end smoke test against the real container:
   `docs/test_scripts/warp_ingest_parser_smoke_test.md`
 
+## In-process variant
+
+`pipeline/parsers/warp_ingest_local_parser.py::WarpIngestLocalParser` imports the
+same `warp-ingest` release as a library instead of calling the service: no
+container, no API key, no request timeout. It is the PDF parser of the
+[lite profile](../configuration/lite_profile.md) and can be selected in any
+deployment whose image has `requirements/lite.txt` installed. It shares the
+size guard (`read_pdf_within_limit`) with this parser and does not extract
+images.
+
 ## See Also
 
 - [Pipeline Overview](pipeline_overview.md)

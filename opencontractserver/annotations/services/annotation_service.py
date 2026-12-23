@@ -5,9 +5,11 @@ from typing import Any, Optional, cast
 
 from django.db.models import (
     Count,
+    OuterRef,
     Prefetch,
     Q,
     QuerySet,
+    Subquery,
     Value,
 )
 
@@ -328,13 +330,16 @@ class AnnotationService(BaseService):
             List of ``{"annotation_label__text", "annotation_label__color",
             "count"}`` dicts ordered by descending count.
         """
+        from opencontractserver.annotations.models import Annotation
         from opencontractserver.utils.source_visibility import (
             apply_source_privacy_gate,
         )
 
-        qs = corpus.annotations.filter(
+        # Parser output belongs to no corpus: every copy of a document shares it.
+        qs = Annotation.objects.filter(
+            Q(corpus=corpus) | Q(corpus__isnull=True, structural=True),
             Q(document_id__in=visible_doc_ids)
-            | Q(structural_set__documents__in=visible_doc_ids, structural=True)
+            | Q(structural_set__documents__in=visible_doc_ids, structural=True),
         ).exclude(annotation_label__isnull=True)
         # Privacy gate (2026-06 audit): exclude analysis-/extract-private
         # rows the user cannot see so their label names/counts don't leak
@@ -409,7 +414,7 @@ class AnnotationService(BaseService):
         document_id: Optional[int] = None,
     ) -> Prefetch:
         """Build the ``structural_set__documents`` prefetch consumed by
-        ``AnnotationType.resolve_document``.
+        ``AnnotationType.resolve_document`` and ``AnnotationType.resolve_corpus``.
 
         Structural annotations carry ``document_id=NULL`` and reach their
         document only through the shared ``structural_set``. A
@@ -455,9 +460,11 @@ class AnnotationService(BaseService):
             A ``Prefetch`` for ``structural_set__documents`` whose queryset is
             scoped to the supplied context and ordered deterministically by
             ``slug`` (the tie-break when a structural set maps to more than
-            one in-scope document, matching ``search_corpus``).
+            one in-scope document, matching ``search_corpus``). Each document
+            carries ``viewed_corpus_id``: the requested corpus, or else the one
+            the document is in.
         """
-        from opencontractserver.documents.models import Document
+        from opencontractserver.documents.models import Document, DocumentPath
 
         documents = cls.filter_visible(
             Document, user, corpus_id=corpus_id, lightweight=True
@@ -474,9 +481,19 @@ class AnnotationService(BaseService):
                     Q(pk__in=documents) | readable(Document, user)
                 ).select_related("creator")
             documents = documents.filter(id=document_id)
+        viewed_corpus: Value | Subquery
+        if corpus_id is not None:
+            viewed_corpus = Value(corpus_id)
+        else:
+            paths = DocumentPath.objects.filter(
+                document_id=OuterRef("pk"), is_current=True, is_deleted=False
+            )
+            viewed_corpus = Subquery(paths.order_by("pk").values("corpus_id")[:1])
         return Prefetch(
             "structural_set__documents",
-            queryset=documents.order_by("slug").distinct(),
+            queryset=documents.annotate(viewed_corpus_id=viewed_corpus)
+            .order_by("slug")
+            .distinct(),
         )
 
     @classmethod

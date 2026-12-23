@@ -273,16 +273,16 @@ Links annotations together (not to be confused with DocumentRelationship).
 #### StructuralAnnotationSet
 **Location:** `opencontractserver/annotations/models.py`
 
-Immutable, corpus-isolated structural annotations for a document.
+The immutable output of one parse, shared by every copy of the document.
 
 | Field | Description |
 |-------|-------------|
-| `content_hash` | Format: `{sha256_hash}_{corpus_id}` (max 128 chars) |
+| `content_hash` | Hash of the file, with a suffix if the same bytes were uploaded again (max 128 chars) |
 | `parser_name` | Parser that created annotations |
 | `parser_version` | Parser version |
-| `pawls_parse_file` | Corpus-specific PAWLS data |
+| `pawls_parse_file` | PAWLS data |
 
-**Uses:** Each corpus gets its own copy of structural annotations when a document is added. This ensures complete corpus isolation - no data is shared across corpus boundaries. When a document is added to a new corpus, its structural annotation set is duplicated.
+**Uses:** Copies of a document in other corpuses point at the same set, so its rows have no `document` and no `corpus`. See [Structural vs Non-Structural Annotations](../structural_vs_non_structural_annotations.md).
 
 ---
 

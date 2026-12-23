@@ -1,12 +1,11 @@
 import logging
 from typing import Any, Optional
 
-from pgvector.django import CosineDistance
-
 from opencontractserver.constants.search import (
     DIM_TO_FIELD_MAP,
     HNSW_MAX_INDEXED_DIM,
 )
+from opencontractserver.shared.db_portability import CosineDistance
 
 _logger = logging.getLogger(__name__)
 

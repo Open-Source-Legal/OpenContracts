@@ -1,9 +1,10 @@
 """Record what each report searched and cited, so that access can follow it."""
 
-from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.db import migrations, models
 from django.db.models import ExpressionWrapper, Q
+
+from opencontractserver.shared.db_portability import ArrayField
 
 
 def _cited_ids(report):

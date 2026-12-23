@@ -232,3 +232,4 @@ demo/import_zips/
 # absent; only a test that materialises a pack without overriding the setting
 # would create it.
 .authority_packs_test/
+lite_data/

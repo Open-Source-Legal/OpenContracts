@@ -27,6 +27,7 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization.annotations import corpus_rows
 from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
 )
@@ -89,13 +90,19 @@ def build_label_lookups(
     # and lets every comparison below stay enum-to-enum.
     annotation_filter_mode = AnnotationFilterMode(annotation_filter_mode)
 
-    label_ids = export_rows(
-        Annotation, user, corpus_id, analysis_ids, annotation_filter_mode
-    ).values_list("annotation_label_id", flat=True)
-    relationship_labels = export_rows(
-        Relationship, user, corpus_id, analysis_ids, annotation_filter_mode
-    ).values_list("relationship_label_id", flat=True)
-    all_label_ids = list(label_ids.union(relationship_labels))
+    found: set[int | None] = set()
+    for model, label in (
+        (Annotation, "annotation_label_id"),
+        (Relationship, "relationship_label_id"),
+    ):
+        own = export_rows(model, user, corpus_id, analysis_ids, annotation_filter_mode)
+        # Every mode exports the parser output of the documents, and an import
+        # skips a row whose label is missing from the archive.
+        parsed = corpus_rows(model, user, corpus_id).filter(
+            structural_set__isnull=False
+        )
+        for rows in (own, parsed):
+            found.update(rows.values_list(label, flat=True).distinct())
 
     # Include every label that lives in the corpus's own LabelSet, even
     # if no annotation/relationship currently references it.  Required for
@@ -109,14 +116,13 @@ def build_label_lookups(
         AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES,
     ):
         try:
-            labelset_label_ids = list(
+            labelset_label_ids = (
                 BaseService.filter_visible(Corpus, user)
                 .filter(pk=corpus_id)
                 .values_list("label_set__annotation_labels", flat=True)
                 .distinct()
             )
-            labelset_label_ids = [lid for lid in labelset_label_ids if lid is not None]
-            all_label_ids = list(set(all_label_ids).union(labelset_label_ids))
+            found.update(labelset_label_ids)
         except Exception as e:
             logger.warning(
                 "Could not augment label lookup with labelset labels for "
@@ -125,6 +131,7 @@ def build_label_lookups(
                 e,
             )
 
+    all_label_ids = {label_id for label_id in found if label_id is not None}
     logger.info(f"Found {len(all_label_ids)} labels in corpus label set")
 
     # Pull the corresponding AnnotationLabel objects

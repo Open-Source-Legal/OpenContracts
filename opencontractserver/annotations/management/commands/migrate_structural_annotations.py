@@ -282,13 +282,13 @@ class Command(BaseCommand):
             # Move structural annotations
             migrated_annots = Annotation.objects.filter(
                 document=doc, structural=True
-            ).update(structural_set=struct_set, document=None)
+            ).update(structural_set=struct_set, document=None, corpus=None)
             result["annotations"] = migrated_annots
 
             # Move structural relationships
             migrated_rels = Relationship.objects.filter(
                 document=doc, structural=True
-            ).update(structural_set=struct_set, document=None)
+            ).update(structural_set=struct_set, document=None, corpus=None)
             result["relationships"] = migrated_rels
 
             # Link document to structural set
