@@ -169,10 +169,23 @@ def version_tree_owner_id(document):
     )
 
 
-def can_extend_labels(user, corpus, *, request=None):
-    """Attaching a new set edits the corpus. Adding to a shared set edits the set."""
+def has_labels_of_its_own(corpus):
+    """Whether a new label changes this corpus alone.
+
+    A corpus without a set, or with the default one, gets a set of its own for new
+    labels (``Corpus.ensure_labels_and_labelset``).
+    """
     label_set = corpus.label_set
-    target = label_set if label_set is not None else corpus
+    if label_set is None or label_set.is_default:
+        return True
+    others = label_set.used_by_corpuses.exclude(pk=corpus.pk)
+    return label_set.corpus_id == corpus.pk and not others.exists()
+
+
+def can_extend_labels(user, corpus, *, request=None):
+    """Adding to the label set edits the set. A corpus that has yet to get one is edited."""
+    label_set = corpus.label_set
+    target = corpus if label_set is None or label_set.is_default else label_set
     return target.user_can(
         user, PermissionTypes.READ, request=request
     ) and target.user_can(user, PermissionTypes.UPDATE, request=request)

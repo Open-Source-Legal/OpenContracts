@@ -26,7 +26,6 @@ from config import celery_app
 from opencontractserver.annotations.models import (
     DOC_TYPE_LABEL,
     TOKEN_LABEL,
-    LabelSet,
 )
 from opencontractserver.constants.zip_import import (
     get_zip_max_sidecar_size_bytes,
@@ -55,7 +54,6 @@ from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.files import is_plaintext_content
 from opencontractserver.utils.importing import (
     import_doc_annotations,
-    load_or_create_labels,
     prepare_import_labels,
     validate_labels_data,
 )
@@ -124,35 +122,21 @@ def import_document_to_corpus(
         )
         if corpus_obj is None:
             return None
-        labelset_obj = corpus_obj.label_set
-
-        # Load existing labels from labelset, then create any new ones
-        existing_text_labels = {
-            label.text: label
-            for label in labelset_obj.annotation_labels.filter(label_type=TOKEN_LABEL)
-        }
-        existing_doc_labels = {
-            label.text: label
-            for label in labelset_obj.annotation_labels.filter(
-                label_type=DOC_TYPE_LABEL
-            )
-        }
-
-        existing_text_labels = load_or_create_labels(
-            user_id,
-            labelset_obj,
-            document_import_data.get("text_labels", {}),
-            existing_text_labels,
+        text_labels, doc_labels = prepare_import_labels(
+            document_import_data, user_obj, corpus_obj
         )
-        existing_doc_labels = load_or_create_labels(
-            user_id,
-            labelset_obj,
-            document_import_data.get("doc_labels", {}),
-            existing_doc_labels,
-        )
-
-        label_lookup = {**existing_text_labels, **existing_doc_labels}
-        doc_label_lookup = {label.text: label for label in existing_doc_labels.values()}
+        # The document may also use labels of the corpus without defining them.
+        known: dict[str, dict[str, AnnotationLabel]] = {
+            kind: {
+                label.text: label
+                for label in corpus_obj.label_set.annotation_labels.filter(
+                    label_type=kind
+                )
+            }
+            for kind in (TOKEN_LABEL, DOC_TYPE_LABEL)
+        }
+        doc_label_lookup = {**known[DOC_TYPE_LABEL], **doc_labels}
+        label_lookup = {**known[TOKEN_LABEL], **known[DOC_TYPE_LABEL], **text_labels}
 
         # Decode and create document
         pdf_data = base64.b64decode(document_import_data["pdf_base64"])
@@ -996,19 +980,6 @@ def import_zip_with_folder_structure(
                             )
                             results["errors"].append(f"Labels file error: {err}")
                     else:
-                        # Ensure corpus has a label set
-                        if not corpus_obj.label_set:
-                            labelset_obj = LabelSet.objects.create(
-                                title=f"Labels for {corpus_obj.title}",
-                                description="Auto-created during annotated import",
-                                creator=user_obj,
-                            )
-                            set_permissions_for_obj_to_user(
-                                user_obj, labelset_obj, [PermissionTypes.ALL]
-                            )
-                            corpus_obj.label_set = labelset_obj
-                            corpus_obj.save(update_fields=["label_set"])
-
                         label_lookup, doc_label_lookup = prepare_import_labels(
                             labels_data, user_obj, corpus_obj
                         )

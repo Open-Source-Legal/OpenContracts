@@ -39,13 +39,11 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.validation_utils import validate_color
-from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization.corpuses import can_extend_labels
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 logger = logging.getLogger(__name__)
 
@@ -186,99 +184,62 @@ def _mutate_SmartLabelSearchOrCreateMutation(
                 label_created=False,
             )
 
-        # Check if corpus has a labelset
         labelset = corpus.label_set
 
-        # Step 1: Handle labelset creation if needed
-        if not labelset and create_if_not_found:
-            # Create new labelset
-            labelset_title = labelset_title or f"{corpus.title} Labels"
-            labelset = LabelSet.objects.create(
-                title=labelset_title,
-                description=labelset_description or f"Labels for {corpus.title}",
-                creator=user,
-            )
-            set_permissions_for_obj_to_user(
-                user,
-                labelset,
-                [PermissionTypes.CRUD],
-                is_new=True,
-                request=info.context,
-            )
-
-            # Assign labelset to corpus
-            corpus.label_set = labelset
-            corpus.save()
-            labelset_created = True
-
-            logger.info(
-                f"Created new labelset '{labelset_title}' for corpus {corpus_id}"
-            )
-
-        # Step 2: Search for existing labels or create new one
+        # Search for existing labels with case-insensitive partial match
         if labelset:
-            # Search for existing labels with case-insensitive partial match
-            existing_labels = labelset.annotation_labels.filter(
-                text__icontains=search_term, label_type=label_type
+            labels = list(
+                labelset.annotation_labels.filter(
+                    text__icontains=search_term, label_type=label_type
+                )
             )
 
-            if existing_labels.exists():
-                # Return matching labels
-                labels = list(existing_labels)
-                message = f"Found {len(labels)} matching label(s)"
+        if labels:
+            message = f"Found {len(labels)} matching label(s)"
 
-            elif create_if_not_found:
-                if not can_extend_labels(user, corpus, request=info.context):
-                    return payload_cls(
-                        ok=False,
-                        message="Label set not found or permission denied.",
-                        labels=[],
-                        labelset=None,
-                        labelset_created=False,
-                        label_created=False,
-                    )
-                # Create new label
-                new_label = AnnotationLabel.objects.create(
-                    text=search_term,
-                    description=description,
-                    color=color,
-                    icon=icon,
-                    label_type=label_type,
-                    creator=user,
+        elif create_if_not_found:
+            if not can_extend_labels(user, corpus, request=info.context):
+                return payload_cls(
+                    ok=False,
+                    message="Label set not found or permission denied.",
+                    labels=[],
+                    labelset=None,
+                    labelset_created=False,
+                    label_created=False,
                 )
-                set_permissions_for_obj_to_user(
-                    user,
-                    new_label,
-                    [PermissionTypes.CRUD],
-                    is_new=True,
-                    request=info.context,
-                )
+            # Creates a set for the corpus if it has none, or only the default.
+            labels = list(
+                corpus.ensure_labels_and_labelset(
+                    label_data={
+                        search_term: {
+                            "label_type": label_type,
+                            "description": description,
+                            "color": color,
+                            "icon": icon,
+                        }
+                    },
+                    creator_id=user.pk,
+                    set_title=labelset_title or f"{corpus.title} Labels",
+                    set_description=labelset_description
+                    or f"Labels for {corpus.title}",
+                ).values()
+            )
+            label_created = True
+            labelset_created = corpus.label_set != labelset
+            labelset = corpus.label_set
 
-                # Add to labelset
-                labelset.annotation_labels.add(new_label)
-                labels = [new_label]
-                label_created = True
-
-                if labelset_created:
-                    message = (
-                        f"Created labelset '{labelset.title}' and label '{search_term}'"
-                    )
-                else:
-                    message = f"Created label '{search_term}'"
-
-                logger.info(
-                    f"Created new label '{search_term}' in labelset {labelset.id}"
+            if labelset_created:
+                message = (
+                    f"Created labelset '{labelset.title}' and label '{search_term}'"
                 )
             else:
-                # No matches and not creating
-                message = f"No labels found matching '{search_term}'"
+                message = f"Created label '{search_term}'"
+            logger.info(f"{message} for corpus {corpus_id}")
+
+        elif labelset:
+            message = f"No labels found matching '{search_term}'"
         else:
-            # No labelset and not creating
-            if create_if_not_found:
-                message = "Cannot create label: corpus has no labelset and labelset creation was not requested"
-                ok = False
-            else:
-                message = "No labelset configured for this corpus"
+            message = "No labelset configured for this corpus"
 
     except Corpus.DoesNotExist:
         ok = False

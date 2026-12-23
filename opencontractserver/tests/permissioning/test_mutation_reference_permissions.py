@@ -121,7 +121,7 @@ class MutationReferencePermissions(TestCase):
 
         grant(self.editor, self.corpus, [P.READ])
         with patch(
-            "opencontractserver.tasks.import_tasks.load_or_create_labels"
+            "opencontractserver.tasks.import_tasks.prepare_import_labels"
         ) as labels:
             self.assertIsNone(import_document_to_corpus.run(**queued))
             labels.assert_not_called()
@@ -129,7 +129,7 @@ class MutationReferencePermissions(TestCase):
     def test_import_cannot_extend_someone_elses_label_set(self):
         grant(self.editor, self.corpus, [P.READ, P.CREATE, P.UPDATE])
         with patch(
-            "opencontractserver.tasks.import_tasks.load_or_create_labels"
+            "opencontractserver.tasks.import_tasks.prepare_import_labels"
         ) as labels:
             import_document_to_corpus.run(
                 self.corpus.pk, self.editor.pk, {"text_labels": {"new": {}}}

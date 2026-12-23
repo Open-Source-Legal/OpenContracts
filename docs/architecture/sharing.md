@@ -28,9 +28,11 @@ mutation or the admin action for that.
 
 - **Publishing** runs in the background. It opens the current documents, and
   the annotations and relationships that aren't private to someone else's run.
-  It also opens the extracts, analyses, fieldsets, analyzers and label set that
-  the publisher made. Other members' work keeps the visibility it has. Nothing
+  It also opens the extracts, analyses, fieldsets and analyzers that the
+  publisher made. Other members' work keeps the visibility it has. Nothing
   shows until the corpus itself opens, and a failure takes everything back.
+- **The label set** is readable while a public corpus uses it. If it is private
+  and was not made for this corpus, the publisher needs UPDATE on it.
 - **Publishing a public corpus again** changes nothing, so a second member can't
   open their work that way. The admin action opens the creator's work, also in
   a corpus that is public already.

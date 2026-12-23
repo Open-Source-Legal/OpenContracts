@@ -52,6 +52,7 @@ from opencontractserver.shared.services.authorization import sources
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.corpus_tasks import release_abandoned_corpus_locks
 from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
@@ -304,6 +305,7 @@ class OwnRowsTests(PublicationCase):
                     text="Shared", label_type=TOKEN_LABEL, creator=owner
                 )
                 labels.annotation_labels.add(label, shared)
+                set_permissions_for_obj_to_user(self.owner, labels, [P.READ, P.UPDATE])
                 other = LabelSet.objects.create(title="Other", creator=self.member)
                 other.annotation_labels.add(shared)
                 Corpus.objects.filter(pk=self.corpus.pk).update(
@@ -319,6 +321,134 @@ class OwnRowsTests(PublicationCase):
                                 shows(AnnotationLabel, row.pk, user), public
                             )
                         self.assertFalse(shows(LabelSet, other.pk, user))
+
+
+class LabelSetOfAPublicCorpusTests(PublicationCase):
+    """Everyone sees the label set of a public corpus, so READ on it is not enough."""
+
+    def setUp(self):
+        super().setUp()
+        self.labels = LabelSet.objects.create(title="Firm", creator=self.member)
+        set_permissions_for_obj_to_user(self.owner, self.labels, [P.READ])
+
+    def use(self, labels, **fields) -> dict:
+        return execute_as(
+            self.owner,
+            """mutation ($id: String!, $labels: String, $title: String) {
+                updateCorpus(id: $id, labelSet: $labels, title: $title) { ok message }
+            }""",
+            id=to_global_id("CorpusType", self.corpus.pk),
+            labels=labels and to_global_id("LabelSetType", labels.pk),
+            **fields,
+        )["updateCorpus"]
+
+    def corpus_labels(self):
+        self.corpus.refresh_from_db()
+        return self.corpus.label_set
+
+    def test_publishing_takes_the_right_to_edit_a_private_set(self):
+        self.assertTrue(self.use(self.labels)["ok"])
+        result = self.set_public(True)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error, CorpusVisibilityService.PRIVATE_LABELS)
+        self.assertEqual(self.is_public(self.corpus), [False])
+        self.assertFalse(self.corpus.backend_lock)
+
+        set_permissions_for_obj_to_user(self.owner, self.labels, [P.READ, P.UPDATE])
+        self.assertTrue(self.set_public(True).ok)
+        self.assertEqual(self.is_public(self.corpus), [True])
+
+    def test_a_set_made_for_the_corpus_goes_with_it(self):
+        """The publisher needs the right to publish the corpus, and no more."""
+        self.corpus.ensure_label_and_labelset(
+            label_text="Clause", creator_id=self.owner.pk
+        )
+        set_permissions_for_obj_to_user(
+            self.member, self.corpus, [P.READ, P.PERMISSION]
+        )
+        self.assertFalse(self.corpus_labels().user_can(self.member, P.UPDATE))
+        self.assertTrue(self.set_public(True, self.member).ok)
+
+    def test_the_set_of_another_corpus_takes_more_than_editing_that_corpus(self):
+        theirs = Corpus.objects.create(title="Theirs", creator=self.member)
+        theirs.ensure_label_and_labelset(
+            label_text="Fraud theory", creator_id=self.member.pk
+        )
+        set_permissions_for_obj_to_user(self.owner, theirs, [P.READ, P.UPDATE])
+        self.assertTrue(theirs.label_set.user_can(self.owner, P.UPDATE))
+        self.assertTrue(self.use(theirs.label_set)["ok"])
+        self.assertEqual(
+            self.set_public(True).error, CorpusVisibilityService.PRIVATE_LABELS
+        )
+
+    def test_a_set_chosen_just_before_the_corpus_is_locked_is_checked(self):
+        def choose_meanwhile(corpus):
+            self.assertTrue(self.use(self.labels)["ok"])
+
+        with patch(
+            "opencontractserver.shared.services.authorization.corpuses"
+            ".check_publication",
+            side_effect=choose_meanwhile,
+        ):
+            self.assertEqual(
+                self.set_public(True).error, CorpusVisibilityService.PRIVATE_LABELS
+            )
+        self.assertEqual(self.is_public(self.corpus), [False])
+        self.assertFalse(self.corpus.backend_lock)
+
+    def test_a_set_chosen_while_the_corpus_is_published_waits(self):
+        """The corpus was private when the request read it."""
+
+        def publish_meanwhile(*args):
+            self.assertTrue(
+                CorpusService.set_visibility(
+                    self.owner, Corpus.objects.get(pk=self.corpus.pk), True
+                ).ok
+            )
+            return False
+
+        with patch(
+            "config.graphql.core.mutations.is_locked_by_other",
+            side_effect=publish_meanwhile,
+        ):
+            self.assertIn("meanwhile", self.use(self.labels)["message"])
+        self.assertIsNone(self.corpus_labels())
+
+    def test_other_sets_are_no_obstacle(self):
+        own = LabelSet.objects.create(title="Own", creator=self.owner)
+        public = LabelSet.objects.create(
+            title="Public", creator=self.member, is_public=True
+        )
+        for labels in (own, public, None):
+            with self.subTest(labels=str(labels)):
+                self.assertTrue(self.use(labels)["ok"])
+                self.assertTrue(self.set_public(True).ok)
+                self.assertTrue(self.set_public(False).ok)
+
+    def test_a_public_corpus_takes_no_private_set_of_someone_else(self):
+        own = LabelSet.objects.create(title="Own", creator=self.owner)
+        self.assertTrue(self.set_public(True).ok)
+        refused = self.use(self.labels)
+        self.assertFalse(refused["ok"])
+        self.assertIn(CorpusVisibilityService.PRIVATE_LABELS, refused["message"])
+        self.assertIsNone(self.corpus_labels())
+
+        self.assertTrue(self.use(own)["ok"])
+        self.assertEqual(self.corpus_labels(), own)
+        set_permissions_for_obj_to_user(self.owner, self.labels, [P.READ, P.UPDATE])
+        self.assertTrue(self.use(self.labels)["ok"])
+        self.assertEqual(self.corpus_labels(), self.labels)
+
+    def test_a_corpus_that_shows_the_set_already_can_still_be_edited(self):
+        Corpus.objects.filter(pk=self.corpus.pk).update(
+            is_public=True, label_set=self.labels
+        )
+        self.assertTrue(self.use(self.labels, title="Renamed")["ok"])
+        self.assertEqual(self.corpus_labels(), self.labels)
+        self.assertEqual(self.corpus.title, "Renamed")
+        self.assertTrue(self.use(None)["ok"])
+        self.assertIsNone(self.corpus_labels())
+        self.assertFalse(self.use(self.labels)["ok"])
 
 
 class QueuedPublicationTests(PublicationCase):

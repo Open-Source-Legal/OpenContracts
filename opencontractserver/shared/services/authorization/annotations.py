@@ -109,10 +109,11 @@ def label_reaches_beyond(user, label, action):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document, DocumentRelationship
 
+    from .labels import label_sets
     from .sources import source_visible
     from .standard import authorized_rows
 
-    editable = authorized_rows(LabelSet, user, P.UPDATE)
+    editable = LabelSet.objects.filter(label_sets(user, P.UPDATE))
     if label.included_in_labelsets.exclude(pk__in=editable.values("pk")).exists():
         return True
     documents = authorized_rows(Document, user, action)
