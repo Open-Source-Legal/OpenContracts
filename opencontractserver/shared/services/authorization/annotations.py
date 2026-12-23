@@ -287,53 +287,28 @@ def row_rights(row, user, context):
     return parents
 
 
-def can_access_row(
-    manager,
-    user,
-    row,
-    action,
-    *,
-    relationship=False,
-    include_group_permissions=True,
-    request=None,
-):
-    """Authors remain subject to parent permissions, including after revocation."""
-    from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
+def can_change_row(user, row, action, *, include_group_permissions=True, request=None):
+    """Any action but READ, on an annotation or a relationship.
 
-    user = resolve_user_for_user_can(user)
-    if user is None:
+    Authors remain subject to parent permissions, including after revocation.
+    """
+    if not user.is_authenticated:
         return False
-
-    def listed():
-        return (
-            action == P.READ
-            and manager.visible_to_user(user).filter(pk=row.pk).exists()
-        )
-
-    if not getattr(user, "is_authenticated", False):
-        return listed()
-    structural = getattr(row, "structural", False)
-    if structural and action != P.READ:
+    if row.structural:
         return bool(user.is_superuser)
-    owner = getattr(row, "creator_id", None) == user.pk and action not in (
-        P.PUBLISH,
-        P.PERMISSION,
-    )
-
-    if not owner and not structural:
+    if row.creator_id != user.pk or action in (P.PUBLISH, P.PERMISSION):
         for field in ("created_by_analysis", "created_by_extract"):
-            if getattr(row, field + "_id", None) is None:
+            if getattr(row, field + "_id") is None:
                 continue
-            source = getattr(row, field)
-            if source is None or not source.user_can(
+            if not getattr(row, field).user_can(
                 user,
                 action,
                 include_group_permissions=include_group_permissions,
                 request=request,
             ):
                 return False
-    if getattr(row, "document_id", None) is None:
-        return not relationship and listed()
+    if row.document_id is None:
+        return False
     rights = parent_rights(
         user,
         row.document_id,
@@ -458,7 +433,7 @@ def browse_relationships(rows, user):
 
 
 def readable_feedback(model, user):
-    """Keep the annotation lookup correlated. Global feedback browse excludes group-only grants."""
+    """Its own rights, or READ on the annotation. Keep that lookup correlated."""
     from django.db.models import Exists, OuterRef
 
     from opencontractserver.annotations.models import Annotation
@@ -468,7 +443,7 @@ def readable_feedback(model, user):
     annotation = Annotation.objects.visible_to_user(user).filter(
         pk=OuterRef("commented_annotation_id")
     )
-    return readable(model, user, include_groups=False) | Exists(annotation)
+    return readable(model, user) | Exists(annotation)
 
 
 def readable_parents(user, *, include_groups=True):

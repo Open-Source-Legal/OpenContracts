@@ -115,6 +115,26 @@ class PermissionCostTests(TestCase):
         # Some models have no lock.
         self.assertFalse(is_locked_by_other(self.member, Group()))
 
+    def test_a_lock_stops_changes_through_the_api(self):
+        """Even the owner waits while someone else holds the lock."""
+        Corpus.objects.filter(pk=self.corpus.pk).update(user_lock=self.member)
+        Document.objects.filter(pk=self.document.pk).update(user_lock=self.member)
+        data = execute_as(
+            self.owner,
+            """mutation ($id: String!) {
+                updateCorpus(id: $id, title: "Renamed") { ok } }""",
+            id=to_global_id("CorpusType", self.corpus.pk),
+        )
+        self.assertFalse(data["updateCorpus"]["ok"])
+        self.assertEqual(self.fresh(self.corpus).title, "Deals")
+        with self.assertRaisesRegex(AssertionError, "locked by another user"):
+            execute_as(
+                self.owner,
+                "mutation ($id: String!) { deleteDocument(id: $id) { ok } }",
+                id=to_global_id("DocumentType", self.document.pk),
+            )
+        self.assertTrue(Document.objects.filter(pk=self.document.pk).exists())
+
 
 class DocumentAnnotationTests(TestCase):
     """``docAnnotations`` finds the same rows whichever arguments come with it."""
@@ -207,6 +227,42 @@ class DocumentAnnotationTests(TestCase):
             page, cursor = self.ask(f'(first: 2, after: "{cursor}")')
             by_cursor += page
         self.assertEqual(by_cursor, everything)
+
+    def ask_in_a_list(self, arguments):
+        """The list has loaded the annotations already and filters them in Python."""
+        data = execute_as(
+            self.owner,
+            f"""{{ documents {{ edges {{ node {{ id
+                docAnnotations{arguments} {{ edges {{ node {{ rawText }} }} }}
+            }} }} }} }}""",
+        )
+        found = {
+            edge["node"]["id"]: edge["node"] for edge in data["documents"]["edges"]
+        }
+        document = found[to_global_id("DocumentType", self.document.pk)]
+        return [edge["node"]["rawText"] for edge in document["docAnnotations"]["edges"]]
+
+    def test_a_list_of_documents_gives_the_same_rows(self):
+        for arguments in (
+            '(rawText_Contains: "Clause")',
+            "(first: 50)",
+            '(createdWithAnalyzerId: "nonsense")',
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertCountEqual(
+                    self.ask_in_a_list(arguments), self.ask(arguments)[0]
+                )
+
+    def test_a_malformed_argument_is_refused_in_a_list_too(self):
+        for arguments, message in (
+            ('(annotationLabelId: "nonsense", first: 50)', "Invalid ID specified"),
+            ('(createdByAnalysisIds: "nonsense")', "invalid literal"),
+            ('(orderBy: "nonsense")', "Select a valid choice"),
+        ):
+            for ask in (self.ask, self.ask_in_a_list):
+                with self.subTest(arguments=arguments, ask=ask.__name__):
+                    with self.assertRaisesRegex(AssertionError, message):
+                        ask(arguments)
 
     def test_more_rows_take_no_more_queries(self):
         def queries(first):

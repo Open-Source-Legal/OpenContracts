@@ -174,6 +174,17 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
             if rights.permits(action)
         ]
 
+    if model_name == "documentrelationship":
+        # The answer of a mutation. Lists bring the flags above.
+        from opencontractserver.shared.services.authorization.actions import CRUD, VERBS
+        from opencontractserver.shared.services.base import BaseService
+
+        return [
+            f"{VERBS[action]}_{model_name}"
+            for action in CRUD
+            if BaseService.user_has(instance, user, action, request=context)
+        ]
+
     # Models without object-permission tables (creator-based, e.g. AnnotationLabel).
     if user is not None and not hasattr(
         instance, f"{model_name}userobjectpermission_set"

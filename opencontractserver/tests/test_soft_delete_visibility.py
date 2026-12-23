@@ -6,8 +6,7 @@ Architecture context:
   ``DocumentPath(is_current=True, is_deleted=True)``. The Document and its
   annotations/relationships remain in the DB so ``RestoreDeletedDocument``
   can recover them.
-- ``AnnotationQuerySet.visible_to_user()`` and ``RelationshipManager
-  .visible_to_user()`` must hide those rows from user-facing queries —
+- ``visible_to_user()`` of annotations and relationships must hide those rows from user-facing queries —
   otherwise a global annotation search returns rows pointing at documents
   the user cannot navigate to ("annotations linked to unknown document").
 - The hidden rows must reappear after a doc is restored from trash, and

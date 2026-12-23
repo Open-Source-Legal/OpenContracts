@@ -1,9 +1,24 @@
 """Shared authorization rules. Domain services choose the operation and own side effects."""
 
+import logging
+
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
+logger = logging.getLogger(__name__)
+
 _MALFORMED_KEY = (ValueError, TypeError, OverflowError)
+
+
+def log_denial(user, row, action):
+    """Record a refused operation, by ID only. ``explain_access`` tells the reason."""
+    logger.info(
+        "Access denied: user=%s action=%s object=%s:%s",
+        getattr(user, "pk", user),
+        getattr(action, "value", action),
+        row._meta.label,
+        row.pk,
+    )
 
 
 def is_readable(manager, pk, user):
@@ -37,8 +52,7 @@ def lookup(manager, pk, user, permission=None, *, request=None):
         instance = without_tree_walk(manager.all()).get(pk=pk)
     except (manager.model.DoesNotExist, *_MALFORMED_KEY):
         return None
-    return (
-        instance
-        if manager.user_can(user, instance, permission, request=request)
-        else None
-    )
+    if manager.user_can(user, instance, permission, request=request):
+        return instance
+    log_denial(user, instance, permission)
+    return None

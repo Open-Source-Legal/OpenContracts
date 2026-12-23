@@ -81,7 +81,6 @@ class StandardGrantsTests(TestCase):
         row = Annotation.objects.create(**parent)
         note = Note.objects.create(**parent, title="Note")
         user, ctx = self.reader, SimpleNamespace()
-        manager = Annotation.objects
         grant = set_permissions_for_obj_to_user
         grant(user, self.corpus, [P.CRUD])
         args = user, doc.pk, self.corpus.pk, ctx
@@ -99,9 +98,7 @@ class StandardGrantsTests(TestCase):
         self.assertTrue(policy.can_access_note(user, note, P.UPDATE))
         rights = policy.row_rights(row, user, ctx)
         self.assertTrue(rights.permits(P.UPDATE))
-        self.assertTrue(
-            policy.can_access_row(manager, user, row, P.UPDATE, request=ctx)
-        )
+        self.assertTrue(policy.can_change_row(user, row, P.UPDATE, request=ctx))
         rows = policy.document_rows(Annotation, doc, self.corpus.pk, user)
         projected = rows.annotate(**policy.project_rights(user, *rights)).get()
         self.assertTrue(projected._can_update)
@@ -114,14 +111,12 @@ class StandardGrantsTests(TestCase):
         self.assertFalse(policy.document_rows(Annotation, doc, None, user).exists())
         grant(user, doc, [P.READ])
         self.assertFalse(policy.row_rights(row, user, ctx).update)
-        self.assertFalse(
-            policy.can_access_row(manager, user, row, P.UPDATE, request=ctx)
-        )
+        self.assertFalse(policy.can_change_row(user, row, P.UPDATE, request=ctx))
         self.assertFalse(policy.can_access_note(user, note, P.UPDATE))
-        self.assertFalse(policy.can_access_row(manager, AnonymousUser(), row, P.READ))
+        self.assertFalse(policy.can_change_row(AnonymousUser(), row, P.UPDATE))
         row.structural = True
         self.assertFalse(policy.row_rights(row, self.owner, ctx).update)
-        self.assertFalse(policy.can_access_row(manager, self.owner, row, P.UPDATE))
+        self.assertFalse(policy.can_change_row(self.owner, row, P.UPDATE))
         shared = policy.row_rights(Annotation(structural=True), user, ctx)
         self.assertTrue(shared.read)
         self.assertFalse(shared.update)

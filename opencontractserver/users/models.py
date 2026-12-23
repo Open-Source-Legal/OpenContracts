@@ -8,12 +8,11 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import (
     AbstractBaseUser,
     AbstractUser,
-    AnonymousUser,
     Group,
 )
 from django.contrib.auth.models import UserManager as DjangoUserManager
 from django.db import IntegrityError
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -81,34 +80,14 @@ class UserProfileManager(DjangoUserManager["User"]):
         self, user: Optional["AbstractBaseUser"] = None
     ) -> QuerySet["User"]:
         """
-        Returns queryset filtered to users whose profiles are visible to the requesting user.
+        Accounts whose profile ``user`` may read. Superusers get no more than that.
 
-        Privacy rules:
-        - Superusers are computed like any other user (scoped admin access,
-          2026-05): no blanket bypass. Admin / moderation paths that legitimately
-          need to reach a private-profile user (e.g. badge awarding) authorize
-          the action first and then resolve the target with a direct,
-          unfiltered lookup — they do NOT rely on this manager seeing every
-          profile. Audit of arbitrary profiles is done via the Django admin site.
-        - Own profile is always visible (even if private)
-        - Public profiles are visible to everyone
-        - Private profiles are only visible to the profile owner
-
-        Args:
-            user: The requesting user (or None for anonymous)
-
-        Returns:
-            QuerySet of User objects visible to the requesting user
+        Admin and moderation paths that must reach a private profile authorize the
+        action first and then look the account up without this filter.
         """
-        # Handle None user as anonymous
-        if user is None or isinstance(user, AnonymousUser):
-            # Anonymous users can only see public profiles
-            return self.filter(is_profile_public=True, is_active=True)
+        from opencontractserver.shared.services.authorization.policies import visible
 
-        # Authenticated users can see:
-        # 1. Their own profile (even if private)
-        # 2. All public profiles
-        return self.filter(Q(id=user.pk) | Q(is_profile_public=True), is_active=True)
+        return visible(self.get_queryset(), user)
 
 
 class User(PermissionStateMixin, AbstractUser):

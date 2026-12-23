@@ -12,7 +12,7 @@ motivations:
 2.  Address the gaps Claude flagged on the same PR:
     - ``created_by_extract`` privacy recursion branch in ``AnnotationManager``
       was untested (only ``created_by_analysis`` was).
-    - ``RelationshipManager`` access-widening case (stranger with doc+corpus
+    - the relationship policy access-widening case (stranger with doc+corpus
       READ now sees the relationship) was untested.
 """
 
@@ -382,13 +382,13 @@ class AnnotationUserCanLeafBranchesTestCase(TestCase):
 
 
 # ---------------------------------------------------------------------------
-# RelationshipManager.user_can — access-widening + leaf branches
+# The relationship policy — access-widening + leaf branches
 # ---------------------------------------------------------------------------
 
 
 class RelationshipUserCanAccessWideningTestCase(TestCase):
     """Address Claude review item #3: pin the access-widening case for
-    ``RelationshipManager.user_can`` — a stranger who has been granted
+    the relationship policy — a stranger who has been granted
     READ on BOTH the parent document and the parent corpus now sees the
     relationship (the old ``BaseVisibilityManager`` fallback denied this
     because no ``relationshipuserobjectpermission`` table exists).

@@ -341,23 +341,13 @@ class DocumentRelationshipVisibilityTestCase(TestCase):
         self.assertIn(self.private_relationship, visible)
         self.assertIn(self.public_relationship, visible)
 
-    def test_other_user_sees_only_public_relationships(self):
-        """Test that other user can only see public relationships."""
+    def test_the_public_flag_does_not_open_a_private_corpus(self):
+        """A relationship names both documents, so its own flag is not enough."""
         visible = DocumentRelationship.objects.visible_to_user(self.other_user)
-        self.assertEqual(visible.count(), 1)
-        self.assertNotIn(self.private_relationship, visible)
-        self.assertIn(self.public_relationship, visible)
+        self.assertFalse(visible.exists())
 
     def test_shared_relationship_visible_to_collaborator(self):
-        """Test that collaborator can check permissions via the optimizer.
-
-        NOTE: The base visible_to_user() falls back to creator/public check when
-        no permission table exists for DocumentRelationship. For full inherited
-        permission support in visible_to_user(), a custom manager implementation
-        would be needed. This test verifies the current behavior where only public
-        relationships are visible via visible_to_user(), but individual permission
-        checks via DocumentRelationshipService work correctly.
-        """
+        """The list and the single check agree once documents and corpus are shared."""
         # Share with other_user via documents and corpus (inherited permission model)
         set_permissions_for_obj_to_user(
             self.other_user, self.source_doc, [PermissionTypes.READ]
@@ -369,12 +359,10 @@ class DocumentRelationshipVisibilityTestCase(TestCase):
             self.other_user, self.corpus, [PermissionTypes.READ]
         )
 
-        # visible_to_user() uses creator/public fallback, so only public is visible
         visible = DocumentRelationship.objects.visible_to_user(self.other_user)
-        self.assertEqual(visible.count(), 1)
-        self.assertIn(self.public_relationship, visible)
-
-        # However, individual permission check via the service uses inherited model
+        self.assertCountEqual(
+            visible, [self.private_relationship, self.public_relationship]
+        )
         self.assertTrue(
             DocumentRelationshipService.user_has_permission(
                 self.other_user,
@@ -469,10 +457,13 @@ class DocumentRelationshipPermissionEscalationTestCase(TestCase):
             self.attacker, self.target_doc, [PermissionTypes.READ]
         )
 
-    def test_attacker_cannot_see_private_relationship(self):
-        """Test that attacker cannot see private relationship (not creator, not public)."""
+    def test_attacker_sees_the_relationship_only_while_everything_is_public(self):
+        """The corpus and both documents decide, not the flag on the relationship."""
         visible = DocumentRelationship.objects.visible_to_user(self.attacker)
-        self.assertNotIn(self.relationship, visible)
+        self.assertIn(self.relationship, visible)
+
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=False)
+        self.assertNotIn(self.relationship, visible.all())
 
     def test_attacker_cannot_update_relationship(self):
         """Test that attacker cannot update relationship they don't have permission for."""

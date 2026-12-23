@@ -62,9 +62,7 @@ All models are defined in [`opencontractserver/conversations/models.py`](../../o
 
 The soft delete pattern allows "deleting" records without removing them from the database, enabling data preservation, reversible moderation, and referential integrity.
 
-**SoftDeleteQuerySet**: [`models.py:63-106`](../../opencontractserver/conversations/models.py) — Provides `delete()` (sets `deleted_at`), `hard_delete()` (actual removal), `alive()` (non-deleted), and `dead()` (only deleted) methods.
-
-**SoftDeleteManager**: [`models.py:505-532`](../../opencontractserver/conversations/models.py) — Extends `BaseVisibilityManager`. When `alive_only=True` (default), automatically filters to non-deleted records.
+`opencontractserver/conversations/models.py::SoftDeleteManager` is the default manager of conversations and messages. It leaves out rows with `deleted_at` set. `Model.all_objects` has all of them.
 
 ### Querying Examples
 
@@ -76,7 +74,7 @@ conversations = Conversation.objects.all()
 all_conversations = Conversation.all_objects.all()
 
 # Only deleted conversations
-deleted = Conversation.all_objects.dead()
+deleted = Conversation.all_objects.filter(deleted_at__isnull=False)
 
 # Restore a deleted conversation
 conversation.deleted_at = None

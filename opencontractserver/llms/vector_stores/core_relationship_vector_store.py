@@ -72,7 +72,7 @@ class CoreRelationshipVectorStore(BaseVectorStore):
     generation from :class:`BaseVectorStore`. Embedding lookup is
     done with a JOIN to ``Embedding`` ranked by cosine distance — same idea
     as ``VectorSearchViaEmbeddingMixin`` but inlined because
-    ``RelationshipManager`` isn't a from_queryset(...) shape today.
+    the manager of ``Relationship`` has no vector search.
     """
 
     # ------------------------------------------------------------------ #

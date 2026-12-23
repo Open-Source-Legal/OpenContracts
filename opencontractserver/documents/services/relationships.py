@@ -34,6 +34,10 @@ from django.db.models import (
 
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.links import (
+    document_link_writable,
+)
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.documents.models import DocumentRelationship
@@ -63,25 +67,10 @@ class DocumentRelationshipService(BaseService):
 
     @classmethod
     def _readable_relationships(cls, user, include_historical):
-        """Lists, lookups and counts require both endpoints in the same scope."""
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document, DocumentRelationship
-        from opencontractserver.shared.services.authorization.corpuses import (
-            covered_by_row_corpus,
-        )
-        from opencontractserver.shared.services.authorization.standard import (
-            readable_rows,
-        )
+        """Lists, lookups and counts start here."""
+        from opencontractserver.documents.models import DocumentRelationship
 
-        documents = readable_rows(Document, user)
-        corpuses = readable_rows(Corpus, user)
-        rows = DocumentRelationship.objects.filter(
-            Q(corpus__isnull=True) | Q(corpus_id__in=corpuses),
-            Q(source_document_id__in=documents)
-            | covered_by_row_corpus(user, "source_document_id"),
-            Q(target_document_id__in=documents)
-            | covered_by_row_corpus(user, "target_document_id"),
-        )
+        rows = cls.filter_visible(DocumentRelationship, user)
         return rows if include_historical else cls.current_endpoints(rows)
 
     @classmethod
@@ -180,33 +169,21 @@ class DocumentRelationshipService(BaseService):
         if relationship_type:
             queryset = queryset.filter(relationship_type=relationship_type)
 
-        # Pre-compute permission flags so AnnotatePermissionsForReadMixin
-        # can use them instead of querying non-existent object-permission tables.
-        # All returned results passed the visibility filter → _can_read=True.
-        # Creators get CRUD; others get read only. Superusers are treated like
-        # any other user (scoped admin access, 2026-05).
-        #
-        # For anonymous users, user.id is None so this becomes
-        # Q(creator_id=None). This is safe because every relationship
-        # has a non-null creator, so the condition simply won't match.
-        is_creator = Q(creator_id=user.id)
+        # The flags ``myPermissions`` reads, computed with the rows so that a list
+        # needs no check per link.
+        def flag(action):
+            allowed = document_link_writable(user, action)
+            return Case(
+                When(allowed, then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+
         queryset = queryset.annotate(
             _can_read=Value(True, output_field=BooleanField()),
-            _can_create=Case(
-                When(is_creator, then=Value(True)),
-                default=Value(False),
-                output_field=BooleanField(),
-            ),
-            _can_update=Case(
-                When(is_creator, then=Value(True)),
-                default=Value(False),
-                output_field=BooleanField(),
-            ),
-            _can_delete=Case(
-                When(is_creator, then=Value(True)),
-                default=Value(False),
-                output_field=BooleanField(),
-            ),
+            _can_create=flag(PermissionTypes.CREATE),
+            _can_update=flag(PermissionTypes.UPDATE),
+            _can_delete=flag(PermissionTypes.DELETE),
             _can_publish=Value(False, output_field=BooleanField()),
         )
 
@@ -321,43 +298,7 @@ class DocumentRelationshipService(BaseService):
         Returns:
             True if user has permission, False otherwise
         """
-        from opencontractserver.types.enums import PermissionTypes
-
-        # Map permission type string to enum. ``user_can`` encodes the full
-        # per-object rules (superusers are computed like any other user —
-        # scoped admin access, 2026-05), so no extra guard is needed here.
-        perm_map = {
-            "READ": PermissionTypes.READ,
-            "CREATE": PermissionTypes.CREATE,
-            "UPDATE": PermissionTypes.UPDATE,
-            "DELETE": PermissionTypes.DELETE,
-        }
-        perm_enum = perm_map.get(permission_type.upper())
-        if not perm_enum:
-            return False
-
-        if perm_enum == PermissionTypes.READ:
-            return (
-                cls._readable_relationships(user, True)
-                .filter(pk=doc_relationship.pk)
-                .exists()
-            )
-
-        # Check permission on source document
-        if not doc_relationship.source_document.user_can(
-            user, perm_enum, request=request
-        ):
-            return False
-
-        # Check permission on target document
-        if not doc_relationship.target_document.user_can(
-            user, perm_enum, request=request
-        ):
-            return False
-
-        # Check permission on corpus (if set)
-        if doc_relationship.corpus:
-            if not doc_relationship.corpus.user_can(user, perm_enum, request=request):
-                return False
-
-        return True
+        action = PermissionTypes.__members__.get(permission_type.upper())
+        return action is not None and cls.user_has(
+            doc_relationship, user, action, request=request
+        )

@@ -1,7 +1,7 @@
 """Pre-computed myPermissions mirror the structural-write break-glass.
 
 The structural-write break-glass (``AnnotationManager.user_can`` /
-``RelationshipManager.user_can``) lets superusers — and ONLY superusers —
+the relationship policy) lets superusers — and ONLY superusers —
 write structural rows. The list services annotate per-row
 ``_can_update`` / ``_can_delete`` values that feed GraphQL
 ``myPermissions``; after the scoped-admin migration removed the superuser

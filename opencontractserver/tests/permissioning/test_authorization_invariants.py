@@ -39,8 +39,8 @@ instance), and anonymous. The following invariants are explicitly pinned:
   (``test_is_public_grants_only_read_not_writes``), ``Document``
   (``test_is_public_grants_only_read``), ``Note`` / ``Annotation`` /
   ``Conversation`` / ``UserFeedback`` (``test_is_public_does_not_grant_writes``).
-  ``Relationship`` is intentionally excluded — ``RelationshipManager.user_can``
-  does not consult ``is_public`` (see its docstring in ``shared/Managers.py``);
+  ``Relationship`` is intentionally excluded — its policy
+  does not consult ``is_public`` (see ``shared/services/authorization``);
   relationship READ is pure ``MIN(doc, corpus)`` + creator, so structural
   locking is the relevant relationship invariant. ``ChatMessage`` has no
   ``is_public`` field.
@@ -1352,7 +1352,7 @@ class RelationshipAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestC
 class ExtractAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCase):
     """Pin filter/check equivalence for ``Extract``.
 
-    ``ExtractManager`` (2026-06 permissioning audit) denies anonymous users
+    the extract policy (2026-06 permissioning audit) denies anonymous users
     on BOTH surfaces — extracts are never anonymous-visible, even when
     ``is_public=True`` — and otherwise inherits the generic creator /
     ``is_public`` / guardian rules. The matrix pins parity across that
@@ -1665,7 +1665,7 @@ class AnnotationAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCas
         filter/check parity violation. ``visible_extracts_for`` now includes
         ``is_public`` on the authenticated branch; this pins the two
         surfaces agreeing. (Anonymous users still see nothing —
-        ``ExtractManager`` denies them outright.)
+        the extract policy denies them outright.)
         """
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.extracts.models import Extract
