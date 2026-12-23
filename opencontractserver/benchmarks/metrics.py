@@ -127,15 +127,20 @@ def contains_verbatim_span(
     negligible for contract/policy text.  Returns 0.0 when the gold answer
     is shorter than ``min_consecutive_tokens`` tokens.
     """
-    pred = normalize_answer(prediction)
+    pred = normalize_answer(prediction).split()
     gold_tokens = normalize_answer(gold).split()
-    if len(gold_tokens) < min_consecutive_tokens or not pred:
+    if (
+        min_consecutive_tokens < 1
+        or min(len(gold_tokens), len(pred)) < min_consecutive_tokens
+    ):
         return 0.0
-    for start in range(len(gold_tokens) - min_consecutive_tokens + 1):
-        window = " ".join(gold_tokens[start : start + min_consecutive_tokens])
-        if window in pred:
-            return 1.0
-    return 0.0
+    size = min_consecutive_tokens
+    windows = {
+        tuple(gold_tokens[i : i + size]) for i in range(len(gold_tokens) - size + 1)
+    }
+    return float(
+        any(tuple(pred[i : i + size]) in windows for i in range(len(pred) - size + 1))
+    )
 
 
 # --------------------------------------------------------------------------- #

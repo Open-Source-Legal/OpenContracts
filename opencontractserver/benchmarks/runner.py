@@ -341,7 +341,7 @@ def _evaluate(
         # ``Datacell.sources``.  This is the TRUE retrieval signal — what
         # the retrieval tools surfaced during extraction — independent of
         # the synthetic top-k probe run by :func:`_probe_retrieval_safely`.
-        cited_spans, cited_text = _extract_cited_spans_and_text(cell)
+        cited_spans, cited_texts = _extract_cited_spans_and_text(cell)
 
         usage = extract_usage_from_llm_log(cell.llm_call_log)
 
@@ -361,7 +361,10 @@ def _evaluate(
         # definition stays in lockstep with ``recall_at_k`` / ``char_iou``
         # rather than reimplementing interval-intersection logic inline.
         citation_span_hit = float(overlaps_any(cited_spans, gold_spans))
-        citation_verbatim_hit = contains_verbatim_span(cited_text, gold_answer)
+        # Separate sources may be disjoint or returned in arbitrary order.
+        citation_verbatim_hit = float(
+            any(contains_verbatim_span(text, gold_answer) for text in cited_texts)
+        )
 
         task_results.append(
             TaskResult(
@@ -450,8 +453,8 @@ def _evaluate(
     return task_results
 
 
-def _extract_cited_spans_and_text(cell) -> tuple[list[tuple[int, int]], str]:
-    """Return (citation char spans, concatenated citation text) for ``cell``.
+def _extract_cited_spans_and_text(cell) -> tuple[list[tuple[int, int]], list[str]]:
+    """Return (citation char spans, individual citation texts) for ``cell``.
 
     Citations are the :class:`Annotation` rows the extract pipeline attached
     to ``cell.sources`` after grounding the LLM answer back to the document.
@@ -469,7 +472,7 @@ def _extract_cited_spans_and_text(cell) -> tuple[list[tuple[int, int]], str]:
             spans.append((start, end))
         if src.raw_text:
             texts.append(src.raw_text)
-    return spans, " ".join(texts)
+    return spans, texts
 
 
 def _probe_retrieval_safely(
