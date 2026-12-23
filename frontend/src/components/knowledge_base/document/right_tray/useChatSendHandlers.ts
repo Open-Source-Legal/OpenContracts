@@ -17,6 +17,7 @@
 import React, { useCallback, useMemo } from "react";
 import { ChatMessageProps } from "../../../widgets/chat/ChatMessage";
 import { CHAT_SEND_LOCK_MS } from "../../../../assets/configurations/constants";
+import { withReturnedText } from "../../../../utils/formatters";
 import type { PendingApproval } from "../../../chat/types";
 
 export interface UseChatSendHandlersParams {
@@ -111,7 +112,7 @@ export function useChatSendHandlers({
         onSuccess?.();
         onSent?.(() => {
           setChat((prev) => prev.filter((message) => message !== question));
-          setNewMessage((typed) => typed || trimmed);
+          setNewMessage((typed) => withReturnedText(trimmed, typed));
         });
         setWsError(null);
       } catch (err) {

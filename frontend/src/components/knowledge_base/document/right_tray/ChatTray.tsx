@@ -260,25 +260,15 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
   });
   const { updateMessageApprovalStatus, handleCompleteMessage } = streamHandlers;
 
-  // Auto-resize callback — wraps the pure DOM helper from chatUtils.
-  const adjustTextareaHeightCb = useCallback(() => {
-    adjustTextareaHeight(textareaRef.current);
-  }, []);
-
-  // Reset textarea height when message is cleared
+  // Fit the textarea to its text, whether typed, inserted or returned after a
+  // refusal. An empty one goes back to its initial height.
   useEffect(() => {
-    if (!newMessage) {
-      const textarea = textareaRef.current;
-      if (textarea) {
-        textarea.style.height = "44px"; // Reset to initial height
-      }
+    if (newMessage) {
+      adjustTextareaHeight(textareaRef.current);
+    } else if (textareaRef.current) {
+      textareaRef.current.style.height = "44px";
     }
   }, [newMessage]);
-
-  // Initial textarea setup
-  useEffect(() => {
-    adjustTextareaHeightCb();
-  }, [adjustTextareaHeightCb]);
 
   // Rich-mention agent delegation (docs/architecture/rich_mentions.md):
   // detect `@<fragment>` in the textarea, query agents visible in this
@@ -821,8 +811,6 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
                   pendingApproval={pendingApproval}
                   showApprovalModal={showApprovalModal}
                   setShowApprovalModal={setShowApprovalModal}
-                  combinedMessages={combinedMessages}
-                  setPendingApproval={setPendingApproval}
                 />
               </motion.div>
 
@@ -1087,7 +1075,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
                   )}
                 </div>
               )}
-              <RateLimitNotice message={rateLimitNotice} />
+              <RateLimitNotice notice={rateLimitNotice} />
               {/* Fixed Footer with Input */}
               <ChatInputContainer
                 $isTyping={isNewChat}
@@ -1144,8 +1132,6 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
                       setNewMessage(capped);
                       const caret = e.target.selectionStart ?? capped.length;
                       handleMentionValueChange(capped, caret);
-                      // Use setTimeout to ensure DOM updates before measuring
-                      setTimeout(adjustTextareaHeightCb, 0);
                     }}
                     placeholder={
                       !wsReady

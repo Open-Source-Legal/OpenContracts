@@ -505,7 +505,7 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
    * Update message approval status.
    */
   const updateMessageApprovalStatus = useCallback(
-    (messageId: string, status: "approved" | "rejected"): void => {
+    (messageId: string, status: "awaiting" | "approved" | "rejected"): void => {
       setPendingApproval((current) => {
         if (current?.messageId === messageId) return null;
         return current;
@@ -514,7 +514,11 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
       setMessages((prev) =>
         prev.map((msg) =>
           msg.messageId === messageId
-            ? { ...msg, approvalStatus: status, isComplete: true }
+            ? {
+                ...msg,
+                approvalStatus: status,
+                isComplete: status !== "awaiting",
+              }
             : msg
         )
       );
@@ -829,6 +833,7 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
         );
         setPendingApproval(null);
         onSent(() => {
+          updateMessageApprovalStatus(pendingApproval.messageId, "awaiting");
           setPendingApproval(pendingApproval);
           setShowApprovalModal(true);
         });
@@ -866,7 +871,11 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
     messages,
     isConnected,
     isProcessing,
-    error: rateLimitNotice ?? error,
+    error: rateLimitNotice
+      ? [rateLimitNotice.message, rateLimitNotice.retry]
+          .filter(Boolean)
+          .join(" ")
+      : error,
     pendingApproval,
     showApprovalModal,
     contextStatus,

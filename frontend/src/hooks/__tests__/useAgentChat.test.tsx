@@ -533,6 +533,39 @@ describe("useAgentChat", () => {
       expect(msg?.approvalStatus).toBe("approved");
     });
 
+    it("asks again when the server refuses the decision", () => {
+      const { result } = renderHook(
+        () => useAgentChat({ context: { corpusId: "c1" } }),
+        { wrapper: createWrapper() }
+      );
+      const deliver = (frame: object) =>
+        act(() => latestSocket()._deliver(JSON.stringify(frame)));
+      act(() => latestSocket()._open());
+      deliver({
+        type: "ASYNC_START",
+        content: "I",
+        data: { message_id: "m1" },
+      });
+      deliver({
+        type: "ASYNC_APPROVAL_NEEDED",
+        content: "",
+        data: {
+          message_id: "m1",
+          pending_tool_call: { name: "update_summary", arguments: {} },
+        },
+      });
+      const asked = result.current.pendingApproval;
+      act(() => result.current.sendApprovalDecision(true));
+      expect(result.current.pendingApproval).toBeNull();
+
+      deliver({ type: "RATE_LIMITED", error: "Slow down.", retry_after: 5 });
+
+      expect(result.current.pendingApproval).toEqual(asked);
+      expect(result.current.showApprovalModal).toBe(true);
+      const message = result.current.messages.find((m) => m.messageId === "m1");
+      expect(message?.approvalStatus).toBe("awaiting");
+    });
+
     it("does not reconnect the socket when approval state changes (issue #1296)", () => {
       // Regression guard for issue #1296: prior to the fix, `pendingApproval`
       // was in the main effect's dependency array, so entering/exiting an

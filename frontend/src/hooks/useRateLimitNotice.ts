@@ -4,8 +4,9 @@
  * The server answers a refused question or approval with a RATE_LIMITED frame
  * and keeps the socket open. By then the chat has already shown the message as
  * sent. `onSent` therefore takes a function that reverses that, and
- * `onRateLimited` calls it. A frame does not say what was refused; it is the
- * last message, because the server checks the limit when a message arrives.
+ * `onRateLimited` calls it. A frame does not say what was refused. The server
+ * checks the limit when a message arrives, so it is the last message, and a
+ * second frame means the one before it.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -13,9 +14,15 @@ import { RATE_LIMIT_NOTICE_MIN_MS } from "../assets/configurations/constants";
 import { formatElapsedSeconds } from "../utils/formatters";
 import type { RateLimitedFrame } from "../utils/websocketAuth";
 
+export interface RateLimitNoticeText {
+  /** The server's message, which stays the same. */
+  message: string;
+  /** "Try again in 42s.", which counts down. */
+  retry: string | null;
+}
+
 interface UseRateLimitNoticeReturn {
-  /** The server's message and the time left, or null. */
-  rateLimitNotice: string | null;
+  rateLimitNotice: RateLimitNoticeText | null;
   /** Pass to `useWebSocketAuth`. */
   onRateLimited: (frame: RateLimitedFrame) => void;
   /** Call after each message with a function that takes it back. */
@@ -30,19 +37,18 @@ export function useRateLimitNotice(): UseRateLimitNoticeReturn {
     hideAt: number;
   } | null>(null);
   const [now, setNow] = useState(0);
-  const takeBackRef = useRef<(() => void) | undefined>(undefined);
+  const takeBacksRef = useRef<(() => void)[]>([]);
 
   const clearRateLimitNotice = useCallback(() => setLimit(null), []);
 
-  const onSent = useCallback((takeBack?: () => void) => {
-    takeBackRef.current = takeBack;
+  const onSent = useCallback((takeBack: () => void = () => {}) => {
+    takeBacksRef.current.push(takeBack);
     setLimit(null);
   }, []);
 
   const onRateLimited = useCallback(
     ({ error, retry_after }: RateLimitedFrame) => {
-      takeBackRef.current?.();
-      takeBackRef.current = undefined;
+      takeBacksRef.current.pop()?.();
       const received = Date.now();
       const retryAt = received + retry_after * 1000;
       setNow(received);
@@ -64,13 +70,11 @@ export function useRateLimitNotice(): UseRateLimitNoticeReturn {
     return () => clearInterval(timer);
   }, [limit]);
 
-  let rateLimitNotice: string | null = null;
-  if (limit) {
-    const seconds = Math.ceil((limit.retryAt - now) / 1000);
-    rateLimitNotice =
-      seconds > 0
-        ? `${limit.error} Try again in ${formatElapsedSeconds(seconds)}.`
-        : limit.error;
-  }
+  const seconds = limit ? Math.ceil((limit.retryAt - now) / 1000) : 0;
+  const rateLimitNotice = limit && {
+    message: limit.error,
+    retry:
+      seconds > 0 ? `Try again in ${formatElapsedSeconds(seconds)}.` : null,
+  };
   return { rateLimitNotice, onRateLimited, onSent, clearRateLimitNotice };
 }

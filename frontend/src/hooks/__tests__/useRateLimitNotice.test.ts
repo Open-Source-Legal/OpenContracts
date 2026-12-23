@@ -27,13 +27,15 @@ describe("useRateLimitNotice", () => {
     expect(result.current.rateLimitNotice).toBeNull();
 
     act(() => result.current.onRateLimited(refuse(65)));
-    expect(result.current.rateLimitNotice).toBe(
-      "Rate limit exceeded. Try again in 1m 5s."
-    );
+    expect(result.current.rateLimitNotice).toEqual({
+      message: "Rate limit exceeded.",
+      retry: "Try again in 1m 5s.",
+    });
     pass(60);
-    expect(result.current.rateLimitNotice).toBe(
-      "Rate limit exceeded. Try again in 5s."
-    );
+    expect(result.current.rateLimitNotice).toEqual({
+      message: "Rate limit exceeded.",
+      retry: "Try again in 5s.",
+    });
     pass(5);
     expect(result.current.rateLimitNotice).toBeNull();
   });
@@ -42,22 +44,25 @@ describe("useRateLimitNotice", () => {
     const { result } = renderHook(() => useRateLimitNotice());
     act(() => result.current.onRateLimited(refuse(1)));
     pass(2);
-    expect(result.current.rateLimitNotice).toBe("Rate limit exceeded.");
+    expect(result.current.rateLimitNotice).toEqual({
+      message: "Rate limit exceeded.",
+      retry: null,
+    });
     pass(3);
     expect(result.current.rateLimitNotice).toBeNull();
   });
 
-  it("takes back only the last message, and only once", () => {
+  it("takes back one message per refusal, the last one first", () => {
     const { result } = renderHook(() => useRateLimitNotice());
-    const [answered, refused] = [vi.fn(), vi.fn()];
-    act(() => result.current.onSent(answered));
-    act(() => result.current.onSent(refused));
+    const takenBack: string[] = [];
+    for (const message of ["answered", "second", "third"]) {
+      act(() => result.current.onSent(() => takenBack.push(message)));
+    }
 
     act(() => result.current.onRateLimited(refuse(10)));
+    expect(takenBack).toEqual(["third"]);
     act(() => result.current.onRateLimited(refuse(10)));
-
-    expect(answered).not.toHaveBeenCalled();
-    expect(refused).toHaveBeenCalledTimes(1);
+    expect(takenBack).toEqual(["third", "second"]);
   });
 
   it("goes away with the next message", () => {

@@ -108,10 +108,15 @@ for (const chat of CHATS) {
     await input.press("Enter");
 
     const notice = page.getByTestId("rate-limit-notice");
+    await expect(notice).toBeHidden();
     await expect(notice).toHaveText(
       /Max 20 requests per minute\. Try again in 4[0-2]s\./
     );
     await expect(notice).toHaveText(/Try again in 3\ds\./);
+    // Announced once: the countdown is not part of the live region.
+    await expect(notice.getByRole("status")).toHaveText(
+      "Rate limit exceeded. Max 20 requests per minute."
+    );
     await expect(input).toHaveValue(QUESTION);
     await expect(input).toBeEnabled();
     // Neither listed as sent nor waiting for an answer.
@@ -123,6 +128,22 @@ for (const chat of CHATS) {
     await expect(page.getByRole("button", { name: "Reconnect" })).toHaveCount(
       0
     );
+  });
+
+  test(`${chat} chat: a refused question does not replace new text`, async ({
+    mount,
+    page,
+  }) => {
+    const input = await open(mount, page);
+    await input.fill(QUESTION);
+    const oneRow = (await input.boundingBox())!.height;
+    await input.press("Enter");
+    await expect(input).toHaveValue("");
+    await input.pressSequentially("And who pays?");
+
+    await expect(page.getByTestId("rate-limit-notice")).toBeVisible();
+    await expect(input).toHaveValue(`${QUESTION}\nAnd who pays?`);
+    expect((await input.boundingBox())!.height).toBeGreaterThan(oneRow);
   });
 
   test(`${chat} chat: a refused decision asks again`, async ({
@@ -142,3 +163,24 @@ for (const chat of CHATS) {
     await expect(page.getByText("Approved", { exact: true })).toHaveCount(0);
   });
 }
+
+test("corpus chat: a refused question from the search bar returns too", async ({
+  mount,
+  page,
+}) => {
+  await mount(
+    <CorpusChatTestWrapper
+      mocks={[corpusMock, corpusMock]}
+      corpusId="corpus-1"
+      forceNewChat
+      initialQuery={QUESTION}
+    />
+  );
+  const input = page.locator("textarea").first();
+  const listed = page.getByText(QUESTION).and(page.locator(":not(textarea)"));
+  await expect(listed).toHaveCount(1, { timeout: 20_000 });
+
+  await expect(page.getByTestId("rate-limit-notice")).toBeVisible();
+  await expect(input).toHaveValue(QUESTION);
+  await expect(listed).toHaveCount(0);
+});
