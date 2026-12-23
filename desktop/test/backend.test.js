@@ -34,7 +34,7 @@ http.createServer((request, response) => {
   response.writeHead(request.url === "/api/health/" ? 200 : 404);
   response.end("{}");
 }).listen(port, "127.0.0.1");
-process.on("SIGTERM", () => process.exit(0));
+process.stdin.resume().on("end", () => process.exit(0));
 `;
 
 test("findFreePort returns a port that can be bound", async () => {
@@ -85,7 +85,15 @@ test("backend environment selects the lite profile and drops DATABASE_URL", () =
 test("backend command runs run_lite on the loopback interface", () => {
   assert.deepEqual(backend.backendCommand({ python: "py", backendDir: "/app", port: 8123 }), {
     command: "py",
-    args: ["manage.py", "run_lite", "--host", "127.0.0.1", "--port", "8123"],
+    args: [
+      "manage.py",
+      "run_lite",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "8123",
+      "--stop-with-stdin",
+    ],
     cwd: "/app",
   });
 });
@@ -137,7 +145,8 @@ test("startBackend spawns the backend, waits for it, and stopBackend ends it", a
   } finally {
     await backend.stopBackend(child);
   }
-  assert.notEqual(child.exitCode ?? child.signalCode, null);
+  // Exit code 0, not a signal: it was asked to stop and did.
+  assert.equal(child.exitCode, 0);
   await backend.stopBackend(child); // stopping twice is harmless
 });
 
@@ -146,6 +155,54 @@ test("startBackend reports a backend that dies on startup", async () => {
   const fake = fakeBackend(tempDir(), "process.exit(3);");
   await assert.rejects(
     backend.startBackend({ ...fake, dataDir, logFile: path.join(dataDir, "backend.log") }),
+    /exited during startup/
+  );
+});
+
+test("a backend that is still starting can be stopped", async () => {
+  const dataDir = tempDir();
+  // Never answers its health check.
+  const fake = fakeBackend(
+    tempDir(),
+    'process.stdin.resume().on("end", () => process.exit(0));'
+  );
+  let stopped;
+  await assert.rejects(
+    backend.startBackend({
+      ...fake,
+      dataDir,
+      logFile: path.join(dataDir, "backend.log"),
+      onSpawn: (child) => {
+        stopped = backend.stopBackend(child);
+      },
+    }),
+    /exited during startup/
+  );
+  await stopped;
+});
+
+test("stopBackend kills a backend that ignores the request", async () => {
+  const dataDir = tempDir();
+  const fake = fakeBackend(tempDir(), `${SERVE_HEALTH}
+process.stdin.removeAllListeners("end");`);
+  const { child } = await backend.startBackend({
+    ...fake,
+    dataDir,
+    logFile: path.join(dataDir, "backend.log"),
+  });
+  await backend.stopBackend(child, { graceMs: 200 });
+  assert.equal(child.signalCode, "SIGKILL");
+});
+
+test("startBackend reports a Python that does not exist", async () => {
+  const dataDir = tempDir();
+  await assert.rejects(
+    backend.startBackend({
+      python: path.join(dataDir, "no-such-python"),
+      backendDir: dataDir,
+      dataDir,
+      logFile: path.join(dataDir, "backend.log"),
+    }),
     /exited during startup/
   );
 });

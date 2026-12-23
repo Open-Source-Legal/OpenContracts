@@ -32,6 +32,9 @@ environment is passed through to the backend.
 
 - `backend.js` — backend lifecycle (free port, credentials, spawn, health
   check, stop). No Electron imports; covered by `npm test` (`node --test`).
+  The backend stops when its standard input closes, so it also stops if the
+  shell crashes, on every platform.
+- `links.js` — which links stay in the window and which go to the browser.
 - `main.js` — windows and app lifecycle.
 
 ## What a packaged build expects

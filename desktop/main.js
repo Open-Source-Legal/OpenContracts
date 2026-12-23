@@ -7,9 +7,10 @@
  */
 
 const path = require("node:path");
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, shell } = require("electron");
 
 const { startBackend, stopBackend } = require("./backend");
+const { linkDestination } = require("./links");
 
 const WINDOW = { width: 1440, height: 900, minWidth: 960, minHeight: 640 };
 const INK = "#1f2328";
@@ -71,6 +72,31 @@ saved with your data.</p>
 <a id="continue" href="${url}/login">Continue to sign in</a>`);
 
 let backendProcess = null;
+let backendUrl = null;
+let quitting = false;
+
+function failAndQuit(title, message) {
+  if (quitting) return;
+  quitting = true;
+  dialog.showErrorBox(title, `${message}\n\nSee ${config().logFile} for details.`);
+  app.quit();
+}
+
+/** Keep the window on the backend; other links open in the user's browser. */
+function openElsewhere(target) {
+  const destination = linkDestination(target, backendUrl);
+  if (destination === "browser") shell.openExternal(target);
+  return destination !== "app";
+}
+
+app.on("web-contents-created", (_event, contents) => {
+  contents.on("will-navigate", (event, target) => {
+    if (openElsewhere(target)) event.preventDefault();
+  });
+  contents.setWindowOpenHandler(({ url }) => ({
+    action: openElsewhere(url) ? "deny" : "allow",
+  }));
+});
 
 async function launch() {
   const window = new BrowserWindow({
@@ -81,19 +107,23 @@ async function launch() {
   });
   await window.loadURL(startingPage());
 
-  const settings = config();
   try {
-    const { child, url, credentials } = await startBackend(settings);
-    backendProcess = child;
+    const { child, url, credentials } = await startBackend({
+      ...config(),
+      onSpawn: (spawned) => {
+        backendProcess = spawned;
+      },
+    });
+    if (quitting) return;
+    backendUrl = url;
+    child.once("exit", () =>
+      failAndQuit("OpenContracts stopped", "The OpenContracts backend stopped unexpectedly.")
+    );
     await window.loadURL(
       credentials.created ? welcomePage(url, credentials) : `${url}/login`
     );
   } catch (error) {
-    dialog.showErrorBox(
-      "OpenContracts could not start",
-      `${error.message}\n\nSee ${settings.logFile} for details.`
-    );
-    app.quit();
+    failAndQuit("OpenContracts could not start", error.message);
   }
 }
 
@@ -102,6 +132,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.whenReady().then(launch);
   app.on("window-all-closed", () => app.quit());
+  app.on("before-quit", () => {
+    quitting = true;
+  });
   app.on("will-quit", (event) => {
     if (!backendProcess) return;
     // Let the backend shut down (and SQLite checkpoint) before the app exits.

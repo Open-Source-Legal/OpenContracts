@@ -61,7 +61,7 @@ function backendEnv({ dataDir, frontendDir, credentials, baseEnv = process.env }
     DJANGO_SETTINGS_MODULE: "config.settings.lite",
     DJANGO_READ_DOT_ENV_FILE: "False",
     OC_LITE_DATA_DIR: dataDir,
-    // Only read when the database is created; harmless afterwards.
+    // Only used while there is no administrator; harmless afterwards.
     DJANGO_SUPERUSER_USERNAME: credentials.username,
     DJANGO_SUPERUSER_EMAIL: credentials.email,
     DJANGO_SUPERUSER_PASSWORD: credentials.password,
@@ -72,11 +72,15 @@ function backendEnv({ dataDir, frontendDir, credentials, baseEnv = process.env }
   return env;
 }
 
-/** The command line that runs the backend on `port`. */
+/**
+ * The command line that runs the backend on `port`. It stops when its standard
+ * input closes: that is how stopBackend asks (Windows has no SIGTERM), and it
+ * happens by itself when the shell crashes, so no backend is left behind.
+ */
 function backendCommand({ python, backendDir, port }) {
   return {
     command: python,
-    args: ["manage.py", "run_lite", "--host", HOST, "--port", String(port)],
+    args: ["manage.py", "run_lite", "--host", HOST, "--port", String(port), "--stop-with-stdin"],
     cwd: backendDir,
   };
 }
@@ -113,8 +117,19 @@ async function waitForHealth(
   throw new Error(`The OpenContracts backend did not start within ${timeoutMs / 1000}s.`);
 }
 
-/** Spawn the backend and wait until it serves requests. */
-async function startBackend({ python, backendDir, dataDir, frontendDir, logFile, healthTimeoutMs }) {
+/**
+ * Spawn the backend and wait until it serves requests. `onSpawn` receives the
+ * process at once, so the caller can stop it while it is still starting.
+ */
+async function startBackend({
+  python,
+  backendDir,
+  dataDir,
+  frontendDir,
+  logFile,
+  healthTimeoutMs,
+  onSpawn = () => {},
+}) {
   const credentials = loadOrCreateCredentials(dataDir);
   const port = await findFreePort();
   const url = `http://${HOST}:${port}`;
@@ -123,9 +138,12 @@ async function startBackend({ python, backendDir, dataDir, frontendDir, logFile,
   const child = spawn(command, args, {
     cwd,
     env: backendEnv({ dataDir, frontendDir, credentials }),
-    stdio: ["ignore", log, log],
+    stdio: ["pipe", log, log],
     windowsHide: true,
   });
+  fs.closeSync(log); // the child has its own copy
+  // Writing to or closing the pipe of a process that just died is not news.
+  child.stdin.on("error", () => {});
   let exited = false;
   child.once("exit", () => {
     exited = true;
@@ -133,6 +151,7 @@ async function startBackend({ python, backendDir, dataDir, frontendDir, logFile,
   child.once("error", () => {
     exited = true;
   });
+  onSpawn(child);
   try {
     await waitForHealth(url, { hasExited: () => exited, timeoutMs: healthTimeoutMs });
   } catch (error) {
@@ -145,7 +164,8 @@ async function startBackend({ python, backendDir, dataDir, frontendDir, logFile,
 /** Ask the backend to stop, and force it if it has not within the grace period. */
 function stopBackend(child, { graceMs = STOP_GRACE_MS } = {}) {
   return new Promise((resolve) => {
-    if (!child || child.exitCode !== null || child.signalCode !== null) {
+    const neverStarted = child && child.pid === undefined;
+    if (!child || neverStarted || child.exitCode !== null || child.signalCode !== null) {
       resolve();
       return;
     }
@@ -154,7 +174,7 @@ function stopBackend(child, { graceMs = STOP_GRACE_MS } = {}) {
       clearTimeout(force);
       resolve();
     });
-    child.kill();
+    child.stdin.end();
   });
 }
 
