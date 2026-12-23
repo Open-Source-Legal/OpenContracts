@@ -39,6 +39,12 @@ ANALYSIS = f"""
   query ($id: ID!) {{ analysis(id: $id) {{ fullAnnotationList {{ {REVIEWED} }} }} }}
 """
 
+ANNOTATIONS = """
+  query ($first: Int) {
+    annotations(first: $first) { edges { node { rawText feedbackCount } } }
+  }
+"""
+
 
 def texts(connection):
     return [edge["node"]["rawText"] for edge in connection["edges"]]
@@ -167,6 +173,19 @@ class DocumentViewTests(QueryCounter):
                     [edge["node"]["comment"] for edge in row["userFeedback"]["edges"]],
                     ["public"],
                 )
+
+    def test_a_list_counts_the_reviews_of_all_its_annotations_together(self):
+        self.document(3)
+        for user in (self.owner, self.reader):
+            with self.subTest(user=user.username):
+                _, short = self.execute(ANNOTATIONS, user, first=2)
+                data, long = self.execute(ANNOTATIONS, user, first=3)
+                nodes = [edge["node"] for edge in data["annotations"]["edges"]]
+                self.assertEqual(
+                    {node["rawText"]: node["feedbackCount"] for node in nodes},
+                    {"clause 0": 0, "clause 1": 1, "clause 2": 2},
+                )
+                self.assertEqual(long, short)
 
     def test_each_relationship_keeps_its_own_ends(self):
         document = self.document(3)
