@@ -68,7 +68,7 @@ describe("useRateLimitNotice", () => {
   it("goes away with the next message", () => {
     const { result } = renderHook(() => useRateLimitNotice());
     act(() => result.current.onRateLimited(refuse(10)));
-    act(() => result.current.onSent(vi.fn()));
+    act(() => result.current.onSent());
     expect(result.current.rateLimitNotice).toBeNull();
   });
 });
