@@ -57,10 +57,10 @@ def embedding_configuration(embedder) -> str:
 
 def valid_embeddings(path, dimension, configuration):
     """pgvector enforces finite values/dimension; cosine search also needs nonzero vectors."""
-    from django.db.models import F, FloatField, Func
 
     from opencontractserver.annotations.models import Embedding
     from opencontractserver.constants.search import DIM_TO_FIELD_MAP
+    from opencontractserver.shared.db_portability import VectorNorm
 
     if not configuration:
         # Empty fingerprints represent unverified vectors, never readiness.
@@ -72,9 +72,7 @@ def valid_embeddings(path, dimension, configuration):
             configuration=configuration,
             **{f"{field}__isnull": False},
         )
-        .annotate(
-            _norm=Func(F(field), function="vector_norm", output_field=FloatField())
-        )
+        .annotate(_norm=VectorNorm(field))
         .filter(_norm__gt=0)
     )
 

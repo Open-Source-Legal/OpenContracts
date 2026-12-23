@@ -98,16 +98,24 @@ def label_reaches_beyond(user, label, action):
     """Whether ``action`` on a label also acts on something the user may not touch.
 
     That is a label set they cannot update, or a row that carries the label. A
-    new name or color takes UPDATE on the row's corpus. Deleting a label deletes
-    the row, so it takes the same rights as deleting that row.
+    new name or color takes UPDATE on the row's corpus. Parser output shows in
+    every copy of its document, so there it takes UPDATE on each copy, or on the
+    corpus that copy is in. Deleting a label deletes the row, so it takes the
+    same rights as deleting that row.
     """
+    from django.db.models import Exists, OuterRef
+
     from opencontractserver.annotations.models import (
         Annotation,
         LabelSet,
         Relationship,
     )
     from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document, DocumentRelationship
+    from opencontractserver.documents.models import (
+        Document,
+        DocumentPath,
+        DocumentRelationship,
+    )
 
     from .labels import label_sets
     from .sources import source_visible
@@ -125,7 +133,13 @@ def label_reaches_beyond(user, label, action):
     own_links = in_scope & Q(source_document__in=documents)
     own_links &= Q(target_document__in=documents)
     if action == P.UPDATE:
-        own |= in_corpus
+        paths = DocumentPath.objects.filter(
+            document_id=OuterRef("pk"), corpus__in=corpuses.without_tree_fields()
+        )
+        foreign_copies = Document.objects.filter(
+            structural_annotation_set_id=OuterRef("structural_set_id")
+        ).exclude(Q(pk__in=documents) | Exists(paths))
+        own |= in_corpus | (Q(structural_set__isnull=False) & ~Exists(foreign_copies))
         own_links |= in_corpus
     return any(
         model.objects.filter(**{field: label}).exclude(allowed).exists()

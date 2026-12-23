@@ -6,6 +6,8 @@ The foreign key, ``db_index`` or unique constraint of each field keeps its own.
 from django.contrib.postgres.operations import RemoveIndexConcurrently
 from django.db import migrations
 
+from opencontractserver.shared.db_portability import PostgresRunSQL
+
 DUPLICATES = {
     "datacell": ["extracts_da_documen_2ce84c_idx"],
 }
@@ -27,7 +29,7 @@ class Migration(migrations.Migration):
             "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_datacell_sources_forward "
             "ON extracts_datacell_sources (datacell_id, annotation_id)",
         ),
-        migrations.RunSQL(
+        PostgresRunSQL(
             "ALTER TABLE extracts_datacell_sources "
             "DROP CONSTRAINT IF EXISTS unique_datacell_annotation",
             "ALTER TABLE extracts_datacell_sources "

@@ -90,12 +90,7 @@ This eliminates version conflicts and deduplication complexity entirely.
 
 ### Multi-Embedder Support
 
-A key reason for corpus isolation is **multi-embedder support**. Each corpus can use different embedding models for vector search. This requires consistent per-corpus vector spaces where all annotations use the same embedder. Sharing structural annotations across corpuses would require:
-- Managing multiple embedding vectors per annotation (one per embedder type)
-- Complex queries to select the right embedding for each corpus's embedder
-- Re-embedding shared annotations whenever a corpus changes its embedder
-
-By duplicating structural annotations per corpus, each corpus maintains a clean, independent vector space with consistent embeddings.
+Each corpus can use its own embedding model. Parser output is shared by all copies of a document, and an annotation holds one vector per embedder. Search uses the vectors of the corpus's embedder. See [Structural vs Non-Structural Annotations](./structural_vs_non_structural_annotations.md).
 
 ---
 
@@ -119,7 +114,7 @@ class Document(TreeNode, BaseOCModel, HasEmbeddingMixin):
     # Provenance tracking (Phase 2)
     source_document = ForeignKey('self', null=True, related_name='corpus_copies')
 
-    # Corpus-isolated structural annotations (Phase 2.5)
+    # Parser output, shared by every copy of the document
     structural_annotation_set = ForeignKey('StructuralAnnotationSet', null=True)
 
     class Meta:
@@ -163,21 +158,7 @@ class DocumentPath(TreeNode, BaseOCModel):
 
 ### StructuralAnnotationSet Model (`opencontractserver/annotations/models.py`)
 
-```python
-class StructuralAnnotationSet(BaseOCModel):
-    """
-    Set of structural annotations for a document.
-    Each corpus copy gets its own StructuralAnnotationSet (duplicated) to allow
-    corpus-specific embeddings (different corpuses may use different embedders).
-    """
-    content_hash = CharField(max_length=64, unique=True, db_index=True)
-    parser_name = CharField(max_length=255, null=True)
-    parser_version = CharField(max_length=50, null=True)
-    page_count = IntegerField(null=True)
-    token_count = IntegerField(null=True)
-    pawls_parse_file = FileField(null=True)
-    txt_extract_file = FileField(null=True)
-```
+The output of one parse, shared by every copy of the document. A second upload of the same bytes has its own.
 
 **Annotation/Relationship XOR Constraint**: Annotations and Relationships can belong to EITHER a `document` OR a `structural_set`, never both (enforced at database level).
 
@@ -362,7 +343,8 @@ Tests covering:
 
 **Structural Annotation Tests**:
 - `test_structural_annotation_sets.py` - Model behavior and constraints
-- `test_structural_annotation_portability.py` - Corpus isolation and duplication
+- `test_structural_annotation_portability.py` - Copies between corpora
+- `test_shared_parser_output.py` - Forks and repeated uploads
 - `test_query_optimizer_structural_sets.py` - Query optimizer integration
 
 ---

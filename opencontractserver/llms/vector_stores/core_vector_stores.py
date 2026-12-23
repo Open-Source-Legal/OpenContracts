@@ -2,10 +2,7 @@
 
 import asyncio
 import logging
-import operator
-import re
 from dataclasses import dataclass, field
-from functools import reduce
 from typing import Any, Literal, Optional, Union
 
 from asgiref.sync import async_to_sync, sync_to_async
@@ -18,7 +15,7 @@ from opencontractserver.constants.annotations import (
     OC_SUBTREE_GROUP_LABEL_NAME,
 )
 from opencontractserver.constants.search import (
-    FTS_CONFIG,
+    ANNOTATION_TEXT_FIELDS,
     HYBRID_SEARCH_OVERSAMPLE_FACTOR,
     RERANK_MAX_CANDIDATES,
     RERANK_OVERSAMPLE_FACTOR,
@@ -31,6 +28,7 @@ from opencontractserver.pipeline.base.reranker import (
     safe_arerank,
     safe_rerank,
 )
+from opencontractserver.shared.db_portability import rank_any_term_matches
 from opencontractserver.shared.QuerySets import AnnotationQuerySet
 from opencontractserver.shared.services import BaseService
 from opencontractserver.types.protocols import VectorStoreProtocol
@@ -835,32 +833,16 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         Returns:
             List of Annotation instances annotated with ``text_rank``.
         """
-        from django.contrib.postgres.search import SearchQuery, SearchRank
-
-        # plainto_tsquery (SearchQuery's default) ANDs every lexeme, so a
-        # multi-concept natural-language question ("risks AND obligations AND
-        # documents ...") matches no single annotation and the FTS arm returns
-        # nothing — leaving a corpus without embeddings at zero recall. OR-
-        # combine per-token plainto queries instead: any term match qualifies,
-        # while SearchRank still ranks annotations matching more terms higher.
-        # Per-token plainto safely elides stopwords without raising a tsquery
-        # syntax error, so no manual stopword list (or raw-tsquery escaping) is
-        # needed. This is the single entry point for every FTS arm (hybrid,
-        # fts-only, and global_search), so the recall fix applies everywhere.
-        tokens = re.findall(r"\w+", query_text)
-        if tokens:
-            search_query = reduce(
-                operator.or_,
-                (SearchQuery(token, config=FTS_CONFIG) for token in tokens),
-            )
-        else:
-            search_query = SearchQuery(query_text, config=FTS_CONFIG)
-        text_qs = (
-            queryset.filter(search_vector=search_query)
-            .annotate(text_rank=SearchRank("search_vector", search_query))
-            .order_by("-text_rank")[:oversample_k]
+        # Any-term matching (not plainto_tsquery's every-term default), so a
+        # multi-concept natural-language question still recalls annotations in
+        # a corpus without embeddings. This is the single entry point for every
+        # FTS arm (hybrid, fts-only, and global_search); the vendor-specific SQL
+        # lives in ``rank_any_term_matches``.
+        return list(
+            rank_any_term_matches(
+                queryset, query_text, text_fields=ANNOTATION_TEXT_FIELDS
+            )[:oversample_k]
         )
-        return list(text_qs)
 
     def hybrid_search(self, query: VectorSearchQuery) -> list[VectorSearchResult]:
         """Execute a hybrid search combining vector similarity and full-text search.

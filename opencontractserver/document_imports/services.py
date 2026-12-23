@@ -859,6 +859,9 @@ def import_corpus_export_for_user(
                     title="New Import",
                     creator=user,
                     backend_lock=False,
+                    # Like a fork, it gets its article and icon from its
+                    # source. A generated article would take the same path.
+                    auto_branding_enabled=False,
                 )
                 set_permissions_for_obj_to_user(
                     user, corpus_obj, [PermissionTypes.CRUD]

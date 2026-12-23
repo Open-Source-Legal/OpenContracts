@@ -89,8 +89,7 @@ class ConversationQuerySet(PermissionQuerySet):
         Vector search for conversations by embeddings.
         Inherits from VectorSearchViaEmbeddingMixin pattern.
         """
-        from pgvector.django import CosineDistance
-
+        from opencontractserver.shared.db_portability import CosineDistance
         from opencontractserver.utils.embedding_identity import search_configurations
         from opencontractserver.utils.embedding_validation import usable_vector
 
@@ -138,8 +137,7 @@ class ChatMessageQuerySet(PermissionQuerySet):
         Vector search for chat messages by embeddings.
         Inherits from VectorSearchViaEmbeddingMixin pattern.
         """
-        from pgvector.django import CosineDistance
-
+        from opencontractserver.shared.db_portability import CosineDistance
         from opencontractserver.utils.embedding_identity import search_configurations
         from opencontractserver.utils.embedding_validation import usable_vector
 

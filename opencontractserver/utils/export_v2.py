@@ -87,9 +87,14 @@ def package_structural_annotation_set(
         structural_annotations: list[OpenContractsAnnotationPythonType] = []
         # Include only shared structure and rows belonging to this corpus.
         scope = Q(corpus__isnull=True) | Q(corpus_id=corpus_id)
-        annotations = structural_set.structural_annotations.filter(
-            scope, structural=True, document__isnull=True
-        ).select_related("annotation_label")
+        # An import numbers the rows in this order, which is their reading order.
+        annotations = (
+            structural_set.structural_annotations.filter(
+                scope, structural=True, document__isnull=True
+            )
+            .select_related("annotation_label")
+            .order_by("pk")
+        )
         annotation_ids = {row.pk for row in annotations}
         for annot in annotations:
             # CompactAnnotationJsonType requires both ``v`` and ``p``; an
@@ -125,9 +130,12 @@ def package_structural_annotation_set(
 
         # Get structural relationships
         structural_relationships: list[OpenContractsRelationshipPythonType] = []
-        for rel in structural_set.structural_relationships.filter(
+        relationships = structural_set.structural_relationships.filter(
             scope, structural=True, document__isnull=True
-        ).prefetch_related("source_annotations", "target_annotations"):
+        ).order_by("pk")
+        for rel in relationships.prefetch_related(
+            "source_annotations", "target_annotations"
+        ):
             sources = [a.pk for a in rel.source_annotations.all()]
             targets = [a.pk for a in rel.target_annotations.all()]
             if not annotation_ids.issuperset(sources + targets):
