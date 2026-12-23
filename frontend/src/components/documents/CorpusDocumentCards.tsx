@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { toast } from "react-toastify";
+import { toastOutcome } from "../../utils/mutationOutcome";
 import { notifyTransientNetworkError } from "../../utils/networkNotifications";
 import { useMutation, useQuery, useReactiveVar } from "@apollo/client";
 import { useNavigate } from "react-router-dom";
@@ -271,12 +272,11 @@ export const CorpusDocumentCards = ({
     })
       .then(({ data }) => {
         selectedDocumentIds([]);
-        const result = data?.removeDocumentsFromCorpus;
-        if (result?.ok) {
-          toast.success("SUCCESS! Contracts removed.");
-        } else {
-          toast.error(result?.message || "ERROR! Contract removal failed.");
-        }
+        toastOutcome(
+          data?.removeDocumentsFromCorpus,
+          "SUCCESS! Contracts removed.",
+          "ERROR! Contract removal failed."
+        );
       })
       .catch(() => {
         selectedDocumentIds([]);

@@ -2,6 +2,7 @@ import { useAuthenticated } from "../hooks/useAuthenticated";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import _ from "lodash";
 import { toast } from "react-toastify";
+import { toastOutcome } from "../utils/mutationOutcome";
 import { notifyTransientNetworkError } from "../utils/networkNotifications";
 import {
   useLazyQuery,
@@ -917,12 +918,11 @@ export const Corpuses = () => {
     })
       .then(({ data }) => {
         selectedDocumentIds([]);
-        const result = data?.removeDocumentsFromCorpus;
-        if (result?.ok) {
-          toast.success("SUCCESS! Contracts removed.");
-        } else {
-          toast.error(result?.message || "ERROR! Contract removal failed.");
-        }
+        toastOutcome(
+          data?.removeDocumentsFromCorpus,
+          "SUCCESS! Contracts removed.",
+          "ERROR! Contract removal failed."
+        );
       })
       .catch(() => {
         selectedDocumentIds([]);

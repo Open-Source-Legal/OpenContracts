@@ -42,6 +42,7 @@ import {
   GET_BADGES,
   GET_CORPUS_ARTICLE,
 } from "../src/graphql/queries";
+import { REMOVE_DOCUMENTS_FROM_CORPUS } from "../src/graphql/mutations";
 import { GET_CORPUS_MEMORY } from "../src/graphql/corpusMemory";
 import { CorpusType } from "../src/types/graphql-api";
 import { DEFAULT_LIST_PAGE_SIZE } from "../src/assets/configurations/constants";
@@ -713,10 +714,18 @@ const mountCorpuses = (
     authenticated?: boolean;
     /** Set to false to test the clean landing view without sidebar */
     powerUserMode?: boolean;
+    extraMocks?: MockedResponse[];
+    showToasts?: boolean;
   } = {}
 ) => {
-  const { tab, authenticated = true, powerUserMode = true } = options;
-  const mocks = createAllTabMocks(corpus);
+  const {
+    tab,
+    authenticated = true,
+    powerUserMode = true,
+    extraMocks = [],
+    showToasts = false,
+  } = options;
+  const mocks = [...createAllTabMocks(corpus), ...extraMocks];
 
   // Set up initial corpus before mount
   openedCorpus(corpus);
@@ -742,6 +751,7 @@ const mountCorpuses = (
       initialCorpus={corpus}
       initialEntries={[initialUrl]}
       authenticated={authenticated}
+      showToasts={showToasts}
     />
   );
 };
@@ -955,6 +965,47 @@ test.describe("Corpus Tabs - Documents", () => {
       await expect(
         page.getByTitle("Remove 1 document from corpus")
       ).toHaveCount(count);
+    });
+  }
+
+  for (const { outcome, result, toast } of [
+    {
+      outcome: "a removal",
+      result: { ok: true, message: "Success" },
+      toast: "SUCCESS! Contracts removed.",
+    },
+    {
+      outcome: "why a document was kept",
+      result: { ok: false, message: "Corpus not found" },
+      toast: "Corpus not found",
+    },
+  ]) {
+    test(`should report ${outcome}`, async ({ mount, page }) => {
+      const corpus = createMockCorpus({
+        myPermissions: ["read_corpus", "remove_corpus"],
+      });
+      await mountCorpuses(mount, corpus, {
+        tab: "documents",
+        showToasts: true,
+        extraMocks: [
+          {
+            request: {
+              query: REMOVE_DOCUMENTS_FROM_CORPUS,
+              variables: {
+                corpusId: corpus.id,
+                documentIdsToRemove: ["DOC_1"],
+              },
+            },
+            result: { data: { removeDocumentsFromCorpus: result } },
+          },
+        ],
+      });
+
+      await page.getByTitle("Remove", { exact: true }).click();
+
+      await expect(
+        page.getByRole("alert").filter({ hasText: toast })
+      ).toBeVisible();
     });
   }
 
