@@ -29,8 +29,6 @@ The annotation and relationship models have comprehensive indexing including:
 - `idx_rel_doc_corpus_analysis` - Analysis-specific relationship queries
 - `idx_rel_doc_structural` - Structural relationships
 - `idx_rel_permissions` - Permission filtering (creator + public status)
-- `idx_rel_source_ann` - M2M source annotations table
-- `idx_rel_target_ann` - M2M target annotations table
 
 ---
 
