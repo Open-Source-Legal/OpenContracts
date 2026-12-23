@@ -373,8 +373,8 @@ class ViewedCorpusTests(SharedParserOutputTestCase):
             text="one year",
         )["discoverAnnotations"]
         self.assertEqual([row["rawText"] for row in rows], [PASSAGES[1]])
-        self.assertTrue(
-            self.places(rows) < {self.place(self.corpus), self.place(self.forked)}
+        self.assertLess(
+            self.places(rows), {self.place(self.corpus), self.place(self.forked)}
         )
 
     def test_a_private_corpus_is_not_named(self):
