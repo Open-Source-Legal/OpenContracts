@@ -245,6 +245,15 @@ class LiteFrontendViewTests(TestCase):
             response, "/api/health/?probe=1", fetch_redirect_response=False
         )
 
+    def test_adding_the_slash_never_leaves_the_site(self):
+        """A browser reads "//host/" as another site. No API route starts with a
+        slash today, so have one match."""
+        request = RequestFactory().get("/")
+        request.path = "//elsewhere.example/api"
+        with mock.patch.object(lite_views, "is_valid_path", return_value=True):
+            response = lite_views.frontend(request, "/elsewhere.example/api")
+        self.assertEqual(response["Location"], "/%2Felsewhere.example/api/")
+
     def test_unknown_api_and_asset_paths_are_not_found(self):
         """The frontend's page with status 200 would hide the mistake."""
         for path in ("/api/nope/", "/static/nope.css", "/assets/old-build.js"):

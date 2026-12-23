@@ -14,6 +14,7 @@ from django.http import (
     HttpResponseRedirect,
 )
 from django.urls import is_valid_path, reverse
+from django.utils.http import escape_leading_slashes
 from django.views.decorators.http import require_safe
 from django.views.static import serve
 
@@ -86,7 +87,10 @@ def _misdirected_api_path(request, path: str) -> HttpResponse | None:
     if path in ("admin", "admin/"):
         return HttpResponseRedirect(reverse("admin:index"))
     if not path.endswith("/") and is_valid_path(f"/{path}/", _API_URLCONF):
-        return HttpResponseRedirect(request.get_full_path(force_append_slash=True))
+        # Escaped as in CommonMiddleware: a browser takes "//host/" for a site.
+        return HttpResponseRedirect(
+            escape_leading_slashes(request.get_full_path(force_append_slash=True))
+        )
     if path.startswith(_NOT_CLIENT_ROUTES):
         raise Http404(path)
     return None
