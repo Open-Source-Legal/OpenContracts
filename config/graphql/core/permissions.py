@@ -24,7 +24,7 @@ from opencontractserver.shared.prefetch_attrs import (
     permission_prefetch,
 )
 from opencontractserver.shared.services.authorization.labels import (
-    is_shown_by_public_corpus,
+    shown_label_sets,
 )
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
@@ -100,6 +100,16 @@ def _annotations_for_model(info: Any, instance: Any) -> dict[str, Any]:
     return annotations[key][1]
 
 
+def is_shown_label_set(label_set: Any, info: Any) -> bool:
+    """Whether a public corpus shows ``label_set``. One query for all of a request."""
+    user = info.context.user
+    shown = _permission_annotations(info)
+    key = f"shown_label_sets:{user.id}"
+    if key not in shown:
+        shown[key] = set(shown_label_sets(user))
+    return label_set.pk in shown[key]
+
+
 def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
     """Port of ``AnnotatePermissionsForReadMixin.resolve_my_permissions``."""
     anon_id = get_anonymous_user_id(info)
@@ -159,7 +169,9 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
 
     permissions = set()
 
-    if instance.is_public or is_shown_by_public_corpus(user, instance):
+    if instance.is_public or (
+        model_name == "labelset" and is_shown_label_set(instance, info)
+    ):
         permissions.add(f"read_{model_name}")
 
     try:

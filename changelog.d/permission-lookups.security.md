@@ -10,9 +10,12 @@
   the label and analyzer filters that name a label set, corpus or analysis.
 - Labels that agents, worker uploads and sidecar files need are added to a label
   set only for someone who may edit the set. Label sets are shared between
-  corpuses. Existing labels, and those of the built-in features, stay available.
-  A worker upload that needs a new label fails with that reason
-  (`authorization/corpuses.py::can_ensure_labels`).
+  corpuses. Existing labels, and those of the built-in features, stay available,
+  and the install-wide default set still takes labels from every corpus that uses
+  it. A worker upload that needs any other new label fails with that reason
+  (`corpuses/services/labels.py::CorpusLabelService`).
+- MCP gives the title and description of a corpus's label set only to those who
+  may read the set (`mcp/tools.py::get_corpus_info`, `mcp/resources.py`).
 - Relationships are listed for a document only in a corpus it is filed in. READ on
   both was enough before (`annotations/services/relationship_service.py`).
 - An agent can post a message as another agent only if its user can see that one.

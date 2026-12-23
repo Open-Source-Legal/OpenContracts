@@ -61,6 +61,33 @@ OC_COUNTRY_LABEL_DESCRIPTION = "Geocoded country reference"
 OC_STATE_LABEL_DESCRIPTION = "Geocoded state / first-level admin division"
 OC_CITY_LABEL_DESCRIPTION = "Geocoded city / locality reference"
 
+# Mapping from privacy-filter entity_group → (label_text, color, icon).
+ENTITY_GROUP_LABELS: dict[str, tuple[str, str, str]] = {
+    "private_email": ("PII: Email", "#1f77b4", "mail"),
+    "phone_number": ("PII: Phone", "#ff7f0e", "phone"),
+    "person_name": ("PII: Person Name", "#2ca02c", "user"),
+    "address": ("PII: Address", "#d62728", "home"),
+    "account_number": ("PII: Account Number", "#9467bd", "credit card"),
+    "url": ("PII: URL", "#8c564b", "linkify"),
+    "date": ("PII: Date", "#e377c2", "calendar"),
+    "secret": ("PII: Secret", "#7f7f7f", "key"),
+}
+
+# Labels that built-in features write. A label set gets these when they are first
+# needed, also from a user who may not edit the set.
+BUILT_IN_LABELS = frozenset(
+    {
+        KEY_TERM_LABEL,
+        OC_SECTION_LABEL,
+        OC_EXTRACT_SOURCE_LABEL,
+        OC_URL_LABEL,
+        OC_COUNTRY_LABEL,
+        OC_STATE_LABEL,
+        OC_CITY_LABEL,
+        *(text for text, _color, _icon in ENTITY_GROUP_LABELS.values()),
+    }
+)
+
 # Per-pin cap on the bounded ``sample_document_ids`` preview shipped with
 # each map aggregation row. The frontend uses this preview to decide
 # whether to expand the pin into a side panel — the side panel pulls the

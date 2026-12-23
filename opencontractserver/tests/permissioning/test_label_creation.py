@@ -2,11 +2,15 @@
 labels of the set, but may only add to it for someone who can edit it."""
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any
 
 from asgiref.sync import async_to_sync
-from django.test import TestCase
+from django.db import connection, transaction
+from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import (
@@ -18,7 +22,11 @@ from opencontractserver.annotations.models import (
     LabelSet,
     Relationship,
 )
-from opencontractserver.constants.annotations import KEY_TERM_LABEL, OC_SECTION_LABEL
+from opencontractserver.constants.annotations import (
+    ENTITY_GROUP_LABELS,
+    KEY_TERM_LABEL,
+    OC_SECTION_LABEL,
+)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.tools.core_tools import duplicate_annotations_with_label
@@ -87,15 +95,17 @@ class LabelCreationTests(_SidecarImportTestMixin, TestCase):
             )
 
         self.assertEqual(ask("Clause"), self.clause)
-        with self.assertRaisesMessage(ValueError, "has no label 'Invented'"):
-            ask("Invented")
+        for text in ("Invented", "OC_INVENTED"):
+            with self.assertRaisesMessage(ValueError, text):
+                ask(text)
         self.assertEqual(self.names(), ["Clause"])
 
         grant(self.editor, self.labels, [P.READ, P.UPDATE])
         self.assertEqual(ask("Invented").text, "Invented")
 
     def test_built_in_features_have_their_labels(self):
-        for text in (OC_SECTION_LABEL, KEY_TERM_LABEL):
+        pii = [text for text, _color, _icon in ENTITY_GROUP_LABELS.values()]
+        for text in (OC_SECTION_LABEL, KEY_TERM_LABEL, *pii):
             label = label_for_new_annotations(
                 self.editor.pk, self.corpus, text, TOKEN_LABEL
             )
@@ -134,7 +144,7 @@ class LabelCreationTests(_SidecarImportTestMixin, TestCase):
         self.assertEqual(found, {"Clause": self.clause, "Lease": lease})
         self.assertEqual(doc_labels, {"Lease": lease})
 
-        with self.assertRaisesMessage(ValueError, "may not add to it"):
+        with self.assertRaisesMessage(ValueError, "may not add to it: Invented"):
             _prepare_labels(
                 self.metadata("Clause", "Invented"), self.editor, self.corpus
             )
@@ -149,6 +159,32 @@ class LabelCreationTests(_SidecarImportTestMixin, TestCase):
         ]
         self.assertEqual(results[0], results[1])
         self.assertEqual(self.names(), ["Clause", "Lease", "New"])
+
+    def test_the_default_set_takes_the_labels_of_an_upload(self):
+        """Corpuses get this set when nobody picks one, so uploads must work there."""
+        LabelSet.objects.filter(is_default=True).update(is_default=False)
+        self.labels.is_default = True
+        self.labels.save()
+        self.corpus.refresh_from_db()
+        _prepare_labels(self.metadata("New"), self.editor, self.corpus)
+        self.assertEqual(self.names(), ["Clause", "Lease", "New"])
+
+    def test_a_corpus_without_a_set_gets_one(self):
+        corpus = Corpus.objects.create(title="Bare", creator=self.editor)
+        found = [
+            _prepare_labels(self.metadata("New"), self.editor, corpus) for _ in range(2)
+        ]
+        self.assertEqual(found[0], found[1])
+        corpus.refresh_from_db()
+        assert corpus.label_set is not None
+        self.assertEqual(corpus.label_set.annotation_labels.count(), 2)
+
+    def test_known_labels_take_no_lock(self):
+        """Uploads run in parallel, and many corpuses share one set."""
+        self.label("Lease", DOC_TYPE_LABEL)
+        with CaptureQueriesContext(connection) as captured:
+            _prepare_labels(self.metadata("Clause"), self.editor, self.corpus)
+        self.assertNotIn("FOR UPDATE", str(captured.captured_queries))
 
     # -- ZIP imports ------------------------------------------------------------
     def import_labels(self, *texts) -> dict:
@@ -213,6 +249,36 @@ class LabelCreationTests(_SidecarImportTestMixin, TestCase):
         )
         self.assertEqual(Relationship.objects.filter(corpus=self.corpus).count(), 1)
         self.assertEqual(self.names(), ["Clause", "Refers to"])
+
+
+class ParallelUploadTests(TransactionTestCase):
+    def test_two_uploads_at_once_create_a_label_once(self):
+        owner = User.objects.create_user(username="uploader")
+        corpus = Corpus.objects.create(
+            title="Batch",
+            creator=owner,
+            label_set=LabelSet.objects.create(title="Own", creator=owner),
+        )
+        metadata = {
+            "text_labels": {"New": {"text": "New", "label_type": TOKEN_LABEL}},
+        }
+        start = threading.Barrier(2, timeout=30)
+
+        def upload():
+            try:
+                with transaction.atomic():
+                    mine = Corpus.objects.get(pk=corpus.pk)
+                    start.wait()
+                    found, _ = _prepare_labels(metadata, owner, mine)
+                    return found["New"].pk
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(upload) for _ in range(2)]
+            created = {job.result(timeout=60) for job in jobs}
+        self.assertEqual(len(created), 1)
+        self.assertEqual(AnnotationLabel.objects.filter(text="New").count(), 1)
 
 
 class MessageSenderTests(TestCase):

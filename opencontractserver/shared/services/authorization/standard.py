@@ -125,9 +125,10 @@ def can_access(
         and getattr(instance, "creator_id", None) == user.id
     ):
         return True
-    public = public or is_shown_by_public_corpus(user, instance)
-    if permission == P.READ and public:
-        return True
+    if permission in (P.READ, P.CRUD, P.ALL) and not public:
+        public = is_shown_by_public_corpus(user, instance)
+        if permission == P.READ and public:
+            return True
     if not signed_in:
         return False
 

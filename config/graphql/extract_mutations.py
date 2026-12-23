@@ -1481,7 +1481,7 @@ def _mutate_ApproveDatacell(payload_cls, root, info, datacell_id):
         obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
         obj.approved_by = info.context.user
         obj.rejected_by = None
-        obj.save()
+        obj.save(update_fields=["approved_by", "rejected_by", "modified"])
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1523,7 +1523,7 @@ def _mutate_RejectDatacell(payload_cls, root, info, datacell_id):
         obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
         obj.rejected_by = info.context.user
         obj.approved_by = None
-        obj.save()
+        obj.save(update_fields=["approved_by", "rejected_by", "modified"])
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1562,7 +1562,7 @@ def _mutate_EditDatacell(payload_cls, root, info, datacell_id, edited_data):
         pk = from_global_id(datacell_id)[1]
         obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
         obj.corrected_data = edited_data
-        obj.save()
+        obj.save(update_fields=["corrected_data", "modified"])
 
     except Datacell.DoesNotExist:
         ok = False

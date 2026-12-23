@@ -1084,9 +1084,10 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
 
     doc_django_pk = int(from_global_id(document_id)[1])
 
-    document = BaseService.get_or_none(
-        Document, doc_django_pk, info.context.user, request=info.context
-    )
+    corpus_pk = None if corpus_id is None else from_global_id(corpus_id)[1]
+    document = BaseService.retrieval_documents(
+        info.context.user, corpus_id=corpus_pk, document_id=doc_django_pk, history=True
+    ).first()
     if document is None:
         return None
 
@@ -1107,10 +1108,7 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
 
     # Now build query filters
     q_objects = Q(document_id=doc_django_pk)
-    if corpus_id is not None:
-        corpus_pk = from_global_id(corpus_id)[
-            1
-        ]  # Get corpus_pk only if corpus_id is present
+    if corpus_pk is not None:
         q_objects.add(Q(corpus_id=corpus_pk), Q.AND)
 
     # If for_analysis_ids is passed in, only show annotations from those analyses

@@ -7,10 +7,6 @@ public sibling modules.
 
 from functools import partial
 
-from opencontractserver.constants.annotations import (
-    KEY_TERM_LABEL,
-    OC_RESERVED_LABEL_PREFIX,
-)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -141,25 +137,16 @@ def label_for_new_annotations(
 ):
     """The corpus label an agent puts on the annotations it is about to create.
 
-    Creating annotations takes CREATE on the corpus. Label sets are shared
-    between corpuses, so adding a label the model made up follows
-    ``can_ensure_label``, as in the label selector. The labels of the built-in
-    features are always available.
+    Creating annotations takes CREATE on the corpus. ``CorpusLabelService`` decides
+    whether a label that the model made up may be added.
     """
-    from opencontractserver.shared.services.authorization.corpuses import (
-        can_ensure_label,
-    )
+    from opencontractserver.corpuses.services.labels import CorpusLabelService
 
     if not BaseService.user_has(corpus, user_id, PermissionTypes.CREATE):
         raise PermissionError(
             f"User {user_id} lacks CREATE permission on Corpus {corpus.pk}"
         )
-    built_in = text.startswith(OC_RESERVED_LABEL_PREFIX) or text == KEY_TERM_LABEL
-    if not built_in and not can_ensure_label(user_id, corpus, text, label_type):
-        raise ValueError(
-            f"The label set of corpus {corpus.pk} has no label {text!r}, and this "
-            "user may not add one. Use a label that the set already has."
-        )
+    CorpusLabelService.require_right_to_add(user_id, corpus, [(label_type, text)])
     return corpus.ensure_label_and_labelset(
         label_text=text, creator_id=user_id, label_type=label_type, **appearance
     )

@@ -4,9 +4,11 @@
 anyone else, and most edits can be delegated with an UPDATE grant.
 """
 
+from contextlib import contextmanager
 from typing import ClassVar
 
 from django.contrib.auth.models import AnonymousUser
+from django.db.models.signals import pre_save
 from walls import barriers
 
 from opencontractserver.corpuses.models import Corpus
@@ -218,6 +220,34 @@ class ExtractEditTests(EthicalWallCase):
             self.assertEqual(self.edit(user), {False})
         self.cell.refresh_from_db()
         self.assertIsNone(self.cell.corrected_data)
+
+    def test_a_review_keeps_a_correction_that_arrives_meanwhile(self):
+        """Several people may work on one cell, so each edit writes its own part."""
+        correction = {"data": "2M"}
+
+        def correct(sender, instance, **kwargs):
+            Datacell.objects.filter(pk=instance.pk).update(corrected_data=correction)
+
+        cell = to_global_id("DatacellType", self.cell.pk)
+        for action in ("approve", "reject"):
+            Datacell.objects.filter(pk=self.cell.pk).update(corrected_data=None)
+            with self.subTest(action=action), self.correcting(correct):
+                execute_as(
+                    self.owner,
+                    f"mutation ($id: String!) {{ {action}Datacell(datacellId: $id) "
+                    "{ ok } }",
+                    id=cell,
+                )
+                self.cell.refresh_from_db()
+                self.assertEqual(self.cell.corrected_data, correction)
+
+    @contextmanager
+    def correcting(self, receiver):
+        pre_save.connect(receiver, sender=Datacell)
+        try:
+            yield
+        finally:
+            pre_save.disconnect(receiver, sender=Datacell)
 
     def test_a_cell_someone_else_extracted_is_covered_by_the_extract(self):
         Datacell.objects.filter(pk=self.cell.pk).update(creator=self.stranger)

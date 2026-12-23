@@ -37,6 +37,7 @@ from opencontractserver.constants.document_processing import (
 )
 from opencontractserver.constants.search import DIM_TO_FIELD_MAP
 from opencontractserver.corpuses.models import CorpusFolder
+from opencontractserver.corpuses.services.labels import CorpusLabelService
 from opencontractserver.documents.models import (
     Document,
     DocumentPath,
@@ -47,7 +48,6 @@ from opencontractserver.types import dicts
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.importing import (
-    ensure_corpus_labels,
     import_annotations,
     import_relationships,
 )
@@ -615,7 +615,7 @@ def _prepare_labels(
     fallback = settings.ANNOTATION_LABELS.get(
         metadata.get("file_type", "application/pdf"), "SPAN_LABEL"
     )
-    text_labels, doc_labels = ensure_corpus_labels(
+    text_labels, doc_labels = CorpusLabelService.ensure(
         user,
         corpus,
         *(

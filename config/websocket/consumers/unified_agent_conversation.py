@@ -259,13 +259,20 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
     async def _load_resources(self, user) -> bool:
         """Load the corpus and document the client asked for, if it may read them."""
-        load = database_sync_to_async(BaseService.get_or_none)
+
+        def find_document():
+            # Unlike ``get_or_none``, this does not load all of its annotations.
+            rows = BaseService.filter_visible(Document, user, lightweight=True)
+            return rows.filter(pk=self.document_id).first()
+
         if self.corpus_id:
-            self.corpus = await load(Corpus, self.corpus_id, user)
+            self.corpus = await database_sync_to_async(BaseService.get_or_none)(
+                Corpus, self.corpus_id, user
+            )
             if self.corpus is None:
                 return False
         if self.document_id:
-            self.document = await load(Document, self.document_id, user)
+            self.document = await database_sync_to_async(find_document)()
             if self.document is None:
                 return False
         return True

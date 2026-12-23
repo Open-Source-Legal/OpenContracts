@@ -441,6 +441,14 @@ class PageAnnotationTests(EthicalWallCase):
         assert shown is not None
         self.assertEqual(shown.texts, [self.annotation.raw_text])
 
+    def test_the_corpus_covers_the_documents_in_it(self):
+        """READ on the corpus is enough, as in the corpus document list."""
+        set_permissions_for_obj_to_user(self.colleague, self.document, [])
+        self.assertFalse(self.document.user_can(self.colleague, P.READ))
+        shown = self.page(self.colleague, self.document.pk, self.annotation)
+        assert shown is not None
+        self.assertEqual(shown.texts, [self.annotation.raw_text])
+
     def test_a_hidden_annotation_does_not_give_away_its_page(self):
         for row in (self.other_matter, self.other_document):
             set_permissions_for_obj_to_user(self.colleague, row, [])

@@ -1742,7 +1742,7 @@ The viewer passes `corpusId` to `document` and to the lazy structural queries. A
 | Apply a label, add a URL, use a creation shortcut | `DocumentType.canCreateAnnotations(corpusId:)` calls the same `creation_parents` rule as the mutations. The caller needs independent document READ, corpus READ and CREATE, and a live path. |
 | Edit an existing annotation | UPDATE on both parents and the row’s projected UPDATE flag |
 | Delete an annotation | The row’s projected DELETE flag |
-| Create a label or label set | Corpus UPDATE in the label selector. Adding to an existing set also takes UPDATE on the set (`corpuses.py::can_ensure_label`), and so it does for labels from agents, imports, sidecar files and worker uploads. |
+| Create a label or label set | Corpus UPDATE in the label selector. Adding to an existing set also takes UPDATE on the set (`corpuses.py::can_ensure_label`), and so it does for labels from agents, imports, sidecar files and worker uploads. For agents and worker uploads the install-wide default set and the labels of built-in features are exempt (`corpuses/services/labels.py::CorpusLabelService`) |
 
 The query projects matching source grants for UPDATE and DELETE. The viewer hides structural edit actions. Every mutation checks authorization again at execution time.
 

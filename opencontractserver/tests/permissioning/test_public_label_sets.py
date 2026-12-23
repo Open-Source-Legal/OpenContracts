@@ -1,10 +1,13 @@
 """A public corpus shows its label set and the labels in it. Nothing more."""
 
+import json
 from typing import ClassVar
 
 from django.contrib.auth.models import AnonymousUser
+from django.db import connection
 from django.db.models import Q
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
 from opencontractserver.annotations.models import (
@@ -13,6 +16,8 @@ from opencontractserver.annotations.models import (
     LabelSet,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.mcp.resources import get_corpus_resource
+from opencontractserver.mcp.tools import get_corpus_info
 from opencontractserver.shared.services.authorization.standard import authorized
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
@@ -20,6 +25,7 @@ from opencontractserver.tests.permissioning.test_ethical_walls import enforced
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 LABELS = """
     query ($corpus: ID!, $set: ID!, $label: ID!) {
@@ -115,9 +121,70 @@ class PublicLabelSetTests(TestCase):
                     objects=[walled],
                     reference="CONF-3",
                 )
-                self.assertFalse(self.reach(self.reader, self.labels))
-                self.assertTrue(self.reach(self.owner, self.labels))
+                for row in (self.labels, self.label):
+                    self.assertFalse(self.reach(self.reader, row))
+                    self.assertTrue(self.reach(self.owner, row))
                 wall.delete()
+
+    def test_a_list_asks_for_the_rule_once(self):
+        """``myPermissions`` of a list costs the same for two sets and for eight."""
+
+        def queries(expected):
+            with CaptureQueriesContext(connection) as captured:
+                data = execute_as(
+                    self.reader,
+                    """{ corpuses { edges { node { labelSet { myPermissions } } } }
+                         labelsets { edges { node { myPermissions } } } }""",
+                )
+            for shown in (
+                [
+                    label_set
+                    for edge in data["corpuses"]["edges"]
+                    if (label_set := edge["node"]["labelSet"])
+                ],
+                [edge["node"] for edge in data["labelsets"]["edges"]],
+            ):
+                self.assertEqual(
+                    shown, [{"myPermissions": ["read_labelset"]}] * expected
+                )
+            return len(captured)
+
+        def publish(count):
+            for number in range(count):
+                Corpus.objects.create(
+                    title=f"Published {count}-{number}",
+                    creator=self.owner,
+                    is_public=True,
+                    label_set=LabelSet.objects.create(title="More", creator=self.owner),
+                )
+
+        publish(1)
+        queries(2)  # Fills the caches that outlive a request.
+        few = queries(2)
+        publish(6)
+        self.assertEqual(queries(8), few)
+
+    def test_a_check_for_a_write_right_does_not_ask(self):
+        with CaptureQueriesContext(connection) as captured:
+            BaseService.user_has(self.labels, self.reader, P.UPDATE)
+        self.assertNotIn("corpuses_corpus", str(captured.captured_queries))
+
+    def test_mcp_names_a_set_only_to_those_who_may_read_it(self):
+        slug, creator = str(self.corpus.slug), str(self.owner.slug)
+
+        def shown(user):
+            resource = json.loads(get_corpus_resource(f"{creator}/{slug}", user=user))[
+                "label_set"
+            ]
+            info = get_corpus_info(slug, creator, user=user)
+            return resource and resource["title"], info["label_set"]["title"]
+
+        self.assertEqual(shown(self.reader), ("Clauses", "Clauses"))
+        self.corpus.is_public = False
+        self.corpus.save()
+        set_permissions_for_obj_to_user(self.reader, self.corpus, [P.READ])
+        self.assertEqual(shown(self.reader), (None, ""))
+        self.assertEqual(shown(self.owner), ("Clauses", "Clauses"))
 
     def test_other_models_get_no_extra_rule(self):
         """The rule adds a subquery, so only label models may carry it."""

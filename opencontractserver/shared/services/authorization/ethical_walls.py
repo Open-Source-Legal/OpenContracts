@@ -89,22 +89,27 @@ def walled_rows(model: type[Model], user: Any) -> QuerySet:
 
 
 def scope_fence(
-    user: Any, *, corpus: str | None = None, document: str | None = None
+    user: Any,
+    *,
+    corpus: str | None = None,
+    document: str | None = None,
+    label_set: str | None = None,
 ) -> Q:
-    """``Q`` matching rows whose corpus and document are not walled off.
+    """``Q`` matching rows whose corpus, document and label set are not walled off.
 
-    ``corpus`` and ``document`` are lookups from the row being filtered to its
-    corpus and document. Use this where a rule lets a user see a row without
-    asking whether they may still read the matter it belongs to. Empty when
-    walls do not apply.
+    Each argument is the lookup from the row being filtered to that parent. Use
+    this where a rule lets a user see a row without asking whether they may still
+    read the matter it belongs to. Empty when walls do not apply.
     """
     outside = Q()
     if not barriers.enforced_for(user):
         return outside
+    from opencontractserver.annotations.models import LabelSet
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    for lookup, model in ((corpus, Corpus), (document, Document)):
+    parents = ((corpus, Corpus), (document, Document), (label_set, LabelSet))
+    for lookup, model in parents:
         if lookup is not None:
             outside &= ~Q(**{f"{lookup}__in": walled_rows(model, user).values("pk")})
     return outside
