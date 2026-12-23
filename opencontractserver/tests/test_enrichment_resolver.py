@@ -33,6 +33,44 @@ class ResolverTests(TestCase):
         assert r.resolution_status == C.STATUS_RESOLVED
         assert r.target_document_id == self.exhibit.id
 
+    def test_duplicate_exhibits_are_unresolved_in_any_order(self):
+        other = Document.objects.create(
+            title="Other filing - EXHIBIT 1.1", creator=self.user
+        )
+        third = Document.objects.create(
+            title="Third filing - Exhibit 1.1", creator=self.user
+        )
+        cand = Candidate(
+            reference_type=C.REF_DOCUMENT,
+            start=0,
+            end=11,
+            raw_text="Exhibit 1.1",
+            normalized_data={"exhibit_number": "1.1"},
+        )
+        for docs in (
+            [other, self.exhibit],
+            [self.exhibit, other, third],
+            [third, other, self.exhibit],
+        ):
+            result = ReferenceResolver(docs).resolve_document(cand, self.primary.pk)
+            assert result is not None
+            assert result.resolution_status == C.STATUS_UNRESOLVED
+            assert result.target_document_id is None
+
+    def test_duplicate_rows_for_one_exhibit_are_not_ambiguous(self):
+        cand = Candidate(
+            reference_type=C.REF_DOCUMENT,
+            start=0,
+            end=11,
+            raw_text="Exhibit 1.1",
+            normalized_data={"exhibit_number": "1.1"},
+        )
+        result = ReferenceResolver([self.exhibit, self.exhibit]).resolve_document(
+            cand, self.primary.pk
+        )
+        assert result is not None
+        assert result.target_document_id == self.exhibit.pk
+
     def test_unknown_exhibit_is_unresolved(self):
         cand = Candidate(
             reference_type=C.REF_DOCUMENT,
