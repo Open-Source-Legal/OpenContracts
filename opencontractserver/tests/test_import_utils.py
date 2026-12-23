@@ -10,7 +10,11 @@ from opencontractserver.types.dicts import (
     OpenContractsAnnotationPythonType,
     OpenContractsRelationshipPythonType,
 )
-from opencontractserver.utils.importing import import_annotations, import_relationships
+from opencontractserver.utils.importing import (
+    import_annotations,
+    import_relationships,
+    load_or_create_labels,
+)
 
 
 class TestImportUtils(TestCase):
@@ -209,6 +213,53 @@ class TestImportUtils(TestCase):
 
         self.assertIn(annotation_id_map["old-a2"], ann_ids_rel2_source)
         self.assertIn(annotation_id_map["old-a3"], ann_ids_rel2_targets)
+
+
+class TestLoadOrCreateLabelsDefaults(TestCase):
+    """``load_or_create_labels`` must not carry labels from one call to the next."""
+
+    def test_omitted_existing_labels_does_not_reuse_another_users_labels(self):
+        users = get_user_model().objects
+        first = users.create_user(username="first-importer", password="x")
+        second = users.create_user(username="second-importer", password="x")
+        definitions = {
+            "Indemnity": {
+                "label_type": "TOKEN_LABEL",
+                "color": "gray",
+                "description": "Indemnity clause",
+                "icon": "tag",
+                "text": "Indemnity",
+            }
+        }
+
+        first_labels = load_or_create_labels(first.id, None, definitions)
+        second_labels = load_or_create_labels(second.id, None, definitions)
+
+        self.assertEqual(first_labels["Indemnity"].creator_id, first.id)
+        self.assertEqual(second_labels["Indemnity"].creator_id, second.id)
+        self.assertNotEqual(first_labels["Indemnity"].pk, second_labels["Indemnity"].pk)
+
+    def test_supplied_empty_mapping_is_filled_in_place(self):
+        user = get_user_model().objects.create_user(username="importer", password="x")
+        existing: dict[str, AnnotationLabel] = {}
+
+        result = load_or_create_labels(
+            user.id,
+            None,
+            {
+                "Term": {
+                    "label_type": "TOKEN_LABEL",
+                    "color": "gray",
+                    "description": "Term clause",
+                    "icon": "tag",
+                    "text": "Term",
+                }
+            },
+            existing,
+        )
+
+        self.assertIs(result, existing)
+        self.assertIn("Term", existing)
 
 
 class TestImportAnnotationsPermissionInvariants(TestCase):

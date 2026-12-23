@@ -199,7 +199,7 @@ class CoreTool:
             }
 
             # Try to infer type from annotation
-            if param.annotation != inspect.Parameter.empty:
+            if param.annotation is not inspect.Parameter.empty:
                 if param.annotation is int:
                     param_info["type"] = "integer"
                 elif param.annotation is float:
@@ -214,7 +214,7 @@ class CoreTool:
             properties[param_name] = param_info
 
             # Add to required if no default value
-            if param.default == inspect.Parameter.empty:
+            if param.default is inspect.Parameter.empty:
                 required.append(param_name)
 
         return {"type": "object", "properties": properties, "required": required}
