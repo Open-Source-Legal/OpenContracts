@@ -1182,6 +1182,16 @@ def start_chunked_upload(
     return session
 
 
+def _target_corpus(session: ChunkedUploadSession) -> Any:
+    """The corpus an upload session names, as sent. The kinds name it differently."""
+    return (session.metadata or {}).get(
+        "corpus_id"
+        if session.kind
+        in (ChunkedUploadKind.ZIP_TO_CORPUS, ChunkedUploadKind.CORPUS_EXPORT)
+        else "add_to_corpus_id"
+    )
+
+
 def _get_owned_session(user, upload_id, access_token=None) -> ChunkedUploadSession:
     """
     Fetch a session the requester owns, or raise a generic 404.
@@ -1200,11 +1210,7 @@ def _get_owned_session(user, upload_id, access_token=None) -> ChunkedUploadSessi
         require_import(user, session.kind, session.metadata or {})
         if credential is not None:
             # Recheck principal permissions before bytes, status, or completion.
-            target = (session.metadata or {}).get(
-                "corpus_id"
-                if session.kind in ("zip_to_corpus", "corpus_export")
-                else "add_to_corpus_id"
-            )
+            target = _target_corpus(session)
             if normalise_optional(target) is not None:
                 corpus, _ = _resolve_corpus_for_edit(user, target)
                 if corpus is None:
@@ -1599,6 +1605,14 @@ ADMIN_BULK_IMPORT_SESSION_KINDS = (
     ChunkedUploadKind.DOCUMENTS_ZIP,
     ChunkedUploadKind.ZIP_TO_CORPUS,
 )
+
+
+def target_corpus_pk(session: ChunkedUploadSession) -> int | None:
+    """The primary key of the corpus an upload session adds to."""
+    try:
+        return int(_resolve_pk(_target_corpus(session)) or "")
+    except ValueError:
+        return None
 
 
 def list_chunked_sessions_for_admin(

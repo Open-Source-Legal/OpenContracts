@@ -21,6 +21,7 @@ import {
   SEARCH_DOCUMENTS_FOR_MENTION,
   SEARCH_ANNOTATIONS_FOR_MENTION,
   SEARCH_AGENTS_FOR_MENTION,
+  SearchDocumentsForMentionOutput,
 } from "../../src/graphql/queries";
 
 export interface MentionAgentNode {
@@ -33,16 +34,19 @@ export interface MentionAgentNode {
   corpus: { id: string; slug: string; title: string } | null;
 }
 
+type MentionDocumentNode =
+  SearchDocumentsForMentionOutput["searchDocumentsForMention"]["edges"][number]["node"];
+
 /**
  * Build the five MockedResponses that `useUnifiedMentionSearch` fires in
- * parallel for a single fragment. Only agent results carry data; users,
- * corpuses, documents, and annotations resolve to empty edges so the picker
- * surfaces agent-only suggestions.
+ * parallel for a single fragment. Only agent and document results carry data;
+ * users, corpuses and annotations resolve to empty edges.
  */
 export function buildMentionSearchMocks(
   fragment: string,
   corpusId: string | undefined,
-  agentNodes: MentionAgentNode[]
+  agentNodes: MentionAgentNode[],
+  documentNodes: MentionDocumentNode[] = []
 ): MockedResponse[] {
   return [
     {
@@ -69,7 +73,11 @@ export function buildMentionSearchMocks(
         variables: { textSearch: fragment, corpusId },
       },
       result: {
-        data: { searchDocumentsForMention: { edges: [] } },
+        data: {
+          searchDocumentsForMention: {
+            edges: documentNodes.map((node) => ({ node })),
+          },
+        },
       },
     },
     {

@@ -305,6 +305,10 @@ ADMIN_INGESTION_DEFAULT_PAGE_SIZE = 50
 # fan out into hundreds of storage round-trips.
 ADMIN_INGESTION_MAX_PAGE_SIZE = 100
 
+# Stands in for the error of a row that an ethical wall keeps the superuser from.
+# Error texts can quote file names, titles and content.
+WALLED_INGESTION_ERROR = "Hidden by an ethical wall."
+
 # ---------------------------------------------------------------------------
 # Chunked document processing constants
 # ---------------------------------------------------------------------------

@@ -4373,6 +4373,7 @@ export const GET_THREAD_DETAIL = gql`
             id
             slug
             title
+            url
           }
         }
       }

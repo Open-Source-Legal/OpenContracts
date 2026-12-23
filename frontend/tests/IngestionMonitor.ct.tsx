@@ -322,6 +322,35 @@ test.describe("IngestionMonitor", () => {
     ).toBeVisible();
   });
 
+  test("keeps a row whose names an ethical wall hides", async ({
+    mount,
+    page: pw,
+  }) => {
+    const walled = {
+      ...documentItems[0],
+      title: null,
+      creatorUsername: null,
+      creatorEmail: null,
+      processingError: "Hidden by an ethical wall.",
+    };
+    await mount(
+      <IngestionMonitorTestWrapper
+        mocks={buildMocks({ documents: [walled] })}
+      />
+    );
+
+    const row = pw
+      .getByTestId("documents-table-scroll")
+      .locator("tbody tr")
+      .first();
+    await expect(row).toContainText("Hidden by an ethical wall.", {
+      timeout: 10000,
+    });
+    await expect(row).toContainText("failed");
+    await expect(row.locator("td").nth(0)).toHaveText("—");
+    await expect(row.locator("td").nth(1)).toHaveText("—");
+  });
+
   test("denies access to non-superusers", async ({ mount, page: pw }) => {
     await mount(
       <IngestionMonitorTestWrapper mocks={buildMocks()} superuser={false} />

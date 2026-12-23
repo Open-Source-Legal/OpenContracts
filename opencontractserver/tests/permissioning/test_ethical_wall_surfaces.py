@@ -10,6 +10,7 @@ import json
 import zipfile
 from types import SimpleNamespace
 from typing import Any, ClassVar
+from uuid import uuid4
 
 from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
@@ -17,6 +18,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
 from walls import barriers
 
+from config.graphql.schema import schema
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
 from opencontractserver.annotations.models import (
     Annotation,
@@ -25,6 +27,7 @@ from opencontractserver.annotations.models import (
     Note,
     StructuralAnnotationSet,
 )
+from opencontractserver.constants.document_processing import WALLED_INGESTION_ERROR
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -40,7 +43,17 @@ from opencontractserver.corpuses.services import (
     DocumentLifecycleService,
     FolderDocumentService,
 )
-from opencontractserver.documents.models import Document
+from opencontractserver.document_imports.models import (
+    ChunkedUploadKind,
+    ChunkedUploadSession,
+    ChunkedUploadStatus,
+)
+from opencontractserver.documents.models import (
+    Document,
+    DocumentProcessingStatus,
+    PendingCorpusImport,
+)
+from opencontractserver.documents.services import IngestionAdminService
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.extracts.services import MetadataService
 from opencontractserver.llms.tools.core_tools.multi_corpus import (
@@ -63,7 +76,14 @@ from opencontractserver.tests.permissioning.test_ethical_walls import (
     enforced,
 )
 from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+from opencontractserver.worker_uploads.models import (
+    CorpusAccessToken,
+    UploadStatus,
+    WorkerAccount,
+    WorkerDocumentUpload,
+)
 
 User = get_user_model()
 
@@ -404,6 +424,224 @@ class ModerationTests(EthicalWallCase):
         self.assertEqual(readers(), everyone)
         barriers.screen("Conflict", parties=[self.conflicted], objects=[self.matter])
         self.assertEqual(readers(), everyone - {self.conflicted.pk})
+
+
+INGESTION_LISTS = """
+{
+  adminDocumentIngestion {
+    totalCount
+    items { id title creatorUsername creatorEmail processingStatus processingError }
+  }
+  adminWorkerUploads {
+    totalCount
+    items { corpusId corpusTitle status errorMessage fileName workerAccountName }
+  }
+  adminCorpusImports {
+    totalCount
+    items { corpusId corpusTitle creatorUsername status }
+  }
+  adminBulkImportSessions {
+    totalCount
+    items { kind filename creatorUsername status errorMessage targetCorpusId }
+  }
+}
+"""
+
+
+class IngestionListTests(EthicalWallCase):
+    """Superusers watch the ingestion of every matter, also of a walled one.
+
+    Each list has a row about the matter and one about the other matter.
+    """
+
+    admin: ClassVar[Any]
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        super().setUpTestData()
+        cls.admin = User.objects.create_superuser(username="wall-admin")
+        User.objects.filter(pk=cls.owner.pk).update(email="owner@acme.example")
+        Document.objects.update(
+            processing_status=DocumentProcessingStatus.FAILED,
+            processing_error="Cannot parse Acme.pdf",
+        )
+        # A document in a corpus is a copy. Its original is in the list as well.
+        shown = [cls.document, cls.other_document]
+        Document.objects.exclude(pk__in=[row.pk for row in shown]).exclude(
+            corpus_copies__in=shown
+        ).delete()
+        worker = WorkerAccount.create_with_user(name="Scanner", creator=cls.admin)
+        for matter in (cls.matter, cls.other_matter):
+            token, _key = CorpusAccessToken.create_token(
+                worker_account=worker, corpus=matter
+            )
+            WorkerDocumentUpload.objects.create(
+                corpus=matter,
+                corpus_access_token=token,
+                status=UploadStatus.FAILED,
+                error_message="Cannot parse Acme.pdf",
+                file="uploads/Acme.pdf",
+            )
+            PendingCorpusImport.objects.create(
+                import_run_id=uuid4(), corpus=matter, creator=cls.owner
+            )
+            for kind, name, reference in (
+                (ChunkedUploadKind.ZIP_TO_CORPUS, "corpus_id", str(matter.pk)),
+                (
+                    ChunkedUploadKind.DOCUMENTS_ZIP,
+                    "add_to_corpus_id",
+                    to_global_id("CorpusType", matter.pk),
+                ),
+            ):
+                ChunkedUploadSession.objects.create(
+                    creator=cls.owner,
+                    kind=kind,
+                    filename="Acme.zip",
+                    total_size=1,
+                    chunk_size=1,
+                    total_chunks=1,
+                    status=ChunkedUploadStatus.FAILED,
+                    error_message="Cannot unpack Acme.zip",
+                    metadata={name: reference},
+                )
+
+    def lists(self) -> dict[str, list[dict]]:
+        result = schema.execute_sync(
+            INGESTION_LISTS, context_value=SimpleNamespace(user=self.admin)
+        )
+        assert result.errors is None and result.data is not None, result.errors
+        for page in result.data.values():
+            self.assertEqual(page["totalCount"], len(page["items"]))
+        return {name: page["items"] for name, page in result.data.items()}
+
+    def assert_named(self, lists, *, hidden: int) -> None:
+        """Half of every list is about the matter: those rows, or none, are hidden."""
+        for name, fields in (
+            ("adminDocumentIngestion", ("title", "creatorUsername", "creatorEmail")),
+            ("adminWorkerUploads", ("corpusTitle", "fileName")),
+            ("adminCorpusImports", ("corpusTitle", "creatorUsername")),
+            ("adminBulkImportSessions", ("filename", "creatorUsername")),
+        ):
+            rows = lists[name]
+            for field in fields:
+                with self.subTest(name=name, field=field):
+                    blank = [row for row in rows if row[field] is None]
+                    self.assertEqual(len(blank), len(rows) // 2 * hidden)
+
+    @enforced
+    def test_a_wall_hides_whose_matter_a_row_is_about(self):
+        everything = self.lists()
+        self.assertEqual(
+            {name: len(rows) for name, rows in everything.items()},
+            {
+                "adminDocumentIngestion": 4,
+                "adminWorkerUploads": 2,
+                "adminCorpusImports": 2,
+                "adminBulkImportSessions": 4,
+            },
+        )
+        self.assert_named(everything, hidden=0)
+        self.assertNotIn(WALLED_INGESTION_ERROR, json.dumps(everything))
+
+        barriers.screen("Conflict", parties=[self.admin], objects=[self.matter])
+        lists = self.lists()
+        self.assert_named(lists, hidden=1)
+        for name, field in (
+            ("adminDocumentIngestion", "processingError"),
+            ("adminWorkerUploads", "errorMessage"),
+            ("adminBulkImportSessions", "errorMessage"),
+        ):
+            with self.subTest(name=name):
+                errors = [row[field] for row in lists[name]]
+                self.assertEqual(errors.count(WALLED_INGESTION_ERROR), len(errors) // 2)
+
+        # The rows stay, and say how far they got.
+        for name, field in (
+            ("adminDocumentIngestion", "processingStatus"),
+            ("adminWorkerUploads", "status"),
+            ("adminCorpusImports", "status"),
+            ("adminBulkImportSessions", "status"),
+        ):
+            self.assertEqual(
+                [row[field] for row in lists[name]],
+                [row[field] for row in everything[name]],
+            )
+        walled = [
+            row
+            for rows in lists.values()
+            for row in rows
+            if WALLED_INGESTION_ERROR in row.values()
+            or row.get("corpusId") == self.matter.pk
+        ]
+        self.assertEqual(len(walled), 6)
+        for secret in ("Acme", "Complaint", self.owner.username, "owner@"):
+            self.assertNotIn(secret, json.dumps(walled))
+
+    @enforced
+    def test_a_wall_around_one_document_hides_its_upload(self):
+        WorkerDocumentUpload.objects.filter(corpus=self.matter).update(
+            result_document=self.document
+        )
+        barriers.screen("Conflict", parties=[self.admin], objects=[self.document])
+        lists = self.lists()
+        upload = next(
+            row
+            for row in lists["adminWorkerUploads"]
+            if row["corpusId"] == self.matter.pk
+        )
+        self.assertIsNone(upload["fileName"])
+        self.assertEqual(upload["errorMessage"], WALLED_INGESTION_ERROR)
+        self.assertEqual(upload["corpusTitle"], self.matter.title)
+
+    @enforced
+    def test_an_original_counts_as_walled_only_outside_every_corpus(self):
+        copy, _, _ = self.matter.add_document(
+            document=self.other_document, user=self.owner
+        )
+        barriers.screen("Conflict", parties=[self.admin], objects=[self.matter])
+        original = self.document.source_document_id
+        asked = [self.document.pk, original, self.other_document.pk, copy.pk, None]
+        self.assertEqual(
+            IngestionAdminService.behind_wall(self.admin, Document, asked),
+            {self.document.pk, original, copy.pk},
+        )
+
+    @enforced
+    def test_a_session_is_about_the_corpus_that_its_kind_reads(self):
+        barriers.screen("Conflict", parties=[self.admin], objects=[self.matter])
+        ChunkedUploadSession.objects.update(
+            metadata={
+                "corpus_id": str(self.other_matter.pk),
+                "add_to_corpus_id": str(self.matter.pk),
+            }
+        )
+        named = {
+            row["kind"]: row["filename"]
+            for row in self.lists()["adminBulkImportSessions"]
+        }
+        self.assertEqual(
+            named,
+            {
+                ChunkedUploadKind.ZIP_TO_CORPUS: "Acme.zip",
+                ChunkedUploadKind.DOCUMENTS_ZIP: None,
+            },
+        )
+
+    @enforced
+    def test_a_session_with_an_unreadable_reference_is_listed(self):
+        barriers.screen("Conflict", parties=[self.admin], objects=[self.matter])
+        for metadata in (
+            {},
+            {"corpus_id": "not a corpus", "add_to_corpus_id": ["nor this"]},
+        ):
+            ChunkedUploadSession.objects.update(metadata=metadata)
+            self.assertEqual(len(self.lists()["adminBulkImportSessions"]), 4)
+
+    def test_without_enforcement_nothing_is_hidden_or_looked_up(self):
+        barriers.screen("Conflict", parties=[self.admin], objects=[self.matter])
+        self.assert_named(self.lists(), hidden=0)
+        with self.assertNumQueries(0):
+            IngestionAdminService.behind_wall(self.admin, Corpus, [self.matter.pk])
 
 
 @enforced

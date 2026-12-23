@@ -3,9 +3,14 @@
 Powers the admin "Ingestion Monitor" dashboard. These listings are
 **install-wide** (every user's rows) and gated to superusers — they are a
 diagnostics surface, not a permission-scoped user view, so they deliberately
-do NOT go through ``visible_to_user``. The superuser gate IS the
-authorisation boundary and is enforced in-service (defence-in-depth) so any
-future internal caller cannot bypass it by skipping the resolver gate.
+do NOT go through ``visible_to_user``. The superuser gate decides who gets the
+lists and is enforced in-service (defence-in-depth) so any future internal
+caller cannot bypass it by skipping the resolver gate.
+
+An ethical wall around a superuser does not take rows out of the lists, so
+stuck work stays in view. It takes out what says whose matter a row is about:
+the resolvers ask ``behind_wall`` and leave out titles, file names, owners and
+error texts.
 
 Two subjects live here because both models live in ``documents.models``:
 
@@ -19,12 +24,16 @@ Two subjects live here because both models live in ``documents.models``:
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
+
+from django.db.models import Model
 
 from opencontractserver.constants.document_processing import (
     ADMIN_INGESTION_DEFAULT_PAGE_SIZE,
     ADMIN_INGESTION_MAX_PAGE_SIZE,
 )
+from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 
@@ -38,6 +47,27 @@ _SUPERUSER_ONLY_MSG = "Superuser privileges required."
 
 class IngestionAdminService(BaseService):
     """Install-wide ingestion + corpus-import diagnostics (superuser-only)."""
+
+    @staticmethod
+    def behind_wall(user: Any, model: type[Model], ids: Iterable[Any]) -> set[Any]:
+        """Which of these rows an ethical wall keeps ``user`` from reading.
+
+        A file that is uploaded to a corpus exists twice: the original, which is
+        in no corpus, and the copy in the corpus. The original counts as walled
+        when its copy is.
+        """
+        from opencontractserver.documents.models import Document
+
+        rows = walled_rows(model, user)
+        wanted = {pk for pk in ids if pk}
+        found = set(rows.filter(pk__in=wanted).values_list("pk", flat=True))
+        if model is Document:
+            originals = rows.filter(
+                source_document__in=wanted - found,
+                source_document__path_records__isnull=True,
+            )
+            found.update(originals.values_list("source_document_id", flat=True))
+        return found
 
     @classmethod
     def list_documents(

@@ -67,6 +67,52 @@ test.describe("MentionRendering - Corpus Mentions", () => {
 });
 
 test.describe("MentionRendering - Document Mentions", () => {
+  test("a link without the corpus leads through it for those who may read it", async ({
+    mount,
+    page,
+  }) => {
+    const lease = {
+      id: "1",
+      slug: "lease",
+      title: "Lease 2024",
+      url: "/d/partner/acme/lease",
+    };
+    const component = await mount(
+      <MentionTestWrapper
+        content="[Lease](/d/associate/lease) and [Rent](/d/associate/lease?ann=7&structural=true)"
+        mentionedResources={[
+          { ...lease, type: "document" },
+          {
+            id: "7",
+            type: "annotation",
+            title: "Clause",
+            url: "/d/associate/lease?ann=7&structural=true",
+            rawText: "Rent is due",
+            document: lease,
+          },
+        ]}
+      />
+    );
+
+    const address = page.getByTestId("address");
+    const document = page.getByRole("link", { name: "Lease" });
+    await expect(document).toHaveAttribute("title", "Document: Lease 2024");
+    await document.click();
+    await expect(address).toHaveText("/d/partner/acme/lease");
+    await page.getByRole("link", { name: "Rent" }).click();
+    await expect(address).toHaveText(
+      "/d/partner/acme/lease?ann=7&structural=true"
+    );
+
+    // The server names nothing to a reader who may not open it.
+    await component.update(
+      <MentionTestWrapper content="[Lease](/d/associate/lease)" />
+    );
+    await expect(document).toHaveAttribute("title", "Document: Lease");
+    await document.click();
+    await expect(address).toHaveText("/d/associate/lease");
+  });
+
   test("renders document mention as styled badge", async ({ mount, page }) => {
     await mount(
       <MentionTestWrapper content="Read [@contract.pdf](/d/user/corpus/contract-pdf)" />

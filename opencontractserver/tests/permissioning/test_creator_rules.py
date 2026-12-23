@@ -4,11 +4,13 @@
 anyone else, and most edits can be delegated with an UPDATE grant.
 """
 
+from base64 import b64encode
 from contextlib import contextmanager
 from typing import ClassVar
 
 from django.contrib.auth.models import AnonymousUser
 from django.db.models.signals import pre_save
+from django.test import TestCase
 from walls import barriers
 
 from opencontractserver.corpuses.models import Corpus
@@ -26,6 +28,7 @@ from opencontractserver.users.services.automation_credentials import (
     _management_corpuses,
 )
 from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.image_generation import generate_monogram_logo
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.worker_uploads.models import WorkerAccount
 from opencontractserver.worker_uploads.services import (
@@ -44,6 +47,45 @@ MODERATORS = """
         removeModerator(corpusId: $corpus, userId: $user) { ok message }
     }
 """
+
+
+DESCRIBE = """
+    mutation ($corpus: String!, $icon: String!, $article: ID!) {
+        updateCorpus(id: $corpus, description: "Short", icon: $icon) { ok message }
+        updateCorpusDescription(corpusId: $article, newContent: "# Long") { ok }
+    }
+"""
+
+
+class CorpusDescriptionTests(TestCase):
+    """The article of a corpus is written by its creator. The rest takes UPDATE."""
+
+    def describe(self, user) -> tuple[bool, bool]:
+        corpus = to_global_id("CorpusType", self.corpus.pk)
+        logo, _extension = generate_monogram_logo("Leases")
+        icon = "data:image/png;base64," + b64encode(logo).decode()
+        data = execute_as(user, DESCRIBE, corpus=corpus, icon=icon, article=corpus)
+        self.corpus.refresh_from_db()
+        return data["updateCorpus"]["ok"], data["updateCorpusDescription"]["ok"]
+
+    def setUp(self):
+        self.owner, self.editor, self.reader = (
+            User.objects.create_user(username=name)
+            for name in ("owner", "editor", "reader")
+        )
+        self.corpus = Corpus.objects.create(title="Leases", creator=self.owner)
+        set_permissions_for_obj_to_user(self.editor, self.corpus, [P.READ, P.UPDATE])
+        set_permissions_for_obj_to_user(self.reader, self.corpus, [P.READ])
+
+    def test_update_is_enough_for_the_short_text_and_the_icon(self):
+        self.assertEqual(self.describe(self.reader), (False, False))
+        self.assertFalse(self.corpus.icon)
+
+        self.assertEqual(self.describe(self.editor), (True, False))
+        self.assertEqual(self.corpus.description, "Short")
+        self.assertTrue(self.corpus.icon)
+
+        self.assertEqual(self.describe(self.owner), (True, True))
 
 
 @enforced
