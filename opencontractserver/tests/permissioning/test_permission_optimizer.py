@@ -6,7 +6,7 @@ Tier 1 — per-instance memoization in ``get_users_permissions_for_obj``
 
 Tier 2 — request-scoped ``PermissionQueryOptimizer`` opt-in via the new
 ``request=`` kwarg threaded through ``Manager.user_can`` /
-``obj.user_can`` / ``_default_user_can``. Attached to the request as
+``obj.user_can`` / ``can_access``. Attached to the request as
 ``request._permission_query_optimizer``.
 
 Coverage:
@@ -87,21 +87,9 @@ class PerInstanceMemoizationTestCase(TestCase):
         """Second ``user_can`` on the same instance issues no queries."""
 
         corpus = self._fresh_corpus()
-        # First call warms the cache. Assert a finite query budget so a
-        # regression that makes the cold path explode in queries is still
-        # caught here — without this bound, only the second call's
-        # zero-query assertion below would notice anything had changed.
-        # 6 = current guardian lookup cost (object + group perms, content-
-        # type warm-up, user/anon resolution); update if the path changes.
-        # NOTE: This pin is intentionally exact, not a `<=` bound — a
-        # regression that adds even one extra query should be visible
-        # here. Expect to revisit this number on django-guardian or
-        # Django upgrades (guardian occasionally restructures its
-        # object-permission lookup) and on any refactor of
-        # ``get_users_permissions_for_obj``. If the count grows after an
-        # upgrade and you've verified the new shape is correct, bump the
-        # constant and update this comment with the new query breakdown.
-        with self.assertNumQueries(6):
+        # First call warms the cache. The pin is exact, so that one extra query
+        # shows: the direct and the group grants are read together.
+        with self.assertNumQueries(1):
             self.assertTrue(corpus.user_can(self.reader, PermissionTypes.READ))
         # Second call should be a pure cache hit — no DB.
         with self.assertNumQueries(0):
@@ -140,7 +128,7 @@ class PerInstanceMemoizationTestCase(TestCase):
         # path doesn't short-circuit before reaching the helper.
         anon = AnonymousUser()
         # AnonymousUser hits the fast-path "not authenticated" branch in
-        # _default_user_can and never reaches get_users_permissions_for_obj,
+        # can_access and never reaches get_users_permissions_for_obj,
         # but explicit calls to the helper must still avoid caching.
         get_users_permissions_for_obj(user=anon, instance=corpus)  # type: ignore[arg-type]
         self.assertFalse(hasattr(corpus, INSTANCE_PERMS_CACHE_ATTR))
@@ -174,7 +162,7 @@ class PerInstanceMemoizationTestCase(TestCase):
     def test_cache_returns_defensive_copy(self):
         """Callers can mutate the returned set without poisoning the cache.
 
-        ``_default_user_can``'s CRUD/ALL branch unions ``read_<model>`` into
+        ``can_access``'s CRUD/ALL branch unions ``read_<model>`` into
         ``granted`` locally — if the cache returned the same object, that
         would mutate the cached value.
         """
@@ -1109,7 +1097,7 @@ class MutationInvalidationTestCase(TestCase):
 
 class ManagerAndInstanceRequestPassthroughTestCase(TestCase):
     """The new ``request=`` kwarg on ``Manager.user_can`` and
-    ``obj.user_can`` is plumbed through to ``_default_user_can`` and the
+    ``obj.user_can`` is plumbed through to ``can_access`` and the
     optimizer.
     """
 
@@ -1152,7 +1140,7 @@ class ManagerAndInstanceRequestPassthroughTestCase(TestCase):
 
 
 class DefaultUserCanCoverageTestCase(TestCase):
-    """Direct coverage for the centralized ``_default_user_can`` body.
+    """Direct coverage for the centralized ``can_access`` body.
 
     Pins each permission-type branch (CREATE/UPDATE/EDIT/DELETE/COMMENT/
     PUBLISH/PERMISSION/CRUD/ALL) and each user-resolution path
@@ -1175,9 +1163,9 @@ class DefaultUserCanCoverageTestCase(TestCase):
         )
 
     def _call(self, user, permission, **kwargs):
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
-        return _default_user_can(user, self.corpus, permission, **kwargs)
+        return can_access(user, self.corpus, permission, **kwargs)
 
     def test_none_user_returns_false(self):
         self.assertFalse(self._call(None, PermissionTypes.READ))
@@ -1186,15 +1174,11 @@ class DefaultUserCanCoverageTestCase(TestCase):
         public = Corpus.objects.create(
             title="public_duc", creator=self.creator, is_public=True
         )
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
-        self.assertTrue(
-            _default_user_can(AnonymousUser(), public, PermissionTypes.READ)
-        )
+        self.assertTrue(can_access(AnonymousUser(), public, PermissionTypes.READ))
         # Anonymous + non-READ on public → still False
-        self.assertFalse(
-            _default_user_can(AnonymousUser(), public, PermissionTypes.UPDATE)
-        )
+        self.assertFalse(can_access(AnonymousUser(), public, PermissionTypes.UPDATE))
         # Anonymous + READ on private → False
         self.assertFalse(self._call(AnonymousUser(), PermissionTypes.READ))
 
@@ -1227,17 +1211,17 @@ class DefaultUserCanCoverageTestCase(TestCase):
         public = Corpus.objects.create(
             title="public_for_double", creator=self.creator, is_public=True
         )
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
         self.assertTrue(
-            _default_user_can(
+            can_access(
                 _FakeUnauthUser(),  # type: ignore[arg-type]
                 public,
                 PermissionTypes.READ,
             )
         )
         self.assertFalse(
-            _default_user_can(
+            can_access(
                 _FakeUnauthUser(),  # type: ignore[arg-type]
                 public,
                 PermissionTypes.UPDATE,
@@ -1247,7 +1231,7 @@ class DefaultUserCanCoverageTestCase(TestCase):
         self.assertFalse(self._call(_FakeUnauthUser(), PermissionTypes.READ))
 
     def test_superuser_computed_like_normal_user(self):
-        """There is no superuser short-circuit anymore: ``_default_user_can``
+        """There is no superuser short-circuit anymore: ``can_access``
         computes a superuser exactly like a normal authenticated user.
 
         - On a private object it owns no grants for (``self.corpus`` belongs to
@@ -1279,13 +1263,13 @@ class DefaultUserCanCoverageTestCase(TestCase):
             )
 
         # Public corpus → READ only, like any normal user.
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
         public = Corpus.objects.create(
             title="public_admin", creator=self.creator, is_public=True
         )
-        self.assertTrue(_default_user_can(admin, public, PermissionTypes.READ))
-        self.assertFalse(_default_user_can(admin, public, PermissionTypes.UPDATE))
+        self.assertTrue(can_access(admin, public, PermissionTypes.READ))
+        self.assertFalse(can_access(admin, public, PermissionTypes.UPDATE))
 
         # Corpus the superuser created → full creator surface, via normal path.
         own = Corpus.objects.create(title="admin_own", creator=admin, is_public=False)
@@ -1297,7 +1281,7 @@ class DefaultUserCanCoverageTestCase(TestCase):
             PermissionTypes.ALL,
         ):
             self.assertTrue(
-                _default_user_can(admin, own, perm),
+                can_access(admin, own, perm),
                 f"creator-superuser denied {perm} on its own corpus",
             )
 
@@ -1320,7 +1304,7 @@ class DefaultUserCanCoverageTestCase(TestCase):
         # Re-fetch to drop the per-instance cache populated by setUp,
         # ensuring the cold path is exercised at least once.
         corpus = Corpus.objects.get(pk=self.corpus.pk)
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
         for perm in (
             PermissionTypes.CREATE,
@@ -1333,7 +1317,7 @@ class DefaultUserCanCoverageTestCase(TestCase):
             PermissionTypes.PERMISSION,
         ):
             self.assertTrue(
-                _default_user_can(self.grantee, corpus, perm),
+                can_access(self.grantee, corpus, perm),
                 f"{perm} unexpectedly False",
             )
 
@@ -1343,9 +1327,9 @@ class DefaultUserCanCoverageTestCase(TestCase):
             self.grantee, self.corpus, [PermissionTypes.READ]
         )
         corpus = Corpus.objects.get(pk=self.corpus.pk)
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
-        self.assertFalse(_default_user_can(self.grantee, corpus, PermissionTypes.CRUD))
+        self.assertFalse(can_access(self.grantee, corpus, PermissionTypes.CRUD))
 
         # Grant the missing three → CRUD now passes.
         set_permissions_for_obj_to_user(
@@ -1359,7 +1343,7 @@ class DefaultUserCanCoverageTestCase(TestCase):
             ],
         )
         corpus = Corpus.objects.get(pk=self.corpus.pk)
-        self.assertTrue(_default_user_can(self.grantee, corpus, PermissionTypes.CRUD))
+        self.assertTrue(can_access(self.grantee, corpus, PermissionTypes.CRUD))
 
     def test_all_requires_seven_perms(self):
         # CRUD-only grant is insufficient for ALL.
@@ -1374,9 +1358,9 @@ class DefaultUserCanCoverageTestCase(TestCase):
             ],
         )
         corpus = Corpus.objects.get(pk=self.corpus.pk)
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
-        self.assertFalse(_default_user_can(self.grantee, corpus, PermissionTypes.ALL))
+        self.assertFalse(can_access(self.grantee, corpus, PermissionTypes.ALL))
 
         # Add the remaining COMMENT/PUBLISH/PERMISSION grants.
         set_permissions_for_obj_to_user(
@@ -1393,7 +1377,7 @@ class DefaultUserCanCoverageTestCase(TestCase):
             ],
         )
         corpus = Corpus.objects.get(pk=self.corpus.pk)
-        self.assertTrue(_default_user_can(self.grantee, corpus, PermissionTypes.ALL))
+        self.assertTrue(can_access(self.grantee, corpus, PermissionTypes.ALL))
 
     def test_crud_satisfied_by_public_read_plus_explicit_writes(self):
         """The is_public READ fold-in keeps CRUD passable when a user has
@@ -1413,20 +1397,16 @@ class DefaultUserCanCoverageTestCase(TestCase):
             ],
         )
         public = Corpus.objects.get(pk=public.pk)
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
-        self.assertTrue(_default_user_can(self.grantee, public, PermissionTypes.CRUD))
+        self.assertTrue(can_access(self.grantee, public, PermissionTypes.CRUD))
 
     def test_creator_passes_compound_perms_without_explicit_grants(self):
         """Creator short-circuit applies BEFORE the compound CRUD/ALL check."""
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
-        self.assertTrue(
-            _default_user_can(self.creator, self.corpus, PermissionTypes.CRUD)
-        )
-        self.assertTrue(
-            _default_user_can(self.creator, self.corpus, PermissionTypes.ALL)
-        )
+        self.assertTrue(can_access(self.creator, self.corpus, PermissionTypes.CRUD))
+        self.assertTrue(can_access(self.creator, self.corpus, PermissionTypes.ALL))
 
     def test_unknown_permission_returns_false(self):
         """An unhandled PermissionTypes value falls through to the final
@@ -1438,14 +1418,14 @@ class DefaultUserCanCoverageTestCase(TestCase):
         class _Sentinel:
             value = "made_up_permission"
 
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import can_access
 
         set_permissions_for_obj_to_user(
             self.grantee, self.corpus, [PermissionTypes.READ]
         )
         corpus = Corpus.objects.get(pk=self.corpus.pk)
         self.assertFalse(
-            _default_user_can(
+            can_access(
                 self.grantee,
                 corpus,
                 _Sentinel(),  # type: ignore[arg-type]

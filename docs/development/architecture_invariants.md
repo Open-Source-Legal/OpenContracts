@@ -22,7 +22,7 @@ never inline `visible_to_user`, `user_can`, or
 
 **Scope of mechanical enforcement.** Both the system check and the pytest
 invariant scan **`config/graphql/` only** (recursively, including
-subpackages such as `permissioning/permission_annotator/`). The same rule
+subpackages such as `core/`). The same rule
 is *policy* for the other user-context surfaces — MCP tools
 (`opencontractserver/mcp/`), LLM tools (`opencontractserver/llms/tools/`),
 REST views, and user-context Celery tasks — but those are **not** scanned

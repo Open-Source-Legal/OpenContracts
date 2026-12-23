@@ -3,12 +3,12 @@
 This module is the companion to ``test_authorization_invariants.py``: the
 invariant file pins the ``user_can ↔ visible_to_user`` equivalence under a
 small user matrix, while this file walks the leaf branches of every per-model
-``user_can`` override, every ``QuerySet.visible_to_user`` fallback path, and
-the new ``permission_cache`` machinery. Two motivations:
+``user_can`` override and every ``QuerySet.visible_to_user`` fallback path. Two
+motivations:
 
 1.  Patch-coverage for PR #1663 (the codecov report flagged
-    ``shared/Managers.py``, ``shared/QuerySets.py``, ``permission_cache.py``
-    and ``utils/permissioning.py``).
+    ``shared/Managers.py``, ``shared/QuerySets.py`` and
+    ``utils/permissioning.py``).
 2.  Address the gaps Claude flagged on the same PR:
     - ``created_by_extract`` privacy recursion branch in ``AnnotationManager``
       was untested (only ``created_by_analysis`` was).
@@ -22,7 +22,7 @@ from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.test import SimpleTestCase, TestCase
+from django.test import TestCase
 
 from opencontractserver.annotations.models import (
     Annotation,
@@ -33,109 +33,10 @@ from opencontractserver.annotations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.feedback.models import UserFeedback
-from opencontractserver.shared.permission_cache import (
-    MISS,
-    cached_user_can,
-    permission_cache_scope,
-    store_user_can,
-)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
-
-
-# ---------------------------------------------------------------------------
-# permission_cache.py
-# ---------------------------------------------------------------------------
-
-
-class PermissionCacheMachineryTestCase(SimpleTestCase):
-    """Direct unit tests for the request-scoped permission cache primitives.
-
-    ``permission_cache.py`` is dormant in Phase A (no production caller enters
-    the scope yet), so the invariant test file never touches it. We exercise
-    the API surface here so codecov can see the scope/get/set bodies and a
-    future Phase B activation has a regression guard for the key shape.
-    """
-
-    # 6-tuple matching ``cached_user_can``'s positional signature
-    # (user_id, app_label, model_name, pk, permission, include_group_permissions).
-    # ``store_user_can`` takes the same 6 plus a 7th ``result`` arg; spelling
-    # ``result`` as a kwarg with ``*KEY_ARGS`` confuses mypy (it can't infer
-    # the tuple length), so we wrap a helper instead.
-    KEY_ARGS: tuple[Any, ...] = (
-        42,  # user_id
-        "documents",  # app_label
-        "document",  # model_name
-        7,  # pk
-        "read",  # permission value
-        True,  # include_group_permissions
-    )
-
-    @staticmethod
-    def _store(key: tuple[Any, ...], result: bool) -> None:
-        store_user_can(key[0], key[1], key[2], key[3], key[4], key[5], result)
-
-    def test_cached_user_can_returns_miss_without_scope(self) -> None:
-        """Outside ``permission_cache_scope`` every lookup is a cache MISS."""
-        self.assertIs(cached_user_can(*self.KEY_ARGS), MISS)
-
-    def test_store_is_noop_without_scope(self) -> None:
-        """``store_user_can`` outside a scope must not raise and must not
-        leak state into a later scope."""
-        self._store(self.KEY_ARGS, True)
-        with permission_cache_scope():
-            self.assertIs(cached_user_can(*self.KEY_ARGS), MISS)
-
-    def test_scope_round_trip_hits(self) -> None:
-        """Inside the scope, ``store_user_can`` + ``cached_user_can`` round-trips."""
-        with permission_cache_scope():
-            self.assertIs(cached_user_can(*self.KEY_ARGS), MISS)
-            self._store(self.KEY_ARGS, True)
-            self.assertIs(cached_user_can(*self.KEY_ARGS), True)
-            # Cached ``False`` is a legitimate hit — must not be confused
-            # with the MISS sentinel.
-            other_key: tuple[Any, ...] = (43, "documents", "document", 7, "read", True)
-            self._store(other_key, False)
-            self.assertIs(cached_user_can(*other_key), False)
-
-    def test_scope_does_not_leak_after_exit(self) -> None:
-        """After exiting the scope the ContextVar resets to ``None``."""
-        with permission_cache_scope():
-            self._store(self.KEY_ARGS, True)
-        self.assertIs(cached_user_can(*self.KEY_ARGS), MISS)
-
-    def test_pk_none_is_skipped_on_read_and_write(self) -> None:
-        """Unsaved instances (pk=None) cannot be uniquely keyed — both
-        read and write are no-ops even inside an active scope."""
-        none_key: tuple[Any, ...] = (42, "documents", "document", None, "read", True)
-        with permission_cache_scope():
-            self._store(none_key, True)
-            self.assertIs(cached_user_can(*none_key), MISS)
-
-    def test_nested_scope_uses_fresh_dict(self) -> None:
-        """Nested ``permission_cache_scope`` allocates a fresh empty dict
-        (documented contract — nesting offers no caching benefit yet)."""
-        with permission_cache_scope():
-            self._store(self.KEY_ARGS, True)
-            self.assertIs(cached_user_can(*self.KEY_ARGS), True)
-            with permission_cache_scope():
-                # Inner scope is a fresh empty dict.
-                self.assertIs(cached_user_can(*self.KEY_ARGS), MISS)
-                self._store(self.KEY_ARGS, False)
-                self.assertIs(cached_user_can(*self.KEY_ARGS), False)
-            # Outer scope's value is restored on inner exit.
-            self.assertIs(cached_user_can(*self.KEY_ARGS), True)
-
-    def test_include_group_permissions_is_part_of_key(self) -> None:
-        """Flipping ``include_group_permissions`` MUST be a distinct cache key."""
-        with permission_cache_scope():
-            store_user_can(42, "documents", "document", 7, "read", True, True)
-            self.assertIs(
-                cached_user_can(42, "documents", "document", 7, "read", False),
-                MISS,
-            )
 
 
 # ---------------------------------------------------------------------------

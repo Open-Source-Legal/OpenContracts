@@ -13,12 +13,6 @@ Permission Model:
 
 Formula: Effective Permission = MIN(source_doc_perm, target_doc_perm, corpus_perm)
 
-Performance Note:
-The ``_get_visible_document_ids`` and ``_get_visible_corpus_ids`` helpers
-support request-level caching via the ``request`` parameter to prevent N+1
-queries when resolving relationship counts for multiple documents in a
-single request.
-
 Migrated from ``documents/query_optimizer.py`` as Phase 4 of the
 service-layer centralization roadmap — see
 docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
@@ -38,6 +32,7 @@ from django.db.models import (
     When,
 )
 
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
 
 if TYPE_CHECKING:
@@ -67,15 +62,19 @@ class DocumentRelationshipService(BaseService):
         )
 
     @classmethod
-    def _readable_relationships(cls, user, request, include_historical):
+    def _readable_relationships(cls, user, include_historical):
         """Lists, lookups and counts require both endpoints in the same scope."""
-        from opencontractserver.documents.models import DocumentRelationship
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.documents.models import Document, DocumentRelationship
         from opencontractserver.shared.services.authorization.corpuses import (
             covered_by_row_corpus,
         )
+        from opencontractserver.shared.services.authorization.standard import (
+            readable_rows,
+        )
 
-        documents = cls._get_visible_document_ids(user, request=request)
-        corpuses = cls._get_visible_corpus_ids(user, request=request)
+        documents = readable_rows(Document, user)
+        corpuses = readable_rows(Corpus, user)
         rows = DocumentRelationship.objects.filter(
             Q(corpus__isnull=True) | Q(corpus_id__in=corpuses),
             Q(source_document_id__in=documents)
@@ -84,11 +83,6 @@ class DocumentRelationshipService(BaseService):
             | covered_by_row_corpus(user, "target_document_id"),
         )
         return rows if include_historical else cls.current_endpoints(rows)
-
-    # Cache key prefixes for request-level caching
-    _VISIBLE_DOC_IDS_CACHE_KEY = "_doc_rel_visible_doc_ids"
-    _VISIBLE_CORPUS_IDS_CACHE_KEY = "_doc_rel_visible_corpus_ids"
-    _RELATIONSHIP_COUNTS_CACHE_KEY = "_doc_rel_counts"
 
     @classmethod
     def get_relationship_counts_by_document(
@@ -117,14 +111,12 @@ class DocumentRelationshipService(BaseService):
                 provided, the result is cached on the request keyed by
                 (user, corpus_id) so repeated resolvers share the work.
         """
-        cache_obj_key = (
-            f"{cls._RELATIONSHIP_COUNTS_CACHE_KEY}_"
-            f"{getattr(user, 'id', None)}_{corpus_id if corpus_id else 'all'}_{include_historical}"
-        )
-        if request is not None and hasattr(request, cache_obj_key):
-            return getattr(request, cache_obj_key)
+        memo = request_memo(request, "relationship counts by document")
+        key = (getattr(user, "id", None), corpus_id or None, include_historical)
+        if key in memo:
+            return memo[key]
 
-        qs = cls._readable_relationships(user, request, include_historical)
+        qs = cls._readable_relationships(user, include_historical)
         if corpus_id:
             qs = qs.filter(corpus_id=corpus_id)
 
@@ -144,82 +136,8 @@ class DocumentRelationshipService(BaseService):
 
         # Materialise to a plain dict so callers can ``.get(key, 0)`` without
         # accidentally mutating the defaultdict.
-        result = dict(counts)
-        if request is not None:
-            setattr(request, cache_obj_key, result)
-        return result
-
-    @classmethod
-    def _get_visible_document_ids(
-        cls, user, *, request: Optional[Any] = None
-    ) -> QuerySet:
-        """
-        Get a queryset of document IDs visible to user, suitable for use as
-        a SQL subquery via ``__in``.
-
-        Args:
-            user: The requesting user
-            request: Optional request object for request-level caching.
-                     When provided, the queryset is cached on the request to
-                     avoid rebuilding it multiple times in the same request.
-
-        Returns:
-            QuerySet of visible document IDs (values queryset)
-        """
-        from opencontractserver.documents.models import Document
-
-        # Try to use cached value from request
-        if request is not None:
-            cache_key = f"{cls._VISIBLE_DOC_IDS_CACHE_KEY}_{user.id}"
-            if hasattr(request, cache_key):
-                return getattr(request, cache_key)
-
-        # Return a lazy values queryset — Django will embed this as a SQL
-        # subquery when used with ``__in``, avoiding materialisation into
-        # Python memory.
-        visible_qs = Document.objects.visible_to_user(user).values("id")
-
-        # Cache on request if available
-        if request is not None:
-            cache_key = f"{cls._VISIBLE_DOC_IDS_CACHE_KEY}_{user.id}"
-            setattr(request, cache_key, visible_qs)
-
-        return visible_qs
-
-    @classmethod
-    def _get_visible_corpus_ids(
-        cls, user, *, request: Optional[Any] = None
-    ) -> QuerySet:
-        """
-        Get a queryset of corpus IDs visible to user, suitable for use as
-        a SQL subquery via ``__in``.
-
-        Args:
-            user: The requesting user
-            request: Optional request object for request-level caching.
-                     When provided, the queryset is cached on the request to
-                     avoid rebuilding it multiple times in the same request.
-
-        Returns:
-            QuerySet of visible corpus IDs (values queryset)
-        """
-        from opencontractserver.corpuses.models import Corpus
-
-        # Try to use cached value from request
-        if request is not None:
-            cache_key = f"{cls._VISIBLE_CORPUS_IDS_CACHE_KEY}_{user.id}"
-            if hasattr(request, cache_key):
-                return getattr(request, cache_key)
-
-        # Return a lazy values queryset for SQL subquery usage
-        visible_qs = Corpus.objects.visible_to_user(user).values("id")
-
-        # Cache on request if available
-        if request is not None:
-            cache_key = f"{cls._VISIBLE_CORPUS_IDS_CACHE_KEY}_{user.id}"
-            setattr(request, cache_key, visible_qs)
-
-        return visible_qs
+        memo[key] = dict(counts)
+        return memo[key]
 
     @classmethod
     def get_visible_relationships(
@@ -250,7 +168,7 @@ class DocumentRelationshipService(BaseService):
         Returns:
             QuerySet of DocumentRelationship objects with eager loading
         """
-        queryset = cls._readable_relationships(user, request, include_historical)
+        queryset = cls._readable_relationships(user, include_historical)
 
         # Apply additional filters
         if source_document_id:
@@ -420,7 +338,7 @@ class DocumentRelationshipService(BaseService):
 
         if perm_enum == PermissionTypes.READ:
             return (
-                cls._readable_relationships(user, request, True)
+                cls._readable_relationships(user, True)
                 .filter(pk=doc_relationship.pk)
                 .exists()
             )

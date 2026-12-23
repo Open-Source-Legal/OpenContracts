@@ -148,29 +148,11 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
     if prefetched is None:
         prefetched = getattr(self, "_prefetched_annotations", None)
 
-    if prefetched is not None:
-        annotations = list(prefetched)
-    else:
-        from opencontractserver.annotations.services import AnnotationService
+    if prefetched is None:
+        # The connection applies READ and the same filters in SQL.
+        return self.doc_annotations.all()
 
-        optimizer_kwargs = {
-            "document_id": self.id,
-            "user": getattr(info.context, "user", None),
-            "context": info.context,
-        }
-
-        structural = kwargs.get("structural")
-        if structural is not None:
-            optimizer_kwargs["structural"] = structural
-
-        corpus_pk = kwargs.get("corpus_id")
-        if corpus_pk is not None:
-            optimizer_kwargs["corpus_id"] = int(corpus_pk)
-
-        annotations = list(
-            AnnotationService.get_document_annotations(**optimizer_kwargs)
-        )
-
+    annotations = list(prefetched)
     if not annotations:
         return self.doc_annotations.none()
 

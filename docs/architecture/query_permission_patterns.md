@@ -244,12 +244,15 @@ Use `CorpusDocumentService.get_corpus_documents` or `BaseService.filter_visible(
 [The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `standard.readable` for ordinary queryset predicates. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
 
 ### Request-Level Caching
+Anything else an access check remembers for one request goes in
+`opencontractserver/shared/request_memo.py::request_memo`.
+
 `ConversationService` and other Tier-1 services cache corpus and document
 visibility subqueries per request to avoid repeated permission checks.
 
 ### Two-Tier `user_can` Caching (issue #1640)
 Authorization checks via the centralized `Manager.user_can` / `obj.user_can` /
-`_default_user_can` API are cached at two layers so repeated checks within a
+`can_access` API are cached at two layers so repeated checks within a
 single request collapse to one DB hit:
 
 - **Tier 1 — Per-instance memoization.** `get_users_permissions_for_obj`
@@ -272,7 +275,7 @@ this hook — callers must invalidate manually via
 
 Implementation: `opencontractserver/utils/permission_optimizer.py`,
 `opencontractserver/utils/permissioning.py:get_users_permissions_for_obj`,
-`opencontractserver/utils/permissioning.py:_default_user_can`.
+`opencontractserver/shared/services/authorization/standard.py::can_access`.
 
 Tests: `opencontractserver/tests/permissioning/test_permission_optimizer.py`.
 
@@ -321,7 +324,7 @@ slip through either:
 The allowlist
 (`opencontractserver.shared.architecture_audit.ALLOWED_FILES`) is empty.
 Every `config/graphql/` module is scanned (recursively, including
-subpackages such as `permissioning/permission_annotator/`) — `filters.py`
+subpackages such as `core/`) — `filters.py`
 no longer needs an entry because its only remaining references to forbidden
 identifiers are inside comments (which the AST scanner already ignores).
 

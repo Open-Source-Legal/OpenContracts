@@ -123,7 +123,7 @@ class BaseVisibilityManager(UserCanMixin, Manager[_ModelT, QuerySet[Any, Any]]):
     boolean as ``self.visible_to_user(user).filter(pk=instance.pk).exists()``.
     Per-model subclasses SHOULD override and add model-specific rules (e.g.
     structural read-only, annotation privacy) before delegating back to
-    ``_default_user_can`` for the default branch.
+    ``can_access`` for the default branch.
     """
 
     def visible_to_user(
@@ -315,7 +315,7 @@ class DocumentManager(BaseVisibilityManager):
     creation time via ``is_public`` auto-propagation
     (``Corpus.add_document`` / ``Corpus._propagate_public_status_to_documents``),
     so the public-corpus auto-inheritance is handled by
-    ``_default_user_can``'s public-READ branch without needing
+    ``can_access``'s public-READ branch without needing
     additional joins. Mirrors ``DocumentQuerySet.visible_to_user``
     (``shared/QuerySets.py``).
     """

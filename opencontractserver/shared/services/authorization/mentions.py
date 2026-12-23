@@ -4,6 +4,7 @@ from django.db.models import Q
 from walls.shortcuts import get_objects_for_user
 
 from . import ethical_walls
+from .standard import readable_rows
 
 
 def _writable(user, model):
@@ -40,7 +41,7 @@ def mentionable_documents(user):
         return Q(pk__in=paths.filter(corpus__in=corpuses).values("document_id"))
 
     standalone = ~Q(pk__in=paths.values("document_id"))
-    readable_parent = in_corpuses(Corpus.objects.visible_to_user(user))
+    readable_parent = in_corpuses(readable_rows(Corpus, user))
     allowed = (
         Q(creator=user)
         | Q(pk__in=_writable(user, Document))

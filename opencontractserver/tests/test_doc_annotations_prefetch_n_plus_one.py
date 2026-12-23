@@ -378,7 +378,7 @@ class DocTypeLabelsBadgeNPlusOneTests(BaseFixtureTestCase):
                 f"Anonymous-user lookup fired {anon_username_lookups} times "
                 "for a single document-list request. Expected at most 1 "
                 "(cached on info.context._anon_user_id). Check "
-                "config/graphql/permissioning/permission_annotator/mixins.py."
+                "config/graphql/core/permissions.py."
             ),
         )
 

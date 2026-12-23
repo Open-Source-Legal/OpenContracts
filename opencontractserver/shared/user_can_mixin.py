@@ -22,7 +22,7 @@ Two mixins, two signatures:
 
 Also exports :func:`resolve_user_for_user_can` — the shared int/str-id →
 ``User`` resolver used by every per-model ``user_can`` override and by the
-``_default_user_can`` body. Centralising it here removes the ~40 lines of
+``can_access`` body. Centralising it here removes the ~40 lines of
 duplicated resolution boilerplate that previously lived in every manager
 (see Claude review on PR #1663) and ensures the int/str/None/AnonymousUser
 contract stays consistent across surfaces.
@@ -54,7 +54,7 @@ def resolve_user_for_user_can(user_val: Any) -> Any | None:
 
     Resolution rules — must match the legacy duplicated bodies in
     ``AnnotationManager.user_can``, ``NoteManager.user_can``,
-    ``RelationshipManager.user_can`` and ``_default_user_can``:
+    ``RelationshipManager.user_can`` and ``can_access``:
 
     - ``None`` → ``None`` (caller maps to ``False``).
     - ``int`` / ``str`` → ``User.objects.get(id=user_val)``; both
@@ -105,7 +105,7 @@ class UserCanMixin:
     """Delegating ``user_can(user, instance, permission)`` for managers/querysets.
 
     The actual authorization body lives in
-    ``opencontractserver.utils.permissioning._default_user_can``; we import
+    ``shared/services/authorization/standard.py::can_access``; we import
     it lazily inside the method to avoid pulling that module — which calls
     ``get_user_model()`` at import time via the GraphQL middleware — into
     the early ``shared.Models`` ⇄ ``users.models`` startup chain.
@@ -128,9 +128,11 @@ class UserCanMixin:
         include_group_permissions: bool = True,
         request: Any = None,
     ) -> bool:
-        from opencontractserver.utils.permissioning import _default_user_can
+        from opencontractserver.shared.services.authorization.standard import (
+            can_access,
+        )
 
-        return _default_user_can(
+        return can_access(
             user,
             instance,
             permission,

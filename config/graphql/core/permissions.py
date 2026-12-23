@@ -12,17 +12,20 @@ from typing import TYPE_CHECKING, Any
 
 import strawberry
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 
 from config.graphql.core.pages import listed_with
-from config.graphql.permissioning.permission_annotator.middleware import (
-    get_permissions_for_user_on_model_in_app,
+from opencontractserver.shared.grant_cache import (
+    GrantSnapshot,
+    model_permission_grants,
 )
-from opencontractserver.shared.grant_cache import GrantSnapshot
 from opencontractserver.shared.prefetch_attrs import (
     load_permission_prefetches,
     permission_prefetch,
 )
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.labels import (
     shown_label_sets,
 )
@@ -67,12 +70,23 @@ def get_anonymous_user_id(info: Any) -> int | None:
     return anon_id
 
 
-def _permission_annotations(info: Any) -> dict[str, Any]:
-    """The per-request actor/model permission-metadata cache.
+def get_permissions_for_user_on_model_in_app(
+    app_name: str, model_name: str, user: Any
+) -> dict[str, Any]:
+    """Names of the model's permissions by ID, and whether ``user`` may publish any."""
+    if not user:
+        return {"this_model_permission_id_map": {}, "can_publish": False}
+    model_type = ContentType.objects.get_by_natural_key(app_name, model_name)
+    names = Permission.objects.filter(content_type=model_type)
+    return {
+        "this_model_permission_id_map": dict(names.values_list("id", "codename")),
+        "can_publish": f"{app_name}.publish_{model_name}"
+        in model_permission_grants(user),
+    }
 
-    graphene's ``PermissionAnnotatingMiddleware`` created this attribute on
-    the request; the strawberry stack creates it lazily here.
-    """
+
+def _permission_annotations(info: Any) -> dict[str, Any]:
+    """The per-request actor/model permission-metadata cache."""
     annotations = getattr(info.context, "permission_annotations", None)
     if annotations is None:
         annotations = {}
@@ -103,11 +117,10 @@ def _annotations_for_model(info: Any, instance: Any) -> dict[str, Any]:
 def is_shown_label_set(label_set: Any, info: Any) -> bool:
     """Whether a public corpus shows ``label_set``. One query for all of a request."""
     user = info.context.user
-    shown = _permission_annotations(info)
-    key = f"shown_label_sets:{user.id}"
-    if key not in shown:
-        shown[key] = set(shown_label_sets(user))
-    return label_set.pk in shown[key]
+    memo = request_memo(info.context, "label sets of public corpuses")
+    if user.id not in memo:
+        memo[user.id] = set(shown_label_sets(user))
+    return label_set.pk in memo[user.id]
 
 
 def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
@@ -182,15 +195,6 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
                 this_model_permission_id_map = model_permissions.get(
                     "this_model_permission_id_map", {}
                 )
-                # ``get_permissions_for_user_on_model_in_app`` returns this
-                # flag under ``"can_publish"`` — the ``"can_publish_model_type"``
-                # key it was read under here never existed, permanently
-                # dead-ending the ``publish_{model_name}`` grant below.
-                # Pre-existing since the graphene era (see
-                # config.graphql.permissioning.permission_annotator.mixins,
-                # same typo), not a migration regression; fixed here since
-                # the migration is the first place with test coverage
-                # exercising this branch.
                 can_publish_model_type = model_permissions.get("can_publish", False)
 
                 # Grants are loaded once for all the rows listed with this one,

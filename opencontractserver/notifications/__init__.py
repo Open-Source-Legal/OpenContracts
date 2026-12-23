@@ -5,9 +5,7 @@ This app uses a deliberately simpler ownership model than other domain
 apps: a :class:`~opencontractserver.notifications.models.Notification`
 belongs to exactly one ``recipient`` (the user who should see it), and
 that field alone determines visibility. No object-permission rows are created,
-and the app does **not** inherit
-:class:`~config.graphql.permissioning.permission_annotator.mixins.AnnotatePermissionsForReadMixin`
-or any other per-object permission machinery.
+and the GraphQL type has no per-object permission fields.
 
 This divergence is intentional and described in ``CLAUDE.md`` under
 "Permission System". Typing this package preserves that design in the
