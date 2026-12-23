@@ -120,10 +120,10 @@ per row. Rows loaded through `config/graphql/core/pages.py::as_page` answer
 such a field together, on the first row that asks. Connections do this on their
 own; a plain list field has to return `as_page(queryset)`.
 
-- **Foreign keys** through `resolve_visible_fk` are already answered per page.
-  A type with its own `get_node` takes part only if it registers with
-  `batch_fk=True`, which declares that `get_node` and `get_queryset` apply the
-  same rule.
+- **Foreign keys** through `resolve_visible_fk` and **`myPermissions`** are
+  already answered per page. A type with its own `get_node` takes part only if
+  it registers with `batch_fk=True`, which declares that `get_node` and
+  `get_queryset` apply the same rule.
 - **Anything else** (a count, the viewer's vote) goes through
   `answer_for_page(row, info, field, load)`. `load` receives all rows and must
   apply the same visibility rule as the single-row query it replaces.

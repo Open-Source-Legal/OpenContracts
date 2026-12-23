@@ -10,9 +10,8 @@ from django.db.models import Manager, Model, Prefetch, Q, QuerySet
 
 from opencontractserver.constants.search import DIM_TO_FIELD_MAP
 from opencontractserver.shared.prefetch_attrs import (
+    permission_prefetches,
     track_permission_prefetches,
-    user_group_perm_attr,
-    user_perm_attr,
 )
 from opencontractserver.shared.QuerySets import (
     AnnotationQuerySet,
@@ -61,32 +60,9 @@ def _apply_document_prefetches(
     queryset = queryset.select_related("creator", "user_lock", "parent")
 
     if user and not user.is_anonymous:
-        from opencontractserver.documents.models import (
-            DocumentGroupObjectPermission,
-            DocumentUserObjectPermission,
-        )
+        from opencontractserver.documents.models import Document
 
-        # Pass the queryset (not ``list(...)``) so Django emits a SQL subquery
-        # — async-safe; ``list(...)`` would raise SynchronousOnlyOperation.
-        user_group_ids = user.groups.values_list("id", flat=True)
-
-        queryset = queryset.prefetch_related(
-            Prefetch(
-                "documentuserobjectpermission_set",
-                queryset=DocumentUserObjectPermission.objects.filter(
-                    user_id=user.id
-                ).select_related("permission"),
-                to_attr=user_perm_attr(user.id),
-            ),
-            Prefetch(
-                "documentgroupobjectpermission_set",
-                queryset=DocumentGroupObjectPermission.objects.filter(
-                    group_id__in=user_group_ids
-                ).select_related("permission"),
-                to_attr=user_group_perm_attr(user.id),
-            ),
-        )
-
+        queryset = queryset.prefetch_related(*permission_prefetches(Document, user))
         queryset = track_permission_prefetches(queryset, user.id)
 
     if not lightweight or with_doc_label_annotations:

@@ -5,6 +5,7 @@ import pickle
 import weakref
 from types import SimpleNamespace
 
+from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
@@ -30,9 +31,22 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.prefetch_attrs import (
+    load_permission_prefetches,
+    permission_prefetch,
+)
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+
+CORPUS_LIST = """
+  query ($first: Int) {
+    corpuses(first: $first, orderBy: "title") {
+      edges { node { title myPermissions labelSet { title } } }
+    }
+  }
+"""
 
 THREAD = """
   query ($id: ID!) {
@@ -42,6 +56,7 @@ THREAD = """
         creator { id }
         agentConfiguration { name }
         parentMessage { content }
+        myPermissions
       }
     }
   }
@@ -65,6 +80,69 @@ class QueryCounter(TestCase):
                 result = client.execute(query, variables=variables)
             self.assertNotIn("errors", result)
         return result["data"], len(captured)
+
+
+class CorpusListTests(QueryCounter):
+    """Rows of one page that the reader may see, use and open to different degrees."""
+
+    owner: User
+    reader: User
+    direct: Corpus
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(username="owner", password="x")
+        cls.reader = User.objects.create_user(username="reader", password="x")
+        group = Group.objects.create(name="associates")
+        cls.reader.groups.add(group)
+
+        def corpus(title, **kwargs):
+            labels = LabelSet.objects.create(
+                title=f"{title} labels",
+                creator=cls.owner,
+                is_public=kwargs.pop("open_labels", False),
+            )
+            return Corpus.objects.create(
+                title=title, creator=cls.owner, label_set=labels, **kwargs
+            )
+
+        cls.direct = corpus("a direct", open_labels=True)
+        assign_perm("read_corpus", cls.reader, cls.direct)
+        assign_perm("update_corpus", cls.reader, cls.direct)
+        assign_perm("read_corpus", group, corpus("b by group"))
+        corpus("c public", is_public=True, open_labels=True)
+        for number in range(5):
+            corpus(f"d filler {number}", is_public=True)
+        corpus("e hidden", open_labels=True)
+
+    def test_each_row_keeps_its_own_permissions_and_label_set(self):
+        data, _ = self.execute(CORPUS_LIST, self.reader, first=20)
+        rows = {
+            edge["node"]["title"]: (
+                sorted(edge["node"]["myPermissions"]),
+                edge["node"]["labelSet"],
+            )
+            for edge in data["corpuses"]["edges"]
+        }
+
+        self.assertNotIn("e hidden", rows)
+        self.assertEqual(
+            rows["a direct"],
+            (["read_corpus", "update_corpus"], {"title": "a direct labels"}),
+        )
+        # Reading a corpus does not reveal a label set that is not shared.
+        self.assertEqual(rows["b by group"], (["read_corpus"], None))
+        self.assertEqual(
+            rows["c public"], (["read_corpus"], {"title": "c public labels"})
+        )
+
+    def test_a_longer_page_takes_no_more_queries(self):
+        for user in (self.reader, AnonymousUser()):
+            with self.subTest(user=str(user)):
+                _, short = self.execute(CORPUS_LIST, user, first=2)
+                data, long = self.execute(CORPUS_LIST, user, first=6)
+                self.assertEqual(len(data["corpuses"]["edges"]), 6)
+                self.assertEqual(long, short)
 
 
 class ThreadTests(QueryCounter):
@@ -185,6 +263,25 @@ class AnnotationCardTests(QueryCounter):
                 {"title": f"Corpus {number}", "labelSet": {"title": f"Set {number}"}},
             )
         self.assertEqual(long, short)
+
+
+class PermissionPrefetchTests(TestCase):
+    def test_a_revoked_grant_is_read_again(self):
+        owner = User.objects.create_user(username="owner", password="x")
+        reader = User.objects.create_user(username="reader", password="x")
+        rows = [Corpus.objects.create(title=t, creator=owner) for t in "ab"]
+        for row in rows:
+            set_permissions_for_obj_to_user(reader, row, [PermissionTypes.READ])
+
+        load_permission_prefetches(rows, reader)
+        with self.assertNumQueries(0):
+            load_permission_prefetches(rows, reader)
+        set_permissions_for_obj_to_user(reader, rows[0], [])
+        load_permission_prefetches(rows, reader)
+
+        self.assertEqual(
+            [len(permission_prefetch(row, reader.pk)) for row in rows], [0, 1]
+        )
 
 
 class ForeignKeyTests(TestCase):
