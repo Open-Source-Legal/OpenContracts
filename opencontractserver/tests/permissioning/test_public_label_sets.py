@@ -134,7 +134,7 @@ class PublicLabelSetTests(TestCase):
                 data = execute_as(
                     self.reader,
                     """{ corpuses { edges { node { labelSet { myPermissions } } } }
-                         labelsets { edges { node { myPermissions } } } }""",
+                         labelsets { edges { node { title myPermissions } } } }""",
                 )
             for shown in (
                 [
@@ -142,7 +142,12 @@ class PublicLabelSetTests(TestCase):
                     for edge in data["corpuses"]["edges"]
                     if (label_set := edge["node"]["labelSet"])
                 ],
-                [edge["node"] for edge in data["labelsets"]["edges"]],
+                # A fresh database also holds the install-wide default set.
+                [
+                    {"myPermissions": edge["node"]["myPermissions"]}
+                    for edge in data["labelsets"]["edges"]
+                    if edge["node"]["title"] in ("Clauses", "More")
+                ],
             ):
                 self.assertEqual(
                     shown, [{"myPermissions": ["read_labelset"]}] * expected
