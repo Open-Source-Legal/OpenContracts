@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.apps import apps
 from django.db.models import Model, Q, QuerySet
 from walls import barriers
 
@@ -124,24 +125,85 @@ def scope_walled(user: Any, row: Model, **lookups: str) -> bool:
     return not rows.filter(scope_fence(user, **lookups)).exists()
 
 
+# Rows that keep rights of their own (their creator, grants, a public flag) though
+# they are about a matter, and the lookups from the row to that matter.
+_ABOUT_A_MATTER = {
+    "agents.AgentActionResult": {"corpus": "corpus_action__corpus"},
+    "analyzer.Analysis": {"corpus": "analyzed_corpus"},
+    "conversations.ChatMessage": {
+        "corpus": "conversation__chat_with_corpus",
+        "document": "conversation__chat_with_document",
+    },
+    "badges.Badge": {"corpus": "corpus"},
+    "conversations.Conversation": {
+        "corpus": "chat_with_corpus",
+        "document": "chat_with_document",
+    },
+    "conversations.ModerationAction": {
+        "corpus": "conversation__chat_with_corpus",
+        "document": "conversation__chat_with_document",
+    },
+    "corpuses.Artifact": {"corpus": "corpus"},
+    "corpuses.CorpusAction": {"corpus": "corpus"},
+    "corpuses.CorpusActionExecution": {"corpus": "corpus", "document": "document"},
+    "documents.DocumentAnalysisRow": {"document": "document"},
+    "extracts.Column": {"corpus": "fieldset__corpus"},
+    "extracts.Datacell": {"corpus": "extract__corpus", "document": "document"},
+    "extracts.Extract": {"corpus": "corpus"},
+    "extracts.Fieldset": {"corpus": "corpus"},
+    "feedback.UserFeedback": {
+        "corpus": "commented_annotation__corpus",
+        "document": "commented_annotation__document",
+    },
+}
+
+
+# Runs that may have no corpus: (their corpus, their documents).
+_RUNS = {
+    "analyzer.Analysis": ("analyzed_corpus", "analyzed_documents"),
+    "extracts.Extract": ("corpus", "documents"),
+}
+
+
 def register_cascades() -> None:
     """Declare which parents pass their walls on to which children.
 
-    A wall around a corpus also covers the documents filed in it (current,
-    undeleted paths), so screening someone from a matter screens them from
-    its documents without listing each one. Everything keyed off document or
-    corpus READ (annotations, notes, threads) follows from that.
+    A wall around a corpus also covers the documents filed in it, so screening
+    someone from a matter screens them from its documents without listing each
+    one. Trash and earlier versions count: a document ID belongs to one corpus
+    for good. Everything keyed off document or corpus READ (annotations, notes,
+    threads) follows from that. What people made about the matter with rights of
+    its own is listed above.
+
+    A run without a corpus is about its documents, so a wall around one of them
+    closes it. In a corpus the wall covers that document's results only.
     """
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document, DocumentPath
 
     def documents_in(corpus_pks: Any) -> Q:
         return Q(
-            pk__in=DocumentPath.objects.filter(
-                corpus_id__in=corpus_pks,
-                is_current=True,
-                is_deleted=False,
-            ).values("document_id")
+            pk__in=DocumentPath.objects.filter(corpus_id__in=corpus_pks).values(
+                "document_id"
+            )
         )
 
+    def run_about(model: type[Model], corpus: str, documents: str) -> Any:
+        def runs(document_pks: Any) -> Q:
+            about = model._base_manager.filter(**{f"{documents}__in": document_pks})
+            return Q(**{f"{corpus}__isnull": True, "pk__in": about.values("pk")})
+
+        return runs
+
     barriers.register_cascade(Document, Corpus, via=documents_in)
+    parents: dict[str, type[Model]] = {"corpus": Corpus, "document": Document}
+    for label, lookups in _ABOUT_A_MATTER.items():
+        for parent, lookup in lookups.items():
+            barriers.register_cascade(
+                apps.get_model(label), parents[parent], via=lookup
+            )
+    for label, (corpus, documents) in _RUNS.items():
+        model = apps.get_model(label)
+        barriers.register_cascade(
+            model, Document, via=run_about(model, corpus, documents)
+        )

@@ -184,9 +184,8 @@ def import_annotations(
         # individual annotations. The annotation visibility/permission model
         # is derived from doc + corpus (+ structural flag, creator,
         # analysis/extract privacy) — see:
-        #   * AnnotationQuerySet.visible_to_user (shared/QuerySets.py)
+        #   * shared/services/authorization/annotations.py
         #   * AnnotationService._compute_effective_permissions
-        #   * AnnotationManager.user_can (special-cases annotations)
         # None of those consult AnnotationUserObjectPermission rows, so
         # writing ~14 DB ops per annotation here is dead work. Locked in
         # by ``test_no_per_annotation_guardian_rows_are_required`` in

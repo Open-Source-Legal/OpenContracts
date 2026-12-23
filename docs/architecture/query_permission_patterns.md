@@ -170,22 +170,26 @@ currently a no-op.
 
 ## Tier-0 primitives (internal foundation)
 
-`visible_to_user(user)` and `user_can(user, instance, permission)` live on
-managers/querysets. They are the source of truth for "can this user see / do
-this?", but they are **not** the recommended entry point for application code.
-They power `BaseService.*` and per-app service methods.
+`visible_to_user(user)` (lists) and `user_can(user, instance, permission)`
+(single objects) live on managers and querysets. They are **not** the entry point
+for application code: they power `BaseService.*` and the per-app services.
 
-| Model | Implementation | File |
-|-------|---------------|------|
-| Corpus | `PermissionedTreeQuerySet.visible_to_user` | `opencontractserver/shared/QuerySets.py` |
-| Document | `DocumentQuerySet.visible_to_user` / `BaseVisibilityManager.visible_to_user` | `opencontractserver/shared/QuerySets.py`, `opencontractserver/shared/Managers.py` |
-| Annotation / Note / Relationship | `*QuerySet.visible_to_user` | `opencontractserver/shared/QuerySets.py` |
-| UserFeedback | `UserFeedbackQuerySet.visible_to_user` | `opencontractserver/shared/QuerySets.py` |
-| Fallback | `PermissionQuerySet.visible_to_user` | `opencontractserver/shared/QuerySets.py` |
+Neither holds a rule. Both ask the model's policy, so a list and a check cannot
+disagree. `opencontractserver/shared/services/authorization/policies.py` has one
+entry for each model with a rule of its own, in words and in code. All others
+follow `STANDARD`.
 
-The single-object check is `Model.objects.user_can(user, obj, permission)` /
-`obj.user_can(user, permission)` — paired with `visible_to_user` and pinned to
-agree by `opencontractserver/tests/permissioning/test_authorization_invariants.py`.
+**To add a model:** give it a manager based on `BaseVisibilityManager`. If creator,
+grants and public flag do not describe who may see it, add an entry to `POLICIES`
+and a row to `build_rows` in `tests/permissioning/test_policies.py`, which then
+checks the list against the check for every kind of user. Do not override the two
+methods (`tests/architecture/test_policy_ownership.py`).
+
+**To find out why someone has access or not:**
+`python manage.py explain_access <account> <app.Model> <pk> [action]`, or
+`authorization/explain.py::explain_access` in code. The account is a username or a
+user ID. Most refused changes are logged by ID (`authorization/__init__.py::log_denial`),
+which gives the arguments. Refused reads, and refusals inside some services, are not.
 
 ## Per-app service inventory (Tier 1)
 

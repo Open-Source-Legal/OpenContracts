@@ -27,7 +27,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from opencontractserver.shared.services.authorization import is_readable
+from opencontractserver.shared.services.authorization import (
+    is_readable,
+    log_denial,
+)
 from opencontractserver.shared.services.conventions import get_for_user_or_none
 
 logger = logging.getLogger(__name__)
@@ -260,6 +263,7 @@ class BaseService:
         """
         if BaseService.user_has(instance, user, permission, request=request):
             return ""
+        log_denial(user, instance, permission)
         if error_message is not None:
             return error_message
         # ``permission`` is typically a PermissionTypes enum, but fall back to

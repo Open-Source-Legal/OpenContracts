@@ -512,23 +512,11 @@ class CorpusActionType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _visible_corpus_action_rows(queryset, info):
-    """Actions and executions expose their non-null parent corpus."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.shared.services.base import BaseService
-
-    return visible_model_queryset(queryset, info).filter(
-        corpus__in=BaseService.filter_visible(
-            Corpus, info.context.user, request=info.context
-        )
-    )
-
-
 register_type(
     "CorpusActionType",
     CorpusActionType,
     model=CorpusAction,
-    get_queryset=_visible_corpus_action_rows,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -741,11 +729,23 @@ class CorpusActionExecutionType(Node):
         )
 
 
+def _executions_in_readable_corpuses(queryset, info):
+    """An execution can be shared on its own, but the API also shows its corpus."""
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.shared.services.base import BaseService
+
+    return visible_model_queryset(queryset, info).filter(
+        corpus__in=BaseService.filter_visible(
+            Corpus, info.context.user, request=info.context
+        )
+    )
+
+
 register_type(
     "CorpusActionExecutionType",
     CorpusActionExecutionType,
     model=CorpusActionExecution,
-    get_queryset=_visible_corpus_action_rows,
+    get_queryset=_executions_in_readable_corpuses,
 )
 
 
@@ -1226,18 +1226,11 @@ class CorpusActionTemplateType(Node):
     )
 
 
-def _get_queryset_CorpusActionTemplateType(queryset, info):
-    # Templates are a system catalog for authenticated users.
-    if not getattr(info.context.user, "is_authenticated", False):
-        return queryset.none()
-    return queryset
-
-
 register_type(
     "CorpusActionTemplateType",
     CorpusActionTemplateType,
     model=CorpusActionTemplate,
-    get_queryset=_get_queryset_CorpusActionTemplateType,
+    get_queryset=visible_model_queryset,
 )
 
 

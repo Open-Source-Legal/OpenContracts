@@ -21,59 +21,11 @@ from django.db.models import Q
 from django.utils.text import slugify
 
 from opencontractserver.research.constants import DEFAULT_MAX_STEPS_FALLBACK
-from opencontractserver.shared.Managers import BaseVisibilityManager
+from opencontractserver.shared.Managers import PermissionManager
 from opencontractserver.shared.Models import BaseOCModel
-from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import JobStatus
 
 User = get_user_model()
-
-
-class ResearchReportQuerySet(models.QuerySet):
-    """Creator-only visibility for v1, while the creator can read the sources.
-
-    A future v2 will widen this to ``creator OR explicit object-permission grant``
-    intersected with corpus visibility — the manager shape mirrors
-    :class:`opencontractserver.agents.models.AgentActionResultManager` so
-    that widening is a localised change.
-    """
-
-    def visible_to_user(self, user, lightweight: bool = False):
-        from opencontractserver.shared.services.authorization.discovery import (
-            personal_reports,
-        )
-
-        return personal_reports(self, user)
-
-
-class ResearchReportManager(BaseVisibilityManager):
-    """Manager exposing ``visible_to_user`` via the queryset above."""
-
-    def get_queryset(self) -> ResearchReportQuerySet:
-        return ResearchReportQuerySet(self.model, using=self._db)
-
-    def visible_to_user(
-        self,
-        user=None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ) -> ResearchReportQuerySet:
-        return self.get_queryset().visible_to_user(user, lightweight=lightweight)
-
-    def user_can(
-        self,
-        user,
-        instance,
-        permission,
-        *,
-        include_group_permissions: bool = True,
-        request=None,
-    ) -> bool:
-        """The creator has every right to a report they can open. Nobody else has any."""
-        actor = resolve_user_for_user_can(user)
-        if actor is None:
-            return False
-        return self.visible_to_user(actor).filter(pk=instance.pk).exists()
 
 
 class ResearchReport(BaseOCModel):
@@ -260,7 +212,7 @@ class ResearchReport(BaseOCModel):
         ),
     )
 
-    objects = ResearchReportManager()  # type: ignore[misc]
+    objects = PermissionManager()  # type: ignore[misc]
 
     class Meta:
         ordering = ["-created"]

@@ -15,9 +15,6 @@ from django.utils import timezone
 
 from opencontractserver.shared.Managers import BaseVisibilityManager
 
-if TYPE_CHECKING:
-    from django.contrib.auth.models import AbstractBaseUser
-
 
 class CorpusActionExecutionQuerySet(models.QuerySet):
     """Optimized querysets for action trail queries."""
@@ -132,27 +129,11 @@ class CorpusActionExecutionManager(BaseVisibilityManager):
     def recent(self, hours: int = 24) -> CorpusActionExecutionQuerySet:
         return self.get_queryset().recent(hours)
 
-    def visible_to_user(
-        self,
-        user: AbstractBaseUser | None = None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ) -> CorpusActionExecutionQuerySet:
-        """
-        Override to return our custom QuerySet type while preserving permission
-        logic.
-
-        This allows chaining: .visible_to_user(user).for_corpus(id).pending()
-
-        ``lightweight`` and ``with_doc_label_annotations`` are forwarded to
-        ``BaseVisibilityManager`` for signature parity but have no effect on
-        this model (no heavy prefetches involved).
-        """
-        # Get the base filtered queryset from parent
-        base_qs = super().visible_to_user(user, lightweight=lightweight)
-        # If base_qs is already our custom QuerySet type, return it directly
-        # to avoid creating a subquery with pk__in
-        if isinstance(base_qs, CorpusActionExecutionQuerySet):
-            return base_qs
-        # Otherwise, re-apply through our custom queryset to enable custom methods
-        return self.get_queryset().filter(pk__in=base_qs.values("pk"))
+    if TYPE_CHECKING:
+        # The inherited method, typed so that the methods above can follow it.
+        def visible_to_user(
+            self,
+            user: Any = None,
+            lightweight: bool = False,
+            with_doc_label_annotations: bool = False,
+        ) -> CorpusActionExecutionQuerySet: ...

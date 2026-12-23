@@ -112,6 +112,23 @@ def agent_results(rows, user):
     ).distinct()
 
 
+def corpus_folders(rows, user):
+    """Folders are part of their corpus, whoever created them."""
+    from opencontractserver.corpuses.models import Corpus
+
+    from .standard import readable_rows
+
+    return rows.filter(corpus__in=readable_rows(Corpus, user))
+
+
+def visible_accounts(rows, user):
+    """One's own account and the public profiles, unless they are deactivated."""
+    visible = Q(is_profile_public=True)
+    if getattr(user, "is_authenticated", False):
+        visible |= Q(pk=user.pk)
+    return rows.filter(visible, is_active=True)
+
+
 def profiles(user, corpus_id, include_self, write_codenames):
     """Private profiles require a shared corpus with direct contribution rights."""
     from django.contrib.auth import get_user_model

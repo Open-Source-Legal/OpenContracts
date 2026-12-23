@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 
 
 def resolve_user_for_user_can(user_val: Any) -> Any | None:
-    """Normalise the ``user`` argument that every ``user_can`` override accepts.
+    """Normalise the ``user`` argument that ``user_can`` accepts.
 
     Returns:
         ``None`` when the caller passed ``None`` or an int/str id that doesn't
@@ -52,18 +52,13 @@ def resolve_user_for_user_can(user_val: Any) -> Any | None:
         to ``False``). Otherwise returns the resolved ``User`` instance (or
         ``AnonymousUser`` when that was passed in verbatim).
 
-    Resolution rules — must match the legacy duplicated bodies in
-    ``AnnotationManager.user_can``, ``NoteManager.user_can``,
-    ``RelationshipManager.user_can`` and ``can_access``:
+    Resolution rules:
 
     - ``None`` → ``None`` (caller maps to ``False``).
     - ``int`` / ``str`` → ``User.objects.get(id=user_val)``; both
       ``DoesNotExist`` and ``ValueError`` (raised when the str isn't a
       valid PK — e.g. ``""``, a GraphQL global id, or an arbitrary
-      label) → ``None``. The legacy duplicated bodies caught
-      ``DoesNotExist`` only and would propagate ``ValueError``; the
-      unified contract treats both as a deny so callers can stay
-      try-free.
+      label) → ``None``, so callers can stay try-free.
     - Anything else (a ``User``, ``AnonymousUser``, or duck-typed user) →
       returned as-is.
 
@@ -128,11 +123,9 @@ class UserCanMixin:
         include_group_permissions: bool = True,
         request: Any = None,
     ) -> bool:
-        from opencontractserver.shared.services.authorization.standard import (
-            can_access,
-        )
+        from opencontractserver.shared.services.authorization.policies import can
 
-        return can_access(
+        return can(
             user,
             instance,
             permission,
@@ -168,15 +161,13 @@ class PermissionStateMixin:
 class InstanceUserCanMixin(PermissionStateMixin):
     """Ergonomic ``self.user_can(user, permission)`` delegate for model classes.
 
-    Routes through ``type(self)._default_manager.user_can`` so per-model
-    overrides live in the Manager / QuerySet (a single source of truth)
-    rather than getting duplicated on every model class.
+    Routes through ``type(self)._default_manager.user_can``, which asks the
+    model's policy (``shared/services/authorization/policies.py``).
 
     Hard contract: the model's ``_default_manager`` MUST implement
     ``user_can`` (typically by inheriting ``UserCanMixin`` —
     ``BaseVisibilityManager`` and ``PermissionedTreeQuerySet`` both do).
-    If the guard below fires, override ``user_can`` on the specific model
-    or fix the manager — never paper over the ``AttributeError``.
+    If the guard below fires, fix the manager.
     """
 
     # Out-of-band signal-suppression flag (NOT a DB field). The signal
@@ -214,8 +205,7 @@ class InstanceUserCanMixin(PermissionStateMixin):
             raise TypeError(
                 f"{type(self).__name__}._default_manager "
                 f"({type(manager).__name__}) does not implement user_can(). "
-                "Override user_can() on the model or ensure the manager "
-                "extends BaseVisibilityManager / UserCanMixin."
+                "Ensure the manager extends BaseVisibilityManager / UserCanMixin."
             )
         return manager.user_can(
             user,
