@@ -7,10 +7,11 @@ from types import SimpleNamespace
 
 from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from graphql import OperationType
+from walls import barriers
 from walls.shortcuts import assign_perm
 
 from config.graphql.core.pages import answer_for_page, as_page, listed_with
@@ -388,6 +389,31 @@ class DiscussionFeedTests(QueryCounter):
             ],
             [("shown", "open"), (None, "open"), (None, None), ("mine", None)]
             + [(None, None)],
+        )
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_walled_matter_disappears_from_both_lists(self):
+        matter = Corpus.objects.create(
+            title="Matter", creator=self.owner, is_public=True
+        )
+        for title, corpus in (("open", self.corpus), ("walled", matter)):
+            thread = self.thread(title, messages=2, corpus=corpus)
+            self.notify(thread, thread.chat_messages.first())
+        barriers.screen("Conflict", parties=[self.reader], objects=[matter])
+
+        threads, _ = self.nodes(CONVERSATION_LIST, "conversations", 20)
+        notifications, _ = self.nodes(NOTIFICATIONS, "notifications", 20)
+
+        self.assertEqual(
+            [(node["title"], node["chatMessages"]["totalCount"]) for node in threads],
+            [("open", 2)],
+        )
+        self.assertEqual(
+            [node["conversation"] for node in reversed(notifications)],
+            [{"title": "open"}, None],
+        )
+        self.assertEqual(
+            [bool(node["message"]) for node in reversed(notifications)], [True, False]
         )
 
     def notify(self, thread, message):
