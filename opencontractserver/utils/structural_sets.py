@@ -20,6 +20,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from django.db import transaction
+
 from opencontractserver.annotations.models import (
     Annotation,
     Relationship,
@@ -30,6 +32,7 @@ from opencontractserver.documents.models import Document
 logger = logging.getLogger(__name__)
 
 
+@transaction.atomic
 def create_structural_annotation_set(
     document: Document,
     user: Any,
@@ -49,7 +52,9 @@ def create_structural_annotation_set(
     Idempotent: a document that already has a structural set, or that has no
     structural annotations, is a no-op (returns the existing set or ``None``).
     ``get_or_create`` on the content hash tolerates retry scenarios where the
-    set was created but the document link was not saved.
+    set already exists. The migration is one transaction: a process killed half
+    way would otherwise leave some rows in the set, and the re-parse would add
+    all of them again.
 
     Args:
         document: The ``Document`` whose structural annotations should migrate.
