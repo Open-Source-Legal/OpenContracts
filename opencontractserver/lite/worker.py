@@ -83,7 +83,9 @@ def start_embedded_worker() -> threading.Thread | None:
         # process. A child publishes into its own copy of the in-memory
         # broker, so its tasks would never reach this worker, and it outlives
         # the server. Run the scheduler on a thread of this process instead.
-        EmbeddedService(app, thread=True).start()
+        # It has to be told which scheduler: its own default ignores the setting
+        # and keeps a file in the working directory, which may be read-only.
+        EmbeddedService(app, thread=True, scheduler_cls=app.conf.beat_scheduler).start()
 
         def stop() -> None:
             # Python waits for the pool's threads before it exits. Without this

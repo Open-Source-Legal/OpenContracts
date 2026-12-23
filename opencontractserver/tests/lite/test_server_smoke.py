@@ -7,8 +7,10 @@ in-process worker to parse and embed it, search it, and receive the
 """
 
 import asyncio
+import contextlib
 import json
 import re
+import sqlite3
 import sys
 import tempfile
 import time
@@ -20,6 +22,7 @@ from typing import Any
 from django.test import SimpleTestCase
 
 from config.websocket.middleware import WS_AUTH_SUBPROTOCOL
+from opencontractserver.constants.lite import LITE_DATABASE_FILENAME
 from opencontractserver.tests.lite import requires_sqlite
 from opencontractserver.tests.lite.server import (
     PROCESSING_TIMEOUT_SECONDS,
@@ -158,6 +161,17 @@ class LiteServerSmokeTests(SimpleTestCase):
             _BEAT_TIMEOUT_SECONDS,
             "run a periodic task",
         )
+        # The schedule is the one in the database, which the Django admin edits.
+        with contextlib.closing(
+            sqlite3.connect(self.server.data_dir / LITE_DATABASE_FILENAME)
+        ) as db:
+            names = {
+                name.rpartition(".")[2]
+                for (name,) in db.execute(
+                    "SELECT task FROM django_celery_beat_periodictask"
+                )
+            }
+        self.assertIn(scheduled, names)
 
     def test_server_is_a_single_process(self):
         pid = self.server.process.pid

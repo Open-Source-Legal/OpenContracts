@@ -158,7 +158,9 @@ class EmbeddedWorkerTests(SimpleTestCase):
         # Beat runs on a thread here. The worker's own beat option would fork
         # a child whose in-memory broker this worker never sees.
         self.assertNotIn("beat", kwargs)
-        beat.assert_called_once_with(app, thread=True)
+        beat.assert_called_once_with(
+            app, thread=True, scheduler_cls=settings.CELERY_BEAT_SCHEDULER
+        )
         beat.return_value.start.assert_called_once_with()
         self.assertEqual(kwargs["queues"], lite_worker.routed_queues(app))
 
