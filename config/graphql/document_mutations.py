@@ -63,6 +63,7 @@ from opencontractserver.document_imports.services import (
     import_document_for_user,
     import_documents_zip_for_user,
 )
+from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document, DocumentPath, IngestionSource
 from opencontractserver.documents.services import DocumentVersionService
 from opencontractserver.extracts.services import ExtractService
@@ -703,21 +704,24 @@ def _mutate_DeleteMultipleDocuments(payload_cls, root, info, **kwargs):
     @login_required
     def mutate(root, info, document_ids_to_delete) -> DeleteMultipleDocuments:
         try:
-            document_pks = list(
-                map(
-                    lambda label_id: from_global_id(label_id)[1], document_ids_to_delete
-                )
+            document_pks = {
+                from_global_id(document_id)[1] for document_id in document_ids_to_delete
+            }
+            deleted = DocumentService.delete_documents(info.context.user, document_pks)
+            ok = deleted == len(document_pks)
+            message = (
+                "Success"
+                if ok
+                else f"Deleted {deleted} of {len(document_pks)} documents. The others "
+                "were not found, are locked, are filed in a corpus, or you may not "
+                "delete them."
             )
-            documents = Document.objects.filter(
-                pk__in=document_pks, creator=info.context.user
-            )
-            documents.delete()
-            ok = True
-            message = "Success"
 
-        except Exception as e:
+        except Exception:
+            # The exception text can name documents and folders of other people.
+            logger.exception("Failed to delete documents")
             ok = False
-            message = f"Delete failed due to error: {e}"
+            message = "Delete failed due to error: the documents could not be deleted."
 
         return DeleteMultipleDocuments(ok=ok, message=message)
 

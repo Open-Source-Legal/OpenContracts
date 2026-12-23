@@ -27,6 +27,10 @@ from opencontractserver.corpuses.services import (
     FolderCRUDService,
 )
 from opencontractserver.documents.models import Document
+from opencontractserver.enrichment.services import EnrichmentService
+from opencontractserver.enrichment.services.authority_permissions import (
+    LLM_TIER_DENIED,
+)
 from opencontractserver.llms.tools.core_tools.documents import delete_document
 from opencontractserver.llms.tools.pydantic_ai_tools import (
     PydanticAIDependencies,
@@ -253,7 +257,10 @@ class ToolTargetTests(TransactionTestCase):
             "document_id": document.pk if document else None,
         }
         tool = PydanticAIToolFactory.create_tool(
-            core, inject_params=build_inject_params_for_context(core, **context)
+            core,
+            inject_params=build_inject_params_for_context(
+                core, **context, run_scope=scope
+            ),
         )
         deps = PydanticAIDependencies(
             **context, skip_approval_gate=True, run_scope=scope
@@ -277,6 +284,40 @@ class ToolTargetTests(TransactionTestCase):
         self.call("lock_thread", self.user, arguments)
         elsewhere.refresh_from_db()
         self.assertTrue(elsewhere.is_locked)
+
+    def test_an_administrator_does_not_lend_the_llm_tier_to_someone_elses_action(self):
+        """A run acts as whoever triggered it, on the words of its installer."""
+        admin = User.objects.create_superuser(username="librarian", password="x")
+        grant(admin, self.corpus, [P.CRUD])
+        self.corpus.add_document(
+            document=Document.objects.create(title="Doc", creator=self.user),
+            user=self.user,
+        )
+        analyzer = EnrichmentService.get_or_create_analyzer(admin.pk)
+        asked = {
+            "discover_authorities": {"use_llm": True},
+            "start_analysis": {
+                "analyzer_id": analyzer.pk,
+                "analysis_input_data": {"use_llm": True},
+            },
+        }
+        module = "opencontractserver.llms.tools.core_tools.extracts_and_analyzers"
+        for name, arguments in asked.items():
+            for installer in (self.user, admin):
+                scope = RunScope(self.corpus.pk, installer.pk, admin.pk)
+                with (
+                    self.subTest(tool=name, installer=installer.username),
+                    patch.object(
+                        EnrichmentService, "discover", return_value={}
+                    ) as discover,
+                    patch(
+                        f"{module}.process_analyzer", return_value=Analysis(pk=1)
+                    ) as analyze,
+                ):
+                    answer = self.call(name, admin, arguments, scope=scope)
+                    ran = discover.called or analyze.called
+                    self.assertIs(ran, installer == admin)
+                    self.assertIs(LLM_TIER_DENIED in str(answer), installer != admin)
 
     def test_links_stay_in_the_corpus_of_the_run(self):
         elsewhere = Corpus.objects.create(title="B", creator=self.user)
@@ -671,6 +712,46 @@ class ActionAgentTests(TestCase):
 
 
 class TrashTests(TestCase):
+    def test_every_way_to_trash_a_document_takes_delete_on_the_corpus(self):
+        owner = User.objects.create_user(username="owner")
+        editor = User.objects.create_user(username="editor")
+        corpus = Corpus.objects.create(title="Deals", creator=owner)
+        document = corpus.add_document(
+            document=Document.objects.create(title="Doc", creator=owner), user=owner
+        )[0]
+
+        def with_its_folder():
+            folder = CorpusFolder.objects.get_or_create(
+                name="A", corpus=corpus, creator=owner
+            )[0]
+            document.path_records.update(folder=folder)
+            return FolderCRUDService.delete_folder(
+                editor, folder, move_children_to_parent=False
+            )[0]
+
+        ways = {
+            "alone": lambda: DocumentLifecycleService.soft_delete_document(
+                editor, document, corpus
+            )[0],
+            "one": lambda: CorpusDocumentService.remove_document_from_corpus(
+                editor, document, corpus
+            )[0],
+            "several": lambda: CorpusDocumentService.remove_documents_from_corpus(
+                editor, [document.pk], corpus
+            )[0],
+            "all": lambda: DocumentLifecycleService.empty_corpus(editor, corpus)[0],
+            "folder": with_its_folder,
+        }
+        trashed = document.path_records.filter(is_current=True, is_deleted=True)
+        for name, trash in ways.items():
+            with self.subTest(way=name):
+                grant(editor, corpus, [P.READ, P.UPDATE])
+                self.assertFalse(trash())
+                self.assertFalse(trashed.exists())
+                grant(editor, corpus, [P.READ, P.DELETE])
+                self.assertTrue(trash())
+                DocumentLifecycleService.restore_document(owner, trashed.get())
+
     def test_every_way_to_trash_a_document_unpublishes_it(self):
         owner = User.objects.create_user(username="owner")
         corpus = Corpus.objects.create(title="Public", creator=owner, is_public=True)

@@ -1,13 +1,14 @@
 """Agent tools for corpus reference enrichment.
 
 Two-phase, CAML-style: ``scan`` (read-only inventory) then
-``apply`` (approval-gated write). ``corpus_id`` and ``creator_id`` are injected
-from the agent context and hidden from the LLM.
+``apply`` (approval-gated write). ``corpus_id``, ``creator_id`` and ``run_scope``
+are injected from the agent context and hidden from the LLM.
 """
 
 from __future__ import annotations
 
 from opencontractserver.enrichment import constants as C
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 
 from ._helpers import _db_sync_to_async
 
@@ -94,6 +95,7 @@ def discover_authorities(
     creator_id: int,
     max_documents: int | None = None,
     use_llm: bool = False,
+    run_scope: RunScope | None = None,
 ) -> dict:
     """Open-vocabulary authority inventory (read-only).
 
@@ -116,7 +118,18 @@ def discover_authorities(
     external LLM provider; do not use on confidential documents without
     appropriate consent.
     """
+    from django.contrib.auth import get_user_model
+
     from opencontractserver.enrichment.services import EnrichmentService
+    from opencontractserver.enrichment.services.authority_permissions import (
+        LLM_TIER_DENIED,
+        may_use_llm_tier,
+    )
+
+    user = get_user_model().objects.get(pk=creator_id)
+    if not may_use_llm_tier(user, use_llm, run_scope):
+        # Not a PermissionError: the model can call again without the extra pass.
+        raise ValueError(f"{LLM_TIER_DENIED} Call again with use_llm=False.")
 
     return EnrichmentService().discover(
         corpus_id=corpus_id,
@@ -243,12 +256,14 @@ async def adiscover_authorities(
     creator_id: int,
     max_documents: int | None = None,
     use_llm: bool = False,
+    run_scope: RunScope | None = None,
 ) -> dict:
     return await _db_sync_to_async(discover_authorities)(
         corpus_id=corpus_id,
         creator_id=creator_id,
         max_documents=max_documents,
         use_llm=use_llm,
+        run_scope=run_scope,
     )
 
 

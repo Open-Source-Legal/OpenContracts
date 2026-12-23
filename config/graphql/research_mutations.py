@@ -206,16 +206,16 @@ def _mutate_CancelResearchReport(payload_cls, root, info, id):
     pk = _decode_global_pk(id)
     if pk is None:
         return payload_cls(ok=False, message="Research report not found.", obj=None)
-    report = BaseService.get_or_none(
-        ResearchReport, pk, info.context.user, request=info.context
-    )
+    user = info.context.user
+    report = ResearchReportService.get_to_cancel(user, pk)
     if report is None:
         return payload_cls(ok=False, message="Research report not found.", obj=None)
-    try:
-        ResearchReportService.request_cancel(info.context.user, report)
-    except PermissionError as exc:
-        return payload_cls(ok=False, message=str(exc), obj=report)
-    return payload_cls(ok=True, message="Cancel requested.", obj=report)
+    ResearchReportService.request_cancel(user, report)
+    return payload_cls(
+        ok=True,
+        message="Cancel requested.",
+        obj=BaseService.get_or_none(ResearchReport, pk, user, request=info.context),
+    )
 
 
 def m_cancel_research_report(

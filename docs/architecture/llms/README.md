@@ -1566,6 +1566,7 @@ Use the `a`-prefixed async versions defined in `opencontractserver/llms/tools/co
 The wrapper has a deliberate fault-tolerance contract:
 
 - **Operational exceptions** (network errors, parsing errors, missing data, etc.) are caught and returned to the LLM as an error string. This lets the model recover or apologise gracefully instead of crashing the conversation.
+- **Stopping a run** — a tool that raises `AgentRunStopped` (`llms/exceptions.py`) ends the run, and the exception reaches the caller of `chat()`. Deep research uses it for cancelled runs.
 - **Security exceptions** — specifically `PermissionError` and `ToolConfirmationRequired` — propagate to the consumer. The agent stops; the user sees an approval prompt or an auth error. Tools should raise these explicitly when access is denied or confirmation is needed.
 
 #### Framework Selection

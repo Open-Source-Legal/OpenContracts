@@ -13,6 +13,7 @@ from rest_framework.test import APIRequestFactory
 
 from oc_extract.models import GroundedSpan
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.analyzer.views import AnalysisCallbackView
 from opencontractserver.annotations.models import (
     SPAN_LABEL,
@@ -24,9 +25,28 @@ from opencontractserver.corpuses.models import (
     CorpusAction,
     CorpusActionTrigger,
 )
+from opencontractserver.corpuses.services.intelligence_setup import (
+    CorpusIntelligenceSetupService,
+)
 from opencontractserver.documents.models import Document
+from opencontractserver.enrichment.services import EnrichmentService
+from opencontractserver.enrichment.services.authority_permissions import (
+    LLM_TIER_DENIED,
+)
+from opencontractserver.enrichment.services.crawl_authorities_service import (
+    CrawlAuthoritiesService,
+)
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.llms.tools.core_tools.corpus_references import (
+    discover_authorities,
+)
+from opencontractserver.llms.tools.core_tools.extracts_and_analyzers import (
+    start_analysis,
+)
 from opencontractserver.shared.decorators import doc_analyzer_task
+from opencontractserver.shared.services.authorization.corpus_actions import (
+    triggered_actions,
+)
 from opencontractserver.tasks.corpus_tasks import process_corpus_action
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.tests.helpers import execute_as
@@ -63,6 +83,11 @@ UPDATE_COLUMN = """
         updateColumn(id: $column, taskName: $task) { ok message }
     }
 """
+SWITCH_ACTION = """
+    mutation ($id: ID!, $disabled: Boolean) {
+        updateCorpusAction(id: $id, disabled: $disabled) { ok message }
+    }
+"""
 ITERATE = """
     mutation ($extract: ID!, $overrides: GenericScalar) {
         createExtractIteration(
@@ -90,8 +115,13 @@ class RunCase(TestCase):
             document=self.text_document("Lease"), user=self.owner
         )[0]
         set_permissions_for_obj_to_user(self.reader, self.corpus, [P.READ])
+        # Public, as the installation's own analyzers are.
         self.analyzer = Analyzer.objects.create(
-            id="labels", description="", task_name="tasks.label", creator=self.owner
+            id="labels",
+            description="",
+            task_name="tasks.label",
+            creator=self.owner,
+            is_public=True,
         )
 
     def text_document(self, title):
@@ -127,6 +157,143 @@ class StartAnalysisTests(RunCase):
         set_permissions_for_obj_to_user(self.reader, corpus, [P.READ, P.UPDATE])
         for targets in ({"corpus": corpus}, {"corpus": corpus, "document": document}):
             self.assertTrue(self.start(self.reader, **targets))
+
+    def test_the_analyzer_must_be_readable_and_switched_on(self):
+        set_permissions_for_obj_to_user(self.reader, self.corpus, [P.READ, P.UPDATE])
+        Analyzer.objects.filter(pk=self.analyzer.pk).update(is_public=False)
+        self.assertFalse(self.start(self.reader, corpus=self.corpus))
+        set_permissions_for_obj_to_user(self.reader, self.analyzer, [P.READ])
+        self.assertTrue(self.start(self.reader, corpus=self.corpus))
+        Analyzer.objects.filter(pk=self.analyzer.pk).update(disabled=True)
+        for user in (self.reader, self.owner):
+            self.assertFalse(self.start(user, corpus=self.corpus))
+
+    def test_the_llm_tier_takes_an_authority_administrator_on_every_surface(self):
+        analyzer = EnrichmentService.get_or_create_analyzer(self.owner.pk)
+        admin = User.objects.create_superuser(username="librarian", password="x")
+        set_permissions_for_obj_to_user(admin, self.corpus, [P.READ, P.UPDATE])
+        options = {"use_llm": True, "corpus_id": 1, "doc_id": 2, "max_tokens": 5}
+
+        def service(user):
+            return AnalysisLifecycleService.start_document_analysis(
+                user,
+                analyzer_pk=analyzer.pk,
+                corpus_pk=self.corpus.pk,
+                analysis_input_data=options,
+            ).ok
+
+        def tool(user):
+            return start_analysis(
+                corpus_id=self.corpus.pk,
+                analyzer_id=analyzer.pk,
+                user_id=user.pk,
+                analysis_input_data=options,
+            )
+
+        started = Analysis(pk=1, status=JobStatus.QUEUED.value)
+        for name, start in {
+            "opencontractserver.tasks.corpus_tasks": service,
+            "opencontractserver.llms.tools.core_tools.extracts_and_analyzers": tool,
+        }.items():
+            with (
+                self.subTest(surface=start.__name__),
+                patch(f"{name}.process_analyzer", return_value=started) as run,
+            ):
+                if start is tool:
+                    with self.assertRaisesMessage(ValueError, LLM_TIER_DENIED):
+                        start(self.owner)
+                else:
+                    self.assertFalse(start(self.owner))
+                run.assert_not_called()
+                self.assertTrue(start(admin))
+                # The run's own scope never comes from the caller's options.
+                self.assertEqual(
+                    run.call_args.kwargs["analysis_input_data"],
+                    {"use_llm": True, "max_tokens": 5},
+                )
+
+        with self.assertRaisesMessage(ValueError, LLM_TIER_DENIED):
+            discover_authorities(
+                corpus_id=self.corpus.pk, creator_id=self.owner.pk, use_llm=True
+            )
+
+    def test_input_that_is_not_an_object_is_refused(self):
+        # GraphQL's generic scalar lets any JSON value through.
+        not_an_object: Any = ["use_llm"]
+        result = AnalysisLifecycleService.start_document_analysis(
+            self.owner,
+            analyzer_pk=self.analyzer.pk,
+            corpus_pk=self.corpus.pk,
+            analysis_input_data=not_an_object,
+        )
+        self.assertFalse(result.ok)
+        self.assertIn("must be an object", result.error)
+
+    def test_an_action_on_a_disabled_analyzer_is_skipped_and_can_be_switched_off(self):
+        action = CorpusAction.objects.create(
+            name="Label",
+            corpus=self.corpus,
+            analyzer=self.analyzer,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=self.owner,
+        )
+
+        def triggered():
+            return list(triggered_actions(self.corpus.pk, action.trigger))
+
+        def switch(**fields):
+            action_id = to_global_id("CorpusActionType", action.pk)
+            data = execute_as(self.owner, SWITCH_ACTION, id=action_id, **fields)
+            return data["updateCorpusAction"]["ok"]
+
+        self.assertEqual(triggered(), [action])
+        Analyzer.objects.filter(pk=self.analyzer.pk).update(disabled=True)
+        with self.assertLogs(
+            "opencontractserver.shared.services.authorization.corpus_actions", "INFO"
+        ) as logs:
+            self.assertEqual(triggered(), [])
+        self.assertIn(f"CorpusAction {action.pk} skipped", logs.output[0])
+
+        self.assertTrue(switch(disabled=True))
+        action.refresh_from_db()
+        self.assertTrue(action.disabled)
+        self.assertFalse(switch(disabled=False))
+        Analyzer.objects.filter(pk=self.analyzer.pk).update(disabled=False)
+        self.assertTrue(switch(disabled=False))
+        self.assertEqual(triggered(), [action])
+
+    def test_intelligence_setup_leaves_out_a_disabled_analyzer(self):
+        analyzer = EnrichmentService.get_or_create_analyzer(self.owner.pk)
+        for disabled in (False, True):
+            with self.subTest(disabled=disabled):
+                Analyzer.objects.filter(pk=analyzer.pk).update(disabled=disabled)
+                status = CorpusIntelligenceSetupService.status(
+                    self.owner, self.corpus.pk
+                )
+                assert status.value is not None
+                self.assertIs(status.value.reference_available, not disabled)
+
+    def test_the_migration_publishes_the_builtin_analyzers_only(self):
+        own = Analyzer.objects.create(
+            id="own", description="", task_name="tasks.own", creator=self.owner
+        )
+        Analyzer.objects.exclude(pk=own.pk).delete()
+        builtin = [
+            service.get_or_create_analyzer(self.owner.pk)
+            for service in (EnrichmentService, CrawlAuthoritiesService)
+        ]
+        Analyzer.objects.update(is_public=False)
+        importlib.import_module(
+            "opencontractserver.analyzer.migrations"
+            ".0024_publish_builtin_enrichment_analyzers"
+        ).publish(apps, None)
+        self.assertCountEqual(Analyzer.objects.filter(is_public=True), builtin)
+
+    def test_a_builtin_analyzer_is_everyones_whoever_ran_it_first(self):
+        Analyzer.objects.all().delete()
+        for service in (EnrichmentService, CrawlAuthoritiesService):
+            analyzer = service.get_or_create_analyzer(self.owner.pk)
+            self.assertTrue(analyzer.user_can(self.reader, P.READ))
 
     def test_the_document_must_be_in_the_corpus(self):
         elsewhere = self.text_document("Elsewhere")

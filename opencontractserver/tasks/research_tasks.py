@@ -46,6 +46,7 @@ from opencontractserver.research.constants import (
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.research.services.research_reports import (
     ResearchCancelled,
+    ResearchEnded,
     ResearchMemoryError,
     ResearchReportService,
     party_named_in_passages,
@@ -405,6 +406,9 @@ def _cited_passage_texts(annotation_ids: Sequence[int]) -> list[str]:
 def _audited(report, name: str, fn):
     """Wrap a research closure so every call lands in ``tool_call_log``.
 
+    A run that must stop (``ResearchReportService.cancel_if_requested``) stops
+    here, before the call.
+
     ``ResearchReportService.append_tool_call`` existed, was tested, and was
     never called from anywhere — so every finished report carried an empty
     audit log and the Run details tab had nothing to show. Without it the only
@@ -427,6 +431,9 @@ def _audited(report, name: str, fn):
 
     @functools.wraps(fn)
     async def _wrapped(*args, **kwargs):
+        # Before the ``try``: a run that must stop does no more work, and what it
+        # was about to do is not logged either.
+        await sync_to_async(ResearchReportService.cancel_if_requested)(report)
         started = timezone.now()
         try:
             result = await fn(*args, **kwargs)
@@ -793,10 +800,15 @@ def run_deep_research(self, research_report_id: int) -> dict:
         ResearchReportService.require_scope(
             report.creator, report.corpus, corpus_group=report.corpus_group
         )
-        ResearchReportService.mark_started(report, resuming=resuming)
+        ResearchReportService.cancel_if_requested(report)
+        if not ResearchReportService.mark_started(report, resuming=resuming):
+            return _ended_already(report)
         result = asyncio.run(_run_deep_research_async(report, resuming=resuming))
+    except ResearchEnded:
+        return _ended_already(report)
     except ResearchCancelled:
-        ResearchReportService.mark_cancelled(report)
+        if not ResearchReportService.mark_cancelled(report):
+            return _ended_already(report)
         _send_completion_notification(report, "RESEARCH_REPORT_CANCELLED")
         _insert_completion_chat_message(report)
         return {"status": "cancelled", "report_id": research_report_id}
@@ -810,27 +822,45 @@ def run_deep_research(self, research_report_id: int) -> dict:
             "cancelling and preserving partial findings",
             research_report_id,
         )
-        ResearchReportService.mark_cancelled(
+        if not ResearchReportService.mark_cancelled(
             report,
             warning="Research stopped: exceeded the time budget for a "
             "single run. Partial findings (if any) are preserved.",
-        )
+        ):
+            return _ended_already(report)
         _send_completion_notification(report, "RESEARCH_REPORT_CANCELLED")
         _insert_completion_chat_message(report)
         return {"status": "cancelled_timeout", "report_id": research_report_id}
     except Exception as exc:
         logger.exception("[DeepResearch] Report %s failed", research_report_id)
-        ResearchReportService.mark_failed(
+        if not ResearchReportService.mark_failed(
             report,
             f"{type(exc).__name__}: {exc}\n\n{traceback.format_exc()[:2000]}",
-        )
+        ):
+            return _ended_already(report)
         _send_completion_notification(report, "RESEARCH_REPORT_FAILED")
         _insert_completion_chat_message(report)
         return {"status": "failed", "report_id": research_report_id, "error": str(exc)}
 
+    if result["status"] == "skipped_terminal":
+        return _ended_already(report)
     _send_completion_notification(report, "RESEARCH_REPORT_COMPLETE")
     _insert_completion_chat_message(report)
     return result
+
+
+def _ended_already(report) -> dict:
+    """The run ended before this worker could end it.
+
+    The worker that ended it tells the user. That can be this one: the time limit
+    may strike while the finished report is being saved.
+    """
+    if report.finalized_here:
+        report.refresh_from_db()
+        _send_completion_notification(report, "RESEARCH_REPORT_COMPLETE")
+        _insert_completion_chat_message(report)
+        return {"status": "completed", "report_id": report.pk}
+    return {"status": "skipped_terminal", "report_id": report.pk}
 
 
 @shared_task
@@ -893,12 +923,10 @@ async def _run_deep_research_async(
     # resolved per query inside the tool, so permissions are the caller's, not
     # the group owner's.
     group = report.corpus_group
-    # Every corpus this run may draw a citable anchor from. Resolved once, with
-    # the report CREATOR's permissions — never the group owner's — so a citation
-    # can only ever come from something they may read.
+    # Every corpus this run may draw a citable anchor from.
     searchable_corpus_ids: list[int] = await sync_to_async(
-        _resolve_searchable_corpus_ids
-    )(report, corpus, group)
+        ResearchReportService.searchable_corpus_ids
+    )(report)
     corpus_title = corpus.title or ""
     corpus_description = getattr(corpus, "description", None) or None
     group_scale = await sync_to_async(_describe_group_scale)(report, corpus, group)
@@ -1049,7 +1077,6 @@ async def _run_deep_research_async(
             entry["card"] = card
 
         await sync_to_async(ResearchReportService.append_finding)(report, entry)
-        await sync_to_async(ResearchReportService.cancel_if_requested)(report)
         shape = "finding card" if card is not None else "finding"
         return (
             f"Recorded {shape} under '{section}' with "
@@ -1168,7 +1195,6 @@ async def _run_deep_research_async(
         track what is done and what is next.
         """
         stored = await sync_to_async(ResearchReportService.update_plan)(report, plan)
-        await sync_to_async(ResearchReportService.cancel_if_requested)(report)
         return f"Plan updated ({len(stored)} chars stored)."
 
     async def get_research_plan() -> str:
@@ -1190,7 +1216,6 @@ async def _run_deep_research_async(
             )
         except ResearchMemoryError as exc:
             return f"Error: {exc}"
-        await sync_to_async(ResearchReportService.cancel_if_requested)(report)
         return (
             f"Wrote memory '{result['key']}' ({result['bytes']} chars; "
             f"{result['keys']} keys total)."
@@ -1229,10 +1254,6 @@ async def _run_deep_research_async(
     async def delete_memory(key: str) -> str:
         """Delete a memory entry to free room under the store caps."""
         removed = await sync_to_async(ResearchReportService.delete_memory)(report, key)
-        # Match the other DB-write tools (update_research_plan/write_memory):
-        # honour a cancellation request immediately after the write so a
-        # cancelled job stops issuing further delete_memory calls.
-        await sync_to_async(ResearchReportService.cancel_if_requested)(report)
         return f"Deleted memory '{key}'." if removed else f"No memory entry '{key}'."
 
     async def search_across_group(
@@ -1263,6 +1284,7 @@ async def _run_deep_research_async(
             asearch_across_corpora,
         )
 
+        await sync_to_async(ResearchReportService.searchable_corpus_ids)(report)
         payload = await asearch_across_corpora(
             query=query,
             corpus_group=group.slug,
@@ -1362,6 +1384,9 @@ async def _run_deep_research_async(
         streaming=False,
         skip_approval_gate=True,
         restrict_tool_names=restrict,
+        # The report is the record of the run. A saved chat would repeat its
+        # text and quotes where the rules for reading a report do not apply.
+        persist=False,
         similarity_top_k=getattr(settings, "DEEP_RESEARCH_SIMILARITY_TOP_K", 6),
         # Compact far earlier than a chat agent would. The message history is
         # resent on EVERY model call, so a research run's cumulative input
@@ -1391,15 +1416,20 @@ async def _run_deep_research_async(
         ),
     )
 
-    response = await agent.chat(
-        "Execute the research task described in your instructions.",
-        usage_limits=usage_limits,
-    )
+    response = None
+    try:
+        response = await agent.chat(
+            "Execute the research task described in your instructions.",
+            usage_limits=usage_limits,
+        )
+    except ResearchEnded:
+        # A tool call after the end, for instance alongside finalize_report.
+        logger.info("[DeepResearch] Report %s has ended", report.pk)
 
     # Refresh to see whether the agent actually called finalize_report.
     await sync_to_async(report.refresh_from_db)()
 
-    if report.status != JobStatus.COMPLETED.value:
+    if response is not None and report.status != JobStatus.COMPLETED.value:
         # Salvage path: the run ended without an explicit finalize.
         retrieved = (
             list(deps_ref["deps"].retrieved_annotation_ids)
@@ -1439,7 +1469,7 @@ async def _run_deep_research_async(
         await sync_to_async(report.refresh_from_db)()
 
     return {
-        "status": "completed",
+        "status": "completed" if report.finalized_here else "skipped_terminal",
         "report_id": report.pk,
         "citations": len(report.citations or []),
         "findings": len(report.findings or []),
@@ -1511,26 +1541,6 @@ def _citable_passage_rows(
         }
         for ann in annotations
     ]
-
-
-def _resolve_searchable_corpus_ids(report, corpus, group) -> list[int]:
-    """Corpora this run may draw a citable anchor from.
-
-    Resolved with the report CREATOR's permissions — never the group owner's —
-    so a citation can only ever come from something they may read. Sync: the
-    queryset is evaluated here and the caller wraps it.
-    """
-    if group is None:
-        return [corpus.pk]
-    from opencontractserver.corpuses.services import CorpusGroupService
-
-    member_ids = list(
-        CorpusGroupService.get_group_corpora_visible_to_user(report.creator, group)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
-    # Anchor first, de-duplicated: it is usually a member too.
-    return list(dict.fromkeys([corpus.pk, *member_ids]))
 
 
 def _citable_passage_rows_across(

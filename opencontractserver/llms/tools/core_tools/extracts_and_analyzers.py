@@ -26,7 +26,7 @@ Document scoping convention (start_extract / start_analysis):
 
 Parameter naming matches ``build_inject_params_for_context`` in
 ``opencontractserver.llms.tools.tool_factory`` — ``corpus_id``,
-``user_id``, ``document_id``, and ``corpus_action_id`` are
+``user_id``, ``document_id``, ``corpus_action_id`` and ``run_scope`` are
 auto-injected by the tool wrapper and hidden from the LLM's schema.
 """
 
@@ -40,8 +40,8 @@ from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.analyzer.services.run_input import vetted_run_input
 from opencontractserver.constants.tools import (
-    ANALYSIS_INPUT_DATA_RESERVED_KEYS,
     ANALYZER_INPUT_SCHEMA_MAX_INLINE_CHARS,
 )
 from opencontractserver.constants.tools import (
@@ -64,6 +64,7 @@ from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.tasks.corpus_tasks import process_analyzer
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
 from opencontractserver.types.enums import JobStatus, PermissionTypes
@@ -169,42 +170,6 @@ def _normalize_analysis_status(raw_status: str | None) -> str:
 # what ``list_recent_analyses`` would emit on a subsequent poll, closing
 # the vocabulary mismatch flagged in PR review.
 _ANALYSIS_STATUS_QUEUED = _normalize_analysis_status(JobStatus.QUEUED.value)
-
-
-def _strip_reserved_input_keys(
-    analysis_input_data: dict | None,
-    *,
-    tool_name: str,
-) -> dict | None:
-    """Return ``analysis_input_data`` with internal kwargs removed.
-
-    ``run_task_name_analyzer`` spreads the payload into the analyzer
-    task with ``**(analysis_input_data or {})``. An agent driven by
-    adversarial prompt injection (e.g. via document content) could
-    therefore override internal scoping kwargs the task expects.
-    Strip the reserved set defined in
-    :data:`ANALYSIS_INPUT_DATA_RESERVED_KEYS` and log a warning so the
-    override attempt is observable in production traces. The task
-    itself remains the canonical validation boundary — this is a
-    defense-in-depth shave on the agent-facing edge.
-    """
-
-    if not analysis_input_data:
-        return analysis_input_data
-
-    stripped = {
-        k: v
-        for k, v in analysis_input_data.items()
-        if k not in ANALYSIS_INPUT_DATA_RESERVED_KEYS
-    }
-    if len(stripped) != len(analysis_input_data):
-        removed = sorted(set(analysis_input_data) - set(stripped))
-        logger.warning(
-            "%s stripped reserved keys from analysis_input_data: %s",
-            tool_name,
-            removed,
-        )
-    return stripped
 
 
 def _summarise_input_schema(schema: Any) -> Any:
@@ -626,6 +591,7 @@ def start_analysis(
     analysis_input_data: dict | None = None,
     corpus_action_id: int | None = None,
     document_id: int | None = None,
+    run_scope: RunScope | None = None,
 ) -> dict[str, Any]:
     """Create an Analysis and dispatch the configured analyzer.
 
@@ -684,12 +650,10 @@ def start_analysis(
     # task execution so the agent path stays bug-compatible with the
     # human GraphQL / CorpusAction path that also doesn't pre-validate.
     #
-    # Defense in depth: ``_strip_reserved_input_keys`` removes a small
-    # set of internal kwargs (``analysis_id``, scoping IDs, etc.) that
-    # would otherwise shadow ``run_task_name_analyzer``'s own
-    # arguments. The agent path is uniquely exposed to adversarial
-    # prompt injection via document content, so closing this
-    # privilege-escalation vector on the way in is cheap and observable.
+    # What the caller may pass at all is decided by ``vetted_run_input``, which
+    # the GraphQL path shares: it drops internal arguments (an agent is exposed
+    # to prompt injection through document content) and refuses options that
+    # need a right of their own.
     #
     # ``process_analyzer`` itself does NOT wrap its work in
     # ``transaction.atomic()`` — it creates the Analysis row then
@@ -699,9 +663,7 @@ def start_analysis(
     # ``atomic()`` an error after the call would still kick off the
     # downstream task. Wrap in ``atomic()`` here for symmetry with
     # ``start_extract`` and to give callers a clean rollback boundary.
-    safe_input_data = _strip_reserved_input_keys(
-        analysis_input_data, tool_name="start_analysis"
-    )
+    safe_input_data = vetted_run_input(user, analyzer, analysis_input_data, run_scope)
     with transaction.atomic():
         analysis = process_analyzer(
             user_id=user.id,
@@ -734,6 +696,7 @@ async def astart_analysis(
     analysis_input_data: dict | None = None,
     corpus_action_id: int | None = None,
     document_id: int | None = None,
+    run_scope: RunScope | None = None,
 ) -> dict[str, Any]:
     """Async variant of :func:`start_analysis`."""
     return await _db_sync_to_async(start_analysis)(
@@ -744,6 +707,7 @@ async def astart_analysis(
         analysis_input_data=analysis_input_data,
         corpus_action_id=corpus_action_id,
         document_id=document_id,
+        run_scope=run_scope,
     )
 
 

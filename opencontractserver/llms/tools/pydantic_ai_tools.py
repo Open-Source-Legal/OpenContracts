@@ -26,7 +26,10 @@ from opencontractserver.llms.context_guardrails import (
     CompactionConfig,
     truncate_tool_output,
 )
-from opencontractserver.llms.exceptions import ToolConfirmationRequired
+from opencontractserver.llms.exceptions import (
+    AgentRunStopped,
+    ToolConfirmationRequired,
+)
 
 # Imported for its type, used only in the ``on_in_run_shrink`` callback
 # annotation. ``history_processors`` itself imports from
@@ -831,8 +834,8 @@ class PydanticAIToolWrapper:
                     max_chars = ctx.deps.max_tool_output_chars
                     result = truncate_tool_output(result, max_chars=max_chars)
                 return result
-            except (PermissionError, ToolConfirmationRequired):
-                # Security and approval exceptions must propagate to the
+            except (AgentRunStopped, PermissionError, ToolConfirmationRequired):
+                # Stop, security and approval exceptions must propagate to the
                 # agent loop so they can be handled at the framework level.
                 raise
             except Exception as e:

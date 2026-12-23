@@ -48,7 +48,9 @@ from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.services import EnrichmentService
 from opencontractserver.enrichment.services.authority_permissions import (
     DENIED,
+    LLM_TIER_DENIED,
     is_authority_admin,
+    may_use_llm_tier,
 )
 from opencontractserver.enrichment.services.crawl_authorities_service import (
     CrawlAuthoritiesService,
@@ -259,11 +261,11 @@ def _mutate_RunCorpusEnrichmentMutation(
         # ---- Lock-free validation: fail fast before opening a transaction ----
         if run_enrichment:
             use_llm = bool(getattr(options, "use_llm_tier", False) or False)
-            if use_llm and not is_authority_admin(user):
+            if not may_use_llm_tier(user, use_llm):
                 return payload_cls(
                     ok=False,
                     partial=False,
-                    message="Only authority administrators can enable the LLM tier.",
+                    message=LLM_TIER_DENIED,
                     analyses=[],
                 )
         else:

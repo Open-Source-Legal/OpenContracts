@@ -8,6 +8,7 @@ import { InMemoryCache, ApolloLink, Observable } from "@apollo/client";
 import { Provider } from "jotai";
 import { useHydrateAtoms } from "jotai/utils";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import { ToastContainer } from "react-toastify";
 import { Corpuses } from "../src/views/Corpuses";
 import { relayStylePagination } from "@apollo/client/utilities";
 import {
@@ -277,6 +278,8 @@ interface WrapperProps {
   initialCorpus?: CorpusType | null;
   /** Set to false to test unauthenticated state */
   authenticated?: boolean;
+  /** Off by default: queries without a mock raise error toasts over the page. */
+  showToasts?: boolean;
   /**
    * Seeds the `deletingCorpus` reactive var so the delete-confirmation
    * modal is visible on mount. Lets a test exercise `handleDeleteCorpus`
@@ -290,6 +293,7 @@ export const CorpusesTestWrapper: React.FC<WrapperProps> = ({
   initialEntries = ["/corpuses"],
   initialCorpus = null,
   authenticated = true,
+  showToasts = false,
   initialDeletingCorpus = null,
 }) => {
   // Set up authentication state BEFORE useEffect runs
@@ -360,6 +364,7 @@ export const CorpusesTestWrapper: React.FC<WrapperProps> = ({
         <MockedProvider link={link} cache={createTestCache()} addTypename>
           <Corpuses />
         </MockedProvider>
+        {showToasts && <ToastContainer />}
       </MemoryRouter>
     </Provider>
   );

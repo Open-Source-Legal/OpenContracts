@@ -674,13 +674,12 @@ class CorpusDocumentService(BaseService):
             (success, error_message)
 
         Permissions:
-            Requires corpus UPDATE permission
+            Requires corpus DELETE permission
         """
-        # Check corpus write permission
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_delete_contents(user, corpus, request=request):
             return (
                 False,
-                "Permission denied: You do not have write access to this corpus",
+                "Permission denied: You do not have delete access to this corpus",
             )
 
         try:
@@ -721,15 +720,14 @@ class CorpusDocumentService(BaseService):
             (removed_count, error_message)
 
         Permissions:
-            Requires corpus UPDATE permission
+            Requires corpus DELETE permission
         """
-        # Check corpus write permission
-        if not access.can_change_contents(user, corpus, request=request):
-            return 0, "Permission denied: You do not have write access to this corpus"
+        if not access.can_delete_contents(user, corpus, request=request):
+            return 0, "Permission denied: You do not have delete access to this corpus"
 
         # Get documents that are actually in this corpus.
         # Uses ``_get_active_documents`` (internal, permission-free) because
-        # the corpus UPDATE check is already done above and the service is
+        # the corpus DELETE check is already done above and the service is
         # its own consumer; this avoids the DeprecationWarning emitted by
         # the user-context wrapper.
         corpus_docs = corpus._get_active_documents().filter(pk__in=document_ids)

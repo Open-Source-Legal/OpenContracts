@@ -15,6 +15,10 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from opencontractserver.analyzer.services.run_input import vetted_run_input
+from opencontractserver.shared.services.authorization.corpus_actions import (
+    can_use_resource,
+)
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -150,6 +154,9 @@ class AnalysisLifecycleService(BaseService):
         its own needs READ: those results are private to the analysis, see
         ``doc_analyzer_task``. A document given with a corpus must be in it.
 
+        The analyzer must be one the caller can READ, and not be disabled. Its
+        input goes through ``vetted_run_input``.
+
         Every failed check returns the same message, whether or not the target
         exists.
 
@@ -198,10 +205,13 @@ class AnalysisLifecycleService(BaseService):
             ):
                 return ServiceResult.failure(not_found_msg)
 
-        try:
-            analyzer = Analyzer.objects.get(pk=analyzer_pk)
-        except Analyzer.DoesNotExist:
+        analyzer = Analyzer.objects.filter(pk=analyzer_pk).first()
+        if analyzer is None or not can_use_resource(user, analyzer, corpus_pk):
             return ServiceResult.failure(not_found_msg)
+        try:
+            run_input = vetted_run_input(user, analyzer, analysis_input_data)
+        except ValueError as denied:
+            return ServiceResult.failure(str(denied))
 
         analysis = process_analyzer(
             user_id=user.id,
@@ -209,7 +219,7 @@ class AnalysisLifecycleService(BaseService):
             corpus_id=corpus_pk,
             document_ids=[document_pk] if document_pk else None,
             corpus_action=None,
-            analysis_input_data=analysis_input_data,
+            analysis_input_data=run_input,
         )
         if analysis is None:
             return ServiceResult.failure("Analyzer could not be started.")

@@ -142,7 +142,8 @@ indistinguishable.
 provenance header (source corpus, generated date, `/research/<slug>` link) so
 the file explains itself when opened outside the app. The resulting document is
 linked from `ResearchReport.workspace_document` and exposed on the GraphQL type
-as `workspaceDocument`.
+as `workspaceDocument`. The copy belongs to the creator: it stays readable after
+the report itself has closed because they lost access to its sources.
 
 The save runs **outside** `finalize`'s atomic block and swallows its errors: the
 report is already COMPLETED with its provenance committed, and a research run
