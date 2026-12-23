@@ -379,8 +379,8 @@ class DeleteMultipleDocumentsMutationTests(TestCase):
 
         self.assertIsNone(result.get("errors"))
         data = result["data"]["deleteMultipleDocuments"]
-        self.assertTrue(data["ok"])
-        self.assertEqual(data["message"], "Success")
+        self.assertFalse(data["ok"])
+        self.assertIn("Deleted 2 of 3 documents", data["message"])
         self.assertFalse(Document.objects.filter(pk=own_doc_1.pk).exists())
         self.assertFalse(Document.objects.filter(pk=own_doc_2.pk).exists())
         self.assertTrue(Document.objects.filter(pk=foreign_doc.pk).exists())

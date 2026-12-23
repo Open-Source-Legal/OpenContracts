@@ -139,15 +139,15 @@ ANALYZER_INPUT_SCHEMA_MAX_INLINE_CHARS = 4_000
 # {})``. A crafted payload (including one assembled from adversarial
 # document content via prompt injection) can therefore override the
 # internal kwargs the task expects — most importantly ``analysis_id``
-# and the corpus / document scoping. ``start_analysis`` strips these
-# before dispatch and logs a warning. The task itself is still the
-# canonical validation boundary; this is defense in depth on the
-# agent-facing path where the input may be attacker-controlled.
+# and the corpus / document scoping. ``vetted_run_input``
+# (``analyzer/services/run_input.py``) drops these before dispatch and logs a
+# warning, on every surface that takes the input from a caller.
 ANALYSIS_INPUT_DATA_RESERVED_KEYS = frozenset(
     {
         "analysis_id",
         "user_id",
         "corpus_id",
+        "doc_id",
         "document_id",
         "document_ids",
         "analyzed_corpus_id",

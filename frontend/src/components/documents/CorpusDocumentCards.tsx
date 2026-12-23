@@ -58,6 +58,8 @@ interface CorpusDocumentCardsProps {
   viewMode?: ViewMode;
   onOpenArticleEditor?: () => void;
   canUpdate?: boolean;
+  /** Removing a document from the corpus takes DELETE on the corpus. */
+  canDelete?: boolean;
 }
 
 export const CorpusDocumentCards = ({
@@ -65,6 +67,7 @@ export const CorpusDocumentCards = ({
   viewMode = "modern-list",
   onOpenArticleEditor,
   canUpdate = false,
+  canDelete = false,
 }: CorpusDocumentCardsProps) => {
   /**
    * Similar to AnnotationCorpusCards, this component wraps the DocumentCards component
@@ -266,9 +269,14 @@ export const CorpusDocumentCards = ({
         documentIdsToRemove: delete_ids,
       },
     })
-      .then(() => {
+      .then(({ data }) => {
         selectedDocumentIds([]);
-        toast.success("SUCCESS! Contracts removed.");
+        const result = data?.removeDocumentsFromCorpus;
+        if (result?.ok) {
+          toast.success("SUCCESS! Contracts removed.");
+        } else {
+          toast.error(result?.message || "ERROR! Contract removal failed.");
+        }
       })
       .catch(() => {
         selectedDocumentIds([]);
@@ -438,7 +446,7 @@ export const CorpusDocumentCards = ({
             onShiftClick={onSelect}
             onClick={onOpen}
             removeFromCorpus={
-              opened_corpus_id ? handleRemoveContracts : undefined
+              opened_corpus_id && canDelete ? handleRemoveContracts : undefined
             }
             onDrop={onDrop}
             viewMode={viewMode}

@@ -1,6 +1,7 @@
 """Special discovery rules. These scopes never confer mutation rights."""
 
-from django.db.models import Q
+from django.contrib.postgres.expressions import ArraySubquery
+from django.db.models import Exists, OuterRef, Q
 
 
 def for_recipient(rows, user):
@@ -12,10 +13,32 @@ def for_recipient(rows, user):
 
 
 def personal_reports(rows, user):
-    return (
-        rows.filter(creator=user)
-        if getattr(user, "is_authenticated", False)
-        else rows.none()
+    """The user's own reports, while they may still read what the reports quote.
+
+    A report repeats passages and titles, in its text and in the agent's notes,
+    so it closes as a whole. It needs READ on its corpus and on every corpus the
+    run searched, no wall around a document it cites, and access to any private
+    analysis or extract that a cited annotation came from. What the run searched
+    and cited is recorded while it works (``ResearchReportService``), and stays
+    recorded when a source is trashed or deleted.
+    """
+    from opencontractserver.annotations.models import Annotation
+    from opencontractserver.corpuses.models import Corpus
+
+    from .ethical_walls import scope_fence
+    from .sources import source_visible
+    from .standard import readable_rows
+
+    if not getattr(user, "is_authenticated", False):
+        return rows.none()
+    corpuses = readable_rows(Corpus, user)
+    cited = Annotation.objects.filter(cited_in_research_reports=OuterRef("pk"))
+    return rows.filter(
+        scope_fence(user, document="source_documents"),
+        ~Exists(cited.exclude(source_visible(user))),
+        creator=user,
+        corpus__in=corpuses,
+        searched_corpus_ids__contained_by=ArraySubquery(corpuses.values("pk")),
     )
 
 

@@ -1564,8 +1564,10 @@ export interface DeleteMultipleDocumentsInputs {
 }
 
 export interface DeleteMultipleDocumentsOutputs {
-  ok?: boolean;
-  message?: string;
+  deleteMultipleDocuments: {
+    ok?: boolean;
+    message?: string;
+  };
 }
 
 export const DELETE_MULTIPLE_DOCUMENTS = gql`

@@ -893,12 +893,10 @@ async def _run_deep_research_async(
     # resolved per query inside the tool, so permissions are the caller's, not
     # the group owner's.
     group = report.corpus_group
-    # Every corpus this run may draw a citable anchor from. Resolved once, with
-    # the report CREATOR's permissions — never the group owner's — so a citation
-    # can only ever come from something they may read.
+    # Every corpus this run may draw a citable anchor from.
     searchable_corpus_ids: list[int] = await sync_to_async(
-        _resolve_searchable_corpus_ids
-    )(report, corpus, group)
+        ResearchReportService.searchable_corpus_ids
+    )(report)
     corpus_title = corpus.title or ""
     corpus_description = getattr(corpus, "description", None) or None
     group_scale = await sync_to_async(_describe_group_scale)(report, corpus, group)
@@ -1263,6 +1261,7 @@ async def _run_deep_research_async(
             asearch_across_corpora,
         )
 
+        await sync_to_async(ResearchReportService.searchable_corpus_ids)(report)
         payload = await asearch_across_corpora(
             query=query,
             corpus_group=group.slug,
@@ -1511,26 +1510,6 @@ def _citable_passage_rows(
         }
         for ann in annotations
     ]
-
-
-def _resolve_searchable_corpus_ids(report, corpus, group) -> list[int]:
-    """Corpora this run may draw a citable anchor from.
-
-    Resolved with the report CREATOR's permissions — never the group owner's —
-    so a citation can only ever come from something they may read. Sync: the
-    queryset is evaluated here and the caller wraps it.
-    """
-    if group is None:
-        return [corpus.pk]
-    from opencontractserver.corpuses.services import CorpusGroupService
-
-    member_ids = list(
-        CorpusGroupService.get_group_corpora_visible_to_user(report.creator, group)
-        .order_by("pk")
-        .values_list("pk", flat=True)
-    )
-    # Anchor first, de-duplicated: it is usually a member too.
-    return list(dict.fromkeys([corpus.pk, *member_ids]))
 
 
 def _citable_passage_rows_across(

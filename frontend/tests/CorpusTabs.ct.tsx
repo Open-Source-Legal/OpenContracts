@@ -922,6 +922,42 @@ test.describe("Corpus Tabs - Documents", () => {
     await docScreenshot(page, "corpus--documents-tab--card-grid");
   });
 
+  for (const { role, permissions, offered } of [
+    {
+      role: "an editor",
+      permissions: ["read_corpus", "update_corpus"],
+      offered: false,
+    },
+    {
+      role: "a user with DELETE",
+      permissions: ["read_corpus", "remove_corpus"],
+      offered: true,
+    },
+  ]) {
+    test(`should ${
+      offered ? "" : "not "
+    }offer document removal to ${role}`, async ({ mount, page }) => {
+      const corpus = createMockCorpus({ myPermissions: permissions });
+      await mountCorpuses(mount, corpus, { tab: "documents" });
+      await expect(page.locator("text=Test Document 1.pdf")).toBeVisible({
+        timeout: 10000,
+      });
+
+      const count = offered ? 1 : 0;
+      await expect(page.getByTitle("Remove", { exact: true })).toHaveCount(
+        count
+      );
+      await page
+        .getByTestId("document-card")
+        .first()
+        .locator(".checkbox")
+        .click();
+      await expect(
+        page.getByTitle("Remove 1 document from corpus")
+      ).toHaveCount(count);
+    });
+  }
+
   test("should show search box for documents", async ({ mount, page }) => {
     const corpus = createMockCorpus();
     await mountCorpuses(mount, corpus, { tab: "documents" });

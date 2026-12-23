@@ -4,7 +4,8 @@ A ``ResearchReport`` is a long-lived, autonomous research job: a Celery
 worker drives a corpus-scoped PydanticAI agent with read-only retrieval
 tools until it produces a Markdown report with grounded citations.
 
-v1 is creator-only — no sharing, no ``is_public`` semantics. ``BaseOCModel``
+v1 is creator-only — no sharing, no ``is_public`` semantics — and a report
+closes while its creator cannot read the corpus it quotes. ``BaseOCModel``
 gives us ``is_public`` for free; the manager simply ignores it for
 visibility purposes.
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models import Q
 from django.utils.text import slugify
@@ -20,13 +22,14 @@ from django.utils.text import slugify
 from opencontractserver.research.constants import DEFAULT_MAX_STEPS_FALLBACK
 from opencontractserver.shared.Managers import BaseVisibilityManager
 from opencontractserver.shared.Models import BaseOCModel
+from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import JobStatus
 
 User = get_user_model()
 
 
 class ResearchReportQuerySet(models.QuerySet):
-    """Creator-only visibility for v1.
+    """Creator-only visibility for v1, while the creator can read the sources.
 
     A future v2 will widen this to ``creator OR explicit object-permission grant``
     intersected with corpus visibility — the manager shape mirrors
@@ -55,6 +58,21 @@ class ResearchReportManager(BaseVisibilityManager):
         with_doc_label_annotations: bool = False,
     ) -> ResearchReportQuerySet:
         return self.get_queryset().visible_to_user(user, lightweight=lightweight)
+
+    def user_can(
+        self,
+        user,
+        instance,
+        permission,
+        *,
+        include_group_permissions: bool = True,
+        request=None,
+    ) -> bool:
+        """The creator has every right to a report they can open. Nobody else has any."""
+        actor = resolve_user_for_user_can(user)
+        if actor is None:
+            return False
+        return self.visible_to_user(actor).filter(pk=instance.pk).exists()
 
 
 class ResearchReport(BaseOCModel):
@@ -182,13 +200,22 @@ class ResearchReport(BaseOCModel):
         "annotations.Annotation",
         blank=True,
         related_name="cited_in_research_reports",
-        help_text="Annotations cited in the final report",
+        help_text="Annotations cited in a finding or in the final report",
     )
     source_documents = models.ManyToManyField(
         "documents.Document",
         blank=True,
         related_name="cited_in_research_reports",
-        help_text="Documents touched (vector-search hits, summaries loaded, etc.)",
+        help_text="Documents that the cited annotations belong to",
+    )
+    # Not a relation: the entry has to outlive the corpus. If it went when the
+    # corpus did, the report would open again to someone who had lost access.
+    searched_corpus_ids = ArrayField(
+        models.BigIntegerField(),
+        default=list,
+        blank=True,
+        help_text="Every corpus the run has searched. Reading the report takes "
+        "READ on all of them.",
     )
     conversation = models.ForeignKey(
         "conversations.Conversation",

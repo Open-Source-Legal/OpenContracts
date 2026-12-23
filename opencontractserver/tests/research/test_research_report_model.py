@@ -10,7 +10,8 @@ from django.utils import timezone
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.research.models import ResearchReport
-from opencontractserver.types.enums import JobStatus
+from opencontractserver.types.enums import JobStatus, PermissionTypes
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
 
@@ -116,9 +117,8 @@ class ResearchReportModelTestCase(TestCase):
     def test_visible_to_user_superuser_has_no_blanket_access(self):
         """A superuser is authorized like any normal user (scoped admin
         access, 2026-05): it does NOT see reports authored by others, only
-        its own. ``ResearchReport`` visibility is purely creator-based
-        (no is_public / guardian), so a no-grant admin's report list is
-        scoped to its own authorship.
+        its own, and only while it can read the corpus they quote. No
+        is_public flag or object grant widens a ``ResearchReport``.
         """
         # Unique username avoids colliding with the migration-seeded
         # superuser ("admin") created by 0003_create_initial_superuser when
@@ -135,6 +135,8 @@ class ResearchReportModelTestCase(TestCase):
         admin_report = ResearchReport.objects.create(
             creator=admin, corpus=self.corpus, prompt="z"
         )
+        self.assertFalse(ResearchReport.objects.visible_to_user(admin).exists())
+        set_permissions_for_obj_to_user(admin, self.corpus, [PermissionTypes.READ])
         visible = ResearchReport.objects.visible_to_user(admin)
         self.assertIn(admin_report, visible)
         self.assertNotIn(user_report, visible)

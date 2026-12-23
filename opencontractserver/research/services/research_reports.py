@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import timedelta
 from difflib import SequenceMatcher
 from typing import Any, NamedTuple
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from opencontractserver.research.constants import (
@@ -340,6 +341,72 @@ class ResearchReportService(BaseService):
     # Scratchpad writes (called from agent-bound tool closures)
     # ------------------------------------------------------------------
     @classmethod
+    def searchable_corpus_ids(cls, report: ResearchReport) -> list[int]:
+        """Corpora the run may search now, the anchor first. Records them.
+
+        Resolved with the report CREATOR's permissions, never the group owner's,
+        so a citation can only come from something they may read. Call it before
+        every search beyond the anchor corpus: the group can gain members while
+        the run works, and reading the report later takes READ on every corpus
+        recorded here (``authorization/discovery.py::personal_reports``).
+        """
+        from opencontractserver.corpuses.services import CorpusGroupService
+
+        # Anchor first, de-duplicated: it is usually a member too.
+        found = dict.fromkeys([report.corpus_id])
+        if report.corpus_group is not None:
+            found.update(
+                dict.fromkeys(
+                    CorpusGroupService.get_group_corpora_visible_to_user(
+                        report.creator, report.corpus_group
+                    )
+                    .order_by("pk")
+                    .values_list("pk", flat=True)
+                )
+            )
+        with transaction.atomic():
+            locked = ResearchReport.objects.select_for_update().get(pk=report.pk)
+            searched = sorted({*locked.searched_corpus_ids, *found})
+            if searched != locked.searched_corpus_ids:
+                locked.searched_corpus_ids = searched
+                locked.save(update_fields=["searched_corpus_ids", "modified"])
+        report.searched_corpus_ids = searched
+        return list(found)
+
+    @classmethod
+    def _record_sources(
+        cls, report: ResearchReport, annotation_ids: Iterable[int]
+    ) -> None:
+        """Link the cited annotations that exist, and the documents they are in.
+
+        A structural annotation belongs to a parse that copies of a file share,
+        so it stands for each copy that the run could find.
+        """
+        from opencontractserver.annotations.models import Annotation
+        from opencontractserver.documents.models import Document, DocumentPath
+        from opencontractserver.shared.services.authorization.ethical_walls import (
+            scope_fence,
+        )
+
+        cited = Annotation.objects.filter(pk__in=list(annotation_ids))
+        in_scope = DocumentPath.objects.filter(
+            scope_fence(report.creator, document="document"),
+            corpus_id__in={report.corpus_id, *report.searched_corpus_ids},
+            is_current=True,
+            is_deleted=False,
+        )
+        report.source_annotations.add(*cited)
+        report.source_documents.add(
+            *Document.objects.filter(
+                Q(pk__in=cited.values("document_id"))
+                | Q(
+                    pk__in=in_scope.values("document_id"),
+                    structural_annotation_set__in=cited.values("structural_set_id"),
+                )
+            )
+        )
+
+    @classmethod
     def append_finding(cls, report: ResearchReport, finding: dict) -> None:
         """Append a structured finding and bump ``last_progress_at``.
 
@@ -363,6 +430,7 @@ class ResearchReportService(BaseService):
                     "modified",
                 ]
             )
+            cls._record_sources(locked, finding.get("citations") or [])
         # Mirror the committed state onto the caller's instance — callers read
         # ``cancel_requested`` off it right after this returns.
         report.findings = findings
@@ -720,21 +788,12 @@ class ResearchReportService(BaseService):
     ) -> set[int]:
         """Recheck saved citations through the same scope/visibility as retrieval."""
         from opencontractserver.annotations.services import AnnotationService
-        from opencontractserver.corpuses.services import CorpusGroupService
 
         if not annotation_ids:
             return set()
-        corpus_ids = {report.corpus_id}
-        group = report.corpus_group
-        if group is not None:
-            corpus_ids.update(
-                CorpusGroupService.get_group_corpora_visible_to_user(
-                    report.creator, group
-                ).values_list("pk", flat=True)
-            )
         return {
             pk
-            for corpus_id in corpus_ids
+            for corpus_id in cls.searchable_corpus_ids(report)
             for pk in AnnotationService.get_corpus_annotations(
                 corpus_id, report.creator
             )
@@ -854,8 +913,6 @@ class ResearchReportService(BaseService):
         must belong to one of these sets to enter the citation graph or the
         ``source_annotations`` M2M.
         """
-        from opencontractserver.annotations.models import Annotation
-
         # Collect every annotation_id cited by any finding.
         cited_ids: set[int] = set()
         for finding in report.findings or []:
@@ -1125,21 +1182,10 @@ class ResearchReportService(BaseService):
         with transaction.atomic():
             report.save(update_fields=update_fields)
 
-            # Populate M2M provenance links. Restrict to annotation IDs that
-            # exist (defensive: agent could in principle cite a deleted row).
-            if citations:
-                annotation_ids = [c["annotation_id"] for c in citations]
-                existing_annotations = Annotation.objects.filter(
-                    pk__in=annotation_ids
-                ).select_related("document")
-                report.source_annotations.set(existing_annotations)
-                doc_ids = {
-                    ann.document_id for ann in existing_annotations if ann.document_id
-                }
-                if doc_ids:
-                    from opencontractserver.documents.models import Document
-
-                    report.source_documents.set(Document.objects.filter(pk__in=doc_ids))
+            # The findings that were withheld above take their sources with them.
+            report.source_annotations.clear()
+            report.source_documents.clear()
+            cls._record_sources(report, cited_ids)
 
         # File the finished report in the creator's workspace. Deliberately
         # OUTSIDE the atomic block above: the report is already COMPLETED and
@@ -1220,14 +1266,15 @@ class ResearchReportService(BaseService):
     # Cancel
     # ------------------------------------------------------------------
     @classmethod
+    def get_to_cancel(cls, user: Any, report_id: int) -> ResearchReport | None:
+        """The user's own report, also when they can no longer read it."""
+        return ResearchReport.objects.filter(pk=report_id, creator=user).first()
+
+    @classmethod
     def request_cancel(cls, user: Any, report: ResearchReport) -> None:
         """Flip ``cancel_requested``. The running loop polls and exits."""
-        if report.creator_id != getattr(user, "id", None) and not getattr(
-            user, "is_superuser", False
-        ):
-            raise PermissionError(
-                "Only the creator (or a superuser) can cancel a research report."
-            )
+        if report.creator_id != getattr(user, "id", None):
+            raise PermissionError("Only the creator can cancel a research report.")
         if report.is_terminal:
             return
         report.cancel_requested = True
@@ -1236,13 +1283,20 @@ class ResearchReportService(BaseService):
 
     @classmethod
     def cancel_if_requested(cls, report: ResearchReport) -> bool:
-        """Return True (and raise) when a cancel has been requested.
+        """Raise when the run should stop, else return False.
 
+        It stops when a cancel has been requested, or when its creator has lost
+        access to something it searched and so could neither read nor cancel it.
         Polled by the agent's scratchpad-tool closures between calls.
         """
         report.refresh_from_db(fields=["cancel_requested"])
         if report.cancel_requested:
             raise ResearchCancelled(f"Research report {report.pk} cancel requested")
+        own = cls.filter_visible(ResearchReport, report.creator)
+        if not own.filter(pk=report.pk).exists():
+            raise ResearchCancelled(
+                f"The creator of research report {report.pk} can no longer read it"
+            )
         return False
 
 

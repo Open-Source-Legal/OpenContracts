@@ -2825,7 +2825,7 @@ type AddDocumentsToCorpus {
 Remove documents from a corpus (soft-delete).
 
 Delegates to CorpusDocumentService.remove_documents_from_corpus() for:
-- Permission checking (corpus UPDATE permission)
+- Permission checking (corpus DELETE permission)
 - Soft-delete via DocumentPath (creates is_deleted=True record)
 - Audit trail
 """
@@ -9248,7 +9248,7 @@ type Mutation {
   Remove documents from a corpus (soft-delete).
 
   Delegates to CorpusDocumentService.remove_documents_from_corpus() for:
-  - Permission checking (corpus UPDATE permission)
+  - Permission checking (corpus DELETE permission)
   - Soft-delete via DocumentPath (creates is_deleted=True record)
   - Audit trail
   """

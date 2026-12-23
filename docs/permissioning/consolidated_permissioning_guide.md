@@ -45,6 +45,8 @@ An object grant replacement runs in one transaction. A failed removal aborts the
 
 Research kickoff and worker execution share the active-requester, corpus READ, and optional corpus-group checks (`ResearchReportService.require_scope`). Queued and resumed jobs recheck the stored requester before starting the loop (`tasks/research_tasks.py::run_deep_research`).
 
+A report is its creator's alone, and it quotes its sources. It closes, finished or not, while the creator cannot read its corpus or any corpus the run searched, when a cited document is walled off, and when it cites a private analysis or extract they can no longer read (`discovery.py::personal_reports`). `ResearchReportService` records what a run searched and cited as it works, and stops the run once its creator has lost access. They can still cancel it. The Markdown copy filed in the creator's workspace is a document of their own and stays, like a download.
+
 ## Key Changes in Current Implementation
 
 | Component | Old Model | New Model | Impact |
@@ -542,7 +544,7 @@ Can See Content = can_see_object AND can_read_document_in_context
 
 Extract filters and summaries require READ on the extract and on its parent corpus when present. A denied or missing extract produces no rows, labels, page numbers or counts.
 
-Running an analyzer over a corpus takes UPDATE on it. Superusers can run one on any corpus they can read. Results of a run on a standalone document are private to the analysis, and the passages an extract cites are private to the extract. An analyzer's callback token works once, and results count only for the documents that were submitted (`Analysis.redeem_callback_token`, `import_annotations_from_analysis`).
+Running an analyzer over a corpus takes UPDATE on it. Superusers can run one on any corpus they can read. The analyzer must be readable too, and not disabled (`corpus_actions.py::can_use_resource`). `analyzer/services/run_input.py::vetted_run_input` decides which options a caller may pass, on every surface. The enrichment LLM tier takes an authority administrator, and in an unattended agent run the installer of the action has to be one too (`authority_permissions.py::may_use_llm_tier`). Results of a run on a standalone document are private to the analysis, and the passages an extract cites are private to the extract. An analyzer's callback token works once, and results count only for the documents that were submitted (`Analysis.redeem_callback_token`, `import_annotations_from_analysis`).
 
 #### Metadata (Datacell) - Corpus-Primary Model
 

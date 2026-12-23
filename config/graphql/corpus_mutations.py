@@ -179,7 +179,7 @@ register_type("AddDocumentsToCorpus", AddDocumentsToCorpus, model=None)
 
 @strawberry.type(
     name="RemoveDocumentsFromCorpus",
-    description="Remove documents from a corpus (soft-delete).\n\nDelegates to CorpusDocumentService.remove_documents_from_corpus() for:\n- Permission checking (corpus UPDATE permission)\n- Soft-delete via DocumentPath (creates is_deleted=True record)\n- Audit trail",
+    description="Remove documents from a corpus (soft-delete).\n\nDelegates to CorpusDocumentService.remove_documents_from_corpus() for:\n- Permission checking (corpus DELETE permission)\n- Soft-delete via DocumentPath (creates is_deleted=True record)\n- Audit trail",
 )
 class RemoveDocumentsFromCorpus:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -1771,7 +1771,11 @@ def _mutate_UpdateCorpusAction(
             if pre_authorized_tools is not None:
                 corpus_action.pre_authorized_tools = pre_authorized_tools
 
-        if not action_access.configuration_allowed(corpus_action):
+        # An action whose analyzer or agent became unavailable can still be
+        # switched off. Switching it on again takes the check.
+        if not corpus_action.disabled and not action_access.configuration_allowed(
+            corpus_action
+        ):
             return payload_cls(
                 ok=False,
                 message="Resource unavailable for this action scope.",
@@ -2594,7 +2598,7 @@ MUTATION_FIELDS = {
     "remove_documents_from_corpus": strawberry.field(
         resolver=m_remove_documents_from_corpus,
         name="removeDocumentsFromCorpus",
-        description="Remove documents from a corpus (soft-delete).\n\nDelegates to CorpusDocumentService.remove_documents_from_corpus() for:\n- Permission checking (corpus UPDATE permission)\n- Soft-delete via DocumentPath (creates is_deleted=True record)\n- Audit trail",
+        description="Remove documents from a corpus (soft-delete).\n\nDelegates to CorpusDocumentService.remove_documents_from_corpus() for:\n- Permission checking (corpus DELETE permission)\n- Soft-delete via DocumentPath (creates is_deleted=True record)\n- Audit trail",
     ),
     "create_corpus_action": strawberry.field(
         resolver=m_create_corpus_action,

@@ -1,0 +1,332 @@
+"""A research report quotes its sources, so it closes when they do."""
+
+import importlib
+from typing import Any, ClassVar
+
+from django.apps import apps
+from walls import barriers
+
+from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.annotations.models import Annotation, StructuralAnnotationSet
+from opencontractserver.corpuses.models import Corpus, CorpusGroup
+from opencontractserver.documents.models import Document
+from opencontractserver.research.models import ResearchReport
+from opencontractserver.research.services.research_reports import (
+    ResearchCancelled,
+    ResearchReportService,
+)
+from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.permissioning.test_ethical_walls import (
+    EthicalWallCase,
+    enforced,
+)
+from opencontractserver.types.enums import JobStatus
+from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+
+REPORT = """
+    query ($slug: String!) {
+        researchReportBySlug(slug: $slug) {
+            content
+            fullSourceAnnotationList { rawText }
+            fullSourceDocumentList { title }
+        }
+    }
+"""
+
+CANCEL = """
+    mutation ($id: ID!) {
+        cancelResearchReport(id: $id) { ok message obj { id } }
+    }
+"""
+
+
+@enforced
+class ReportAccessTests(EthicalWallCase):
+    group: ClassVar[CorpusGroup]
+    report: ClassVar[ResearchReport]
+    group_report: ClassVar[ResearchReport]
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        super().setUpTestData()
+        cls.group = CorpusGroup.objects.create(title="Both", creator=cls.colleague)
+        cls.group.corpora.add(cls.matter, cls.other_matter)
+        cls.report = cls.run_report("One corpus", cls.annotation)
+        cls.group_report = cls.run_report(
+            "Two corpora", cls.annotation, corpus_group=cls.group
+        )
+
+    @classmethod
+    def run_report(cls, title, *cited, finish=True, **fields) -> ResearchReport:
+        """A report as the worker writes it, without the model in between."""
+        report = ResearchReport.objects.create(
+            title=title,
+            prompt="?",
+            corpus=cls.matter,
+            creator=cls.colleague,
+            status=JobStatus.RUNNING.value,
+            **fields,
+        )
+        service = ResearchReportService
+        service.searchable_corpus_ids(report)
+        cited_ids = [annotation.pk for annotation in cited]
+        service.append_finding(
+            report, {"section": "S", "claim": "They pay.", "citations": cited_ids}
+        )
+        if finish:
+            service.finalize(
+                report,
+                executive_summary="They pay.",
+                markdown_body="They must indemnify.",
+                retrieved_annotation_ids=cited_ids,
+            )
+        return report
+
+    @classmethod
+    def make_annotation(cls, **fields) -> Annotation:
+        fields.setdefault("document", cls.document)
+        fields.setdefault("corpus", cls.matter)
+        return Annotation.objects.create(
+            page=1,
+            json={"x": 1},
+            annotation_label=cls.annotation.annotation_label,
+            creator=cls.owner,
+            **fields,
+        )
+
+    @classmethod
+    def parsed_clause(cls, *copies) -> Annotation:
+        """A passage found by the parser. It names no document or corpus."""
+        parse = StructuralAnnotationSet.objects.create(
+            content_hash="shared", creator=cls.owner
+        )
+        Document.objects.filter(pk__in=[copy.pk for copy in copies]).update(
+            structural_annotation_set=parse
+        )
+        return cls.make_annotation(
+            raw_text="force majeure",
+            document=None,
+            corpus=None,
+            structural=True,
+            structural_set=parse,
+        )
+
+    def open(self, user, report) -> Any:
+        return execute_as(user, REPORT, slug=report.slug)["researchReportBySlug"]
+
+    def revoke(self, *rows):
+        for row in rows:
+            set_permissions_for_obj_to_user(self.colleague, row, [])
+
+    def assert_open(self, report, expected):
+        for permission in (P.READ, P.UPDATE, P.DELETE):
+            self.assert_reach(self.colleague, report, expected, permission)
+        self.assertEqual(self.open(self.colleague, report) is not None, expected)
+
+    def test_the_creator_reads_the_report_and_its_sources(self):
+        data = self.open(self.colleague, self.report)
+        self.assertEqual(data["fullSourceAnnotationList"], [{"rawText": "indemnify"}])
+        self.assertEqual(
+            data["fullSourceDocumentList"], [{"title": self.document.title}]
+        )
+        self.assert_open(self.group_report, True)
+
+    def test_nobody_else_reads_it(self):
+        for user in (self.owner, self.stranger):
+            self.assert_reach(user, self.report, False)
+
+    def test_it_closes_with_its_corpus(self):
+        self.revoke(self.matter)
+        self.assert_open(self.report, False)
+        self.assert_open(self.group_report, False)
+
+    def test_a_group_report_closes_when_a_cited_corpus_does(self):
+        self.revoke(self.other_matter, self.other_document)
+        self.assert_open(self.group_report, False)
+        self.assert_open(self.report, True)
+
+    def test_the_corpus_alone_keeps_it_open(self):
+        self.revoke(self.document, self.other_document)
+        self.assert_open(self.report, True)
+        self.assert_open(self.group_report, True)
+
+    def test_trashing_a_source_does_not_close_it(self):
+        self.revoke(self.document)
+        self.matter.remove_document(document=self.document, user=self.owner)
+        self.assert_open(self.report, True)
+
+    def test_a_wall_around_the_corpus_or_a_source_closes_it(self):
+        for walled in (self.matter, self.document):
+            with self.subTest(walled=type(walled).__name__):
+                wall = barriers.screen(
+                    "Conflict", parties=[self.colleague], objects=[walled]
+                )
+                self.assert_open(self.report, False)
+                wall.delete()
+                self.assert_open(self.report, True)
+
+    def test_a_wall_around_a_source_named_only_by_the_parser_closes_it(self):
+        clause = self.parsed_clause(self.document)
+        report = self.run_report("Parsed", clause)
+        self.assertEqual(list(report.source_documents.all()), [self.document])
+        barriers.screen("Conflict", parties=[self.colleague], objects=[self.document])
+        self.assert_open(report, False)
+
+    def test_a_walled_copy_that_the_run_never_saw_does_not_close_it(self):
+        source = Document.objects.create(title="Copy", creator=self.owner)
+        copy, _, _ = self.matter.add_document(document=source, user=self.owner)
+        clause = self.parsed_clause(self.document, copy)
+        barriers.screen("Conflict", parties=[self.colleague], objects=[copy])
+        report = self.run_report("Parsed", clause)
+        self.assertEqual(list(report.source_documents.all()), [self.document])
+        self.assert_open(report, True)
+
+    def test_a_group_report_closes_with_a_corpus_it_searched_but_did_not_cite(self):
+        self.assertNotIn(self.other_document, self.group_report.source_documents.all())
+        self.revoke(self.other_matter, self.other_document)
+        self.assert_open(self.group_report, False)
+
+    def test_deleting_a_searched_corpus_does_not_open_it_again(self):
+        self.revoke(self.other_matter)
+        self.other_matter.delete()
+        self.assert_open(self.group_report, False)
+
+    def test_purging_a_source_does_not_open_it_again(self):
+        self.revoke(self.matter)
+        self.annotation.delete()
+        self.assert_open(self.report, False)
+
+    def test_an_unfinished_report_closes_too(self):
+        """Findings and notes quote the sources before there is a final text."""
+        report = self.run_report(
+            "Unfinished", self.annotation, finish=False, corpus_group=self.group
+        )
+        self.assert_open(report, True)
+        self.revoke(self.other_matter)
+        self.assert_open(report, False)
+
+    def test_a_corpus_added_to_the_group_during_the_run_counts(self):
+        report = self.run_report(
+            "Growing", self.annotation, finish=False, corpus_group=self.group
+        )
+        late = Corpus.objects.create(title="Late", creator=self.colleague)
+        self.group.corpora.add(late)
+        self.assertIn(late.pk, ResearchReportService.searchable_corpus_ids(report))
+        self.assert_open(report, True)
+        Corpus.objects.filter(pk=late.pk).update(creator=self.owner)
+        self.revoke(late)
+        self.assert_open(report, False)
+
+    def private_analysis(self) -> Analysis:
+        analyzer = Analyzer.objects.create(
+            id="a", description="", task_name="t", creator=self.owner
+        )
+        analysis = Analysis.objects.create(
+            analyzer=analyzer, analyzed_corpus=self.matter, creator=self.owner
+        )
+        set_permissions_for_obj_to_user(self.colleague, analysis, [P.READ])
+        return analysis
+
+    def test_it_closes_with_a_private_analysis_it_cites(self):
+        analysis = self.private_analysis()
+        finding = self.make_annotation(
+            raw_text="privileged", analysis=analysis, created_by_analysis=analysis
+        )
+        report = self.run_report("Private", finding)
+        self.assert_open(report, True)
+        self.revoke(analysis)
+        self.assert_open(report, False)
+
+    # -- stopping a run ------------------------------------------------------
+    def test_a_run_stops_when_its_creator_loses_access(self):
+        report = self.run_report("Running", self.annotation, finish=False)
+        self.assertFalse(ResearchReportService.cancel_if_requested(report))
+        self.revoke(self.matter)
+        with self.assertRaises(ResearchCancelled):
+            ResearchReportService.cancel_if_requested(report)
+
+    def test_the_creator_can_cancel_a_run_they_can_no_longer_read(self):
+        report = self.run_report("Running", self.annotation, finish=False)
+        self.revoke(self.matter)
+        global_id = to_global_id("ResearchReportType", report.pk)
+
+        denied = execute_as(self.owner, CANCEL, id=global_id)["cancelResearchReport"]
+        self.assertEqual(
+            denied, {"ok": False, "message": "Research report not found.", "obj": None}
+        )
+        report.refresh_from_db()
+        self.assertFalse(report.cancel_requested)
+
+        done = execute_as(self.colleague, CANCEL, id=global_id)["cancelResearchReport"]
+        self.assertEqual(
+            done, {"ok": True, "message": "Cancel requested.", "obj": None}
+        )
+        report.refresh_from_db()
+        self.assertTrue(report.cancel_requested)
+
+    # -- reports written before searches were recorded -----------------------
+    def record_past_searches(self):
+        migration = importlib.import_module(
+            "opencontractserver.research.migrations."
+            "0006_researchreport_searched_corpus_ids"
+        )
+        migration.record_past_searches(apps, None)
+
+    def past_report(self, *cited, finished=True, **fields) -> ResearchReport:
+        """A report as it was stored before: only ``finalize`` linked its sources."""
+        ids = [annotation.pk for annotation in cited]
+        report = ResearchReport.objects.create(
+            title="Past",
+            prompt="?",
+            corpus=self.matter,
+            creator=self.colleague,
+            findings=[{"claim": "They pay.", "citations": ids}],
+            **fields,
+        )
+        if finished:
+            report.source_annotations.add(*cited)
+        return report
+
+    def test_the_migration_finds_the_corpora_a_past_report_cites(self):
+        other = self.make_annotation(
+            raw_text="rent", document=self.other_document, corpus=self.other_matter
+        )
+        both = [self.matter.pk, self.other_matter.pk]
+        for finished in (True, False):
+            for cited, expected in (
+                ([self.annotation], [self.matter.pk]),
+                ([self.annotation, other], both),
+                ([], [self.matter.pk]),
+            ):
+                with self.subTest(finished=finished, cited=len(cited)):
+                    report = self.past_report(
+                        *cited, finished=finished, corpus_group=self.group
+                    )
+                    self.record_past_searches()
+                    report.refresh_from_db()
+                    self.assertEqual(report.searched_corpus_ids, expected)
+                    self.assertCountEqual(report.source_annotations.all(), cited)
+                    self.assertCountEqual(
+                        report.source_documents.all(), [a.document for a in cited]
+                    )
+
+    def test_the_migration_finds_the_copy_a_parsed_passage_came_from(self):
+        """The copy in the report's own corpus, or else the one in its group."""
+        for copies, corpus, document in (
+            ([self.other_document], self.other_matter, self.other_document),
+            ([self.document, self.other_document], self.matter, self.document),
+        ):
+            with self.subTest(corpus=corpus.title):
+                StructuralAnnotationSet.objects.filter(content_hash="shared").update(
+                    content_hash="earlier"
+                )
+                clause = self.parsed_clause(*copies)
+                report = self.past_report(clause, corpus_group=self.group)
+                self.record_past_searches()
+                report.refresh_from_db()
+                self.assertCountEqual(
+                    report.searched_corpus_ids, {self.matter.pk, corpus.pk}
+                )
+                self.assertEqual(list(report.source_documents.all()), [document])

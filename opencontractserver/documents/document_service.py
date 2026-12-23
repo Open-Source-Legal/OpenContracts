@@ -19,11 +19,12 @@ Key Design Principles
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_TYPE
 from opencontractserver.pipeline.registry import get_allowed_mime_types
@@ -322,6 +323,41 @@ class DocumentService:
     # =========================================================================
     # DOCUMENT PERMISSIONS
     # =========================================================================
+
+    @classmethod
+    def delete_documents(cls, user: User, document_ids: Iterable[Any]) -> int:
+        """Permanently delete those of the given documents that ``user`` may delete.
+
+        Each one takes what deleting a single document takes: READ, DELETE and
+        no lock held by someone else. An ethical wall or a legal hold overrides
+        authorship and grants alike. A document filed in a corpus, now or in the
+        past, stays: it leaves through the trash of that corpus. Returns how many
+        were deleted, and nothing about the others: a missing document looks the
+        same as a forbidden one.
+        """
+        from opencontractserver.documents.models import Document, DocumentPath
+        from opencontractserver.shared.db_utils import without_tree_walk
+        from opencontractserver.shared.services.authorization.standard import (
+            authorized,
+            readable,
+        )
+
+        with transaction.atomic():
+            rows = Document.objects.filter(
+                ~Exists(DocumentPath.objects.filter(document_id=OuterRef("pk"))),
+                Q(user_lock__isnull=True) | Q(user_lock_id=user.pk),
+                readable(Document, user),
+                authorized(Document, user, PermissionTypes.DELETE),
+                pk__in=list(document_ids),
+            )
+            # Held until the delete, so that none is filed or locked in between.
+            deletable = list(
+                without_tree_walk(rows)
+                .select_for_update(of=("self",))
+                .values_list("pk", flat=True)
+            )
+            Document.objects.filter(pk__in=deletable).delete()
+        return len(deletable)
 
     @classmethod
     def set_document_permissions(

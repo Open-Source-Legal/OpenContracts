@@ -383,8 +383,15 @@ export const Documents = () => {
   ) => {
     if (ids) {
       tryDeleteDocuments({ variables: { documentIdsToDelete: ids } })
-        .then(() => {
-          toast.success("SUCCESS - Deleted Documents");
+        .then(({ data }) => {
+          const result = data?.deleteMultipleDocuments;
+          if (result?.ok) {
+            toast.success("SUCCESS - Deleted Documents");
+          } else {
+            toast.error(
+              result?.message || "ERROR - Could Not Delete Documents"
+            );
+          }
           if (callback) callback();
         })
         .catch(() => {

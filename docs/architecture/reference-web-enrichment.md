@@ -52,7 +52,7 @@ stamped on each `CorpusReference.detection_tier`:
 |------|-----------|---------------|------|
 | `registry` | `ReferenceExtractor` + `authority_alias_registry` | Known authorities by curated alias (DGCL, USC, CFR, the Securities/Exchange Acts, …) | Instant |
 | `grammar` | `GenericCitationExtractor` | Open-vocabulary "… Act / § …" citation *shapes* the registry doesn't know | Instant |
-| `llm` (Tier-2b) | `LLMCitationExtractor` | The long tail a grammar can't express — pinpoint statute sections, international law, accounting standards, etc. | Slow, **opt-in** (`use_llm=True`), external provider calls |
+| `llm` (Tier-2b) | `LLMCitationExtractor` | The long tail a grammar can't express — pinpoint statute sections, international law, accounting standards, etc. | Slow, **opt-in** (`use_llm=True`, authority administrators only), external provider calls |
 
 On a real S-1 corpus the LLM tier surfaces authorities no grammar reaches — ERISA
 sections, EU Prospectus Regulation sub-articles, UK FSMA, DOL prohibited-transaction

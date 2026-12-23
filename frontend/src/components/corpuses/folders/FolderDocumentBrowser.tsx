@@ -805,7 +805,9 @@ export const FolderDocumentBrowser: React.FC<FolderDocumentBrowserProps> = ({
               onLinkDocuments={() => openLinkModal(selectedDocumentIds)}
               onSelectAll={handleSelectAll}
               onClearSelection={handleClearSelection}
-              onRemoveFromCorpus={handleRemoveFromCorpus}
+              onRemoveFromCorpus={
+                canDeleteCorpus ? handleRemoveFromCorpus : undefined
+              }
               onEmptyCorpus={canDeleteCorpus ? handleEmptyCorpus : undefined}
               allSelected={allSelected}
               isLoading={isDocumentsLoading || selectAllLoading}

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from opencontractserver.constants.corpus_actions import (
     INTELLIGENCE_SETUP_TEMPLATE_NAMES,
@@ -30,6 +30,9 @@ from opencontractserver.constants.corpus_actions import (
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
+
+if TYPE_CHECKING:
+    from opencontractserver.analyzer.models import Analyzer
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +92,14 @@ class CorpusIntelligenceSetupService(BaseService):
 
     _NOT_FOUND_MESSAGE = "Corpus not found or you don't have permission."
 
+    @staticmethod
+    def _reference_analyzer() -> Analyzer | None:
+        """The reference-enrichment analyzer, unless it is missing or disabled."""
+        from opencontractserver.enrichment.services import EnrichmentService
+
+        analyzer = EnrichmentService.get_analyzer()
+        return None if analyzer is None or analyzer.disabled else analyzer
+
     # ------------------------------------------------------------------
     # Status (read-only; powers the CTA's visibility)
     # ------------------------------------------------------------------
@@ -113,13 +124,12 @@ class CorpusIntelligenceSetupService(BaseService):
             CorpusAction,
             CorpusActionTemplate,
         )
-        from opencontractserver.enrichment.services import EnrichmentService
 
         corpus = cls.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
 
-        reference_available = EnrichmentService.get_analyzer() is not None
+        reference_available = cls._reference_analyzer() is not None
         reference_installed = cls._reference_action_qs(corpus).exists()
         available = set(
             CorpusActionTemplate.objects.filter(
@@ -253,19 +263,18 @@ class CorpusIntelligenceSetupService(BaseService):
             AnalysisLifecycleService,
         )
         from opencontractserver.corpuses.models import CorpusActionTrigger
-        from opencontractserver.enrichment.services import EnrichmentService
         from opencontractserver.types.enums import JobStatus
         from opencontractserver.utils.permissioning import (
             set_permissions_for_obj_to_user,
         )
 
-        analyzer = EnrichmentService.get_analyzer()
+        analyzer = cls._reference_analyzer()
         if analyzer is None:
-            # Deployment without the enrichment analyzer registered — the
-            # LLM half of the bundle still proceeds.
+            # Deployment without the enrichment analyzer registered, or with it
+            # switched off — the LLM half of the bundle still proceeds.
             logger.info(
                 "Intelligence setup: reference-enrichment analyzer not "
-                "registered; skipping the deterministic half."
+                "registered or disabled; skipping the deterministic half."
             )
             return
         summary.reference_available = True
