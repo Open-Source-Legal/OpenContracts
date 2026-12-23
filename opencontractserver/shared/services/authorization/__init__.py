@@ -7,11 +7,7 @@ _MALFORMED_KEY = (ValueError, TypeError, OverflowError)
 
 
 def is_readable(manager, pk, user):
-    """Whether ``lookup`` finds the row, without loading it.
-
-    For checks that are repeated and discard the row. Loading a document also
-    prefetches its annotations, notes and relationships.
-    """
+    """Whether ``lookup`` finds the row, without loading it."""
     rows = without_tree_walk(manager.visible_to_user(user))
     try:
         return rows.filter(pk=pk).exists()

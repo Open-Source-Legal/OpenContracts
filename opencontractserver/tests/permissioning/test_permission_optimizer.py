@@ -130,7 +130,7 @@ class PerInstanceMemoizationTestCase(TestCase):
         # AnonymousUser hits the fast-path "not authenticated" branch in
         # can_access and never reaches get_users_permissions_for_obj,
         # but explicit calls to the helper must still avoid caching.
-        get_users_permissions_for_obj(user=anon, instance=corpus)  # type: ignore[arg-type]
+        get_users_permissions_for_obj(user=anon, instance=corpus)
         self.assertFalse(hasattr(corpus, INSTANCE_PERMS_CACHE_ATTR))
 
     def test_fast_paths_do_not_populate_cache(self):

@@ -3,13 +3,17 @@
 from types import SimpleNamespace
 from typing import ClassVar
 
-from django.contrib.auth.models import Group
+from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection
+from django.db.models import Case, Value, When
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from walls.shortcuts import assign_perm
 
-from opencontractserver.annotations.models import Annotation
+from opencontractserver.annotations.models import (
+    Annotation,
+    StructuralAnnotationSet,
+)
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.db_utils import without_tree_walk
@@ -19,8 +23,10 @@ from opencontractserver.shared.services.authorization.standard import (
     readable_rows,
 )
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 
@@ -84,6 +90,23 @@ class PermissionCostTests(TestCase):
             self.assertEqual(len(captured), 1)
             self.assertNotIn("RECURSIVE", captured[0]["sql"])
 
+    def test_a_visitor_has_no_rights_on_rows_without_a_creator(self):
+        """``None == None`` once made every visitor the creator of every profile."""
+        self.owner.is_profile_public = True
+        self.owner.save()
+        self.corpus.is_public = True
+        self.corpus.save()
+        self.assertEqual(
+            get_users_permissions_for_obj(AnonymousUser(), self.owner), set()
+        )
+        for viewer in (AnonymousUser(), self.member):
+            data = execute_as(
+                viewer,
+                "{ corpuses { edges { node { creator { slug myPermissions } } } } }",
+            )
+            shown = [edge["node"]["creator"] for edge in data["corpuses"]["edges"]]
+            self.assertIn({"slug": self.owner.slug, "myPermissions": []}, shown)
+
     def test_a_locked_row_is_for_whoever_holds_the_lock(self):
         self.assertFalse(is_locked_by_other(self.member, self.corpus))
         self.corpus.user_lock = self.owner
@@ -91,6 +114,111 @@ class PermissionCostTests(TestCase):
         self.assertFalse(is_locked_by_other(self.owner, self.corpus))
         # Some models have no lock.
         self.assertFalse(is_locked_by_other(self.member, Group()))
+
+
+class DocumentAnnotationTests(TestCase):
+    """``docAnnotations`` finds the same rows whichever arguments come with it."""
+
+    owner: ClassVar[User]
+    corpus: ClassVar[Corpus]
+    document: ClassVar[Document]
+    shared: ClassVar[list[Annotation]]
+    own: ClassVar[list[Annotation]]
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(username="annotation-owner")
+        cls.corpus = Corpus.objects.create(title="Leases", creator=cls.owner)
+        structure = StructuralAnnotationSet.objects.create(content_hash="lease")
+        cls.document, *_ = cls.corpus.add_document(
+            document=Document.objects.create(
+                title="Lease", creator=cls.owner, structural_annotation_set=structure
+            ),
+            user=cls.owner,
+        )
+        assert cls.document.structural_annotation_set_id
+        cls.shared = [
+            Annotation.objects.create(
+                structural_set=cls.document.structural_annotation_set,
+                structural=True,
+                creator=cls.owner,
+                raw_text=f"Heading {number}",
+                page=1,
+            )
+            for number in range(2)
+        ]
+        cls.own = [
+            Annotation.objects.create(
+                document=cls.document,
+                corpus=cls.corpus,
+                creator=cls.owner,
+                raw_text=f"Clause {number}",
+                page=1,
+            )
+            for number in range(4)
+        ]
+
+    def ask(self, arguments="", fields="", user=None):
+        data = execute_as(
+            user or self.owner,
+            """query ($id: ID!) { document(id: $id) { docAnnotations%s {
+                pageInfo { endCursor } edges { node { rawText %s } }
+            } } }""" % (arguments, fields),
+            id=to_global_id("DocumentType", self.document.pk),
+        )
+        found = data["document"]["docAnnotations"]
+        texts = [edge["node"]["rawText"] for edge in found["edges"]]
+        return texts, found["pageInfo"]["endCursor"]
+
+    def texts(self, rows):
+        return [row.raw_text for row in rows]
+
+    def test_shared_structure_stays_when_an_argument_is_added(self):
+        for arguments in (
+            "(structural: true)",
+            "(structural: true, first: 50)",
+            '(rawText_Contains: "Heading")',
+        ):
+            with self.subTest(arguments=arguments):
+                self.assertCountEqual(self.ask(arguments)[0], self.texts(self.shared))
+
+    def test_structure_of_another_document_stays_out(self):
+        Annotation.objects.create(
+            structural_set=StructuralAnnotationSet.objects.create(content_hash="x"),
+            structural=True,
+            creator=self.owner,
+            raw_text="Heading of another document",
+            page=1,
+        )
+        self.assertCountEqual(
+            self.ask("(first: 50)")[0], self.texts([*self.shared, *self.own])
+        )
+
+    def test_pages_do_not_overlap_or_skip(self):
+        everything = self.texts([*self.shared, *self.own])
+        by_offset = [
+            text
+            for offset in range(0, 6, 2)
+            for text in self.ask(f"(first: 2, offset: {offset})")[0]
+        ]
+        self.assertEqual(by_offset, everything)
+        by_cursor, cursor = self.ask("(first: 2)")
+        while cursor:
+            page, cursor = self.ask(f'(first: 2, after: "{cursor}")')
+            by_cursor += page
+        self.assertEqual(by_cursor, everything)
+
+    def test_more_rows_take_no_more_queries(self):
+        def queries(first):
+            with CaptureQueriesContext(connection) as captured:
+                found, _ = self.ask(
+                    f"(first: {first})", "creator { slug } annotationLabel { text }"
+                )
+            self.assertEqual(len(found), first)
+            return len(captured)
+
+        queries(1)  # Fills the caches that outlive a request.
+        self.assertEqual(queries(6), queries(2))
 
 
 class TreeWalkTests(TestCase):
@@ -136,15 +264,27 @@ class TreeWalkTests(TestCase):
     def test_a_subquery_that_reads_the_tree_keeps_the_walk(self):
         below = CorpusFolder.objects.descendants(self.top, include_self=True)
         self.assertIn(self.WALK, self.paths(below, "folder"))
-        self.assertIn(self.WALK, self.paths(below[:1], "folder"))
+        folders = CorpusFolder.objects.with_tree_fields()
+        self.assertIn(self.WALK, self.paths(folders[:1], "folder"))
         self.assertCountEqual(
             CorpusFolder.objects.filter(pk__in=below), [self.top, self.leaf]
         )
         # Depth and order are tree columns too.
-        roots = CorpusFolder.objects.with_tree_fields().filter(tree_depth=0)
-        self.assertCountEqual(
-            CorpusFolder.objects.filter(pk__in=roots), [self.top, self.other]
-        )
+        in_case = Case(When(tree_depth=0, then=Value(True)), default=Value(False))
+        for roots in (
+            folders.filter(tree_depth=0),
+            folders.annotate(root=in_case).filter(root=True).values("pk"),
+        ):
+            self.assertCountEqual(
+                CorpusFolder.objects.filter(pk__in=roots), [self.top, self.other]
+            )
+        # These choose what is walked, and leave no condition on the rows. They
+        # change the queryset itself.
+        for walked, expected in (
+            (folders.all().tree_filter(name="Top"), [self.top]),
+            (folders.all().tree_exclude(name="Top"), [self.other]),
+        ):
+            self.assertCountEqual(CorpusFolder.objects.filter(pk__in=walked), expected)
 
 
 class RequestMemoTests(SimpleTestCase):

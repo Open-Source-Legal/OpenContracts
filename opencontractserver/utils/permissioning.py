@@ -125,7 +125,7 @@ def copy_grants(source: django.db.models.Model, target: django.db.models.Model) 
 
 
 def _granted_codenames(
-    user: UserModel, instance: Any, include_groups: bool
+    user: UserModel | AnonymousUser, instance: Any, include_groups: bool
 ) -> set[str]:
     """The grants ``user`` holds on ``instance``, from its prefetch or in one query."""
     name = instance._meta.model_name
@@ -149,7 +149,7 @@ def _granted_codenames(
 
 @cached_permission_grants
 def get_users_permissions_for_obj(
-    user: UserModel,
+    user: UserModel | AnonymousUser,
     instance: django.db.models.Model,
     include_group_permissions: bool = True,
 ) -> set[str]:
@@ -165,7 +165,8 @@ def get_users_permissions_for_obj(
     if hasattr(instance, f"{name}userobjectpermission_set"):
         return public | _granted_codenames(user, instance, include_group_permissions)
     # A model without grant tables, such as AnnotationLabel: its creator may do all.
-    if getattr(instance, "creator_id", None) == user.id:
+    # A visitor has no id, and some models have no creator.
+    if user.id is not None and getattr(instance, "creator_id", None) == user.id:
         return {f"{verb}_{name}" for verb in ("create", "read", "update", "remove")}
     return public
 
