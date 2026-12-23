@@ -29,6 +29,7 @@ from opencontractserver.corpuses.services import DocumentLifecycleService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.pipeline.base.parser import BaseParser
+from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.shared.services.authorization.annotations import (
     label_reaches_beyond,
 )
@@ -38,6 +39,7 @@ from opencontractserver.tests._corpus_fixture import _MINIMAL_PDF_BYTES
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.corpus_forking import build_fork_corpus_task
+from opencontractserver.utils.embedding_identity import search_identity
 from opencontractserver.utils.export_v2 import package_structural_annotation_set
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
@@ -321,6 +323,41 @@ class ViewedCorpusTests(SharedParserOutputTestCase):
                         self.places(edge["node"] for edge in data),
                         {self.place(corpus)},
                     )
+
+    def test_semantic_search_finds_the_passage_in_each_corpus(self):
+        embedder = get_default_embedder_path()
+        configuration, dimension = search_identity(embedder)
+        assert dimension is not None
+        vector = [1.0] * dimension
+        Annotation.objects.get(raw_text=PASSAGES[1]).add_embedding(
+            embedder, vector, configuration=configuration
+        )
+        query = """
+            query ($corpus: ID) {
+                semanticSearch(query: "How long?", corpusId: $corpus) {
+                    document { id } corpus { id }
+                    annotation { rawText document { id } corpus { id } }
+                }
+            }
+        """
+        for corpus in (self.corpus, self.forked):
+            self.assertEqual(corpus.preferred_embedder, embedder)
+            with self.subTest(corpus=corpus.title), patch(
+                "opencontractserver.llms.vector_stores.base_vector_store"
+                ".generate_embeddings_from_text",
+                return_value=(embedder, vector),
+            ):
+                hits = execute_as(
+                    self.owner, query, corpus=to_global_id("CorpusType", corpus.pk)
+                )["semanticSearch"]
+                self.assertEqual(
+                    [hit["annotation"]["rawText"] for hit in hits], [PASSAGES[1]]
+                )
+                self.assertEqual(self.places(hits), {self.place(corpus)})
+                self.assertEqual(
+                    self.places(hit["annotation"] for hit in hits),
+                    {self.place(corpus)},
+                )
 
     def test_corpus_cards_link_into_the_corpus_on_screen(self):
         query = """
