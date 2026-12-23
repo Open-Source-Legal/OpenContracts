@@ -15,6 +15,7 @@ from opencontractserver.agents.models import AgentActionResult
 from opencontractserver.annotations.models import Note
 from opencontractserver.corpuses.models import Corpus, CorpusAction
 from opencontractserver.documents.models import Document
+from opencontractserver.llms import agents
 from opencontractserver.llms.agents.pydantic_ai_agents import _build_tools_from_registry
 from opencontractserver.llms.tools.pydantic_ai_tools import PydanticAIDependencies
 from opencontractserver.llms.tools.tool_registry import (
@@ -23,6 +24,8 @@ from opencontractserver.llms.tools.tool_registry import (
 )
 from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
 from opencontractserver.users.models import User
+
+BUILD_MODEL = "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model"
 
 
 def scripted(*calls):
@@ -143,6 +146,35 @@ class ToolRunTests(TransactionTestCase):
         self.assertEqual(told, str({"version": latest.version}))
         self.assertEqual(update("Rent is 12"), str({"version": None}))
 
+    def test_the_chat_agent_is_told_the_same_about_notes(self):
+        """It wraps these tools itself, so that the model gets fewer parameters."""
+
+        async def chat(name, **arguments):
+            model = scripted((name, arguments))
+            with patch(BUILD_MODEL, AsyncMock(return_value=model)):
+                agent = await agents.for_document(
+                    self.document.pk,
+                    self.corpus.pk,
+                    user_id=self.user.pk,
+                    skip_approval_gate=True,
+                )
+            return (await agent.chat("Go")).content
+
+        told = async_to_sync(chat)(
+            "add_document_note", title="Rent", content="Rent is 10"
+        )
+        note = Note.objects.get()
+        self.assertEqual(told, str({"note_id": note.pk}))
+        self.assertEqual((note.corpus, note.creator), (self.corpus, self.user))
+
+        told = async_to_sync(chat)(
+            "update_document_note", note_id=note.pk, new_content="Rent is 12"
+        )
+        note.refresh_from_db()
+        self.assertEqual(note.content, "Rent is 12")
+        latest = note.revisions.order_by("-version").first()
+        self.assertEqual(told, str({"version": latest.version}))
+
     def test_a_document_action_adds_one_note_and_completes(self):
         action = CorpusAction.objects.create(
             name="Summarise",
@@ -154,10 +186,7 @@ class ToolRunTests(TransactionTestCase):
         model = scripted(
             ("add_document_note", {"title": "Rent", "content": "Rent is 10"})
         )
-        with patch(
-            "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
-            AsyncMock(return_value=model),
-        ):
+        with patch(BUILD_MODEL, AsyncMock(return_value=model)):
             run_agent_corpus_action.apply(
                 args=(action.pk, self.document.pk, self.user.pk), throw=False
             )
