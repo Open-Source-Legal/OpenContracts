@@ -360,3 +360,11 @@ export function parseIsoDateMs(d: string | null | undefined): number | null {
   const t = Date.parse(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`);
   return Number.isNaN(t) ? null : t;
 }
+
+/**
+ * What an input holds after a refused message returns to it. Text typed in the
+ * meantime stays, on a new line.
+ */
+export function withReturnedText(returned: string, typed: string): string {
+  return typed ? `${returned}\n${typed}` : returned;
+}

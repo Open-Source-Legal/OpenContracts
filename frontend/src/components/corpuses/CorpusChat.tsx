@@ -71,6 +71,8 @@ import {
   deriveTimelineEntryType,
 } from "../widgets/chat/timelineEntryFactory";
 import { getUnifiedAgentWebSocket } from "../chat/get_websockets";
+import { useRateLimitNotice } from "../../hooks/useRateLimitNotice";
+import { withReturnedText } from "../../utils/formatters";
 import { useWebSocketAuth } from "../../hooks/useWebSocketAuth";
 import type {
   WebSocketSources,
@@ -97,6 +99,7 @@ import {
   InputRow,
 } from "./corpus_chat/styles";
 import { ApprovalDialog } from "../chat/ApprovalDialog";
+import { RateLimitNotice } from "../chat/RateLimitNotice";
 import type { PendingApproval } from "../chat/types";
 import { CorpusConversationListView } from "./corpus_chat/ConversationListView";
 import { useChatMentionPicker } from "../../hooks/useChatMentionPicker";
@@ -284,21 +287,12 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
   // pattern used in ChatTray so document-chat and corpus-chat behave the same.
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const adjustInputHeight = useCallback(() => {
+  useEffect(() => {
     const el = inputRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, []);
-
-  useEffect(() => {
-    if (!newMessage) {
-      const el = inputRef.current;
-      if (el) {
-        // Reset to the CSS-defined initial height when the input is cleared.
-        el.style.height = "";
-      }
-    }
+    // An empty input goes back to its CSS-defined initial height.
+    el.style.height = newMessage ? "auto" : "";
+    if (newMessage) el.style.height = `${el.scrollHeight}px`;
   }, [newMessage]);
 
   // Rich-mention agent delegation (docs/architecture/rich_mentions.md):
@@ -613,6 +607,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
   });
   const wsEnabled = !!(selectedConversationId || isNewChat);
 
+  const { rateLimitNotice, onRateLimited, onSent } = useRateLimitNotice();
   const {
     isConnected: wsReady,
     lastError: wsTransportError,
@@ -622,6 +617,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     url: wsUrl,
     enabled: wsEnabled,
     onMessage: handleAgentMessage,
+    onRateLimited,
     onOpen: () => {
       setWsError(null);
       setContextExhausted(false);
@@ -651,6 +647,30 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     }
   }, [forceNewChat]);
 
+  /** Send a question and list it. If the server refuses it, it is taken back. */
+  const sendQuestion = useCallback(
+    (text: string): boolean => {
+      if (!wsSend(JSON.stringify({ query: text }))) return false;
+      const question: ChatMessageProps = {
+        messageId: `user_${Date.now()}_${Math.random().toString(36).substr(2)}`,
+        user: user_obj?.email || "You",
+        content: text,
+        timestamp: new Date().toLocaleString(),
+        isAssistant: false,
+        isComplete: false,
+      };
+      setChat((prev) => [...prev, question]);
+      setNewMessage("");
+      onSent(() => {
+        setChat((prev) => prev.filter((message) => message !== question));
+        setNewMessage((typed) => withReturnedText(text, typed));
+      });
+      setWsError(null);
+      return true;
+    },
+    [wsSend, user_obj?.email, onSent]
+  );
+
   // Tracks the sent query so the auto-send effect fires exactly once per query —
   // even across WS reconnects (which re-flip `wsReady` and would otherwise re-send).
   const sentInitialQueryRef = useRef<string | null>(null);
@@ -665,31 +685,13 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
       sentInitialQueryRef.current !== trimmed
     ) {
       const timer = setTimeout(() => {
-        const ok = wsSend(JSON.stringify({ query: trimmed }));
-        if (ok) {
-          // Mark as sent only on success so a dropped socket re-arms the send.
-          sentInitialQueryRef.current = trimmed;
-          setChat((prev) => [
-            ...prev,
-            {
-              messageId: `user_${Date.now()}_${Math.random()
-                .toString(36)
-                .substr(2)}`,
-              user: user_obj?.email || "You",
-              content: trimmed,
-              timestamp: new Date().toLocaleString(),
-              isAssistant: false,
-              isComplete: false,
-            },
-          ]);
-          setNewMessage("");
-          setWsError(null);
-        }
+        // Mark as sent only on success so a dropped socket re-arms the send.
+        if (sendQuestion(trimmed)) sentInitialQueryRef.current = trimmed;
       }, 500);
 
       return () => clearTimeout(timer);
     }
-  }, [initialQuery, wsReady, isNewChat, user_obj?.email, wsSend]);
+  }, [initialQuery, wsReady, isNewChat, sendQuestion]);
 
   /**
    * Loads existing conversation by ID, clearing local state, then showing chat UI.
@@ -769,22 +771,9 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
     sendingLockRef.current = true;
 
     try {
-      const ok = wsSend(JSON.stringify({ query: trimmed }));
-      if (!ok) {
+      if (!sendQuestion(trimmed)) {
         setWsError("Failed to send message. Please try again.");
-        return;
       }
-      setChat((prev) => [
-        ...prev,
-        {
-          user: user_obj?.email || "You",
-          content: trimmed,
-          timestamp: new Date().toLocaleString(),
-          isAssistant: false,
-        },
-      ]);
-      setNewMessage("");
-      setWsError(null);
     } catch (err) {
       console.error("Failed to send message:", err);
       setWsError("Failed to send message. Please try again.");
@@ -793,7 +782,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
         sendingLockRef.current = false;
       }, 300);
     }
-  }, [newMessage, user_obj?.email, wsReady, isProcessing, wsSend]);
+  }, [newMessage, wsReady, isProcessing, sendQuestion]);
 
   // Conversion of GQL data to a local list
   const conversations = useMemo(() => {
@@ -1103,6 +1092,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
 
         // Hide the modal immediately after sending the decision (optimistic UI)
         setShowApprovalModal(false);
+        onSent(() => setShowApprovalModal(true));
 
         // Clear after decision will be handled when continuation arrives
         setWsError(null);
@@ -1113,7 +1103,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
         setShowApprovalModal(true);
       }
     },
-    [pendingApproval, wsReady, wsSend]
+    [pendingApproval, wsReady, wsSend, onSent]
   );
 
   // If the GraphQL query fails entirely:
@@ -1494,6 +1484,7 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
                   </ContextExhaustedButton>
                 </ContextExhaustedBanner>
               )}
+              <RateLimitNotice notice={rateLimitNotice} />
               {/* Input */}
               <ChatInputWrapper>
                 <EnhancedChatInputContainer
@@ -1549,9 +1540,6 @@ export const CorpusChat: React.FC<CorpusChatProps> = ({
                         setNewMessage(value);
                         const caret = e.target.selectionStart ?? value.length;
                         handleMentionValueChange(value, caret);
-                        // Defer measurement until after React commits the new
-                        // value so scrollHeight reflects the typed content.
-                        setTimeout(adjustInputHeight, 0);
                       }}
                       placeholder={
                         wsReady

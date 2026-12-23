@@ -45,6 +45,7 @@ import {
 } from "../../../../graphql/queries";
 import { userObj } from "../../../../graphql/cache";
 import { getWebSocketUrl } from "../utils";
+import { useRateLimitNotice } from "../../../../hooks/useRateLimitNotice";
 import { useWebSocketAuth } from "../../../../hooks/useWebSocketAuth";
 import {
   ChatInputContainer,
@@ -78,6 +79,7 @@ import type {
   CompactionNotice,
 } from "../../../chat/types";
 import { ApprovalDialog } from "../../../chat/ApprovalDialog";
+import { RateLimitNotice } from "../../../chat/RateLimitNotice";
 import { ReopenApprovalButton } from "./ApprovalOverlay";
 import type { PendingApproval } from "../../../chat/types";
 import { DocumentConversationListView } from "./ConversationListView";
@@ -258,25 +260,15 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
   });
   const { updateMessageApprovalStatus, handleCompleteMessage } = streamHandlers;
 
-  // Auto-resize callback — wraps the pure DOM helper from chatUtils.
-  const adjustTextareaHeightCb = useCallback(() => {
-    adjustTextareaHeight(textareaRef.current);
-  }, []);
-
-  // Reset textarea height when message is cleared
+  // Fit the textarea to its text, whether typed, inserted or returned after a
+  // refusal. An empty one goes back to its initial height.
   useEffect(() => {
-    if (!newMessage) {
-      const textarea = textareaRef.current;
-      if (textarea) {
-        textarea.style.height = "44px"; // Reset to initial height
-      }
+    if (newMessage) {
+      adjustTextareaHeight(textareaRef.current);
+    } else if (textareaRef.current) {
+      textareaRef.current.style.height = "44px";
     }
   }, [newMessage]);
-
-  // Initial textarea setup
-  useEffect(() => {
-    adjustTextareaHeightCb();
-  }, [adjustTextareaHeightCb]);
 
   // Rich-mention agent delegation (docs/architecture/rich_mentions.md):
   // detect `@<fragment>` in the textarea, query agents visible in this
@@ -457,16 +449,11 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
     if (pendingApproval) {
       const existingMessage = messageMap.get(pendingApproval.messageId);
       if (existingMessage) {
-        // Update existing message to show awaiting status if not already set
-        if (
-          !existingMessage.approvalStatus ||
-          existingMessage.approvalStatus === "awaiting"
-        ) {
-          messageMap.set(pendingApproval.messageId, {
-            ...existingMessage,
-            approvalStatus: "awaiting",
-          });
-        }
+        // Also after a decision that the server refused to take
+        messageMap.set(pendingApproval.messageId, {
+          ...existingMessage,
+          approvalStatus: "awaiting",
+        });
       } else {
         // Create a placeholder message with the same ID
         const approvalMessage = {
@@ -620,10 +607,12 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
 
   const wsUrl = getWebSocketUrl(documentId, selectedConversationId, corpusId);
   const wsEnabled = !!(selectedConversationId || isNewChat);
+  const { rateLimitNotice, onRateLimited, onSent } = useRateLimitNotice();
   const { isConnected: wsReady, send: wsSend } = useWebSocketAuth({
     url: wsUrl,
     enabled: wsEnabled,
     onMessage: handleAgentMessage,
+    onRateLimited,
     onOpen: () => setWsError(null),
     onAuthInvalid: () =>
       setWsError("Authentication failed. Please log in again."),
@@ -729,6 +718,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
       setShowApprovalModal,
       setPendingApproval,
       updateMessageApprovalStatus,
+      onSent,
     });
 
   /* ----------------------------------------------------------- */
@@ -821,8 +811,6 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
                   pendingApproval={pendingApproval}
                   showApprovalModal={showApprovalModal}
                   setShowApprovalModal={setShowApprovalModal}
-                  combinedMessages={combinedMessages}
-                  setPendingApproval={setPendingApproval}
                 />
               </motion.div>
 
@@ -1087,6 +1075,7 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
                   )}
                 </div>
               )}
+              <RateLimitNotice notice={rateLimitNotice} />
               {/* Fixed Footer with Input */}
               <ChatInputContainer
                 $isTyping={isNewChat}
@@ -1143,8 +1132,6 @@ export const ChatTray: React.FC<ChatTrayProps> = ({
                       setNewMessage(capped);
                       const caret = e.target.selectionStart ?? capped.length;
                       handleMentionValueChange(capped, caret);
-                      // Use setTimeout to ensure DOM updates before measuring
-                      setTimeout(adjustTextareaHeightCb, 0);
                     }}
                     placeholder={
                       !wsReady
