@@ -1557,6 +1557,8 @@ This applies to all three agent creation sites in `pydantic_ai_agents.py`: `Pyda
 
 **All production tools MUST be async (`a`-prefixed in `core_tools.py`)**
 
+**Registered tools MUST declare a return type made of plain data.** The result is sent to the model, and a Django model instance can't be serialized. `opencontractserver/tests/test_agent_tool_results.py` checks every registered tool.
+
 `PydanticAIToolWrapper` accepts both sync and async functions, but the wrapper does **NOT** push sync callables onto a thread pool. A sync function that touches the Django ORM (e.g., `Document.objects.get(...)`) will raise `SynchronousOnlyOperation` the moment it runs inside an async agent loop.
 
 Use the `a`-prefixed async versions defined in `opencontractserver/llms/tools/core_tools/`. The sync versions exist for testing and lightweight helpers only.
@@ -2862,7 +2864,7 @@ These tools are available on agents created via `agents.for_document()`:
 | `get_document_notes` | Retrieve notes for document in corpus | No | **Yes** | Wraps `aget_notes_for_document_corpus` |
 | `search_document_notes` | Search notes by keyword | No | **Yes** | Wraps `asearch_document_notes` |
 | `add_document_note` | Create a new note for the document | **Yes** | **Yes** | Wraps `aadd_document_note` |
-| `update_document_note` | Update an existing note (new revision) | **Yes** | No | Wraps `aupdate_document_note` |
+| `update_document_note` | Update an existing note (new revision) | **Yes** | No | Wraps `aupdate_document_note_as_version` |
 | `duplicate_annotations` | Duplicate annotations with a new label | **Yes** | **Yes** | Wraps `aduplicate_annotations_with_label` |
 | `add_exact_string_annotations` | Add annotations for exact string matches | **Yes** | **Yes** | Wraps `aadd_annotations_from_exact_strings` |
 | `get_document_summary` | Get latest summary content (falls back to md summary without corpus) | No | **Yes** | Wraps `aget_document_summary` |
@@ -2883,7 +2885,7 @@ Corpus agents (via `agents.for_corpus()`) get these **additional** tools on top 
 | Tool Name (as registered) | Short Description | Requires Approval | Source |
 |---------------------------|------------------|-------------------|--------|
 | `get_corpus_description` | Retrieve corpus markdown description | No | Wraps `aget_corpus_description` |
-| `update_corpus_description` | Update corpus description | No | Wraps `aupdate_corpus_description` |
+| `update_corpus_description` | Update corpus description | No | Wraps `aupdate_corpus_description_as_version` |
 | `list_documents` | List documents in the current corpus | No | Inline closure in `create()` |
 | `ask_document` | Ask a nested question to a per-document agent | No | Inline closure in `create()` |
 | `get_document_references` | What a document cites / what cites it (LLM names the doc) | No | Wraps `aget_document_references` |

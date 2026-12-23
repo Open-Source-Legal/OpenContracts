@@ -1,6 +1,6 @@
 """Tools that search documents and return matches as ``SourceNode`` objects."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from opencontractserver.documents.models import Document
@@ -192,8 +192,10 @@ async def asearch_exact_text_as_sources(
     document_id: int,
     search_strings: list[str],
     corpus_id: int | None = None,
-):
+) -> list[Any]:
     """Async wrapper around :func:`search_exact_text_as_sources`."""
+    # Not ``SourceNode``: pydantic-ai resolves the annotations of a registered
+    # tool at runtime, and importing the class in this module is circular.
     return await _db_sync_to_async(search_exact_text_as_sources)(
         document_id=document_id,
         search_strings=search_strings,

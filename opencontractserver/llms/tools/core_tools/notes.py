@@ -259,8 +259,8 @@ async def aadd_document_note(
     content: str,
     creator_id: int,
     corpus_id: int | None = None,
-):
-    """Create a new :class:`~opencontractserver.annotations.models.Note` asynchronously."""
+) -> dict[str, int]:
+    """Create a new note for an agent and return its id as ``note_id``."""
 
     from opencontractserver.annotations.models import Note
     from opencontractserver.documents.models import Document
@@ -278,7 +278,7 @@ async def aadd_document_note(
         creator_id=creator_id,
     )
 
-    return note
+    return {"note_id": note.pk}
 
 
 def update_document_note(
@@ -318,7 +318,7 @@ async def aupdate_document_note(
     new_content: str | None = None,
     diff_text: str | None = None,
     author_id: int | None = None,
-):
+) -> NoteRevision | None:
     """Async variant of :func:`update_document_note` using database_sync_to_async.
 
     Since Django 4.2 doesn't support async transactions, we wrap the synchronous
@@ -332,6 +332,23 @@ async def aupdate_document_note(
         diff_text=diff_text,
         author_id=author_id,
     )
+
+
+async def aupdate_document_note_as_version(
+    *,
+    note_id: int,
+    new_content: str | None = None,
+    diff_text: str | None = None,
+    author_id: int | None = None,
+) -> dict[str, int | None]:
+    """Update a note for an agent and return its new ``version``, if it changed."""
+    revision = await aupdate_document_note(
+        note_id=note_id,
+        new_content=new_content,
+        diff_text=diff_text,
+        author_id=author_id,
+    )
+    return {"version": revision.version if revision else None}
 
 
 def search_document_notes(

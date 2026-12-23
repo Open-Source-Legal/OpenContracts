@@ -86,8 +86,8 @@ from opencontractserver.llms.tools.core_tools import (
     aload_document_md_summary,
     aload_document_txt_extract,
     asearch_exact_text_as_sources,
-    aupdate_corpus_description,
-    aupdate_document_note,
+    aupdate_corpus_description_as_version,
+    aupdate_document_note_as_version,
     get_cached_txt_extract_length,
     is_txt_extract_cached,
 )
@@ -2794,7 +2794,7 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
         )
 
         # -----------------------------
-        # Near-passthrough note manipulation tools (result transformation)
+        # Near-passthrough note manipulation tools (fewer parameters)
         # -----------------------------
 
         async def add_document_note_tool(title: str, content: str) -> dict[str, int]:
@@ -2803,26 +2803,23 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
                 raise PermissionError(
                     "add_document_note requires an authenticated user"
                 )
-            note = await aadd_document_note(
+            return await aadd_document_note(
                 document_id=context.document.id,
                 title=title,
                 content=content,
                 creator_id=config.user_id,
                 corpus_id=context.corpus.id if context.corpus else None,
             )
-            return {"note_id": note.id}
 
         async def update_document_note_tool(
             note_id: int, new_content: str
         ) -> dict[str, int | None]:
             """Version-up an existing note and return new version number."""
-            rev = await aupdate_document_note(
+            return await aupdate_document_note_as_version(
                 note_id=note_id,
                 new_content=new_content,
                 author_id=config.user_id,
             )
-            version = rev.version if rev else None
-            return {"version": version}
 
         add_note_tool_wrapped = PydanticAIToolFactory.from_function(
             add_document_note_tool,
@@ -3211,33 +3208,16 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
             user_id=config.user_id,
         )
 
-        # Near-passthrough: update_corpus_description has result transformation
+        # Near-passthrough: offers the model new_content only, not diff_text
         async def update_corpus_description_tool(
             new_content: str,
         ) -> dict[str, int | None]:
-            """Update the corpus description and return new version number (if changed).
-
-            After the canonical-CAML refactor the underlying tool returns
-            the new head ``Document`` (or None when the content was a
-            no-op). Derive the integer version from the Readme.CAML
-            content-tree depth via ``calculate_content_version`` — same
-            value the GraphQL mutation exposes (Task 8).
-            """
-            from asgiref.sync import sync_to_async
-
-            from opencontractserver.documents.versioning import (
-                calculate_content_version,
-            )
-
-            doc = await aupdate_corpus_description(
+            """Update the corpus description and return new version number (if changed)."""
+            return await aupdate_corpus_description_as_version(
                 corpus_id=context.corpus.id,
                 new_content=new_content,
                 author_id=config.user_id,
             )
-            if doc is None:
-                return {"version": None}
-            version = await sync_to_async(calculate_content_version)(doc)
-            return {"version": version}
 
         update_corpus_desc_tool_wrapped = PydanticAIToolFactory.from_function(
             update_corpus_description_tool,

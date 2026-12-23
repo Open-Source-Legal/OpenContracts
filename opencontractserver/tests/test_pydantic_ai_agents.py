@@ -19,6 +19,7 @@ from pydantic_ai.tools import RunContext
 from pydantic_ai.usage import UsageLimits
 
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
+from opencontractserver.constants.document_processing import CAML_ARTICLE_TITLE
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.llms.agents import pydantic_ai_agents as pa_mod
@@ -1638,14 +1639,16 @@ class TestPydanticAIAgentsCoverage(TransactionTestCase):
             "Describe", str, tools=["update_corpus_description"]
         )
         tool = self._structured_agent_call(factory).kwargs["tools"][0]
-        document = await tool(
+        result = await tool(
             MagicMock(deps=agent.agent_deps),
             new_content="Description",
             author=other.pk,
             author_id=other.pk,
         )
-        self.assertIsInstance(document, Document)
-        stored = await Document.objects.aget(pk=document.pk)
+        self.assertEqual(result, {"version": 1})
+        stored = await Document.objects.aget(
+            path_records__corpus=self.corpus, title=CAML_ARTICLE_TITLE
+        )
         self.assertEqual(stored.creator_id, self.user.pk)
 
     @staticmethod

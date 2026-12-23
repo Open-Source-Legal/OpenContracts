@@ -1462,6 +1462,9 @@ class ToolRegistryEntry:
     functions in a thread pool, so a sync tool that touches the Django
     ORM will raise ``SynchronousOnlyOperation`` at runtime.
 
+    They also declare what they return, as plain data. The result is sent to
+    the model, and a Django model instance cannot be serialized.
+
     If ``tool_class`` is set to a :class:`BaseTool` subclass, the tool
     is only available when ``tool_class.is_configured()`` returns True.
     This enables database-level enablement gating — the tool silently
@@ -1627,9 +1630,9 @@ class ToolFunctionRegistry:
             astart_analysis,
             astart_extract,
             asuggest_memory_update,
-            aupdate_corpus_description,
+            aupdate_corpus_description_as_version,
             aupdate_document_description,
-            aupdate_document_note,
+            aupdate_document_note_as_version,
             aupdate_document_summary,
         )
         from opencontractserver.llms.tools.image_tools import (
@@ -1680,7 +1683,7 @@ class ToolFunctionRegistry:
             ),
             "search_document_notes": (asearch_document_notes, ()),
             "add_document_note": (aadd_document_note, ()),
-            "update_document_note": (aupdate_document_note, ()),
+            "update_document_note": (aupdate_document_note_as_version, ()),
             "search_exact_text": (
                 asearch_exact_text_as_sources,
                 ("search_exact_text_as_sources",),
@@ -1713,7 +1716,7 @@ class ToolFunctionRegistry:
             "create_document_index": (acreate_document_index, ()),
             # Corpus tools
             "get_corpus_description": (aget_corpus_description, ()),
-            "update_corpus_description": (aupdate_corpus_description, ()),
+            "update_corpus_description": (aupdate_corpus_description_as_version, ()),
             "regenerate_corpus_icon": (
                 aregenerate_corpus_icon,
                 ("generate_corpus_icon",),
