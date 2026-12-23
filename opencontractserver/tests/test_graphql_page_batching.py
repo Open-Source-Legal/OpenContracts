@@ -1,6 +1,7 @@
 """A list resolves its per-row fields together, and row by row the answers match."""
 
 import gc
+import pickle
 import weakref
 from types import SimpleNamespace
 
@@ -8,8 +9,11 @@ from django.db import connection
 from django.test import SimpleTestCase, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from graphql import OperationType
+from walls.shortcuts import assign_perm
 
 from config.graphql.core.pages import answer_for_page, as_page, listed_with
+from config.graphql.core.relay import resolve_visible_fk
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.agents.models import AgentConfiguration
@@ -28,6 +32,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 THREAD = """
   query ($id: ID!) {
@@ -182,6 +187,56 @@ class AnnotationCardTests(QueryCounter):
         self.assertEqual(long, short)
 
 
+class ForeignKeyTests(TestCase):
+    """``resolve_visible_fk`` for rows of one page and for a row on its own."""
+
+    owner: User
+    corpus: Corpus
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(username="owner", password="x")
+        cls.corpus = Corpus.objects.create(title="Private", creator=cls.owner)
+
+    def corpus_of(self, row, context, operation=OperationType.QUERY):
+        info = SimpleNamespace(
+            context=context, operation=SimpleNamespace(operation=operation)
+        )
+        return resolve_visible_fk(row, info, "corpus_id", "CorpusType")
+
+    def test_viewers_do_not_share_what_a_request_remembers(self):
+        stranger = User.objects.create_user(username="stranger", password="x")
+        context = SimpleNamespace(user=self.owner)
+        row = Annotation(corpus_id=self.corpus.pk)
+
+        for viewer, expected in ((self.owner, self.corpus), (stranger, None)) * 2:
+            context.user = viewer
+            self.assertEqual(self.corpus_of(row, context), expected)
+
+    def test_a_later_payload_of_a_mutation_shows_the_new_state(self):
+        reader = User.objects.create_user(username="reader", password="x")
+        assign_perm("read_corpus", reader, self.corpus)
+        context = SimpleNamespace(user=reader)
+        row = Annotation(corpus_id=self.corpus.pk)
+        operation = OperationType.MUTATION
+
+        self.assertEqual(self.corpus_of(row, context, operation), self.corpus)
+        set_permissions_for_obj_to_user(reader, self.corpus, [])
+        self.assertIsNone(self.corpus_of(row, context, operation))
+
+    def test_an_id_that_was_assigned_as_text_finds_its_row(self):
+        rows = [Annotation(pk=1, corpus_id=str(self.corpus.pk)), Annotation(pk=2)]
+        for listed in (False, True):
+            with self.subTest(listed=listed):
+                if listed:
+                    as_page(rows)
+                context = SimpleNamespace(user=self.owner)
+                self.assertEqual(
+                    [self.corpus_of(row, context) for row in rows], [self.corpus, None]
+                )
+        self.assertIsNone(self.corpus_of(Annotation(corpus_id="x"), context))
+
+
 class PageTests(SimpleTestCase):
     """The shared answers themselves, without a database."""
 
@@ -228,3 +283,8 @@ class PageTests(SimpleTestCase):
 
         self.assertIsNone(other())
         self.assertEqual(listed_with(survivor), [survivor])
+
+    def test_a_pickled_row_stands_on_its_own(self):
+        row, _ = as_page([Corpus(pk=1), Corpus(pk=2)])
+        copy = pickle.loads(pickle.dumps(row))
+        self.assertEqual(listed_with(copy), [row])
