@@ -652,7 +652,7 @@ class LinkMadeForACorpusTests(TestCase):
         own_words = use(f"Corpus {fourth.pk} Set", "Mine", fourth)
         import_module(
             "opencontractserver.annotations.migrations."
-            "0111_link_label_sets_made_for_a_corpus"
+            "0112_link_label_sets_made_for_a_corpus"
         ).link(apps, None)
         for labels, corpus in ((made, first), (shared, None), (own_words, None)):
             labels.refresh_from_db()

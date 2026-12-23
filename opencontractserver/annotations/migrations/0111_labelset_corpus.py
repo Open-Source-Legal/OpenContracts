@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("annotations", "0109_drop_duplicate_indexes"),
+        ("annotations", "0110_parser_output_has_no_corpus"),
         ("corpuses", "0063_drop_duplicate_indexes"),
     ]
 

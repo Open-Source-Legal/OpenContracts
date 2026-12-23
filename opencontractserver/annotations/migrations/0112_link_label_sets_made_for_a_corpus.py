@@ -27,6 +27,6 @@ def link(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("annotations", "0110_labelset_corpus")]
+    dependencies = [("annotations", "0111_labelset_corpus")]
 
     operations = [migrations.RunPython(link, migrations.RunPython.noop)]
