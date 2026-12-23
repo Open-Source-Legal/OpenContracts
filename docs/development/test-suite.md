@@ -273,108 +273,17 @@ The `conftest.py` provides infrastructure to help with async tests:
 
 ## Production Stack Testing
 
-We have a dedicated test setup for validating the production Docker Compose stack, including Traefik rate limiting configuration with proper 429 response handling.
-
-### Prerequisites
-
-Before running production tests, you need to generate self-signed certificates for local TLS testing:
+`.github/workflows/production-stack.yml` builds and starts the production stack over plain HTTP when its files change. To run it locally, create the `.envs/.production` files as that workflow does, then:
 
 ```bash
-# Generate certificates (only needed once)
-./contrib/generate-certs.sh
+STACK="docker compose -f production.yml -f compose/test-production-ci.yml"
+$STACK --profile migrate up migrate
+$STACK up -d
+./scripts/test-ci-rate-limiting.sh
+$STACK down -v
 ```
 
-This creates certificates for `localhost`, `contracts.opensource.legal`, and other testing domains.
-
-### Testing Rate Limiting with Production Stack
-
-To test the production stack with rate limiting:
-
-1. **Start the production test stack:**
-   ```bash
-   # Start all services (nlm-ingestor has been removed for faster startup)
-   docker compose -f production.yml -f compose/test-production.yml up -d
-
-   # Wait for services to be ready (Django takes 1-2 minutes)
-   docker compose -f production.yml -f compose/test-production.yml ps
-   ```
-
-2. **Run the production rate limiting test:**
-   ```bash
-   # Run comprehensive rate limiting test with detailed logging
-   ./scripts/test-production-rate-limiting.sh --compose-files "production.yml compose/test-production.yml"
-   ```
-
-3. **What the test validates:**
-   - ✅ **TLS Configuration** - Self-signed certificates for HTTPS testing
-   - ✅ **Service Connectivity** - Traefik properly routes to backend services
-   - ✅ **Rate Limiting Enforcement** - Returns 429 responses when limits exceeded
-   - ✅ **Frontend Limits** - 10 req/sec average, 20 burst limit
-   - ✅ **API Limits** - 5 req/sec average, 10 burst limit (stricter)
-   - ✅ **Detailed Logging** - Request-by-request response code logging
-   - ✅ **GitHub Actions Ready** - External testing compatible with CI/CD
-
-4. **Example test output:**
-   ```
-   🧪 Production Rate Limiting Test
-   =============================================
-   Environment: Production stack with local TLS
-
-   === 1. Environment Check ===
-   ✅ HTTPS endpoint accessible (HTTP 404)
-
-   === 2. Frontend Rate Limiting Test ===
-   Sending requests to frontend (https://localhost/):
-   ✅ Request 1: 200 (Success)
-   ✅ Request 2: 200 (Success)
-   ...
-   🚫 Request 9: 429 (RATE LIMITED)
-   🚫 Request 10: 429 (RATE LIMITED)
-
-   🎉 SUCCESS: Rate limiting is functional!
-   ✅ Production environment successfully returns 429 responses
-   ```
-
-5. **Debugging and monitoring:**
-   ```bash
-   # Check container status
-   docker compose -f production.yml -f compose/test-production.yml ps
-
-   # View Traefik configuration logs
-   docker compose -f production.yml -f compose/test-production.yml logs traefik | grep -i rate
-
-   # Access Traefik dashboard (if available)
-   curl -s http://localhost:8080/api/rawdata | jq '.middlewares'
-
-   # Check certificate generation
-   ls -la contrib/certs/
-   ```
-
-6. **Clean up:**
-   ```bash
-   # Stop and remove containers
-   docker compose -f production.yml -f compose/test-production.yml down -v
-   ```
-
-### Configuration Details
-
-The production test environment uses:
-
-- **Self-signed TLS certificates** - Avoids Let's Encrypt in testing environments
-- **File-based Traefik configuration** - `compose/production/traefik/working-rate-test.yml`
-- **Local certificate generation** - `contrib/generate-certs.sh` for testing
-- **External HTTP testing** - Compatible with GitHub Actions and CI environments
-- **Removed nlm-ingestor** - Eliminated 1.21GB Docker image for faster testing
-- **Detailed request logging** - Shows each HTTP response code for debugging
-
-**Rate Limiting Configuration:**
-- **Frontend**: 10 requests/second average, 20 request burst limit
-- **API**: 5 requests/second average, 10 request burst limit
-- **IP-based limiting**: Per-client source IP with depth=1 strategy
-- **Period**: 1-second rate limiting windows
-- **Response**: HTTP 429 "Too Many Requests" when exceeded
-
-This test setup is used in GitHub Actions CI pipeline to validate that rate limiting properly returns 429 responses in production-like environments.
+The script checks that Traefik rejects a flood with HTTP 429 and counts it per client address. The limits are described in [Rate limiting](rate-limiting.md#edge-rate-limiting-traefik).
 
 ## How Backend CI gates a merge
 

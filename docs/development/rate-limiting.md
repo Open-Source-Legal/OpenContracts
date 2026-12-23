@@ -13,13 +13,19 @@ All protocols share the same engine, rate categories, tier multipliers, and iden
 
 ### Edge Rate Limiting (Traefik)
 
-Traefik provides the first line of defense with IP-based rate limiting:
+Traefik stops floods before they reach the application. It counts requests per client address, or per /64 network for IPv6:
 
-- **Frontend**: 10 req/s average, 20 burst
-- **API/GraphQL**: 5 req/s average, 10 burst
+- **Frontend**, **API/GraphQL/WebSockets**: 50 req/s average, 200 burst
 - **Flower**: 10 req/s average, 20 burst
 
-Configuration: `compose/production/traefik/traefik.yml`
+Configuration: `compose/production/traefik/traefik.yml`. An office usually shares one address, so these limits must fit many people. The limits per user are in the application.
+
+**Behind a load balancer or CDN**, every connection comes from its address. Then Traefik must read the client address from `X-Forwarded-For`, which it only keeps for proxies that it trusts. Set both, and `RATELIMIT_PROXIES_COUNT=2` for the application:
+
+- `forwardedHeaders.trustedIPs` on the entry point: the addresses of the load balancer
+- `depth: 1` in each `ipStrategy`
+
+With `depth` but no trusted proxy, Traefik finds no address and all visitors share one limit.
 
 ### Application Rate Limiting (`config.ratelimit`)
 
