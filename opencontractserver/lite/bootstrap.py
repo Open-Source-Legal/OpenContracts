@@ -9,7 +9,9 @@ on disk is then recorded as applied and the seed data is written by
 ``seeds.run_seeds``.
 
 An existing database is upgraded with a normal ``migrate``, which applies only
-the migrations added since it was created.
+the migrations added since it was created. If it has no administrator yet and
+``DJANGO_SUPERUSER_*`` are now set, the seeds run again: they create the account
+and the rows that belong to it.
 """
 
 from __future__ import annotations
@@ -25,7 +27,11 @@ from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.recorder import MigrationRecorder
 from django.utils.module_loading import module_has_submodule
 
-from opencontractserver.lite.seeds import run_seeds
+from opencontractserver.lite.seeds import (
+    run_seeds,
+    superuser_configured,
+    superuser_exists,
+)
 from opencontractserver.shared.db_portability import SQLITE
 
 logger = logging.getLogger(__name__)
@@ -57,6 +63,9 @@ def bootstrap_database(using: str = DEFAULT_DB_ALIAS) -> bool:
             _emit_post_migrate(using)
     else:
         call_command("migrate", database=using, interactive=False, verbosity=0)
+        if superuser_configured() and not superuser_exists(using):
+            with transaction.atomic(using=using):
+                run_seeds(using)
     _install_one_corpus_per_document_triggers(connection)
     return created
 

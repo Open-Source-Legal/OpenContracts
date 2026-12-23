@@ -74,22 +74,28 @@ def _seed_migrations_in_graph_order(loader: MigrationLoader) -> list:
     return list(ordered.values())
 
 
-def _configured_superuser_exists(historical_apps, using: str) -> bool:
-    username = os.environ.get("DJANGO_SUPERUSER_USERNAME")
-    return bool(username) and (
-        historical_apps.get_model("users", "User")
-        .objects.using(using)
-        .filter(username=username)
-        .exists()
+def superuser_configured() -> bool:
+    """Whether ``DJANGO_SUPERUSER_*`` name an account that can sign in.
+
+    ``lite.yml`` passes the variables through even when they are unset, so an
+    empty value means the same as a missing one.
+    """
+    return bool(
+        os.environ.get("DJANGO_SUPERUSER_USERNAME")
+        and os.environ.get("DJANGO_SUPERUSER_PASSWORD")
     )
+
+
+def superuser_exists(using: str = DEFAULT_DB_ALIAS) -> bool:
+    return get_user_model().objects.using(using).filter(is_superuser=True).exists()
 
 
 def run_seeds(using: str = DEFAULT_DB_ALIAS) -> None:
     """Write the seed rows; running it again changes nothing.
 
     The data steps are get-or-create, except the superuser migration, which
-    creates its account unconditionally and is skipped once that account
-    exists.
+    creates its account unconditionally. It is skipped once that account exists,
+    and when there are no credentials to create one with.
     """
     connection = connections[using]
     loader = MigrationLoader(connection)
@@ -105,10 +111,20 @@ def run_seeds(using: str = DEFAULT_DB_ALIAS) -> None:
         name=settings.DEFAULT_PERMISSIONS_GROUP
     )
 
+    create_superuser = superuser_configured() and not (
+        get_user_model()
+        .objects.using(using)
+        .filter(username=os.environ["DJANGO_SUPERUSER_USERNAME"])
+        .exists()
+    )
+    if create_superuser:
+        # The migration does nothing unless this is set too; here it is optional.
+        os.environ.setdefault("DJANGO_SUPERUSER_EMAIL", "")
+
     for migration in _seed_migrations_in_graph_order(loader):
         if (
             f"{migration.app_label}.{migration.name}" == _SUPERUSER_MIGRATION
-            and _configured_superuser_exists(historical_apps, using)
+            and not create_superuser
         ):
             continue
         for operation in migration.operations:

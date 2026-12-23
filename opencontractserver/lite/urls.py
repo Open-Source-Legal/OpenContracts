@@ -1,5 +1,6 @@
 """URL configuration for the lite profile: the normal API plus the frontend."""
 
+from django.conf import settings
 from django.urls import path, re_path
 
 from config.urls import urlpatterns as api_urlpatterns
@@ -15,6 +16,9 @@ _api_urlpatterns = [
 
 urlpatterns = [
     path("env-config.js", views.env_config, name="lite_env_config"),
+    # Ahead of the API's own patterns: with DEBUG on they include an unsigned
+    # route to the same files.
+    path(f"{settings.MEDIA_URL.lstrip('/')}<path:path>", views.media),
     *_api_urlpatterns,
     # Everything the API did not claim belongs to the single-page frontend.
     re_path(r"^(?P<path>.*)$", views.frontend, name="lite_frontend"),

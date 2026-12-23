@@ -13,6 +13,7 @@ profile's limits.
 """
 
 import os
+import tempfile
 from pathlib import Path
 
 from django.core.management.utils import get_random_secret_key
@@ -20,12 +21,16 @@ from django.core.management.utils import get_random_secret_key
 from opencontractserver.constants.embeddings import LOCAL_ONNX_EMBEDDER_PATH
 from opencontractserver.constants.lite import (
     LITE_BROKER_POLLING_INTERVAL_SECONDS,
+    LITE_CACHE_MAX_ENTRIES,
     LITE_DATABASE_FILENAME,
+    LITE_DEFAULT_ADMIN_URL,
     LITE_DEFAULT_DATA_DIR_NAME,
     LITE_DEFAULT_WORKER_CONCURRENCY,
+    LITE_LOOPBACK_HOSTS,
     LITE_MEDIA_DIR_NAME,
     LITE_MODEL_CACHE_DIR_NAME,
     LITE_SECRET_KEY_FILENAME,
+    LITE_SENTENCE_MODEL,
     LITE_SQLITE_BUSY_TIMEOUT_SECONDS,
     LITE_SQLITE_INIT_COMMAND,
     LITE_TASK_MODE_EAGER,
@@ -38,7 +43,9 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///unused-by-the-lite-profile")
 
 from .base import *  # noqa: E402,F401,F403
 from .base import (  # noqa: E402
+    ALLOWED_HOSTS,
     INSTALLED_APPS,
+    PIPELINE_SETTINGS,
     PREFERRED_PARSERS,
     ROOT_DIR,
     SECURE_CSP_DIRECTIVES,
@@ -53,7 +60,8 @@ from .base import (  # noqa: E402
 LITE_DATA_DIR = Path(
     env.str("OC_LITE_DATA_DIR", default=str(ROOT_DIR / LITE_DEFAULT_DATA_DIR_NAME))
 ).resolve()
-LITE_DATA_DIR.mkdir(parents=True, exist_ok=True)
+# It holds the documents and the secret key: keep other local accounts out.
+LITE_DATA_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 # GENERAL
 # ------------------------------------------------------------------------------
@@ -68,15 +76,23 @@ def _persistent_secret_key() -> str:
     """
     key_file = LITE_DATA_DIR / LITE_SECRET_KEY_FILENAME
     if not key_file.exists():
-        key_file.write_text(get_random_secret_key())
-        key_file.chmod(0o600)
+        # Written aside (mkstemp creates it readable by the owner only) and
+        # moved into place, so the key is never readable by others and a
+        # crash cannot leave a half-written one behind.
+        handle, partial = tempfile.mkstemp(dir=LITE_DATA_DIR)
+        with os.fdopen(handle, "w") as stream:
+            stream.write(get_random_secret_key())
+        os.replace(partial, key_file)
     return key_file.read_text().strip()
 
 
 SECRET_KEY = env("DJANGO_SECRET_KEY", default="") or _persistent_secret_key()
 
+ALLOWED_HOSTS = [*dict.fromkeys([*ALLOWED_HOSTS, *LITE_LOOPBACK_HOSTS])]
+
 INSTALLED_APPS = [*INSTALLED_APPS, "opencontractserver.lite"]
 ROOT_URLCONF = "opencontractserver.lite.urls"
+ADMIN_URL = env.str("DJANGO_ADMIN_URL", default=LITE_DEFAULT_ADMIN_URL)
 
 # DATABASE (replaces the postgres container)
 # ------------------------------------------------------------------------------
@@ -109,7 +125,10 @@ TEST_RUNNER = "django.test.runner.DiscoverRunner"
 # CACHE, CHANNEL LAYER, TASK QUEUE (replace the redis container)
 # ------------------------------------------------------------------------------
 CACHES = {
-    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "default": {
+        "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        "OPTIONS": {"MAX_ENTRIES": LITE_CACHE_MAX_ENTRIES},
+    },
 }
 
 CHANNEL_LAYERS = {
@@ -135,6 +154,10 @@ CELERY_BROKER_TRANSPORT_OPTIONS = {
     "polling_interval": LITE_BROKER_POLLING_INTERVAL_SECONDS,  # type: ignore[dict-item]
 }
 CELERY_TASK_ALWAYS_EAGER = LITE_TASK_MODE == LITE_TASK_MODE_EAGER
+# The worker is a guest in the server process: by default it would replace the
+# process's log handlers with its own and redirect its stdout into them.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
+CELERY_WORKER_REDIRECT_STDOUTS = False
 
 # PIPELINE (replaces the parser and embedder containers)
 # ------------------------------------------------------------------------------
@@ -145,6 +168,13 @@ PREFERRED_PARSERS = {
         "opencontractserver.pipeline.parsers.warp_ingest_local_parser."
         "WarpIngestLocalParser"
     ),
+}
+
+PIPELINE_SETTINGS = {
+    **PIPELINE_SETTINGS,
+    "opencontractserver.pipeline.parsers.oc_text_parser.TxtParser": {
+        "chunkers": [{"name": "sentence", "model": LITE_SENTENCE_MODEL}],
+    },
 }
 
 # Warp-Ingest fans page rendering out to a pool of spawned processes by
@@ -164,12 +194,16 @@ LOCAL_EMBEDDER_CACHE_DIR = env.str(
 # STORAGE AND STATIC FILES (replace object storage and the frontend container)
 # ------------------------------------------------------------------------------
 MEDIA_ROOT = str(LITE_DATA_DIR / LITE_MEDIA_DIR_NAME)
-SERVE_MEDIA_WITHOUT_DEBUG = True
+MEDIA_URL = "/media/"
 
-# Serve admin/static assets straight from the app directories: no collectstatic
+# Files are served by opencontractserver/lite/views.py to whoever holds a signed
+# URL, which is how object storage serves them in production.
+#
+# Admin/static assets come straight from the app directories: no collectstatic
 # step and no manifest to build before the first start.
 STORAGES = {
     **STORAGES,
+    "default": {"BACKEND": "opencontractserver.lite.media.SignedMediaStorage"},
     "staticfiles": {
         "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
     },
@@ -188,6 +222,13 @@ LITE_FRONTEND_ALLOW_IMPORTS = env.bool("LITE_FRONTEND_ALLOW_IMPORTS", default=Tr
 
 # SECURITY
 # ------------------------------------------------------------------------------
+# Set when a reverse proxy terminates TLS in front of the server and sets
+# X-Forwarded-Proto. Without it, file URLs would point at http://.
+if env.bool("LITE_BEHIND_TLS_PROXY", default=False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
 # The frontend and the API share one origin here, so the websocket connects to
 # the same host. Older browsers do not treat 'self' as covering ws://.
 _csp = SECURE_CSP_DIRECTIVES.copy()

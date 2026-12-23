@@ -27,7 +27,7 @@ RUN NODE_OPTIONS=--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE} yarn build
 # ---------------------------------------------------------------------------- #
 # Python dependencies                                                          #
 # ---------------------------------------------------------------------------- #
-FROM python:3.12.16-slim-bookworm AS python-build
+FROM python:3.12.16-slim-trixie AS python-build
 
 ENV PIP_NO_CACHE_DIR=1 PIP_RETRIES=10 PIP_TIMEOUT=60
 RUN apt-get update && apt-get install --no-install-recommends -y build-essential git \
@@ -41,7 +41,8 @@ RUN python -m venv /venv \
 # ---------------------------------------------------------------------------- #
 # Runtime                                                                      #
 # ---------------------------------------------------------------------------- #
-FROM python:3.12.16-slim-bookworm AS runtime
+# trixie, not bookworm: ethical walls need SQLite 3.46 (lite/checks.py).
+FROM python:3.12.16-slim-trixie AS runtime
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

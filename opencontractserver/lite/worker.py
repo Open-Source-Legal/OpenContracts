@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 
 from celery.beat import EmbeddedService
 from django.conf import settings
@@ -20,6 +21,7 @@ from opencontractserver.constants.lite import LITE_DEFAULT_WORKER_CONCURRENCY
 logger = logging.getLogger(__name__)
 
 _worker_thread: threading.Thread | None = None
+_stop_worker: Callable[[], None] | None = None
 _start_lock = threading.Lock()
 
 
@@ -42,7 +44,7 @@ def start_embedded_worker() -> threading.Thread | None:
     Returns ``None`` when tasks run eagerly (``LITE_TASK_MODE=eager``), where
     there is nothing to consume.
     """
-    global _worker_thread
+    global _worker_thread, _stop_worker
 
     if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
         logger.info("Celery tasks run eagerly; no embedded worker started.")
@@ -63,6 +65,11 @@ def start_embedded_worker() -> threading.Thread | None:
             concurrency=concurrency,
             queues=queues,
             loglevel=getattr(settings, "LITE_WORKER_LOG_LEVEL", "INFO"),
+            # Unlimited. The thread pool acknowledges a finished task only when
+            # the worker's loop comes round, every 2 seconds, so any limit is
+            # also a limit on tasks per 2 seconds. Nobody else could take the
+            # tasks left in the broker anyway.
+            prefetch_multiplier=0,
             # A lone in-process worker has no peers to sync or gossip with.
             without_heartbeat=True,
             without_gossip=True,
@@ -77,9 +84,30 @@ def start_embedded_worker() -> threading.Thread | None:
         # broker, so its tasks would never reach this worker, and it outlives
         # the server. Run the scheduler on a thread of this process instead.
         EmbeddedService(app, thread=True).start()
+
+        def stop() -> None:
+            # Python waits for the pool's threads before it exits. Without this
+            # they would first work through everything that is queued.
+            worker.pool.executor.shutdown(wait=False, cancel_futures=True)
+            worker.stop()
+
+        _stop_worker = stop
         logger.info(
             "Embedded Celery worker started (%d threads, queues: %s)",
             concurrency,
             ", ".join(queues),
         )
         return _worker_thread
+
+
+def stop_embedded_worker() -> None:
+    """Stop taking tasks and wait for those already running.
+
+    What was still queued is picked up at the next start (``recovery.py``).
+    """
+    global _worker_thread, _stop_worker
+
+    with _start_lock:
+        stop, _worker_thread, _stop_worker = _stop_worker, None, None
+    if stop is not None:
+        stop()

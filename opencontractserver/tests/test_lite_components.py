@@ -17,19 +17,28 @@ import types
 from pathlib import Path
 from typing import Any
 from unittest import mock
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 from asgiref.sync import async_to_sync
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.db.migrations.loader import MigrationLoader
 from django.db.migrations.operations import RunPython, SeparateDatabaseAndState
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
+from django.urls import reverse
 
 from opencontractserver.constants.embeddings import (
     LOCAL_ONNX_EMBEDDER_MODEL,
     LOCAL_ONNX_EMBEDDER_VECTOR_SIZE,
 )
+from opencontractserver.constants.lite import LITE_MEDIA_URL_LIFETIME_SECONDS
+from opencontractserver.lite import checks as lite_checks
+from opencontractserver.lite import media as lite_media
+from opencontractserver.lite import views as lite_views
 from opencontractserver.lite import worker as lite_worker
 from opencontractserver.lite.channel_layer import ThreadSafeInMemoryChannelLayer
+from opencontractserver.lite.db.functions import like
+from opencontractserver.lite.media import SignedMediaStorage
 from opencontractserver.lite.seeds import SEED_MIGRATIONS
 from opencontractserver.pipeline.base.exceptions import DocumentParsingError
 from opencontractserver.pipeline.embedders import local_onnx_embedder
@@ -130,6 +139,7 @@ class EmbeddedWorkerTests(SimpleTestCase):
         fake_worker = mock.Mock()
         fake_worker.start.side_effect = lambda: started.wait(5)
         self.addCleanup(setattr, lite_worker, "_worker_thread", None)
+        self.addCleanup(setattr, lite_worker, "_stop_worker", None)
         self.addCleanup(started.set)
 
         with mock.patch.object(
@@ -151,6 +161,17 @@ class EmbeddedWorkerTests(SimpleTestCase):
         beat.assert_called_once_with(app, thread=True)
         beat.return_value.start.assert_called_once_with()
         self.assertEqual(kwargs["queues"], lite_worker.routed_queues(app))
+
+        # Queued tasks are dropped first; stopping then waits for running ones.
+        lite_worker.stop_embedded_worker()
+        lite_worker.stop_embedded_worker()  # nothing left to stop
+        self.assertEqual(
+            fake_worker.mock_calls[-2:],
+            [
+                mock.call.pool.executor.shutdown(wait=False, cancel_futures=True),
+                mock.call.stop(),
+            ],
+        )
 
 
 @override_settings(
@@ -176,7 +197,8 @@ class LiteFrontendViewTests(TestCase):
         body = response.content.decode()
         self.assertEqual(response["Content-Type"], "application/javascript")
         self.assertEqual(response["Cache-Control"], "no-store")
-        self.assertIn('"REACT_APP_API_ROOT_URL": "http://testserver"', body)
+        # Not the server's idea of its address: a TLS proxy may be in front.
+        self.assertIn("REACT_APP_API_ROOT_URL = window.location.origin", body)
         self.assertIn('"REACT_APP_USE_AUTH0": false', body)
         self.assertIn('"REACT_APP_ALLOW_IMPORTS": true', body)
 
@@ -208,6 +230,116 @@ class LiteFrontendViewTests(TestCase):
 
     def test_frontend_is_read_only(self):
         self.assertEqual(self.client.post("/corpuses").status_code, 405)
+        with override_settings(LITE_FRONTEND_DIR=self.build):
+            self.assertEqual(self.client.head("/corpuses").status_code, 200)
+
+    def test_unhashed_build_files_are_revalidated(self):
+        self.assertEqual(self._get("/assets/app.js")["Cache-Control"], "no-cache")
+
+    def test_a_missing_trailing_slash_is_added(self):
+        """The catch-all hides that from CommonMiddleware."""
+        response = self._get("/api/health?probe=1")
+        self.assertRedirects(
+            response, "/api/health/?probe=1", fetch_redirect_response=False
+        )
+
+    def test_unknown_api_and_asset_paths_are_not_found(self):
+        """The frontend's page with status 200 would hide the mistake."""
+        for path in ("/api/nope/", "/static/nope.css", "/assets/old-build.js"):
+            self.assertEqual(self._get(path).status_code, 404, path)
+
+    def test_bare_admin_opens_the_django_admin(self):
+        self.assertRedirects(
+            self._get("/admin"), reverse("admin:index"), fetch_redirect_response=False
+        )
+
+
+class SignedMediaTests(SimpleTestCase):
+    """Uploads are private: a file is served to whoever was handed its URL."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.storage = SignedMediaStorage(location=tmp.name, base_url="/media/")
+        self.name = self.storage.save("docs/Lease & co é.pdf", ContentFile(b"%PDF"))
+        overrides = override_settings(MEDIA_ROOT=tmp.name)
+        overrides.enable()
+        self.addCleanup(overrides.disable)
+
+    def _open(self, url: str):
+        parts = urlsplit(url)
+        path = unquote(parts.path).removeprefix("/media/")
+        request = RequestFactory().get("/media/", dict(parse_qsl(parts.query)))
+        return lite_views.media(request, path)
+
+    def test_the_url_from_the_storage_opens_the_file(self):
+        response = self._open(self.storage.url(self.name))
+        self.assertEqual(b"".join(response.streaming_content), b"%PDF")
+        # An uploaded page must not run on the application's origin.
+        self.assertEqual(response["Content-Disposition"], "attachment")
+        self.assertEqual(response["Cache-Control"], "private")
+
+    def test_a_guessed_or_altered_url_is_refused(self):
+        self.storage.save("docs/other.pdf", ContentFile(b"secret"))
+        url = self.storage.url(self.name)
+        later = str(int(dict(parse_qsl(urlsplit(url).query))["expires"]) + 1)
+        for altered in (
+            f"/media/{self.name}",
+            f"/media/docs/other.pdf?{urlsplit(url).query}",
+            re.sub(r"expires=\d+", f"expires={later}", url),
+            re.sub(r"expires=\d+", f"expires={'9' * 5000}", url),
+            re.sub(r"expires=\d+", "expires=never", url),
+        ):
+            self.assertEqual(self._open(altered).status_code, 403, altered[:80])
+
+    def test_a_url_expires_but_never_right_after_it_was_made(self):
+        url = self.storage.url(self.name)
+        now = time.time()
+        for wait, status in (
+            (LITE_MEDIA_URL_LIFETIME_SECONDS - 1, 200),
+            (2 * LITE_MEDIA_URL_LIFETIME_SECONDS + 1, 403),
+        ):
+            with mock.patch.object(lite_media.time, "time", return_value=now + wait):
+                self.assertEqual(self._open(url).status_code, status)
+
+    def test_the_url_is_stable_so_browsers_can_cache_the_file(self):
+        with mock.patch.object(lite_media.time, "time") as clock:
+            clock.return_value = float(LITE_MEDIA_URL_LIFETIME_SECONDS)
+            first = self.storage.url(self.name)
+            clock.return_value += 60
+            self.assertEqual(self.storage.url(self.name), first)
+
+
+class LikeFunctionTests(SimpleTestCase):
+    def test_matches_like_sql_but_folds_case_in_every_script(self):
+        for pattern, value, expected in (
+            ("%économie%", "La Économie du droit", True),
+            ("%ДОГОВОР%", "настоящий договор", True),
+            ("%lease%", "Master LEASE\nAgreement", True),
+            ("a_c", "abc", True),
+            ("a_c", "ac", False),
+            (r"100\%", "100%", True),
+            (r"100\%", "1000", False),
+            ("%.*%", "plain", False),
+            ("5", 5, True),
+            ("%x%", None, None),
+        ):
+            with self.subTest(pattern=pattern, value=value):
+                self.assertEqual(like(pattern, value, "\\"), expected)
+
+
+class SqliteVersionCheckTests(SimpleTestCase):
+    def _errors(self, version, enforce=True):
+        with mock.patch.object(
+            lite_checks.sqlite3, "sqlite_version_info", version
+        ), override_settings(WALLS_ENFORCE_WALLS=enforce):
+            return lite_checks.check_sqlite_can_enforce_walls(None)
+
+    def test_ethical_walls_need_a_recent_sqlite(self):
+        (error,) = self._errors((3, 45, 1))
+        self.assertEqual(error.id, "opencontracts_lite.E001")
+        self.assertEqual(self._errors((3, 46, 0)), [])
+        self.assertEqual(self._errors((3, 40, 1), enforce=False), [])
 
 
 def _export(**overrides):
