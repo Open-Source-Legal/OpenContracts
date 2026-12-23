@@ -1,22 +1,27 @@
 """Page rendering with PDFium, the lite profile's replacement for Poppler.
 
-Every test renders a real PDF in the real child process. The positions of the
-marks are what redaction and the FUNSD export depend on, so they are measured in
-the images rather than assumed.
+The tests render real PDFs, in the real child process unless they say otherwise.
+The positions of the marks are what redaction and the FUNSD export depend on, so
+they are measured in the images rather than assumed.
 """
 
 from __future__ import annotations
 
 import io
+import tempfile
 import threading
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import pdf2image
 from django.test import SimpleTestCase
+from PIL import Image
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import RectangleObject
 from reportlab.pdfgen import canvas
 
+from opencontractserver.lite import pdf_rendering
 from opencontractserver.lite.pdf_rendering import (
     convert_from_bytes,
     use_pdfium_for_pdf2image,
@@ -114,6 +119,43 @@ class PdfiumRenderingTests(SimpleTestCase):
         for thread in threads:
             thread.join()
         self.assertEqual(sizes, [_PAGE] * 12)
+
+
+class ChildProcessTests(SimpleTestCase):
+    """The child process's side, run in this process."""
+
+    def _render(self, pdf: bytes, *options: str) -> dict[str, Image.Image]:
+        """The files that ``options`` make of ``pdf``, by name."""
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        with (
+            mock.patch("sys.argv", ["pdf_rendering.py", folder, *options]),
+            mock.patch("sys.stdin", SimpleNamespace(buffer=io.BytesIO(pdf))),
+        ):
+            pdf_rendering.main()
+        files = {}
+        for path in Path(folder).iterdir():
+            with Image.open(path) as image:
+                files[path.name] = image.convert("RGB")
+        return files
+
+    def test_a_file_for_each_requested_page(self):
+        files = self._render(
+            _pdf(pages=3), f"--dpi={_DPI}", "--first-page=2", "--last-page=9"
+        )
+        self.assertEqual(sorted(files), ["00000002.png", "00000003.png"])
+        self.assertEqual(_mark(files["00000002.png"]), (200, 100, 250, 150))
+
+    def test_the_whole_page_at_an_exact_size(self):
+        cropped = _edit(
+            _pdf(),
+            lambda page: setattr(page, "cropbox", RectangleObject((50, 50, 400, 780))),
+        )
+        # Not the page's proportions: scaled to the width, then stretched.
+        files = self._render(cropped, "--width=300", "--height=300")
+        self.assertEqual(files["00000001.png"].size, (300, 300))
+        left, top, right, bottom = _mark(files["00000001.png"])
+        for measured, expected in ((left, 50), (right, 75), (top, 37), (bottom, 56)):
+            self.assertAlmostEqual(measured, expected, delta=1)
 
 
 class CallersUsePdfiumTests(SimpleTestCase):

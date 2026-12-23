@@ -88,7 +88,7 @@ def use_pdfium_for_pdf2image() -> None:
 
 
 def _render_pages(options: argparse.Namespace) -> None:
-    """The child process: write one PNG per page of the PDF on standard input."""
+    """Write one PNG per page of the PDF on standard input."""
     import pypdfium2
 
     pdf = pypdfium2.PdfDocument(sys.stdin.buffer.read())
@@ -115,7 +115,8 @@ def _render_pages(options: argparse.Namespace) -> None:
         )
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """The child process."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder")
     parser.add_argument("--dpi", type=float, default=_DEFAULT_DPI)
@@ -124,3 +125,7 @@ if __name__ == "__main__":
     parser.add_argument("--width", type=int)
     parser.add_argument("--height", type=int)
     _render_pages(parser.parse_args())
+
+
+if __name__ == "__main__":
+    main()
