@@ -35,13 +35,12 @@ class Command(BaseCommand):
 
     def handle(self, *args, account, model, pk, action, **options):
         accounts = get_user_model().objects
-        user = accounts.filter(username=account).first()
-        if user is None and account.isdecimal():
-            user = accounts.filter(pk=account).first()
-        if user is None:
-            if account != "anonymous":
-                raise CommandError(f"There is no account {account!r}.")
-            user = AnonymousUser()
+        found = accounts.filter(username=account).first()
+        if found is None and account.isdecimal():
+            found = accounts.filter(pk=account).first()
+        if found is None and account != "anonymous":
+            raise CommandError(f"There is no account {account!r}.")
+        user = found or AnonymousUser()
         try:
             rows = apps.get_model(model)._base_manager
         except (LookupError, ValueError) as error:
