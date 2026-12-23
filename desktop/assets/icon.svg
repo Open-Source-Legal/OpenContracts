@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The frontend's icon mark (frontend/public/favicon.svg) on a rounded tile,
+       with the margin macOS expects. icon.png is this file at 1024 x 1024. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#FAFBF7"/>
+  <g transform="translate(512 512) scale(13)" stroke="#1E293B" stroke-width="2.4" fill="none">
+    <path d="M-11 -20H-19V20H-11M11 -20H19V20H11"/>
+    <circle r="7" fill="#0F766E" stroke="none"/>
+  </g>
+</svg>

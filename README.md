@@ -237,6 +237,11 @@ The human side of the graph — precise, layout-faithful annotation on PDFs and 
 
 ## Quick Start
 
+### On your own computer
+
+The [desktop app](desktop/README.md) runs OpenContracts for one person on macOS,
+Windows or Linux, without Docker. Releases after v3.1.1 include its installers.
+
 ### Development
 
 ```bash

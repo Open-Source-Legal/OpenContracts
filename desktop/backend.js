@@ -18,7 +18,9 @@ const CREDENTIALS_FILE = "admin-credentials.json";
 const ADMIN_USERNAME = "admin";
 const ADMIN_EMAIL = "admin@localhost";
 const PASSWORD_BYTES = 18;
-const HEALTH_TIMEOUT_MS = 120_000;
+// Generous: a virus scanner reads the whole installation on its first start. A
+// backend that fails is noticed at once, whatever this says.
+const HEALTH_TIMEOUT_MS = 300_000;
 const HEALTH_INTERVAL_MS = 500;
 const HEALTH_REQUEST_TIMEOUT_MS = 2_000;
 const STOP_GRACE_MS = 10_000;
@@ -42,7 +44,7 @@ function findFreePort() {
 function loadOrCreateCredentials(dataDir) {
   const file = path.join(dataDir, CREDENTIALS_FILE);
   if (fs.existsSync(file)) {
-    return { ...JSON.parse(fs.readFileSync(file, "utf8")), created: false };
+    return JSON.parse(fs.readFileSync(file, "utf8"));
   }
   const credentials = {
     username: ADMIN_USERNAME,
@@ -51,13 +53,23 @@ function loadOrCreateCredentials(dataDir) {
   };
   fs.mkdirSync(dataDir, { recursive: true });
   fs.writeFileSync(file, JSON.stringify(credentials, null, 2), { mode: 0o600 });
-  return { ...credentials, created: true };
+  return credentials;
 }
 
-/** Environment for the backend process. */
-function backendEnv({ dataDir, frontendDir, credentials, baseEnv = process.env }) {
+/**
+ * Environment for the backend process. `modelsDir` holds the models and language
+ * data a packaged app brings along, so that it needs no download.
+ */
+function backendEnv({ dataDir, frontendDir, modelsDir, credentials, baseEnv = process.env }) {
   const env = {
     ...baseEnv,
+    // The user's own Python setup must not change the app's, nor the app its
+    // own files: they are read-only, or signed. Windows defaults to a legacy
+    // text encoding.
+    PYTHONNOUSERSITE: "1",
+    PYTHONDONTWRITEBYTECODE: "1",
+    PYTHONUTF8: "1",
+    PYTHONUNBUFFERED: "1",
     DJANGO_SETTINGS_MODULE: "config.settings.lite",
     DJANGO_READ_DOT_ENV_FILE: "False",
     OC_LITE_DATA_DIR: dataDir,
@@ -67,8 +79,13 @@ function backendEnv({ dataDir, frontendDir, credentials, baseEnv = process.env }
     DJANGO_SUPERUSER_PASSWORD: credentials.password,
   };
   if (frontendDir) env.OC_LITE_FRONTEND_DIR = frontendDir;
-  // A PostgreSQL URL inherited from a developer shell must not leak in.
-  delete env.DATABASE_URL;
+  if (modelsDir) {
+    env.NLTK_DATA = path.join(modelsDir, "nltk");
+    env.LOCAL_EMBEDDER_CACHE_DIR = path.join(modelsDir, "embedder");
+    env.HF_HUB_OFFLINE = "1";
+  }
+  // Inherited from a developer shell, these would break or redirect the backend.
+  for (const name of ["DATABASE_URL", "PYTHONHOME", "PYTHONPATH"]) delete env[name];
   return env;
 }
 
@@ -117,6 +134,12 @@ async function waitForHealth(
   throw new Error(`The OpenContracts backend did not start within ${timeoutMs / 1000}s.`);
 }
 
+/** Start a new log and keep the previous one: it explains a crash. */
+function openLog(logFile) {
+  if (fs.existsSync(logFile)) fs.renameSync(logFile, `${logFile}.previous`);
+  return fs.openSync(logFile, "a");
+}
+
 /**
  * Spawn the backend and wait until it serves requests. `onSpawn` receives the
  * process at once, so the caller can stop it while it is still starting.
@@ -126,6 +149,7 @@ async function startBackend({
   backendDir,
   dataDir,
   frontendDir,
+  modelsDir,
   logFile,
   healthTimeoutMs,
   onSpawn = () => {},
@@ -134,10 +158,10 @@ async function startBackend({
   const port = await findFreePort();
   const url = `http://${HOST}:${port}`;
   const { command, args, cwd } = backendCommand({ python, backendDir, port });
-  const log = fs.openSync(logFile, "a");
+  const log = openLog(logFile);
   const child = spawn(command, args, {
     cwd,
-    env: backendEnv({ dataDir, frontendDir, credentials }),
+    env: backendEnv({ dataDir, frontendDir, modelsDir, credentials }),
     stdio: ["pipe", log, log],
     windowsHide: true,
   });

@@ -1,14 +1,58 @@
-# OpenContracts desktop shell (reference)
+# OpenContracts desktop app
 
-A minimal Electron shell around the [lite run profile](../docs/configuration/lite_profile.md).
-It starts `manage.py run_lite` on a free loopback port, shows it in a window and
-stops it when the app quits. All application data lives in Electron's
-`userData` folder.
+OpenContracts as an ordinary app for one person: installers for macOS, Windows
+and Linux, no Docker, no server, no account. It is an Electron shell around the
+[lite run profile](../docs/configuration/lite_profile.md) with its own Python,
+parser, embedding model and frontend. Reading, annotating and searching documents
+works offline. AI features need the API key of a provider, which you enter under
+**System Settings** in the user menu.
 
-It is a reference, not a distributable app: packaging (a bundled Python
-runtime, installers, code signing, auto-update) is not done.
+## Install
 
-## Run it from a checkout
+Download the file for your system from the
+[latest release](https://github.com/Open-Source-Legal/OpenContracts/releases/latest).
+
+| System | File | Notes |
+|---|---|---|
+| macOS 15 or later, Apple Silicon | `…-mac-arm64.dmg` | Drag the app to Applications. macOS refuses the first start; allow it under **System Settings → Privacy & Security → Open Anyway**. |
+| Windows 10 or later, 64-bit | `…-win-x64.exe` | Installs for the current user, without administrator rights. SmartScreen warns first: **More info → Run anyway**. |
+| Debian, Ubuntu | `…-linux-amd64.deb` | `sudo apt install ./<file>` |
+| Other Linux, 64-bit | `…-linux-x86_64.AppImage` | Make it executable and run it. |
+
+macOS and Windows warn because the installers are not signed with a developer
+certificate. `OpenContracts-SHA256SUMS.txt` in the release has their checksums.
+
+Intel Macs are not supported: `cryptography` and `onnxruntime` no longer publish
+packages for them. Word documents need the Docxodus service, which the app does
+not include (`DOCXODUS_PARSER_SERVICE_URL`).
+
+## Your data
+
+Everything is in one folder (**Help → Open Data Folder**). Back up all of it, with
+the app closed. Uninstalling the app keeps it.
+
+| System | Folder |
+|---|---|
+| macOS | `~/Library/Application Support/OpenContracts` |
+| Windows | `%LOCALAPPDATA%\OpenContracts` |
+| Linux | `~/.config/OpenContracts` |
+
+The app creates a local administrator on its first start and signs in with it. The
+password is in `data/admin-credentials.json`, readable by you only. Installing a
+newer version over the old one upgrades the database on the next start; that
+cannot be undone, so make a backup first.
+
+| Variable | Purpose |
+|---|---|
+| `OC_DESKTOP_DATA_DIR` | Another data folder |
+| `OC_DESKTOP_PYTHON`, `OC_DESKTOP_BACKEND_DIR` | Another Python or checkout, for development |
+
+Any lite-profile variable (`LITE_EMBEDDER`, `OPENAI_API_KEY`,
+`TELEMETRY_ENABLED`, ...) is passed on to the backend.
+
+## Develop
+
+Run the shell from a checkout, without packaging anything:
 
 ```bash
 pip install -r requirements/lite.txt && python -m nltk.downloader stopwords punkt
@@ -16,29 +60,35 @@ pip install -r requirements/lite.txt && python -m nltk.downloader stopwords punk
 cd desktop && npm install && npm start
 ```
 
-On first start the shell creates a local administrator account and shows its
-credentials once; they are also saved to `admin-credentials.json` (readable by
-you only) in the data folder. You sign in on every launch.
+Build the installers for the system you are on. This needs
+[uv](https://docs.astral.sh/uv/) and the frontend build from above; the result is in
+`desktop/dist/`.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `OC_DESKTOP_PYTHON` | `python3` (bundled runtime when packaged) | Python that has `requirements/lite.txt` installed |
-| `OC_DESKTOP_BACKEND_DIR` | the checkout (`resources/backend` when packaged) | Directory containing `manage.py` |
+```bash
+cd desktop && npm install && npm run dist
+```
 
-Any lite-profile variable (`LITE_EMBEDDER`, `OPENAI_API_KEY`, ...) set in the
-environment is passed through to the backend.
-
-## Layout
-
-- `backend.js` — backend lifecycle (free port, credentials, spawn, health
-  check, stop). No Electron imports; covered by `npm test` (`node --test`).
-  The backend stops when its standard input closes, so it also stops if the
-  shell crashes, on every platform.
-- `links.js` — which links stay in the window and which go to the browser.
 - `main.js` — windows and app lifecycle.
+- `backend.js` — backend lifecycle (free port, credentials, spawn, health check,
+  stop). The backend stops when its standard input closes, so it also stops if
+  the shell crashes, on every platform.
+- `session.js`, `preload.js` — sign-in. `links.js` — which links stay in the
+  window. `menu.js` — the menu.
+- `scripts/prepare-resources.js` — collects Python, the models and the backend in
+  `staged/`, which `electron-builder.yml` packs.
 
-## What a packaged build expects
+`npm test` runs the unit tests. `npm run test:installed` drives an installed app
+(`OC_DESKTOP_APP` is its executable): first start, upload, parsing, search, quit,
+second start.
 
-`main.js` looks under Electron's `resources/` for `python/` (a relocatable
-Python with the lite requirements and NLTK data), `backend/` (this repository
-without `frontend/`) and `frontend/` (the `yarn build` output).
+## Release
+
+`.github/workflows/desktop-app.yml` runs when a release is published. It builds
+the installers on each system, installs and tests them there, and adds them to the
+release only if all of them work. To add them to a release that already exists, run
+the workflow by hand with its tag, which must contain
+`electron-builder.yml`. A pull request that changes the app builds them
+too and keeps them as artifacts of the run.
+
+Not done yet: signing (it needs an Apple Developer ID and a Windows
+code-signing certificate) and automatic updates (which need signing on macOS).

@@ -57,12 +57,14 @@ of it, and set `OC_LITE_BIND`, `DJANGO_ALLOWED_HOSTS` and
 | Redis as cache | Django's local-memory cache | `config/settings/lite.py` |
 | Docling / Warp-Ingest parser container | Warp-Ingest imported as a library | `pipeline/parsers/warp_ingest_local_parser.py` |
 | Sentence-transformer embedder container | 384-dimension ONNX model run by `fastembed` | `pipeline/embedders/local_onnx_embedder.py` |
+| Poppler's command-line tools (thumbnails, redaction, page images) | PDFium, from the `pypdfium2` wheel, in a child process | `opencontractserver/lite/pdf_rendering.py` |
 | nginx frontend container + Traefik | Django serves the `yarn build` output and `/env-config.js` | `opencontractserver/lite/views.py`, `urls.py` |
 | Object storage with presigned URLs | `MEDIA_ROOT` inside the data directory, served through signed URLs that expire | `opencontractserver/lite/media.py` |
 
 Everything the profile persists is in one directory, `OC_LITE_DATA_DIR`: the
-SQLite database, uploaded files, the generated secret key and the embedding
-model cache. Back it up or move it as a unit.
+SQLite database, uploaded files, the generated secret key, installed authority
+packs and the embedding model cache. Back it up or move it as a unit. The
+installation itself can be read-only.
 
 Measured on a 4-core machine: a 23-page contract is parsed (211 structural
 annotations), embedded and searchable about 8 seconds after upload.
@@ -167,7 +169,7 @@ stack.
 | Host | Status | What it takes |
 |---|---|---|
 | **One container** | Works | `compose/lite/Dockerfile`, `lite.yml`. Healthy about 10 seconds after `docker run`; runs offline once built. |
-| **Desktop shell (Electron)** | Reference shell works from a checkout; not packaged | [`desktop/`](https://github.com/Open-Source-Legal/OpenContracts/tree/main/desktop) spawns `manage.py run_lite` on a free port with `OC_LITE_DATA_DIR` in the app's user-data folder, waits for `/api/health/`, opens a window and stops the backend on quit. Still to do: bundle a Python runtime with `requirements/lite.txt`, installers and signing, and sign-in without typing the password each launch. Only run on Linux so far; neither the shell nor the profile uses a Unix-only facility. |
+| **Desktop app (Electron)** | Installers for macOS, Windows and Linux with each release | [`desktop/`](https://github.com/Open-Source-Legal/OpenContracts/tree/main/desktop) brings its own Python, models and frontend, runs `manage.py run_lite` on a free port with its data in the user's folder, and opens signed in. Not signed yet. |
 | **Browser only (WebAssembly)** | Not possible yet | See below. |
 
 ### What a browser-only build still needs
