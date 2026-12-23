@@ -48,7 +48,7 @@ from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
 from config.graphql.core.permissions import get_anonymous_user_id
-from config.graphql.corpus_types import _get_node_CorpusType
+from config.graphql.core.relay import resolve_visible_fk
 from config.graphql.custom_resolvers import (
     SUPPORTED_FILTER_KEYS,
     UNSUPPORTED_FILTER_KEYS,
@@ -307,23 +307,24 @@ class DocTypeLabelsBadgeNPlusOneTests(BaseFixtureTestCase):
                 self.user = user
 
         info = _FakeInfo(_Ctx(self.user))
+        row = Annotation(corpus_id=self.corpus.pk)
         with CaptureQueriesContext(connection) as ctx:
-            first = _get_node_CorpusType(info, self.corpus.pk)
+            first = resolve_visible_fk(row, info, "corpus_id", "CorpusType")
         first_call_queries = len(ctx.captured_queries)
         self.assertIsNotNone(first)
 
         with CaptureQueriesContext(connection) as ctx2:
             for _ in range(10):
-                cached = _get_node_CorpusType(info, self.corpus.pk)
+                cached = resolve_visible_fk(row, info, "corpus_id", "CorpusType")
                 self.assertEqual(cached.pk, first.pk)
         self.assertEqual(
             len(ctx2.captured_queries),
             0,
             msg=(
-                "CorpusType.get_node fired SQL on subsequent calls with the "
+                "annotation.corpus fired SQL on subsequent calls with the "
                 f"same pk ({len(ctx2.captured_queries)} queries for 10 calls)."
                 " Expected zero — the result must be cached on "
-                "info.context._corpus_node_cache."
+                "info.context (register_type(cache_fk=True))."
             ),
         )
         # Sanity check: the first call did at least one query (the actual

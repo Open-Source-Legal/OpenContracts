@@ -901,6 +901,7 @@ register_type(
     model=AgentConfiguration,
     get_node=_get_node_AgentConfigurationType,
     get_queryset=visible_model_queryset,
+    batch_fk=True,
 )
 
 

@@ -37,6 +37,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
+from config.graphql.core.pages import as_page
 from config.graphql.core.relay import (
     Node,
     get_node_from_global_id,
@@ -388,7 +389,8 @@ def _resolve_ConversationType_all_messages(root, info, **kwargs):
 
     Port of ConversationType.resolve_all_messages
     """
-    return visible_model_queryset(root.chat_messages.all(), info)
+    messages = visible_model_queryset(root.chat_messages.all(), info)
+    return as_page(messages.select_related("creator").order_by("created", "pk"))
 
 
 def _resolve_ConversationType_user_vote(root, info, **kwargs):
@@ -1050,6 +1052,7 @@ register_type(
     model=Conversation,
     get_queryset=_get_queryset_ConversationType,
     get_node=_get_node_ConversationType,
+    batch_fk=True,
 )
 
 
@@ -1947,6 +1950,7 @@ register_type(
     model=ChatMessage,
     get_node=_get_node_MessageType,
     get_queryset=visible_model_queryset,
+    batch_fk=True,
 )
 
 

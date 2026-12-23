@@ -25,8 +25,11 @@ from typing import Any, Callable, Optional
 
 import django.db.models
 import strawberry
+from django.core.exceptions import ValidationError
 from django.db.models import Manager, QuerySet
+from graphql import OperationType
 
+from config.graphql.core.pages import answer_for_page, as_page, is_listed
 from opencontractserver.utils.ids import (
     cursor_to_offset,
     from_global_id,
@@ -53,7 +56,8 @@ class TypeRegistryEntry:
         "model",
         "get_queryset",
         "get_node",
-        "get_node_for_fk",
+        "batch_fk",
+        "cache_fk",
     )
 
     def __init__(
@@ -63,14 +67,16 @@ class TypeRegistryEntry:
         model: type[django.db.models.Model] | None,
         get_queryset: Callable[[QuerySet, Any], QuerySet] | None = None,
         get_node: Callable[[Any, str], Any] | None = None,
-        get_node_for_fk: Callable[[Any, str], Any] | None = None,
+        batch_fk: bool = False,
+        cache_fk: bool = False,
     ) -> None:
         self.type_name = type_name
         self.strawberry_type = strawberry_type
         self.model = model
         self.get_queryset = get_queryset
         self.get_node = get_node
-        self.get_node_for_fk = get_node_for_fk
+        self.batch_fk = get_queryset is not None and (batch_fk or get_node is None)
+        self.cache_fk = cache_fk
 
 
 _TYPE_REGISTRY: dict[str, TypeRegistryEntry] = {}
@@ -84,7 +90,8 @@ def register_type(
     *,
     get_queryset: Callable[[QuerySet, Any], QuerySet] | None = None,
     get_node: Callable[[Any, str], Any] | None = None,
-    get_node_for_fk: Callable[[Any, str], Any] | None = None,
+    batch_fk: bool = False,
+    cache_fk: bool = False,
     primary: bool = True,
 ) -> None:
     """Register a strawberry type so relay helpers can find its model/hooks.
@@ -93,20 +100,26 @@ def register_type(
     model that already has a canonical read type) out of the model→type map
     used for interface type resolution.
 
-    ``get_node`` backs the *singular* ``xxx(id:)`` / relay ``node(id:)``
-    lookup (``get_node_from_global_id``) — it must stay request-fresh for
-    types whose permissions can change mid-request against a reused context
-    (see ``test_permissioning.py``, which drives several ``corpus(id:)``
-    calls through one shared context while provisioning/deprovisioning perms
-    between them). ``get_node_for_fk`` backs FK/relay-FK traversal
-    (``resolve_visible_fk``) instead — a distinct call site that is safe to
-    memoize per-request even when ``get_node`` isn't, because each FK access
-    reads a fixed, already-loaded parent row rather than replaying a query
-    whose permission state the test deliberately mutates. Falls back to
-    ``get_node`` when unset.
+    ``get_node`` backs the singular ``xxx(id:)`` / relay ``node(id:)`` lookup.
+
+    The other two options are for foreign keys (``resolve_visible_fk``):
+
+    - ``batch_fk=True`` declares that ``get_node`` finds exactly the rows that
+      ``get_queryset`` keeps, so the targets of a whole page may be looked up
+      through ``get_queryset``. A type without a ``get_node`` has no other rule
+      and is always looked up that way.
+    - ``cache_fk=True`` keeps the targets for the rest of the request, for a
+      type that rows of many separate pages point to. ``get_node`` lookups
+      never read this cache: a permission may change between two of them.
     """
     _TYPE_REGISTRY[type_name] = TypeRegistryEntry(
-        type_name, strawberry_type, model, get_queryset, get_node, get_node_for_fk
+        type_name,
+        strawberry_type,
+        model,
+        get_queryset,
+        get_node,
+        batch_fk,
+        cache_fk,
     )
     if model is not None and primary and model not in _MODEL_PRIMARY_TYPE:
         _MODEL_PRIMARY_TYPE[model] = type_name
@@ -485,7 +498,7 @@ def resolve_connection_from_iterable(
     def load_edges() -> list[EdgeValue]:
         return [
             EdgeValue(node=value, cursor=offset_to_cursor(start_offset + index))
-            for index, value in enumerate(window)
+            for index, value in enumerate(as_page(window))
         ]
 
     def build_page_info() -> PageInfo:
@@ -589,8 +602,6 @@ def resolve_django_connection(
         if filterset.is_valid():
             iterable = filterset.qs
         else:
-            from django.core.exceptions import ValidationError
-
             raise ValidationError(filterset.form.errors.as_json())
 
     if node_type_name == "DocumentType" and isinstance(iterable, QuerySet):
@@ -617,6 +628,26 @@ def resolve_django_list(root: Any, info: Any, value: Any, node_type_name: str) -
     return queryset
 
 
+def _visible_fk_targets(entry: TypeRegistryEntry, info: Any, pks: set) -> dict:
+    """Map ``pks`` to the visible rows of the type, and to None for the others."""
+    assert entry.model is not None
+    known: dict[Any, Any] = {}
+    # A mutation may change what a later payload of the same request shows.
+    operation = getattr(getattr(info, "operation", None), "operation", None)
+    if entry.cache_fk and operation is not OperationType.MUTATION:
+        cache = info.context.__dict__.setdefault("_visible_fk_targets", {})
+        viewer = getattr(info.context.user, "pk", None)
+        known = cache.setdefault((entry.type_name, viewer), known)
+    missing = pks - known.keys()
+    if missing:
+        queryset = apply_type_get_queryset(
+            entry.type_name, entry.model._default_manager.filter(pk__in=missing), info
+        )
+        visible = {target.pk: target for target in as_page(queryset)}
+        known.update({pk: visible.get(pk) for pk in missing})
+    return known
+
+
 def resolve_visible_fk(
     root: Any, info: Any, fk_id_attr: str, node_type_name: str
 ) -> Any:
@@ -641,12 +672,8 @@ def resolve_visible_fk(
     missing/invisible target — only valid on a **nullable** FK field — or a
     malformed stored id.
 
-    Hook precedence: ``entry.get_node_for_fk`` (if registered) beats
-    ``entry.get_node`` beats ``entry.get_queryset``. The two ``get_node*``
-    hooks exist separately because the singular ``xxx(id:)`` / relay
-    ``node(id:)`` lookup (``get_node_from_global_id``, which only ever reads
-    ``get_node``) and FK traversal (here) can have different per-request
-    caching requirements for the same target type — see ``register_type``.
+    The targets of all rows listed with ``root`` are looked up at once, unless
+    the type has a ``get_node`` with a rule of its own (see ``register_type``).
     """
     fk_pk = getattr(root, fk_id_attr, None)
     if fk_pk is None:
@@ -654,22 +681,27 @@ def resolve_visible_fk(
     entry = _TYPE_REGISTRY.get(node_type_name)
     if entry is None or entry.model is None:
         return None
+    # An id that was assigned rather than loaded may still be a string.
+    to_key = entry.model._meta.pk.to_python
     try:
-        if entry.get_node_for_fk is not None:
-            # FK-traversal-specific hook — safe to cache per-request even
-            # for types (like ``CorpusType``) whose singular ``get_node``
-            # must stay uncached. See ``register_type``'s docstring.
-            return entry.get_node_for_fk(info, fk_pk)
+        if entry.batch_fk:
+            if not is_listed(root):
+                fk_pk = to_key(fk_pk)
+                return _visible_fk_targets(entry, info, {fk_pk})[fk_pk]
+
+            def load(rows: list[Any]) -> dict[Any, Any]:
+                wanted = {
+                    row.pk: to_key(getattr(row, fk_id_attr, None)) for row in rows
+                }
+                targets = _visible_fk_targets(entry, info, {*wanted.values()} - {None})
+                return {pk: targets.get(fk_pk) for pk, fk_pk in wanted.items()}
+
+            return answer_for_page(root, info, (fk_id_attr, node_type_name), load)
         if entry.get_node is not None:
             # Permission-aware hook (e.g. ``BaseService.get_or_none``), which
             # engages the request-scoped permission cache when passed the
             # request via ``info.context``.
             return entry.get_node(info, fk_pk)
-        if entry.get_queryset is not None:
-            queryset = apply_type_get_queryset(
-                node_type_name, entry.model._default_manager.get_queryset(), info
-            )
-            return queryset.filter(pk=fk_pk).first()
         return None
-    except (ValueError, TypeError, OverflowError):
+    except (ValidationError, ValueError, TypeError, OverflowError):
         return None
