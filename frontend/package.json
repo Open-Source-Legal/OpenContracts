@@ -51,7 +51,7 @@
     "docxodus": "12.4.1",
     "dompurify": "^3.5.1",
     "framer-motion": "14.*",
-    "fuse.js": "^6.5.3",
+    "fuse.js": "^7.5.0",
     "graphql": "^16.15.0",
     "history": "^5.3.0",
     "jotai": "^3.0.1",
