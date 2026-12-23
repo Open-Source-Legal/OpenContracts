@@ -670,7 +670,7 @@ export const IngestionMonitor: React.FC = () => {
           <PageSubtitle>
             Diagnose document ingestion and import batches. Shows processing
             status, owners, file metadata and elapsed time — never document
-            contents.
+            contents. Names are left out where an ethical wall applies to you.
           </PageSubtitle>
         </div>
         <Button variant="secondary" onClick={handleRefresh}>

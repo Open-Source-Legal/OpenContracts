@@ -45,8 +45,8 @@ export interface UnifiedMentionResource {
     slug: string;
     creator: { slug: string };
     corpus?: {
+      id: string;
       slug: string;
-      title: string;
       creator: { slug: string };
     };
   };
@@ -296,8 +296,8 @@ export function useUnifiedMentionSearch(
               },
               corpus: firstCorpus
                 ? {
+                    id: firstCorpus.id,
                     slug: firstCorpus.slug,
-                    title: firstCorpus.title,
                     creator: {
                       slug: firstCorpus.creator.slug,
                     },

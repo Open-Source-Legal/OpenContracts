@@ -38,12 +38,17 @@ link, also when they cannot open what it points to. The menu writes into the mes
 | Mention of | Text |
 | --- | --- |
 | A corpus | its title |
-| A document | its title, and the title of a corpus it is in |
+| A document | its title |
 | An annotation | the beginning of its content, and its label |
 
-The link holds the slugs of the corpus and document. So mentioning something private in a
-thread shows that much to every reader of the thread, and mentioning a public document can
-show the title of a private corpus that holds it.
+The link holds the slug of the document, or of the corpus that was mentioned. So
+mentioning something private in a thread shows that much to every reader of the thread.
+
+Which corpus a document, annotation or agent is in stays out of the message, unless it is
+the corpus of the thread (`frontend/src/utils/mentionLink.ts`). For readers who may open
+that corpus, `mentionedResources` has the address that leads through it, and a click goes
+there. For others the document opens on its own. A document link does not work for readers
+who only have READ on the document through its corpus.
 
 **Everything else is decided for each reader.** `mentionedResources` on a message returns
 the current title, the corpus of a document, and the content, label and document of an
@@ -78,4 +83,8 @@ notified.
 - `opencontractserver/tests/test_mention_permissions.py`: who can mention what
 - `opencontractserver/tests/test_mentions.py`: what readers get, and that searches leak
   nothing
+- `opencontractserver/tests/test_chat_message_mentioned_resources.py`: who is told the
+  corpus of a document or annotation
+- `frontend/src/utils/__tests__/mentionLink.test.ts`: what the menu writes
+- `frontend/tests/threads/MentionPicking.ct.tsx`: picking a document in a reply
 - `frontend/tests/MentionRendering.ct.tsx`: how mentions are drawn

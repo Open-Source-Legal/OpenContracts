@@ -61,7 +61,7 @@ UnifiedMentionPicker shows results (users, corpuses, documents, annotations, age
        ↓
 User selects a result
        ↓
-getMentionData(resource) builds deep link URL based on resource type
+buildMentionLink(resource, corpusId) chooses the label and the URL (`utils/mentionLink.ts`)
        ↓
 Insert text with Link mark (NOT Mention node)
        ↓
@@ -74,9 +74,13 @@ Markdown export produces: [Label](deep-link-url)
 |----------|--------------|-------------|
 | User | `@username` | `/users/{slug}` |
 | Corpus | `{title}` | `/c/{creator}/{corpus}` |
-| Document | `{title} (in {corpus})` | `/d/{creator}/{corpus}/{doc}` |
+| Document | `{title}` | `/d/{creator}/{doc}` |
 | Annotation | `"text..." (Label)` | `/d/.../doc?ann={id}&structural=true` |
 | Agent | `@agent:{slug}` | `/agents/{slug}` |
+
+In a thread of the corpus that a document, annotation or agent belongs to, the URL goes
+through that corpus. Elsewhere it does not, because every reader of the message sees it
+([mentions and permissions](../permissioning/mention_permissioning_spec.md)).
 
 ### Key Implementation Details
 

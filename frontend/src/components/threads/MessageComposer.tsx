@@ -21,7 +21,6 @@ import {
   OS_LEGAL_COLORS,
   accentAlpha,
 } from "../../assets/configurations/osLegalStyles";
-import { MENTION_PREVIEW_LENGTH } from "../../assets/configurations/constants";
 import {
   UnifiedMentionPicker,
   UnifiedMentionPickerRef,
@@ -30,7 +29,7 @@ import {
   useUnifiedMentionSearch,
   UnifiedMentionResource,
 } from "./hooks/useUnifiedMentionSearch";
-import { sanitizeForMention } from "../../utils/textSanitization";
+import { buildMentionLink } from "../../utils/mentionLink";
 import type { MarkdownStorage } from "tiptap-markdown";
 
 const Toolbar = styled.div`
@@ -354,12 +353,14 @@ export function MessageComposer({
   const allResultsRef = useRef(allResults);
   const loadingRef = useRef(loading);
   const hintRef = useRef(hint);
+  const corpusIdRef = useRef(corpusId);
   const mentionComponentRef = useRef<any>(null);
 
   useEffect(() => {
     allResultsRef.current = allResults;
     loadingRef.current = loading;
     hintRef.current = hint;
+    corpusIdRef.current = corpusId;
 
     // Update the component props when results arrive
     if (mentionComponentRef.current) {
@@ -369,7 +370,7 @@ export function MessageComposer({
         hint,
       });
     }
-  }, [allResults, loading, hint]);
+  }, [allResults, loading, hint, corpusId]);
   const editor = useEditor({
     // Use TipTap's built-in autofocus - handles mount timing correctly
     autofocus: autoFocus,
@@ -430,110 +431,27 @@ export function MessageComposer({
                     });
                   };
 
-                  /**
-                   * Generate mention format and deep link URL based on resource type
-                   */
-                  const getMentionData = (resource: UnifiedMentionResource) => {
-                    switch (resource.type) {
-                      case "user":
-                        // Use slug if available, fallback to ID (auto-redirects to slug).
-                        // ``resource.title`` already carries the slug-or-redacted
-                        // display string from ``useUnifiedMentionSearch`` —
-                        // ``username`` is no longer fetched cross-user.
-                        const userIdent =
-                          resource.user!.slug || resource.user!.id;
-                        return {
-                          label: `@${resource.title}`,
-                          href: `/users/${userIdent}`,
-                          type: "user",
-                        };
-
-                      case "corpus":
-                        // Issue #689: Show corpus name instead of cryptic slug
-                        return {
-                          label: resource.title,
-                          href: `/c/${resource.corpus!.creator.slug}/${
-                            resource.corpus!.slug
-                          }`,
-                          type: "corpus",
-                        };
-
-                      case "document":
-                        const doc = resource.document!;
-                        const corpus = doc.corpus;
-                        // Issue #689: Show document title instead of cryptic slug format
-                        // Include corpus context if available
-                        const docLabel = corpus
-                          ? `${resource.title} (in ${corpus.title})`
-                          : resource.title;
-                        return {
-                          label: docLabel,
-                          href: corpus
-                            ? `/d/${corpus.creator.slug}/${corpus.slug}/${doc.slug}`
-                            : `/d/${doc.creator.slug}/${doc.slug}`,
-                          type: "document",
-                        };
-
-                      case "annotation":
-                        const ann = resource.annotation!;
-                        const annDoc = ann.document;
-                        const annCorpus = ann.corpus;
-                        // Deep link to annotation in document with optimal viewer settings
-                        // URL pattern: /d/{creatorSlug}/{corpusSlug}/{docSlug} or /d/{creatorSlug}/{docSlug}
-                        const baseUrl = annCorpus
-                          ? `/d/${annCorpus.creator.slug}/${annCorpus.slug}/${annDoc.slug}`
-                          : `/d/${annDoc.creator.slug}/${annDoc.slug}`;
-                        // Issue #689: Show annotation text preview instead of cryptic ID
-                        // Format: "Text preview..." (Label) in Document
-                        // Sanitize user-generated content to prevent XSS (per CLAUDE.md)
-                        const labelText = ann.label?.text ?? "Annotation";
-                        const sanitizedRawText = ann.rawText
-                          ? sanitizeForMention(ann.rawText)
-                          : null;
-                        const annTextPreview = sanitizedRawText
-                          ? sanitizedRawText.length > MENTION_PREVIEW_LENGTH
-                            ? `"${sanitizedRawText.substring(
-                                0,
-                                MENTION_PREVIEW_LENGTH
-                              )}…"`
-                            : `"${sanitizedRawText}"`
-                          : `[${labelText}]`;
-                        const annLabel = `${annTextPreview} (${labelText})`;
-                        return {
-                          label: annLabel,
-                          href: `${baseUrl}?ann=${resource.id}&structural=true`,
-                          type: "annotation",
-                        };
-
-                      case "agent":
-                        const agent = resource.agent!;
-                        // Use the mention format from the agent, or construct it
-                        const agentLabel =
-                          agent.mentionFormat || `@agent:${agent.slug}`;
-                        // Agent URL - global agents at /agents/{slug}, corpus agents at corpus path
-                        // URL-encode the corpus title to handle spaces and special characters
-                        const agentHref =
-                          agent.scope === "GLOBAL"
-                            ? `/agents/${encodeURIComponent(agent.slug)}`
-                            : agent.corpus
-                              ? `/c/${agent.corpus.id}/${encodeURIComponent(
-                                  agent.corpus.title
-                                )}/agents/${encodeURIComponent(agent.slug)}`
-                              : `/agents/${encodeURIComponent(agent.slug)}`;
-                        return {
-                          label: agentLabel,
-                          href: agentHref,
-                          type: "agent",
-                        };
-
-                      default:
-                        return {
-                          label: `@${resource.title}`,
-                          href: null,
-                          type: "unknown",
-                        };
-                    }
-                  };
+                  // Replaces "@query" with a link to the picked resource.
+                  const insertMention =
+                    (props: any) => (resource: UnifiedMentionResource) => {
+                      const { label, href } = buildMentionLink(
+                        resource,
+                        corpusIdRef.current
+                      );
+                      props.editor
+                        .chain()
+                        .focus()
+                        .deleteRange(props.range)
+                        .insertContent([
+                          {
+                            type: "text",
+                            marks: [{ type: "link", attrs: { href } }],
+                            text: label,
+                          },
+                          { type: "text", text: " " },
+                        ])
+                        .run();
+                    };
 
                   return {
                     onStart: (props: any) => {
@@ -543,32 +461,7 @@ export function MessageComposer({
                           resources: allResultsRef.current,
                           loading: loadingRef.current,
                           hint: hintRef.current,
-                          onSelect: (resource: UnifiedMentionResource) => {
-                            // Generate mention with deep link as markdown [text](url)
-                            const mentionData = getMentionData(resource);
-
-                            // Delete the @ trigger character and insert link
-                            props.editor
-                              .chain()
-                              .focus()
-                              .deleteRange(props.range) // Delete @query
-                              .insertContent([
-                                {
-                                  type: "text",
-                                  marks: mentionData.href
-                                    ? [
-                                        {
-                                          type: "link",
-                                          attrs: { href: mentionData.href },
-                                        },
-                                      ]
-                                    : [],
-                                  text: mentionData.label,
-                                },
-                                { type: "text", text: " " }, // Add space after mention
-                              ])
-                              .run();
-                          },
+                          onSelect: insertMention(props),
                         },
                         editor: props.editor,
                       });
@@ -595,31 +488,7 @@ export function MessageComposer({
                         resources: allResultsRef.current,
                         loading: loadingRef.current,
                         hint: hintRef.current,
-                        onSelect: (resource: UnifiedMentionResource) => {
-                          const mentionData = getMentionData(resource);
-
-                          // Delete the @ trigger character and insert link
-                          props.editor
-                            .chain()
-                            .focus()
-                            .deleteRange(props.range)
-                            .insertContent([
-                              {
-                                type: "text",
-                                marks: mentionData.href
-                                  ? [
-                                      {
-                                        type: "link",
-                                        attrs: { href: mentionData.href },
-                                      },
-                                    ]
-                                  : [],
-                                text: mentionData.label,
-                              },
-                              { type: "text", text: " " },
-                            ])
-                            .run();
-                        },
+                        onSelect: insertMention(props),
                       });
 
                       updatePosition(props);

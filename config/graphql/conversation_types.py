@@ -84,17 +84,17 @@ def resolve_mentions_for_user(
     URLs are recomputed from the resolved DB objects so legacy text-pattern
     mentions (e.g. ``@corpus:slug``) get real ``/c/{creator}/{slug}`` URLs
     rather than the synthetic ``/c/_/{slug}`` placeholders the extractor
-    emits for those patterns. For annotations the original markdown-link
-    URL (``m.url``) is preserved since it already encodes the navigation
-    target including the ``?ann=...`` query.
+    emits for those patterns. An annotation keeps the URL of its link
+    (``m.url``), so the frontend can match the two. The URL of its document
+    leads through the corpus if the user may read that corpus.
 
     Query plan: ``mentions`` is scanned once to collect the distinct
     (type, slug/id) keys, then a single batched ``slug__in=`` / ``id__in=``
     query per type pulls every needed row in one round-trip. The per-mention
     loop below performs lookup-only operations against the pre-fetched
     dicts — no further DB hits in the common case. ``DocumentPath`` lookups
-    (corpus-scope verification + best-effort corpus context for standalone
-    document mentions) are likewise pre-fetched in two batched queries.
+    (corpus-scope verification + the corpus of standalone document mentions
+    and of annotations) are likewise pre-fetched in two batched queries.
     Replaces the previous N+1 implementation where every mention drove its
     own ``visible_to_user().filter(...).first()`` call.
     """
@@ -178,11 +178,13 @@ def resolve_mentions_for_user(
             agents_by_slug.setdefault(a.slug, []).append(a)
 
     # ``DocumentPath`` (corpus-scope confirmation for ``@corpus/doc`` mentions
-    # plus best-effort context for standalone ``@document`` mentions): pull
-    # both sets in one query each, keyed by (document_id, corpus_id) for the
-    # confirmation map and (document_id,) for the standalone fallback.
+    # plus the corpus of standalone ``@document`` mentions and annotations):
+    # pull both sets in one query each, keyed by (document_id, corpus_id) for
+    # the confirmation map and (document_id,) for the standalone fallback.
     doc_corpus_pairs: set[tuple[int, int]] = set()
-    standalone_doc_ids: set[int] = set()
+    standalone_doc_ids: set[int] = {
+        a.document_id for a in annotation_by_id.values() if a.document_id
+    }
     for m in mentions:
         if m.type != "document" or not m.slug:
             continue
@@ -232,6 +234,14 @@ def resolve_mentions_for_user(
         ):
             corpus_by_id[c.id] = c
 
+    def document_url(document: Any, corpus: Any) -> str:
+        if corpus is None:
+            return f"/d/{document.creator.slug}/{document.slug}"
+        return f"/d/{corpus.creator.slug}/{corpus.slug}/{document.slug}"
+
+    def visible_corpus_of(document: Any) -> Any:
+        return corpus_by_id.get(standalone_corpus_id_by_doc.get(document.id, 0))
+
     # ------------------------------------------------------------------
     # 3. Build the resolved list using only dict lookups.
     # ------------------------------------------------------------------
@@ -274,19 +284,9 @@ def resolve_mentions_for_user(
                     if (document.id, corpus.id) not in valid_doc_corpus_pairs:
                         continue
                 else:
-                    # Standalone @document:slug mention — best-effort lookup
-                    # of any corpus context the document lives in (via the
-                    # prebuilt ``standalone_corpus_id_by_doc`` map, then
-                    # ``corpus_by_id`` for the visible-to-user instance).
-                    standalone_cid = standalone_corpus_id_by_doc.get(document.id)
-                    corpus = (
-                        corpus_by_id.get(standalone_cid)
-                        if standalone_cid is not None
-                        else None
-                    )
+                    corpus = visible_corpus_of(document)
 
                 if corpus is not None:
-                    url = f"/d/{corpus.creator.slug}/{corpus.slug}/{document.slug}"
                     corpus_resource = MentionedResourceType(
                         type="corpus",
                         id=corpus.id,
@@ -295,7 +295,6 @@ def resolve_mentions_for_user(
                         url=f"/c/{corpus.creator.slug}/{corpus.slug}",
                     )
                 else:
-                    url = f"/d/{document.creator.slug}/{document.slug}"
                     corpus_resource = None
 
                 resolved.append(
@@ -304,7 +303,7 @@ def resolve_mentions_for_user(
                         id=document.id,
                         slug=document.slug,
                         title=document.title,
-                        url=url,
+                        url=document_url(document, corpus),
                         corpus=corpus_resource,
                     )
                 )
@@ -331,7 +330,7 @@ def resolve_mentions_for_user(
                             id=doc.id,
                             slug=doc.slug,
                             title=doc.title,
-                            url=f"/d/{doc.creator.slug}/{doc.slug}",
+                            url=document_url(doc, visible_corpus_of(doc)),
                         ),
                     )
                 )

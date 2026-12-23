@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSanitize from "rehype-sanitize";
@@ -8,6 +8,10 @@ import { Bot, Database, FileText, MapPin, Tag, User } from "lucide-react";
 import { color } from "../../theme/colors";
 import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 import { MentionedResourceType } from "../../types/graphql-api";
+import {
+  findMentionedResource,
+  mentionDestination,
+} from "../../utils/mentionLink";
 import { sanitizeForTooltip } from "../../utils/textSanitization";
 import {
   MENTION_TYPES,
@@ -190,13 +194,6 @@ export function MarkdownMessageRenderer({
 }: MarkdownMessageRendererProps) {
   const navigate = useNavigate();
 
-  // Build URL → Resource lookup map for rich tooltips (Issue #689)
-  const resourceByUrl = useMemo(() => {
-    const map = new Map<string, MentionedResourceType>();
-    mentionedResources.forEach((r) => map.set(r.url, r));
-    return map;
-  }, [mentionedResources]);
-
   /**
    * Detect mention type from URL pattern
    */
@@ -343,7 +340,8 @@ export function MarkdownMessageRenderer({
                     : String(children);
 
               // Look up rich metadata from mentionedResources (Issue #689)
-              const resource = href ? resourceByUrl.get(href) : undefined;
+              const resource = findMentionedResource(href!, mentionedResources);
+              const destination = mentionDestination(href!, resource);
 
               // Check if this mention type has an active route
               const mentionConfig = MENTION_TYPES[mentionType as MentionType];
@@ -352,15 +350,13 @@ export function MarkdownMessageRenderer({
               // This is a mention link - style it specially with icon (Issue #689)
               return (
                 <MentionLink
-                  href={isNavigable ? href : undefined}
+                  href={isNavigable ? destination : undefined}
                   $type={mentionType}
                   $navigable={isNavigable}
                   title={getMentionTooltip(mentionType, textContent, resource)}
                   onClick={(e) => {
                     e.preventDefault();
-                    if (isNavigable && href) {
-                      navigate(href);
-                    }
+                    if (isNavigable) navigate(destination);
                   }}
                   {...props}
                 >

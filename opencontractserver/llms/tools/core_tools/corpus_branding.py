@@ -7,14 +7,14 @@ at corpus-creation time, when no icon was uploaded. This tool exposes the
 "regenerate the icon for this collection" or "give it a logo featuring a set of
 scales" — at any point in a corpus conversation.
 
-Permissioning mirrors the rest of the corpus-row write surface:
+Permissions:
 
 * The corpus must be visible to the calling user (IDOR-safe error otherwise).
-* Writing the icon is **creator-only**, exactly like
-  :meth:`CorpusService.update_icon` / ``update_corpus_description`` — even a
-  collaborator with an object-permission UPDATE grant cannot replace it. The creator gate
+* Having a logo made is **creator-only**, like ``update_corpus_description``.
+  Uploading an icon is not: that takes UPDATE on the corpus. The creator gate
   is checked up front (so we never spend an image-generation round-trip on a
-  request that cannot succeed) and is re-enforced by ``update_icon`` itself.
+  request that cannot succeed) and is re-enforced by
+  :meth:`CorpusService.update_icon`.
 
 The tool is registered ``requires_approval=True`` so each regeneration surfaces
 a confirmation prompt before it overwrites the existing icon.

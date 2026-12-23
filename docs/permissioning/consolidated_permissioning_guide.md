@@ -128,7 +128,9 @@ author has no more rights than anyone else.
 article of a corpus or have a logo made for it, embed it again, manage ingestion
 sources, change a corpus action or delete a column of an extract, whatever has been
 granted. Upload tokens are for the creator and superusers. All of this stops at a wall
-(`roles.py::owned_rows`).
+(`roles.py::owned_rows`). The short description and the icon of a corpus are not
+reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
+corpus page saves `Readme.CAML` as a document, so the rules for uploads apply to it.
 
 ## Annotations, relationships and notes
 
@@ -360,8 +362,9 @@ like everyone else: as creator, by grant, or because they are public. In additio
   analyses, worker uploads, automation credentials and assignments.
 
 **The ingestion lists show them the title, owner and email address of every document**,
-import and bulk upload (`documents/services/ingestion_admin.py`). Walls do not apply to
-these lists. They do apply to moderation and messages.
+import and bulk upload (`documents/services/ingestion_admin.py`). For a matter that a
+wall keeps them from, the row and its status stay, and its names and error text are left
+out.
 
 To inspect or repair someone's data, use the Django admin site, which applies no rules.
 To purge a document in the app, first grant yourself DELETE on its corpus.

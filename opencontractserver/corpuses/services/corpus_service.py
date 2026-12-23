@@ -150,9 +150,10 @@ class CorpusService(BaseService):
         ``Corpus.description`` / ``.description_preview`` /
         ``.readme_caml_document_id``.
 
-        Creator-only by design: even collaborators with an object-permission UPDATE
-        grant cannot edit the description, so revision history stays
-        attributable to a single author. Callers MUST have already gated
+        For the creator only, so the history written here has a single
+        author. The short ``Corpus.description`` is not reserved for them:
+        ``updateCorpus`` changes it for anyone with UPDATE, until the next
+        version of the article replaces it. Callers MUST have already gated
         corpus READ (the GraphQL wrapper does so via ``get_for_user_or_none``).
 
         Returns ``ServiceResult.success`` whose value is the new Readme.CAML
@@ -287,13 +288,11 @@ class CorpusService(BaseService):
         image_bytes: bytes,
         extension: str,
     ) -> ServiceResult[None]:
-        """Persist a logo image to ``corpus.icon`` (creator-only).
+        """Persist a generated logo to ``corpus.icon``, for the creator only.
 
-        Mirrors :meth:`update_description`'s creator-only contract so an
-        auto-generated (or agent-generated) logo carries the same write
-        authority as the rest of the corpus row — even a collaborator with a
-        object-permission UPDATE grant cannot replace the icon. Callers MUST have
-        already gated corpus READ.
+        Having a logo made is up to the creator. The icon itself is not:
+        ``updateCorpus`` lets anyone with UPDATE upload another one. Callers MUST
+        have already gated corpus READ.
 
         The bytes are written through the configured storage backend
         (LOCAL / S3 / GCP) via ``ContentFile``; ``FieldFile.save`` persists the

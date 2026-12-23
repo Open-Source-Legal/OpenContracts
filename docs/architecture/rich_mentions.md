@@ -29,6 +29,8 @@ The URL grammar is the contract:
 | Agent (global) | `/agents/{slug}` |
 | Agent (corpus-scoped) | `/c/{...}/agents/{slug}` |
 
+The corpus of a document, annotation or agent is part of the URL only inside a thread of that corpus ([why](../permissioning/mention_permissioning_spec.md#what-readers-see)).
+
 The renderer detects type purely from URL shape, so any link the composer (or an agent, or a paste) inserts using one of these patterns becomes a styled chip. Conversely, the resolver only has to recognize the same URL grammar to enrich a message — there is no separate "is this a mention" flag in the database.
 
 A handful of legacy text patterns (`@corpus:slug`, `@document:slug`, `@corpus:.../document:...`) are also recognized by the resolver. They predate the composer's "everything is a markdown link" approach and exist mainly for agent-authored messages and pasted text. New code should not introduce more text patterns; any new mention type should add a URL shape instead.
@@ -48,7 +50,7 @@ The resolver runs per-request, so an annotation that becomes invisible to a user
 
 ## Frontend: lookup-then-render
 
-`MarkdownMessageRenderer` receives the message body and the `mentionedResources` array as separate props (wired through `MessageItem`). It builds a `Map<url, resource>` once per render via `useMemo`, then walks the markdown tree with `react-markdown`.
+`MarkdownMessageRenderer` receives the message body and the `mentionedResources` array as separate props (wired through `MessageItem`). It walks the markdown tree with `react-markdown` and looks up the resource behind each link (`findMentionedResource`).
 
 The custom `<a>` renderer:
 
@@ -71,7 +73,7 @@ The `MENTION_TYPES` table in `frontend/src/assets/configurations/constants.ts` i
 ```
 Composer (MessageComposer + UnifiedMentionPicker)
     User picks a resource from the @-suggestion popup
-    getMentionData() chooses a label and URL
+    buildMentionLink() chooses a label and URL
     TipTap inserts text + Link mark — exported as plain [label](url) markdown
         ↓
 Storage (ChatMessage.content)
@@ -100,15 +102,16 @@ Click
 
 ## When to extend this system
 
-- **New URL shape for an existing type** — update both the composer's `getMentionData` and the resolver's pattern-matching, plus the renderer's `detectMentionType` if the shape is genuinely new.
-- **New mention type** — add a row to `MENTION_TYPES`, a case to the composer's `getMentionData`, a branch in `detectMentionType` and `getMentionIcon`, and (if the type carries metadata worth showing in a tooltip) extend `MentionedResourceType` and the resolver. Stay shallow — this type is a projection, not a model mirror.
+- **New URL shape for an existing type** — update both the composer's `buildMentionLink` and the resolver's pattern-matching, plus the renderer's `detectMentionType` if the shape is genuinely new.
+- **New mention type** — add a row to `MENTION_TYPES`, a case to the composer's `buildMentionLink`, a branch in `detectMentionType` and `getMentionIcon`, and (if the type carries metadata worth showing in a tooltip) extend `MentionedResourceType` and the resolver. Stay shallow — this type is a projection, not a model mirror.
 - **New metadata field for an existing type** — add the field to `MentionedResourceType`, populate it in the resolver behind the existing permission gate, and consume it in `getMentionTooltip`. The GraphQL fragment in `frontend/src/graphql/queries.ts` is the contract surface; update it there.
 
 ## Related files
 
 - `config/graphql/conversation_types.py` — `MentionedResourceType` and `MessageType.resolve_mentioned_resources`
+- `frontend/src/utils/mentionLink.ts` — label and URL of a picked resource
 - `frontend/src/components/threads/MarkdownMessageRenderer.tsx` — chip rendering, tooltip composition
-- `frontend/src/components/threads/MessageComposer.tsx` — composer, `getMentionData`
+- `frontend/src/components/threads/MessageComposer.tsx` — composer, `buildMentionLink`
 - `frontend/src/components/threads/UnifiedMentionPicker.tsx` — picker UI
 - `frontend/src/components/threads/hooks/useUnifiedMentionSearch.ts` — search backend
 - `frontend/src/assets/configurations/constants.ts` — `MENTION_TYPES` registry

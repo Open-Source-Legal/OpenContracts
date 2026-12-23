@@ -47,6 +47,9 @@ from config.graphql.ingestion_admin_types import (
     AdminWorkerUploadPageType,
     AdminWorkerUploadType,
 )
+from opencontractserver.constants.document_processing import WALLED_INGESTION_ERROR
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.roles import site_admin
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,18 @@ def _require_superuser(info) -> None:
     user = info.context.user
     if not site_admin(user):
         raise GraphQLError(_FORBIDDEN_MSG)
+
+
+def _shown(value: Any, walled: bool) -> Any:
+    """``value``, or ``None`` if an ethical wall keeps the viewer from the row."""
+    return None if walled else value
+
+
+def _shown_error(message: str | None, walled: bool) -> str | None:
+    """That a walled row failed stays visible. How it failed does not."""
+    if not message:
+        return None
+    return WALLED_INGESTION_ERROR if walled else message
 
 
 def _elapsed_seconds(
@@ -134,17 +149,24 @@ def _resolve_Query_admin_document_ingestion(
         "tuple[Any, int, int, int]", result.value
     )
 
+    walled = IngestionAdminService.behind_wall(
+        info.context.user, Document, [doc.id for doc in page]
+    )
     items = [
         AdminDocumentIngestionType(
             id=doc.id,
-            title=doc.title,
-            creator_username=doc.creator.username if doc.creator else None,
-            creator_email=doc.creator.email if doc.creator else None,
+            title=_shown(doc.title, doc.id in walled),
+            creator_username=_shown(
+                doc.creator.username if doc.creator else None, doc.id in walled
+            ),
+            creator_email=_shown(
+                doc.creator.email if doc.creator else None, doc.id in walled
+            ),
             file_type=doc.file_type,
             page_count=doc.page_count,
             size_bytes=_document_size(doc),
             processing_status=doc.processing_status,
-            processing_error=doc.processing_error or None,
+            processing_error=_shown_error(doc.processing_error, doc.id in walled),
             created=doc.created,
             processing_started=doc.processing_started,
             processing_finished=doc.processing_finished,
@@ -193,6 +215,7 @@ def _resolve_Query_admin_worker_uploads(
 
     Port of IngestionAdminQueryMixin.resolve_admin_worker_uploads
     """
+    from opencontractserver.documents.services import IngestionAdminService
     from opencontractserver.worker_uploads.services import (
         WorkerDocumentUploadService,
     )
@@ -215,8 +238,19 @@ def _resolve_Query_admin_worker_uploads(
         "tuple[Any, int, int, int]", result.value
     )
 
+    user = info.context.user
+    walled_corpuses = IngestionAdminService.behind_wall(
+        user, Corpus, [upload.corpus_id for upload in page]
+    )
+    walled_documents = IngestionAdminService.behind_wall(
+        user, Document, [upload.result_document_id for upload in page]
+    )
     items: list = []
     for upload in page:
+        walled = (
+            upload.corpus_id in walled_corpuses
+            or upload.result_document_id in walled_documents
+        )
         token = upload.corpus_access_token
         worker_name = (
             token.worker_account.name if token and token.worker_account_id else None
@@ -225,11 +259,16 @@ def _resolve_Query_admin_worker_uploads(
             AdminWorkerUploadType(
                 id=str(upload.id),
                 corpus_id=upload.corpus_id,
-                corpus_title=upload.corpus.title if upload.corpus else None,
+                corpus_title=_shown(
+                    upload.corpus.title if upload.corpus else None,
+                    upload.corpus_id in walled_corpuses,
+                ),
                 worker_account_name=worker_name,
                 status=upload.status,
-                error_message=upload.error_message or None,
-                file_name=_basename(upload.file.name if upload.file else None),
+                error_message=_shown_error(upload.error_message, walled),
+                file_name=_shown(
+                    _basename(upload.file.name if upload.file else None), walled
+                ),
                 size_bytes=_safe_size(upload.file),
                 result_document_id=upload.result_document_id,
                 created=upload.created,
@@ -295,6 +334,9 @@ def _resolve_Query_admin_corpus_imports(
         effective_offset,
     ) = cast("tuple[Any, dict, int, int, int]", result.value)
 
+    walled = IngestionAdminService.behind_wall(
+        info.context.user, Corpus, [pci.corpus_id for pci in page]
+    )
     items: list = []
     for pci in page:
         counts = counts_by_run.get(pci.import_run_id, {})
@@ -306,8 +348,13 @@ def _resolve_Query_admin_corpus_imports(
                 id=pci.id,
                 import_run_id=str(pci.import_run_id),
                 corpus_id=pci.corpus_id,
-                corpus_title=pci.corpus.title if pci.corpus else None,
-                creator_username=pci.creator.username if pci.creator else None,
+                corpus_title=_shown(
+                    pci.corpus.title if pci.corpus else None, pci.corpus_id in walled
+                ),
+                creator_username=_shown(
+                    pci.creator.username if pci.creator else None,
+                    pci.corpus_id in walled,
+                ),
                 status=pci.status,
                 expected_doc_count=pci.expected_doc_count,
                 total_count_docs=total_docs,
@@ -357,7 +404,9 @@ def _resolve_Query_admin_bulk_import_sessions(
     from opencontractserver.document_imports.models import ChunkedUploadStatus
     from opencontractserver.document_imports.services import (
         list_chunked_sessions_for_admin,
+        target_corpus_pk,
     )
+    from opencontractserver.documents.services import IngestionAdminService
 
     _require_superuser(info)
     result = list_chunked_sessions_for_admin(
@@ -372,8 +421,12 @@ def _resolve_Query_admin_bulk_import_sessions(
         "tuple[Any, int, int, int]", result.value
     )
 
+    walled_corpuses = IngestionAdminService.behind_wall(
+        info.context.user, Corpus, [target_corpus_pk(session) for session in page]
+    )
     items: list = []
     for session in page:
+        walled = target_corpus_pk(session) in walled_corpuses
         received = float(session.received_size or 0)
         if session.status == ChunkedUploadStatus.COMPLETED:
             percent_complete = 100.0
@@ -387,12 +440,12 @@ def _resolve_Query_admin_bulk_import_sessions(
             AdminBulkImportSessionType(
                 id=str(session.id),
                 kind=session.kind,
-                filename=session.filename,
-                creator_username=(
-                    session.creator.username if session.creator else None
+                filename=_shown(session.filename, walled),
+                creator_username=_shown(
+                    session.creator.username if session.creator else None, walled
                 ),
                 status=session.status,
-                error_message=session.error_message or None,
+                error_message=_shown_error(session.error_message, walled),
                 total_size=(
                     float(session.total_size)
                     if session.total_size is not None

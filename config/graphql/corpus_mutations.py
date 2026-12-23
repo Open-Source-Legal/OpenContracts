@@ -921,10 +921,9 @@ def _mutate_UpdateCorpusDescription(payload_cls, root, info, corpus_id, new_cont
         not_found_msg = "Corpus not found or you do not have permission to update it."
 
         # ``get_for_user_or_none`` enforces the READ gate;
-        # ``CorpusService.update_description`` enforces the creator-only
-        # rule (collaborators with an UPDATE grant still cannot
-        # edit the description, so its history stays attributable to a
-        # single author) and returns the same unified IDOR-safe message.
+        # ``CorpusService.update_description`` lets only the creator write
+        # the article, so its history has a single author, and returns the
+        # same unified IDOR-safe message.
         corpus = get_for_user_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return payload_cls(ok=False, message=not_found_msg, obj=None, version=None)
