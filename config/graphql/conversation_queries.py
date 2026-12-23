@@ -77,7 +77,12 @@ def _resolve_Query_conversations(root, info, **kwargs):
         BaseService.filter_visible(
             Conversation, info.context.user, request=info.context
         )
-        .select_related("creator", "chat_with_corpus", "chat_with_corpus__creator")
+        .select_related(
+            "creator",
+            "chat_with_corpus__creator",
+            "locked_by",
+            "pinned_by",
+        )
         .order_by("-created")
     )
 

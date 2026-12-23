@@ -7,10 +7,11 @@ from types import SimpleNamespace
 
 from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from graphql import OperationType
+from walls import barriers
 from walls.shortcuts import assign_perm
 
 from config.graphql.core.pages import answer_for_page, as_page, listed_with
@@ -28,9 +29,15 @@ from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
     ConversationTypeChoices,
+    ConversationVote,
+    MessageVote,
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.notifications.models import (
+    Notification,
+    NotificationTypeChoices,
+)
 from opencontractserver.shared.prefetch_attrs import (
     load_permission_prefetches,
     permission_prefetch,
@@ -58,6 +65,36 @@ THREAD = """
         parentMessage { content }
         myPermissions
       }
+    }
+  }
+"""
+
+CONVERSATION_LIST = """
+  query ($first: Int) {
+    conversations(first: $first) {
+      edges {
+        node {
+          title
+          chatMessages { totalCount }
+          userVote
+          lockedBy { id }
+          myPermissions
+        }
+      }
+    }
+  }
+"""
+
+MESSAGE_VOTES = """
+  query ($id: ID!) {
+    conversation(id: $id) { allMessages { content userVote } }
+  }
+"""
+
+NOTIFICATIONS = """
+  query ($first: Int) {
+    notifications(first: $first) {
+      edges { node { message { content } conversation { title } } }
     }
   }
 """
@@ -226,6 +263,181 @@ class ThreadTests(QueryCounter):
 
         self.assertEqual(len(messages), 12)
         self.assertEqual(long, short)
+
+
+class DiscussionFeedTests(QueryCounter):
+    """The conversation list and the notification list of one reader."""
+
+    owner: User
+    reader: User
+    corpus: Corpus
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(username="owner", password="x")
+        cls.reader = User.objects.create_user(username="reader", password="x")
+        cls.corpus = Corpus.objects.create(
+            title="Leases", creator=cls.owner, is_public=True
+        )
+
+    def thread(self, title, messages=0, corpus=None, **kwargs):
+        thread = Conversation.objects.create(
+            title=title,
+            creator=self.owner,
+            chat_with_corpus=corpus or self.corpus,
+            conversation_type=ConversationTypeChoices.THREAD,
+            **kwargs,
+        )
+        for number in range(messages):
+            self.message(thread, f"{title} {number}")
+        return thread
+
+    def message(self, thread, content, **kwargs):
+        return ChatMessage.objects.create(
+            conversation=thread,
+            creator=kwargs.pop("creator", self.owner),
+            content=content,
+            msg_type="HUMAN",
+            **kwargs,
+        )
+
+    def nodes(self, query, field, first):
+        data, queries = self.execute(query, self.reader, first=first)
+        return [edge["node"] for edge in data[field]["edges"]], queries
+
+    def test_conversations_keep_their_own_count_vote_and_lock(self):
+        liked = self.thread("liked", messages=3, locked_by=self.owner)
+        ChatMessage.objects.filter(content="liked 1").update(deleted_at=timezone.now())
+        disliked = self.thread("disliked", messages=1)
+        self.thread("empty")
+        for thread, voter, vote in (
+            (liked, self.reader, "upvote"),
+            (disliked, self.reader, "downvote"),
+            (disliked, self.owner, "upvote"),
+        ):
+            ConversationVote.objects.create(
+                conversation=thread, creator=voter, vote_type=vote
+            )
+
+        nodes, _ = self.nodes(CONVERSATION_LIST, "conversations", 20)
+        rows = {
+            node["title"]: (node["chatMessages"]["totalCount"], node["userVote"])
+            for node in nodes
+        }
+
+        self.assertEqual(
+            rows,
+            {"liked": (2, "UPVOTE"), "disliked": (1, "DOWNVOTE"), "empty": (0, None)},
+        )
+        self.assertEqual(
+            {node["title"]: bool(node["lockedBy"]) for node in nodes},
+            {"liked": True, "disliked": False, "empty": False},
+        )
+
+    def test_messages_keep_their_own_vote(self):
+        thread = self.thread("voted", messages=3)
+        for content, voter, vote in (
+            ("voted 0", self.reader, "upvote"),
+            ("voted 1", self.owner, "upvote"),
+            ("voted 2", self.reader, "downvote"),
+        ):
+            MessageVote.objects.create(
+                message=ChatMessage.objects.get(content=content),
+                creator=voter,
+                vote_type=vote,
+            )
+
+        data, _ = self.execute(
+            MESSAGE_VOTES,
+            self.reader,
+            id=to_global_id("ConversationType", thread.pk),
+        )
+
+        self.assertEqual(
+            [m["userVote"] for m in data["conversation"]["allMessages"]],
+            ["UPVOTE", None, "DOWNVOTE"],
+        )
+
+    def test_notifications_hide_what_the_reader_can_no_longer_open(self):
+        closed = Corpus.objects.create(title="Closed", creator=self.owner)
+        open_thread = self.thread("open")
+        closed_thread = self.thread("closed", corpus=closed)
+        rows = [
+            (open_thread, self.message(open_thread, "shown")),
+            (
+                open_thread,
+                self.message(open_thread, "deleted", deleted_at=timezone.now()),
+            ),
+            (closed_thread, self.message(closed_thread, "secret")),
+            (closed_thread, self.message(closed_thread, "mine", creator=self.reader)),
+            (None, None),
+        ]
+        # The reader's first message earned a badge.
+        Notification.objects.all().delete()
+        for thread, message in rows:
+            self.notify(thread, message)
+
+        nodes, _ = self.nodes(NOTIFICATIONS, "notifications", 20)
+
+        self.assertEqual(
+            [
+                (
+                    node["message"] and node["message"]["content"],
+                    node["conversation"] and node["conversation"]["title"],
+                )
+                for node in reversed(nodes)
+            ],
+            [("shown", "open"), (None, "open"), (None, None), ("mine", None)]
+            + [(None, None)],
+        )
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_walled_matter_disappears_from_both_lists(self):
+        matter = Corpus.objects.create(
+            title="Matter", creator=self.owner, is_public=True
+        )
+        for title, corpus in (("open", self.corpus), ("walled", matter)):
+            thread = self.thread(title, messages=2, corpus=corpus)
+            self.notify(thread, thread.chat_messages.first())
+        barriers.screen("Conflict", parties=[self.reader], objects=[matter])
+
+        threads, _ = self.nodes(CONVERSATION_LIST, "conversations", 20)
+        notifications, _ = self.nodes(NOTIFICATIONS, "notifications", 20)
+
+        self.assertEqual(
+            [(node["title"], node["chatMessages"]["totalCount"]) for node in threads],
+            [("open", 2)],
+        )
+        self.assertEqual(
+            [node["conversation"] for node in reversed(notifications)],
+            [{"title": "open"}, None],
+        )
+        self.assertEqual(
+            [bool(node["message"]) for node in reversed(notifications)], [True, False]
+        )
+
+    def notify(self, thread, message):
+        Notification.objects.create(
+            recipient=self.reader,
+            notification_type=NotificationTypeChoices.REPLY,
+            conversation=thread,
+            message=message,
+        )
+
+    def test_longer_lists_take_no_more_queries(self):
+        for number in range(8):
+            thread = self.thread(f"t{number}", messages=1, locked_by=self.owner)
+            self.notify(thread, thread.chat_messages.get())
+
+        for query, field in (
+            (CONVERSATION_LIST, "conversations"),
+            (NOTIFICATIONS, "notifications"),
+        ):
+            with self.subTest(field):
+                _, short = self.nodes(query, field, 2)
+                nodes, long = self.nodes(query, field, 8)
+                self.assertEqual(len(nodes), 8)
+                self.assertEqual(long, short)
 
 
 class AnnotationCardTests(QueryCounter):

@@ -62,7 +62,7 @@ class NotificationService(BaseService):
 
         return (
             for_recipient(Notification.objects.all(), user)
-            .select_related("actor", "message", "conversation", "recipient")
+            .select_related("actor", "recipient")
             .order_by("-created_at")
         )
 
