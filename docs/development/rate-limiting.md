@@ -13,13 +13,19 @@ All protocols share the same engine, rate categories, tier multipliers, and iden
 
 ### Edge Rate Limiting (Traefik)
 
-Traefik provides the first line of defense with IP-based rate limiting:
+Traefik stops floods before they reach the application. It counts requests per client address, or per /64 network for IPv6:
 
-- **Frontend**: 10 req/s average, 20 burst
-- **API/GraphQL**: 5 req/s average, 10 burst
+- **Frontend**, **API/GraphQL/WebSockets**: 50 req/s average, 200 burst
 - **Flower**: 10 req/s average, 20 burst
 
-Configuration: `compose/production/traefik/traefik.yml`
+Configuration: `compose/production/traefik/traefik.yml`. An office usually shares one address, so these limits must fit many people. The limits per user are in the application.
+
+**Behind a load balancer or CDN**, every connection comes from its address. Then Traefik must read the client address from `X-Forwarded-For`, which it only keeps for proxies that it trusts. Set both, and `RATELIMIT_PROXIES_COUNT=2` for the application:
+
+- `forwardedHeaders.trustedIPs` on the entry point: the addresses of the load balancer
+- `depth: 1` in each `ipStrategy`
+
+With `depth` but no trusted proxy, Traefik finds no address and all visitors share one limit.
 
 ### Application Rate Limiting (`config.ratelimit`)
 
@@ -55,7 +61,7 @@ All protocols share the same rate categories:
 | | AUTH_REGISTER | 3/m | Registration |
 | | AUTH_PASSWORD_RESET | 3/h | Password reset |
 | **Read Operations** | READ_LIGHT | 100/m | GraphQL single-object queries, MCP `list_public_corpuses` |
-| | READ_MEDIUM | 30/m | GraphQL filtered lists, MCP `list_documents`/`list_annotations`/etc. |
+| | READ_MEDIUM | 30/m | GraphQL filtered lists, MCP `list_documents`/`list_annotations`/etc. Also every search that embeds its query: GraphQL `semanticSearch`, `semanticSearchRelationships`, `searchConversations`, `searchMessages`, and the public `GET /api/search/` (per IP, HTTP 429) |
 | | READ_HEAVY | 10/m | Complex aggregations, MCP `search_corpus` |
 | **Write Operations** | WRITE_LIGHT | 30/m | GraphQL updates/deletes, WS tool approvals |
 | | WRITE_MEDIUM | 10/m | GraphQL creates with validation |
@@ -134,6 +140,8 @@ Client receives:
   "retry_after": 60
 }
 ```
+
+In the web app, `useWebSocketAuth` passes this frame to `onRateLimited`. The chats connect it to `frontend/src/hooks/useRateLimitNotice.ts`, which shows the message with a countdown and takes back what the chat had already shown as sent: a refused question returns to the input, in front of anything typed since, and a refused approval asks again. The agent socket sends the same frame when its question queue is full.
 
 Rate-limited WebSocket consumers:
 - `UnifiedAgentConversationConsumer` — `WS_CONNECT` on connect, `AI_QUERY` on queries, `WRITE_LIGHT` on tool approvals
@@ -287,6 +295,7 @@ class RateLimitEngineTest(TestCase):
 
 - `opencontractserver/tests/test_rate_limiting.py` — Integration tests for GraphQL rate limiting
 - `opencontractserver/tests/test_unified_rate_limiting.py` — Comprehensive tests for all engine, key, rate, and adapter components
+- `opencontractserver/tests/test_search_rate_limits.py` — Request budgets on the embedding-backed searches and the public search endpoint
 
 ### Differences from Previous Implementation (`django-ratelimit`)
 

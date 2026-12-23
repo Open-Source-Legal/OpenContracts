@@ -27,7 +27,7 @@ from django.db.models import Q
 from opencontractserver.annotations.compact_json import compact_annotation_json
 from opencontractserver.annotations.models import Relationship
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import DocumentPath, IngestionSource
+from opencontractserver.documents.models import IngestionSource
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.sources import export_rows
@@ -520,7 +520,7 @@ def package_conversations(
     return conversations_export, messages_export, votes_export
 
 
-def package_metadata_schema(corpus: Corpus) -> MetadataSchemaExport | None:
+def package_metadata_schema(corpus: Corpus, *, user) -> MetadataSchemaExport | None:
     """
     Package a corpus's manual-metadata schema for export.
 
@@ -529,7 +529,7 @@ def package_metadata_schema(corpus: Corpus) -> MetadataSchemaExport | None:
     :class:`opencontractserver.types.dicts.MetadataSchemaExport` dict
     containing the fieldset metadata, the manual-entry subset of its
     columns, and every user-entered datacell (``extract__isnull=True``)
-    for those columns on documents currently active in the corpus.
+    for those columns on the active documents that ``user`` can read.
 
     Document references in the datacells match the ``document_ref`` field
     on :func:`package_document_paths` (document hash when available,
@@ -571,9 +571,7 @@ def package_metadata_schema(corpus: Corpus) -> MetadataSchemaExport | None:
 
     # Build doc_id -> document_ref the same way package_document_paths does
     # so importers can use one lookup map for both.
-    active_doc_paths = DocumentPath.objects.filter(
-        corpus=corpus, is_current=True, is_deleted=False
-    ).select_related("document")
+    active_doc_paths = readable_paths(user, corpus.pk).select_related("document")
 
     doc_ref_by_id: dict[int, str] = {}
     for dp in active_doc_paths:

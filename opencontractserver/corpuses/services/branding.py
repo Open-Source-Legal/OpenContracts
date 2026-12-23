@@ -114,7 +114,7 @@ async def run_corpus_branding_async(corpus_id: int, user_id: int) -> dict:
 
 async def _generate_readme(corpus: Corpus, user_id: int) -> str:
     """Write the corpus's Readme.CAML via an LLM agent. Best-effort."""
-    # Don't overwrite an existing article (e.g. a forked/imported corpus).
+    # Don't overwrite an existing article (e.g. an imported corpus).
     if corpus.readme_caml_document_id:
         return "skipped_exists"
 

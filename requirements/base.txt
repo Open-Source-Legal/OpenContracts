@@ -1,7 +1,7 @@
 Pillow>=13.0.0  # https://github.com/python-pillow/Pillow
 argon2-cffi==25.1.0  # https://github.com/hynek/argon2_cffi
 hiredis==3.5.0  # https://github.com/redis/hiredis-py
-redis==8.2.0  # https://github.com/redis/redis-py
+redis==8.2.1  # https://github.com/redis/redis-py
 celery==5.6.3  # pyup: < 6.0  # https://github.com/celery/celery
 kombu==5.6.2  # https://github.com/celery/kombu
 # ^ Celery only declares kombu>=5.6.0, so without this pin each image build
@@ -29,11 +29,13 @@ django-redis==7.0.0  # https://github.com/jazzband/django-redis
 django-filter==26.2  # https://github.com/carltongibson/django-filter
 django-storages[boto3,google]==1.14.6  # https://github.com/jschneier/django-storages
 whitenoise==6.12.0
-django-tree-queries[admin]==0.29.0  # https://pypi.org/project/django-tree-queries/0.21.0/
+django-tree-queries[admin]==0.31.0  # https://pypi.org/project/django-tree-queries/0.21.0/
 django-cte==5.0.1  # https://github.com/dimagi/django-cte
 pgvector>=0.5.1  # Python binding for pgvector; PostgreSQL extension v0.8.2+ required for HNSW iterative scan (installed separately)
 channels==4.3.2  # https://github.com/django/channels
 daphne==4.2.3  # https://github.com/django/daphne
+gunicorn==27.0.1  # https://github.com/benoitc/gunicorn
+asgiref>=3.14.0,<4  # ThreadSensitiveContext(executor=...), used by config/websocket/database_threads.py
 channels-redis==4.3.0
 Twisted[tls,http2]>=26.10.0
 
@@ -45,10 +47,10 @@ drf-extra-fields==3.7.0  # https://github.com/Hipo/drf-extra-fields
 
 # Doc Analysis (NLP dependencies, placeholder) - WARNING, these are all in same environment... not ideal.
 # ------------------------------------------------------------------------------
-pypdf>=7.2.0,<8  # https://github.com/py-pdf/pypdf
-plasmapdf==0.2.1  # https://github.com/Jsv4/plasmapdf
+pypdf>=7.4.2,<8  # https://github.com/py-pdf/pypdf
+plasmapdf==0.2.2  # https://github.com/Jsv4/plasmapdf
 pdf2image>=1.17.1
-openai>=3.62.2,<4  # https://github.com/openai/openai-python
+openai>=3.74.1,<4  # https://github.com/openai/openai-python
 # Bumping pydantic-ai is a deliberate decision: this codebase relies on the
 # precedence rule that ``instructions=`` (not ``system_prompt=``) is the only
 # way to deliver a system instruction when ``message_history`` is non-empty
@@ -74,19 +76,19 @@ pydantic-ai-slim[openai,anthropic,google]>=2.83.0,<3  # see issue #1451 before b
 # Pydantic AI also installs Anthropic outside the analyzer images.
 -r analyzers/claude_highlighter.txt
 # Shared extraction core. Keep this release in sync with the mypy hook.
-tabula-razer==0.1.0b4
+tabula-razer==0.1.0b5
 # The ingestion pipeline as a library: the in-tree parsers, converter,
 # thumbnailers and outline enricher are adapters over it
 # (docs/pipelines/doc_chipper.md). Keep this release in sync with the mypy hook.
-doc-chipper[pdf,thumbnails,text]==0.4.0
+doc-chipper[pdf,thumbnails,text]==0.4.1
 # The JSON representations of the data model (PAWLS, annotations, exports),
 # shared with Doc Chipper, Tabula Razer and PlasmaPDF. Re-exported by
 # opencontractserver/types/. Keep this release in sync with the mypy hook.
-contract-data-model==0.1.0
+contract-data-model==0.1.1
 spacy
 # preshed 3.0.14 breaks spaCy model loading during fresh CI image builds.
 preshed==3.0.15
-pdfplumber>=0.11.10  # https://github.com/jsvine/pdfplumber - PDF token extraction
+pdfplumber>=0.11.11  # https://github.com/jsvine/pdfplumber - PDF token extraction
 shapely>=2.2.0  # https://github.com/shapely/shapely - spatial operations for bbox intersection
 
 # Data Processing Tools
@@ -96,11 +98,11 @@ filetype==1.2.0  # https://github.com/h2non/filetype.py
 
 # Permissioning
 # ------------------------------------------------------------------------------
-django-guardian
+django-walls==0.2.0  # https://github.com/Open-Source-Legal/Django-Walls
 
 # GraphQL
 # ------------------------------------------------------------------------------
-strawberry-graphql==0.345.0  # code-first GraphQL; replaced graphene-django (schema parity pinned by config/graphql/schema.graphql)
+strawberry-graphql==0.347.0  # code-first GraphQL; replaced graphene-django (schema parity pinned by config/graphql/schema.graphql)
 graphql-core>=3.3.2,<3.4  # strawberry>=0.328 requires 3.3; config/graphql/automation.py::_check uses its collect_fields/collect_subfields/FragmentDetails API, so a minor bump needs that re-checked
 
 # Telemetry

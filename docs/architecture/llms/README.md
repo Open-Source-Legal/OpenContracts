@@ -502,21 +502,61 @@ WS_ERROR_CONTEXT_EXHAUSTED` (see `opencontractserver.constants.context_guardrail
 
 Tunable constants live in `opencontractserver/constants/context_guardrails.py`.
 
-#### Memory Curation (cross-conversation learning)
+#### Memory (shared and personal)
 
-`opencontractserver/tasks/memory_tasks.py` is a Celery-based pipeline that
-turns idle conversations into long-term corpus memory:
+A memory-enabled corpus has two memories (`opencontractserver/agents/memory.py`):
+
+| | Shared memory | Personal memory |
+|---|---|---|
+| Stored as | A markdown document linked as `Corpus.memory_document`, but not one of the corpus's documents | One private row per user per corpus (`agents.CorpusUserMemory`) |
+| Written by | Someone with write access to the corpus, on purpose (the Memory tab, or `asuggest_memory_update`, approval-gated in chat) | The curation pipeline, from that user's own chats, and that user in the Memory tab |
+| Read by | Everyone who can read the corpus, and every agent on it | That user, the agent in their own private chat, and an MCP client signed in as them |
+
+People see and edit both in the corpus's Memory tab
+(`frontend/src/components/corpuses/CorpusMemory.tsx`, served by
+`config/graphql/corpus_memory_api.py`). Every write, by a person or an agent,
+goes through `memory.write_memory`, which holds a row lock and records an
+`agents.CorpusMemoryRevision`. A writer whose text depends on the current
+memory passes a function, so it works from the text as it stands under the lock.
+Each write of the shared memory stores a new file and deletes the replaced one
+only after the commit, so a write that fails or is rolled back loses nothing.
+
+The shared memory document has no `DocumentPath`, so the corpus does not list,
+count, search, copy or export it, and writing it runs no corpus action. The
+document library, @-mentions and its owner's upload quota
+(`DocumentService.count_toward_quota`) leave it out as well.
+
+`opencontractserver/tasks/memory_tasks.py` is the Celery pipeline that
+distils idle conversations:
 
 1. A scheduled task scans for conversations whose latest message is older than
    the idle threshold and that have not yet been curated.
-2. Each idle conversation is summarised by a curation LLM.
-3. The summary is merged into the corpus's memory document.
+2. Each idle conversation is summarised and a curation LLM proposes insights.
+3. The insights are merged into the **personal** memory of the conversation's
+   owner. A conversation is never distilled into shared memory.
 4. The conversation is marked `curated=True` so it is not re-processed.
 
-Memory is then read by agents via the `read_corpus_memory` tool
-(`opencontractserver/llms/tools/core_tools/memory.py`), so a corpus's agents
-gradually accumulate knowledge from prior interactions without inflating
-per-turn context.
+A chat is skipped for good, and marked so the checker stops dispatching it,
+when its owner no longer has READ on the corpus or when anyone else has
+written in it (a shared chat can be continued by whoever can see it).
+
+What a curation model may change is bounded in code, not by its prompt
+(`memory.plan_curation`): it adds a limited number of single-line insights
+of limited length per run, never a heading, and may replace one existing
+insight line with another. New insights push the oldest out of a personal
+memory's section once it is full (`PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION`),
+but a run never removes more than it adds.
+
+Shared memory is queued for every agent's system prompt by
+`llms/agents/agent_factory.py::_inject_corpus_memory`. Personal memory is
+queued only when the caller opts in (`AgentConfig.personal_memory`, set by the
+interactive chat consumer) and the conversation is the user's alone
+(`ConversationService.is_private_chat_of`). Corpus actions, thread replies
+and research runs act for a user but publish what they write, so they never
+receive it. The `get_corpus_memory` tool
+(`opencontractserver/llms/tools/core_tools/memory.py`) reads shared memory
+only. The MCP server gives a client the memories its caller may read; see
+[Corpus memory](../../mcp/README.md#corpus-memory).
 
 Operators should monitor curation cost and tune the idle threshold to balance
 freshness against LLM spend.
@@ -694,9 +734,8 @@ and slot into the standard registry alongside notes, summaries, and annotations.
   filtered out for standalone documents.
 - `start_extract` and `start_analysis` are gated by the standard approval
   flow (`requires_approval=True`) and require WRITE permission on the
-  corpus (`requires_write_permission=True`). In an agent-based
-  `CorpusAction`, list them under `pre_authorized_tools` to skip the
-  approval prompt.
+  corpus (`requires_write_permission=True`). See
+  [unattended runs](#unattended-runs) for agent-based `CorpusAction`s.
 - Document scope follows the agent context:
     - **Corpus agent**: omitting `document_ids` runs on the full corpus.
     - **Document agent**: omitting `document_ids` runs on the current
@@ -746,9 +785,34 @@ CorpusAction.objects.create(
     trigger=CorpusActionTrigger.ADD_DOCUMENT,
     agent_config=my_agent_config,           # or task_instructions=...
     task_instructions="If this is an MSA, run the MSA extract.",
-    pre_authorized_tools=["start_extract"], # skips approval for this tool
+    pre_authorized_tools=["start_extract"], # runs without an approval prompt
 )
 ```
+
+##### Unattended runs
+
+An agent-based `CorpusAction` runs with nobody there to answer an approval
+prompt, and everyone who can read the corpus sees its answer.
+
+- A tool that needs approval is offered only if it was authorized in advance.
+  `pre_authorized_tools` lists those tools. When the list is empty, all tools of
+  the run are authorized, except for the ones that the agent lists in
+  `permission_required_tools`.
+  (`shared/services/authorization/corpus_actions.py::runnable_tools`)
+- A thread action also gets every moderation tool, even if its agent doesn't
+  list it. With an empty list these are authorized too, so list the tools you
+  want if the run must not moderate. `similarity_search`, `list_documents` and
+  `ask_document` are available only if the agent lists them.
+- The run stays in its corpus. Targets outside it are refused, and so are
+  deleted messages and trashed documents. Results of a private analysis or
+  extract are left out, also from searches, unless the person who set up the
+  action can read them. Messages are posted as the action's own agent, so an
+  action without an agent cannot post.
+  (`RunScope` in the same module)
+- No run gets the tools in `constants/tools.py::CORPUS_CREATING_TOOLS`.
+- Tools that answer from everything the acting user can see, listed in
+  `constants/tools.py::ACTOR_SCOPED_TOOLS`, are left out unless the person who
+  triggered the run also set up the action.
 
 #### Framework-Specific Tools
 

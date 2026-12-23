@@ -15,10 +15,10 @@ def grant_permission_to_creators(apps, schema_editor):
     """
     Grant 'permission_corpus' to all existing corpus creators.
 
-    Uses guardian's assign_perm directly rather than set_permissions_for_obj_to_user
+    Uses the object-permission shortcut directly rather than set_permissions_for_obj_to_user
     to avoid affecting other permissions the user may have.
     """
-    from guardian.shortcuts import assign_perm
+    from walls.shortcuts import assign_perm
 
     Corpus = apps.get_model("corpuses", "Corpus")
 
@@ -39,7 +39,7 @@ def grant_permission_to_creators(apps, schema_editor):
 
 def revoke_permission_from_creators(apps, schema_editor):
     """Reverse migration - remove permission_corpus from creators."""
-    from guardian.shortcuts import remove_perm
+    from walls.shortcuts import remove_perm
 
     Corpus = apps.get_model("corpuses", "Corpus")
 

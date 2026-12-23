@@ -697,7 +697,7 @@ export const selectedFolderId = makeVar<string | null>(null);
  * Tracks currently selected tab/view within corpus or document pages.
  * Tab IDs are string-based to allow flexibility across different views.
  *
- * Corpus tab IDs: "home" | "documents" | "annotations" | "analyses" | "extracts" | "discussions" | "analytics" | "settings" | "badges"
+ * Corpus tab IDs: "home" | "documents" | "annotations" | "analyses" | "extracts" | "discussions" | "chats" | "memory" | "analytics" | "settings" | "badges"
  * Document sidebar tab IDs: "chat" | "feed" | "extract" | "analysis" | "discussions"
  *
  * URL Examples:

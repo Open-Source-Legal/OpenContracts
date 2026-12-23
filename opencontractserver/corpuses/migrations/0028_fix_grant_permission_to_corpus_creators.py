@@ -2,115 +2,63 @@
 """
 Fix migration to grant 'permission_corpus' to all existing corpus creators.
 
-The previous migration (0027) failed silently because:
-1. It used apps.get_model() which returns historical models
-2. Guardian's assign_perm needs actual models for ContentType lookup
-3. Exceptions were silently swallowed
+The previous migration (0027) failed silently because it called the
+object-permission shortcut with historical models and swallowed the error.
 
-This migration uses guardian's lower-level API with explicit ContentType lookup.
+This migration writes the grant itself, through the historical
+``CorpusUserObjectPermission`` model - the table Corpus permissions are
+actually read from. (It originally wrote to django-guardian's *generic*
+table, which is never consulted for a model that has its own permission
+table. It was rewritten when django-guardian was replaced by Walls so that
+it no longer imports either library; on a database that already applied it,
+nothing changes.)
 """
 
 from django.db import migrations
 
+CODENAME = "permission_corpus"
+
+
+def _models(apps):
+    Corpus = apps.get_model("corpuses", "Corpus")
+    Grant = apps.get_model("corpuses", "CorpusUserObjectPermission")
+    Permission = apps.get_model("auth", "Permission")
+    permission = Permission.objects.filter(
+        codename=CODENAME,
+        content_type__app_label="corpuses",
+        content_type__model="corpus",
+    ).first()
+    return Corpus, Grant, permission
+
 
 def grant_permission_to_creators(apps, schema_editor):
-    """
-    Grant 'permission_corpus' to all existing corpus creators.
-
-    Uses guardian's UserObjectPermission directly with ContentType lookup
-    to work correctly in migrations.
-    """
-    from django.contrib.auth import get_user_model
-    from django.contrib.auth.models import Permission
-    from django.contrib.contenttypes.models import ContentType
-
-    from guardian.models import UserObjectPermission
-
-    # Get the actual Corpus model (not historical)
-    from opencontractserver.corpuses.models import Corpus
-
-    User = get_user_model()
-
-    # Get ContentType for Corpus
-    content_type = ContentType.objects.get_for_model(Corpus)
-
-    # Get the permission object
-    try:
-        permission = Permission.objects.get(
-            codename="permission_corpus", content_type=content_type
-        )
-    except Permission.DoesNotExist:
-        print("\nERROR: permission_corpus Permission does not exist!")
-        print("Run 'python manage.py migrate' to create permissions first.")
+    """Grant 'permission_corpus' to every existing corpus creator."""
+    Corpus, Grant, permission = _models(apps)
+    if permission is None:
+        # Permissions are created after migrations run, so on a database
+        # being built from scratch there is neither a permission nor a corpus.
         return
-
-    # Process all corpuses with creators
-    corpuses = Corpus.objects.select_related("creator").exclude(creator__isnull=True)
-    total_count = corpuses.count()
-    print(f"\nFound {total_count} corpuses with creators")
-
-    granted_count = 0
-    already_had_count = 0
-    error_count = 0
-
-    for corpus in corpuses.iterator(chunk_size=500):
-        try:
-            # Check if permission already exists
-            exists = UserObjectPermission.objects.filter(
-                user=corpus.creator,
-                permission=permission,
-                content_type=content_type,
-                object_pk=str(corpus.pk),
-            ).exists()
-
-            if exists:
-                already_had_count += 1
-            else:
-                # Create the permission
-                UserObjectPermission.objects.create(
-                    user=corpus.creator,
-                    permission=permission,
-                    content_type=content_type,
-                    object_pk=str(corpus.pk),
-                )
-                granted_count += 1
-        except Exception as e:
-            error_count += 1
-            print(f"  Error for corpus {corpus.id}: {e}")
-
-    print(f"\nResults:")
-    print(f"  Granted new permissions: {granted_count}")
-    print(f"  Already had permission: {already_had_count}")
-    print(f"  Errors: {error_count}")
+    owned = Corpus.objects.exclude(creator__isnull=True).values_list("pk", "creator_id")
+    Grant.objects.bulk_create(
+        (
+            Grant(user_id=creator_id, permission=permission, content_object_id=pk)
+            for pk, creator_id in owned.iterator(chunk_size=500)
+        ),
+        batch_size=500,
+        ignore_conflicts=True,
+    )
 
 
 def revoke_permission_from_creators(apps, schema_editor):
     """Reverse migration - remove permission_corpus from creators."""
-    from django.contrib.auth.models import Permission
-    from django.contrib.contenttypes.models import ContentType
+    from django.db.models import F
 
-    from guardian.models import UserObjectPermission
-
-    from opencontractserver.corpuses.models import Corpus
-
-    content_type = ContentType.objects.get_for_model(Corpus)
-
-    try:
-        permission = Permission.objects.get(
-            codename="permission_corpus", content_type=content_type
-        )
-    except Permission.DoesNotExist:
+    Corpus, Grant, permission = _models(apps)
+    if permission is None:
         return
-
-    corpuses = Corpus.objects.select_related("creator").exclude(creator__isnull=True)
-
-    for corpus in corpuses.iterator(chunk_size=500):
-        UserObjectPermission.objects.filter(
-            user=corpus.creator,
-            permission=permission,
-            content_type=content_type,
-            object_pk=str(corpus.pk),
-        ).delete()
+    Grant.objects.filter(
+        permission=permission, user_id=F("content_object__creator_id")
+    ).delete()
 
 
 class Migration(migrations.Migration):

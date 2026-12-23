@@ -6,7 +6,7 @@ import uuid
 
 import django
 from django.contrib.auth import get_user_model
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.defaults import jsonfield_default_value
@@ -70,7 +70,7 @@ class GremlinEngineUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class GremlinEngineGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "GremlinEngine", on_delete=django.db.models.CASCADE
@@ -159,7 +159,7 @@ class AnalyzerUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AnalyzerGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Analyzer", on_delete=django.db.models.CASCADE
@@ -306,8 +306,23 @@ class Analysis(BaseOCModel):
             self._hash_callback_token(candidate),
         )
 
+    def redeem_callback_token(self, candidate: str | None) -> bool:
+        """Verify ``candidate`` and use it up: a run reports its results once.
 
-# Model for Django Guardian permissions.
+        The conditional update lets one of several simultaneous callbacks
+        through. Call it in the transaction that stores the results, so that the
+        analyzer can try again if storing them fails.
+        """
+        if not self.verify_callback_token(candidate):
+            return False
+        redeemed = Analysis.objects.filter(
+            pk=self.pk, callback_token_hash=self.callback_token_hash
+        ).update(callback_token_hash="")
+        self.callback_token_hash = ""
+        return bool(redeemed)
+
+
+# Model for Django Walls permissions.
 class AnalysisUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Analysis", on_delete=django.db.models.CASCADE
@@ -315,7 +330,7 @@ class AnalysisUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AnalysisGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Analysis", on_delete=django.db.models.CASCADE

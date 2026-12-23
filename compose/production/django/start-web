@@ -1,0 +1,24 @@
+#!/bin/bash
+
+set -o errexit
+set -o pipefail
+set -o nounset
+
+# Serves plain HTTP (GraphQL, admin, REST). WebSockets, /mcp and /sse need ASGI
+# and stay on Daphne; compose/production/traefik/traefik.yml does the routing.
+#
+# WEB_CONCURRENCY and WEB_THREADS are the only capacity settings. Each thread
+# keeps one database connection open for CONN_MAX_AGE seconds, so their product
+# must stay well below the Postgres max_connections (100 by default).
+#
+# --keep-alive outlasts Traefik's 90s idle timeout, so Traefik never sends a
+# request on a connection that gunicorn is closing.
+exec gunicorn config.wsgi:application \
+  --bind "0.0.0.0:${WEB_PORT:-5000}" \
+  --worker-class gthread \
+  --workers "${WEB_CONCURRENCY:-4}" \
+  --threads "${WEB_THREADS:-4}" \
+  --timeout 120 \
+  --keep-alive 95 \
+  --worker-tmp-dir /dev/shm \
+  --access-logfile -

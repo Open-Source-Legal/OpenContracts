@@ -30,6 +30,7 @@ if _E2E_FRONTEND_ORIGIN:
 # ------------------------------------------------------------------------------
 # Update database connection settings for tests
 DATABASES["default"]["CONN_MAX_AGE"] = 0  # Disable connection pooling
+WEBSOCKET_CONN_MAX_AGE = 0  # An open connection would block dropping the database
 DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
 DATABASES["default"]["OPTIONS"] = {
     **DATABASES["default"].get("OPTIONS", {}),

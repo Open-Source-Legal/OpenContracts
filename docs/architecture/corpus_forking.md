@@ -20,8 +20,9 @@ schema (Fieldset + manual-entry Columns + manual Datacells).
 
 | Component | File | Responsibility |
 |-----------|------|----------------|
-| GraphQL mutation | `config/graphql/corpus_mutations.py` (`StartCorpusFork`) | Permission check, corpus shell creation, optional `preferred_embedder` override, dispatch async task |
-| Programmatic utility | `opencontractserver/utils/corpus_forking.py` (`build_fork_corpus_task`) | Same shell-creation flow without GraphQL/permission plumbing; returns a Celery signature for callers (tests) to apply |
+| Shell creation | `opencontractserver/corpuses/services/corpus_service.py` (`CorpusService.create_fork`) | The one place that decides which corpus settings a fork takes and which stay with the source |
+| GraphQL mutation | `config/graphql/corpus_mutations.py` (`StartCorpusFork`) | Permission check, optional `preferred_embedder` override, dispatch async task |
+| Programmatic utility | `opencontractserver/utils/corpus_forking.py` (`build_fork_corpus_task`) | Same flow without GraphQL plumbing; returns a Celery signature for callers (tests) to apply |
 | Object collector | `opencontractserver/utils/corpus_collector.py` (`collect_corpus_objects`) | Single source of truth for which IDs the fork task receives (see #816) |
 | Fork task | `opencontractserver/tasks/fork_tasks.py` (`fork_corpus`) | Async Celery task that performs the clone inside one `transaction.atomic()` |
 
@@ -40,11 +41,12 @@ The mutation and utility paths must stay in sync on what they collect — see
    - folder IDs in tree order (with_tree_fields())
    - manual metadata: Fieldset/Columns (is_manual_entry=True) and
      non-extract Datacells (extract__isnull=True)
-3. Caller deep-copies the source Corpus in-memory (pk=None, slug=""),
-   prefixes title with "[FORK] ", sets backend_lock=True, creator=user,
-   parent_id=source.pk, then saves to insert a new row.
-4. Caller clears corpus_clone.label_set (the cloned row still points at the
-   source's labelset; the fork task creates a new one).
+3. CorpusService.create_fork inserts the locked shell: owned by the forking
+   user, private, titled "[FORK] …", parent_id=source.pk, without the
+   source's label set (the task copies it), votes, README, memory or
+   corpus-scoped agent.
+4. Deleting the source only clears parent_id; the fork stays. If the source
+   is gone before the task exports it, the fork ends with error=True.
 5. Caller dispatches fork_corpus.si(...) via transaction.on_commit so the
    new shell is visible when the task starts.
 6. fork_corpus runs inside transaction.atomic() and clones in order:
@@ -99,7 +101,7 @@ CorpusFolder.objects.filter(corpus_id=pk).with_tree_fields()  # correct
 
 | Data | Filter | Notes |
 |------|--------|-------|
-| `Corpus` row itself | n/a | Copied by `pk=None; save()`. All scalar fields (`description`, `preferred_embedder`, `post_processors`, `corpus_agent_instructions`, `document_agent_instructions`, `allow_comments`, `is_public`, `error`, etc.) carry over. `title` is prefixed `"[FORK] "`. `parent_id` is set to the source's pk. `slug` is cleared so `save()` mints a new one. |
+| `Corpus` row itself | n/a | Settings (`description`, `preferred_embedder`, `post_processors`, `corpus_agent_instructions`, `document_agent_instructions`, `allow_comments`, …) carry over. A fork starts private with its own slug, votes and lock state — see `CorpusService.create_fork`. |
 | `LabelSet` | source's `label_set` if any | New row, title prefixed `"[FORK] "`. Icon is **deep-copied** (file contents are read and rewritten under a new storage path). |
 | `AnnotationLabel` | every label in source labelset | New rows; mapped via `label_map`. |
 | `Fieldset` + `Column` (manual metadata) | `Column.is_manual_entry=True` | New rows. Columns preserve `display_order`, `output_type`, `data_type`, `validation_config`, `default_value`, `help_text`. `query`/`match_text` are explicitly set to `None` (extraction-only fields are not relevant for manual metadata). |
@@ -148,7 +150,7 @@ After a successful fork, `set_permissions_for_obj_to_user(user, obj, [Permission
 - `Datacell` (manual metadata)
 - `Relationship`
 
-**Notable omissions:** `LabelSet` and individual `AnnotationLabel` rows do **not** receive guardian permissions. Whether this matters in practice depends on the labelset/label visibility model the rest of the app relies on — but it is a real divergence from "the user owns everything they just forked".
+**Notable omissions:** `LabelSet` and individual `AnnotationLabel` rows do **not** receive object permissions. Whether this matters in practice depends on the labelset/label visibility model the rest of the app relies on — but it is a real divergence from "the user owns everything they just forked".
 
 ## Two entry points, one task
 
@@ -206,11 +208,11 @@ These are the spots most likely to surprise a reader of the code:
   `None` rather than kept or having the annotation skipped. Compare with the
   V2 import path, which logs a warning and **skips** the annotation. This is a
   drift between the two ID-remap pipelines.
-- **Per-annotation guardian permissions on the fork path.** `fork_corpus` runs
+- **Per-annotation object permissions on the fork path.** `fork_corpus` runs
   `set_permissions_for_obj_to_user(user_id, annotation, [CRUD])` for every new
   annotation. The V2 import path's `import_annotations` deliberately skips
   this — annotation visibility is computed from doc + corpus, not from
-  guardian rows. The fork path's per-row writes are dead work; locked-in
+  permission rows. The fork path's per-row writes are dead work; locked-in
   visibility tests live in `test_import_utils.py`. Consider unifying.
 - **`structural_set_map` comment is misleading.** Its comment says
   "duplicated structural_annotation_sets" but the values are the *originals*
@@ -306,7 +308,7 @@ two entry points have feature parity.
 ## Performance considerations
 
 1. `prefetch_related("source_annotations", "target_annotations")` on relationships avoids N+1 M2M loads.
-2. Per-annotation guardian writes are an avoidable ~14 DB ops/annotation (see "Known oddities").
+2. Per-annotation permission writes are an avoidable ~14 DB ops/annotation (see "Known oddities").
 3. Fork runs as a single Celery task to avoid request timeouts; `transaction.atomic()` keeps partial state invisible.
 4. Folder cloning relies on `with_tree_fields()` instead of recursive Python — single CTE query.
 

@@ -28,6 +28,7 @@ from opencontractserver.corpuses.services.corpus_documents import (
 )
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
+from opencontractserver.shared.services.authorization.ethical_walls import fence
 from opencontractserver.shared.services.base import BaseService
 
 if TYPE_CHECKING:
@@ -99,7 +100,9 @@ class FolderDocumentService(BaseService):
             "document_id", flat=True
         )
 
-        return Document.objects.filter(id__in=doc_ids).select_related("creator")
+        return Document.objects.filter(
+            fence(Document, user), id__in=doc_ids
+        ).select_related("creator")
 
     @classmethod
     def get_folder_document_ids(

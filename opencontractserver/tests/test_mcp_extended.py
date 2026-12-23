@@ -906,6 +906,7 @@ class TestFormatCorpusSummary(TestCase):
     def test_no_document_count_method(self):
         corpus = MagicMock(spec=[])
         corpus.slug = "s"
+        corpus.creator = MagicMock(slug="c")
         corpus.title = "T"
         corpus.description = ""
         corpus.created = None

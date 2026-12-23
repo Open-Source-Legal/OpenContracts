@@ -284,8 +284,8 @@ mutation DeleteConversation($conversationId: ID!) {
 **Implementation** (`conversation_mutations.py:240-287`):
 1. Validates conversation exists
 2. Checks user is creator OR has moderation permission
-3. Calls `conversation.soft_delete_thread(user)`
-4. Creates ModerationAction record
+3. Sets `deleted_at`
+4. Writes no ModerationAction record. `deleteThread` does
 
 **Permissions**:
 - Conversation creator can always delete
@@ -310,8 +310,8 @@ mutation DeleteMessage($messageId: ID!) {
 **Implementation** (`conversation_mutations.py:290-338`):
 1. Validates message exists
 2. Checks user is creator OR has moderation permission
-3. Calls `message.soft_delete_message(user)`
-4. Creates ModerationAction record
+3. Sets `deleted_at`
+4. Writes no ModerationAction record
 
 ### Voting Mutations
 
@@ -437,11 +437,10 @@ mutation LockThread(
 
 **Implementation** (`moderation_mutations.py:28-86`):
 1. Validates conversation exists
-2. Checks user can moderate
-3. Checks specific "lock_threads" permission for moderators
-4. Calls `conversation.lock(user, reason)`
-5. Creates ModerationAction record
-6. Returns updated conversation
+2. Checks user can moderate, including the "lock_threads" power of a moderator
+3. Calls `conversation.lock(user, reason)`
+4. Creates ModerationAction record
+5. Returns the updated conversation if the moderator can read it
 
 **Permissions**:
 - Corpus owners can always lock
@@ -505,11 +504,10 @@ mutation PinThread(
 
 **Implementation** (`moderation_mutations.py:150-208`):
 1. Validates conversation exists
-2. Checks user can moderate
-3. Checks specific "pin_threads" permission for moderators
-4. Calls `conversation.pin(user, reason)`
-5. Creates ModerationAction record
-6. Returns updated conversation
+2. Checks user can moderate, including the "pin_threads" power of a moderator
+3. Calls `conversation.pin(user, reason)`
+4. Creates ModerationAction record
+5. Returns the updated conversation if the moderator can read it
 
 **Permissions**:
 - Corpus owners can always pin

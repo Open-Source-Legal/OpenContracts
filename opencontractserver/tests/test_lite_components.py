@@ -417,6 +417,8 @@ NON_SEEDING_DATA_MIGRATIONS = frozenset("""
     annotations.0090_reseed_authority_namespaces_v2
     annotations.0093_load_authority_namespaces_baseline
     annotations.0106_annotation_version_decision
+    annotations.0107_grounding_annotation_source_extract
+    annotations.0108_evidence_unique_per_extract
     sites.0003_set_site_domain_and_name
     corpuses.0027_grant_permission_to_corpus_creators
     corpuses.0028_fix_grant_permission_to_corpus_creators
@@ -426,6 +428,7 @@ NON_SEEDING_DATA_MIGRATIONS = frozenset("""
     corpuses.0050_corpus_description_preview
     corpuses.0052_corpus_preferred_llm
     corpuses.0054_canonical_caml_backfill
+    corpuses.0061_unfile_memory_documents
     documents.0024_initialize_dual_tree_versioning
     documents.0030_document_processing_error_and_more
     documents.0031_add_pipeline_settings

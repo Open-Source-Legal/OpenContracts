@@ -33,11 +33,11 @@ from datetime import timedelta
 from typing import Annotated
 
 import strawberry
-from django.db.models import Count, Prefetch
+from django.db.models import Count
 from django.utils import timezone
 
 from config.graphql import enums
-from config.graphql._util import strip_unset
+from config.graphql._util import ordered, strip_unset
 from config.graphql.core.auth import login_required
 from config.graphql.core.filtering import setup_filterset
 from config.graphql.core.relay import (
@@ -45,6 +45,11 @@ from config.graphql.core.relay import (
     resolve_django_connection,
 )
 from config.graphql.filters import ConversationFilter, ModerationActionFilter
+from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
+from opencontractserver.constants.annotations import (
+    CONVERSATION_SEARCH_DEFAULT_TOP_K,
+    MESSAGE_SEARCH_DEFAULT_TOP_K,
+)
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -58,6 +63,7 @@ from opencontractserver.shared.services.authorization.discussions import (
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.search import bounded_search_limit
 
 logger = logging.getLogger(__name__)
 
@@ -71,12 +77,11 @@ def _resolve_Query_conversations(root, info, **kwargs):
         BaseService.filter_visible(
             Conversation, info.context.user, request=info.context
         )
-        .select_related("creator", "chat_with_corpus", "chat_with_corpus__creator")
-        .prefetch_related(
-            Prefetch(
-                "chat_messages",
-                queryset=ChatMessage.objects.order_by("created_at"),
-            )
+        .select_related(
+            "creator",
+            "chat_with_corpus__creator",
+            "locked_by",
+            "pinned_by",
         )
         .order_by("-created")
     )
@@ -162,6 +167,8 @@ def q_conversations(
     )
 
 
+# Embeds the query on every call, and visitors may call it.
+@graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_MEDIUM"))
 def _resolve_Query_search_conversations(
     root,
     info,
@@ -169,7 +176,7 @@ def _resolve_Query_search_conversations(
     corpus_id=None,
     document_id=None,
     conversation_type=None,
-    top_k=100,
+    top_k=None,
     **kwargs,
 ):
     """PORT: /home/user/oc-graphene-ref/config/graphql/conversation_queries.py:96
@@ -180,6 +187,10 @@ def _resolve_Query_search_conversations(
         CoreConversationVectorStore,
         VectorSearchQuery,
     )
+
+    top_k = bounded_search_limit(top_k, default=CONVERSATION_SEARCH_DEFAULT_TOP_K)
+    if not top_k:
+        return []
 
     # Convert global IDs to database IDs
     corpus_pk = from_global_id(corpus_id)[1] if corpus_id else None
@@ -255,7 +266,7 @@ def q_search_conversations(
             name="topK",
             description="Maximum number of results to fetch from vector store",
         ),
-    ] = 100,
+    ] = CONVERSATION_SEARCH_DEFAULT_TOP_K,
     before: Annotated[
         str | None, strawberry.argument(name="before")
     ] = strawberry.UNSET,
@@ -290,9 +301,10 @@ def q_search_conversations(
     )
 
 
+@graphql_ratelimit_dynamic(get_rate=get_user_tier_rate("READ_MEDIUM"))
 @login_required
 def _resolve_Query_search_messages(
-    root, info, query, corpus_id=None, conversation_id=None, msg_type=None, top_k=10
+    root, info, query, corpus_id=None, conversation_id=None, msg_type=None, top_k=None
 ):
     """PORT: /home/user/venv-oc/lib/python3.11/site-packages/graphql_jwt/decorators.py:190
 
@@ -302,6 +314,10 @@ def _resolve_Query_search_messages(
         CoreChatMessageVectorStore,
         VectorSearchQuery,
     )
+
+    top_k = bounded_search_limit(top_k, default=MESSAGE_SEARCH_DEFAULT_TOP_K)
+    if not top_k:
+        return []
 
     # Convert global IDs to database IDs
     corpus_pk = from_global_id(corpus_id)[1] if corpus_id else None
@@ -366,7 +382,7 @@ def q_search_messages(
     top_k: Annotated[
         int | None,
         strawberry.argument(name="topK", description="Number of results to return"),
-    ] = 10,
+    ] = MESSAGE_SEARCH_DEFAULT_TOP_K,
 ) -> None | (
     list[
         None
@@ -400,19 +416,12 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
     queryset = queryset.filter(conversation_id=conversation_pk)
 
     # Apply ordering
-    valid_order_fields = {
-        "created_at",
-        "-created_at",
-        "msg_type",
-        "-msg_type",
-        "modified",
-        "-modified",
-    }
-
-    order_field = order_by if order_by in valid_order_fields else "created_at"
-    queryset = queryset.order_by(order_field)
-
-    return queryset
+    return ordered(
+        queryset,
+        order_by,
+        ("created_at", "modified", "msg_type"),
+        default="created_at",
+    )
 
 
 def q_chat_messages(
@@ -471,15 +480,7 @@ def _resolve_Query_user_messages(
             queryset = queryset.filter(msg_type=msg_type)
 
     # Apply ordering
-    valid_order_fields = {
-        "created",
-        "-created",
-        "modified",
-        "-modified",
-    }
-
-    order_field = order_by if order_by in valid_order_fields else "-created"
-    queryset = queryset.order_by(order_field)
+    queryset = ordered(queryset, order_by, ("created", "modified"), default="-created")
 
     # Limit results
     return queryset[:first]
@@ -702,8 +703,8 @@ def _resolve_Query_moderation_metrics(
     end_time = timezone.now()
     start_time = end_time - timedelta(hours=time_range_hours)
 
-    # Get actions in time range
-    actions = ModerationAction.objects.filter(
+    # Get actions in time range, out of the rows ``moderationActions`` lists
+    actions = moderation_history(ModerationAction.objects.all(), user).filter(
         conversation__chat_with_corpus=corpus,
         created__gte=start_time,
         created__lte=end_time,
@@ -713,10 +714,11 @@ def _resolve_Query_moderation_metrics(
     automated = actions.filter(moderator__isnull=True).count()
     manual = total - automated
 
-    # Actions by type
+    # Actions by type. The history joins the corpus's moderators, so an action
+    # can come up once per moderator.
     by_type = dict(
         actions.values("action_type")
-        .annotate(count=Count("id"))
+        .annotate(count=Count("id", distinct=True))
         .values_list("action_type", "count")
     )
 

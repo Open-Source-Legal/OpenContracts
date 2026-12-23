@@ -153,7 +153,7 @@ def _drf_mutation_body(
                     )
 
             if hasattr(obj, "backend_lock") and obj.backend_lock:
-                raise PermissionError(
+                raise serializers.ValidationError(
                     "This object has been locked by the backend for processing. "
                     "You cannot edit it at the moment."
                 )

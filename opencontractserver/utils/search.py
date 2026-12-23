@@ -9,9 +9,15 @@ import logging
 from collections.abc import Hashable
 from typing import Any, Callable
 
+from opencontractserver.constants.annotations import SEMANTIC_SEARCH_MAX_RESULTS
 from opencontractserver.constants.search import RRF_K
 
 logger = logging.getLogger(__name__)
+
+
+def bounded_search_limit(value: int | None, *, default: int) -> int:
+    """Apply the default only for null, preserving an explicit empty request."""
+    return min(max(default if value is None else value, 0), SEMANTIC_SEARCH_MAX_RESULTS)
 
 
 def reciprocal_rank_fusion(

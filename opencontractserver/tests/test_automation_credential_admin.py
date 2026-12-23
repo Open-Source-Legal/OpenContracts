@@ -14,10 +14,10 @@ from django.db import OperationalError, connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from graphql import GraphQLObjectType
-from guardian.shortcuts import assign_perm, get_perms
 from psycopg2.errors import LockNotAvailable
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.test import APIClient
+from walls.shortcuts import assign_perm, get_perms
 
 from config.graphql.schema import schema
 from opencontractserver.corpuses.models import Corpus

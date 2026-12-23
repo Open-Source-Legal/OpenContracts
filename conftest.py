@@ -11,6 +11,25 @@ import os
 import pytest
 from django import db
 
+# Channels gives a test socket one second to connect. The handshake makes several
+# database calls, and on a busy CI runner it now and then takes longer than that.
+WEBSOCKET_CONNECT_TIMEOUT_SECONDS = 10
+
+
+@pytest.fixture(scope="session", autouse=True)
+def allow_slow_websocket_handshakes():
+    """Raise the default time limit of ``WebsocketCommunicator.connect()``."""
+    from channels.testing import WebsocketCommunicator
+
+    original = WebsocketCommunicator.connect
+
+    async def connect(self, timeout=WEBSOCKET_CONNECT_TIMEOUT_SECONDS):
+        return await original(self, timeout)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(WebsocketCommunicator, "connect", connect)
+        yield
+
 
 @pytest.fixture(scope="session", autouse=True)
 def make_create_permissions_xdist_safe():

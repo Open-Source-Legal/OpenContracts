@@ -113,6 +113,21 @@ when you can use `BaseService.user_has(...)` directly.
 Same as `user_can`. Use `BaseService.require_permission(...)` for a
 gate or `BaseService.user_has(...)` for a boolean.
 
+### Per-row fields in a list
+
+A resolver runs once per row, so a permission check inside one costs a query
+per row. Rows loaded through `config/graphql/core/pages.py::as_page` answer
+such a field together, on the first row that asks. Connections do this on their
+own; a plain list field has to return `as_page(queryset)`.
+
+- **Foreign keys** through `resolve_visible_fk` and **`myPermissions`** are
+  already answered per page. A type with its own `get_node` takes part only if
+  it registers with `batch_fk=True`, which declares that `get_node` and
+  `get_queryset` apply the same rule.
+- **Anything else** (a count, the viewer's vote) goes through
+  `answer_for_page(row, info, field, load)`. `load` receives all rows and must
+  apply the same visibility rule as the single-row query it replaces.
+
 ### When the generic helpers aren't enough
 
 If a dedicated per-app service method exists that matches your
@@ -139,7 +154,10 @@ operations that resolvers / tools used to inline against Tier 0:
 |--------|---------|---------|
 | `BaseService.filter_visible(Model, user, *, request=None, **kwargs)` | Listing a model's visible rows. `**kwargs` are passed straight through to the manager's `visible_to_user(...)` so per-model perf knobs (e.g. `Document(..., lightweight=True)`) keep working. | `QuerySet` |
 | `BaseService.filter_visible_qs(queryset, user, *, request=None, **kwargs)` | Same intent as `filter_visible`, but starts from an **existing queryset or related manager** — chains the queryset's own `visible_to_user` so the visibility predicate stays in the same `WHERE` expression tree as any prior `.filter(...)` clauses (no correlated `pk__in` subquery). Use this in `DjangoObjectType.get_queryset` overrides and reverse-relation field resolvers. Requires a model whose *queryset* carries `visible_to_user` (`PermissionManager`, `PermissionedTreeQuerySet`, per-app QuerySets); models that keep the bare `BaseVisibilityManager` (`UserExport`, `UserImport`, ...) fail closed with `TypeError` — use `filter_visible(Model, user).filter(pk__in=related.values("pk"))` for those (see `config/graphql/user_types.py::_filter_visible_transfers`). | `QuerySet` |
+| `BaseService.filter_retrievable(Model, user, *, corpus_id=None, document_id=None, history=False)` | The `Annotation` or `Relationship` rows a **search** may return. It finds what the caller can already list in that scope: the corpus view inside a corpus, the cross-corpus listing outside one. Start every retrieval from it and only narrow it. See [Retrieval scope](../permissioning/consolidated_permissioning_guide.md#4-retrieval-scope-what-a-search-may-return). | `QuerySet` |
+| `BaseService.retrieval_documents(user, *, corpus_id=None, document_id=None, history=False)` | The documents those rows come from, for resolving a shared structural hit to one copy. | `QuerySet` |
 | `BaseService.get_or_none(Model, pk, user, permission=None, *, request=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
+| `BaseService.is_readable(Model, pk, user)` | Whether `get_or_none` would find the row, for checks that repeat and discard it. Loading a document also loads its annotations, notes and relationships. | `bool` |
 | `BaseService.require_permission(instance, user, permission, *, request=None, error_message=None)` | Fail-fast gate on a single object. Returns `""` on grant; a human-readable denial string otherwise — feed it straight into a `ServiceResult` / `ok=False` envelope. ⚠️ Truthy on **denial** (inverse of the legacy `if user_can(...)` idiom — see the in-method docstring). | `str` |
 | `BaseService.user_has(instance, user, permission, *, request=None)` | Boolean yes/no for UI-state fields (`can_edit_summary`, `can_create_labels`, etc.). | `bool` |
 
@@ -173,7 +191,7 @@ agree by `opencontractserver/tests/permissioning/test_authorization_invariants.p
 
 | App | Service module | Key methods |
 |-----|----------------|-------------|
-| `corpuses` | `services/corpus_service.py` (`CorpusService`) | `delete_corpus`, `set_visibility`, `update_description`, `grant_creator_permissions` |
+| `corpuses` | `services/corpus_service.py` (`CorpusService`) | `get_by_slug` (the one lookup by corpus slug, with an optional creator slug; a corpus slug alone can match several corpora), `delete_corpus`, `set_visibility`, `update_description`, `grant_creator_permissions` |
 | `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_id`/`by_slug`, `is_document_in_corpus`, doc add/remove |
 | `corpuses` | `services/corpus_groups.py` (`CorpusGroupService`) | `list_visible_groups`, `get_group_by_id`/`get_group_by_ref` (IDOR-safe, pk or slug), `get_group_corpora_visible_to_user` (call-time member-corpus gate for `search_across_corpora`), group CRUD |
 | `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, `get_folder_tree`, folder CRUD |
@@ -183,18 +201,20 @@ agree by `opencontractserver/tests/permissioning/test_authorization_invariants.p
 | `documents` | `document_service.py` (`DocumentService`) | `get_document_by_id`, `create_document`, `set_document_permissions`, `check_user_upload_quota`, `validate_file_type` |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions`, `get_extracts_for_document`, `get_analysis_rows_for_document` |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission` |
-| `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree` |
+| `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree`, `get_contributors`, `can_restore`, `restore_to_version` |
 | `annotations` | `services/annotation_service.py` (`AnnotationService`) | `get_document_annotations`, `get_corpus_annotations`, `get_extract_annotation_summary` |
 | `annotations` | `services/relationship_service.py` (`RelationshipService`) | `get_document_relationships`, `get_relationship_summary` |
+| `annotations` | `services/label_service.py` (`LabelService`) | `require_change`, `delete_labels` |
 | `analyzer` | `services/analysis_service.py` (`AnalysisService`) | `check_analysis_permission`, `get_visible_analyses`, `get_analysis_annotations` |
 | `analyzer` | `services/analysis_lifecycle_service.py` (`AnalysisLifecycleService`) | `make_public`, `start_document_analysis`, `delete_analysis` |
 | `extracts` | `services/extract_service.py` (`ExtractService`) | `check_extract_permission`, `get_visible_extracts`, `get_extract_datacells` |
 | `extracts` | `services/metadata.py` (`MetadataService`) | `get_corpus_metadata_columns`, `get_document_metadata`, `get_documents_metadata_batch`, `check_metadata_mutation_permission` |
-| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_threads_for_document`, `get_chats_for_user`, `check_conversation_visibility`, `get_corpus_conversation_counts` |
+| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_threads_for_document`, `get_chats_for_user`, `check_conversation_visibility`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate` |
 | `users` | `services/user_service.py` (`UserService`) | `get_visible_users`, `check_user_visibility`, `get_users_for_mention` |
 | `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility`, `get_badges_for_user` |
 | `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, agent CRUD |
 | `agents` | `services/agent_action_result_service.py` (`AgentActionResultService`) | `list_visible_results` |
+| `agents` | `services/corpus_memory_service.py` (`CorpusMemoryService`) | `get_memory`, `edit_memory`, `list_history`, `can_edit_shared` |
 | `notifications` | `services/notification_service.py` (`NotificationService`) | `list_for_user`, `get_for_user`, `unread_count`, `mark_read` / `mark_unread` / `mark_all_read`, `delete_for_user` |
 | `feedback` | `services/user_feedback_service.py` (`UserFeedbackService`) | `approve_annotation`, `reject_annotation` |
 | `worker_uploads` | `services/corpus_access_token_service.py` (`CorpusAccessTokenService`) | `list_for_corpus`, `create_token`, `revoke_token` |
@@ -205,14 +225,14 @@ agree by `opencontractserver/tests/permissioning/test_authorization_invariants.p
 
 | Object | Own Permissions | Inherited From | Pattern |
 |--------|----------------|----------------|---------|
-| Corpus | Guardian (direct) | — | `read_corpus` via `corpususerobjectpermission` |
-| CorpusGroup | Guardian (direct) | — | `read_corpusgroup` via `corpusgroupuserobjectpermission`; member corpora additionally gated per-user at read time (`CorpusGroupService.get_group_corpora_visible_to_user`) |
-| Document | Guardian (direct) | — | `read_document` via `documentuserobjectpermission` |
+| Corpus | Object (direct) | — | `read_corpus` via `corpususerobjectpermission` |
+| CorpusGroup | Object (direct) | — | `read_corpusgroup` via `corpusgroupuserobjectpermission`; member corpora additionally gated per-user at read time (`CorpusGroupService.get_group_corpora_visible_to_user`) |
+| Document | Object (direct) | — | `read_document` via `documentuserobjectpermission` |
 | Annotation | None (inherited) | Document + Corpus | Active corpus membership supplies READ. Writes retain both checks. |
 | Relationship | None (inherited) | Document + Corpus | Same as Annotation |
 | Note | None (inherited) | Document + Corpus | Same as Annotation |
-| Analysis | Hybrid | Own + Corpus | Own guardian permissions + corpus visibility |
-| Extract | Hybrid | Own + Corpus | Own guardian permissions + corpus visibility |
+| Analysis | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
+| Extract | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
 | Conversation | Simple | Corpus + Document | Corpus and document visibility checks |
 
 ## Key patterns
@@ -276,7 +296,7 @@ non-superusers. Implementation: `opencontractserver/shared/QuerySets.py`
 
 ## Enforcement
 
-CI also runs `test_authorization_consumers.py` against GraphQL, MCP, discovery, LLM tools, vector stores, REST views, socket consumers and tasks. It flags direct manager checks, Guardian imports, object permission tables and common inline actor checks. The explicit `CorpusReferenceService.visible_to_user` exception is a domain service that checks both endpoints. E001 remains scoped to GraphQL.
+CI also runs `test_authorization_consumers.py` against GraphQL, MCP, discovery, LLM tools, vector stores, REST views, socket consumers and tasks. It flags direct manager checks, `walls` imports, object permission tables and common inline actor checks. The explicit `CorpusReferenceService.visible_to_user` exception is a domain service that checks both endpoints. E001 remains scoped to GraphQL.
 
 See [`docs/development/architecture_invariants.md`](../development/architecture_invariants.md)
 for the invariant index and the pattern for adding new ones.

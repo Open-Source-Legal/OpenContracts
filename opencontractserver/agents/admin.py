@@ -3,7 +3,11 @@ from django.db.models import QuerySet
 from django.http import HttpRequest
 from django.utils.html import format_html
 
-from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
+from opencontractserver.agents.models import (
+    AgentActionResult,
+    AgentConfiguration,
+    CorpusUserMemory,
+)
 from opencontractserver.shared.admin import GuardedModelAdmin
 
 
@@ -276,3 +280,22 @@ class AgentActionResultAdmin(GuardedModelAdmin):
                 "creator",
             )
         )
+
+
+@admin.register(CorpusUserMemory)
+class CorpusUserMemoryAdmin(admin.ModelAdmin):
+    """Support access to a user's private memory, without its text.
+
+    Staff can see that a memory exists and delete it for its owner. They can
+    neither read what it says nor write to it: the text is injected into that
+    user's agent prompt, so it is never shown or edited here, and rows are
+    not created by hand.
+    """
+
+    list_display = ("corpus", "user", "created", "modified")
+    search_fields = ("corpus__title", "user__username")
+    fields = ("corpus", "user", "created", "modified")
+    readonly_fields = fields
+
+    def has_add_permission(self, request: HttpRequest) -> bool:
+        return False

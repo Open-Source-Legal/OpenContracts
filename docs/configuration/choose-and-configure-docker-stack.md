@@ -145,6 +145,9 @@ def update_site_backward(apps, schema_editor):
 
 Finally, don't forget to configure Traefik, the router in the docker-compose stack that exposes different containers to
 end-users depending on the route (url) received. You need to update the Traefik file at `compose/production/traefik/traefik.yml` in your repository.
+It is copied into the Traefik image, so rebuild after changing it.
+
+The backend runs as two services from one image. Traefik sends `/ws`, `/mcp` and `/sse` to `django` (Daphne), and all other backend paths to `django-web` (gunicorn). See [Web server capacity](../deployment/performance_tuning.md#web-server-capacity) for sizing.
 
 If you're using Auth0, see the [Auth0 configuration section](authentication.md#option-2-auth0-authentication).
 

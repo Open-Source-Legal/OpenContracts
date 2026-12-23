@@ -17,6 +17,8 @@ from typing import Any
 from django.conf import settings as django_settings
 from django.core.management.base import BaseCommand, CommandError
 
+from opencontractserver.utils.logging import redact_sensitive_kwargs
+
 logger = logging.getLogger(__name__)
 
 
@@ -127,7 +129,9 @@ class Command(BaseCommand):
             return
 
         if sync_preferences:
-            self._sync_preferences(dry_run, verbose, init_only=init_only)
+            self._sync_preferences(
+                dry_run, verbose, init_only=init_only, overwrite=force_overwrite
+            )
             return
 
         # Import here to avoid circular imports
@@ -464,7 +468,13 @@ class Command(BaseCommand):
 
         self.stdout.write("=" * 70 + "\n")
 
-    def _sync_preferences(self, dry_run: bool, verbose: bool, init_only: bool = False):
+    def _sync_preferences(
+        self,
+        dry_run: bool,
+        verbose: bool,
+        init_only: bool = False,
+        overwrite: bool = False,
+    ):
         """
         Sync main pipeline preferences from Django settings to database.
 
@@ -479,6 +489,9 @@ class Command(BaseCommand):
         When init_only=True, fields that already have non-empty values in the
         database are preserved. This makes the command safe to run on every
         startup without overwriting admin-configured values.
+
+        Credentials that are stored already are replaced only when
+        overwrite=True (``--force``).
         """
         from opencontractserver.documents.models import PipelineSettings
 
@@ -530,8 +543,13 @@ class Command(BaseCommand):
                 )
                 if verbose:
                     self.stdout.write(f"  {db_field}:")
-                    self.stdout.write(f"    Current: {current_value}")
-                    self.stdout.write(f"    New:     {new_value}")
+                    for label, value in (
+                        ("Current", current_value),
+                        ("New", new_value),
+                    ):
+                        if isinstance(value, dict):
+                            value = redact_sensitive_kwargs(value)
+                        self.stdout.write(f"    {label}: {value}")
 
                 if not dry_run:
                     setattr(pipeline_settings, db_field, new_value)
@@ -539,8 +557,11 @@ class Command(BaseCommand):
                 if verbose:
                     self.stdout.write(f"  {db_field}: unchanged")
 
-        if not dry_run and changes:
-            pipeline_settings.save()
+        if not dry_run:
+            # A stored credential may be newer than the one in the settings.
+            moved = pipeline_settings.store_parser_credentials(overwrite=overwrite)
+            if changes or moved:
+                pipeline_settings.save()
 
         # Print summary
         self.stdout.write("\n" + "=" * 70)

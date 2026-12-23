@@ -44,14 +44,14 @@
 {
   "model": "contenttypes.contenttype",
   "fields": {
-    "app_label": "guardian",
+    "app_label": "walls",
     "model": "userobjectpermission"
   }
 },
 {
   "model": "contenttypes.contenttype",
   "fields": {
-    "app_label": "guardian",
+    "app_label": "walls",
     "model": "groupobjectpermission"
   }
 },

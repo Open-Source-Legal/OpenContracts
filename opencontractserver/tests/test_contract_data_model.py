@@ -17,7 +17,7 @@ from typing import Any
 
 import contract_data_model
 from contract_data_model.schema import exported_types
-from contract_data_model.validation import violations
+from contract_data_model.validation import validate_archive, violations
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, TestCase
@@ -33,7 +33,9 @@ from opencontractserver.annotations.models import (
     AnnotationLabel,
     LabelSet,
     Relationship,
+    StructuralAnnotationSet,
 )
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.parsers.oc_text_parser import TxtParser
@@ -47,6 +49,7 @@ from opencontractserver.types import dicts, enums
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.analyzer import install_labels_for_analyzer
 from opencontractserver.utils.etl import build_document_export, build_label_lookups
+from opencontractserver.utils.import_v2 import import_conversations
 from opencontractserver.utils.packaging import (
     unpack_corpus_from_export,
     unpack_label_set_from_export,
@@ -312,7 +315,7 @@ class ExportTests(TestCase):
         found = violations(export, "OpenContractDocExport")
         self.assertEqual(found, [], _describe(found))
 
-    def test_a_corpus_archive_matches_the_shared_v3_type(self) -> None:
+    def _archive(self) -> dict[str, Any]:
         with build_corpus_v2_zip(
             corpus_pk=self.corpus.id,
             user_for_visibility=self.user,
@@ -320,14 +323,133 @@ class ExportTests(TestCase):
             include_action_trail=True,
         ) as archive:
             with zipfile.ZipFile(archive) as zipped:
-                data = json.loads(zipped.read("data.json"))
+                data: dict[str, Any] = json.loads(zipped.read("data.json"))
+        return data
+
+    def test_a_corpus_archive_matches_the_shared_v3_type(self) -> None:
+        data = self._archive()
 
         self.assertEqual(data["version"], "3.0")
         self.assertEqual(len(data["annotated_docs"]), 2)
         self.assertEqual([folder["name"] for folder in data["folders"]], ["Signed"])
         self.assertEqual(len(data["relationships"]), 1)
-        found = violations(data, "OpenContractsExportDataJsonPythonTypeV3")
-        self.assertEqual(found, [], _describe(found))
+        validate_archive(data, expected_version="3.0", check_relationships=True)
+        self.assertEqual(data["relationships"][0]["relationshipLabel"], "Refers to")
+        refs = {
+            row["annotationLabel"]
+            for doc in data["annotated_docs"].values()
+            for row in doc["labelled_text"]
+        }
+        self.assertEqual(refs, {str(self.token_label.pk), str(self.span_label.pk)})
+        self.assertEqual(
+            {data["text_labels"][ref]["text"] for ref in refs}, {"Party", "Clause"}
+        )
+
+    def test_thread_round_trip_preserves_document_and_reply_links(self) -> None:
+        self.pdf.update_pdf_hash()
+        self.assertTrue(self.pdf.pdf_file_hash)
+        thread = Conversation.objects.create(
+            title="Question",
+            creator=self.user,
+            chat_with_document=self.pdf,
+            conversation_type="thread",
+            chat_with_corpus=self.corpus,
+        )
+        question = ChatMessage.objects.create(
+            conversation=thread,
+            creator=self.user,
+            content="How long?",
+            msg_type="HUMAN",
+        )
+        ChatMessage.objects.create(
+            conversation=thread,
+            creator=self.user,
+            content="One year.",
+            msg_type="LLM",
+            parent_message=question,
+            data={"source": "term"},
+        )
+        data = self._archive()
+        validate_archive(data, expected_version="3.0", check_relationships=True)
+        (conversation,) = data["conversations"]
+        self.assertEqual(
+            conversation["chat_with_document_hash"], self.pdf.pdf_file_hash
+        )
+        parent, child = data["messages"]
+        self.assertEqual(child["parent_message_id"], parent["id"])
+        self.assertEqual(
+            (child["msg_type"], child["message_type"], child["role"]),
+            ("LLM", "LLM", "assistant"),
+        )
+        # A shared-type producer can send only message_type. Older native
+        # exports use only msg_type. Both must keep their original authorship.
+        del child["msg_type"]
+        del parent["message_type"]
+        target = Corpus.objects.create(title="Imported", creator=self.user)
+        import_conversations(
+            data["conversations"],
+            data["messages"],
+            data["message_votes"],
+            target,
+            self.user,
+            {self.pdf.pdf_file_hash: self.pdf},
+        )
+        reply = ChatMessage.objects.get(
+            conversation__chat_with_corpus=target, content="One year."
+        )
+        self.assertEqual(reply.conversation.chat_with_document_id, self.pdf.pk)
+        self.assertEqual(reply.msg_type, "LLM")
+        self.assertEqual(reply.data, {"source": "term"})
+        assert reply.parent_message is not None
+        self.assertEqual(reply.parent_message.msg_type, "HUMAN")
+        self.assertEqual(reply.parent_message.content, "How long?")
+
+    def test_offset_only_document_and_structural_spans(self) -> None:
+        span = {"start": 14, "end": 35}
+        clause = Annotation.objects.get(
+            document=self.text, annotation_label=self.span_label
+        )
+        clause.json = span
+        clause.save(update_fields=["json"])
+        shared = StructuralAnnotationSet.objects.create(
+            content_hash="side-letter",
+            parser_name="text",
+            parser_version="1",
+            page_count=1,
+            token_count=0,
+            creator=self.user,
+            txt_extract_file=ContentFile(b"Heading and body", name="structure.txt"),
+        )
+        self.text.structural_annotation_set = shared
+        self.text.save(update_fields=["structural_annotation_set"])
+        heading = Annotation.objects.create(
+            structural_set=shared,
+            annotation_label=self.span_label,
+            structural=True,
+            annotation_type=SPAN_LABEL,
+            raw_text="Heading",
+            page=1,
+            json={"start": 0, "end": 16},
+            creator=self.user,
+        )
+        data = self._archive()
+        validate_archive(data, expected_version="3.0", check_relationships=True)
+        document = next(
+            d
+            for d in data["annotated_docs"].values()
+            if d.get("structural_set_hash") == shared.content_hash
+        )
+        (annotation,) = document["labelled_text"]
+        self.assertEqual(annotation["annotation_json"]["text"], "The Term is extended.")
+        (structure,) = data["structural_annotation_sets"][shared.content_hash][
+            "structural_annotations"
+        ]
+        self.assertEqual(structure["annotationLabel"], "Clause")
+        self.assertEqual(structure["annotation_json"]["text"], "Heading and body")
+        clause.refresh_from_db()
+        heading.refresh_from_db()
+        self.assertEqual(clause.json, span)
+        self.assertNotIn("text", heading.json)
 
 
 _TINY_PNG_B64 = (

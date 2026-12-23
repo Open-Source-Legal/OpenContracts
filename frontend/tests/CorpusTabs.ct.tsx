@@ -9,6 +9,7 @@
  * - Extracts tab (split view)
  * - Discussions tab
  * - Chats tab
+ * - Memory tab
  * - Analytics tab
  * - Settings tab (permission gated)
  * - Badges tab (permission gated)
@@ -41,6 +42,7 @@ import {
   GET_BADGES,
   GET_CORPUS_ARTICLE,
 } from "../src/graphql/queries";
+import { GET_CORPUS_MEMORY } from "../src/graphql/corpusMemory";
 import { CorpusType } from "../src/types/graphql-api";
 import { DEFAULT_LIST_PAGE_SIZE } from "../src/assets/configurations/constants";
 import { docScreenshot, releaseScreenshot } from "./utils/docScreenshot";
@@ -590,6 +592,30 @@ const createEngagementMetricsMock = (corpusId: string): MockedResponse => ({
   },
 });
 
+const createMemoryMock = (corpusId: string): MockedResponse => ({
+  request: { query: GET_CORPUS_MEMORY, variables: { corpusId } },
+  result: {
+    data: {
+      corpusMemory: {
+        enabled: true,
+        shared: {
+          content: "- Schedules are separate files",
+          version: "s1",
+          canEdit: false,
+          __typename: "CorpusMemory",
+        },
+        personal: {
+          content: "- Rent sits in section 4",
+          version: "p1",
+          canEdit: true,
+          __typename: "CorpusMemory",
+        },
+        __typename: "CorpusMemories",
+      },
+    },
+  },
+});
+
 const createCorpusActionsMock = (corpusId: string): MockedResponse => ({
   request: {
     query: GET_CORPUS_ACTIONS,
@@ -669,6 +695,7 @@ const createAllTabMocks = (corpus: CorpusType): MockedResponse[] => [
   createCorpusConversationsMock(corpus.id),
   createCorpusActionsMock(corpus.id),
   createEngagementMetricsMock(corpus.id),
+  createMemoryMock(corpus.id),
   createEmptyDocumentsMock(),
   createArticleMock(corpus.id),
   createArticleMock(corpus.id),
@@ -1399,6 +1426,35 @@ test.describe("Corpus Tabs - Analytics", () => {
 
     await docScreenshot(page, "corpus--analytics--dashboard");
     await releaseScreenshot(page, "v3.0.0.b3", "analytics");
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+/* Tests: Memory Tab                                                           */
+/* -------------------------------------------------------------------------- */
+
+test.describe("Corpus Tabs - Memory", () => {
+  test.use({ viewport: { width: 1200, height: 800 } });
+  test.setTimeout(30000);
+
+  test("should show both memories to a read-only user", async ({
+    mount,
+    page,
+  }) => {
+    await mountCorpuses(mount, createReadOnlyCorpus());
+    await page.locator('[data-item-id="memory"]').click({ timeout: 10000 });
+
+    await expect(page.getByText("Rent sits in section 4")).toBeVisible({
+      timeout: 10000,
+    });
+    await expect(page.getByText("Schedules are separate files")).toBeVisible();
+  });
+
+  test("should open directly from the URL", async ({ mount, page }) => {
+    await mountCorpuses(mount, createMockCorpus(), { tab: "memory" });
+    await expect(page.getByTestId("corpus-memory")).toBeVisible({
+      timeout: 10000,
+    });
   });
 });
 

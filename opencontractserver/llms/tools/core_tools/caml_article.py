@@ -47,6 +47,7 @@ from opencontractserver.constants.document_processing import (
 )
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 
 from ._helpers import _db_sync_to_async
@@ -332,6 +333,7 @@ async def apropose_caml_citation_match(
     author_id: int,
     query_text: str,
     limit: int = 5,
+    run_scope: RunScope | None = None,
 ) -> list[dict[str, Any]]:
     """Propose annotation citation candidates for a CAML prose snippet.
 
@@ -350,6 +352,7 @@ async def apropose_caml_citation_match(
             sentence or paragraph from ``aread_corpus_caml_article``).
         limit: Maximum number of candidates to return (default 5, capped at
             25).
+        run_scope: Limits of an unattended run (injected).
 
     Returns:
         List of candidate dicts with ``annotation_id``, ``raw_text``,
@@ -428,6 +431,8 @@ async def apropose_caml_citation_match(
             }
         )
 
+    if run_scope is not None:
+        return await _db_sync_to_async(run_scope.filter_hits)(candidates)
     return candidates
 
 
@@ -475,7 +480,7 @@ def _apply_caml_article_edit(
 
         # Defense-in-depth: explicit UPDATE check on the CAML document.  The
         # wrapper validates READ on deps.corpus_id, but the CAML article is a
-        # separate Document with its own guardian permissions.  ``user_can``
+        # separate Document with its own object permissions.  ``user_can``
         # honours creator access uniformly (Phase A — issue #1655), so the
         # creator OR-branch the previous shim call needed is folded into the
         # single ``user_can`` call below.  The check runs inside the locked
@@ -595,7 +600,7 @@ async def aapply_caml_article_edit(
     Args:
         corpus_id: Corpus owning the ``Readme.CAML`` article (injected).
         author_id: User performing the edit (injected) -- must be the
-            document creator, a superuser, or have explicit guardian UPDATE
+            document creator, a superuser, or have explicit object-permission UPDATE
             on the CAML document.
         target_text: Exact substring to replace.  Must occur exactly once.
         replacement_text: Replacement content (typically the original

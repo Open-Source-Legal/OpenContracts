@@ -26,6 +26,8 @@ import {
   buildAuthProtocols,
   buildAuthMessage,
   parseAuthMessage,
+  parseRateLimitMessage,
+  type RateLimitedFrame,
 } from "../utils/websocketAuth";
 
 export interface UseWebSocketAuthOptions {
@@ -33,6 +35,11 @@ export interface UseWebSocketAuthOptions {
   url: string;
   /** Called for every non-auth text frame. */
   onMessage?: (event: MessageEvent) => void;
+  /**
+   * Called instead of `onMessage` when the server refuses a message because of
+   * a rate limit or a full queue. The socket stays open.
+   */
+  onRateLimited?: (frame: RateLimitedFrame) => void;
   /** Called on socket open. */
   onOpen?: () => void;
   /** Called on socket close, with the close code. */
@@ -78,6 +85,8 @@ export interface UseWebSocketAuthReturn {
   send: (data: string) => boolean;
   /** Force a reconnect (e.g. on page resume). */
   reconnect: () => void;
+  /** Reconnect only if the server refused the last socket (see `onclose`). */
+  retryIfRefused: () => void;
 }
 
 export function useWebSocketAuth(
@@ -86,6 +95,7 @@ export function useWebSocketAuth(
   const {
     url,
     onMessage,
+    onRateLimited,
     onOpen,
     onClose,
     onAuthInvalid,
@@ -105,19 +115,22 @@ export function useWebSocketAuth(
   // re-rendering with a new callback identity would silently keep firing
   // the stale closure captured when the connection effect ran.
   const onMessageRef = useRef(onMessage);
+  const onRateLimitedRef = useRef(onRateLimited);
   const onOpenRef = useRef(onOpen);
   const onCloseRef = useRef(onClose);
   const onAuthInvalidRef = useRef(onAuthInvalid);
   useEffect(() => {
     onMessageRef.current = onMessage;
+    onRateLimitedRef.current = onRateLimited;
     onOpenRef.current = onOpen;
     onCloseRef.current = onClose;
     onAuthInvalidRef.current = onAuthInvalid;
-  }, [onMessage, onOpen, onClose, onAuthInvalid]);
+  }, [onMessage, onRateLimited, onOpen, onClose, onAuthInvalid]);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const failureCountRef = useRef(0);
+  const refusedRef = useRef(false);
   const [reconnectTrigger, setReconnectTrigger] = useState(0);
 
   const [isConnected, setIsConnected] = useState(false);
@@ -134,6 +147,10 @@ export function useWebSocketAuth(
   const reconnect = useCallback(() => {
     setReconnectTrigger((n) => n + 1);
   }, []);
+
+  const retryIfRefused = useCallback(() => {
+    if (refusedRef.current) reconnect();
+  }, [reconnect]);
 
   // Whether the connect effect is currently allowed to open a socket.
   // We re-evaluate `requireAuth` against the live token here (rather
@@ -154,6 +171,7 @@ export function useWebSocketAuth(
     }
 
     clearReconnectTimer();
+    refusedRef.current = false;
     const protocols = buildAuthProtocols(tokenRef.current);
     const ws = new WebSocket(url, protocols);
     wsRef.current = ws;
@@ -180,6 +198,12 @@ export function useWebSocketAuth(
         }
         return;
       }
+      const limited =
+        onRateLimitedRef.current && parseRateLimitMessage(event.data);
+      if (limited) {
+        onRateLimitedRef.current?.(limited);
+        return;
+      }
       onMessageRef.current?.(event);
     };
 
@@ -200,18 +224,21 @@ export function useWebSocketAuth(
       // the user's auth is fine — the resource permission isn't —
       // so the caller should react via its own error UI (e.g., a
       // toast or a route redirect) rather than treating it as a
-      // session-expired event. The user must reload or navigate away
-      // to recover; transient 4003s require a manual reconnect().
-      if (code === WS_CLOSE_NORMAL || code === WS_CLOSE_PERMISSION_DENIED) {
+      // session-expired event. A new token or a call to retryIfRefused()
+      // or reconnect() tries again.
+      if (code === WS_CLOSE_NORMAL) return;
+      if (code === WS_CLOSE_PERMISSION_DENIED) {
+        refusedRef.current = true;
         return;
       }
       // Auth-failure family — reconnecting will just be rejected the same way
-      // until the user signs in again, so surface the failure and stop.
+      // until there is a new token, so surface the failure and stop.
       if (
         code === WS_CLOSE_UNAUTHENTICATED ||
         code === WS_CLOSE_TOKEN_EXPIRED ||
         code === WS_CLOSE_TOKEN_INVALID
       ) {
+        refusedRef.current = true;
         onAuthInvalidRef.current?.();
         return;
       }
@@ -244,13 +271,14 @@ export function useWebSocketAuth(
     reconnectDelayMs,
   ]);
 
-  // Token rotation → in-band AUTH refresh (no reconnect).
+  // Token rotation → in-band AUTH refresh. Only a refused socket is replaced.
   useEffect(() => {
+    if (!token) return;
+    retryIfRefused();
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    if (!token) return;
     ws.send(JSON.stringify(buildAuthMessage(token)));
-  }, [token]);
+  }, [token, retryIfRefused]);
 
   const send = useCallback((data: string): boolean => {
     const ws = wsRef.current;
@@ -265,6 +293,7 @@ export function useWebSocketAuth(
     lastError,
     send,
     reconnect,
+    retryIfRefused,
   };
 }
 

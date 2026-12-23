@@ -10,11 +10,7 @@ from uuid import uuid4
 from asgiref.sync import sync_to_async
 from pydantic_ai import AgentRetries, RunContext
 from pydantic_ai.agent import Agent as PydanticAIAgent
-from pydantic_ai.agent import (
-    CallToolsNode,
-    ModelRequestNode,
-    UserPromptNode,
-)
+from pydantic_ai.agent import CallToolsNode, ModelRequestNode, UserPromptNode
 from pydantic_ai.exceptions import UsageLimitExceeded
 from pydantic_ai.messages import (
     FunctionToolResultEvent,
@@ -106,6 +102,7 @@ from opencontractserver.llms.tools.tool_factory import (
 from opencontractserver.llms.vector_stores.pydantic_ai_vector_stores import (
     PydanticAIAnnotationVectorStore,
 )
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.utils.embeddings import aget_embedder
 from opencontractserver.utils.llm import is_anthropic_model
 from opencontractserver.utils.prompt_sanitization import (
@@ -152,6 +149,8 @@ def _make_similarity_search_tool(vector_store: Any, default_k: int = 8) -> Calla
         results = await vector_store.similarity_search(
             query, k=k, modalities=modalities
         )
+        if ctx.deps.run_scope is not None:
+            results = await sync_to_async(ctx.deps.run_scope.filter_hits)(results)
         for r in results:
             if not isinstance(r, dict):
                 continue
@@ -303,6 +302,13 @@ def _make_load_document_text_tool(
         }
 
     return load_document_text_tool
+
+
+def _tools_in_scope(tools: list[Callable], scope: RunScope | None) -> list[Callable]:
+    """Leave out the tools an unattended run may not use. A chat keeps them all."""
+    if scope is None:
+        return tools
+    return [tool for tool in tools if scope.allows_tool(get_tool_name(tool) or "")]
 
 
 def _build_tools_from_registry(
@@ -2154,10 +2160,8 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
             )
             return
 
-        # If approved – continue via streaming and yield downstream events.
-        else:
-            # New placeholder LLM message to track resumed run
-            resumed_llm_id = await self.create_placeholder_message("LLM")
+        # The resumed answer has its own placeholder and cancellation lifecycle.
+        async with self._streaming_placeholder() as resumed_llm_id:
 
             # ----------------------------------------------------------
             # Determine the *actual* user message that triggered the pause
@@ -3019,6 +3023,7 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
                 effective_tools, tools, context="Caller"
             )
 
+        effective_tools = _tools_in_scope(effective_tools, kwargs.get("run_scope"))
         tool_names = [get_tool_name(t) for t in effective_tools]
         logger.info(
             "Creating pydantic-ai agent: model=%s, tools=%s",
@@ -3370,6 +3375,7 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
                 store_llm_messages=False,
                 framework=_AgentFramework.PYDANTIC_AI,
                 skip_approval_gate=bypass,
+                run_scope=kwargs.get("run_scope"),
             )
 
             # Side-channel observer from AgentConfig (set by WebSocket layer)
@@ -3562,6 +3568,7 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
             effective_tools = deduplicate_tools(
                 effective_tools, tools, context="Caller"
             )
+        effective_tools = _tools_in_scope(effective_tools, kwargs.get("run_scope"))
 
         pydantic_ai_agent_instance = make_pydantic_ai_agent(
             model=await abuild_agent_model(config.model_name),

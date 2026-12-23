@@ -17,6 +17,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from pgvector.django import HnswIndex
 
 # Switching from Django-tree-queries to django-cte as it
 # appears that django-tree-query has performance issues for large tables.
@@ -25,8 +26,7 @@ from django.utils.translation import gettext_lazy as _
 # have a simple structure and query anyway, using django-cte here. Can migrate models
 # using django-tree-queries down the road but shouldn't affect each other on
 # separate models.
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
-from pgvector.django import HnswIndex
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.constants.search import HNSW_EF_CONSTRUCTION, HNSW_M
 from opencontractserver.enrichment import constants as enrichment_constants
@@ -194,9 +194,7 @@ class AnnotationLabel(BaseOCModel):
 
         indexes = [
             django.db.models.Index(fields=["label_type"]),
-            django.db.models.Index(fields=["analyzer"]),
             django.db.models.Index(fields=["text"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -338,15 +336,6 @@ class Relationship(BaseOCModel, HasEmbeddingMixin):
         )
 
         indexes = [
-            django.db.models.Index(fields=["relationship_label"]),
-            django.db.models.Index(fields=["corpus"]),
-            django.db.models.Index(fields=["document"]),
-            django.db.models.Index(fields=["analyzer"]),
-            django.db.models.Index(fields=["analysis"]),
-            django.db.models.Index(fields=["created_by_analysis"]),
-            django.db.models.Index(fields=["created_by_extract"]),
-            django.db.models.Index(fields=["structural_set"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -741,7 +730,6 @@ class StructuralAnnotationSet(BaseOCModel):
 
     class Meta:
         indexes = [
-            django.db.models.Index(fields=["content_hash"]),
             django.db.models.Index(fields=["parser_name"]),
             django.db.models.Index(fields=["created"]),
         ]
@@ -1028,7 +1016,7 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
         "extracts.Extract",
         null=True,
         blank=True,
-        on_delete=django.db.models.SET_NULL,
+        on_delete=django.db.models.CASCADE,
         related_name="created_annotations",
         help_text="If set, this annotation is private to the extract that created it",
     )
@@ -1335,20 +1323,11 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
 
         indexes = [
             django.db.models.Index(fields=["page"]),
-            django.db.models.Index(fields=["annotation_label"]),
-            django.db.models.Index(fields=["document"]),
             django.db.models.Index(fields=["document", "creator"]),
-            django.db.models.Index(fields=["corpus"]),
             django.db.models.Index(fields=["structural", "corpus"]),
             django.db.models.Index(fields=["corpus", "creator"]),
             django.db.models.Index(fields=["document", "corpus"]),
             django.db.models.Index(fields=["document", "corpus", "creator"]),
-            django.db.models.Index(fields=["analysis"]),
-            django.db.models.Index(fields=["created_by_analysis"]),
-            django.db.models.Index(fields=["created_by_extract"]),
-            django.db.models.Index(fields=["corpus_action"]),
-            django.db.models.Index(fields=["structural_set"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
             # Composite backing the structural-filtered "Browse annotations"
@@ -1422,7 +1401,8 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
             # could both miss on the SELECT and both succeed on the CREATE,
             # producing duplicate source annotations. ``creator`` is in the
             # key so two distinct users manually creating identical rows
-            # are not blocked. Scoped to ``is_grounding_source=True`` so
+            # are not blocked, and ``created_by_extract`` because evidence is
+            # private to its extract. Scoped to ``is_grounding_source=True`` so
             # legitimate non-grounding flows that happen to produce the
             # same key tuple (e.g. ``add_annotations_from_exact_strings``
             # finding multiple occurrences of the same word on a page,
@@ -1435,13 +1415,15 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
                     "page",
                     "raw_text",
                     "creator",
+                    "created_by_extract",
                 ],
                 condition=django.db.models.Q(
                     structural=False,
                     annotation_type=TOKEN_LABEL,
                     is_grounding_source=True,
                 ),
-                name="annotation_unique_token_label_grounding_key",
+                nulls_distinct=False,
+                name="annotation_unique_token_label_evidence_key",
             ),
             # Span counterpart: ``json={"start", "end"}`` is the identity
             # of a span annotation, so it replaces ``page`` in the key.
@@ -1456,13 +1438,15 @@ class Annotation(BaseOCModel, HasEmbeddingMixin):
                     "raw_text",
                     "json",
                     "creator",
+                    "created_by_extract",
                 ],
                 condition=django.db.models.Q(
                     structural=False,
                     annotation_type=SPAN_LABEL,
                     is_grounding_source=True,
                 ),
-                name="annotation_unique_span_label_grounding_key",
+                nulls_distinct=False,
+                name="annotation_unique_span_label_evidence_key",
             ),
         ]
 
@@ -1519,7 +1503,7 @@ class AnnotationVersionDecision(django.db.models.Model):
         ]
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AnnotationUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Annotation", on_delete=django.db.models.CASCADE
@@ -1527,7 +1511,7 @@ class AnnotationUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AnnotationGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Annotation", on_delete=django.db.models.CASCADE
@@ -1587,9 +1571,6 @@ class LabelSet(BaseOCModel):
         )
 
         indexes = [
-            django.db.models.Index(fields=["title"]),
-            django.db.models.Index(fields=["analyzer"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -1607,7 +1588,7 @@ class LabelSet(BaseOCModel):
         ]
 
 
-# Model for Django Guardian permissions...
+# Model for Django Walls permissions...
 class LabelSetUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "LabelSet", on_delete=django.db.models.CASCADE
@@ -1615,7 +1596,7 @@ class LabelSetUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions...
+# Model for Django Walls permissions...
 class LabelSetGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "LabelSet", on_delete=django.db.models.CASCADE
@@ -1877,14 +1858,8 @@ class Note(BaseOCModel, HasEmbeddingMixin):
             ("comment_note", "comment note"),
         )
         indexes = [
-            django.db.models.Index(fields=["title"]),
-            django.db.models.Index(fields=["document"]),
-            django.db.models.Index(fields=["annotation"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
-            django.db.models.Index(fields=["parent"]),
-            django.db.models.Index(fields=["corpus"]),
             GinIndex(
                 fields=["search_vector"],
                 name="note_search_vector_gin",
@@ -1893,14 +1868,14 @@ class Note(BaseOCModel, HasEmbeddingMixin):
         ordering = ("created",)
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class NoteUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Note", on_delete=django.db.models.CASCADE
     )
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class NoteGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Note", on_delete=django.db.models.CASCADE
@@ -1943,11 +1918,6 @@ class NoteRevision(django.db.models.Model):
     created = django.db.models.DateTimeField(default=timezone.now, db_index=True)
 
     class Meta:
-        indexes = [
-            django.db.models.Index(fields=["note"]),
-            django.db.models.Index(fields=["author"]),
-            django.db.models.Index(fields=["created"]),
-        ]
         unique_together = ("note", "version")
         ordering = ("note_id", "version")
 
@@ -2073,7 +2043,6 @@ class CorpusReference(BaseOCModel):
     class Meta:
         indexes = [
             django.db.models.Index(fields=["corpus", "reference_type"]),
-            django.db.models.Index(fields=["canonical_key"]),
             # Composite index for the in-flight finalize UPDATE
             # (``filter(created_by_analysis=..., is_provisional=True)`` in
             # EnrichmentService.apply()): a single covering index beats merging
@@ -2138,7 +2107,7 @@ class AuthorityNamespace(django.db.models.Model):
     """Registry of legal-authority bodies (one row per canonical_key prefix).
 
     Reference data, not user-owned content — so a plain ``Model``: a global
-    registry wants neither a required ``creator`` nor guardian permission rows.
+    registry wants neither a required ``creator`` nor object-permission rows.
     Seeded from ``constants.AUTHORITY_PREFIX`` (Phase 0) and extended as new
     bodies of law are discovered. ``authority_alias_registry`` reads this table
     to drive Tier-1 extraction without a code change.

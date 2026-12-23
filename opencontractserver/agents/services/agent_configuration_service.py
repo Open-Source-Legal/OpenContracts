@@ -236,6 +236,23 @@ class AgentConfigurationService(BaseService):
         return ServiceResult.success(agent)
 
     @classmethod
+    def _require_management(
+        cls, agent: AgentConfiguration, user: Any, request: Any
+    ) -> str:
+        """Changing a corpus agent takes what creating it took: CRUD on its corpus.
+
+        The agent answers for that corpus, so whoever has since lost those
+        rights cannot keep steering it through their own configuration row.
+        """
+        return cls.require_permission(
+            agent.corpus or agent,
+            user,
+            PermissionTypes.CRUD,
+            request=request,
+            error_message="Agent configuration not found",
+        )
+
+    @classmethod
     def update_agent(
         cls,
         user: Any,
@@ -262,13 +279,7 @@ class AgentConfigurationService(BaseService):
         from "exists but forbidden". Callers MUST have already gated READ
         (the wrapper does so via :func:`get_agent_by_id`).
         """
-        error = cls.require_permission(
-            agent,
-            user,
-            PermissionTypes.CRUD,
-            request=request,
-            error_message="Agent configuration not found",
-        )
+        error = cls._require_management(agent, user, request)
         if error:
             return ServiceResult.failure(error)
 
@@ -330,13 +341,7 @@ class AgentConfigurationService(BaseService):
         failure message on permission denial so the GraphQL response cannot
         distinguish "not found" from "exists but forbidden".
         """
-        error = cls.require_permission(
-            agent,
-            user,
-            PermissionTypes.CRUD,
-            request=request,
-            error_message="Agent configuration not found",
-        )
+        error = cls._require_management(agent, user, request)
         if error:
             return ServiceResult.failure(error)
 

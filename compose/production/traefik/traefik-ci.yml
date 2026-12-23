@@ -31,7 +31,18 @@ http:
       priority: 1
 
     web-router:
-      rule: "Host(`localhost`) && (PathPrefix(`/graphql`) || PathPrefix(`/admin`) || PathPrefix(`/mcp`) || PathPrefix(`/sse`) || Path(`/robots.txt`) || Path(`/llms.txt`) || Path(`/llms-full.txt`) || Path(`/sitemap.xml`) || PathPrefix(`/.well-known`))"
+      rule: "Host(`localhost`) && (PathPrefix(`/graphql`) || PathPrefix(`/admin`) || Path(`/robots.txt`) || Path(`/llms.txt`) || Path(`/llms-full.txt`) || Path(`/sitemap.xml`) || PathPrefix(`/.well-known`))"
+      entryPoints:
+        - "web"
+      middlewares:
+        - "api-ratelimit"
+        - "csrf"
+      service: django-web
+      priority: 2
+
+    # WebSockets and the streaming MCP transports need the ASGI server.
+    realtime-router:
+      rule: "Host(`localhost`) && (PathPrefix(`/ws`) || PathPrefix(`/mcp`) || PathPrefix(`/sse`))"
       entryPoints:
         - "web"
       middlewares:
@@ -45,15 +56,22 @@ http:
       headers:
         hostsProxyHeaders: [ "X-CSRFToken" ]
 
-    # Rate limiting for frontend (static content) - higher limits
+    # Each limit counts per client address, taken from the connection. Do not add
+    # `depth`: Traefik drops the X-Forwarded-For header of a client it does not
+    # trust, so all visitors would share one count. With a load balancer in front,
+    # see docs/development/rate-limiting.md.
+    #
+    # An office shares one address, so the limits leave room for many people.
+    # config.ratelimit limits each user.
+
+    # Frontend (static files). The Word viewer loads about 40 files at once.
     frontend-ratelimit:
       rateLimit:
-        average: 10   # 10 requests per second on average
-        burst: 20     # Allow bursts up to 20 requests
+        average: 50   # 50 requests per second on average
+        burst: 200    # Allow bursts up to 200 requests
         period: 1s    # Per second rate limiting
         sourceCriterion:
           ipStrategy:
-            depth: 1  # Look at X-Forwarded-For header, 1 hop back
             ipv6Subnet: 64  # Group IPv6 addresses by /64 subnet
         redis:
           endpoints:
@@ -66,15 +84,14 @@ http:
           writeTimeout: 3s
           dialTimeout: 5s
 
-    # Rate limiting for API/GraphQL/Admin - medium limits
+    # API, GraphQL, admin and WebSockets. A corpus page sends about 20 at once.
     api-ratelimit:
       rateLimit:
-        average: 5    # 5 requests per second on average
-        burst: 10     # Allow bursts up to 10 requests
+        average: 50   # 50 requests per second on average
+        burst: 200    # Allow bursts up to 200 requests
         period: 1s    # Per second rate limiting
         sourceCriterion:
           ipStrategy:
-            depth: 1  # Look at X-Forwarded-For header, 1 hop back
             ipv6Subnet: 64  # Group IPv6 addresses by /64 subnet
         redis:
           endpoints:
@@ -87,7 +104,7 @@ http:
           writeTimeout: 3s
           dialTimeout: 5s
 
-    # Rate limiting for Flower (monitoring) - lower limits
+    # Flower (monitoring)
     flower-ratelimit:
       rateLimit:
         average: 10   # 10 requests per second on average
@@ -95,7 +112,6 @@ http:
         period: 1s    # Per second rate limiting
         sourceCriterion:
           ipStrategy:
-            depth: 1  # Look at X-Forwarded-For header, 1 hop back
             ipv6Subnet: 64  # Group IPv6 addresses by /64 subnet
         redis:
           endpoints:
@@ -118,6 +134,11 @@ http:
       loadBalancer:
         servers:
           - url: http://django:5000
+
+    django-web:
+      loadBalancer:
+        servers:
+          - url: http://django-web:5000
 
     flower:
       loadBalancer:

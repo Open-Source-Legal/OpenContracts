@@ -175,8 +175,10 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
 
         return queryset.with_tree_fields()
 
-    def with_tree_fields(self) -> "PermissionedTreeQuerySet":
-        return super().with_tree_fields()
+    def with_tree_fields(self, tree_fields: bool = True) -> "PermissionedTreeQuerySet":
+        # Keep the parent's signature: ``without_tree_fields()`` calls this
+        # with ``tree_fields=False`` and raised TypeError when it was dropped.
+        return super().with_tree_fields(tree_fields)
 
 
 class UserFeedbackQuerySet(models.QuerySet):
@@ -219,7 +221,7 @@ class PermissionQuerySet(models.QuerySet):
 class DocumentQuerySet(PermissionQuerySet, VectorSearchViaEmbeddingMixin):
     """
     Custom QuerySet for Document that includes permission filtering
-    with guardian checks and vector-based search.
+    with object-permission checks and vector-based search.
     """
 
 

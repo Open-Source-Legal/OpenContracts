@@ -379,6 +379,12 @@ def mutate(root, info, corpus_id, user_id):
     )
 ```
 
+The thread and message actions below are methods on `Conversation` and
+`ChatMessage` in `opencontractserver/conversations/models.py`. Each one checks
+the moderator, changes the row and writes the `ModerationAction`. The thread
+mutations in `config/graphql/moderation_mutations.py` reach them through
+`ConversationService.moderate`.
+
 ### 4. Locking Threads
 
 **Use Case**: Prevent further discussion on resolved or inappropriate threads.
@@ -402,71 +408,6 @@ mutation {
     }
   }
 }
-```
-
-**Implementation** (`moderation_mutations.py:28-86`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.MODERATE_ACTION)
-def mutate(root, info, conversation_id, reason=None):
-    user = info.context.user
-    conversation = Conversation.objects.get(id=conversation_id)
-
-    # Check general moderation permission
-    if not conversation.can_moderate(user):
-        return LockThreadMutation(
-            ok=False,
-            message="You don't have permission to moderate this thread"
-        )
-
-    # Check specific "lock_threads" permission for moderators
-    if conversation.chat_with_corpus:
-        corpus = conversation.chat_with_corpus
-        if corpus.creator != user:  # Not owner, check moderator perms
-            try:
-                moderator = CorpusModerator.objects.get(
-                    corpus=corpus,
-                    user=user
-                )
-                if not moderator.has_permission("lock_threads"):
-                    return LockThreadMutation(
-                        ok=False,
-                        message="You don't have lock permission"
-                    )
-            except CorpusModerator.DoesNotExist:
-                return LockThreadMutation(
-                    ok=False,
-                    message="You are not a moderator"
-                )
-
-    # Lock the thread
-    conversation.lock(user, reason)
-
-    # Create audit record
-    ModerationAction.objects.create(
-        conversation=conversation,
-        action_type=ModerationActionType.LOCK_THREAD,
-        moderator=user,
-        reason=reason
-    )
-
-    return LockThreadMutation(
-        ok=True,
-        message="Thread locked",
-        obj=conversation
-    )
-```
-
-**Model Method** (`models.py:284-298`):
-
-```python
-def lock(self, user: User, reason: str = None):
-    """Lock conversation to prevent new messages"""
-    self.is_locked = True
-    self.locked_by = user
-    self.locked_at = timezone.now()
-    self.save(update_fields=["is_locked", "locked_by", "locked_at"])
 ```
 
 **Effect**:
@@ -493,17 +434,6 @@ mutation {
 }
 ```
 
-**Model Method** (`models.py:300-314`):
-
-```python
-def unlock(self, user: User, reason: str = None):
-    """Unlock conversation"""
-    self.is_locked = False
-    self.locked_by = None
-    self.locked_at = None
-    self.save(update_fields=["is_locked", "locked_by", "locked_at"])
-```
-
 ### 6. Pinning Threads
 
 **Use Case**: Highlight important announcements or FAQs.
@@ -528,17 +458,6 @@ mutation {
 }
 ```
 
-**Model Method** (`models.py:316-330`):
-
-```python
-def pin(self, user: User, reason: str = None):
-    """Pin thread to top of list"""
-    self.is_pinned = True
-    self.pinned_by = user
-    self.pinned_at = timezone.now()
-    self.save(update_fields=["is_pinned", "pinned_by", "pinned_at"])
-```
-
 **Effect**:
 - Thread appears at top of list (frontend sorting)
 - Highlighted visually (frontend styling)
@@ -561,17 +480,6 @@ mutation {
 }
 ```
 
-**Model Method** (`models.py:332-346`):
-
-```python
-def unpin(self, user: User, reason: str = None):
-    """Unpin thread"""
-    self.is_pinned = False
-    self.pinned_by = None
-    self.pinned_at = None
-    self.save(update_fields=["is_pinned", "pinned_by", "pinned_at"])
-```
-
 ### 8. Deleting Messages
 
 **Use Case**: Remove spam, harassment, or off-topic content.
@@ -589,70 +497,12 @@ mutation {
 }
 ```
 
-**Implementation** (`conversation_mutations.py:290-338`):
-
-```python
-@staticmethod
-@graphql_ratelimit(rate=RateLimits.MODERATE_ACTION)
-def mutate(root, info, message_id):
-    user = info.context.user
-    message = ChatMessage.objects.get(id=message_id)
-
-    # Check if user is creator OR has moderation permission
-    is_creator = message.creator == user
-
-    can_moderate = False
-    if message.conversation.can_moderate(user):
-        # Check specific permission for moderators
-        if message.conversation.chat_with_corpus:
-            corpus = message.conversation.chat_with_corpus
-            if corpus.creator != user:  # Not owner
-                moderator = CorpusModerator.objects.get(
-                    corpus=corpus,
-                    user=user
-                )
-                can_moderate = moderator.has_permission("delete_messages")
-            else:
-                can_moderate = True  # Owner can always delete
-
-    if not is_creator and not can_moderate:
-        return DeleteMessageMutation(
-            ok=False,
-            message="You don't have permission to delete this message"
-        )
-
-    # Soft delete the message
-    message.soft_delete_message(user)
-
-    # Create audit record (if moderation action, not self-delete)
-    if not is_creator:
-        ModerationAction.objects.create(
-            message=message,
-            action_type=ModerationActionType.DELETE_MESSAGE,
-            moderator=user
-        )
-
-    return DeleteMessageMutation(
-        ok=True,
-        message="Message deleted"
-    )
-```
-
-**Model Method** (`models.py:584-592`):
-
-```python
-def soft_delete_message(self, user: User):
-    """Soft delete the message"""
-    self.deleted_at = timezone.now()
-    self.deleted_by = user
-    self.save(update_fields=["deleted_at", "deleted_by"])
-```
-
 **Effect**:
 - Message marked as deleted (`deleted_at` timestamp set)
 - Hidden from default queries (via `SoftDeleteManager`)
 - Can be restored later
-- Preserves data for audit trail
+- Preserves the message, but writes no `ModerationAction`.
+  `ChatMessage.soft_delete_message`, which the agent moderation tools use, does
 
 ### 9. Deleting Threads
 
@@ -662,23 +512,14 @@ def soft_delete_message(self, user: User):
 
 ```graphql
 mutation {
-  deleteConversation(
+  deleteThread(
     conversationId: "Q29udmVyc2F0aW9uVHlwZTo1MA=="
+    reason: "Spam"
   ) {
     ok
     message
   }
 }
-```
-
-**Model Method** (`models.py:348-361`):
-
-```python
-def soft_delete_thread(self, user: User):
-    """Soft delete the conversation"""
-    self.deleted_at = timezone.now()
-    self.deleted_by = user
-    self.save(update_fields=["deleted_at", "deleted_by"])
 ```
 
 **Permissions**:
@@ -690,89 +531,31 @@ def soft_delete_thread(self, user: User):
 - Conversation and all messages hidden
 - Data preserved for audit trail
 - Can be restored
+- `deleteConversation` hides a thread too, but writes no `ModerationAction`
 
 ### 10. Restoring Deleted Content
 
-**Model Methods** (`models.py:363-377`, `594-607`):
-
-```python
-def restore_thread(self, user: User):
-    """Restore a soft-deleted conversation"""
-    self.deleted_at = None
-    self.deleted_by = None
-    self.save(update_fields=["deleted_at", "deleted_by"])
-
-def restore_message(self, user: User):
-    """Restore a soft-deleted message"""
-    self.deleted_at = None
-    self.deleted_by = None
-    self.save(update_fields=["deleted_at", "deleted_by"])
-```
-
-**Note**: GraphQL mutations for restore not yet implemented, but model methods exist.
+- `restoreThread` brings back a thread. It takes the same power as deleting one.
+- `rollbackModerationAction` undoes a logged deletion of a thread or a message.
+- A message removed with `deleteMessage` has no log entry to roll back, and no
+  mutation restores it. `ChatMessage.restore_message` does.
 
 ## Permission Checking
 
-### can_moderate() Method
+`opencontractserver/shared/services/authorization/discussions.py::can_moderate`
+decides who may run which action. `Conversation.can_moderate(user, action)`
+calls it.
 
-**Location**: `Conversation.can_moderate()` (`models.py:261-282`)
+- Superusers and the creator of a conversation can always moderate it.
+- Owners of the corpus or document that a **thread** belongs to can moderate
+  the thread.
+- A `CorpusModerator` needs the power that matches the action. For example,
+  `lock_threads` covers locking and unlocking.
+- A chat is personal. Owning the corpus or document it is about gives no say
+  over it.
 
-```python
-def can_moderate(self, user) -> bool:
-    """Check if user has moderation permissions"""
-
-    if self.chat_with_corpus:
-        # Corpus owner has full permissions
-        if self.chat_with_corpus.creator == user:
-            return True
-
-        # Check designated moderator status
-        try:
-            moderator = CorpusModerator.objects.get(
-                corpus=self.chat_with_corpus,
-                user=user
-            )
-            # Has permissions if any permissions are granted
-            return bool(moderator.permissions)
-        except CorpusModerator.DoesNotExist:
-            return False
-
-    # For non-corpus conversations, only creator can moderate
-    return self.creator == user
-```
-
-**Decision Flow**:
-
-1. Is this a corpus conversation?
-   - Yes: Check if user is corpus owner → Full access
-   - Yes: Check if user is designated moderator → Check specific permissions
-   - No: Check if user is conversation creator → Full access
-
-2. For specific actions, check granular permissions:
-   - Lock/Unlock: Check `has_permission("lock_threads")`
-   - Pin/Unpin: Check `has_permission("pin_threads")`
-   - Delete Message: Check `has_permission("delete_messages")`
-   - Delete Thread: Check `has_permission("delete_threads")`
-
-### has_permission() Method
-
-**Location**: `CorpusModerator.has_permission()` (`models.py:844-850`)
-
-```python
-def has_permission(self, permission: str) -> bool:
-    """Check if moderator has specific permission"""
-    return permission in self.permissions
-```
-
-**Usage in Mutations**:
-
-```python
-# In lockThread mutation
-if corpus.creator != user:  # Not owner
-    moderator = CorpusModerator.objects.get(corpus=corpus, user=user)
-    if not moderator.has_permission("lock_threads"):
-        return Error(message="You don't have lock permission")
-```
+A moderator who cannot read a thread can still act on it when it is reported to
+them, but the mutation then returns no thread.
 
 ## Audit Trail
 

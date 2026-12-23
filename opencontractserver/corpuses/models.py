@@ -11,8 +11,9 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
+from tree_queries.fields import TreeNodeForeignKey
 from tree_queries.models import TreeNode
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.constants.artifacts import ARTIFACT_SLUG_RETRY_ATTEMPTS
 from opencontractserver.constants.document_processing import (
@@ -147,6 +148,17 @@ class Corpus(InstanceUserCanMixin, TreeNode):
     ``BaseOCModel`` surface for non-TreeNode models.
     """
 
+    # The corpus this one was forked from. A fork has an owner of its own, so it
+    # outlives its source. ``TreeNode`` declares this field with CASCADE.
+    parent = TreeNodeForeignKey(
+        "self",
+        blank=True,
+        null=True,
+        on_delete=django.db.models.SET_NULL,
+        related_name="children",
+        verbose_name="parent",
+    )
+
     # Model variables
     title = django.db.models.CharField(max_length=1024, db_index=True)
     description = django.db.models.TextField(default="", blank=True)
@@ -207,11 +219,13 @@ class Corpus(InstanceUserCanMixin, TreeNode):
     )
 
     # Categories and Labels in the Corpus
-    categories = django.db.models.ManyToManyField(
-        "CorpusCategory",
-        blank=True,
-        related_name="corpuses",
-        help_text="Categories assigned to this corpus for discovery filtering",
+    categories: django.db.models.ManyToManyField[Any, Any] = (
+        django.db.models.ManyToManyField(
+            "CorpusCategory",
+            blank=True,
+            related_name="corpuses",
+            help_text="Categories assigned to this corpus for discovery filtering",
+        )
     )
     label_set = django.db.models.ForeignKey(
         "annotations.LabelSet",
@@ -422,10 +436,6 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             ("comment_corpus", "comment corpus"),
         )
         indexes = [
-            django.db.models.Index(fields=["title"]),
-            django.db.models.Index(fields=["label_set"]),
-            django.db.models.Index(fields=["creator"]),
-            django.db.models.Index(fields=["user_lock"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
             django.db.models.Index(fields=["creator", "is_personal"]),
@@ -557,8 +567,10 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             super().save(*args, **kwargs)
             return
 
+        from opencontractserver.corpuses.services.visibility import (
+            CorpusVisibilityService,
+        )
         from opencontractserver.shared.services.authorization.corpuses import (
-            active_paths,
             check_publication,
         )
 
@@ -571,77 +583,52 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             )
             changed = previous is not None and previous != self.is_public
             doc_ids: list[int] = []
-            if changed:
-                doc_ids = (
-                    check_publication(self, lock=True)
-                    if self.is_public
-                    else list(
-                        active_paths(self.pk).values_list("document_id", flat=True)
-                    )
-                )
+            if changed and self.is_public:
+                doc_ids = check_publication(self, lock=True)
             super().save(*args, **kwargs)
-            if changed and doc_ids:
+            if doc_ids:
                 self._propagate_public_status_to_documents(doc_ids)
+            elif changed and not self.is_public:
+                CorpusVisibilityService.retract(self)
 
     def _propagate_public_status_to_documents(self, doc_ids: list[int]) -> None:
-        """Apply a validated visibility transition inside the corpus save transaction."""
-        from opencontractserver.documents.models import Document, DocumentPath
+        """Publish checked documents inside the corpus save transaction."""
+        from opencontractserver.documents.models import Document
         from opencontractserver.notifications.models import (
             Notification,
             NotificationTypeChoices,
         )
 
-        if self.is_public:
-            transitioning = list(
-                Document.objects.select_for_update()
-                .filter(id__in=doc_ids, is_public=False)
-                .values("id", "creator_id", "title")
-            )
-            Document.objects.filter(id__in=doc_ids, is_public=False).update(
-                is_public=True
-            )
+        transitioning = list(
+            Document.objects.select_for_update()
+            .filter(id__in=doc_ids, is_public=False)
+            .values("id", "creator_id", "title")
+        )
+        Document.objects.filter(id__in=doc_ids, is_public=False).update(is_public=True)
 
-            notifications = [
-                Notification(
-                    recipient_id=row["creator_id"],
-                    notification_type=(NotificationTypeChoices.DOCUMENT_PUBLICIZED),
-                    actor=self.creator,
-                    data={
-                        "document_id": row["id"],
-                        "document_title": row["title"],
-                        "corpus_id": self.pk,
-                        "corpus_title": self.title,
-                    },
-                )
-                for row in transitioning
-                if row["creator_id"] and row["creator_id"] != self.creator_id
-            ]
-            if notifications:
-                # Cap each INSERT batch so a corpus with thousands of
-                # cross-owner documents does not blow up a single SQL
-                # statement.
-                Notification.objects.bulk_create(
-                    notifications,
-                    batch_size=NOTIFICATION_BULK_CREATE_BATCH_SIZE,
-                )
-        else:
-            # Corpus became private → revoke public only for documents
-            # NOT in any other public corpus
-            in_other_public = set(
-                DocumentPath.objects.filter(
-                    document_id__in=doc_ids,
-                    corpus__is_public=True,
-                    is_current=True,
-                    is_deleted=False,
-                )
-                .exclude(corpus=self)
-                .values_list("document_id", flat=True)
+        notifications = [
+            Notification(
+                recipient_id=row["creator_id"],
+                notification_type=(NotificationTypeChoices.DOCUMENT_PUBLICIZED),
+                actor=self.creator,
+                data={
+                    "document_id": row["id"],
+                    "document_title": row["title"],
+                    "corpus_id": self.pk,
+                    "corpus_title": self.title,
+                },
             )
-            revoke_ids = [d for d in doc_ids if d not in in_other_public]
-            if revoke_ids:
-                Document.objects.filter(id__in=revoke_ids, is_public=True).update(
-                    is_public=False
-                )
+            for row in transitioning
+            if row["creator_id"] and row["creator_id"] != self.creator_id
+        ]
+        if notifications:
+            # Cap each INSERT batch so a corpus with thousands of
+            # cross-owner documents does not blow up a single SQL
+            # statement.
+            Notification.objects.bulk_create(
+                notifications,
+                batch_size=NOTIFICATION_BULK_CREATE_BATCH_SIZE,
+            )
 
     def has_documents(self) -> bool:
         """Check whether this corpus has any active documents (via DocumentPath)."""
@@ -863,6 +850,8 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                 path_kwargs[key] = doc_kwargs.pop(key)
 
         with transaction.atomic():
+            # A long import can hold an instance from before the corpus was closed.
+            self.refresh_from_db(fields=["is_public"])
             # Always create corpus-isolated copy (no content-based deduplication)
             # Each add_document() call creates a new document regardless of content hash
             tree_id = uuid.uuid4()
@@ -1059,6 +1048,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         Raises:
             ValueError: If user is missing, or if neither/both of ``content``
                 and ``content_file`` are provided.
+            PermissionError: If ``path`` holds a document ``user`` can't update.
         """
         if not user:
             raise ValueError("User is required for document operations (audit trail)")
@@ -1082,12 +1072,12 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         if not path:
             if filename:
                 # Use filename to generate path
+                from opencontractserver.corpuses.services.paths import (
+                    CorpusPathService,
+                )
+
                 safe_filename = sanitize_corpus_filename(filename)
                 if folder:
-                    from opencontractserver.corpuses.services.paths import (
-                        CorpusPathService,
-                    )
-
                     path = CorpusPathService.resolve_folder_import_path(
                         self,
                         folder,
@@ -1095,7 +1085,12 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                         user,  # type: ignore[arg-type]
                     )
                 else:
-                    path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{safe_filename}"
+                    path = CorpusPathService.resolve_default_import_path(
+                        self,
+                        safe_filename,
+                        user,  # type: ignore[arg-type]
+                        doc_kwargs.get("title"),
+                    )
             else:
                 path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/doc_{uuid.uuid4().hex[:8]}"
 
@@ -1214,27 +1209,16 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                         f"{path_record.path} from corpus {self.pk}"
                     )
 
-        # After removal, revoke is_public for documents no longer in any
-        # public corpus.  This mirrors the revocation logic in
-        # _propagate_public_status_to_documents and ensures documents
-        # don't remain publicly visible after removal.
+        # A document removed from a public corpus is no longer public because of
+        # it. In a private corpus the flag was set on the document itself.
         if deleted_paths and self.is_public:
-            removed_doc_ids = list({dp.document_id for dp in deleted_paths})
-            still_in_public = set(
-                DocumentPath.objects.filter(
-                    document_id__in=removed_doc_ids,
-                    corpus__is_public=True,
-                    is_current=True,
-                    is_deleted=False,
-                ).values_list("document_id", flat=True)
+            from opencontractserver.corpuses.services.visibility import (
+                CorpusVisibilityService,
             )
-            revoke_ids = [d for d in removed_doc_ids if d not in still_in_public]
-            if revoke_ids:
-                from opencontractserver.documents.models import Document
 
-                Document.objects.filter(id__in=revoke_ids, is_public=True).update(
-                    is_public=False
-                )
+            CorpusVisibilityService.retract_documents(
+                [path.document_id for path in deleted_paths]
+            )
 
         return deleted_paths
 
@@ -1489,7 +1473,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         )[label_text]
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class CorpusUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Corpus", on_delete=django.db.models.CASCADE
@@ -1497,7 +1481,7 @@ class CorpusUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class CorpusGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Corpus", on_delete=django.db.models.CASCADE
@@ -1704,7 +1688,7 @@ class CorpusActionUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class CorpusActionGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "CorpusAction", on_delete=django.db.models.CASCADE
@@ -1950,13 +1934,13 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
     consistent with peer models — the real authorization always delegates
     to the parent corpus (see overridden ``user_can`` below).
 
-    Per-folder guardian rows are not allocated for ``CorpusFolder``;
+    Per-folder object-permission rows are not allocated for ``CorpusFolder``;
     permissions are inherited from the parent ``Corpus``. The override on
     ``user_can`` enforces that delegation structurally so callers that
     type ``folder.user_can(user, perm)`` with plausible intent cannot
     silently get a wrong answer from the default folder-row check (which
     would return ``False`` for a shared reader because the folder has no
-    guardian rows).
+    object-permission rows).
     """
 
     # Basic fields
@@ -2009,7 +1993,6 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
         ordering = ("name",)
         indexes = [
             django.db.models.Index(fields=["corpus", "name"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["corpus", "parent"]),
         ]
         constraints = [
@@ -2063,10 +2046,10 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
     ) -> bool:
         """Authorize against the parent corpus rather than the folder row.
 
-        ``CorpusFolder`` does not maintain its own guardian object-permission
+        ``CorpusFolder`` does not maintain its own object-permission object-permission
         rows — sharing is inherited from the parent ``Corpus``. Calling the
         default ``InstanceUserCanMixin.user_can`` against a folder would
-        check guardian grants on the folder row, which never exist, so a
+        check object-permission grants on the folder row, which never exist, so a
         shared reader would receive a silent ``False``. Delegate to
         ``self.corpus.user_can(user, perm)`` to keep the answer consistent
         with the rest of the permissioning surface (the corpus services
@@ -2123,7 +2106,7 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
 
 
 class CorpusFolderUserObjectPermission(UserObjectPermissionBase):
-    """Guardian permission model for per-user folder permissions."""
+    """Walls permission model for per-user folder permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusFolder", on_delete=django.db.models.CASCADE
@@ -2131,7 +2114,7 @@ class CorpusFolderUserObjectPermission(UserObjectPermissionBase):
 
 
 class CorpusFolderGroupObjectPermission(GroupObjectPermissionBase):
-    """Guardian permission model for per-group folder permissions."""
+    """Walls permission model for per-group folder permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusFolder", on_delete=django.db.models.CASCADE
@@ -2538,7 +2521,7 @@ class CorpusActionExecution(BaseOCModel):
 
 
 class CorpusActionExecutionUserObjectPermission(UserObjectPermissionBase):
-    """Guardian permission model for per-user execution permissions."""
+    """Walls permission model for per-user execution permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusActionExecution", on_delete=django.db.models.CASCADE
@@ -2546,7 +2529,7 @@ class CorpusActionExecutionUserObjectPermission(UserObjectPermissionBase):
 
 
 class CorpusActionExecutionGroupObjectPermission(GroupObjectPermissionBase):
-    """Guardian permission model for per-group execution permissions."""
+    """Walls permission model for per-group execution permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusActionExecution", on_delete=django.db.models.CASCADE
@@ -2634,8 +2617,6 @@ class CorpusVote(BaseOCModel):
         )
         indexes = [
             django.db.models.Index(fields=["corpus", "vote_type"]),
-            django.db.models.Index(fields=["creator"]),
-            django.db.models.Index(fields=["session_key"]),
         ]
 
     corpus = django.db.models.ForeignKey(
@@ -2699,7 +2680,7 @@ class CorpusVote(BaseOCModel):
 
 
 class CorpusVoteUserObjectPermission(UserObjectPermissionBase):
-    """Guardian permission model for per-user CorpusVote permissions."""
+    """Walls permission model for per-user CorpusVote permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusVote", on_delete=django.db.models.CASCADE
@@ -2707,7 +2688,7 @@ class CorpusVoteUserObjectPermission(UserObjectPermissionBase):
 
 
 class CorpusVoteGroupObjectPermission(GroupObjectPermissionBase):
-    """Guardian permission model for per-group CorpusVote permissions."""
+    """Walls permission model for per-group CorpusVote permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusVote", on_delete=django.db.models.CASCADE
@@ -2726,7 +2707,7 @@ class Artifact(BaseOCModel):
     are the only per-artifact state, so the same template generalises to any
     collection whose data supports it. Visibility is corpus-as-gate ONLY (the
     source corpus must be READ-visible); managed by ``ArtifactService``, so no
-    per-object guardian tables are needed.
+    per-object object-permission tables are needed.
     """
 
     corpus = django.db.models.ForeignKey(
@@ -2768,12 +2749,6 @@ class Artifact(BaseOCModel):
     # inheritance, so it is not Artifact-specific plumbing), so it stays
     # present but inert; application code (service / GraphQL / frontend) does
     # not read or set it.
-
-    class Meta:
-        indexes = [
-            django.db.models.Index(fields=["corpus"]),
-            django.db.models.Index(fields=["slug"]),
-        ]
 
     def __str__(self) -> str:
         return f"Artifact({self.template}) {self.slug}"
@@ -2838,11 +2813,11 @@ class CorpusGroup(BaseOCModel):
     resolves the group's ``corpora`` M2M at *call time* (never a config-time
     snapshot), filtered to the corpora the calling user can READ via
     ``CorpusGroupService``. Group visibility itself is the standard
-    ``BaseOCModel`` surface (creator | is_public | guardian object
+    ``BaseOCModel`` surface (creator | is_public | object-permission object
     permissions); a half-visible group still works, just narrower.
 
     Not to be confused with ``CorpusGroupObjectPermission`` above, which is
-    django-guardian's per-auth-``Group`` permission table for ``Corpus``.
+    Django Walls' per-auth-``Group`` permission table for ``Corpus``.
 
     Issue #2056 (= proposal 0002 Phase 4 / #1444 Phase B).
     """
@@ -2886,7 +2861,7 @@ class CorpusGroup(BaseOCModel):
     # QUERYSET carries ``visible_to_user`` too — required by
     # ``BaseService.filter_visible_qs`` in ``CorpusGroupType.get_queryset``,
     # which fails closed on querysets without it. Same generic semantics
-    # (creator | is_public | guardian user+group READ).
+    # (creator | is_public | object-permission user+group READ).
     objects = PermissionManager()  # type: ignore[misc]  # intentional manager override
 
     class Meta:
@@ -2918,7 +2893,7 @@ class CorpusGroup(BaseOCModel):
 
 
 class CorpusGroupUserObjectPermission(UserObjectPermissionBase):
-    """Guardian permission model for per-user CorpusGroup permissions."""
+    """Walls permission model for per-user CorpusGroup permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusGroup", on_delete=django.db.models.CASCADE
@@ -2926,7 +2901,7 @@ class CorpusGroupUserObjectPermission(UserObjectPermissionBase):
 
 
 class CorpusGroupGroupObjectPermission(GroupObjectPermissionBase):
-    """Guardian permission model for per-group CorpusGroup permissions."""
+    """Walls permission model for per-group CorpusGroup permissions."""
 
     content_object = django.db.models.ForeignKey(
         "CorpusGroup", on_delete=django.db.models.CASCADE

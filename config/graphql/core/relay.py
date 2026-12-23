@@ -25,8 +25,11 @@ from typing import Any, Callable, Optional
 
 import django.db.models
 import strawberry
-from django.db.models import Manager, QuerySet
+from django.core.exceptions import ValidationError
+from django.db.models import Count, Manager, QuerySet
+from graphql import OperationType
 
+from config.graphql.core.pages import answer_for_page, as_page, is_listed
 from opencontractserver.utils.ids import (
     cursor_to_offset,
     from_global_id,
@@ -53,7 +56,8 @@ class TypeRegistryEntry:
         "model",
         "get_queryset",
         "get_node",
-        "get_node_for_fk",
+        "batch_fk",
+        "cache_fk",
     )
 
     def __init__(
@@ -63,14 +67,16 @@ class TypeRegistryEntry:
         model: type[django.db.models.Model] | None,
         get_queryset: Callable[[QuerySet, Any], QuerySet] | None = None,
         get_node: Callable[[Any, str], Any] | None = None,
-        get_node_for_fk: Callable[[Any, str], Any] | None = None,
+        batch_fk: bool = False,
+        cache_fk: bool = False,
     ) -> None:
         self.type_name = type_name
         self.strawberry_type = strawberry_type
         self.model = model
         self.get_queryset = get_queryset
         self.get_node = get_node
-        self.get_node_for_fk = get_node_for_fk
+        self.batch_fk = get_queryset is not None and (batch_fk or get_node is None)
+        self.cache_fk = cache_fk
 
 
 _TYPE_REGISTRY: dict[str, TypeRegistryEntry] = {}
@@ -84,7 +90,8 @@ def register_type(
     *,
     get_queryset: Callable[[QuerySet, Any], QuerySet] | None = None,
     get_node: Callable[[Any, str], Any] | None = None,
-    get_node_for_fk: Callable[[Any, str], Any] | None = None,
+    batch_fk: bool = False,
+    cache_fk: bool = False,
     primary: bool = True,
 ) -> None:
     """Register a strawberry type so relay helpers can find its model/hooks.
@@ -93,20 +100,26 @@ def register_type(
     model that already has a canonical read type) out of the model→type map
     used for interface type resolution.
 
-    ``get_node`` backs the *singular* ``xxx(id:)`` / relay ``node(id:)``
-    lookup (``get_node_from_global_id``) — it must stay request-fresh for
-    types whose permissions can change mid-request against a reused context
-    (see ``test_permissioning.py``, which drives several ``corpus(id:)``
-    calls through one shared context while provisioning/deprovisioning perms
-    between them). ``get_node_for_fk`` backs FK/relay-FK traversal
-    (``resolve_visible_fk``) instead — a distinct call site that is safe to
-    memoize per-request even when ``get_node`` isn't, because each FK access
-    reads a fixed, already-loaded parent row rather than replaying a query
-    whose permission state the test deliberately mutates. Falls back to
-    ``get_node`` when unset.
+    ``get_node`` backs the singular ``xxx(id:)`` / relay ``node(id:)`` lookup.
+
+    The other two options are for foreign keys (``resolve_visible_fk``):
+
+    - ``batch_fk=True`` declares that ``get_node`` finds exactly the rows that
+      ``get_queryset`` keeps, so the targets of a whole page may be looked up
+      through ``get_queryset``. A type without a ``get_node`` has no other rule
+      and is always looked up that way.
+    - ``cache_fk=True`` keeps the targets for the rest of the request, for a
+      type that rows of many separate pages point to. ``get_node`` lookups
+      never read this cache: a permission may change between two of them.
     """
     _TYPE_REGISTRY[type_name] = TypeRegistryEntry(
-        type_name, strawberry_type, model, get_queryset, get_node, get_node_for_fk
+        type_name,
+        strawberry_type,
+        model,
+        get_queryset,
+        get_node,
+        batch_fk,
+        cache_fk,
     )
     if model is not None and primary and model not in _MODEL_PRIMARY_TYPE:
         _MODEL_PRIMARY_TYPE[model] = type_name
@@ -283,15 +296,34 @@ class ConnectionValue:
     ``make_connection_types`` read ``edges`` / ``page_info`` off it via
     default (getattr) resolution, and the ``totalCount`` / page-aware
     resolvers read ``iterable`` / ``length``.
+
+    Either value may be a zero-argument callable, which runs on first read. A
+    query that selects only ``totalCount`` then never loads the rows.
     """
 
-    __slots__ = ("edges", "page_info", "iterable", "length")
+    __slots__ = ("_edges", "_page_info", "iterable", "length")
 
-    def __init__(self, edges: list[Any], page_info: PageInfo) -> None:
-        self.edges = edges
-        self.page_info = page_info
+    def __init__(
+        self,
+        edges: list[EdgeValue] | Callable[[], list[EdgeValue]],
+        page_info: PageInfo | Callable[[], PageInfo],
+    ) -> None:
+        self._edges = edges
+        self._page_info = page_info
         self.iterable: Any = None
         self.length: int | None = None
+
+    @property
+    def edges(self) -> list[EdgeValue]:
+        if callable(self._edges):
+            self._edges = self._edges()
+        return self._edges
+
+    @property
+    def page_info(self) -> PageInfo:
+        if callable(self._page_info):
+            self._page_info = self._page_info()
+        return self._page_info
 
 
 class EdgeValue:
@@ -304,10 +336,10 @@ class EdgeValue:
 
 def _resolve_total_count(root: ConnectionValue, info: strawberry.Info) -> int:
     """Port of ``config.graphql.base.CountableConnection.resolve_total_count``."""
+    if root.length is not None:
+        return root.length
     iterable = root.iterable
     if isinstance(iterable, QuerySet):
-        if iterable._result_cache is not None:
-            return len(iterable._result_cache)
         return iterable.count()
     return len(iterable) if iterable is not None else 0
 
@@ -399,12 +431,24 @@ def maybe_queryset(value: Any) -> Any:
     return value
 
 
+def is_loaded(queryset: QuerySet) -> bool:
+    """Whether ``queryset`` holds its rows, as a prefetched relation does.
+
+    Any further filter or join on it would query them again.
+    """
+    return queryset._result_cache is not None
+
+
 def resolve_connection_from_iterable(
     iterable: Any,
     args: dict[str, Any],
     max_limit: int | None = RELAY_CONNECTION_MAX_LIMIT,
+    count: Callable[[], int] | None = None,
 ) -> ConnectionValue:
-    """Port of ``DjangoConnectionField.resolve_connection``."""
+    """Port of ``DjangoConnectionField.resolve_connection``.
+
+    ``count`` replaces the count query when the caller knows the length.
+    """
     args = dict(args)
 
     # Remove the offset parameter and convert it to an after cursor
@@ -418,7 +462,9 @@ def resolve_connection_from_iterable(
 
     iterable = maybe_queryset(iterable)
 
-    if isinstance(iterable, QuerySet):
+    if count is not None:
+        array_length = count()
+    elif isinstance(iterable, QuerySet):
         array_length = iterable.count()
     else:
         array_length = len(iterable)
@@ -460,21 +506,25 @@ def resolve_connection_from_iterable(
     window = iterable[slice_start:][
         start_offset - slice_start : end_offset - slice_start
     ]
-    edges = [
-        EdgeValue(node=value, cursor=offset_to_cursor(start_offset + index))
-        for index, value in enumerate(window)
-    ]
-    connection = ConnectionValue(
-        edges,
-        PageInfo(
+
+    def load_edges() -> list[EdgeValue]:
+        return [
+            EdgeValue(node=value, cursor=offset_to_cursor(start_offset + index))
+            for index, value in enumerate(as_page(window))
+        ]
+
+    def build_page_info() -> PageInfo:
+        edges = connection.edges
+        return PageInfo(
             start_cursor=edges[0].cursor if edges else None,
             end_cursor=edges[-1].cursor if edges else None,
             has_previous_page=isinstance(last, int)
             and start_offset > (after_offset + 1 if after else 0),
             has_next_page=isinstance(first, int)
             and end_offset < (before_offset if before else array_length),
-        ),
-    )
+        )
+
+    connection = ConnectionValue(load_edges, build_page_info)
     connection.iterable = iterable
     connection.length = array_length
     return connection
@@ -491,6 +541,7 @@ def resolve_django_connection(
     filter_args: dict[str, str] | None = None,
     max_limit: int | None = RELAY_CONNECTION_MAX_LIMIT,
     document_corpus_id: int | str | None = None,
+    count: Callable[[], int] | None = None,
 ) -> ConnectionValue:
     """Port of ``DjangoConnectionField.connection_resolver`` +
     ``DjangoFilterConnectionField.resolve_queryset``.
@@ -499,7 +550,8 @@ def resolve_django_connection(
     for filterset args, i.e. snake/dunder case) to provided values; absent
     arguments must be omitted by the caller (strawberry ``UNSET`` stripped).
     ``filter_args`` maps filter names to themselves for filterset-backed
-    fields (which subset of ``args`` belongs to the filterset).
+    fields (which subset of ``args`` belongs to the filterset). ``count`` is
+    for connections without filters (see ``related_count_for_page``).
     """
     first = args.get("first")
     last = args.get("last")
@@ -558,15 +610,15 @@ def resolve_django_connection(
             for name, value in args.items()
             if filter_args is not None and name in filter_args
         }
-        filterset = filterset_class(
-            data=filter_kwargs, queryset=iterable, request=info.context
-        )
-        if filterset.is_valid():
-            iterable = filterset.qs
-        else:
-            from django.core.exceptions import ValidationError
-
-            raise ValidationError(filterset.form.errors.as_json())
+        is_filtered = any(value is not None for value in filter_kwargs.values())
+        if is_filtered or not is_loaded(iterable):
+            filterset = filterset_class(
+                data=filter_kwargs, queryset=iterable, request=info.context
+            )
+            if filterset.is_valid():
+                iterable = filterset.qs
+            else:
+                raise ValidationError(filterset.form.errors.as_json())
 
     if node_type_name == "DocumentType" and isinstance(iterable, QuerySet):
         from config.graphql.custom_resolvers import project_document_capabilities
@@ -578,7 +630,34 @@ def resolve_django_connection(
         for key, value in args.items()
         if key in ("first", "last", "before", "after", "offset")
     }
-    return resolve_connection_from_iterable(iterable, relay_args, max_limit=max_limit)
+    return resolve_connection_from_iterable(
+        iterable, relay_args, max_limit=max_limit, count=count
+    )
+
+
+def related_count_for_page(
+    root: Any, info: Any, relation_name: str, node_type_name: str
+) -> int:
+    """Count ``root``'s visible related rows, along with those of its page.
+
+    ``relation_name`` is a reverse foreign key. The count applies the node
+    type's ``get_queryset`` hook, as the connection over the same rows does.
+    """
+    foreign_key = root._meta.get_field(relation_name).field
+
+    def load(rows: list[Any]) -> dict[Any, Any]:
+        related = apply_type_get_queryset(
+            node_type_name,
+            foreign_key.model._default_manager.filter(
+                **{f"{foreign_key.name}__in": rows}
+            ),
+            info,
+        )
+        return dict(
+            related.order_by().values_list(foreign_key.attname).annotate(Count("pk"))
+        )
+
+    return answer_for_page(root, info, (relation_name, "count"), load) or 0
 
 
 def resolve_django_list(root: Any, info: Any, value: Any, node_type_name: str) -> Any:
@@ -590,6 +669,26 @@ def resolve_django_list(root: Any, info: Any, value: Any, node_type_name: str) -
             apply_type_get_queryset(node_type_name, queryset, info)
         )
     return queryset
+
+
+def _visible_fk_targets(entry: TypeRegistryEntry, info: Any, pks: set) -> dict:
+    """Map ``pks`` to the visible rows of the type, and to None for the others."""
+    assert entry.model is not None
+    known: dict[Any, Any] = {}
+    # A mutation may change what a later payload of the same request shows.
+    operation = getattr(getattr(info, "operation", None), "operation", None)
+    if entry.cache_fk and operation is not OperationType.MUTATION:
+        cache = info.context.__dict__.setdefault("_visible_fk_targets", {})
+        viewer = getattr(info.context.user, "pk", None)
+        known = cache.setdefault((entry.type_name, viewer), known)
+    missing = pks - known.keys()
+    if missing:
+        queryset = apply_type_get_queryset(
+            entry.type_name, entry.model._default_manager.filter(pk__in=missing), info
+        )
+        visible = {target.pk: target for target in as_page(queryset)}
+        known.update({pk: visible.get(pk) for pk in missing})
+    return known
 
 
 def resolve_visible_fk(
@@ -616,12 +715,8 @@ def resolve_visible_fk(
     missing/invisible target — only valid on a **nullable** FK field — or a
     malformed stored id.
 
-    Hook precedence: ``entry.get_node_for_fk`` (if registered) beats
-    ``entry.get_node`` beats ``entry.get_queryset``. The two ``get_node*``
-    hooks exist separately because the singular ``xxx(id:)`` / relay
-    ``node(id:)`` lookup (``get_node_from_global_id``, which only ever reads
-    ``get_node``) and FK traversal (here) can have different per-request
-    caching requirements for the same target type — see ``register_type``.
+    The targets of all rows listed with ``root`` are looked up at once, unless
+    the type has a ``get_node`` with a rule of its own (see ``register_type``).
     """
     fk_pk = getattr(root, fk_id_attr, None)
     if fk_pk is None:
@@ -629,22 +724,27 @@ def resolve_visible_fk(
     entry = _TYPE_REGISTRY.get(node_type_name)
     if entry is None or entry.model is None:
         return None
+    # An id that was assigned rather than loaded may still be a string.
+    to_key = entry.model._meta.pk.to_python
     try:
-        if entry.get_node_for_fk is not None:
-            # FK-traversal-specific hook — safe to cache per-request even
-            # for types (like ``CorpusType``) whose singular ``get_node``
-            # must stay uncached. See ``register_type``'s docstring.
-            return entry.get_node_for_fk(info, fk_pk)
+        if entry.batch_fk:
+            if not is_listed(root):
+                fk_pk = to_key(fk_pk)
+                return _visible_fk_targets(entry, info, {fk_pk})[fk_pk]
+
+            def load(rows: list[Any]) -> dict[Any, Any]:
+                wanted = {
+                    row.pk: to_key(getattr(row, fk_id_attr, None)) for row in rows
+                }
+                targets = _visible_fk_targets(entry, info, {*wanted.values()} - {None})
+                return {pk: targets.get(fk_pk) for pk, fk_pk in wanted.items()}
+
+            return answer_for_page(root, info, (fk_id_attr, node_type_name), load)
         if entry.get_node is not None:
             # Permission-aware hook (e.g. ``BaseService.get_or_none``), which
             # engages the request-scoped permission cache when passed the
             # request via ``info.context``.
             return entry.get_node(info, fk_pk)
-        if entry.get_queryset is not None:
-            queryset = apply_type_get_queryset(
-                node_type_name, entry.model._default_manager.get_queryset(), info
-            )
-            return queryset.filter(pk=fk_pk).first()
         return None
-    except (ValueError, TypeError, OverflowError):
+    except (ValidationError, ValueError, TypeError, OverflowError):
         return None

@@ -71,6 +71,10 @@ from opencontractserver.documents.models import (
     DocumentSummaryRevision,
     IngestionSource,
 )
+from opencontractserver.documents.services import (
+    DocumentRelationshipService,
+    DocumentVersionService,
+)
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
@@ -388,14 +392,13 @@ def _resolve_DocumentType_all_doc_relationships(root, info, corpus_id=None):
 
     Uses DocumentRelationshipService for proper permission filtering.
     DocumentRelationship inherits visibility from source_document,
-    target_document, and corpus — its own guardian tables were dropped in
+    target_document, and corpus — its own permission tables were dropped in
     migration ``documents/0029``. The service enforces the AND-of-all-three
     rule (see ``DocumentRelationshipService.get_visible_relationships``).
 
     Performance: Passes info.context to the service for request-level
     caching of visible document/corpus IDs.
     """
-    from opencontractserver.documents.services import DocumentRelationshipService
 
     try:
         user = info.context.user
@@ -435,7 +438,6 @@ def _resolve_DocumentType_doc_relationship_count(root, info, corpus_id=None):
     required here — visibility is enforced at the relationship level by
     the optimizer's source/target/corpus filters.
     """
-    from opencontractserver.documents.services import DocumentRelationshipService
 
     try:
         user = info.context.user
@@ -560,7 +562,6 @@ def _resolve_DocumentType_version_count(root, info):
     the user can already see (the parent resolver applies the same
     visibility filter).
     """
-    from opencontractserver.documents.services import DocumentVersionService
 
     try:
         counts = DocumentVersionService.get_version_counts_by_tree(
@@ -608,12 +609,13 @@ def _resolve_DocumentType_version_history(root, info):
     # caller — matching the security posture of ``resolve_corpus_versions``
     # (the two used to disagree). ``select_related("creator")`` avoids an
     # N+1 on ``created_by`` below.
-    versions = (
+    versions = list(
         BaseService.filter_visible(Document, info.context.user, request=info.context)
         .filter(version_tree_id=root.version_tree_id)
         .select_related("creator")
         .order_by("created")
     )
+    contributors = DocumentVersionService.get_contributors(info.context.user, versions)
 
     version_list = []
     for idx, doc in enumerate(versions, start=1):
@@ -633,7 +635,7 @@ def _resolve_DocumentType_version_history(root, info):
             version_number=idx,
             hash=doc.pdf_file_hash or "",
             created_at=doc.created,
-            created_by=doc.creator,
+            created_by=contributors[doc.id],
             size_bytes=doc.pdf_file.size if doc.pdf_file else None,
             change_type=coerce_enum(enums.VersionChangeTypeEnum, change_type),
             parent_version=None,  # Could be resolved if needed
@@ -793,33 +795,10 @@ def _resolve_DocumentType_corpus_versions(root, info, corpus_id):
 
 
 def _resolve_DocumentType_can_restore(root, info, corpus_id):
-    """Check if user has UPDATE permission for restore operations."""
-    from django.contrib.auth.models import AnonymousUser
-
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.types.enums import PermissionTypes
-
-    user = info.context.user
-    if isinstance(user, AnonymousUser) or not user or not user.is_authenticated:
-        return False
-
-    # Check document permission (boolean via service layer).
-    has_doc_update = BaseService.user_has(
-        root, user, PermissionTypes.UPDATE, request=info.context
+    """Whether the viewer may restore an earlier version of this document."""
+    return DocumentVersionService.can_restore(
+        info.context.user, root, from_global_id(corpus_id)[1], request=info.context
     )
-    if not has_doc_update:
-        return False
-
-    # Check corpus permission via an IDOR-safe service fetch:
-    # ``get_or_none`` returns the corpus only when the user holds UPDATE
-    # on it, and ``None`` for both not-found and denied — collapsing the
-    # prior raw ``.objects.get`` fetch-then-check into one service-layer
-    # call (no behaviour change: ``corpus is not None`` ⟺ has UPDATE).
-    _, corpus_pk = from_global_id(corpus_id)
-    corpus = BaseService.get_or_none(
-        Corpus, corpus_pk, user, PermissionTypes.UPDATE, request=info.context
-    )
-    return corpus is not None
 
 
 def _resolve_DocumentType_can_view_history(root, info):
@@ -2923,7 +2902,6 @@ def _get_queryset_DocumentRelationshipType(queryset, info):
     # DocumentRelationship uses inherited permissions (not PermissionManager),
     # so we delegate to DocumentRelationshipService which checks
     # visibility on source_document + target_document + corpus.
-    from opencontractserver.documents.services import DocumentRelationshipService
 
     user = info.context.user
     return DocumentRelationshipService.get_visible_relationships(

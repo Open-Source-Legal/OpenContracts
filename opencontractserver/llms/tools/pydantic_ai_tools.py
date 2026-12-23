@@ -35,6 +35,7 @@ from opencontractserver.llms.exceptions import ToolConfirmationRequired
 from opencontractserver.llms.history_processors import InRunShrinkEvent
 from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -65,6 +66,7 @@ async def _check_user_permissions(
     ctx: "RunContext[PydanticAIDependencies]",
     *,
     require_write: bool = False,
+    writes_corpus: bool = False,
 ) -> "User | None":
     """
     Validate current context READ and, for writer tools, its CRUD capability.
@@ -87,6 +89,7 @@ async def _check_user_permissions(
     Args:
         ctx: The RunContext containing PydanticAIDependencies with user/resource IDs
         require_write: Require the same CRUD capability used by factory filtering.
+        writes_corpus: The tool also writes in the corpus, not only the document.
 
     Raises:
         PermissionError: If current READ or the requested CRUD capability is missing
@@ -109,6 +112,7 @@ async def _check_user_permissions(
 
     # Import here to avoid circular imports and keep this check optional
     from django.contrib.auth import get_user_model
+    from django.contrib.auth.models import AnonymousUser
 
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
@@ -116,12 +120,13 @@ async def _check_user_permissions(
     User = get_user_model()
 
     if user_id is None:
-        # Anonymous user - only allow if resources are public
+        # Anonymous user - only allow what a visitor can read
         # (Should already be validated at consumer layer, but double-check)
+        visitor_can = sync_to_async(BaseService.user_has)
         if document_id is not None:
             try:
                 doc = await Document.objects.aget(pk=document_id)
-                if not doc.is_public:
+                if not await visitor_can(doc, AnonymousUser(), PermissionTypes.READ):
                     logger.warning(
                         f"Anonymous tool access denied to private document {document_id}"
                     )
@@ -132,7 +137,7 @@ async def _check_user_permissions(
         if corpus_id is not None:
             try:
                 corpus = await Corpus.objects.aget(pk=corpus_id)
-                if not corpus.is_public:
+                if not await visitor_can(corpus, AnonymousUser(), PermissionTypes.READ):
                     logger.warning(
                         f"Anonymous tool access denied to private corpus {corpus_id}"
                     )
@@ -152,7 +157,7 @@ async def _check_user_permissions(
 
     if document_id is not None:
         # Use visible_to_user() queryset which properly handles creator
-        # access, public status, and guardian permissions.
+        # access, public status, and object permissions.
         # Use Django's native aexists() to avoid thread-hopping via
         # database_sync_to_async, which breaks under TestCase transaction isolation.
         has_perm = await sync_to_async(
@@ -194,6 +199,16 @@ async def _check_user_permissions(
             raise PermissionError(
                 f"User {user_id} lacks WRITE permission on {model.__name__} {resource_id}"
             )
+        # A document agent also carries its corpus. What it adds there takes
+        # both permissions, the same as writing through any other surface.
+        if writes_corpus and document_id is not None and corpus_id is not None:
+            corpus = await sync_to_async(BaseService.get_or_none)(
+                Corpus, corpus_id, user, PermissionTypes.UPDATE
+            )
+            if corpus is None:
+                raise PermissionError(
+                    f"User {user_id} lacks WRITE permission on Corpus {corpus_id}"
+                )
 
     return user
 
@@ -211,6 +226,9 @@ async def _check_target_permissions(
     service-owned write gates. ask_document retains its corpus/group selection.
     Graph-navigation aliases and analysis/extract selectors also remain
     service-owned. Thread reads and posting use model READ.
+
+    An unattended run (``deps.run_scope``) is further held to its own corpus,
+    moderation targets included.
     """
     from asgiref.sync import sync_to_async
 
@@ -245,6 +263,55 @@ async def _check_target_permissions(
         ):
             raise PermissionError(f"WRITE denied for selected {model.__name__} target")
 
+    scope = getattr(ctx.deps, "run_scope", None)
+    if scope is not None:
+        if not scope.allows_tool(tool.name) or (
+            parameters.get("corpus_group") and not scope.is_installers_own
+        ):
+            raise PermissionError("This run is limited to its own corpus")
+        if parameters.get("include_deleted"):
+            raise PermissionError("An unattended run cannot include deleted items")
+
+    def require_scope(model, ids):
+        if scope is not None and not scope.covers(model, ids):
+            raise PermissionError(
+                f"Selected {model.__name__} target is outside this run's corpus"
+            )
+
+    def selected_ids(names):
+        ids: set[int] = set()
+        for name in names:
+            value = parameters.get(name)
+            if value is not None:
+                ids.update(
+                    int(pk)
+                    for pk in (value if isinstance(value, (list, tuple)) else [value])
+                )
+        return ids
+
+    def require_moderator(thread_id):
+        thread = Conversation.objects.filter(pk=thread_id).first()
+        if thread is None or user is None or not thread.can_moderate(user):
+            raise PermissionError("Only a moderator can include deleted messages")
+
+    if parameters.get("include_deleted") and parameters.get("thread_id"):
+        await sync_to_async(require_moderator)(parameters["thread_id"])
+
+    if scope is not None:
+        # The model checks below leave some tools to their services. None of
+        # those services know the run is confined, so ask here for every tool.
+        for model, id_parameters in (
+            (Document, ("document_id", "document_ids", "target_document_id")),
+            (Corpus, ("corpus_id",)),
+            (Annotation, ("annotation_id", "annotation_ids")),
+            (Note, ("note_id",)),
+            (Conversation, ("thread_id",)),
+            (ChatMessage, ("message_id",)),
+        ):
+            ids = selected_ids(id_parameters)
+            if ids:
+                await sync_to_async(require_scope)(model, ids)
+
     targets: list[tuple[Any, tuple[str, ...], int | None]] = [
         (Document, ("document_id",), getattr(ctx.deps, "document_id", None)),
         (Corpus, ("corpus_id",), getattr(ctx.deps, "corpus_id", None)),
@@ -264,6 +331,16 @@ async def _check_target_permissions(
                 (ChatMessage, ("message_id",), None),
             ]
         )
+    # A typed reference (``entity_type`` + ``entity_id``) names its model in a
+    # sibling parameter, so no fixed parameter name above can cover it.
+    typed = {
+        "annotation": Annotation,
+        "corpus": Corpus,
+        "document": Document,
+        "conversation": Conversation,
+    }.get(str(parameters.get("entity_type")))
+    if typed is not None:
+        targets.append((typed, ("entity_id",), None))
     for model, names, admitted_id in targets:
         if (
             model is Document
@@ -276,18 +353,13 @@ async def _check_target_permissions(
             )
         ):
             continue  # These tools own scoped selection and denial results.
-        ids: set[int] = set()
-        for name in names:
-            value = parameters.get(name)
-            if value is not None:
-                ids.update(
-                    int(pk)
-                    for pk in (value if isinstance(value, (list, tuple)) else [value])
-                )
+        ids = selected_ids(names)
         # Bound context already passed its existing READ/WRITE rules.
         if admitted_id is not None:
             ids.discard(admitted_id)
         if ids:
+            if scope is not None and names == ("entity_id",):
+                await sync_to_async(require_scope)(model, ids)
             await sync_to_async(require_targets)(model, ids)
 
 
@@ -408,6 +480,12 @@ class PydanticAIDependencies(BaseModel):
     skip_approval_gate: bool = Field(
         default=False,
         description="If True, skip approval prompts for all tools in this agent",
+    )
+
+    # Set for unattended runs only. Confines the tools to the triggering corpus.
+    run_scope: Optional[RunScope] = Field(
+        default=None,
+        description="What an unattended run may reach; None for a user's own chat",
     )
 
     # Per-agent tool output truncation limit.  Populated from
@@ -723,7 +801,11 @@ class PydanticAIToolWrapper:
             try:
                 # Context and selected-target authorization precede approval/body.
                 if self.core_tool.requires_write_permission:
-                    user = await _check_user_permissions(ctx, require_write=True)
+                    user = await _check_user_permissions(
+                        ctx,
+                        require_write=True,
+                        writes_corpus=self.core_tool.writes_corpus,
+                    )
                 else:
                     user = await _check_user_permissions(ctx)
 

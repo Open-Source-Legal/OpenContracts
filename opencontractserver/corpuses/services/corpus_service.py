@@ -2,7 +2,8 @@
 
 ``CorpusService`` owns operations on the :class:`Corpus` row itself —
 deletion, visibility changes, markdown-description versioning, the
-create-time creator-permission grant, and the update-time embedder guard.
+create-time creator-permission grant, and the update-time embedder guard. It
+also owns the lookup of a corpus by its slugs (``get_by_slug``).
 This closes the design-doc §3 Problem 3 gap: corpus *contents* had a service
 (:mod:`opencontractserver.corpuses.services.corpus_documents` and siblings)
 but the corpus *row* had none, so its business logic lived inline in
@@ -23,10 +24,18 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Case, When
 from django.db.models.deletion import ProtectedError
+from django.utils import timezone
 
+from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
+from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.shared.slug_utils import (
+    format_corpus_address,
+    parse_corpus_address,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -34,6 +43,7 @@ if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
     from opencontractserver.users.models import User
+    from opencontractserver.users.types import UserOrAnonymous
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +53,78 @@ class CorpusService(BaseService):
 
     Read access to corpora stays on the Tier-0 manager
     (``Corpus.objects.visible_to_user`` / ``get_for_user_or_none``); this
-    service owns the *write* surface of the corpus row.
+    service owns the *write* surface of the corpus row, and the one lookup by
+    slug, because a corpus slug alone does not identify a corpus.
     """
+
+    BUSY = "This corpus is still being processed. Try again when it has finished."
+
+    @staticmethod
+    def claim_lock(corpus_id: Any) -> bool:
+        """Lock a corpus for a background job. ``False`` when it is locked already.
+
+        The job unlocks it. ``modified`` tells how old the lock is, see
+        ``release_abandoned_corpus_locks``.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        return bool(
+            Corpus.objects.filter(pk=corpus_id, backend_lock=False).update(
+                backend_lock=True, modified=timezone.now()
+            )
+        )
+
+    @classmethod
+    def get_by_slug(
+        cls, user: UserOrAnonymous, slug: str, creator_slug: str | None = None
+    ) -> Corpus:
+        """The corpus that ``slug`` means to ``user``.
+
+        A slug is unique per creator, so with ``creator_slug`` it names at most
+        one corpus. Without it (or with an empty one) several visible corpuses can
+        share the slug. The user's own comes first. Other people's are never
+        chosen between, because any owner can take a slug that is in use elsewhere.
+
+        Raises:
+            Corpus.DoesNotExist: No such corpus is visible to ``user``. The error
+                is the same for a hidden corpus as for a missing one.
+            Corpus.MultipleObjectsReturned: ``creator_slug`` was left out, several
+                corpuses are visible, and none is the user's own. The message
+                names each, and no corpus that ``user`` cannot see.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        user_id = getattr(user, "pk", None)
+        own = Case(When(creator_id=user_id, then=0), default=1)
+        matches = cls.filter_visible(Corpus, user).filter(slug=slug)
+        if creator_slug:
+            matches = matches.filter(creator__slug=creator_slug)
+        # One more than an error lists, to tell whether there are others.
+        found = list(
+            matches.select_related("creator", "label_set").order_by(
+                own, "creator__slug"
+            )[: MAX_AMBIGUOUS_CORPUSES_LISTED + 1]
+        )
+        if not found:
+            raise Corpus.DoesNotExist("Corpus matching query does not exist.")
+        if len(found) > 1 and found[0].creator_id != user_id:
+            listed = [
+                format_corpus_address(slug, corpus.creator.slug)
+                for corpus in found[:MAX_AMBIGUOUS_CORPUSES_LISTED]
+            ]
+            if len(found) > MAX_AMBIGUOUS_CORPUSES_LISTED:
+                listed.append("and others")
+            raise Corpus.MultipleObjectsReturned(
+                f"Several corpuses share the slug '{slug}'. Name the creator too, "
+                "by their creator_slug. The matches, as creator_slug/corpus_slug: "
+                f"{', '.join(listed)}"
+            )
+        return found[0]
+
+    @classmethod
+    def get_by_address(cls, user: UserOrAnonymous, corpus_address: str) -> Corpus:
+        """``get_by_slug`` for a ``{creator_slug}/{corpus_slug}`` address."""
+        return cls.get_by_slug(user, *parse_corpus_address(corpus_address))
 
     @classmethod
     def update_description(
@@ -67,7 +147,7 @@ class CorpusService(BaseService):
         ``Corpus.description`` / ``.description_preview`` /
         ``.readme_caml_document_id``.
 
-        Creator-only by design: even collaborators with a guardian UPDATE
+        Creator-only by design: even collaborators with an object-permission UPDATE
         grant cannot edit the description, so revision history stays
         attributable to a single author. Callers MUST have already gated
         corpus READ (the GraphQL wrapper does so via ``get_for_user_or_none``).
@@ -121,7 +201,12 @@ class CorpusService(BaseService):
             user=user,
             file_type=MARKDOWN_MIME_TYPE,
             title=CAML_ARTICLE_TITLE,
+            # The corpus creator decides its description, whoever wrote the
+            # current one.
+            require_update=False,
         )
+        if not cls.user_has(doc, user, PermissionTypes.CRUD):
+            set_permissions_for_obj_to_user(user, doc, [PermissionTypes.CRUD])
         cls.log_action("Updated description for", corpus, user)
         return ServiceResult.success(doc)
 
@@ -204,7 +289,7 @@ class CorpusService(BaseService):
         Mirrors :meth:`update_description`'s creator-only contract so an
         auto-generated (or agent-generated) logo carries the same write
         authority as the rest of the corpus row — even a collaborator with a
-        guardian UPDATE grant cannot replace the icon. Callers MUST have
+        object-permission UPDATE grant cannot replace the icon. Callers MUST have
         already gated corpus READ.
 
         The bytes are written through the configured storage backend
@@ -242,7 +327,12 @@ class CorpusService(BaseService):
         Callers MUST have already gated corpus READ. The checks run in the
         same order as the former inline mutation logic: personal-corpus
         guard, then the user-lock guard, then the DELETE permission gate.
+
+        The corpus's documents stay, as standalone documents. Its shared
+        memory is not one of them and is deleted with it.
         """
+        from opencontractserver.documents.models import Document
+
         if corpus.is_personal:
             return ServiceResult.failure(
                 "Cannot delete your personal 'My Documents' corpus. "
@@ -273,8 +363,14 @@ class CorpusService(BaseService):
             return ServiceResult.failure(error)
 
         cls.log_action("Deleting", corpus, user)
+        memory_id = corpus.memory_document_id
         try:
-            corpus.delete()
+            with transaction.atomic():
+                corpus.delete()
+                # Deleting a document deletes later versions of it. A memory
+                # has one only if someone once uploaded a file over it, and
+                # that file is theirs to keep.
+                Document.objects.filter(pk=memory_id, children=None).delete()
         except ProtectedError:
             return ServiceResult.failure(
                 "Corpus cannot be deleted while retained records reference it."
@@ -295,7 +391,8 @@ class CorpusService(BaseService):
         Requires PERMISSION on the corpus (changing visibility escalates
         access, so it is gated more strictly than UPDATE). Callers MUST have
         already gated corpus READ. The success value is the user-facing
-        status message.
+        status message. ``CorpusVisibilityService`` holds the rules for what
+        changes along with the corpus.
         """
         error = cls.require_permission(
             corpus,
@@ -307,48 +404,111 @@ class CorpusService(BaseService):
         if error:
             return ServiceResult.failure(error)
 
-        if corpus.is_public == is_public:
-            status = "public" if is_public else "private"
-            return ServiceResult.success(f"Corpus is already {status}")
+        if corpus.is_public and is_public:
+            return ServiceResult.success("Corpus is already public")
 
-        if is_public:
-            from opencontractserver.shared.services.authorization.corpuses import (
-                check_publication,
-            )
+        if corpus.is_public:
+            # Takes effect at once, also while a job has the corpus locked.
+            corpus.is_public = False
+            corpus.save(update_fields=["is_public"])
+            cls.log_action("Made private", corpus, user)
+            return ServiceResult.success("Corpus is now private")
 
+        # A private corpus is locked while its publication is queued. Reporting
+        # "already private" then would be true for a moment only.
+        if corpus.backend_lock:
+            return ServiceResult.failure(cls.BUSY)
+        if not is_public:
+            return ServiceResult.success("Corpus is already private")
+
+        from opencontractserver.shared.services.authorization.corpuses import (
+            check_publication,
+        )
+
+        try:
+            check_publication(corpus)
+        except ValidationError as conflict:
+            return ServiceResult.failure(str(conflict.message))
+
+        # Claims the lock, so of two concurrent requests only one publishes.
+        # ``make_corpus_public`` releases it.
+        rows = type(corpus).objects.filter(pk=corpus.pk)
+        if not cls.claim_lock(corpus.pk):
+            return ServiceResult.failure(cls.BUSY)
+
+        # Imported locally to avoid a circular import: the tasks module
+        # imports from the corpuses package at module load time.
+        from opencontractserver.tasks.permissioning_tasks import (
+            make_corpus_public_task,
+        )
+
+        # Dispatch at commit: the worker must see the lock, and a rolled-back
+        # request must not publish anything.
+        publication = {"corpus_id": corpus.pk}
+        if user.pk != corpus.creator_id:
+            publication["publisher_id"] = user.pk
+
+        def dispatch() -> None:
             try:
-                check_publication(corpus)
-            except ValidationError as conflict:
-                return ServiceResult.failure(str(conflict.message))
+                make_corpus_public_task.si(**publication).apply_async()
+            except Exception:
+                rows.update(backend_lock=False)
+                raise
 
-            # Cascade public visibility to all child objects (documents,
-            # annotations, analyses, ...) via the existing async task.
-            # Imported locally to avoid a circular import: the tasks module
-            # imports from the corpuses package at module load time.
-            from opencontractserver.tasks.permissioning_tasks import (
-                make_corpus_public_task,
-            )
+        transaction.on_commit(dispatch)
+        cls.log_action("Made public", corpus, user)
+        return ServiceResult.success(
+            "Making corpus public. This may take a moment for large corpuses."
+        )
 
-            # Defer dispatch to commit: under ``ATOMIC_REQUESTS`` an
-            # unwrapped ``apply_async`` would race the worker against
-            # uncommitted state (and fire against rolled-back state on
-            # error). Capture ``corpus.pk`` in a local so the closure
-            # doesn't depend on ``corpus`` still being attached at commit.
-            corpus_pk = corpus.pk
-            transaction.on_commit(
-                lambda: make_corpus_public_task.si(corpus_id=corpus_pk).apply_async()
-            )
-            cls.log_action("Made public", corpus, user)
-            return ServiceResult.success(
-                "Making corpus public. This may take a moment for large corpuses."
-            )
+    @classmethod
+    def create_fork(
+        cls,
+        user: User,
+        source: Corpus,
+        *,
+        preferred_embedder: str | None = None,
+        request: Any = None,
+    ) -> Corpus:
+        """Create the locked, empty corpus that ``fork_corpus`` then fills.
 
-        # Make private — only the corpus flag changes. Child objects stay
-        # public if they were made public, to avoid breaking existing links.
-        corpus.is_public = False
-        corpus.save(update_fields=["is_public"])
-        cls.log_action("Made private", corpus, user)
-        return ServiceResult.success("Corpus is now private")
+        The fork takes over the source's settings, not its standing: it starts
+        private, with no votes, no lock, and none of the rows that belong to
+        the source alone. Its owner publishes it like any other corpus.
+        Callers MUST have already gated READ on ``source``.
+        """
+        from opencontractserver.agents.models import AgentConfiguration
+        from opencontractserver.corpuses.models import Corpus
+
+        fork = Corpus.objects.get(pk=source.pk)
+        fork.pk = None
+        fork.slug = ""  # ``save`` generates a new one.
+        fork.title = f"{FORK_TITLE_PREFIX}{fork.title}"
+        fork.creator = user
+        fork.parent_id = source.pk
+        fork.is_public = False
+        fork.is_personal = False
+        fork.user_lock = None
+        fork.error = False
+        fork.upvote_count = fork.downvote_count = fork.score = 0
+        fork.created = timezone.now()
+        fork.readme_caml_document = None
+        fork.memory_document = None
+        fork.label_set = None  # ``fork_corpus`` installs a copy.
+        if (
+            fork.default_agent is not None
+            and fork.default_agent.scope != AgentConfiguration.SCOPE_GLOBAL
+        ):
+            fork.default_agent = None
+        if preferred_embedder:
+            fork.preferred_embedder = preferred_embedder
+        # Shown as loading until ``fork_corpus`` has copied the contents.
+        fork.backend_lock = True
+        fork.save()
+        set_permissions_for_obj_to_user(
+            user, fork, [PermissionTypes.CRUD], request=request
+        )
+        return fork
 
     @classmethod
     def assert_embedder_change_allowed(

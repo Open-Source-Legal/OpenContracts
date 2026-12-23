@@ -151,6 +151,45 @@ that boundary's `seam_files` with the reason. The test also fails on a listed
 module that no longer imports the package, and, for Tabula Razer and Contract
 Data Model, on any importer that is not listed.
 
+### Vector stores hold no permission rules (tests only)
+
+**Rule.** Modules under `opencontractserver/llms/vector_stores/` rank rows.
+They do not decide who may see them. A store starts from
+`BaseService.filter_retrievable` (through `BaseVectorStore._retrievable`), or
+from `BaseService.filter_visible` for conversations and messages, and only
+narrows it.
+
+**What the scan rejects.** A direct manager on a scoped model
+(`Annotation.objects`, `Relationship.objects`, `Document.objects`,
+`Corpus.objects`, `Note.objects`, `Conversation.objects`,
+`ChatMessage.objects`), and any filter on `is_public`, `creator` or
+`creator_id`.
+
+**Why.** The package once held four hand-written copies of the rule (scoped
+search, global search, relationship search, block context). They drifted: one
+returned results of private analyses to visitors, and another never found the
+blocks built from parser output. The message store kept a fifth, narrower
+copy of the discussion rule.
+
+**Where it fires.**
+`opencontractserver/tests/architecture/test_retrieval_scope.py`.
+
+**Source of truth.**
+`opencontractserver/shared/architecture_audit.py::inline_retrieval_rules`.
+The rules are `retrieval.py` and `discussions.py` in
+`opencontractserver/shared/services/authorization/`.
+
+**How to fix a violation.** Change the rule there if the rule is wrong. Otherwise filter the queryset the store already has.
+
+### No table has the same index twice (tests only)
+
+Django already indexes foreign keys, `db_index` fields and unique constraints,
+so listing the same columns in `Meta.indexes` only slows down writes.
+`opencontractserver/tests/architecture/test_duplicate_indexes.py` reads the
+migrated schema and names both copies. Fix a failure by removing the
+`Meta.indexes` entry. An index with another order, condition or further columns
+is not a copy.
+
 ## Adding a new architecture invariant
 
 The Phase-6 invariant is the pattern. To add another:

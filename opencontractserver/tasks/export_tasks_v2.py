@@ -35,9 +35,10 @@ from celery import shared_task
 from opencontractserver.annotations.models import StructuralAnnotationSet
 from opencontractserver.constants.zip_export import get_export_spool_max_size_bytes
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import DocumentPath
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.tasks.export_tasks import finalize_export
+from opencontractserver.types import dicts
 from opencontractserver.types.dicts import (
     ChatMessageExport,
     ConversationExport,
@@ -233,9 +234,9 @@ def build_corpus_v2_zip(
     )
 
     # Active documents via DocumentPath
-    active_doc_paths = DocumentPath.objects.filter(
-        corpus=corpus, is_current=True, is_deleted=False
-    ).select_related("document")
+    active_doc_paths = readable_paths(user_for_visibility, corpus.pk).select_related(
+        "document"
+    )
 
     document_ids = [dp.document_id for dp in active_doc_paths]
     documents = [dp.document for dp in active_doc_paths]
@@ -381,7 +382,7 @@ def build_corpus_v2_zip(
     # top-level fields: the Readme.CAML Document rides in ``annotated_docs``
     # like every other Document, and revisions are version-tree siblings —
     # see spec §4.8 of the Canonical-CAML refactor.
-    metadata_schema_export = package_metadata_schema(corpus)
+    metadata_schema_export = package_metadata_schema(corpus, user=user_for_visibility)
 
     # ===== PART 10: Conversations (optional) =====
     conversations_export: list[ConversationExport] = []
@@ -439,7 +440,8 @@ def build_corpus_v2_zip(
     if include_action_trail and action_trail_export:
         export_data["action_trail"] = action_trail_export
 
-    json_str = json.dumps(export_data, indent=2) + "\n"
+    # Supply shared message fields and any missing span text on the wire.
+    json_str = json.dumps(dicts.normalize_archive(export_data), indent=2) + "\n"
     zip_file.writestr("data.json", json_str.encode("utf-8"))
     zip_file.close()
 

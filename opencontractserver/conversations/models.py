@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
 from django.db import models
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.constants.search import DIM_TO_FIELD_MAP
@@ -1023,7 +1023,6 @@ class MessageVote(BaseOCModel):
         )
         indexes = [
             models.Index(fields=["message", "vote_type"]),
-            models.Index(fields=["creator"]),
         ]
 
     message = models.ForeignKey(
@@ -1094,7 +1093,6 @@ class ConversationVote(BaseOCModel):
         )
         indexes = [
             models.Index(fields=["conversation", "vote_type"]),
-            models.Index(fields=["creator"]),
         ]
 
     conversation = models.ForeignKey(
@@ -1161,7 +1159,6 @@ class UserReputation(BaseOCModel):
             ("remove_userreputation", "delete userreputation"),
         )
         indexes = [
-            models.Index(fields=["user", "corpus"]),
             models.Index(fields=["reputation_score"]),
         ]
 
@@ -1251,10 +1248,6 @@ class CorpusModerator(BaseOCModel):
             ("update_corpusmoderator", "update corpusmoderator"),
             ("remove_corpusmoderator", "delete corpusmoderator"),
         )
-        indexes = [
-            models.Index(fields=["corpus", "user"]),
-            models.Index(fields=["user"]),
-        ]
 
     corpus = models.ForeignKey(
         Corpus,
@@ -1335,9 +1328,6 @@ class ModerationAction(BaseOCModel):
             ("read_moderationaction", "read moderationaction"),
         )
         indexes = [
-            models.Index(fields=["conversation"]),
-            models.Index(fields=["message"]),
-            models.Index(fields=["moderator"]),
             models.Index(fields=["action_type"]),
             models.Index(fields=["created_at"]),
         ]

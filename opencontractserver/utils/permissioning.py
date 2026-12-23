@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Permission
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction  # noqa: F401 - preserve the existing module alias
-from guardian.shortcuts import assign_perm, remove_perm
+from walls.shortcuts import assign_perms, remove_perm
 
 from opencontractserver.shared.grant_cache import (  # noqa: F401 - legacy import alias
     PermissionGrantCache as _InstancePermsCache,
@@ -76,7 +76,8 @@ def set_permissions_for_obj_to_user(
     Args:
         is_new: When True, skip the upfront ``remove_perm`` sweep — safe and
             correct on freshly-created objects (no prior permissions to clear).
-            Saves 7 DB ops per call. The default of False preserves the full
+            Saves 7 DB ops per call and leaves a single INSERT. The default
+            of False preserves the full
             replace semantics for sharing flows / permission downgrades that
             depend on prior perms being cleared (e.g. CRUD → READ-only).
             Ingest paths (``import_annotations``, ``corpus.add_document``,
@@ -86,8 +87,8 @@ def set_permissions_for_obj_to_user(
             in this process, even without a request. Both tiers discard reads
             from rolled-back transactions and savepoints.
 
-    Django membership/model-permission edits and Guardian admin forms share
-    this cache lifetime. Raw Guardian or through-table writes, caller-supplied
+    Django membership/model-permission edits and Walls admin forms share
+    this cache lifetime. Raw Walls or through-table writes, caller-supplied
     prefetch attributes, and creator/public fields retain explicit invalidation
     duties; see the permission guide.
     """
@@ -118,9 +119,29 @@ def set_permissions_for_obj_to_user(
             )
             for verb in VERBS.values():
                 remove_perm(f"{app_name}.{verb}_{model_name}", user, instance)
-        for action, verb in VERBS.items():
-            if action in requested:
-                assign_perm(f"{app_name}.{verb}_{model_name}", user, instance)
+        granted = [
+            f"{verb}_{model_name}"
+            for action, verb in VERBS.items()
+            if action in requested
+        ]
+        if granted:
+            # One INSERT for the whole set, whatever its size.
+            assign_perms(granted, user, instance)
+
+
+def copy_grants(source: django.db.models.Model, target: django.db.models.Model) -> None:
+    """Give a new ``target`` every user and group grant that ``source`` has."""
+    for holder in ("user", "group"):
+        accessor = f"{source._meta.model_name}{holder}objectpermission_set"
+        grants = getattr(target, accessor)
+        grants.bulk_create(
+            grants.model(
+                content_object=target,
+                permission_id=grant.permission_id,
+                **{f"{holder}_id": getattr(grant, f"{holder}_id")},
+            )
+            for grant in getattr(source, accessor).all()
+        )
 
 
 def get_users_group_ids(user_instance: UserModel) -> list[str | int]:
@@ -135,9 +156,9 @@ def get_permission_id_to_name_map_for_model(
     instance: django.db.models.Model,
 ) -> dict[int, str]:
     """
-    Constantly ran into issues with Django Guardian's helper methods, but working with the database directly I can get
-    what I want... namely for each of the permission types that were created in the various models' Meta fields,
-    the permission ids, which we can then get on a given object and map back to the permission names for that obj.
+    Map each permission id defined for the instance's model to its codename,
+    read straight from the database. Object-permission rows carry the
+    permission id, so this turns them back into codenames.
     """
 
     model_name = instance._meta.model_name
@@ -157,7 +178,7 @@ def get_users_permissions_for_obj(
     instance: django.db.models.Model,
     include_group_permissions: bool = True,
 ) -> set[str]:
-    """Return the set of guardian permission codenames the user has on
+    """Return the set of object-permission codenames the user has on
     ``instance``.
 
     Tier 1 of issue #1640's caching strategy: results are memoized on the
@@ -165,7 +186,7 @@ def get_users_permissions_for_obj(
     ``(user_id, include_group_permissions_bool)``. Cache lifetime equals
     the instance lifetime; ``set_permissions_for_obj_to_user`` clears
     matching entries when a grant changes. ``refresh_from_db`` does NOT
-    clear the cache — callers that mutate guardian rows out-of-band and
+    clear the cache — callers that mutate object-permission rows out-of-band and
     reuse the same Python object must drop the attribute manually.
 
     ``include_group_permissions`` defaults to ``True`` — same as
@@ -183,23 +204,23 @@ def get_users_permissions_for_obj(
     app_label = instance._meta.app_label
     logger.debug(f"get_users_permissions_for_obj - App name: {app_label}")
 
-    # Check if the model has django-guardian permission tables
+    # Check if the model has Django Walls permission tables
     # Some models (like AnnotationLabel) use creator-based permissions instead.
     #
     # Tier 1 safety on this branch: ``set_permissions_for_obj_to_user`` is
     # effectively a no-op on creator-based models — its only side-effect is
-    # ``assign_perm`` / ``remove_perm``, both of which mutate guardian
+    # ``assign_perm`` / ``remove_perm``, both of which mutate object-permission
     # tables that don't exist for these models. The cached value therefore
     # cannot go stale from the documented mutation path. The only ways for
     # it to drift are (a) re-parenting the instance (changing ``creator_id``)
     # or (b) toggling ``is_public`` — both rare, both already require the
     # caller to ``refresh_from_db`` and follow the same manual-``delattr``
-    # contract that guardian-backed models honour.
+    # contract that object-permission-backed models honour.
     if not hasattr(instance, f"{model_name}userobjectpermission_set"):
         logger.debug(
-            f"Model {model_name} does not have guardian permissions, using creator-based permissions"
+            f"Model {model_name} has no object-permission tables, using creator-based permissions"
         )
-        # For models without guardian permissions, use creator-based permissions
+        # For models without object permissions, use creator-based permissions
         model_permissions_for_user: set[str] = set()
 
         # Superusers are computed like any other user (scoped admin access,
@@ -220,13 +241,13 @@ def get_users_permissions_for_obj(
         logger.debug(f"Creator-based permissions: {model_permissions_for_user}")
         return model_permissions_for_user
 
-    # Superusers are computed like any other user on guardian-enabled models
+    # Superusers are computed like any other user on object-permission-enabled models
     # too (scoped admin access, 2026-05) — no blanket grant of the full
     # create/read/update/remove/comment/publish/permission set. Admins resolve
-    # their real guardian grants through the prefetch / guardian path below.
+    # their real object-permission grants through the prefetch / object-permission path below.
 
-    # Fast path: consume per-user guardian prefetches if attached. Missing attr
-    # (different user, or no prefetch) falls through to the guardian path below.
+    # Fast path: consume per-user object-permission prefetches if attached. Missing attr
+    # (different user, or no prefetch) falls through to the object-permission path below.
     prefetched_user_perms = permission_prefetch(instance, user.id)
     if prefetched_user_perms is not None:
         model_permissions_for_user = {

@@ -4,7 +4,7 @@
 >
 > **Structural items.** The shared `can_access_row` policy protects structural annotations and relationships from writes, with an explicit repair exception for superusers.
 
-> **🛡️ ADMIN (SUPERUSER) ACCESS MODEL (scoped admin access, 2026-05)**: A superuser is authorized over **user data** (corpuses, documents, annotations, relationships, notes, conversations, analyses, extracts, datacells, folders, feedback, profiles, badge awards, agents, …) **exactly like a normal user** — there is **no blanket bypass**. With no grants, an admin sees only public + own + explicitly-shared rows and is denied writes on private data it does not own. The blanket `if user.is_superuser: return all()/True` short-circuits were removed from every visibility manager / queryset / `user_can` / permission-enumeration / query-optimizer path. **Three things are retained for superusers:** (1) the **structural-write break-glass** above; (2) **moderation** of conversations/threads (`Conversation.can_moderate` / `Corpus.user_can_moderate` — the directory accepts any moderator assignment, while delegated actions need a matching power); and (3) **admin-only configuration/restriction gates** enforced in mutations/services — e.g. `PipelineSettings`, `Badge` and `CorpusCategory` management, "create global agents", "make analyses public", worker-upload provisioning, and **triggering reference-enrichment / authority-crawl analyses on any *readable* corpus** (the superuser-gated admin enrichment runner: `AnalysisLifecycleService.start_document_analysis(..., require_corpus_update=True)` exempts superusers from the corpus-`UPDATE` requirement so an admin can run/seed enrichment + the authority-crawl frontier on corpora they can see without owning them — but the exemption is scoped to write-trigger only; superusers are **not** exempt from the READ visibility check, so a private corpus they cannot see stays unreachable). The legitimate **break-glass for inspecting/repairing arbitrary user data is the Django admin site** (`is_staff`), which uses unfiltered ORM and is unaffected by these manager changes. (Follow-up: an explicit, audited support/impersonation mechanism may be added later.)
+> **🛡️ ADMIN (SUPERUSER) ACCESS MODEL (scoped admin access, 2026-05)**: A superuser is authorized over **user data** (corpuses, documents, annotations, relationships, notes, conversations, analyses, extracts, datacells, folders, feedback, profiles, badge awards, agents, …) **exactly like a normal user** — there is **no blanket bypass**. With no grants, an admin sees only public + own + explicitly-shared rows and is denied writes on private data it does not own. The blanket `if user.is_superuser: return all()/True` short-circuits were removed from every visibility manager / queryset / `user_can` / permission-enumeration / query-optimizer path. **Three things are retained for superusers:** (1) the **structural-write break-glass** above; (2) **moderation** of conversations/threads (`Conversation.can_moderate` / `Corpus.user_can_moderate` — the directory accepts any moderator assignment, while delegated actions need a matching power); and (3) **admin-only configuration/restriction gates** enforced in mutations/services — e.g. `PipelineSettings`, `Badge` and `CorpusCategory` management, "create global agents", "make analyses public", worker-upload provisioning, and **triggering reference-enrichment / authority-crawl analyses on any *readable* corpus** (the superuser-gated admin enrichment runner: `AnalysisLifecycleService.start_document_analysis` exempts superusers from the corpus-`UPDATE` requirement so an admin can run/seed enrichment + the authority-crawl frontier on corpora they can see without owning them — but the exemption is scoped to write-trigger only; superusers are **not** exempt from the READ visibility check, so a private corpus they cannot see stays unreachable). The legitimate **break-glass for inspecting/repairing arbitrary user data is the Django admin site** (`is_staff`), which uses unfiltered ORM and is unaffected by these manager changes. (Follow-up: an explicit, audited support/impersonation mechanism may be added later.)
 >
 > **Permanent document deletion (escape hatch):** `DocumentLifecycleService.permanently_delete_document` and empty-trash now gate on `corpus.user_can(user, DELETE)` computed like a normal user — there is **no superuser override**. An admin who must purge orphaned/malicious documents they do not own has two paths: (1) grant themselves `DELETE` on the owning corpus (the ordinary permission flow), after which the app-level operation succeeds; or (2) use the Django admin site's unfiltered ORM for direct deletion. Both no-grant-denied and granted-success cases are pinned by `opencontractserver/tests/test_permanent_deletion.py::TestPermanentDeletionPermissions::test_permanent_delete_requires_delete_permission_computed_like_normal_user`.
 
@@ -18,7 +18,9 @@
 
 > **Anonymous access** follows public READ. A public corpus supplies READ for its current members in that corpus. Standalone documents need their own public flag. Anonymous global annotation browse is structural-only. Extracts and personal chats remain unavailable.
 
-> **🟣 USER PROFILE PRIVACY**: User profiles have privacy controls via `is_profile_public`. Private profiles are visible only to users who share corpus membership with > READ permission. Profile import/export connections also apply each transfer model's existing READ rule (`config/graphql/user_types.py::_filter_visible_transfers`); profile visibility alone does not grant access to private transfers. The two transfer models differ: `UserExport` has guardian object-permission tables, so an explicit READ grant admits a viewer; `UserImport` has none, so only the creator and `is_public=True` rows are visible and a guardian grant on an import is a no-op. See `UserService` in `opencontractserver/users/services/user_service.py`.
+> **🧱 ETHICAL WALLS**: an ethical wall takes access away and overrides every rule in this guide (creator, public flag, direct and group grants). Walls are off unless `WALLS_ENFORCE_WALLS` is set. See [`ethical_walls.md`](ethical_walls.md). Explicit grants are stored and managed by Django Walls, the first-party replacement for django-guardian ([`django_walls.md`](django_walls.md)).
+
+> **🟣 USER PROFILE PRIVACY**: User profiles have privacy controls via `is_profile_public`. Private profiles are visible only to users who share corpus membership with > READ permission. Profile import/export connections also apply each transfer model's existing READ rule (`config/graphql/user_types.py::_filter_visible_transfers`); profile visibility alone does not grant access to private transfers. The two transfer models differ: `UserExport` has object-permission tables, so an explicit READ grant admits a viewer; `UserImport` has none, so only the creator and `is_public=True` rows are visible and an explicit grant on an import is a no-op. See `UserService` in `opencontractserver/users/services/user_service.py`.
 
 > **🟣 BADGE VISIBILITY**: Badge awards follow the recipient's profile privacy rules. Badges are visible if the recipient's profile is visible, or for corpus-specific badges, if the user has access to that corpus. See `BadgeService` in `opencontractserver/badges/services/badge_service.py`.
 
@@ -33,6 +35,7 @@ Start with an app service or `BaseService`. Read lookups return the same result 
 | Which documents are in scope? Can the corpus be published or its files changed? | [corpuses.py](../../opencontractserver/shared/services/authorization/corpuses.py) |
 | What does a document grant to its annotations, relationships, notes and metadata? | [annotations.py](../../opencontractserver/shared/services/authorization/annotations.py) |
 | Does a separate analysis or extract allow this result? | [sources.py](../../opencontractserver/shared/services/authorization/sources.py) |
+| What may a search return? | [retrieval.py](../../opencontractserver/shared/services/authorization/retrieval.py) |
 | Which discussions, messages and moderation actions are allowed? | [discussions.py](../../opencontractserver/shared/services/authorization/discussions.py) |
 | Which private resources may be mentioned? | [mentions.py](../../opencontractserver/shared/services/authorization/mentions.py) |
 | Who sees profiles, notifications, agents, reports and assignments? | [discovery.py](../../opencontractserver/shared/services/authorization/discovery.py) |
@@ -51,7 +54,7 @@ Research kickoff and worker execution share the active-requester, corpus READ, a
 | **Structural Items** | Could be modified by owners | **READ-ONLY except for superusers** | Critical security |
 | **Document scope** | Independent grants for every view | Current members inherit corpus READ in context | Standalone access and write checks stay independent |
 | **Database Queries** | Per-row permission checks | Parent checks plus source subqueries | Query count stays bounded as the page grows |
-| **Permission Storage** | `annotationuserobjectpermission` table | Not consulted — computed at runtime (the guardian tables still exist in the schema but play no part in annotation visibility) | Simpler permission model |
+| **Permission Storage** | `annotationuserobjectpermission` table | Not consulted — computed at runtime (the object-permission tables still exist in the schema but play no part in annotation visibility) | Simpler permission model |
 | **Permission Uniformity** | Each annotation/relationship different | All same in document | Predictable behavior |
 | **Analysis Privacy** | All annotations visible with doc+corpus perms | Annotations created by analysis are private | Enhanced privacy control |
 | **Extract Privacy** | All annotations visible with doc+corpus perms | Annotations created by extract are private | Enhanced privacy control |
@@ -429,13 +432,13 @@ The two are pinned to agree for READ by the invariant suite (`test_authorization
 | **UserBadge** | Privacy-filtered | Recipient's profile privacy | Corpus membership | Follows recipient's `is_profile_public` |
 | **User** | Privacy-controlled | `is_profile_public` | Corpus membership | Private users visible via shared corpus with > READ |
 | **Note** | Inherited (Doc+Corpus) | Document + corpus visibility | Creator / explicit grants | `NoteManager.user_can` / `NoteQuerySet.visible_to_user` (MIN of doc+corpus) |
-| **UserFeedback** | Inherited (Annotation) for READ | Commented annotation visibility | Creator / `is_public` / guardian on the row | READ inherits from the annotation; writes are creator/explicit-grant only (`UserFeedbackManager`) |
+| **UserFeedback** | Inherited (Annotation) for READ | Commented annotation visibility | Creator / `is_public` / explicit grant on the row | READ inherits from the annotation; writes are creator/explicit-grant only (`UserFeedbackManager`) |
 | **Embedding** | Inherited (parent object) | Parent document/annotation/note visibility | — | `EmbeddingManager` (`opencontractserver/shared/Managers.py`) |
-| **CorpusAction** | Direct (generic) | Creator / `is_public` / guardian | — | Generic `visible_to_user`; listed per-corpus by `DocumentActionsService` |
-| **CorpusGroup** | Direct (`BaseOCModel`) | Creator / `is_public` / guardian | Member corpora + bound agent re-gated per viewer | Membership resolved at **call time**, never snapshotted; `Effective member set = MIN(group READ, corpus READ)` |
-| **Notification** | Recipient-only | `recipient == user` | — | Simple ownership — no guardian tables, does NOT use `AnnotatePermissionsForReadMixin` |
-| **UserExport** | Direct (`BaseOCModel`) | Creator / `is_public` / guardian | — | Bare `BaseVisibilityManager`; profile connections intersect by `pk` (`_filter_visible_transfers`) because the manager's plain `QuerySet` has no `visible_to_user` |
-| **UserImport** | Direct (`BaseOCModel`), creator/public only | Creator / `is_public` | — | Same manager, but **no guardian object-permission tables** — an explicit READ grant is a silent no-op |
+| **CorpusAction** | Direct (generic) | Creator / `is_public` / explicit grant | — | Generic `visible_to_user`; listed per-corpus by `DocumentActionsService` |
+| **CorpusGroup** | Direct (`BaseOCModel`) | Creator / `is_public` / explicit grant | Member corpora + bound agent re-gated per viewer | Membership resolved at **call time**, never snapshotted; `Effective member set = MIN(group READ, corpus READ)` |
+| **Notification** | Recipient-only | `recipient == user` | — | Simple ownership — no object-permission tables, does NOT use `AnnotatePermissionsForReadMixin` |
+| **UserExport** | Direct (`BaseOCModel`) | Creator / `is_public` / explicit grant | — | Bare `BaseVisibilityManager`; profile connections intersect by `pk` (`_filter_visible_transfers`) because the manager's plain `QuerySet` has no `visible_to_user` |
+| **UserImport** | Direct (`BaseOCModel`), creator/public only | Creator / `is_public` | — | Same manager, but **no object-permission tables** — an explicit READ grant is a silent no-op |
 
 ### Detailed Permission Formulas
 
@@ -454,12 +457,22 @@ PostgreSQL enforces Rule I1 with `one_corpus_per_document`. All paths for a docu
 
 **Before applying documents migration 0047**, run `python manage.py check_document_isolation` on the target database. It reads paths and reports document IDs and corpus IDs. A nonzero result requires operator review. The migration repeats the check and stops on conflicts without altering any records. Resolve each conflict with the data owners, preserve history, then rerun the check. PostgreSQL must allow installing `btree_gist` or have it installed already. Schedule the migration for a maintenance window on large tables because PostgreSQL builds and validates the exclusion index under a table lock.
 
-Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public. A private transition preserves any legacy document still in a public corpus.
+Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public.
+
+Closing a corpus also closes the earlier versions, trash, extracts and analyses in it, and preserves any legacy document still in a public corpus. Label sets, fieldsets and analyzers keep their flag, because other corpuses can use them. So do annotations and relationships: no access rule reads their flag, access comes from the document, the corpus and the analysis or extract that made them. Publishing the corpus again opens its current documents only; earlier versions stay private.
+
+A document moved to the trash of a public corpus becomes private, and public again when it is restored. `python manage.py reconcile_corpus_visibility` lists rows that earlier releases left public, and closes them with `--apply`. Its docstring says what it can't tell apart.
 
 **Implementation**:
-- `Corpus._propagate_public_status_to_documents()` in `opencontractserver/corpuses/models.py`
-- `import_document()` in `opencontractserver/documents/versioning.py` sets `is_public=corpus.is_public`
+- `CorpusVisibilityService` in `opencontractserver/corpuses/services/visibility.py`, called by `Corpus.save()`
+- `import_document()` in `opencontractserver/documents/versioning.py` starts a version with the corpus's visibility
 - `Corpus.add_document()` sets `is_public=self.is_public or source_doc.is_public`
+
+#### New Versions of a Document
+
+Uploading over a path and restoring an earlier version both replace the document there. Either takes UPDATE on the corpus and on the document being replaced (`authorization/corpuses.py::can_replace_document`). The creator of the first version may always replace it, given UPDATE on the corpus. Restoring also takes READ on the version being restored.
+
+The new version belongs to the creator of the first version and keeps the grants of the document it replaces. It is public only if its corpus is, or if the upload asks for it. The person who added it is recorded on its path. Version history shows them (`DocumentVersionService.get_contributors`), and it counts against their usage cap (`DocumentService.uploaded_by`). An upload that only names a file gets a path of its own when that name belongs to a document the uploader may not replace, and the next one with the same title updates that document. An explicit path is refused instead.
 
 #### DocumentRelationship (Inherited Permissions)
 
@@ -493,7 +506,7 @@ DELETE Check:
 
 **Key characteristics:**
 - DocumentRelationship connects two Document objects (not annotations)
-- NO individual guardian permissions - inherits from source_doc + target_doc + corpus
+- NO individual object permissions - inherits from source_doc + target_doc + corpus
 - Types: `RELATIONSHIP` (labeled semantic link) or `NOTES` (free-form notes between docs)
 - Permission model matches annotation Relationship for consistency
 - Anonymous readers can see active endpoints in a public corpus. Standalone endpoints must be public.
@@ -528,6 +541,8 @@ Can See Content = can_see_object AND can_read_document_in_context
 ```
 
 Extract filters and summaries require READ on the extract and on its parent corpus when present. A denied or missing extract produces no rows, labels, page numbers or counts.
+
+Running an analyzer over a corpus takes UPDATE on it. Superusers can run one on any corpus they can read. Results of a run on a standalone document are private to the analysis, and the passages an extract cites are private to the extract. An analyzer's callback token works once, and results count only for the documents that were submitted (`Analysis.redeem_callback_token`, `import_annotations_from_analysis`).
 
 #### Metadata (Datacell) - Corpus-Primary Model
 
@@ -568,7 +583,7 @@ Visibility Check:
   # Superusers are computed like a normal user (no is_superuser disjunct) —
   # scoped admin access, 2026-05.
   can_see = is_creator
-            OR has_explicit_guardian_permission (read_conversation)
+            OR has_explicit_object_permission (read_conversation)
             OR is_public
 
 Note: CHAT type does NOT inherit visibility from corpus/document context.
@@ -590,7 +605,7 @@ Context Inheritance (AND logic when both set):
     can_see = user can READ corpus AND user can READ document
 ```
 
-##### Moderation (Applies to Both Types)
+##### Moderation
 ```
 Moderation Check:
   # Moderation is a RETAINED admin capability — superusers keep can_moderate
@@ -598,9 +613,9 @@ Moderation Check:
   # data *visibility*, which is computed normally for superusers above.
   can_moderate = is_superuser
                  OR is_conversation_creator
-                 OR corpus.creator == user
-                 OR document.creator == user
-                 OR user is CorpusModerator with permissions
+                 OR (is_thread AND (corpus.creator == user
+                                    OR document.creator == user
+                                    OR user is CorpusModerator with permissions))
 ```
 
 ##### Key Differences Summary
@@ -652,7 +667,7 @@ assert thread_msg in visible_to_alice
 
 A `CorpusGroup` bundles several corpora so an agent can retrieve across all of
 them at once (`search_across_corpora`, issue #2056). The group is an ordinary
-`BaseOCModel` — creator / `is_public` / guardian — but its **membership is not a
+`BaseOCModel` — creator / `is_public` / explicit grant — but its **membership is not a
 permission grant**:
 
 ```
@@ -712,6 +727,58 @@ service both run before the filterset in
 `config/graphql/core/relay.py::resolve_django_connection`. There is no superuser
 gate and no instance-wide listing, consistent with the Admin Access Model banner.
 
+#### Agent memory (shared and personal)
+
+```
+Shared memory   = one per corpus.
+                  Read: corpus READ, over MCP as well, and every agent on the
+                  corpus.
+                  Write: corpus CRUD, in the Memory tab or through the memory
+                  tool. In a chat the person approves each insight.
+Personal memory = one row per (user, corpus).
+                  Read: that user, the agent in their own private chat, and an
+                  MCP client signed in as them.
+                  Write: that user, and curation of chats only they wrote in.
+History         = every change to a memory. Read: whoever may write that memory.
+```
+
+`CorpusMemoryService` (`opencontractserver/agents/services/corpus_memory_service.py`)
+holds these rules for people. A user must be able to read the corpus to see or
+edit their personal memory of it, and no API argument names another user's.
+Every write goes through `agents/memory.py::write_memory`, which records a
+`CorpusMemoryRevision`: the author, whether an agent wrote it for them, and the
+lines removed and added. The history shows removed text, so readers of shared
+memory who cannot edit it do not see its history.
+
+A chat is distilled into its owner's personal memory and never into shared
+memory, so one reader's conversation cannot reach, or steer, another reader's
+agent. A chat that anyone else has written in is not distilled at all.
+
+Personal memory goes only where nobody else reads the reply. A server-side agent
+receives it when the interactive chat asks for it and the conversation is a
+chat the user created that is neither public nor shared
+(`ConversationService.is_private_chat_of`). Agents that act for a user but
+publish their output (corpus actions, thread replies, research reports) never
+receive it, and none of their tools return it.
+
+An MCP client is the user's own agent, so `get_my_corpus_notes` gives it the
+personal memory of the user whose bearer token it presents, while that user can
+read the corpus. The handshake never carries it. The client is told not to repeat
+it where others can read. An anonymous caller receives the shared memory of a
+public corpus and nothing else. See
+[Corpus memory](../mcp/README.md#corpus-memory) and
+`opencontractserver/mcp/tests/test_corpus_memory.py`.
+
+Neither memory is a corpus document: neither is listed, searched or exported
+with the corpus. Corpus READ gives access to shared memory through
+`CorpusMemoryService`, not through the document that stores it. Both are
+deleted with the corpus, and personal memory with the user. The Django admin
+shows staff that a personal memory exists and lets them delete it, along with
+its history; it neither shows nor edits the text. A user who has lost READ on
+the corpus gains no new memory of it. See
+`opencontractserver/tests/test_per_user_corpus_memory.py` and
+`opencontractserver/tests/test_corpus_memory_api.py`.
+
 ### Anonymous User Access Summary
 
 | Object Type | Can Read? | Conditions |
@@ -758,9 +825,9 @@ there are no inline permission checks:
 | Reply to message | READ on conversation | `ReplyToMessageMutation` → `BaseService.require_permission` |
 | Vote on message/thread | READ on conversation | Visibility-based (`BaseService.get_or_none` in `voting_mutations.py`) |
 | Save message to My Documents | READ on conversation | Visibility-based (`SaveMessageToWorkspaceMutation` → `BaseService.filter_visible`). Copies a message you can already read into **your own** personal corpus, so it is strictly weaker than editing; the author never gains access to the saver's private copy. |
-| Edit own message | Creator OR moderator | `UpdateMessage` → `BaseService.filter_visible` + `BaseService.user_has` |
+| Edit message | READ on conversation, and message creator, thread creator, or owner of the thread's corpus or document. Superusers need no READ. | `UpdateMessage` → `ConversationService.get_message_for_edit` |
 | Delete own message | Creator OR moderator | `DeleteMessage` → `get_for_user_or_none(ChatMessage, …)` + `BaseService.user_has` |
-| Moderate thread (lock/pin/delete) | See below | `conversation.can_moderate(user, action)` |
+| Moderate thread (lock/pin/delete) | See below | `ConversationService.moderate` → `conversation.can_moderate(user, action)` |
 
 **Moderator Access:**
 A user can moderate a thread if any of the following are true (`Conversation.can_moderate`, `opencontractserver/conversations/models.py`):
@@ -769,6 +836,8 @@ A user can moderate a thread if any of the following are true (`Conversation.can
 - User owns the corpus (`chat_with_corpus.creator == user`)
 - User owns the document (`chat_with_document.creator == user`)
 - User is a `CorpusModerator` for the corpus with the specific power required for the action
+
+The last three apply to threads only. A chat about a corpus or document is its creator's. Moderating a thread is not a way to read it: a moderator without READ gets the outcome, not the thread. Notifications and agent replies go to active participants who can read the thread at that moment (`ConversationService.filter_readers`). An agent reply also needs READ on the thread's corpus and document.
 
 Lock and unlock require `lock_threads`. Pin and unpin require `pin_threads`. Removing or restoring threads and messages requires the corresponding `delete_threads` or `delete_messages` power. Rollback checks the inverse action. There is no delegated edit-message power. An assignment with a nonempty powers list can view thread history. An empty assignment still appears in the corpus directory.
 
@@ -1039,7 +1108,7 @@ class Annotation(BaseOCModel):
     created_by_extract = ForeignKey(
         'extracts.Extract',
         null=True, blank=True,
-        on_delete=SET_NULL,
+        on_delete=CASCADE,
         related_name='created_annotations',
         help_text='If set, this annotation is private to the extract that created it'
     )
@@ -1062,12 +1131,12 @@ path that applies the privacy gate (`AnnotationQuerySet.visible_to_user`,
 `AnnotationService.get_document_annotations` / `get_corpus_annotations`,
 `RelationshipManager.visible_to_user`, and
 `RelationshipService.get_document_relationships`). The builders honour
-**user- and group-level** guardian grants — matching `user_can`'s privacy
+**user- and group-level** explicit grants — matching `user_can`'s privacy
 recursion, which resolves group grants by default — and encode the
 anonymous rules (public analyses only; extracts never).
 
 **Performance note:** each privacy gate embeds the visible-analysis and
-visible-extract subqueries, including user- and group-level guardian grant
+visible-extract subqueries, including user- and group-level explicit grant
 lookups. The concrete Guardian tables already carry unique B-tree indexes on
 `(user, permission, content_object)` / `(group, permission, content_object)`;
 the 2026-06 audit also adds hot-path companion indexes on
@@ -1193,6 +1262,9 @@ User profiles have a `is_profile_public` boolean field that controls visibility:
 3. **Private Profiles** (`is_profile_public=False`): Only visible via corpus membership with > READ permission
 4. **Inactive Users** (`is_active=False`): Never visible through the app (incl. to superusers, scoped admin access 2026-05) — reachable only via the Django admin site
 5. **Anonymous Users**: Can only see public profiles
+
+Attribution (`creator`, `createdBy`) identifies the user by display name and slug. Their remaining profile fields follow the rules above, and staff flags and preferences are shown to the user themselves only (`config/graphql/user_types.py`).
+
 6. **Superusers (scoped admin access, 2026-05)**: computed like a normal user — they see private profiles ONLY via the same shared-corpus-membership rule as anyone else; there is **no** `UserProfileManager` superuser bypass. Admin/moderation surfaces that legitimately need to reach a private-profile user (e.g. badge awarding) **authorize the action first and then resolve the target with a direct, unfiltered lookup** (`User.objects.filter(pk=..., is_active=True)`) rather than relying on profile visibility. Auditing arbitrary profiles is done via the Django admin site.
 
 **Corpus Membership Visibility:**
@@ -1357,7 +1429,7 @@ if corpus_id and not corpus.user_can(user, PermissionTypes.READ, request=request
 ```
 
 `user_can` grants READ if the object is public, the user is the creator, or
-the user holds an explicit guardian grant (user- or group-level). Superusers
+the user holds an explicit grant (user- or group-level). Superusers
 are computed exactly like a normal user.
 
 ### Integration with Other Optimizers
@@ -2338,40 +2410,7 @@ The permission system operates at three layers:
 
 **Location**: `config/websocket/consumers/unified_agent_conversation.py`
 
-The `UnifiedAgentConsumer` validates user permissions **before** accepting the WebSocket connection:
-
-```python
-# In UnifiedAgentConsumer._validate_resource_permissions()
-# (called from connect(); config/websocket/consumers/unified_agent_conversation.py)
-
-# For corpus context
-if self.corpus_id:
-    self.corpus = await Corpus.objects.aget(id=self.corpus_id)
-    if is_authenticated:
-        has_perm = await database_sync_to_async(
-            self.corpus.user_can
-        )(user, PermissionTypes.READ)
-        if not has_perm:
-            await self.close(code=4003)
-            return
-    elif not self.corpus.is_public:
-        await self.close(code=4003)
-        return
-
-# For document context
-if self.document_id:
-    self.document = await Document.objects.aget(id=self.document_id)
-    if is_authenticated:
-        has_perm = await database_sync_to_async(
-            self.document.user_can
-        )(user, PermissionTypes.READ)
-        if not has_perm:
-            await self.close(code=4003)
-            return
-    elif not self.document.is_public:
-        await self.close(code=4003)
-        return
-```
+`UnifiedAgentConsumer._validate_resource_permissions` checks READ on the corpus, the document and the conversation before it accepts the connection. `AuthHandshakeMixin` (`config/websocket/auth_handshake.py`) repeats the check for every client frame and periodically, so losing access closes the socket (4003).
 
 **Key Rules:**
 - **Authenticated users**: Must have READ permission on corpus/document
@@ -2473,7 +2512,7 @@ async def _check_user_permissions(ctx: RunContext[PydanticAIDependencies]) -> No
         return
 
     # Authenticated user - uses visible_to_user() which properly handles
-    # creator access, public status, and guardian permissions
+    # creator access, public status, and object permissions
     user = await User.objects.aget(pk=user_id)
 
     if document_id:
@@ -2527,80 +2566,82 @@ if not obj.user_can(user, PermissionTypes.UPDATE):
 ```
 
 Notes:
-- `obj.user_can(user, perm)` honours creator status uniformly (Phase A): a creator who never received an explicit guardian grant still passes, matching the read-side `visible_to_user` filter. Migrated tool sites (`image_tools.py`, `extracts_and_analyzers.py`, `memory.py`, `caml_article.py`) rely on this — do not re-add bare `creator_id == user.pk` OR-branches.
+- `obj.user_can(user, perm)` honours creator status uniformly (Phase A): a creator who never received an explicit grant still passes, matching the read-side `visible_to_user` filter. Migrated tool sites (`image_tools.py`, `extracts_and_analyzers.py`, `memory.py`, `caml_article.py`) rely on this — do not re-add bare `creator_id == user.pk` OR-branches.
 - `user_can` defaults to `include_group_permissions=True`; users holding a permission via a group pass the gate.
 - Agent tools run without a GraphQL request in scope, so omit the `request=` kwarg — they degrade gracefully to Tier-1 instance caching (see [the two-tier cache](#two-tier-permission-cache)).
 - All production agent tools are async; call `database_sync_to_async(obj.user_can)(user, perm)` from async tool bodies.
 
-### 4. Vector Search Permission Layer
+### 4. Retrieval scope: what a search may return
 
-**Locations**:
-- GraphQL: `resolve_semantic_search` in `config/graphql/search_queries.py`
-- Vector Store: `opencontractserver/llms/vector_stores/core_vector_stores.py`
+One rule decides which annotations and relationships any search may return:
+[`authorization/retrieval.py`](../../opencontractserver/shared/services/authorization/retrieval.py),
+reached through `BaseService.filter_retrievable(Model, user, corpus_id=, document_id=)`.
+A search finds what its caller can already list, and nothing else.
 
-The vector search system implements its own permission layer to ensure users can only search annotations they have access to.
+| Where the search runs | What it finds | In plain words |
+|---|---|---|
+| Inside a **corpus** | What the corpus view lists | Corpus READ covers every live document of that corpus and the rows on it. The document needs no grant of its own. |
+| Outside a corpus (one document, or everywhere) | What the cross-corpus listing shows | A document needs its own grant, unless the row belongs to a readable corpus that the document is a live member of. Visitors get parser output only. |
+| Anywhere | Only rows whose **source** is visible | Results of a private analysis or extract stay private, even when the row is flagged public. |
 
-#### GraphQL `semantic_search` Query
+Nothing depends on who wrote a row or on its `is_public` flag. Nothing comes
+from the trash, a superseded version or a corpus the document never joined.
 
-The `semantic_search` query validates document/corpus access before creating the vector store:
+A missing object and a forbidden object both produce an empty result. GraphQL
+checks corpus visibility before selecting its embedder or sending query text.
+Global and document-only searches keep standalone files. Once a file has path
+history, it needs a live path unless the caller explicitly requests history.
+A shared block bound to a corpus needs a readable copy in that same corpus.
+Block links and citations choose the same eligible copy by slug and primary
+key. Block context includes only visible endpoint IDs and text and requires a
+visible source.
 
-```python
-# Defense-in-depth check at GraphQL layer (config/graphql/search_queries.py).
-# Inline visible_to_user is forbidden in config/graphql/ (E001) — the
-# resolver goes through BaseService:
-if document_pk:
-    if not BaseService.filter_visible(Document, user, request=info.context).filter(id=document_pk).exists():
-        return []  # IDOR-safe: same response for not found vs. no permission
+**Search and listing agree, and tests hold them together.**
+`test_search_in_the_room_finds_exactly_what_the_room_lists` compares a corpus
+search with `AnnotationService.get_corpus_annotations` for every kind of
+reader, and `SearchNeverFindsMoreThanAListShows` checks each scope against the
+listing of the same scope. Search can still return less than a listing: it
+skips superseded versions and the trash unless history is requested.
 
-if corpus_pk:
-    if not BaseService.filter_visible(Corpus, user, request=info.context).filter(id=corpus_pk).exists():
-        return []  # IDOR-safe: same response for not found vs. no permission
-```
+**Who uses it.** Stores hold no permission rules. They narrow the scope by
+relevance (text, modality, label) and rank it.
 
-#### CoreAnnotationVectorStore Permission Check
+| Surface | Entry point |
+|---|---|
+| Agent `similarity_search`, extract cells, CAML review, cross-corpus tool | `CoreAnnotationVectorStore` |
+| GraphQL `semanticSearch` (scoped and global) | `CoreAnnotationVectorStore`, `global_search` |
+| GraphQL `semanticSearchRelationships`, MCP block search | `CoreRelationshipVectorStore` |
+| Block context on a hit, citation evidence | `_attach_block_context_sync`, `evidence.structural_sources` |
 
-The `CoreAnnotationVectorStore` class performs its own permission verification in `_build_base_queryset()`:
+**Discussions follow their own listing rule.** `searchConversations`,
+`searchMessages` and the agent's conversation search rank
+`BaseService.filter_visible(Conversation | ChatMessage, user)`, the rule in
+[`authorization/discussions.py`](../../opencontractserver/shared/services/authorization/discussions.py)
+that the discussion views read. A private chat never opens through its corpus
+or document, a removed message is never found, and an author can always find
+what they wrote. `DiscussionSearchFindsWhatDiscussionsList` compares the
+search with the listing for every kind of reader.
 
-```python
-# From core_vector_stores.py:_build_base_queryset()
+These surfaces list rather than search, and stay on the listing rule:
+MCP passage search and `list_*` tools, deep-research `find_citable_passages`
+(`AnnotationService.get_corpus_annotations`), and GraphQL `discover*` and
+mention search (`filter_visible`).
 
-# Verify user has access to document
-if self.document_id is not None:
-    has_access = Document.objects.visible_to_user(user).filter(id=self.document_id).exists()
-    if not has_access:
-        return Annotation.objects.none()  # IDOR-safe
+**Notes** have their own readers (`authorization/annotations.py::readable_notes`).
+The agent note tools read them through `BaseService.filter_visible(Note, user)`
+with the acting user bound by the tool factory, so a visitor gets published
+notes only (`llms/tools/core_tools/notes.py::_readable_notes`).
 
-# Verify user has access to corpus
-if self.corpus_id is not None:
-    has_access = Corpus.objects.visible_to_user(user).filter(id=self.corpus_id).exists()
-    if not has_access:
-        return Annotation.objects.none()  # IDOR-safe
-```
+**Inputs from clients and models are bounded.** Semantic searches return an
+empty page above `SEMANTIC_SEARCH_MAX_OFFSET`. A null `topK` uses the field
+default before applying `SEMANTIC_SEARCH_MAX_RESULTS`. Metadata filter keys
+come from `CoreAnnotationVectorStore.METADATA_FILTERS`. The tool factory
+checks typed references through `pydantic_ai_tools._check_target_permissions`.
 
-#### Global Search Method
-
-The `global_search` class method uses the canonical `visible_to_user()` pattern:
-
-```python
-# Get all documents visible to user
-accessible_doc_ids = Document.objects.visible_to_user(user).filter(is_current=True).values_list("id", flat=True)
-
-# Filter annotations to accessible documents
-queryset = Annotation.objects.filter(
-    Q(document_id__in=accessible_doc_ids) |
-    Q(structural=True, structural_set__documents__in=accessible_doc_ids)
-)
-```
-
-#### Key Security Properties
-
-| Property | Implementation |
-|----------|----------------|
-| **IDOR Protection** | Returns empty results for both non-existent and inaccessible resources |
-| **Defense-in-depth** | Checks at GraphQL layer AND vector store layer |
-| **Visibility Pattern** | Uses `visible_to_user()` for all permission checks |
-| **Anonymous Support** | Anonymous users can search public documents/corpuses only |
-| **Structural Annotations** | Visible if user can access the document (always READ-only) |
+**Tests.** `opencontractserver/tests/permissioning/test_retrieval_isolation.py`
+states the rule as sentences about five people.
+`opencontractserver/tests/architecture/test_retrieval_scope.py` fails if a
+vector store grows a permission rule of its own.
 
 ### Permission Inheritance Model
 
@@ -2732,13 +2773,13 @@ Key test scenarios:
 
 When you add a new model whose rows must be permission-filtered, work through this checklist:
 
-1. **Manager + queryset.** Give the model a manager inheriting `BaseVisibilityManager` (and a queryset inheriting `PermissionQuerySet`) so it gets `user_can` and `visible_to_user` for free with the default creator / `is_public` / guardian rules.
+1. **Manager + queryset.** Give the model a manager inheriting `BaseVisibilityManager` (and a queryset inheriting `PermissionQuerySet`) so it gets `user_can` and `visible_to_user` for free with the default creator / `is_public` / explicit grant rules.
 2. **Instance surface.** Make the model inherit `InstanceUserCanMixin` so callers can use `obj.user_can(...)`. The mixin raises a clear `TypeError` if the default manager has no `user_can` — so step 1 must be done first.
 3. **Override in lockstep.** If the model has non-standard visibility (permission inheritance, privacy recursion, structural locking, type bifurcation), override **both** `Manager.user_can` and `QuerySet.visible_to_user`. Never change one without the other — the parity invariant will fail.
 4. **Resolve the user uniformly.** Use `resolve_user_for_user_can(user)` at the top of a custom `user_can` so `int` / `str` ids, `None`, `AnonymousUser`, and invalid strings all resolve consistently (it returns `None` for anything unresolvable; deny on `None`).
-5. **Honour creator status uniformly.** Per Phase A, a creator passes `user_can` without an explicit guardian grant, matching `visible_to_user`'s `Q(creator=user)` predicate. Do not gate creators behind guardian rows.
+5. **Honour creator status uniformly.** Per Phase A, a creator passes `user_can` without an explicit grant, matching `visible_to_user`'s `Q(creator=user)` predicate. Do not gate creators behind object-permission rows.
 6. **Add an invariant test class.** In `test_authorization_invariants.py`, subclass `_UserCanInvariantsMixin` + `TransactionTestCase`, and in `setUp` populate `model_cls`, `_superuser`, `_matrix_users`, and `_matrix_instances`. The mixin's equivalence / surface-agreement / admin-data-parity tests then come for free (the `_superuser` is asserted to have NO blanket access — `test_superuser_has_no_blanket_data_access` — matching the scoped-admin contract).
-7. **Cover the fixture matrix.** `_matrix_users` must include: superuser, creator, a non-creator with an explicit guardian grant, an unshared stranger, a public-only viewer (stranger × a public instance), and `AnonymousUser()`.
+7. **Cover the fixture matrix.** `_matrix_users` must include: superuser, creator, a non-creator with an explicit grant, an unshared stranger, a public-only viewer (stranger × a public instance), and `AnonymousUser()`.
 8. **Pin model-specific invariants.** Add a focused test for any special rule: structural locking, recursive privacy, `is_public` write asymmetry, or CHAT/THREAD-style bifurcation.
 
 ### Two-Tier Permission Cache
@@ -2760,7 +2801,7 @@ When you add a new model whose rows must be permission-filtered, work through th
 Authorization checks answer "may this user do X to this object." *Fetching* the right objects for a user is the job of the service layer, and request-context code should go through it rather than composing `visible_to_user` filters by hand:
 
 - **`DocumentService`** (`opencontractserver/documents/document_service.py`) — the single source of truth for document-level operations: creation, quota, lifecycle, document-level permissions, and standalone single-document lookup. Use it when the document is the noun and corpus context is incidental.
-- **The `opencontractserver/corpuses/services/` package** — the single source of truth for corpus-scoped operations: "give me X inside corpus Y for user Z" (issue #1716 split the former `CorpusObjsService` monolith into segmented services). Import the specific service from `opencontractserver.corpuses.services`: `CorpusDocumentService` (document-in-corpus reads/writes + membership: `get_corpus_documents`, `get_corpus_documents_visible_to_user`, `get_corpus_document_by_slug`, `get_corpus_document_by_id`, `is_document_in_corpus`, CAML articles), `FolderCRUDService` (folder CRUD, tree, search), `FolderDocumentService` (document-in-folder placement), `DocumentLifecycleService` (soft-delete/restore/trash), `CorpusPathService` (`DocumentPath` disambiguation internals), and `CorpusService` (Corpus-row CRUD: delete, visibility, description versioning).
+- **The `opencontractserver/corpuses/services/` package** — the single source of truth for corpus-scoped operations: "give me X inside corpus Y for user Z" (issue #1716 split the former `CorpusObjsService` monolith into segmented services). Import the specific service from `opencontractserver.corpuses.services`: `CorpusDocumentService` (document-in-corpus reads/writes + membership: `get_corpus_documents`, `get_corpus_documents_visible_to_user`, `get_corpus_document_by_slug`, `get_corpus_document_by_id`, `is_document_in_corpus`, CAML articles), `FolderCRUDService` (folder CRUD, tree, search), `FolderDocumentService` (document-in-folder placement), `DocumentLifecycleService` (soft-delete/restore/trash), `CorpusPathService` (`DocumentPath` disambiguation internals), `CorpusVisibilityService` (what follows the public flag), and `CorpusService` (Corpus-row CRUD: delete, visibility, forks, slug lookup, description versioning).
 
 #### Corpus document access
 
@@ -2778,7 +2819,7 @@ Use `get_corpus_documents_visible_to_user` when an operation also requires an in
 
 Instance and request grant caches share rollback tracking. A grant read in a rolled-back transaction/savepoint expires, and invalidation during an in-flight lookup prevents that result from repopulating the cache. Grant replacement invalidates before commit callbacks run. Existing query budgets and out-of-band invalidation requirements remain.
 
-Grant replacement also expires other in-process instances, request caches, and document permission prefetches for the same object and user. Serialized models drop permission prefetches; raw Guardian or through-table writes still require explicit invalidation.
+Grant replacement also expires other in-process instances, request caches, and permission prefetches for the same object and user. Serialized models drop permission prefetches; raw Guardian or through-table writes still require explicit invalidation.
 
 Django membership and model-permission m2m edits expire actor-dependent snapshots in this process. GraphQL metadata is keyed by actor and model, and copied or serialized users drop backend permission caches. Reverse clears, group model-permission edits, and Group/Permission cascade deletions conservatively expire permission snapshots for the database without querying its members. Direct Django `User.has_perm()`/`get_all_permissions()` calls retain Django's per-instance caches; after permission edits, use a fresh user or `shared.grant_cache.model_permission_grants()` for current model grants.
 

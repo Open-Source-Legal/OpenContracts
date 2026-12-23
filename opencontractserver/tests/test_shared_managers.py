@@ -371,7 +371,7 @@ class PermissionManagerSuperuserComputedNormallyTest(TestCase):
     def test_superuser_sees_private_corpus_after_grant(self) -> None:
         """Positive case: an explicit guardian READ grant makes the private
         corpus visible to the superuser via the normal path."""
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         assign_perm("corpuses.read_corpus", self.superuser, self.private_corpus)
         qs = Corpus.objects.visible_to_user(user=self.superuser)

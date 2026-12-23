@@ -61,6 +61,17 @@ def _get_user_from_token(token: str):
     return get_user_from_jwt_token(token)
 
 
+def is_auth_frame(message: dict[str, Any]) -> bool:
+    """Whether an ASGI message is a client ``{"type": "AUTH"}`` frame."""
+    if message["type"] != "websocket.receive":
+        return False
+    try:
+        payload = json.loads(message.get("text") or "null")
+    except (ValueError, TypeError):
+        return False
+    return isinstance(payload, dict) and payload.get("type") == "AUTH"
+
+
 class AuthHandshakeMixin:
     """
     Mix this into an AsyncWebsocketConsumer to opt into in-band auth refresh.
@@ -91,6 +102,18 @@ class AuthHandshakeMixin:
     _last_auth_frame_at: float = 0.0
     _last_authorized_at: float | None = None
 
+    async def __call__(self, scope, receive, send) -> None:
+        """Run the consumer, then stop the tasks this mixin started.
+
+        ``disconnect()`` normally does that. The server skips it when it cancels
+        a connection that was still busy after the client left, and the
+        authorization watchdog would then query the database indefinitely.
+        """
+        try:
+            await super().__call__(scope, receive, send)  # type: ignore[misc]
+        finally:
+            await self.cleanup_auth_handshake()
+
     @property
     def current_user(self) -> Any:
         return self.scope.get("user") or AnonymousUser()
@@ -115,21 +138,12 @@ class AuthHandshakeMixin:
         users/resources, never the consumer's retained permission caches.
         """
         if message["type"] not in ("websocket.connect", "websocket.disconnect"):
-            is_auth = False
-            if message["type"] == "websocket.receive":
-                try:
-                    payload = json.loads(message.get("text") or "null")
-                    is_auth = (
-                        isinstance(payload, dict) and payload.get("type") == "AUTH"
-                    )
-                except (ValueError, TypeError):
-                    # Malformed frames still require authorization before receive().
-                    pass
             if not self._handshake_connected:
                 return
             # Only this server-originated channel event may reuse a check.
-            # Client frames and other broadcasts always revalidate fully.
-            if not is_auth and not await self.ensure_authorized(
+            # Client frames (malformed ones included) and other broadcasts
+            # always revalidate fully.
+            if not is_auth_frame(message) and not await self.ensure_authorized(
                 allow_recent=message["type"] == "agent_stream_token"
             ):
                 return

@@ -101,6 +101,10 @@ LOCALE_PATHS = [str(ROOT_DIR / "locale")]
 # https://docs.djangoproject.com/en/dev/ref/settings/#databases
 DATABASES = {"default": env.db("DATABASE_URL")}
 DATABASES["default"]["ATOMIC_REQUESTS"] = True
+# CONN_MAX_AGE for the fixed pool of threads that serves WebSockets
+# (config/websocket/database_threads.py). ``config.asgi`` turns the ordinary
+# CONN_MAX_AGE off, because ASGI request threads are never reused.
+WEBSOCKET_CONN_MAX_AGE = env.int("WEBSOCKET_CONN_MAX_AGE", default=60)
 
 # https://docs.djangoproject.com/en/stable/ref/settings/#std:setting-DEFAULT_AUTO_FIELD
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
@@ -163,7 +167,7 @@ THIRD_PARTY_APPS = [
     "channels",
     "corsheaders",
     "django_filters",
-    "guardian",
+    "walls",
     "django_celery_beat",
     "rest_framework",
     "rest_framework.authtoken",
@@ -231,7 +235,7 @@ ALLOWED_DOCUMENT_MIMETYPES = [
 # https://docs.djangoproject.com/en/dev/ref/settings/#authentication-backends
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
-    "guardian.backends.ObjectPermissionBackend",
+    "walls.backends.ObjectPermissionBackend",
 ]
 
 # AUTH0
@@ -312,10 +316,22 @@ LOGIN_REDIRECT_URL = "users:redirect"
 # https://docs.djangoproject.com/en/dev/ref/settings/#login-url
 LOGIN_URL = "account_login"
 
-# Guardian Settings
+# Object permissions (Django Walls - first-party replacement for django-guardian)
 # ------------------------------------------------------------------------------
-GUARDIAN_AUTO_PREFETCH = True
+# See https://github.com/Open-Source-Legal/Django-Walls#readme. Auto-prefetch loads a user's grants one model at a time.
+WALLS_AUTO_PREFETCH = True
 ANONYMOUS_USER_NAME = "Anonymous"
+# Ethical walls (information barriers). Off by default: when on, every
+# permission query carries the wall predicate and single-object checks cost one
+# extra query. See docs/permissioning/ethical_walls.md before enabling.
+WALLS_ENFORCE_WALLS = env.bool("WALLS_ENFORCE_WALLS", default=False)
+# Walls bind superusers too unless this is set.
+WALLS_SUPERUSER_BYPASSES_WALLS = env.bool(
+    "WALLS_SUPERUSER_BYPASSES_WALLS", default=False
+)
+# Record object-permission grants/revocations in walls.AuditEvent (one extra
+# INSERT per grant). Wall changes are always recorded.
+WALLS_AUDIT_GRANTS = env.bool("WALLS_AUDIT_GRANTS", default=False)
 
 # PASSWORDS
 # ------------------------------------------------------------------------------
@@ -924,6 +940,12 @@ CELERY_BEAT_SCHEDULE = {
     "documents-reconcile-stuck-processing": {
         "task": "opencontractserver.tasks.doc_tasks.reconcile_stuck_documents",
         "schedule": 300.0,  # every 5 minutes
+        "options": {"queue": "celery"},
+    },
+    # Safety net for corpuses whose publication, re-embed or fork died.
+    "corpuses-release-abandoned-locks": {
+        "task": "opencontractserver.tasks.corpus_tasks.release_abandoned_corpus_locks",
+        "schedule": 3600.0,  # hourly
         "options": {"queue": "celery"},
     },
     # Materialise install-wide headline counts so dashboards/landing tiles

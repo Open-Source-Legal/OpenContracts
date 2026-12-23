@@ -28,15 +28,12 @@ from opencontractserver.annotations.models import (
     TOKEN_LABEL,
     LabelSet,
 )
-from opencontractserver.constants.document_processing import (
-    DEFAULT_DOCUMENT_PATH_PREFIX,
-    MAX_FILENAME_LENGTH,
-)
 from opencontractserver.constants.zip_import import (
     get_zip_max_sidecar_size_bytes,
     get_zip_max_single_file_size_bytes,
 )
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
+from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import (
     Document,
     PendingDocumentAnnotations,
@@ -263,7 +260,7 @@ def process_documents_zip(
 
         # Calculate user doc limit if capped
         if user_obj.is_usage_capped:
-            current_doc_count = user_obj.document_set.count()
+            current_doc_count = DocumentService.count_toward_quota(user_obj)
             remaining_quota = (
                 settings.USAGE_CAPPED_USER_DOC_CAP_COUNT - current_doc_count
             )
@@ -300,7 +297,7 @@ def process_documents_zip(
                 try:
                     # Check if we've hit the user cap
                     if user_obj.is_usage_capped:
-                        current_doc_count = user_obj.document_set.count()
+                        current_doc_count = DocumentService.count_toward_quota(user_obj)
                         if (
                             current_doc_count
                             >= settings.USAGE_CAPPED_USER_DOC_CAP_COUNT
@@ -369,82 +366,31 @@ def process_documents_zip(
                         or f"Uploaded as part of batch upload (job: {job_id})"
                     )
 
-                    # Generate path for corpus document
-                    safe_filename = "".join(
-                        c if c.isalnum() or c in "-_." else "_"
-                        for c in base_filename[:MAX_FILENAME_LENGTH]
+                    # The zip's corpus if it names one, otherwise the user's
+                    # personal corpus. Importing straight into it avoids orphan
+                    # standalone documents.
+                    target_corpus = corpus_obj or Corpus.get_or_create_personal_corpus(
+                        user_obj
                     )
-                    doc_path = f"{DEFAULT_DOCUMENT_PATH_PREFIX}/{safe_filename}"
-
-                    # Create the document based on file type. Non-text
-                    # formats — native PDFs/Office files and convertible
-                    # uploads — take the binary branch (import_content
-                    # stores them in pdf_file).
-                    document = None
-
-                    if kind not in ["text/plain", "application/txt"]:
-                        # Use corpus_obj if provided, otherwise use personal corpus
-                        target_corpus = corpus_obj
-                        if target_corpus is None:
-                            # Get or create user's personal corpus
-                            target_corpus = Corpus.get_or_create_personal_corpus(
-                                user_obj
-                            )
-                            logger.info(
-                                f"process_documents_zip() - Using personal corpus "
-                                f"{target_corpus.id} for user {user_obj.id}"
-                            )
-
-                        # Use import_content to create document directly in corpus
-                        # This avoids creating orphan standalone documents
-                        # backend_lock=True ensures document shows as processing
-                        document, status, path_record = target_corpus.import_content(
-                            content=file_bytes,
-                            path=doc_path,
-                            user=user_obj,
-                            title=doc_title,
-                            description=doc_description,
-                            custom_meta=custom_meta,
-                            is_public=make_public,
-                            file_type=kind,
-                            backend_lock=True,
-                        )
-                        logger.info(
-                            f"process_documents_zip() - Created document {document.id} "
-                            f"in corpus {target_corpus.id} (status: {status})"
-                        )
-                    elif kind in ["text/plain", "application/txt"]:
-                        # Use corpus_obj if provided, otherwise use personal corpus
-                        target_corpus = corpus_obj
-                        if target_corpus is None:
-                            target_corpus = Corpus.get_or_create_personal_corpus(
-                                user_obj
-                            )
-                            logger.info(
-                                f"process_documents_zip() - Using personal corpus "
-                                f"{target_corpus.id} for text upload by user {user_obj.id}"
-                            )
-
-                        # Use import_content() which routes based on file_type
-                        document, status, path_record = target_corpus.import_content(
-                            content=file_bytes,
-                            user=user_obj,
-                            path=doc_path,
-                            filename=filename,
-                            file_type=kind,
-                            title=doc_title,
-                            description=doc_description,
-                            custom_meta=custom_meta,
-                            backend_lock=True,
-                            is_public=make_public,
-                        )
-                        logger.info(
-                            f"process_documents_zip() - Created text document {document.id} "
-                            f"in corpus {target_corpus.id} (status: {status})"
-                        )
+                    # backend_lock=True ensures document shows as processing
+                    document, status, _path = target_corpus.import_content(
+                        content=file_bytes,
+                        user=user_obj,
+                        filename=base_filename,
+                        file_type=kind,
+                        title=doc_title,
+                        description=doc_description,
+                        custom_meta=custom_meta,
+                        backend_lock=True,
+                        is_public=make_public,
+                    )
+                    logger.info(
+                        f"process_documents_zip() - Created document {document.id} "
+                        f"in corpus {target_corpus.id} (status: {status})"
+                    )
 
                     if document:
-                        if status in {"created", "updated"}:
+                        if status == "created":
                             set_permissions_for_obj_to_user(
                                 user_obj, document, [PermissionTypes.CRUD]
                             )
@@ -866,7 +812,7 @@ def import_zip_with_folder_structure(
 
         # Check user quota
         if user_obj.is_usage_capped:
-            current_doc_count = user_obj.document_set.count()
+            current_doc_count = DocumentService.count_toward_quota(user_obj)
             remaining_quota = (
                 settings.USAGE_CAPPED_USER_DOC_CAP_COUNT - current_doc_count
             )
@@ -1090,7 +1036,7 @@ def import_zip_with_folder_structure(
                 try:
                     # Check user quota during processing
                     if user_obj.is_usage_capped:
-                        current_doc_count = user_obj.document_set.count()
+                        current_doc_count = DocumentService.count_toward_quota(user_obj)
                         if (
                             current_doc_count
                             >= settings.USAGE_CAPPED_USER_DOC_CAP_COUNT
@@ -1314,7 +1260,7 @@ def import_zip_with_folder_structure(
                             )
 
                             if added_doc:
-                                if _status in {"created", "updated"}:
+                                if _status == "created":
                                     set_permissions_for_obj_to_user(
                                         user_obj, added_doc, [PermissionTypes.CRUD]
                                     )

@@ -617,6 +617,55 @@ test.describe("CreateCorpusActionModal", () => {
     await component.unmount();
   });
 
+  test("saving an agent action without pre-authorized tools clears the list", async ({
+    mount,
+    page,
+  }) => {
+    let onSuccessCalled = false;
+    const action = {
+      id: "act-2",
+      name: "Agent Action",
+      disabled: false,
+      runOnAllCorpuses: false,
+      taskInstructions: "Summarize",
+      preAuthorizedTools: [],
+    };
+    const updateMock: MockedResponse = {
+      request: {
+        query: UPDATE_CORPUS_ACTION,
+        variables: {
+          ...action,
+          trigger: "add_document",
+          agentConfigId: "agent-1",
+        },
+      },
+      result: {
+        data: { updateCorpusAction: { ok: true, message: "", obj: null } },
+      },
+    };
+
+    const component = await mount(
+      <CreateCorpusActionModalTestWrapper
+        mocks={[...baseCreateModeMocks, updateMock]}
+        corpusId={TEST_CORPUS_ID}
+        onSuccess={() => {
+          onSuccessCalled = true;
+        }}
+        actionToEdit={{
+          ...action,
+          trigger: "ADD_DOCUMENT",
+          agentConfig: { id: "agent-1", name: "Document Summarizer" },
+        }}
+      />
+    );
+    await page
+      .getByRole("button", { name: "Update Action", exact: true })
+      .click();
+    await expect.poll(() => onSuccessCalled, { timeout: 10000 }).toBe(true);
+
+    await component.unmount();
+  });
+
   test("changing trigger to new_thread fetches moderation tools", async ({
     mount,
     page,

@@ -103,10 +103,10 @@ version: "1.0"
         self.assertEqual(len(sections), 1)
 
     def test_strips_frontmatter(self):
-        content = "---\nfoo: bar\n---\n\n## Only Section\n\nContent"
+        content = "---\ncorpus_id: 1\n---\n\n## Only Section\n\nContent"
         sections = split_memory_sections(content)
         self.assertEqual(len(sections), 1)
-        self.assertNotIn("foo: bar", sections[0])
+        self.assertNotIn("corpus_id: 1", sections[0])
 
 
 class TestFindSectionEnd(TestCase):

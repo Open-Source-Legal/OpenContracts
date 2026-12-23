@@ -1,6 +1,10 @@
 """MCP Resource handlers for OpenContracts.
 
 Resources provide static content for context windows, representing specific entities.
+
+Each function takes the corpus part of its URI as ``corpus_address``:
+``{creator_slug}/{corpus_slug}``, or the corpus slug alone (see
+``CorpusService.get_by_slug``).
 """
 
 from __future__ import annotations
@@ -17,17 +21,20 @@ if TYPE_CHECKING:
     from opencontractserver.users.types import UserOrAnonymous
 
 
-def get_corpus_resource(corpus_slug: str, user: UserOrAnonymous | None = None) -> str:
+def get_corpus_resource(
+    corpus_address: str,
+    user: UserOrAnonymous | None = None,
+) -> str:
     """
     Get corpus resource content.
 
-    URI: corpus://{corpus_slug}
+    URI: corpus://{creator_slug}/{corpus_slug}
     Returns: JSON with corpus metadata and summary statistics
     """
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_address(user, corpus_address)
 
     # Get label set info if available
     label_set_data = None
@@ -49,6 +56,7 @@ def get_corpus_resource(corpus_slug: str, user: UserOrAnonymous | None = None) -
     return json.dumps(
         {
             "slug": corpus.slug,
+            "creator_slug": corpus.creator.slug,
             "title": corpus.title,
             "description": corpus.description or "",
             "document_count": corpus.document_count(),
@@ -60,24 +68,28 @@ def get_corpus_resource(corpus_slug: str, user: UserOrAnonymous | None = None) -
 
 
 def get_document_resource(
-    corpus_slug: str, document_slug: str, user: UserOrAnonymous | None = None
+    corpus_address: str,
+    document_slug: str,
+    user: UserOrAnonymous | None = None,
 ) -> str:
     """
     Get document resource content.
 
-    URI: document://{corpus_slug}/{document_slug}
+    URI: document://{creator_slug}/{corpus_slug}/{document_slug}
     Returns: JSON with document metadata and extracted text
 
     Note: Document membership is resolved through CorpusDocumentService so
     corpus read access and current DocumentPath state are enforced consistently
     with list_documents.
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     user = user or AnonymousUser()
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_address(user, corpus_address)
 
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
@@ -109,13 +121,14 @@ def get_document_resource(
             "text_preview": full_text[:500] if full_text else "",
             "full_text": full_text,
             "created": document.created.isoformat() if document.created else None,
-            "corpus": corpus_slug,
+            "corpus": corpus.slug,
+            "corpus_creator_slug": corpus.creator.slug,
         }
     )
 
 
 def get_annotation_resource(
-    corpus_slug: str,
+    corpus_address: str,
     document_slug: str,
     annotation_id: int,
     user: UserOrAnonymous | None = None,
@@ -123,7 +136,7 @@ def get_annotation_resource(
     """
     Get annotation resource content.
 
-    URI: annotation://{corpus_slug}/{document_slug}/{annotation_id}
+    URI: annotation://{creator_slug}/{corpus_slug}/{document_slug}/{annotation_id}
     Returns: JSON with annotation details including label and bounding box
 
     Note: Document membership is resolved through CorpusDocumentService, then
@@ -131,12 +144,14 @@ def get_annotation_resource(
     permission checks.
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     user = user or AnonymousUser()
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_address(user, corpus_address)
 
     # Source of truth for corpus-scoped document lookup; raises
     # ``Document.DoesNotExist`` IDOR-safely when the slug isn't in the
@@ -175,7 +190,7 @@ def get_annotation_resource(
 
 
 def get_thread_resource(
-    corpus_slug: str,
+    corpus_address: str,
     thread_id: int,
     include_messages: bool = True,
     user: UserOrAnonymous | None = None,
@@ -183,7 +198,7 @@ def get_thread_resource(
     """
     Get thread resource content.
 
-    URI: thread://{corpus_slug}/threads/{thread_id}
+    URI: thread://{creator_slug}/{corpus_slug}/threads/{thread_id}
     Returns: JSON with thread metadata and optionally messages
     """
     from opencontractserver.conversations.models import (
@@ -191,12 +206,12 @@ def get_thread_resource(
         Conversation,
         ConversationTypeChoices,
     )
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
 
     from .formatters import format_message_with_replies
 
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_address(user, corpus_address)
 
     thread = (
         BaseService.filter_visible(Conversation, user)
@@ -210,7 +225,7 @@ def get_thread_resource(
 
     if not thread:
         raise Conversation.DoesNotExist(
-            f"Thread '{thread_id}' not found in corpus '{corpus_slug}'"
+            f"Thread '{thread_id}' not found in corpus '{corpus_address}'"
         )
 
     data = {

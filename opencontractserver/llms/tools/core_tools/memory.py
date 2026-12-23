@@ -1,5 +1,14 @@
-"""Tools for reading and updating per-corpus agent memory documents."""
+"""Tools for reading and updating the shared corpus memory.
 
+A corpus has a shared memory that people with write access add to. These
+tools read and write that one. Each user also has a personal memory of the
+corpus; it never passes through a tool, because a tool cannot tell whether
+its caller's output stays with that user. It reaches an agent only through
+the system prompt, and only in the user's own private chat. See
+``opencontractserver/agents/memory.py``.
+"""
+
+from opencontractserver.agents.services import CorpusMemoryService
 from opencontractserver.shared.services import BaseService
 
 from ._helpers import _db_sync_to_async
@@ -10,10 +19,11 @@ async def aget_corpus_memory(
     user_id: int,
     section: str = "",
 ) -> str:
-    """Read the corpus agent memory document.
+    """Read the shared corpus memory document.
 
     Returns the full memory content or, if ``section`` is specified, only the
-    matching section (e.g. "Collection Patterns" or "Query Patterns").
+    matching section (e.g. "Collection Patterns" or "Query Patterns"). No
+    user's personal memory is read here.
 
     Args:
         corpus_id: The corpus ID.
@@ -77,10 +87,10 @@ async def asuggest_memory_update(
     The insight is appended to the specified section of the memory document.
     This allows agents to explicitly contribute learnings during a conversation.
 
-    Note: There is currently no per-conversation rate limit on memory updates.
-    An agent could call this tool many times in a single conversation.  The
-    ``MEMORY_INSIGHT_MAX_LENGTH`` cap and write-permission check provide some
-    guardrails, but per-session throttling may be warranted if abuse is observed.
+    Every agent on the corpus receives the shared memory, so the tool is
+    approval-gated in the registry (``requires_approval``): in a chat the
+    person confirms each insight before it is written. Automated corpus
+    actions, which the corpus owner configured, run pre-approved.
 
     Args:
         corpus_id: The corpus ID.
@@ -94,9 +104,7 @@ async def asuggest_memory_update(
     from django.contrib.auth import get_user_model
 
     from opencontractserver.agents.memory import (
-        get_or_create_memory_document,
         merge_curation_into_memory,
-        read_memory_content,
         update_memory_content,
     )
     from opencontractserver.constants.agent_memory import MEMORY_INSIGHT_MAX_LENGTH
@@ -128,24 +136,14 @@ async def asuggest_memory_update(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         ) from exc
 
-    # visible_to_user only checks read access; writing to memory requires CRUD.
-    from opencontractserver.types.enums import PermissionTypes
-
-    has_write = await _db_sync_to_async(BaseService.user_has)(
-        corpus, user, PermissionTypes.CRUD
-    )
-    if not has_write:
+    # visible_to_user only checks read access.
+    if not await _db_sync_to_async(CorpusMemoryService.can_edit_shared)(user, corpus):
         raise PermissionError(
             f"User does not have write permission on corpus {corpus_id}."
         )
 
     if not corpus.memory_enabled:
         return "Memory is not enabled for this corpus."
-
-    # Ensure memory document exists
-    await get_or_create_memory_document(corpus, user)
-
-    current_content = await read_memory_content(corpus)
 
     # Route to the correct section (validate explicitly)
     normalized = section.lower().replace(" ", "_")
@@ -156,19 +154,18 @@ async def asuggest_memory_update(
             f"Must be one of: {', '.join(sorted(valid_sections))}"
         )
 
-    collection = []
-    query = []
-    if normalized == "collection_patterns":
-        collection = [insight]
-    else:
-        query = [insight]
+    is_collection = normalized == "collection_patterns"
 
-    updated = merge_curation_into_memory(
-        current_content=current_content,
-        collection_patterns=collection,
-        query_patterns=query,
-        refinements=[],
+    await update_memory_content(
+        corpus,
+        lambda current: merge_curation_into_memory(
+            current_content=current,
+            collection_patterns=[insight] if is_collection else [],
+            query_patterns=[] if is_collection else [insight],
+            refinements=[],
+        ),
+        user,
+        by_agent=True,
     )
-    await update_memory_content(corpus, updated, user)
 
     return f"Insight added to {section} section of corpus memory."

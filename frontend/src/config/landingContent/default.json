@@ -1,9 +1,9 @@
 {
   "hero": {
     "showMark": true,
-    "primary": "Open-source document intelligence",
-    "accent": "you can build on.",
-    "subheadline": "Every document cites other documents. *OpenContracts* turns a repository of those documents into an open citation graph that humans annotate, agents traverse, and both propose new edges to — one ground truth, two collaborators.",
+    "primary": "The open-source document backend",
+    "accent": "for legal AI.",
+    "subheadline": "Every contract, filing and statute cites other documents. *OpenContracts* turns a repository of them into an open citation graph that humans annotate, agents traverse, and both propose new edges to — one ground truth, two collaborators.",
     "searchPlaceholder": "Search the citation graph…"
   },
   "stats": [
@@ -64,8 +64,8 @@
   },
   "about": {
     "eyebrow": "About",
-    "title": "Open document intelligence that agents and humans can both read.",
-    "lede": "*OpenContracts* is an open citation graph for document repositories of every kind. Humans curate the ground truth, agents reason over it, and the graph compounds. This page is the long version — the one collaborators read before they decide to commit.",
+    "title": "An open document backend that agents and humans can both read.",
+    "lede": "*OpenContracts* is the open-source document backend for legal AI: an open citation graph for contracts, filings, statutes and any other repository of documents. Humans curate the ground truth, agents reason over it, and the graph compounds. This page is the long version — the one collaborators read before they decide to commit.",
     "sections": [
       {
         "title": "Why OpenContracts exists",

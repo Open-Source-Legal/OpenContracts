@@ -132,7 +132,7 @@ The consumer handles these channel layer messages from Celery tasks:
 | Event | Handler Method | Description |
 |-------|----------------|-------------|
 | `agent_stream_start` | `agent_stream_start()` | Agent starting to generate response |
-| `agent_stream_token` | `agent_stream_token()` | Streaming token from agent |
+| `agent_stream_token` | `agent_stream_token()` | The text written since the last such event |
 | `agent_tool_call` | `agent_tool_call()` | Agent calling a tool |
 | `agent_stream_complete` | `agent_stream_complete()` | Agent finished response |
 | `agent_stream_error` | `agent_stream_error()` | Error during generation |
@@ -141,7 +141,7 @@ The consumer handles these channel layer messages from Celery tasks:
 
 - `CONNECTED` - Connection established with conversation_id and session_id
 - `AGENT_STREAM_START` - Agent started generating (includes agent metadata)
-- `AGENT_STREAM_TOKEN` - Individual token from streaming response
+- `AGENT_STREAM_TOKEN` - Next piece of the reply, to append in `token`. The task joins the model's tokens and publishes about every `AGENT_STREAM_PUBLISH_INTERVAL_SECONDS` (`opencontractserver/utils/text_stream.py::PacedText`)
 - `AGENT_TOOL_CALL` - Agent invoked a tool
 - `AGENT_STREAM_COMPLETE` - Full response with content, sources, timeline
 - `AGENT_STREAM_ERROR` - Error occurred during generation

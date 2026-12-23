@@ -1,0 +1,1 @@
+- **`useAgentChat` reports a refused message** (#2731). The hook ignored the server's `RATE_LIMITED` frame like the chats did. Its `error` now holds the server's message with the time to retry, and a refused approval asks again (`frontend/src/hooks/useAgentChat.ts`).

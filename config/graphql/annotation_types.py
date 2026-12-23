@@ -43,8 +43,10 @@ from config.graphql.core.permissions import get_anonymous_user_id
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
+    is_loaded,
     make_connection_types,
     register_type,
+    related_count_for_page,
     resolve_django_connection,
     resolve_visible_fk,
     visible_model_queryset,
@@ -196,22 +198,11 @@ def _resolve_AnnotationType_content_modalities(root, info):
 
 
 def _resolve_AnnotationType_feedback_count(root, info):
-    # If ``feedback_count`` was annotated on the queryset (legacy callers),
-    # honour it — but the optimizer no longer adds the annotation because
-    # it forced a LEFT JOIN + GROUP BY for every annotation in the result.
-    if hasattr(root, "feedback_count"):
-        return root.feedback_count
-    # Prefer the prefetched ``user_feedback`` list when the parent resolver
-    # populated it (see ``AnnotationService.get_document_annotations``);
-    # ``QuerySet.count()`` always issues a fresh ``COUNT(*)`` and would
-    # produce one round-trip per annotation. ``_prefetched_objects_cache``
-    # is a Django internal — if it changes shape in a future release the
-    # ``self.user_feedback.count()`` fallback keeps correctness intact, only
-    # losing the per-row optimisation.
+    """The feedback that ``userFeedback`` lists."""
     prefetched = getattr(root, "_prefetched_objects_cache", {})
     if "user_feedback" in prefetched:
         return len(prefetched["user_feedback"])
-    return root.user_feedback.count()
+    return related_count_for_page(root, info, "user_feedback", "UserFeedbackType")
 
 
 def _resolve_AnnotationType_all_source_node_in_relationship(root, info):
@@ -1060,6 +1051,8 @@ def _get_queryset_AnnotationType(queryset, info):
     # browse cannot resolve shared structural sets through corpus membership.
     annotations = getattr(getattr(queryset, "query", None), "annotations", {})
     if "_can_read" in annotations or "_authorized_annotation_corpus" in annotations:
+        if is_loaded(queryset):
+            return queryset
         return queryset.select_related(*fk_joins)
 
     # Otherwise apply ``visible_to_user`` via the service layer
@@ -1089,7 +1082,7 @@ AnnotationTypeConnection = make_connection_types(
 def _resolve_AnnotationLabelType_my_permissions(root, info):
     """Inherit permissions from the LabelSet(s) that include this label.
 
-    AnnotationLabels deliberately carry no django-guardian object-permission
+    AnnotationLabels deliberately carry no object-permission
     tables of their own — the LabelSet is the permissioned entity that
     governs its labels. A label can belong to multiple labelsets; the
     caller's effective permissions are the union of their permissions
@@ -1116,7 +1109,7 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
         and user.id != anon_id
     ):
         # ``get_users_permissions_for_obj`` returns only the perms the
-        # caller actually holds on each labelset (creator / guardian /
+        # caller actually holds on each labelset (creator / direct /
         # group / is_public), so labelsets they cannot see contribute
         # nothing.
         #
@@ -1687,6 +1680,7 @@ register_type(
     model=LabelSet,
     get_node=_get_node_LabelSetType,
     get_queryset=visible_model_queryset,
+    batch_fk=True,
 )
 
 
@@ -2093,7 +2087,7 @@ RelationshipTypeConnection = make_connection_types(
 
 @strawberry.type(
     name="CorpusReferenceType",
-    description="Read-only view of an enrichment cross-reference.\n\nNo ``AnnotatePermissionsForReadMixin``: ``CorpusReference`` has no guardian\npermission tables — visibility derives from the parent corpus and is\nenforced by ``CorpusReferenceService`` in the resolver.",
+    description="Read-only view of an enrichment cross-reference.\n\nNo ``AnnotatePermissionsForReadMixin``: ``CorpusReference`` has no object\npermission tables — visibility derives from the parent corpus and is\nenforced by ``CorpusReferenceService`` in the resolver.",
 )
 class CorpusReferenceType(Node):
     user_lock: None | (

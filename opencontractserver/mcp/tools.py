@@ -16,6 +16,7 @@ from django.db.models import Count, Q
 
 from opencontractserver.constants.mcp import MAX_THREAD_MESSAGE_LENGTH
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.slug_utils import parse_corpus_address
 from opencontractserver.utils.files import read_field_file_text
 
 from .formatters import (
@@ -27,6 +28,7 @@ from .formatters import (
     format_message_with_replies,
     format_thread_summary,
 )
+from .memory import get_corpus_memory, get_my_corpus_notes
 
 if TYPE_CHECKING:
     from opencontractserver.users.types import UserOrAnonymous
@@ -70,7 +72,9 @@ def list_public_corpuses(
         search: Optional search filter for title/description
 
     Returns:
-        Dict with total_count and list of corpus summaries
+        Dict with total_count and list of corpus summaries. The ``slug`` and
+        ``creator_slug`` of a summary together name that corpus to the other
+        tools.
     """
     from opencontractserver.corpuses.models import Corpus
 
@@ -97,6 +101,7 @@ def list_documents(
     limit: int = 50,
     offset: int = 0,
     search: str = "",
+    creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -107,18 +112,22 @@ def list_documents(
         limit: Number of results (default 50, max 100)
         offset: Pagination offset
         search: Optional search filter
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
 
     Returns:
         Dict with total_count and list of document summaries
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
 
-    # Get corpus (raises Corpus.DoesNotExist if not found or not public)
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    # Raises Corpus.DoesNotExist if not found or not visible to the caller
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     # Use CorpusDocumentService for optimized single-query document retrieval
     # This handles corpus membership and visibility in one query
@@ -143,6 +152,7 @@ def get_document_text(
     document_slug: str,
     char_offset: int = 0,
     max_chars: int | None = None,
+    creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -161,6 +171,8 @@ def get_document_text(
         max_chars: Window size in characters (default
             ``MCP_DOCUMENT_TEXT_DEFAULT_CHARS``, hard-capped at
             ``MCP_DOCUMENT_TEXT_MAX_CHARS``)
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
 
     Returns:
         Dict with slug, page_count, total_chars, char_offset, text,
@@ -170,12 +182,14 @@ def get_document_text(
         MCP_DOCUMENT_TEXT_DEFAULT_CHARS,
         MCP_DOCUMENT_TEXT_MAX_CHARS,
     )
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     user = user or AnonymousUser()
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     # Route document lookup through CorpusDocumentService so tools.py uses
     # the same permission chain as resources.py (corpus READ gate +
     # corpus membership) and IDOR-safely raises Document.DoesNotExist
@@ -224,6 +238,7 @@ def list_annotations(
     structural: bool | None = None,
     limit: int = 100,
     offset: int = 0,
+    creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -239,18 +254,22 @@ def list_annotations(
             False=human/analysis only
         limit: Number of results (max 100)
         offset: Pagination offset
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
 
     Returns:
         Dict with total_count and list of annotations (ordered by page)
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     document = CorpusDocumentService.get_corpus_document_by_slug(
         user=user, corpus=corpus, slug=document_slug
     )
@@ -292,6 +311,7 @@ def list_relationships(
     label_text: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -308,6 +328,8 @@ def list_relationships(
         label_text: Optional exact relationship-label filter
         limit: Number of results (max 100)
         offset: Pagination offset
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
 
     Returns:
         Dict with total_count and list of relationships (source/target edges)
@@ -315,14 +337,16 @@ def list_relationships(
     from opencontractserver.annotations.services.relationship_service import (
         RelationshipService,
     )
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     from .formatters import format_relationship
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     if document_slug:
         document = CorpusDocumentService.get_corpus_document_by_slug(
@@ -347,11 +371,8 @@ def list_relationships(
     if label_text:
         qs = qs.filter(relationship_label__text=label_text)
 
-    qs = (
-        qs.select_related("relationship_label")
-        .prefetch_related("source_annotations", "target_annotations")
-        .order_by("id")
-    )
+    # Endpoints arrive prefetched and permission-filtered from the service.
+    qs = qs.select_related("relationship_label").order_by("id")
 
     total_count = qs.count()
     relationships = list(qs[offset : offset + limit])
@@ -368,6 +389,7 @@ def search_corpus(
     limit: int = 10,
     granularity: Literal["passage", "block", "both"] = "both",
     structural: bool | None = None,
+    creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -386,12 +408,17 @@ def search_corpus(
         granularity: "passage" | "block" | "both" (default "both")
         structural: Passage filter — None=both, True=structural only,
             False=human/analysis only
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
 
     Returns:
         Dict with query and a ranked ``results`` list, each tagged ``type``.
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
     from opencontractserver.documents.models import Document
 
     from .formatters import format_search_block, format_search_passage
@@ -401,7 +428,7 @@ def search_corpus(
     # the feed below ``limit`` distinct hits.
     candidate_k = _candidate_fetch_size(limit)
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     embedder_path: str | None = None
     query_vector: list[float] | None = None
@@ -445,15 +472,12 @@ def search_corpus(
         struct_doc_lookup: dict[int, tuple[str | None, str]] = {}
         if struct_set_ids:
             for set_id, slug, title in (
-                Document.objects.filter(
-                    structural_annotation_set_id__in=struct_set_ids,
-                    path_records__corpus_id=corpus.id,
-                    path_records__is_current=True,
-                    path_records__is_deleted=False,
+                CorpusDocumentService.get_corpus_documents(
+                    user, corpus, include_caml=True
                 )
+                .filter(structural_annotation_set_id__in=struct_set_ids)
                 .values_list("structural_annotation_set_id", "slug", "title")
                 .order_by("structural_annotation_set_id", "slug")
-                .distinct()
             ):
                 # If a structural set maps to multiple corpus documents, pick
                 # the first alphabetically by slug — deterministic (guaranteed
@@ -518,6 +542,7 @@ def list_threads(
     document_slug: str | None = None,
     limit: int = 20,
     offset: int = 0,
+    creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -528,6 +553,8 @@ def list_threads(
         document_slug: Optional document filter
         limit: Number of results (max 100)
         offset: Pagination offset
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
 
     Returns:
         Dict with total_count and list of thread summaries
@@ -536,12 +563,14 @@ def list_threads(
         Conversation,
         ConversationTypeChoices,
     )
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.corpuses.services import CorpusDocumentService
+    from opencontractserver.corpuses.services import (
+        CorpusDocumentService,
+        CorpusService,
+    )
 
     limit = min(limit, 100)
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     qs = (
         BaseService.filter_visible(Conversation, user)
@@ -573,6 +602,7 @@ def get_thread_messages(
     corpus_slug: str,
     thread_id: int,
     flatten: bool = False,
+    creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """
@@ -582,6 +612,8 @@ def get_thread_messages(
         corpus_slug: Corpus identifier
         thread_id: Thread identifier
         flatten: If True, return flat list instead of tree
+        creator_slug: Creator of the corpus. Needed when the caller can read several
+            corpuses with this slug
 
     Returns:
         Dict with thread_id, title, and messages
@@ -593,10 +625,10 @@ def get_thread_messages(
         Conversation,
         ConversationTypeChoices,
     )
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     thread = (
         BaseService.filter_visible(Conversation, user)
@@ -643,6 +675,7 @@ def create_thread_message(
     thread_id: int,
     content: str,
     parent_message_id: int | None = None,
+    creator_slug: str | None = None,
     user: UserOrAnonymous | None = None,
 ) -> dict:
     """Create a message in an existing thread (authenticated users only).
@@ -662,6 +695,8 @@ def create_thread_message(
             ``MAX_THREAD_MESSAGE_LENGTH``.
         Conversation.DoesNotExist / Corpus.DoesNotExist / ChatMessage.DoesNotExist:
             the corpus, thread, or parent is not visible to the caller.
+        Corpus.MultipleObjectsReturned: ``creator_slug`` was left out and the caller can
+            read several corpuses with this slug, none of them their own.
     """
     from django.core.exceptions import PermissionDenied, ValidationError
 
@@ -671,7 +706,7 @@ def create_thread_message(
         ConversationTypeChoices,
         MessageTypeChoices,
     )
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
     from opencontractserver.tasks.agent_tasks import trigger_agent_responses_for_message
     from opencontractserver.types.enums import PermissionTypes
     from opencontractserver.utils.mention_parser import (
@@ -697,7 +732,7 @@ def create_thread_message(
             f"{MAX_THREAD_MESSAGE_LENGTH} characters"
         )
 
-    corpus = BaseService.filter_visible(Corpus, user).get(slug=corpus_slug)
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     thread = BaseService.filter_visible(Conversation, user).get(
         id=thread_id,
         conversation_type=ConversationTypeChoices.THREAD,
@@ -754,12 +789,16 @@ def create_thread_message(
 # =============================================================================
 # CORPUS-SCOPED TOOL SUPPORT
 # =============================================================================
-# These functions support corpus-scoped MCP endpoints where a corpus_slug is
-# pre-defined in the URL (e.g., /mcp/corpus/{corpus_slug}/) and automatically
-# injected into tool calls.
+# These functions support corpus-scoped MCP endpoints, where the corpus is named
+# in the URL (/mcp/corpus/{creator_slug}/{corpus_slug}/) and its slugs are
+# injected into every tool call.
 
 
-def get_corpus_info(corpus_slug: str, user: UserOrAnonymous | None = None) -> dict:
+def get_corpus_info(
+    corpus_slug: str,
+    creator_slug: str | None = None,
+    user: UserOrAnonymous | None = None,
+) -> dict:
     """
     Get detailed information about the scoped corpus.
 
@@ -768,23 +807,17 @@ def get_corpus_info(corpus_slug: str, user: UserOrAnonymous | None = None) -> di
 
     Args:
         corpus_slug: Corpus identifier (injected from scoped endpoint)
+        creator_slug: Creator of the corpus (injected from scoped endpoint)
         user: Optional authenticated user; defaults to AnonymousUser.
 
     Returns:
         Dict with detailed corpus information including label set
     """
     from opencontractserver.annotations.services import AnnotationService
-    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.corpuses.services import CorpusService
 
     user = user or AnonymousUser()
-    # Use select_related for label_set and prefetch_related for annotation_labels
-    # to avoid N+1 queries when accessing label data
-    corpus = (
-        BaseService.filter_visible(Corpus, user)
-        .select_related("label_set")
-        .prefetch_related("label_set__annotation_labels")
-        .get(slug=corpus_slug)
-    )
+    corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
     # Get label set info if available. Only surface labels that are ACTUALLY
     # used on this corpus's annotations — the seeded "Default Labels" set
@@ -822,6 +855,7 @@ def get_corpus_info(corpus_slug: str, user: UserOrAnonymous | None = None) -> di
 
     return {
         "slug": corpus.slug,
+        "creator_slug": corpus.creator.slug,
         "title": corpus.title,
         "description": corpus.description or "",
         "document_count": corpus.document_count(),
@@ -833,29 +867,28 @@ def get_corpus_info(corpus_slug: str, user: UserOrAnonymous | None = None) -> di
 
 
 def create_scoped_tool_wrapper(
-    tool_func: Callable[..., Any],
-    corpus_slug: str,
-    corpus_slug_param: str = "corpus_slug",
+    tool_func: Callable[..., Any], corpus_address: str
 ) -> Callable[..., Any]:
     """
-    Create a wrapper function that auto-injects corpus_slug into tool calls.
+    Create a wrapper function that auto-injects the corpus into tool calls.
 
     This allows scoped MCP endpoints to use the same tool implementations
     while automatically providing the corpus context.
 
     Args:
         tool_func: The original tool function
-        corpus_slug: The corpus slug to inject
-        corpus_slug_param: The parameter name for corpus_slug (default: "corpus_slug")
+        corpus_address: ``{creator_slug}/{corpus_slug}``, or a bare corpus slug
 
     Returns:
-        Wrapped function that auto-injects corpus_slug
+        Wrapped function that auto-injects corpus_slug and creator_slug
     """
+    corpus_slug, creator_slug = parse_corpus_address(corpus_address)
 
     @functools.wraps(tool_func)
     def wrapper(**kwargs: Any) -> Any:
-        # Always inject the scoped corpus_slug, ignoring any provided value
-        kwargs[corpus_slug_param] = corpus_slug
+        # Always inject the scoped corpus, ignoring any provided value
+        kwargs["corpus_slug"] = corpus_slug
+        kwargs["creator_slug"] = creator_slug
         return tool_func(**kwargs)
 
     # ``functools.wraps`` sets ``__wrapped__`` to ``tool_func`` so
@@ -865,38 +898,49 @@ def create_scoped_tool_wrapper(
     return wrapper
 
 
-def get_scoped_tool_handlers(corpus_slug: str) -> dict[str, Callable[..., Any]]:
+def get_scoped_tool_handlers(corpus_address: str) -> dict[str, Callable[..., Any]]:
     """
     Get tool handlers for a corpus-scoped MCP endpoint.
 
-    Returns a mapping of tool names to handler functions where corpus_slug
-    is automatically injected.
+    Returns a mapping of tool names to handler functions where the corpus is
+    automatically injected.
 
     Args:
-        corpus_slug: The corpus slug to scope all tools to
+        corpus_address: The corpus to scope all tools to, as
+            ``{creator_slug}/{corpus_slug}`` or a bare corpus slug
 
     Returns:
         Dict mapping tool names to scoped handler functions
     """
     return {
         # Scoped version: returns info about this specific corpus
-        "get_corpus_info": create_scoped_tool_wrapper(get_corpus_info, corpus_slug),
-        # These tools have corpus_slug auto-injected
-        "list_documents": create_scoped_tool_wrapper(list_documents, corpus_slug),
-        "get_document_text": create_scoped_tool_wrapper(get_document_text, corpus_slug),
-        "list_annotations": create_scoped_tool_wrapper(list_annotations, corpus_slug),
+        "get_corpus_info": create_scoped_tool_wrapper(get_corpus_info, corpus_address),
+        "get_corpus_memory": create_scoped_tool_wrapper(
+            get_corpus_memory, corpus_address
+        ),
+        "get_my_corpus_notes": create_scoped_tool_wrapper(
+            get_my_corpus_notes, corpus_address
+        ),
+        # These tools have the corpus auto-injected
+        "list_documents": create_scoped_tool_wrapper(list_documents, corpus_address),
+        "get_document_text": create_scoped_tool_wrapper(
+            get_document_text, corpus_address
+        ),
+        "list_annotations": create_scoped_tool_wrapper(
+            list_annotations, corpus_address
+        ),
         "list_relationships": create_scoped_tool_wrapper(
-            list_relationships, corpus_slug
+            list_relationships, corpus_address
         ),
-        "search_corpus": create_scoped_tool_wrapper(search_corpus, corpus_slug),
-        "list_threads": create_scoped_tool_wrapper(list_threads, corpus_slug),
+        "search_corpus": create_scoped_tool_wrapper(search_corpus, corpus_address),
+        "list_threads": create_scoped_tool_wrapper(list_threads, corpus_address),
         "get_thread_messages": create_scoped_tool_wrapper(
-            get_thread_messages, corpus_slug
+            get_thread_messages, corpus_address
         ),
-        # Write tool: corpus_slug is pre-validated by the scoped endpoint and
+        # Write tool: the corpus is pre-validated by the scoped endpoint and
         # injected automatically. Authentication is still enforced inside the
         # tool (anonymous callers raise PermissionDenied).
         "create_thread_message": create_scoped_tool_wrapper(
-            create_thread_message, corpus_slug
+            create_thread_message, corpus_address
         ),
     }

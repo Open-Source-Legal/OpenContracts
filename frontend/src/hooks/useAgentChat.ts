@@ -20,6 +20,7 @@ import { useReactiveVar } from "@apollo/client";
 import { userObj } from "../graphql/cache";
 import { useNetworkStatus } from "./useNetworkStatus";
 import { getUnifiedAgentWebSocket } from "../components/chat/get_websockets";
+import { useRateLimitNotice } from "./useRateLimitNotice";
 import { useWebSocketAuth } from "./useWebSocketAuth";
 import {
   useChatSourceState,
@@ -504,7 +505,7 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
    * Update message approval status.
    */
   const updateMessageApprovalStatus = useCallback(
-    (messageId: string, status: "approved" | "rejected"): void => {
+    (messageId: string, status: "awaiting" | "approved" | "rejected"): void => {
       setPendingApproval((current) => {
         if (current?.messageId === messageId) return null;
         return current;
@@ -513,7 +514,11 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
       setMessages((prev) =>
         prev.map((msg) =>
           msg.messageId === messageId
-            ? { ...msg, approvalStatus: status, isComplete: true }
+            ? {
+                ...msg,
+                approvalStatus: status,
+                isComplete: status !== "awaiting",
+              }
             : msg
         )
       );
@@ -694,10 +699,13 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
     ]
   );
 
+  const { rateLimitNotice, onRateLimited, onSent, clearRateLimitNotice } =
+    useRateLimitNotice();
   const { isConnected, send, reconnect } = useWebSocketAuth({
     url,
     enabled,
     onMessage: handleAgentMessage,
+    onRateLimited,
     onOpen: () => setError(null),
     onAuthInvalid: () =>
       setError("Authentication failed. Please log in again."),
@@ -782,6 +790,8 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
           setError("Failed to send message. Please try again.");
           return;
         }
+        // The input belongs to the caller, so a refused question stays listed.
+        onSent();
         setError(null);
       } catch (err) {
         console.error("[useAgentChat] Failed to send message:", err);
@@ -792,7 +802,7 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
         }, 300);
       }
     },
-    [isConnected, isProcessing, user_obj?.email, send]
+    [isConnected, isProcessing, user_obj?.email, send, onSent]
   );
 
   const sendApprovalDecisionFn = useCallback(
@@ -822,6 +832,11 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
           approved ? "approved" : "rejected"
         );
         setPendingApproval(null);
+        onSent(() => {
+          updateMessageApprovalStatus(pendingApproval.messageId, "awaiting");
+          setPendingApproval(pendingApproval);
+          setShowApprovalModal(true);
+        });
         setError(null);
       } catch (err) {
         console.error("[useAgentChat] Failed to send approval decision:", err);
@@ -829,10 +844,13 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
         setShowApprovalModal(true);
       }
     },
-    [pendingApproval, isConnected, updateMessageApprovalStatus, send]
+    [pendingApproval, isConnected, updateMessageApprovalStatus, send, onSent]
   );
 
-  const clearError = useCallback(() => setError(null), []);
+  const clearError = useCallback(() => {
+    setError(null);
+    clearRateLimitNotice();
+  }, [clearRateLimitNotice]);
 
   const setSelectedMessageIdFn = useCallback(
     (id: string | null) => {
@@ -853,7 +871,11 @@ export function useAgentChat(options: UseAgentChatOptions): UseAgentChatReturn {
     messages,
     isConnected,
     isProcessing,
-    error,
+    error: rateLimitNotice
+      ? [rateLimitNotice.message, rateLimitNotice.retry]
+          .filter(Boolean)
+          .join(" ")
+      : error,
     pendingApproval,
     showApprovalModal,
     contextStatus,

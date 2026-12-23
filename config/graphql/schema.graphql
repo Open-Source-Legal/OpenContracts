@@ -1102,7 +1102,7 @@ type RelationshipTypeEdge {
 """
 Read-only view of an enrichment cross-reference.
 
-No ``AnnotatePermissionsForReadMixin``: ``CorpusReference`` has no guardian
+No ``AnnotatePermissionsForReadMixin``: ``CorpusReference`` has no object
 permission tables — visibility derives from the parent corpus and is
 enforced by ``CorpusReferenceService`` in the resolver.
 """
@@ -2771,7 +2771,7 @@ Requires one of:
 Security notes:
 - Permission check prevents users from escalating access
 - Uses existing make_corpus_public_task for cascading public visibility
-- Making private only affects the corpus flag (child objects remain public)
+- Making private also closes the documents, extracts and analyses in the corpus
 """
 type SetCorpusVisibility {
   ok: Boolean
@@ -2947,13 +2947,11 @@ type SetupCorpusIntelligence {
 """
 Toggle the agent memory system on/off for a corpus.
 
-When enabled, agents accumulate reusable insights from conversations
-into a memory document. The memory document is a first-class Document
-in the corpus, visible and editable by users.
-
-IMPORTANT: When memory is enabled, conversation patterns (NOT specific
-content) may be distilled into the memory document. Users should be
-aware of this when discussing sensitive topics.
+When enabled, each user's agent keeps private notes distilled from that
+user's own conversations with the corpus. Only that user and
+their agent read them. The corpus also has a shared memory, which
+everyone who can read the corpus sees in its Memory tab. A conversation is
+never distilled into it: people with write access add to it on purpose.
 
 Requires CRUD permission on the corpus.
 """
@@ -2961,6 +2959,53 @@ type ToggleCorpusMemory {
   ok: Boolean
   message: String
   corpus: CorpusType
+}
+
+type CorpusMemories {
+  """Whether agents on this corpus use and add to these memories."""
+  enabled: Boolean!
+
+  """The memory every agent on the corpus uses."""
+  shared: CorpusMemory!
+
+  """
+  The private memory of the user asking. Null for visitors without an account.
+  """
+  personal: CorpusMemory
+}
+
+"""What agents remember about a corpus, as markdown."""
+type CorpusMemory {
+  """The text of the memory. Empty when nothing is recorded."""
+  content: String!
+
+  """
+  Identifies this text. An edit sends it back and is refused if the memory has changed since.
+  """
+  version: String!
+  canEdit: Boolean!
+}
+
+"""One recorded change to a corpus memory."""
+type CorpusMemoryRevision {
+  id: ID!
+
+  """
+  The person the change is recorded against. Null if their account was deleted.
+  """
+  author: UserType
+
+  """Whether an agent wrote the change on the author's behalf."""
+  byAgent: Boolean!
+  created: DateTime!
+
+  """Unified diff without context: every line removed (-) and added (+)."""
+  diff: String!
+}
+
+type UpdateCorpusMemory {
+  ok: Boolean!
+  message: String!
 }
 
 """
@@ -3464,7 +3509,7 @@ type CorpusDescriptionRevisionType {
 """
 Counts of corpuses visible to the user, broken down by tab filter.
 
-Each count respects guardian permissions (matches BaseService.filter_visible(Corpus, user))
+Each count respects object permissions (matches BaseService.filter_visible(Corpus, user))
 so tab badges in the corpus list view stay accurate without paginating every
 page on the client.
 """
@@ -3769,7 +3814,7 @@ type RetryDocumentProcessing {
 Restore a soft-deleted document path within a corpus.
 
 Delegates to DocumentLifecycleService.restore_document() for:
-- Permission checking (corpus UPDATE permission)
+- Permission checking (corpus UPDATE and document READ)
 - Creating new DocumentPath with is_deleted=False
 """
 type RestoreDeletedDocument {
@@ -3807,9 +3852,9 @@ type PermanentlyDeleteDocument {
 }
 
 """
-Permanently delete ALL soft-deleted documents in a corpus (empty trash).
+Permanently delete the documents that a corpus's trash shows you (empty trash).
 
-This is IRREVERSIBLE and removes all documents currently in the corpus trash.
+This is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.
 
 Requires DELETE permission on the corpus.
 """
@@ -6140,7 +6185,7 @@ Deep-research job + final report.
 
 Permissions are intentionally **creator-only** in v1 — there is no
 sharing surface (no `is_public`, no `object_shared_with`), so we
-skip `AnnotatePermissionsForReadMixin` (which assumes guardian
+skip `AnnotatePermissionsForReadMixin` (which assumes object
 permission tables that ``ResearchReport`` does not allocate, and
 would silently swallow the resulting AttributeError as ``[]``).
 The custom ``my_permissions`` resolver below mirrors what the mixin
@@ -6843,26 +6888,32 @@ type UserType implements Node {
   id: ID!
 
   """
-  Designates that this user has all permissions without explicitly assigning them.
+  Whether the viewer has all permissions without explicitly assigning them. Self-only: ``false`` when viewing anyone else.
   """
   isSuperuser: Boolean!
 
-  """Designates whether the user can log into this admin site."""
+  """
+  Whether the viewer can log into the admin site. Self-only: ``false`` when viewing anyone else.
+  """
   isStaff: Boolean!
-  dateJoined: DateTime!
+
+  """
+  When the account was created. ``null`` when the viewer cannot open this user's profile.
+  """
+  dateJoined: DateTime
   isActive: Boolean!
 
-  """Whether the user has accepted cookie consent"""
+  """Whether the user has accepted cookie consent. Self-only."""
   cookieConsentAccepted: Boolean!
 
-  """When the user accepted cookie consent"""
+  """When the user accepted cookie consent. Self-only."""
   cookieConsentDate: DateTime
 
   """Whether this user's profile is visible to other users"""
   isProfilePublic: Boolean!
 
   """
-  Whether the user has dismissed the Getting Started guide on the Discover page
+  Whether the user has dismissed the Getting Started guide on the Discover page. Self-only.
   """
   dismissedGettingStarted: Boolean!
 
@@ -7506,6 +7557,16 @@ type CorpusAccessTokenCreatedType {
 }
 
 type Query {
+  """
+  The memories of a corpus that the user asking may read. Null if they cannot read the corpus.
+  """
+  corpusMemory(corpusId: ID!): CorpusMemories
+
+  """
+  The latest changes to a memory, newest first. Empty unless the user asking can edit it.
+  """
+  corpusMemoryHistory(corpusId: ID!, personal: Boolean!): [CorpusMemoryRevision!]!
+
   automationCredentials(limit: Int! = 20, offset: Int! = 0): AutomationCredentialPage!
   automationCredential(id: UUID!): AutomationCredentialMetadata!
   automationCredentialScopes: [String!]!
@@ -9099,7 +9160,7 @@ type Mutation {
   Security notes:
   - Permission check prevents users from escalating access
   - Uses existing make_corpus_public_task for cascading public visibility
-  - Making private only affects the corpus flag (child objects remain public)
+  - Making private also closes the documents, extracts and analyses in the corpus
   """
   setCorpusVisibility(
     """ID of the corpus to change visibility for"""
@@ -9374,15 +9435,18 @@ type Mutation {
   ): SetupCorpusIntelligence
 
   """
+  Replace what a memory says. Empty content clears it. The change is recorded in its history.
+  """
+  updateCorpusMemory(corpusId: ID!, personal: Boolean!, content: String!, baseVersion: String!): UpdateCorpusMemory!
+
+  """
   Toggle the agent memory system on/off for a corpus.
 
-  When enabled, agents accumulate reusable insights from conversations
-  into a memory document. The memory document is a first-class Document
-  in the corpus, visible and editable by users.
-
-  IMPORTANT: When memory is enabled, conversation patterns (NOT specific
-  content) may be distilled into the memory document. Users should be
-  aware of this when discussing sensitive topics.
+  When enabled, each user's agent keeps private notes distilled from that
+  user's own conversations with the corpus. Only that user and
+  their agent read them. The corpus also has a shared memory, which
+  everyone who can read the corpus sees in its Memory tab. A conversation is
+  never distilled into it: people with write access add to it on purpose.
 
   Requires CRUD permission on the corpus.
   """
@@ -9534,7 +9598,7 @@ type Mutation {
   Restore a soft-deleted document path within a corpus.
 
   Delegates to DocumentLifecycleService.restore_document() for:
-  - Permission checking (corpus UPDATE permission)
+  - Permission checking (corpus UPDATE and document READ)
   - Creating new DocumentPath with is_deleted=False
   """
   restoreDeletedDocument(
@@ -9578,9 +9642,9 @@ type Mutation {
   ): PermanentlyDeleteDocument
 
   """
-  Permanently delete ALL soft-deleted documents in a corpus (empty trash).
+  Permanently delete the documents that a corpus's trash shows you (empty trash).
 
-  This is IRREVERSIBLE and removes all documents currently in the corpus trash.
+  This is IRREVERSIBLE. Documents you cannot read stay in the trash, and the message says how many.
 
   Requires DELETE permission on the corpus.
   """

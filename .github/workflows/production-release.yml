@@ -86,7 +86,7 @@ jobs:
       run: |
         size=$(docker image inspect --format='{{.Size}}' "$IMAGE")
         test "$size" -le 3221225472 || { echo 'Django image exceeds the existing 3 GiB release budget'; exit 1; }
-    - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+    - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
       with:
         workload_identity_provider: ${{ vars.PRODUCTION_WIF_PROVIDER }}
         service_account: ${{ vars.PRODUCTION_PUBLISHER_ACCOUNT }}
@@ -147,7 +147,7 @@ jobs:
         pattern: release-image-*
         merge-multiple: true
         path: release-digests
-    - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+    - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77
       with:
         workload_identity_provider: ${{ vars.PRODUCTION_WIF_PROVIDER }}
         service_account: ${{ vars.PRODUCTION_PUBLISHER_ACCOUNT }}

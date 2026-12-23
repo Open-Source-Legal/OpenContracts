@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
 from django.db import IntegrityError
@@ -10,9 +10,8 @@ from django.db.models import Manager, Model, Prefetch, Q, QuerySet
 
 from opencontractserver.constants.search import DIM_TO_FIELD_MAP
 from opencontractserver.shared.prefetch_attrs import (
+    permission_prefetches,
     track_permission_prefetches,
-    user_group_perm_attr,
-    user_perm_attr,
 )
 from opencontractserver.shared.QuerySets import (
     AnnotationQuerySet,
@@ -50,7 +49,7 @@ def _apply_document_prefetches(
 
     Shared by ``BaseVisibilityManager`` and ``DocumentManager``. ``lightweight``
     skips heavy fan-outs (full doc_annotations, rows, relationships, notes) but
-    keeps cheap JOINs and user-scoped guardian permission prefetches — fields
+    keeps cheap JOINs and user-scoped object-permission prefetches — fields
     like ``myPermissions`` are commonly requested even on list views.
     Permission prefetches land on each instance under user-id-suffixed attrs
     (see ``shared/prefetch_attrs.py``); consumed by ``user_can`` and
@@ -61,32 +60,9 @@ def _apply_document_prefetches(
     queryset = queryset.select_related("creator", "user_lock", "parent")
 
     if user and not user.is_anonymous:
-        from opencontractserver.documents.models import (
-            DocumentGroupObjectPermission,
-            DocumentUserObjectPermission,
-        )
+        from opencontractserver.documents.models import Document
 
-        # Pass the queryset (not ``list(...)``) so Django emits a SQL subquery
-        # — async-safe; ``list(...)`` would raise SynchronousOnlyOperation.
-        user_group_ids = user.groups.values_list("id", flat=True)
-
-        queryset = queryset.prefetch_related(
-            Prefetch(
-                "documentuserobjectpermission_set",
-                queryset=DocumentUserObjectPermission.objects.filter(
-                    user_id=user.id
-                ).select_related("permission"),
-                to_attr=user_perm_attr(user.id),
-            ),
-            Prefetch(
-                "documentgroupobjectpermission_set",
-                queryset=DocumentGroupObjectPermission.objects.filter(
-                    group_id__in=user_group_ids
-                ).select_related("permission"),
-                to_attr=user_group_perm_attr(user.id),
-            ),
-        )
-
+        queryset = queryset.prefetch_related(*permission_prefetches(Document, user))
         queryset = track_permission_prefetches(queryset, user.id)
 
     if not lightweight or with_doc_label_annotations:
@@ -124,7 +100,12 @@ def _apply_document_prefetches(
     return queryset
 
 
-class BaseVisibilityManager(UserCanMixin, Manager):
+# Generic over the model so django-stubs keeps binding each subclass to the model
+# that declares it; the second argument lets ``get_queryset`` overrides narrow.
+_ModelT = TypeVar("_ModelT", bound=Model)
+
+
+class BaseVisibilityManager(UserCanMixin, Manager[_ModelT, QuerySet[Any, Any]]):
     """
     Base manager that implements the standard visibility logic for non-annotations and non-relationships .
 
@@ -159,7 +140,7 @@ class BaseVisibilityManager(UserCanMixin, Manager):
           scoped admin access, 2026-05)
         - Anonymous users see only public objects
         - Authenticated users see: public objects, objects they created, or
-          objects with an explicit guardian READ grant (user- or group-level)
+          objects with an explicit object-permission READ grant (user- or group-level)
 
         Args:
             user: The requesting user (None treated as anonymous).
@@ -256,9 +237,9 @@ class UserFeedbackManager(BaseVisibilityManager):
         comments on: ``user`` can READ a feedback row when they can
         READ the commented annotation (per
         ``Annotation.objects.visible_to_user``), in addition to the
-        default creator / ``is_public`` / guardian branches on the
+        default creator / ``is_public`` / object-permission branches on the
         feedback row itself. Non-READ permissions do NOT inherit from
-        the annotation — write access is creator or explicit guardian
+        the annotation — write access is creator or explicit object-permission
         grant on the feedback row only.
 
         Mirrors ``UserFeedbackQuerySet.visible_to_user``

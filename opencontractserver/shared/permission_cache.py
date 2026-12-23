@@ -82,7 +82,7 @@ def permission_cache_scope():
     Inside the scope, ``_default_user_can`` will reuse prior boolean
     answers for the same ``(user_id, app_label, model_name, pk,
     permission, include_group_permissions)`` tuple instead of re-running
-    the guardian lookup.
+    the object-permission lookup.
 
     The scope is read-only: callers MUST NOT mutate permissions inside
     it. Typical usage wraps a GraphQL request, a Celery task, or a
@@ -91,7 +91,7 @@ def permission_cache_scope():
 
     **Mutation-invalidation contract (Phase B activation hazard).** The
     cache does NOT invalidate on writes. Calling
-    ``set_permissions_for_obj_to_user``, guardian's ``assign_perm`` /
+    ``set_permissions_for_obj_to_user``, Walls' ``assign_perm`` /
     ``remove_perm``, or anything that adds the user to a group inside
     the scope leaves stale boolean answers in the cache. Any subsequent
     ``user_can`` check on the same ``(user, instance, permission)`` tuple

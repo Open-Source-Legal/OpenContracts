@@ -1,0 +1,2 @@
+- **Forks outlive their source.** Deleting a corpus used to delete every fork of it, because `Corpus.parent` cascaded. Migration `corpuses/0062` changes it to `SET_NULL`.
+- **Forks start private.** A fork used to take over the public flag of its source. It now starts private, and its owner decides (`CorpusService.create_fork`, `docs/architecture/corpus_forking.md`).

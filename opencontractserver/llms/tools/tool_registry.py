@@ -1206,9 +1206,9 @@ AVAILABLE_TOOLS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="get_corpus_memory",
         description=(
-            "Read accumulated insights about this corpus from previous interactions. "
-            "Returns patterns about document structure, effective search strategies, "
-            "and common question types learned over time."
+            "Read the shared memory of this corpus: insights that people with write "
+            "access added about document structure, effective search strategies, "
+            "and common question types."
         ),
         category=ToolCategory.MEMORY,
         requires_corpus=True,
@@ -1223,12 +1223,16 @@ AVAILABLE_TOOLS: tuple[ToolDefinition, ...] = (
     ToolDefinition(
         name="suggest_memory_update",
         description=(
-            "Suggest a new insight to add to corpus memory for future interactions. "
-            "Use this when you discover a useful pattern about the document collection "
-            "or an effective search strategy."
+            "Suggest a new insight to add to the shared corpus memory, which every "
+            "user's agent on this corpus receives. Use this for a general pattern "
+            "about the document collection or an effective search strategy. Never "
+            "put anything from this user's private notes or conversation in it."
         ),
         category=ToolCategory.MEMORY,
         requires_corpus=True,
+        # Shared memory reaches every reader's agent, so a person confirms
+        # each insight an agent proposes in chat.
+        requires_approval=True,
         requires_write_permission=True,
         parameters=(
             (
@@ -1437,6 +1441,11 @@ def get_moderation_tool_names() -> list[str]:
 # Alias for backwards compatibility
 TOOL_REGISTRY = AVAILABLE_TOOLS
 
+# Names of the registry tools that stop for a person's approval.
+TOOLS_REQUIRING_APPROVAL = frozenset(
+    tool.name for tool in AVAILABLE_TOOLS if tool.requires_approval
+)
+
 
 # =============================================================================
 # TOOL FUNCTION REGISTRY — maps tool names to implementations
@@ -1503,9 +1512,11 @@ class ToolFunctionRegistry:
         for alias in entry.aliases:
             self._aliases[alias] = entry.definition.name
 
+    def canonical_name(self, name: str) -> str:
+        return self._aliases.get(name, name)
+
     def resolve(self, name: str) -> ToolRegistryEntry | None:
-        canonical = self._aliases.get(name, name)
-        return self._entries.get(canonical)
+        return self._entries.get(self.canonical_name(name))
 
     def to_core_tool(self, name: str) -> CoreTool | None:
         """Resolve *name* -> ``CoreTool`` using its async implementation.

@@ -59,6 +59,7 @@ from opencontractserver.constants.extracts import EXTRACT_LIST_MAX_PAGE_SIZE
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.services.authorization.sources import fieldset_details
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.utils.celery_tasks import get_extract_task_by_name
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -627,7 +628,7 @@ def _resolve_Query_registered_extract_tasks(root, info, **kwargs):
     return {
         task: description
         for task, description in tasks.items()
-        if task.startswith("opencontractserver.tasks.data_extract_tasks")
+        if get_extract_task_by_name(task)
     }
 
 

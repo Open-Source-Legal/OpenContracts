@@ -11,6 +11,12 @@ https://docs.djangoproject.com/en/dev/howto/deployment/asgi/
 import os  # noqa: E402
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.local")
+# Django runs each ASGI request on its own short-lived thread, so a connection
+# kept open by CONN_MAX_AGE is never reused. It only lingers until garbage
+# collection, and a burst of requests can use up every Postgres connection.
+# This overrides the environment, whose value is meant for gunicorn and Celery.
+# WebSockets have their own setting, WEBSOCKET_CONN_MAX_AGE.
+os.environ["CONN_MAX_AGE"] = "0"
 
 import django  # noqa: E402
 
@@ -55,7 +61,8 @@ def create_http_router(django_app, mcp_app):
     Routes MCP endpoints to the MCP ASGI app, everything else to Django.
     The MCP server supports multiple transports:
     - Streamable HTTP at /mcp (recommended, stateless mode)
-    - Corpus-scoped HTTP at /mcp/corpus/{slug}/ (scoped to single corpus)
+    - Corpus-scoped HTTP at /mcp/corpus/{creator_slug}/{corpus_slug}/ (scoped to
+      single corpus)
     - SSE at /sse (deprecated, for backward compatibility)
     """
 
@@ -117,20 +124,23 @@ for pattern in websocket_urlpatterns:
 
 # Unified JWT auth middleware - handles both Auth0 and non-Auth0 automatically
 # based on USE_AUTH0 setting via the shared jwt_utils module
+from config.websocket.database_threads import pin_to_database_thread  # noqa: E402
 from config.websocket.middleware import JWTAuthMiddleware  # noqa: E402
 
 logger.info(f"Using JWTAuthMiddleware (USE_AUTH0={settings.USE_AUTH0})")
 
 # Create the ASGI application with proper middleware order
 # 1. Protocol routing
-# 2. Auth middleware (determined above)
-# 3. Logging middleware
+# 2. Database thread for the socket
+# 3. Auth middleware (determined above)
 # 4. URL routing
 application = ProtocolTypeRouter(
     {
         # Routes /mcp/* and /sse/* to MCP, rest to Django
         "http": http_application,
-        "websocket": JWTAuthMiddleware(URLRouter(websocket_urlpatterns)),
+        "websocket": pin_to_database_thread(
+            JWTAuthMiddleware(URLRouter(websocket_urlpatterns))
+        ),
     }
 )
 

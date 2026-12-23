@@ -28,7 +28,7 @@ User = get_user_model()
 class ResearchReportQuerySet(models.QuerySet):
     """Creator-only visibility for v1.
 
-    A future v2 will widen this to ``creator OR explicit guardian grant``
+    A future v2 will widen this to ``creator OR explicit object-permission grant``
     intersected with corpus visibility — the manager shape mirrors
     :class:`opencontractserver.agents.models.AgentActionResultManager` so
     that widening is a localised change.

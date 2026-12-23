@@ -25,7 +25,7 @@ The endpoints serve **only public data**:
 - `Document.objects.visible_to_user(AnonymousUser())` (via `DocumentPath` joins to the public corpus set) — current-version documents in public corpuses
 - Corpus and document titles, slugs, descriptions, and aggregate counts (e.g., `active_document_count`)
 
-User identities, private documents, private annotations, and conversation contents are **never** included.
+The only user data included is the slug of each public corpus's creator. A corpus slug is unique per creator only, so both are needed to name a corpus, as in the web app's `/c/{creator}/{corpus}` links. Private documents, private annotations, and conversation contents are **never** included.
 
 ## Constants
 

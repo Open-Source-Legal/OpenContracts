@@ -25,8 +25,10 @@ from opencontractserver.constants.corpus_lifecycle import (
 from opencontractserver.corpuses.services.corpus_documents import (
     CorpusDocumentService,
 )
+from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import Corpus
@@ -39,8 +41,9 @@ logger = logging.getLogger(__name__)
 class DocumentLifecycleService(BaseService):
     """Soft-delete / restore / permanent-delete for documents in a corpus.
 
-    Read methods require corpus READ; soft-delete and permanent-delete
-    require corpus DELETE; restore requires corpus UPDATE.
+    Listing the trash requires corpus READ and document READ, and emptying it
+    covers the listed documents only. Soft-delete and permanent-delete require
+    corpus DELETE; restore requires corpus UPDATE and document READ.
     """
 
     @classmethod
@@ -65,25 +68,11 @@ class DocumentLifecycleService(BaseService):
             QuerySet of DocumentPath records with is_deleted=True
 
         Permissions:
-            Requires corpus READ permission
+            Requires corpus READ and, as for any history, document READ
         """
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import DocumentPath
-
-        try:
-            corpus = Corpus.objects.get(id=corpus_id)
-        except Corpus.DoesNotExist:
-            return DocumentPath.objects.none()
-
-        if not access.can_read_contents(user, corpus, request=request):
-            return DocumentPath.objects.none()
-
         return (
-            DocumentPath.objects.filter(
-                corpus_id=corpus_id,
-                is_current=True,
-                is_deleted=True,
-            )
+            access.readable_paths(user, corpus_id, history=True)
+            .filter(is_current=True, is_deleted=True)
             .select_related("document", "folder", "document__creator")
             .order_by("-modified")
         )
@@ -114,8 +103,6 @@ class DocumentLifecycleService(BaseService):
         Permissions:
             Requires corpus DELETE permission
         """
-        from opencontractserver.documents.models import DocumentPath
-
         # Permission check
         if not access.can_delete_contents(user, corpus, request=request):
             return (
@@ -127,39 +114,14 @@ class DocumentLifecycleService(BaseService):
         if not CorpusDocumentService._check_document_in_corpus(document, corpus):
             return False, "Document does not belong to this corpus"
 
-        with transaction.atomic():
-            # Get current path
-            try:
-                current_path = DocumentPath.objects.get(
-                    document=document,
-                    corpus=corpus,
-                    is_current=True,
-                    is_deleted=False,
-                )
-            except DocumentPath.DoesNotExist:
-                return False, "Document has no active path in this corpus"
+        # The one primitive that knows when a document stops being published.
+        if not corpus.remove_document(document=document, user=user):
+            return False, "Document has no active path in this corpus"
 
-            # Mark current as non-current
-            current_path.is_current = False
-            current_path.save()
-
-            # Create new deleted path (immutable history node)
-            DocumentPath.objects.create(
-                document=document,
-                corpus=corpus,
-                creator=user,
-                folder=current_path.folder,
-                path=current_path.path,
-                version_number=current_path.version_number,
-                parent=current_path,
-                is_deleted=True,
-                is_current=True,
-            )
-
-            logger.info(
-                f"Soft-deleted document {document.id} in corpus {corpus.id} by user {user.id}"
-            )
-            return True, ""
+        logger.info(
+            f"Soft-deleted document {document.id} in corpus {corpus.id} by user {user.id}"
+        )
+        return True, ""
 
     @classmethod
     def restore_document(
@@ -182,12 +144,18 @@ class DocumentLifecycleService(BaseService):
             (success, error_message)
 
         Permissions:
-            Requires corpus UPDATE permission
+            Requires corpus UPDATE and document READ, so what can be restored
+            is what ``get_deleted_documents`` lists
         """
-        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.documents.models import Document, DocumentPath
 
         # Permission check
-        if not access.can_change_contents(user, document_path.corpus, request=request):
+        if not (
+            access.can_change_contents(user, document_path.corpus, request=request)
+            and cls.user_has(
+                document_path.document, user, PermissionTypes.READ, request=request
+            )
+        ):
             return (
                 False,
                 "You do not have permission to restore documents in this corpus",
@@ -235,6 +203,11 @@ class DocumentLifecycleService(BaseService):
                     is_deleted=False,
                     is_current=True,
                 )
+                # Trashing it took the flag away.
+                if document_path.corpus.is_public:
+                    Document.objects.filter(pk=document_path.document_id).update(
+                        is_public=True
+                    )
         except IntegrityError:
             return False, "Path was claimed concurrently; please retry"
 
@@ -312,10 +285,10 @@ class DocumentLifecycleService(BaseService):
         request: Any = None,
     ) -> tuple[int, str]:
         """
-        Permanently delete ALL soft-deleted documents in a corpus.
+        Permanently delete the documents that ``get_deleted_documents`` lists.
 
-        This empties the trash by permanently deleting all documents
-        that are currently soft-deleted.
+        Documents the user cannot read stay in the trash. The message says how
+        many.
 
         Args:
             user: User performing the deletion
@@ -325,8 +298,9 @@ class DocumentLifecycleService(BaseService):
             (deleted_count, error_message)
 
         Permissions:
-            Requires corpus DELETE permission
+            Requires corpus DELETE and, for each document, READ
         """
+        from opencontractserver.documents.models import DocumentPath
         from opencontractserver.documents.versioning import (
             permanently_delete_all_in_trash,
         )
@@ -341,13 +315,28 @@ class DocumentLifecycleService(BaseService):
         # Delegate to versioning module
         deleted_count, errors = permanently_delete_all_in_trash(corpus, user)
 
-        if errors:
-            error_msg = f"Deleted {deleted_count} documents with {len(errors)} errors: {'; '.join(errors[:3])}"
-            if len(errors) > 3:
-                error_msg += f" (and {len(errors) - 3} more)"
-            return deleted_count, error_msg
+        listed = cls.get_deleted_documents(user, corpus.pk, request=request)
+        unreadable = (
+            DocumentPath.objects.filter(corpus=corpus, is_current=True, is_deleted=True)
+            .exclude(pk__in=listed.values("pk"))
+            .values("document")
+            .distinct()
+            .count()
+        )
+        if not errors and not unreadable:
+            return deleted_count, ""
 
-        return deleted_count, ""
+        message = f"Deleted {deleted_count} documents"
+        if errors:
+            message += f" with {len(errors)} errors: {'; '.join(errors[:3])}"
+            if len(errors) > 3:
+                message += f" (and {len(errors) - 3} more)"
+        if unreadable:
+            message += (
+                f". {unreadable} document(s) stay in the trash because you cannot "
+                "read them"
+            )
+        return deleted_count, message
 
     @classmethod
     def empty_corpus(
@@ -499,7 +488,7 @@ class DocumentLifecycleService(BaseService):
             Number of distinct documents moved to trash.
         """
         from opencontractserver.corpuses.services.paths import CorpusPathService
-        from opencontractserver.documents.models import Document, DocumentPath
+        from opencontractserver.documents.models import DocumentPath
 
         document_ids = list(document_ids)
         if not document_ids:
@@ -606,37 +595,10 @@ class DocumentLifecycleService(BaseService):
             if not trashed_doc_ids:
                 return 0
 
-            # 4) Revoke is_public for documents no longer in any public corpus —
-            #    one query pair for the WHOLE accumulated batch (mirrors the
-            #    tail of ``Corpus.remove_document``), run once here rather
-            #    than per-chunk: it is already a fixed, cheap pair of queries
-            #    regardless of how many documents were trashed, so chunking it
-            #    would only add query count without reducing memory. Runs
-            #    after all chunk writes above so every just-trashed head is
-            #    already ``is_current=False`` and is correctly excluded from
-            #    the "still public" probe.
-            #
-            #    The ``corpus.is_public`` gate is an intentional carry-over from
-            #    ``Corpus.remove_document``: trashing a document out of a PRIVATE
-            #    corpus never revokes ``is_public`` (a doc flagged public while
-            #    living in a private corpus is left as-is), matching the
-            #    single-document path rather than introducing a new asymmetry.
+            # 4) As in ``Corpus.remove_document``. Runs once, after all chunks,
+            #    so every document trashed above is already off its live path.
             if corpus.is_public:
-                still_in_public = set(
-                    DocumentPath.objects.filter(
-                        document_id__in=trashed_doc_ids,
-                        corpus__is_public=True,
-                        is_current=True,
-                        is_deleted=False,
-                    ).values_list("document_id", flat=True)
-                )
-                # Both operands are sets — set difference is clearer (and
-                # marginally cheaper) than a membership-test comprehension.
-                revoke_ids = list(trashed_doc_ids - still_in_public)
-                if revoke_ids:
-                    Document.objects.filter(id__in=revoke_ids, is_public=True).update(
-                        is_public=False
-                    )
+                CorpusVisibilityService.retract_documents(trashed_doc_ids)
 
             # Defer the audit log to on_commit so it reports only durably
             # committed trashing (never a false "soft-deleted N" on a rolled-back

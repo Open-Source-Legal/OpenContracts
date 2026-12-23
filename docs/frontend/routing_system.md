@@ -209,7 +209,7 @@ graph TB
 | `?tocExpanded=` | Expand all TOC nodes     | `?tocExpanded=true`               | Phase 2 or 4   |
 
 **Tab Values:**
-- **Corpus tabs**: `home` (default), `documents`, `annotations`, `analyses`, `extracts`, `discussions`, `chats`, `analytics`, `settings`, `badges`
+- **Corpus tabs**: `home` (default), `documents`, `annotations`, `analyses`, `extracts`, `discussions`, `chats`, `memory`, `analytics`, `settings`, `badges`
 - **Document sidebar tabs**: `chat` (default), `feed`, `extract`, `analysis`, `discussions`
 
 **Home View Values:**

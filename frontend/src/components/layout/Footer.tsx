@@ -2,6 +2,7 @@ import styled from "styled-components";
 import { Link } from "react-router-dom";
 
 import useWindowDimensions from "../hooks/WindowDimensionHook";
+import { BRAND_TAGLINE } from "../../assets/configurations/constants";
 import { OS_LEGAL_TYPOGRAPHY } from "../../assets/configurations/osLegalStyles";
 
 // Stacked opensource.legal + [cite] lockup used in the footer. Matches the
@@ -164,9 +165,9 @@ export function Footer() {
       <div>
         <FooterHeading>opensource.legal &copy; 2021–2026</FooterHeading>
         <p>
-          Open-source document intelligence you can build on. Built by{" "}
-          <a href="https://github.com/JSv4">JSv4</a> and contributors. Use of
-          this tool is governed by the terms of service.
+          {BRAND_TAGLINE}. Built by <a href="https://github.com/JSv4">JSv4</a>{" "}
+          and contributors. Use of this tool is governed by the terms of
+          service.
         </p>
       </div>
     </>

@@ -111,7 +111,8 @@ class LiteBootstrapOnScratchDatabaseTests(SimpleTestCase):
     def test_post_migrate_ran_on_the_scratch_database(self):
         self.assertGreater(self.scalar("SELECT COUNT(*) FROM auth_permission"), 500)
         self.assertGreater(self.scalar("SELECT COUNT(*) FROM django_content_type"), 100)
-        # guardian's handler is only connected by importing its management module
+        # Django Walls' handler is only connected by importing its management
+        # module, which ``migrate`` does and ``emit_post_migrate_signal`` does not.
         self.assertEqual(
             self.scalar(
                 "SELECT COUNT(*) FROM users_user WHERE username = "

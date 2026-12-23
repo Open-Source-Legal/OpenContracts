@@ -284,7 +284,7 @@ class GovernanceGraphService:
         # values_list, not .only(): Document's default manager bakes in
         # select_related("parent", ...), and Django forbids deferring a field
         # that select_related traverses. Plain tuples also skip model
-        # instantiation and the manager's guardian-permission prefetches —
+        # instantiation and the manager's object-permission prefetches —
         # these nodes are read only for title/custom_meta.
         docs = {
             pk: {"title": title, "custom_meta": meta}

@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q, QuerySet
 
 from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_TYPE
 from opencontractserver.pipeline.registry import get_allowed_mime_types
@@ -68,6 +69,28 @@ class DocumentService:
     # DOCUMENT CREATION
     # =========================================================================
 
+    @staticmethod
+    def uploaded_by(user: User) -> QuerySet[Document]:
+        """The documents and versions ``user`` added, whoever they belong to.
+
+        A corpus's shared memory is stored as a document of the corpus owner,
+        who neither uploaded it nor sees it among their documents.
+        """
+        from opencontractserver.documents.models import Document
+        from opencontractserver.documents.services import DocumentVersionService
+
+        added = DocumentVersionService.introducing_paths().filter(creator=user)
+        return Document.objects.filter(
+            Q(parent__isnull=True, creator=user)
+            | Q(parent__isnull=False, pk__in=added.values("document_id")),
+            memory_for_corpus__isnull=True,
+        )
+
+    @classmethod
+    def count_toward_quota(cls, user: User) -> int:
+        """How many documents count against the usage cap of ``user``."""
+        return cls.uploaded_by(user).count()
+
     @classmethod
     def check_user_upload_quota(
         cls,
@@ -85,9 +108,7 @@ class DocumentService:
         if not user.is_usage_capped:
             return True, ""
 
-        from opencontractserver.documents.models import Document
-
-        current_count = Document.objects.filter(creator=user).count()
+        current_count = cls.count_toward_quota(user)
         cap = getattr(settings, "USAGE_CAPPED_USER_DOC_CAP_COUNT", 10)
 
         if current_count >= cap:
@@ -291,7 +312,7 @@ class DocumentService:
             return None
 
         # Single centralised READ check — encapsulates superuser / creator /
-        # is_public / guardian rules and participates in the request-scoped
+        # is_public / object-permission rules and participates in the request-scoped
         # permission cache when ``request`` is supplied.
         if document.user_can(user, PermissionTypes.READ, request=request):
             return document
@@ -328,7 +349,7 @@ class DocumentService:
             Requires document ownership or PERMISSION permission
         """
         # Single centralised PERMISSION check — encapsulates superuser / creator /
-        # guardian rules and participates in the request-scoped permission cache.
+        # object-permission rules and participates in the request-scoped permission cache.
         if not document.user_can(user, PermissionTypes.PERMISSION, request=request):
             return (
                 False,

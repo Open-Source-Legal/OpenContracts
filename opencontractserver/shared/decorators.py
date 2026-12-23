@@ -31,6 +31,15 @@ DELAY_INCREMENT = 300  # 5 minutes
 logger = logging.getLogger(__name__)
 
 
+def _result_scope(corpus_id: Any, analysis: Analysis) -> dict[str, Any]:
+    """Who a document analyzer's annotations belong to.
+
+    In a corpus they are the corpus's. Outside one they are private to the
+    analysis, because its runner may only have READ on the document.
+    """
+    return {"corpus_id": corpus_id} if corpus_id else {"created_by_analysis": analysis}
+
+
 def doc_analyzer_task(
     max_retries: Union[int, None] = None,
     input_schema: dict[str, Any] | None = None,
@@ -258,7 +267,7 @@ def doc_analyzer_task(
                                     json=annotation_data["annotation_json"],
                                     annotation_type=LabelType.TOKEN_LABEL,
                                     creator=analysis.creator,
-                                    **({"corpus_id": corpus_id} if corpus_id else {}),
+                                    **_result_scope(corpus_id, analysis),
                                 )
                                 annot.save()
                                 resulting_annotations.append(annot)
@@ -293,7 +302,7 @@ def doc_analyzer_task(
                                     annotation_type=LabelType.SPAN_LABEL,
                                     json={"start": span["start"], "end": span["end"]},
                                     creator=analysis.creator,
-                                    **({"corpus_id": corpus_id} if corpus_id else {}),
+                                    **_result_scope(corpus_id, analysis),
                                 )
                                 annot.save()
                                 resulting_annotations.append(annot)
@@ -320,7 +329,7 @@ def doc_analyzer_task(
                                 json={},
                                 annotation_type=LabelType.DOC_TYPE_LABEL,
                                 creator=analysis.creator,
-                                **({"corpus_id": corpus_id} if corpus_id else {}),
+                                **_result_scope(corpus_id, analysis),
                             )
                             annot.save()
                             resulting_annotations.append(annot)
@@ -763,7 +772,7 @@ def async_doc_analyzer_task(
                                 json=annotation_data["annotation_json"],
                                 annotation_type=LabelType.TOKEN_LABEL,
                                 creator=creator,
-                                **({"corpus_id": corpus_id} if corpus_id else {}),
+                                **_result_scope(corpus_id, analysis),
                             )
                             await annot.asave()
                             resulting_annotations.append(annot)
@@ -794,7 +803,7 @@ def async_doc_analyzer_task(
                                 annotation_type=LabelType.SPAN_LABEL,
                                 json={"start": span["start"], "end": span["end"]},
                                 creator=creator,
-                                **({"corpus_id": corpus_id} if corpus_id else {}),
+                                **_result_scope(corpus_id, analysis),
                             )
                             await annot.asave()
                             resulting_annotations.append(annot)
@@ -818,7 +827,7 @@ def async_doc_analyzer_task(
                             json={},
                             annotation_type=LabelType.DOC_TYPE_LABEL,
                             creator=creator,
-                            **({"corpus_id": corpus_id} if corpus_id else {}),
+                            **_result_scope(corpus_id, analysis),
                         )
                         await annot.asave()
                         resulting_annotations.append(annot)

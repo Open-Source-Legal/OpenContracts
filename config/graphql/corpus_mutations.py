@@ -108,7 +108,7 @@ register_type("ReEmbedCorpus", ReEmbedCorpus, model=None)
 
 @strawberry.type(
     name="SetCorpusVisibility",
-    description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private only affects the corpus flag (child objects remain public)",
+    description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
 )
 class SetCorpusVisibility:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -325,7 +325,7 @@ register_type("SetupCorpusIntelligence", SetupCorpusIntelligence, model=None)
 
 @strawberry.type(
     name="ToggleCorpusMemory",
-    description="Toggle the agent memory system on/off for a corpus.\n\nWhen enabled, agents accumulate reusable insights from conversations\ninto a memory document. The memory document is a first-class Document\nin the corpus, visible and editable by users.\n\nIMPORTANT: When memory is enabled, conversation patterns (NOT specific\ncontent) may be distilled into the memory document. Users should be\naware of this when discussing sensitive topics.\n\nRequires CRUD permission on the corpus.",
+    description="Toggle the agent memory system on/off for a corpus.\n\nWhen enabled, each user's agent keeps private notes distilled from that\nuser's own conversations with the corpus. Only that user and\ntheir agent read them. The corpus also has a shared memory, which\neveryone who can read the corpus sees in its Memory tab. A conversation is\nnever distilled into it: people with write access add to it on purpose.\n\nRequires CRUD permission on the corpus.",
 )
 class ToggleCorpusMemory:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -428,35 +428,14 @@ def _mutate_StartCorpusFork(
         # Collect all object IDs using the shared collector
         collected = collect_corpus_objects(corpus, include_metadata=True)
 
-        # Clone the corpus: https://docs.djangoproject.com/en/3.1/topics/db/queries/copying-model-instances
-        corpus.pk = None
-        corpus.slug = ""  # Clear slug so save() generates a new unique one
-
-        # Adjust the title to indicate it's a fork
-        corpus.title = f"[FORK] {corpus.title}"
-
-        # Issue #437: Allow specifying a different embedder for the forked corpus.
-        # If provided, the fork's ensure_embeddings_for_corpus will automatically
-        # generate new embeddings using the target embedder when documents are added.
-        if preferred_embedder:
-            corpus.preferred_embedder = preferred_embedder
-
-        # lock the corpus which will tell frontend to show this as loading and disable selection
-        corpus.backend_lock = True
-        corpus.creator = info.context.user  # switch the creator to the current user
-        corpus.parent_id = corpus_pk
-        corpus.save()
-
-        set_permissions_for_obj_to_user(
+        # Issue #437: a fork may use another embedder. Its documents are then
+        # embedded with it as they are added.
+        corpus = CorpusService.create_fork(
             info.context.user,
             corpus,
-            [PermissionTypes.CRUD],
+            preferred_embedder=preferred_embedder,
             request=info.context,
         )
-
-        # Now remove references to related objects on our new object, as these point to original docs and labels
-        # Note: New forked corpus has no DocumentPath records yet, so no document cleanup needed
-        corpus.label_set = None
 
         # Copy docs, annotations, folders, relationships, and metadata using async task
         # to avoid massive lag if we have large dataset or lots of users requesting copies.
@@ -581,12 +560,7 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
         )
 
     # Atomically lock the corpus to prevent concurrent re-embed operations.
-    # Uses UPDATE ... WHERE to avoid TOCTOU race conditions.
-    locked = Corpus.objects.filter(pk=corpus.pk, backend_lock=False).update(
-        backend_lock=True, modified=timezone.now()
-    )
-
-    if locked == 0:
+    if not CorpusService.claim_lock(corpus.pk):
         return payload_cls(
             ok=False,
             message="Corpus is currently locked by another operation. "
@@ -948,7 +922,7 @@ def _mutate_UpdateCorpusDescription(payload_cls, root, info, corpus_id, new_cont
 
         # ``get_for_user_or_none`` enforces the READ gate;
         # ``CorpusService.update_description`` enforces the creator-only
-        # rule (collaborators with a guardian UPDATE grant still cannot
+        # rule (collaborators with an UPDATE grant still cannot
         # edit the description, so its history stays attributable to a
         # single author) and returns the same unified IDOR-safe message.
         corpus = get_for_user_or_none(Corpus, corpus_pk, user)
@@ -1773,6 +1747,9 @@ def _mutate_UpdateCorpusAction(
                     message="The selected agent configuration is not active",
                     obj=None,
                 )
+            if agent_config.pk != corpus_action.agent_config_id:
+                # The list was chosen for the tools of the previous agent.
+                corpus_action.pre_authorized_tools = []
             corpus_action.agent_config = agent_config
             corpus_action.fieldset = None
             corpus_action.analyzer = None
@@ -2599,7 +2576,7 @@ MUTATION_FIELDS = {
     "set_corpus_visibility": strawberry.field(
         resolver=m_set_corpus_visibility,
         name="setCorpusVisibility",
-        description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private only affects the corpus flag (child objects remain public)",
+        description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
     ),
     "create_corpus": strawberry.field(resolver=m_create_corpus, name="createCorpus"),
     "update_corpus": strawberry.field(resolver=m_update_corpus, name="updateCorpus"),
@@ -2657,7 +2634,7 @@ MUTATION_FIELDS = {
     "toggle_corpus_memory": strawberry.field(
         resolver=m_toggle_corpus_memory,
         name="toggleCorpusMemory",
-        description="Toggle the agent memory system on/off for a corpus.\n\nWhen enabled, agents accumulate reusable insights from conversations\ninto a memory document. The memory document is a first-class Document\nin the corpus, visible and editable by users.\n\nIMPORTANT: When memory is enabled, conversation patterns (NOT specific\ncontent) may be distilled into the memory document. Users should be\naware of this when discussing sensitive topics.\n\nRequires CRUD permission on the corpus.",
+        description="Toggle the agent memory system on/off for a corpus.\n\nWhen enabled, each user's agent keeps private notes distilled from that\nuser's own conversations with the corpus. Only that user and\ntheir agent read them. The corpus also has a shared memory, which\neveryone who can read the corpus sees in its Memory tab. A conversation is\nnever distilled into it: people with write access add to it on purpose.\n\nRequires CRUD permission on the corpus.",
     ),
     "create_artifact": strawberry.field(
         resolver=m_create_artifact,

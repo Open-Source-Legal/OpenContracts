@@ -253,14 +253,35 @@ def _resolve_CorpusType_description_revisions(root, info):
     return list(reversed(oldest_first))
 
 
+def _readable_description_revisions(root, info):
+    """As for any file, corpus READ covers the current version only.
+
+    The description belongs to the corpus, so its creator sees every version,
+    whoever wrote it.
+    """
+    from opencontractserver.documents.models import Document
+    from opencontractserver.shared.services.authorization.roles import is_creator
+
+    revisions = _resolve_CorpusType_description_revisions(root, info)
+    if is_creator(info.context.user, root):
+        return revisions
+    readable = {root.readme_caml_document_id} | set(
+        BaseService.filter_visible(Document, info.context.user)
+        .filter(pk__in=[revision.pk for revision in revisions])
+        .values_list("pk", flat=True)
+    )
+    return [revision for revision in revisions if revision.pk in readable]
+
+
 def _resolve_CorpusType_memory_active_warning(root, info):
     if not root.memory_enabled:
         return None
     return (
-        "Agent memory is enabled for this corpus. Generalised patterns "
-        "from conversations (not specific content) may be distilled into "
-        "the corpus memory document. Review the memory document in your "
-        "corpus to see what has been recorded."
+        "Agent memory is enabled for this corpus. Your agent keeps private "
+        "notes distilled from your own conversations here, and only you and "
+        "your agent read them, including an assistant you sign in to this "
+        "server over MCP. The shared corpus memory document holds only what "
+        "people with write access added on purpose."
     )
 
 
@@ -1640,8 +1661,7 @@ class CorpusType(Node):
     def description_revisions(
         self, info: strawberry.Info
     ) -> list[CorpusDescriptionRevisionType | None] | None:
-        kwargs = strip_unset({})
-        return _resolve_CorpusType_description_revisions(self, info, **kwargs)
+        return _readable_description_revisions(self, info)
 
     @strawberry.field(
         name="memoryActiveWarning",
@@ -1714,71 +1734,14 @@ def _get_queryset_CorpusType(queryset, info):
     return visible_qs.annotate(_viewer_vote=Subquery(viewer_vote_subquery))
 
 
-def _get_node_CorpusType(info, pk):
-    """Cache + visibility-check FK/relay-node ``Corpus`` lookups.
-
-    ``Corpus`` is a ``with_tree_fields=True`` ``TreeNode``, so every
-    ``Corpus.objects.get(pk=...)`` emits a recursive ``WITH __rank_table``
-    CTE. Graphene's default ``DjangoObjectType.get_node`` fires that CTE
-    once per FK-via-Node access AND does an unprotected lookup that
-    bypasses visibility. This override caches the result on
-    ``info.context._corpus_node_cache`` and routes the fetch through
-    ``BaseService.get_or_none`` so visibility + the Tier-2 permission
-    cache apply (also required by the ``opencontracts.E001`` system check).
-    """
-    try:
-        pk = int(pk)
-    except (TypeError, ValueError):
-        return None
-
-    cache = getattr(info.context, "_corpus_node_cache", None)
-    if cache is None:
-        cache = {}
-        try:
-            info.context._corpus_node_cache = cache
-        except AttributeError:
-            # ``info.context`` may be frozen in some test contexts; skip
-            # caching but still apply visibility.
-            cache = None
-
-    if cache is not None and pk in cache:
-        return cache[pk]
-
-    corpus = BaseService.get_or_none(
-        Corpus, pk, info.context.user, request=info.context
-    )
-
-    if cache is not None:
-        cache[pk] = corpus
-    return corpus
-
-
-# NOTE: ``get_node`` (the *singular* ``corpus(id:)`` / relay ``node(id:)``
-# hook) is intentionally NOT registered here. graphene served that query via
-# ``OpenContractsNode.Field`` — an UNCACHED ``BaseService.get_or_none``
-# fetched fresh on every request — while the cached ``CorpusType.get_node``
-# (``_get_node_CorpusType``) served FK-via-Node access. Routing
-# ``corpus(id:)`` through the cached hook leaked a stale ``Corpus`` object
-# across requests that reuse one context object (``test_permissioning.py``
-# does exactly this, changing perms between executes on one shared
-# ``graphene_client``), so the top-level query uses the default node path
-# (the visibility-filtered ``get_queryset`` + ``.get(pk)`` — equivalent to
-# graphene's uncached ``get_or_none`` READ).
-#
-# ``get_node_for_fk`` is a DIFFERENT hook, consulted only by
-# ``resolve_visible_fk`` (FK/relay-FK traversal, e.g. ``annotation.corpus``,
-# ``corpus.parent``) — never by ``get_node_from_global_id``. That call site
-# doesn't share the reused-context problem above, so it safely uses the
-# cached ``_get_node_CorpusType``, restoring the per-request
-# ``_corpus_node_cache`` that collapses the ``corpuses_corpus`` recursive CTE
-# storm on ``annotation.corpus`` FK access
-# (``test_corpus_tree_cte_does_not_scale_with_document_count``).
+# Reading a ``Corpus`` runs a recursive CTE, so one that many rows point to is
+# read once per request.
 register_type(
     "CorpusType",
     CorpusType,
     model=Corpus,
     get_queryset=_get_queryset_CorpusType,
-    get_node_for_fk=_get_node_CorpusType,
+    cache_fk=True,
 )
 
 
@@ -1981,7 +1944,7 @@ def _resolve_CorpusFolderType_parent(root, info):
     graphene-django's auto-generated FK resolver re-queried through
     ``CorpusFolderType.get_queryset`` (which chains
     ``visible_to_user().with_tree_fields()``), firing a recursive
-    CTE plus two guardian-permission subqueries per row on the
+    CTE plus two object-permission subqueries per row on the
     folder-list view — the exact ``N`` fan-out the
     :meth:`FolderCRUDService.get_visible_folders_with_aggregates`
     rewrite was supposed to kill. The parent is already
@@ -2011,7 +1974,7 @@ def _resolve_CorpusFolderType_children(root, info):
 def _resolve_CorpusFolderType_my_permissions(root, info):
     """Permissions are inherited from the parent corpus.
 
-    ``CorpusFolder`` rows never carry guardian permission rows (see
+    ``CorpusFolder`` rows never carry object-permission rows (see
     ``opencontractserver/corpuses/models.py`` ``CorpusFolder`` class
     docstring), so the default
     :meth:`AnnotatePermissionsForReadMixin.resolve_my_permissions`
@@ -2060,7 +2023,7 @@ def _resolve_CorpusFolderType_my_permissions(root, info):
 
 
 def _resolve_CorpusFolderType_is_published(root, info):
-    """``CorpusFolder`` rows never carry guardian permission rows, so the
+    """``CorpusFolder`` rows never carry object-permission rows, so the
     ``DEFAULT_PERMISSIONS_GROUP`` is never granted on a folder; the
     answer is always ``False``. Override the mixin's
     :meth:`resolve_is_published` to skip the per-folder
@@ -2436,7 +2399,7 @@ register_type(
 
 @strawberry.type(
     name="CorpusFilterCountsType",
-    description="Counts of corpuses visible to the user, broken down by tab filter.\n\nEach count respects guardian permissions (matches BaseService.filter_visible(Corpus, user))\nso tab badges in the corpus list view stay accurate without paginating every\npage on the client.",
+    description="Counts of corpuses visible to the user, broken down by tab filter.\n\nEach count respects object permissions (matches BaseService.filter_visible(Corpus, user))\nso tab badges in the corpus list view stay accurate without paginating every\npage on the client.",
 )
 class CorpusFilterCountsType:
     all: int = strawberry.field(name="all", default=None)

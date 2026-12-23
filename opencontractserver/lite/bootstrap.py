@@ -52,7 +52,7 @@ def bootstrap_database(using: str = DEFAULT_DB_ALIAS) -> bool:
         with transaction.atomic(using=using):
             _record_all_migrations(connection)
             # Same order as ``migrate``: data steps first, then post_migrate
-            # (content types, permissions, guardian's anonymous user).
+            # (content types, permissions, Django Walls' anonymous user).
             run_seeds(using)
             _emit_post_migrate(using)
     else:
@@ -84,10 +84,10 @@ def _record_all_migrations(connection) -> None:
 
 
 def _emit_post_migrate(using: str) -> None:
-    """Create content types, permissions and guardian's anonymous user.
+    """Create content types, permissions and Django Walls' anonymous user.
 
     ``migrate`` imports each app's ``management`` module first: that import is
-    what connects handlers such as guardian's to ``post_migrate``.
+    what connects handlers such as Django Walls' to ``post_migrate``.
     """
     for app_config in apps.get_app_configs():
         if module_has_submodule(app_config.module, "management"):

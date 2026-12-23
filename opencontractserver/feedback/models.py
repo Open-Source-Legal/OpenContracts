@@ -1,6 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.db import models
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.shared.defaults import jsonfield_default_value
@@ -28,6 +28,8 @@ class UserFeedback(BaseOCModel):
     )
 
     class Meta:
+        # The last row of an annotation is its latest review.
+        ordering = ("modified", "pk")
         permissions = (
             ("permission_userfeedback", "permission UserFeedback"),
             ("publish_userfeedback", "publish UserFeedback"),
@@ -55,13 +57,13 @@ class UserFeedback(BaseOCModel):
         super().save(*args, **kwargs)
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class UserFeedbackUserObjectPermission(UserObjectPermissionBase):
     content_object = models.ForeignKey("UserFeedback", on_delete=models.CASCADE)
     # enabled = False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class UserFeedbackGroupObjectPermission(GroupObjectPermissionBase):
     content_object = models.ForeignKey("UserFeedback", on_delete=models.CASCADE)
     # enabled = False

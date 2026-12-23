@@ -29,6 +29,9 @@ import json
 import logging
 import urllib.parse
 import uuid
+from collections.abc import Awaitable, Callable
+from contextlib import aclosing
+from functools import partial
 from typing import Any
 
 from channels.db import database_sync_to_async
@@ -37,10 +40,15 @@ from django.conf import settings
 
 from config.ratelimit.decorators import check_ws_rate_limit
 from config.websocket.auth_handshake import AuthHandshakeMixin
+from config.websocket.database_threads import run_on_database_thread
 from config.websocket.middleware import WS_CLOSE_RATE_LIMITED, WS_CLOSE_UNAUTHENTICATED
 from config.websocket.utils.auth_helpers import check_auth_and_close_if_failed
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.constants.context_guardrails import WS_ERROR_CONTEXT_EXHAUSTED
+from opencontractserver.constants.websocket import (
+    AGENT_MAX_PENDING_TURNS,
+    AGENT_TURN_DISCONNECT_GRACE_SECONDS,
+)
 from opencontractserver.conversations.models import MessageType
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -96,25 +104,43 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         super().__init__(*args, **kwargs)
         self.consumer_id = uuid.uuid4()
         self._is_connected = False
-        # Pending approval futures keyed by
-        # ``(llm_message_id, requesting_agent_id_or_None)``.  The conductor's
-        # own approval uses ``None`` as the agent component; sub-agent
-        # approvals use the AgentConfiguration's pk.  Routing in
-        # ``_handle_approval_decision`` checks the future map first; on a hit
-        # it fulfils the future (resuming the sub-agent) and on a miss it
-        # falls through to the legacy ``self.agent.resume_with_approval``
-        # path.
-        self._pending_approvals: dict[tuple[int, int | None], asyncio.Future] = {}
+        # Parallel tool calls share the conductor's message ID. The client
+        # displays one approval at a time and echoes only that ID, so keep
+        # the lock until the displayed request has received its decision.
+        self._approval_lock = asyncio.Lock()
+        self._pending_approvals: dict[tuple[int, int], asyncio.Future] = {}
         # Tracks whether the conductor was built with ``delegate_to_<slug>``
         # tools on the previous turn.  Used to force a clean rebuild on the
         # next turn-without-mentions so stale delegation tools don't leak
         # into a turn the user didn't intend them for.
         self._had_delegation_tools_last_turn: bool = False
+        # Frames being handled in the background; see ``websocket_receive``.
+        self._frame_tasks: set[asyncio.Task] = set()
+        # Turns share ``self.agent`` and the conversation, so only one runs at
+        # a time. Waiters acquire the lock in the order their frames arrived.
+        self._turn_lock = asyncio.Lock()
+        self._client_disconnected = False
         logger.debug(f"[UnifiedAgent {self.consumer_id}] __init__ called.")
 
     # -------------------------------------------------------------------------
     #  WebSocket lifecycle
     # -------------------------------------------------------------------------
+
+    async def __call__(self, scope, receive, send) -> None:
+        """Run the consumer; no frame task may outlive it."""
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await self._stop_frame_tasks()
+
+    async def _stop_frame_tasks(self, grace_seconds: float = 0) -> None:
+        """Cancel background frames, first giving them time to finish."""
+        if grace_seconds and self._frame_tasks:
+            await asyncio.wait(self._frame_tasks, timeout=grace_seconds)
+        tasks = list(self._frame_tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def connect(self) -> None:
         """
@@ -225,16 +251,24 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         instead of leaking asyncio tasks and leaving ``AWAITING_APPROVAL``
         rows pinned forever.  ``on_approval``'s ``CancelledError`` handler
         already pops each entry, so cancellation propagates without leaks.
+
+        A turn that is still running gets a short grace period to finish and
+        save its answer, unless the socket closed because access was revoked.
+        The authorization watchdog stays on until then.
         """
-        await self.cleanup_auth_handshake()
-        self._is_connected = False
         logger.debug(
             f"[UnifiedAgent {self.consumer_id} | Session {self.session_id}] "
             f"disconnect() called. Code={close_code}"
         )
+        self._client_disconnected = True
         for future in list(self._pending_approvals.values()):
             if not future.done():
                 future.cancel()
+        await self._stop_frame_tasks(
+            AGENT_TURN_DISCONNECT_GRACE_SECONDS if self._handshake_connected else 0
+        )
+        await self.cleanup_auth_handshake()
+        self._is_connected = False
         self.agent = None
 
     # -------------------------------------------------------------------------
@@ -243,26 +277,28 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
     async def _validate_resource_permissions(self, user) -> bool:
         """
-        Re-run the same checks performed in connect() for the resources
-        this consumer is currently bound to. Used by AuthHandshakeMixin on
-        refresh to detect mid-connection access revocation.
+        Whether the user may still read what this consumer is bound to.
+
+        AuthHandshakeMixin asks for every client frame and periodically, so
+        nothing is loaded and all checks share one trip to a database thread.
         """
         from opencontractserver.conversations.models import Conversation
         from opencontractserver.shared.services.base import BaseService
 
-        for model, pk in (
-            (Corpus, self.corpus.pk if self.corpus is not None else None),
-            (Document, self.document.pk if self.document is not None else None),
-            (Conversation, self.conversation_id),
-        ):
-            if pk is not None:
-                visible = await database_sync_to_async(BaseService.get_or_none)(
-                    model, pk, user
-                )
-                if visible is None:
-                    return False
+        bound = [
+            (model, pk)
+            for model, pk in (
+                (Corpus, self.corpus.pk if self.corpus is not None else None),
+                (Document, self.document.pk if self.document is not None else None),
+                (Conversation, self.conversation_id),
+            )
+            if pk is not None
+        ]
 
-        return True
+        def all_readable() -> bool:
+            return all(BaseService.is_readable(model, pk, user) for model, pk in bound)
+
+        return await database_sync_to_async(all_readable)()
 
     # -------------------------------------------------------------------------
     #  Query param parsing
@@ -451,7 +487,42 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     #  Main message handler
     # -------------------------------------------------------------------------
 
-    async def receive(self, text_data: str) -> None:
+    async def websocket_receive(self, message: dict[str, Any]) -> None:
+        """Admit frames in order, leaving slow turns to background tasks."""
+        await self.receive(message.get("text") or "", background=True)
+
+    async def _submit_turn(
+        self, turn: Callable[[], Awaitable[None]], *, background: bool
+    ) -> None:
+        """Bound queued questions and conductor resumes on this socket."""
+        if not background:
+            await self._run_turn(turn)
+            return
+        if len(self._frame_tasks) >= 1 + AGENT_MAX_PENDING_TURNS:
+            await self.send(
+                text_data=json.dumps(
+                    {
+                        "type": "RATE_LIMITED",
+                        "error": "Too many queued questions. Wait for an answer before retrying.",
+                        "retry_after": 1,
+                    }
+                )
+            )
+            return
+        task = asyncio.create_task(self._run_turn(turn))
+        self._frame_tasks.add(task)
+        task.add_done_callback(self._frame_finished)
+
+    def _frame_finished(self, task: asyncio.Task) -> None:
+        self._frame_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error(
+                "[Session %s] Unhandled error in a WebSocket frame",
+                self.session_id,
+                exc_info=error,
+            )
+
+    async def receive(self, text_data: str, *, background: bool = False) -> None:
         """
         Handle incoming WebSocket messages.
 
@@ -484,155 +555,179 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                     self, "WRITE_LIGHT", group_suffix="approval"
                 ):
                     return
-                await self._handle_approval_decision(payload)
+                await self._handle_approval_decision(payload, background=background)
                 return
 
-            # Rate limit agent queries
             if await check_ws_rate_limit(self, "AI_QUERY", group_suffix="agent_query"):
                 return
-
-            # Handle user query
-            user_query: str = payload.get("query", "").strip()
-            if not user_query:
-                logger.warning(f"[Session {self.session_id}] Empty query received.")
-                await self._send_safe(
-                    msg_type="SYNC_CONTENT",
-                    content="No query provided.",
-                )
-                return
-
-            logger.debug(
-                f"[Session {self.session_id}] Received query: '{user_query[:100]}...'"
+            await self._submit_turn(
+                partial(self._answer_query, payload), background=background
             )
-
-            # Resolve @-mentioned delegation targets BEFORE we touch the
-            # agent so the conductor can be rebuilt with the right tool set
-            # for this turn.  Silent fallback: invisible / out-of-scope
-            # mentions are dropped without surfacing to the user.
-            mentions = extract_agent_mentions(user_query)
-            delegation_targets: list[AgentConfiguration] = (
-                await self._resolve_delegation_targets(mentions) if mentions else []
-            )
-
-            # Track whether the conductor is being created fresh on this turn
-            # for downstream title-generation gating.
-            is_new_conversation = self.agent is None and not self.conversation_id
-
-            # Per-turn conductor (re)build whenever delegation tools are
-            # needed.  Even if the agent was created on a previous turn
-            # without delegation tools, we rebuild here so the conductor
-            # gets fresh ``delegate_to_<slug>`` tools wired in.  Conversation
-            # state is preserved because we pass ``conversation_id=``
-            # through ``_initialize_agent`` (cached after first build).
-            relay_factory: Any = None
-            parent_message_id_box: dict[str, int | None] | None = None
-            if delegation_targets:
-                # Allocate the shared one-slot ``parent_message_id`` box and
-                # pass it through the factory AND into ``_stream_agent_response``;
-                # the stream helper latches the conductor's message id into it
-                # on the first streamed event so sub-agent relay closures see
-                # the right ``parent_message_id`` for attribution.
-                parent_message_id_box = self._make_parent_message_id_box()
-                relay_factory = self._build_stream_relay_factory(
-                    parent_message_id_box=parent_message_id_box,
-                )
-                # Build the delegation tools.  Sub-agents do not share history
-                # with the conductor per the spec; the body builds an
-                # ephemeral sub-agent on invocation.
-                delegation_tools = [
-                    build_delegation_tool(
-                        agent,
-                        relay_factory=relay_factory,
-                        user=self.scope.get("user"),
-                        corpus=self.corpus,
-                        document=self.document,
-                    )
-                    for agent in delegation_targets
-                ]
-                # Snake-case normalization of slugs (``my-agent`` and
-                # ``my_agent`` both → ``delegate_to_my_agent``) means two
-                # in-scope agents could in principle produce the same tool
-                # name.  ``AgentConfiguration.slug`` is ``SlugField(unique=True)``
-                # and ``save()`` normalizes to ``-`` so the normal path can't
-                # produce a collision, but admin/fixture/management-command
-                # writes that bypass ``save()`` can.  Dedup defensively here so
-                # the conductor never sees two ``CoreTool`` instances with
-                # identical names (which would silently shadow each other in
-                # pydantic-ai's tool registry).  Keep the first; warn loud on
-                # the rest so the underlying data issue is visible.
-                seen_tool_names: dict[str, Any] = {}
-                for tool in delegation_tools:
-                    if tool.name in seen_tool_names:
-                        logger.warning(
-                            "[delegate] Duplicate delegation tool name %r — "
-                            "dropping later instance. This indicates two "
-                            "AgentConfiguration slugs collide after "
-                            "snake-case normalization (e.g. 'my-agent' and "
-                            "'my_agent'); fix the slug in the DB.",
-                            tool.name,
-                        )
-                        continue
-                    seen_tool_names[tool.name] = tool
-                delegation_tools = list(seen_tool_names.values())
-                # Recreate the conductor with the augmented tool list.  The
-                # cached ``self.conversation_id`` (set in ``_initialize_agent``)
-                # threads the existing chat state through so we don't fork a
-                # new conversation per turn.
-                await self._initialize_agent(extra_tools=delegation_tools)
-                self._had_delegation_tools_last_turn = True
-            elif self.agent is None or self._had_delegation_tools_last_turn:
-                # Rebuild clean if either (a) we have no agent yet, or
-                # (b) the previous turn attached ``delegate_to_<slug>`` tools.
-                # Without this, stale delegation tools would remain wired to
-                # the conductor across turns the user did NOT intend them for,
-                # letting the LLM silently invoke a previously-mentioned agent.
-                await self._initialize_agent()
-                self._had_delegation_tools_last_turn = False
-
-            # Check for context exhaustion (anonymous ephemeral sessions only)
-            if (
-                self.user_id is None
-                and self.agent
-                and (
-                    conversation_manager := getattr(
-                        self.agent, "conversation_manager", None
-                    )
-                )
-                is not None
-                and conversation_manager.context_exhausted
-            ):
-                await self._send_safe(
-                    msg_type="ASYNC_ERROR",
-                    content="This conversation has reached its context limit. "
-                    "Please start a new chat to continue.",
-                    data={
-                        "error_type": WS_ERROR_CONTEXT_EXHAUSTED,
-                    },
-                )
-                return
-
-            # Generate title for new conversations (authenticated users only) in background
-            if is_new_conversation and self.user_id:
-                asyncio.create_task(self._async_set_conversation_title(user_query))
-
-            # Stream the response.  When delegation is active for this turn,
-            # ``parent_message_id_box`` is the shared one-slot box the stream
-            # helper latches the conductor's first ``llm_message_id`` into so
-            # sub-agent relay closures see the right ``parent_message_id`` for
-            # attribution. ``None`` otherwise — the helper is no-op for the box.
-            await self._stream_agent_response(
-                user_query, parent_message_id_box=parent_message_id_box
-            )
-
         except Exception as e:
-            logger.error(
-                f"[Session {self.session_id}] Error during message processing: {e}",
-                exc_info=True,
-            )
+            await self._report_frame_error(e)
+
+    async def _report_frame_error(self, error: Exception) -> None:
+        logger.exception(
+            "[Session %s] Error during message processing", self.session_id
+        )
+        await self._send_safe(
+            msg_type="SYNC_CONTENT",
+            data={"error": f"Error during message processing: {error}"},
+        )
+
+    async def _run_turn(self, turn: Callable[[], Awaitable[None]]) -> None:
+        """Run an agent turn once every turn requested before it has ended."""
+        behind_other_frames = len(self._frame_tasks) > 1
+        async with self._turn_lock:
+            if self._client_disconnected or not self._is_connected:
+                return
+            # ``dispatch`` authorized this frame when it arrived, which may be
+            # minutes ago if it had to wait.
+            if behind_other_frames and not await self.ensure_authorized():
+                return
+            try:
+                await turn()
+            except Exception as e:
+                await self._report_frame_error(e)
+
+    async def _answer_query(self, payload: dict[str, Any]) -> None:
+        """Answer one user query, rebuilding the agent when the turn needs it."""
+
+        # Handle user query
+        user_query: str = payload.get("query", "").strip()
+        if not user_query:
+            logger.warning(f"[Session {self.session_id}] Empty query received.")
             await self._send_safe(
                 msg_type="SYNC_CONTENT",
-                data={"error": f"Error during message processing: {e}"},
+                content="No query provided.",
             )
+            return
+
+        logger.debug(
+            f"[Session {self.session_id}] Received query: '{user_query[:100]}...'"
+        )
+
+        # Resolve @-mentioned delegation targets BEFORE we touch the
+        # agent so the conductor can be rebuilt with the right tool set
+        # for this turn.  Silent fallback: invisible / out-of-scope
+        # mentions are dropped without surfacing to the user.
+        mentions = extract_agent_mentions(user_query)
+        delegation_targets: list[AgentConfiguration] = (
+            await self._resolve_delegation_targets(mentions) if mentions else []
+        )
+
+        # Track whether the conductor is being created fresh on this turn
+        # for downstream title-generation gating.
+        is_new_conversation = self.agent is None and not self.conversation_id
+
+        # Per-turn conductor (re)build whenever delegation tools are
+        # needed.  Even if the agent was created on a previous turn
+        # without delegation tools, we rebuild here so the conductor
+        # gets fresh ``delegate_to_<slug>`` tools wired in.  Conversation
+        # state is preserved because we pass ``conversation_id=``
+        # through ``_initialize_agent`` (cached after first build).
+        relay_factory: Any = None
+        parent_message_id_box: dict[str, int | None] | None = None
+        if delegation_targets:
+            # Allocate the shared one-slot ``parent_message_id`` box and
+            # pass it through the factory AND into ``_stream_agent_response``;
+            # the stream helper latches the conductor's message id into it
+            # on the first streamed event so sub-agent relay closures see
+            # the right ``parent_message_id`` for attribution.
+            parent_message_id_box = self._make_parent_message_id_box()
+            relay_factory = self._build_stream_relay_factory(
+                parent_message_id_box=parent_message_id_box,
+            )
+            # Build the delegation tools.  Sub-agents do not share history
+            # with the conductor per the spec; the body builds an
+            # ephemeral sub-agent on invocation.
+            delegation_tools = [
+                build_delegation_tool(
+                    agent,
+                    relay_factory=relay_factory,
+                    user=self.scope.get("user"),
+                    corpus=self.corpus,
+                    document=self.document,
+                )
+                for agent in delegation_targets
+            ]
+            # Snake-case normalization of slugs (``my-agent`` and
+            # ``my_agent`` both → ``delegate_to_my_agent``) means two
+            # in-scope agents could in principle produce the same tool
+            # name.  ``AgentConfiguration.slug`` is ``SlugField(unique=True)``
+            # and ``save()`` normalizes to ``-`` so the normal path can't
+            # produce a collision, but admin/fixture/management-command
+            # writes that bypass ``save()`` can.  Dedup defensively here so
+            # the conductor never sees two ``CoreTool`` instances with
+            # identical names (which would silently shadow each other in
+            # pydantic-ai's tool registry).  Keep the first; warn loud on
+            # the rest so the underlying data issue is visible.
+            seen_tool_names: dict[str, Any] = {}
+            for tool in delegation_tools:
+                if tool.name in seen_tool_names:
+                    logger.warning(
+                        "[delegate] Duplicate delegation tool name %r — "
+                        "dropping later instance. This indicates two "
+                        "AgentConfiguration slugs collide after "
+                        "snake-case normalization (e.g. 'my-agent' and "
+                        "'my_agent'); fix the slug in the DB.",
+                        tool.name,
+                    )
+                    continue
+                seen_tool_names[tool.name] = tool
+            delegation_tools = list(seen_tool_names.values())
+            # Recreate the conductor with the augmented tool list.  The
+            # cached ``self.conversation_id`` (set in ``_initialize_agent``)
+            # threads the existing chat state through so we don't fork a
+            # new conversation per turn.
+            await self._initialize_agent(extra_tools=delegation_tools)
+            self._had_delegation_tools_last_turn = True
+        elif self.agent is None or self._had_delegation_tools_last_turn:
+            # Rebuild clean if either (a) we have no agent yet, or
+            # (b) the previous turn attached ``delegate_to_<slug>`` tools.
+            # Without this, stale delegation tools would remain wired to
+            # the conductor across turns the user did NOT intend them for,
+            # letting the LLM silently invoke a previously-mentioned agent.
+            await self._initialize_agent()
+            self._had_delegation_tools_last_turn = False
+
+        # Check for context exhaustion (anonymous ephemeral sessions only)
+        if (
+            self.user_id is None
+            and self.agent
+            and (
+                conversation_manager := getattr(
+                    self.agent, "conversation_manager", None
+                )
+            )
+            is not None
+            and conversation_manager.context_exhausted
+        ):
+            await self._send_safe(
+                msg_type="ASYNC_ERROR",
+                content="This conversation has reached its context limit. "
+                "Please start a new chat to continue.",
+                data={
+                    "error_type": WS_ERROR_CONTEXT_EXHAUSTED,
+                },
+            )
+            return
+
+        # Generate title for new conversations (authenticated users only) in background
+        if is_new_conversation and self.user_id:
+            # On its own database thread, because it may outlive this socket.
+            asyncio.create_task(
+                run_on_database_thread(self._async_set_conversation_title(user_query))
+            )
+
+        # Stream the response.  When delegation is active for this turn,
+        # ``parent_message_id_box`` is the shared one-slot box the stream
+        # helper latches the conductor's first ``llm_message_id`` into so
+        # sub-agent relay closures see the right ``parent_message_id`` for
+        # attribution. ``None`` otherwise — the helper is no-op for the box.
+        await self._stream_agent_response(
+            user_query, parent_message_id_box=parent_message_id_box
+        )
 
     # -------------------------------------------------------------------------
     #  Agent initialization
@@ -669,6 +764,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         # Build kwargs for agent factory
         agent_kwargs: dict[str, Any] = {
             "user_id": self.user_id,
+            # This is the user's own interactive chat, so their agent may
+            # carry their personal memory of the corpus. The factory still
+            # withholds it when the conversation is shared or public.
+            "personal_memory": True,
         }
 
         if self.conversation_id:
@@ -775,19 +874,14 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         else:
             raise ValueError("No valid context for agent initialization")
 
-        # Cache the live conversation_id once so subsequent per-turn rebuilds
-        # (for delegation tool injection) reuse the same conversation
-        # without us having to re-thread it through the connect-time params.
-        try:
-            live_convo_id = self.agent.get_conversation_id()
-        except Exception:
-            live_convo_id = None
-        if live_convo_id and not self.conversation_id:
-            self.conversation_id = live_convo_id
+        # A rejected resume can create a replacement conversation. Pinned
+        # replies and subsequent rebuilds must follow the manager's actual
+        # choice, including None for a session without persistence.
+        self.conversation_id = self.agent.get_conversation_id()
 
         logger.debug(
             f"[Session {self.session_id}] Agent initialized. "
-            f"Conversation ID: {self.agent.get_conversation_id() if self.agent else 'N/A'}"
+            f"Conversation ID: {self.conversation_id}"
         )
 
     async def _pick_document_embedder(self) -> str | None:
@@ -1042,48 +1136,30 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                         ),
                     }
 
-                future: asyncio.Future = asyncio.get_running_loop().create_future()
-                key = (parent_id, agent.pk)
-                # Invariant: two sub-agents of the same conductor turn cannot
-                # simultaneously hold the same ``(parent_message_id, agent.pk)``
-                # key — each sub-agent is built fresh per turn and ``key``
-                # collapses to one future at most.  Guard with an explicit
-                # check (rather than a comment-only assumption) so a future
-                # refactor that re-enters this path twice gets a loud error
-                # instead of silently leaking the previous pending future.
-                if key in consumer._pending_approvals:
-                    logger.error(
-                        "[Session %s] Duplicate approval future for "
-                        "(parent=%s, agent=%s); cancelling the previous one "
-                        "to avoid a leaked Future.",
-                        consumer.session_id,
-                        parent_id,
-                        agent.pk,
-                    )
-                    consumer._pending_approvals[key].cancel()
-                consumer._pending_approvals[key] = future
-
-                await consumer._send_safe(
-                    msg_type="ASYNC_APPROVAL_NEEDED",
-                    content="",
-                    data={
-                        "message_id": parent_id,
-                        "pending_tool_call": pending_tool_call,
-                        "tool_name": (pending_tool_call or {}).get("name"),
-                        "tool_arguments": (pending_tool_call or {}).get("arguments"),
-                        "requesting_agent": agent_chip,
-                    },
-                )
-
-                try:
-                    decision = await future
-                except asyncio.CancelledError:
-                    consumer._pending_approvals.pop(key, None)
-                    raise
-                finally:
-                    consumer._pending_approvals.pop(key, None)
-
-                return decision
+                async with consumer._approval_lock:
+                    # A parallel request may have waited here through disconnect.
+                    if consumer._client_disconnected or not consumer._is_connected:
+                        raise asyncio.CancelledError
+                    future = asyncio.get_running_loop().create_future()
+                    key = (parent_id, agent.pk)
+                    consumer._pending_approvals[key] = future
+                    try:
+                        sent = await consumer._send_safe(
+                            msg_type="ASYNC_APPROVAL_NEEDED",
+                            content="",
+                            data={
+                                "message_id": parent_id,
+                                "pending_tool_call": pending_tool_call,
+                                "tool_name": pending_tool_call.get("name"),
+                                "tool_arguments": pending_tool_call.get("arguments"),
+                                "requesting_agent": agent_chip,
+                            },
+                        )
+                        if not sent:
+                            raise asyncio.CancelledError
+                        return await future
+                    finally:
+                        consumer._pending_approvals.pop(key, None)
 
             async def on_finish(final_text: str) -> int | None:
                 """Persist the sub-agent's reply (pinned only) and emit ASYNC_FINISH.
@@ -1228,24 +1304,25 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
         try:
             with maybe_vcr_cassette():
-                async for event in self.agent.stream(user_query):
-                    if not self._is_connected:
-                        logger.debug(
-                            f"[Session {self.session_id}] Client disconnected mid-stream, "
-                            "stopping iteration."
-                        )
-                        break
-                    # Latch the conductor's id into the relay box on the
-                    # first event that carries one (typically the first
-                    # ContentEvent / ThoughtEvent).  Sub-agent frames are
-                    # then attributed to this parent_message_id.
-                    if (
-                        parent_message_id_box is not None
-                        and parent_message_id_box.get("value") is None
-                        and getattr(event, "llm_message_id", None) is not None
-                    ):
-                        parent_message_id_box["value"] = event.llm_message_id
-                    await self._handle_agent_event(event)
+                async with aclosing(self.agent.stream(user_query)) as events:
+                    async for event in events:
+                        if not self._is_connected:
+                            logger.debug(
+                                f"[Session {self.session_id}] Client disconnected mid-stream, "
+                                "stopping iteration."
+                            )
+                            break
+                        # Latch the conductor's id into the relay box on the
+                        # first event that carries one (typically the first
+                        # ContentEvent / ThoughtEvent).  Sub-agent frames are
+                        # then attributed to this parent_message_id.
+                        if (
+                            parent_message_id_box is not None
+                            and parent_message_id_box.get("value") is None
+                            and getattr(event, "llm_message_id", None) is not None
+                        ):
+                            parent_message_id_box["value"] = event.llm_message_id
+                        await self._handle_agent_event(event)
 
             logger.debug(f"[Session {self.session_id}] Streaming complete.")
 
@@ -1406,36 +1483,10 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     #  Approval workflow
     # -------------------------------------------------------------------------
 
-    async def _handle_approval_decision(self, payload: dict[str, Any]) -> None:
-        """
-        Process an approval/rejection from the frontend.
-
-        Expected payload:
-        {
-            "approval_decision": true | false,
-            "llm_message_id": 123
-        }
-
-        The pending-approval map is keyed by ``(llm_message_id,
-        requesting_agent_id_or_None)``.  Conductor approvals use ``None`` for
-        the agent component; sub-agent approvals use the AgentConfiguration
-        pk.  We first look for ANY future keyed under the supplied message
-        id — a sub-agent future wins because its presence implies the
-        conductor is currently blocked inside a delegate_to_<slug> tool call
-        waiting on this decision — and fall through to
-        ``self.agent.resume_with_approval`` for the conductor path.
-
-        Safety: conductor + sub-agent approvals cannot collide under the
-        same ``llm_message_id``.  Sub-agent approvals are awaited inside
-        the delegation tool body (see
-        ``opencontractserver.llms.tools.delegation_tools.build_delegation_tool``);
-        because that body runs synchronously inside the conductor's tool
-        call, the conductor cannot proceed to its OWN approval-gated tool
-        call until all sub-agents have either resolved or errored.  Hence
-        the sub-agent future is always drained from
-        ``self._pending_approvals`` before the conductor can register one
-        of its own, making the routing unambiguous by construction.
-        """
+    async def _handle_approval_decision(
+        self, payload: dict[str, Any], *, background: bool = False
+    ) -> None:
+        """Resolve a waiting delegate inline, or queue the conductor's resume."""
         approved: bool = bool(payload.get("approval_decision"))
         llm_msg_id = payload.get("llm_message_id")
 
@@ -1446,41 +1497,33 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             )
             return
 
-        # Sub-agent path: find any sub-agent future registered under this
-        # message id and fulfil it.  The delegation tool body is awaiting
-        # the resolved decision and will call
-        # ``sub_agent.resume_with_approval`` itself.
-        # The first-match break is sound under our asyncio single-threaded
-        # invariant: a sub-agent's ``relay.on_approval`` awaits the future
-        # synchronously inside the delegation tool body, which itself blocks
-        # the conductor's tool call. Two sub-agents from the same turn
-        # therefore can't both be awaiting approval simultaneously; only one
-        # entry will ever match ``(llm_msg_id, *)`` here.
-        sub_agent_key: tuple[int, int | None] | None = None
-        for key in list(self._pending_approvals.keys()):
-            if key[0] == llm_msg_id and key[1] is not None:
-                sub_agent_key = key
-                break
-
-        if sub_agent_key is not None:
-            future = self._pending_approvals.pop(sub_agent_key, None)
-            if future is not None and not future.done():
-                # Emit ASYNC_APPROVAL_RESULT so the UI can clear the
-                # pending state on the requesting agent's chip.  We don't
-                # know the real sub-agent message id, so we echo the
-                # conductor's parent id.
+        # The approval lock permits just one prompt, even when multiple
+        # delegates request approval in parallel for the same parent message.
+        for (parent_id, agent_id), future in self._pending_approvals.items():
+            if parent_id != llm_msg_id:
+                continue
+            if not future.done():
                 await self._send_safe(
                     msg_type="ASYNC_APPROVAL_RESULT",
-                    content="",
                     data={
                         "message_id": llm_msg_id,
                         "decision": "approved" if approved else "rejected",
-                        "requesting_agent_id": sub_agent_key[1],
+                        "requesting_agent_id": agent_id,
                     },
                 )
-                future.set_result({"approved": approved, "llm_message_id": llm_msg_id})
+                if not future.done():
+                    future.set_result(
+                        {"approved": approved, "llm_message_id": llm_msg_id}
+                    )
             return
 
+        await self._submit_turn(
+            partial(self._resume_after_approval, llm_msg_id, approved),
+            background=background,
+        )
+
+    async def _resume_after_approval(self, llm_msg_id: int, approved: bool) -> None:
+        """Continue a turn that paused for approval of the conductor's own tool."""
         if self.agent is None:
             await self._send_safe(
                 msg_type="SYNC_CONTENT",
@@ -1496,16 +1539,17 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
         try:
             with maybe_vcr_cassette():
-                # Stream the resumed answer
-                async for event in self.agent.resume_with_approval(
+                stream = self.agent.resume_with_approval(
                     llm_msg_id, approved, stream=True
-                ):
-                    if not self._is_connected:
-                        logger.debug(
-                            f"[Session {self.session_id}] Client disconnected during approval stream."
-                        )
-                        break
-                    await self._handle_agent_event(event)
+                )
+                async with aclosing(stream) as events:
+                    async for event in events:
+                        if not self._is_connected:
+                            logger.debug(
+                                f"[Session {self.session_id}] Client disconnected during approval stream."
+                            )
+                            break
+                        await self._handle_agent_event(event)
 
         except Exception as e:
             if not self._is_connected:

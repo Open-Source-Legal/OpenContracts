@@ -142,34 +142,14 @@ class AnnotationService(BaseService):
         # the GraphQL ``myPermissions`` field. Permission values are constant
         # for the whole queryset (computed once above) so they're cheap.
         #
-        # NB: previously this also did ``.annotate(feedback_count=Count(...))``
-        # plus ``.distinct()``. Both were per-row costs paid for every
-        # annotation in the response, even when no feedback exists:
-        #   - the Count forced a LEFT JOIN user_feedback + GROUP BY
-        #     annotation.id, which Postgres has to materialise/sort with
-        #     ``select_related`` joins also live
-        #   - the distinct then ran a sort/hash unique pass on the joined
-        #     row set
-        # Neither was necessary: the filters above don't introduce
-        # duplicates (no M2M JOINs — analysis/extract visibility uses
-        # subqueries), and ``feedback_count`` is now computed from the
-        # prefetched ``user_feedback`` list in
-        # ``AnnotationType.resolve_feedback_count``.
-        from opencontractserver.feedback.models import UserFeedback
+        # No ``Count("user_feedback")`` or ``distinct()`` here: both cost a sort
+        # over every returned annotation, and the filters above add no joins
+        # that could duplicate rows.
+        from opencontractserver.feedback.services import UserFeedbackService
 
         qs = (
             qs.select_related("annotation_label", "creator", "analysis")
-            .prefetch_related(
-                Prefetch(
-                    "user_feedback",
-                    queryset=UserFeedback.objects.only(
-                        "id",
-                        "approved",
-                        "rejected",
-                        "commented_annotation_id",
-                    ),
-                )
-            )
+            .prefetch_related(UserFeedbackService.prefetch_visible(user))
             .annotate(
                 **project_rights(
                     user, can_read, can_create, can_update, can_delete, can_comment

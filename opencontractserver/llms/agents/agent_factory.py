@@ -24,6 +24,7 @@ from opencontractserver.llms.tools.tool_factory import (
 from opencontractserver.llms.types import AgentFramework
 from opencontractserver.pipeline.utils import get_default_llm_spec
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.tools import as_core_tool
 
@@ -66,11 +67,43 @@ async def _user_has_write_permission(
     )
 
 
-async def _inject_corpus_memory(corpus_obj, config) -> None:
-    """Inject corpus memory into the agent's system prompt if available.
+async def _may_receive_personal_memory(config) -> bool:
+    """Whether this agent may be given its user's personal memory.
 
-    Reads the memory document for the given corpus and queues the formatted
-    memory content on ``config.computed_context``, which
+    Personal memory is distilled from a user's private chats, so it may only
+    go where nobody else reads the reply. Two things must hold:
+
+    * the caller opted in (``AgentConfig.personal_memory``). Interactive chat
+      does; automated runs, whose output other people read, do not.
+    * the conversation is the user's alone. A new one will be. One being
+      resumed must be a chat the user created that is neither public nor
+      shared (``ConversationService.is_private_chat_of``).
+    """
+    user_id = getattr(config, "user_id", None)
+    if user_id is None or not getattr(config, "personal_memory", False):
+        return False
+
+    conversation_id = getattr(config, "conversation_id", None) or getattr(
+        getattr(config, "conversation", None), "id", None
+    )
+    if conversation_id is None:
+        return True
+
+    from opencontractserver.conversations.services import ConversationService
+
+    return await database_sync_to_async(ConversationService.is_private_chat_of)(
+        conversation_id, user_id
+    )
+
+
+async def _inject_corpus_memory(corpus_obj, config) -> None:
+    """Queue the corpus's memory for the agent's system prompt.
+
+    Two memories exist (``opencontractserver/agents/memory.py``). The shared
+    one goes to every agent on this corpus. The personal one of
+    ``config.user_id`` goes only to an agent that
+    ``_may_receive_personal_memory`` allows. Each is queued on
+    ``config.computed_context``, which
     :meth:`AgentConfig.resolve_system_prompt` appends to the system prompt
     once the persona default has been resolved.  Silently logs and skips on
     any failure so agent creation is never blocked.
@@ -81,13 +114,11 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
     ``system_prompt`` holds the caller-supplied prompt, or ``None`` when the
     caller supplied none and the persona default has yet to be resolved.
 
-    **Security / prompt-injection warning**: Memory content is a user-editable
-    markdown Document.  Any corpus member can modify it via the UI, which means
-    its contents are untrusted user input injected verbatim into the system
-    prompt.  This is a prompt-injection vector: a malicious user could craft
-    memory entries that override agent behaviour.  The ToggleCorpusMemory
-    mutation warns users about this risk.  Future hardening should consider
-    sandboxing or sanitising memory content before injection.
+    **Security / prompt-injection warning**: memory is text injected verbatim
+    into the system prompt. Shared memory can be written by anyone with write
+    access to the corpus, so treat it as untrusted input from those people.
+    Personal memory is distilled from the user's own private chats, and only
+    that user can edit it.
 
     Args:
         corpus_obj: The Corpus instance (must have ``memory_enabled=True``).
@@ -99,11 +130,20 @@ async def _inject_corpus_memory(corpus_obj, config) -> None:
             get_memory_for_injection,
         )
 
-        memory_content = await get_memory_for_injection(
-            corpus_obj, query=config.system_prompt or ""
-        )
-        if memory_content:
-            config.add_computed_context(format_memory_for_prompt(memory_content))
+        query = config.system_prompt or ""
+        readers = [None]
+        if await _may_receive_personal_memory(config):
+            readers.append(config.user_id)
+        for owner_id in readers:
+            memory_content = await get_memory_for_injection(
+                corpus_obj, query=query, owner_id=owner_id
+            )
+            if memory_content:
+                config.add_computed_context(
+                    format_memory_for_prompt(
+                        memory_content, personal=owner_id is not None
+                    )
+                )
     except Exception:
         logger.warning(
             "Failed to inject corpus memory for corpus %s",
@@ -275,8 +315,9 @@ class UnifiedAgentFactory:
         # Extract deps-specific kwargs that shouldn't go to AgentConfig
         # These are passed directly to the agent's create method
         deps_kwargs: dict[str, Any] = {}
-        if "skip_approval_gate" in kwargs:
-            deps_kwargs["skip_approval_gate"] = kwargs.pop("skip_approval_gate")
+        for name in ("skip_approval_gate", "run_scope"):
+            if name in kwargs:
+                deps_kwargs[name] = kwargs.pop(name)
 
         # Extract create-specific kwargs that control tool selection mode.
         # restrict_tool_names: when provided, the agent is restricted to ONLY
@@ -424,6 +465,7 @@ class UnifiedAgentFactory:
                 corpus_id=corpus_obj.id if corpus_obj else None,
                 user_id=user_id,
                 corpus_action_id=config.corpus_action_id,
+                **{k: v for k, v in deps_kwargs.items() if k == "run_scope"},
             )
             if tools
             else []
@@ -510,8 +552,9 @@ class UnifiedAgentFactory:
         # Extract deps-specific kwargs that shouldn't go to AgentConfig
         # These are passed directly to the agent's create method
         deps_kwargs: dict[str, Any] = {}
-        if "skip_approval_gate" in kwargs:
-            deps_kwargs["skip_approval_gate"] = kwargs.pop("skip_approval_gate")
+        for name in ("skip_approval_gate", "run_scope"):
+            if name in kwargs:
+                deps_kwargs[name] = kwargs.pop(name)
 
         # Mirror the document path: ``restrict_tool_names`` constrains the
         # final tool set to just the named tools (used by deep-research and
@@ -643,6 +686,7 @@ class UnifiedAgentFactory:
                 corpus_action_id=config.corpus_action_id,
                 conversation_id=getattr(config, "conversation_id", None)
                 or getattr(getattr(config, "conversation", None), "id", None),
+                **{k: v for k, v in deps_kwargs.items() if k == "run_scope"},
             )
             if tools
             else []
@@ -669,6 +713,7 @@ def _convert_tools_for_framework(
     user_id: int | None = None,
     corpus_action_id: int | None = None,
     conversation_id: int | None = None,
+    run_scope: RunScope | None = None,
 ) -> list:
     """Convert tools to framework-specific format with context injection.
 
@@ -681,6 +726,7 @@ def _convert_tools_for_framework(
             ``TOOL_ACTOR_IDENTITY_PARAMS`` (``constants/tools.py``)
         corpus_action_id: CorpusAction ID to inject into tools that accept it
         conversation_id: Conversation ID to inject into tools that accept it
+        run_scope: Limits of an unattended run, None for a chat
 
     Returns:
         List of framework-specific tools
@@ -703,6 +749,7 @@ def _convert_tools_for_framework(
             user_id,
             corpus_action_id,
             conversation_id,
+            run_scope,
         )
         framework_tools.append(
             UnifiedToolFactory.create_tool(tool, framework, inject_params=inject_params)

@@ -4,6 +4,7 @@ import {
   formatCanonicalLawKey,
   formatCompactMoney,
   parseIsoDateMs,
+  withReturnedText,
 } from "./formatters";
 
 describe("formatCanonicalLawKey", () => {
@@ -80,5 +81,15 @@ describe("parseIsoDateMs", () => {
 
   it("returns null for a shaped-but-invalid date (NaN guard)", () => {
     expect(parseIsoDateMs("2021-13-45")).toBeNull();
+  });
+});
+
+describe("withReturnedText", () => {
+  it("puts the text back into an empty input", () => {
+    expect(withReturnedText("first", "")).toBe("first");
+  });
+
+  it("keeps what was typed meanwhile, on a new line", () => {
+    expect(withReturnedText("first", "second")).toBe("first\nsecond");
   });
 });

@@ -21,8 +21,10 @@ from opencontractserver.shared.mixins import (
     VectorSearchViaEmbeddingMixin,
 )
 from opencontractserver.shared.slug_utils import (
+    format_corpus_address,
     generate_unique_slug,
     get_reserved_user_slugs,
+    parse_corpus_address,
     sanitize_slug,
     validate_user_slug_or_raise,
 )
@@ -323,6 +325,21 @@ class TestGetReservedUserSlugs(TestCase):
     def test_custom_settings_override(self):
         result = get_reserved_user_slugs()
         self.assertEqual(result, {"custom1", "custom2"})
+
+
+class TestCorpusAddress(TestCase):
+    """Tests for shared/slug_utils.py corpus addresses."""
+
+    def test_creator_and_corpus_round_trip(self):
+        address = format_corpus_address("leases", "jane")
+        self.assertEqual(address, "jane/leases")
+        self.assertEqual(parse_corpus_address(address), ("leases", "jane"))
+
+    def test_corpus_slug_alone_round_trips(self):
+        for no_creator in (None, ""):
+            with self.subTest(creator=no_creator):
+                self.assertEqual(format_corpus_address("leases", no_creator), "leases")
+        self.assertEqual(parse_corpus_address("leases"), ("leases", None))
 
 
 class TestCalcOcFilePath(TestCase):

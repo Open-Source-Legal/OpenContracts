@@ -3,7 +3,7 @@
 Mirrors :mod:`opencontractserver.utils.analysis`. Any user-facing flow that
 creates an :class:`~opencontractserver.extracts.models.Extract` should go
 through :func:`create_and_setup_extract` so the creator always receives
-guardian CRUD and the row always surfaces correctly in GraphQL
+object-permission CRUD and the row always surfaces correctly in GraphQL
 ``my_permissions`` / ``object_shared_with`` fields. Implementers do not
 need to remember the grant — the framework guarantees it.
 """
@@ -36,7 +36,7 @@ def create_and_setup_extract(
     """Create an Extract, grant the creator CRUD, optionally link docs.
 
     Canonical chokepoint for Extract creation. Always grants the
-    creator guardian CRUD on the new row via
+    creator object-permission CRUD on the new row via
     :func:`set_permissions_for_obj_to_user` (``is_new=True``) so the
     row surfaces correctly in GraphQL ``my_permissions`` /
     ``object_shared_with`` fields and in the user's "my extracts"
@@ -45,7 +45,7 @@ def create_and_setup_extract(
 
     Args:
         user_id: PK of the user that owns the run. Becomes ``creator``
-            and receives guardian CRUD.
+            and receives object-permission CRUD.
         corpus: Corpus the extract is scoped to.
         fieldset: Fieldset whose columns drive extraction.
         name: Optional display name. Defaults to ``"Extract {fieldset}

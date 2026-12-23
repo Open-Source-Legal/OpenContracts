@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING
 from oc_extract.models import GroundedSpan
 
 if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
     from opencontractserver.annotations.models import Annotation, AnnotationLabel
     from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
     from opencontractserver.extracts.models import Datacell
 
 logger = logging.getLogger(__name__)
@@ -52,8 +53,6 @@ def persist_grounded_spans(
     if not alignment_results:
         return []
 
-    document = cell.document
-    creator_id = cell.creator_id
     annotations: list[Annotation] = []
 
     # Cache the label across iterations so the happy path is one DB lookup,
@@ -70,19 +69,15 @@ def persist_grounded_spans(
                 if cached_label is None:
                     cached_label = corpus.ensure_label_and_labelset(
                         label_text=OC_EXTRACT_SOURCE_LABEL,
-                        creator_id=creator_id,
+                        creator_id=cell.creator_id,
                         label_type=annotation_type,
                     )
                 label_obj = cached_label
 
                 if annotation_type == TOKEN_LABEL:
-                    annot = _create_pdf_annotation(
-                        result, document, corpus, creator_id, label_obj
-                    )
+                    annot = _create_pdf_annotation(result, cell, corpus, label_obj)
                 elif annotation_type == SPAN_LABEL:
-                    annot = _create_span_annotation(
-                        result, document, corpus, creator_id, label_obj
-                    )
+                    annot = _create_span_annotation(result, cell, corpus, label_obj)
                 else:
                     continue
 
@@ -96,7 +91,7 @@ def persist_grounded_spans(
                 result.query_text[:50],
                 result.char_start,
                 result.char_end,
-                document.id,
+                cell.document_id,
                 exc_info=True,
             )
 
@@ -138,6 +133,26 @@ _GROUNDING_ROW_OWNED_RELATIONS = frozenset(
 )
 
 
+def without_references(annotations: QuerySet, *ignored: str) -> QuerySet:
+    """``annotations`` that nothing refers to, apart from what a row owns.
+
+    ``ignored`` names further relations to leave out. This reads the model of
+    the queryset, so migrations can pass a historical one.
+    """
+    names = (
+        (relation.get_accessor_name(), relation.field.related_query_name())
+        for relation in annotations.model._meta.related_objects
+    )
+    return annotations.filter(
+        **{
+            f"{query_name}__isnull": True
+            for accessor, query_name in names
+            if _GROUNDING_ROW_OWNED_RELATIONS.isdisjoint((accessor, query_name))
+            and query_name not in ignored
+        }
+    )
+
+
 def discard_unreferenced_grounding(annotation_ids: Sequence[int]) -> int:
     """Delete grounding rows in ``annotation_ids`` that nothing references.
 
@@ -151,14 +166,8 @@ def discard_unreferenced_grounding(annotation_ids: Sequence[int]) -> int:
 
     if not annotation_ids:
         return 0
-    unreferenced = {
-        f"{relation.field.related_query_name()}__isnull": True
-        for relation in Annotation._meta.related_objects
-        if relation.get_accessor_name() not in _GROUNDING_ROW_OWNED_RELATIONS
-        and relation.field.related_query_name() not in _GROUNDING_ROW_OWNED_RELATIONS
-    }
-    rows = Annotation.objects.filter(
-        pk__in=annotation_ids, is_grounding_source=True, **unreferenced
+    rows = without_references(
+        Annotation.objects.filter(pk__in=annotation_ids, is_grounding_source=True)
     )
     deleted = Annotation.objects.filter(pk__in=list(rows.values_list("pk", flat=True)))
     return deleted.delete()[1].get(Annotation._meta.label, 0)
@@ -166,9 +175,8 @@ def discard_unreferenced_grounding(annotation_ids: Sequence[int]) -> int:
 
 def _create_pdf_annotation(
     result: GroundedSpan,
-    document: Document,
+    cell: Datacell,
     corpus: Corpus,
-    creator_id: int,
     label_obj: AnnotationLabel,
 ) -> Annotation:
     """Create (or fetch) a TOKEN_LABEL annotation for a PDF document.
@@ -207,8 +215,11 @@ def _create_pdf_annotation(
     # corpus, otherwise ``MIN(document_permission, corpus_permission)``
     # falls back to the wrong corpus's permissions.
     #
+    # ``created_by_extract`` IS in the lookup because evidence has the audience
+    # of the extract it supports, so two extracts never share a row.
+    #
     # ``creator`` is in the lookup AND in the backing partial UniqueConstraint
-    # ``annotation_unique_token_label_grounding_key`` (see Annotation.Meta).
+    # ``annotation_unique_token_label_evidence_key`` (see Annotation.Meta).
     # The constraint promotes idempotency from a best-effort
     # ``get_or_create`` to a correctness invariant: if two Celery workers
     # race on the same datacell, the loser's CREATE raises IntegrityError
@@ -219,13 +230,14 @@ def _create_pdf_annotation(
     # shared the rest of the key tuple, get_or_create wouldn't silently
     # return it and bypass the constraint.
     annot, _ = Annotation.objects.get_or_create(
-        document=document,
+        document_id=cell.document_id,
         corpus=corpus,
+        created_by_extract_id=cell.extract_id,
         annotation_label=label_obj,
         page=result.page,
         annotation_type=TOKEN_LABEL,
         raw_text=result.matched_text,
-        creator_id=creator_id,
+        creator_id=cell.creator_id,
         is_grounding_source=True,
         structural=False,
         defaults={
@@ -237,9 +249,8 @@ def _create_pdf_annotation(
 
 def _create_span_annotation(
     result: GroundedSpan,
-    document: Document,
+    cell: Datacell,
     corpus: Corpus,
-    creator_id: int,
     label_obj: AnnotationLabel,
 ) -> Annotation:
     """Create (or fetch) a SPAN_LABEL annotation for a text/DOCX document.
@@ -272,8 +283,8 @@ def _create_span_annotation(
     a single annotation between unrelated corpora — see the parallel
     docstring on ``_create_pdf_annotation`` for the permission rationale.
 
-    ``creator`` is in the lookup AND in the backing partial
-    UniqueConstraint ``annotation_unique_span_label_grounding_key`` so
+    ``created_by_extract`` and ``creator`` are in the lookup AND in the
+    backing partial UniqueConstraint ``annotation_unique_span_label_evidence_key`` so
     racing Celery retries collapse to a single row.
     """
     from opencontractserver.annotations.models import SPAN_LABEL, Annotation
@@ -282,13 +293,14 @@ def _create_span_annotation(
     # in the lookup so the constraint condition and get_or_create lookup
     # cover the exact same row population.
     annot, _ = Annotation.objects.get_or_create(
-        document=document,
+        document_id=cell.document_id,
         corpus=corpus,
+        created_by_extract_id=cell.extract_id,
         annotation_label=label_obj,
         annotation_type=SPAN_LABEL,
         raw_text=result.matched_text,
         json={"start": result.char_start, "end": result.char_end},
-        creator_id=creator_id,
+        creator_id=cell.creator_id,
         is_grounding_source=True,
         structural=False,
         defaults={

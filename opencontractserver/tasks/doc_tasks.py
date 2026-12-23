@@ -352,7 +352,7 @@ def _create_document_processing_failed_notification(
     """
     Create a notification for document processing failure.
 
-    Notifies the document creator when processing fails.
+    Notifies the document creator and whoever added this version.
 
     Args:
         document: The failed document.
@@ -368,27 +368,36 @@ def _create_document_processing_failed_notification(
     if not doc_title:
         doc_title = "Untitled"
 
-    try:
-        notification = Notification.objects.create(
-            recipient=document.creator,
-            notification_type=NotificationTypeChoices.DOCUMENT_PROCESSING_FAILED,
-            data={
-                "document_id": document.id,
-                "document_title": doc_title,
-                "error_message": truncate(error_msg, MAX_NOTIFICATION_ERROR_LENGTH),
-                "file_type": document.file_type,
-            },
-        )
-        broadcast_notification_via_websocket(notification)
-        logger.debug(
-            f"[_mark_document_failed] Created DOCUMENT_PROCESSING_FAILED notification "
-            f"for {document.creator.username}"
-        )
-    except Exception as e:
-        logger.warning(
-            f"[_mark_document_failed] Failed to create failure notification "
-            f"for document {document.pk}: {e}"
-        )
+    for recipient in _document_recipients(document):
+        try:
+            notification = Notification.objects.create(
+                recipient=recipient,
+                notification_type=NotificationTypeChoices.DOCUMENT_PROCESSING_FAILED,
+                data={
+                    "document_id": document.id,
+                    "document_title": doc_title,
+                    "error_message": truncate(error_msg, MAX_NOTIFICATION_ERROR_LENGTH),
+                    "file_type": document.file_type,
+                },
+            )
+            broadcast_notification_via_websocket(notification)
+            logger.debug(
+                f"[_mark_document_failed] Created DOCUMENT_PROCESSING_FAILED "
+                f"notification for {recipient.username}"
+            )
+        except Exception as e:
+            logger.warning(
+                f"[_mark_document_failed] Failed to create failure notification "
+                f"for document {document.pk}: {e}"
+            )
+
+
+def _document_recipients(document: Document) -> set[Any]:
+    """The document's creator and whoever added this version of it."""
+    from opencontractserver.documents.services import DocumentVersionService
+
+    added_by = DocumentVersionService.get_contributor(document)
+    return {user for user in (document.creator, added_by) if user}
 
 
 @celery_app.task()
@@ -469,7 +478,7 @@ def set_doc_lock_state(*args, locked: bool, doc_id: int):
         corpus_data = list(newest_path_per_corpus.values())
 
         # Create document processing notifications (Issue #624)
-        # Notify both document creator and corpus owners
+        # Notify the document creator, the uploader and corpus owners
         _create_document_processed_notifications(
             document, [dict(row) for row in corpus_data]
         )
@@ -577,13 +586,10 @@ def _create_document_processed_notifications(
     """
     Create notifications for document processing completion.
 
-    Notifies both the document creator and all corpus owners.
+    Notifies the document creator, whoever added this version and all corpus owners.
     Issue #624: Real-time notifications for document processing.
     """
-    # Build set of recipients (document creator + corpus owners)
-    recipients = set()
-    if document.creator:
-        recipients.add(document.creator)
+    recipients = _document_recipients(document)
 
     # Add corpus owners from DocumentPath data (bulk fetch to avoid N+1)
     corpus_creator_ids: set[int] = {
@@ -1138,7 +1144,7 @@ def convert_doc_to_funsd(
     export, corpus, doc = UserExportService.get_document_context(
         export_id, corpus_id, doc_id
     )
-    user_id = cast(int, export.creator_id)
+    user_id = export.creator_id
     annotation_map: dict[int, list[FunsdAnnotationType]] = {}
     doc_annotations = export_rows(
         Annotation, export.creator, corpus.pk, analysis_ids, annotation_filter_mode

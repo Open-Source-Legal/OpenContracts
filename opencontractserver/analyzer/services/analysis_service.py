@@ -11,7 +11,7 @@ Behaviour is preserved exactly — this is a relocation, not a rewrite.
 
 from typing import TYPE_CHECKING, Any, Optional
 
-from django.db.models import Count, QuerySet
+from django.db.models import QuerySet
 
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.sources import (
@@ -92,6 +92,7 @@ class AnalysisService(BaseService):
         """
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.documents.models import Document
+        from opencontractserver.feedback.services import UserFeedbackService
 
         # An analysis can reference annotations rooted in another private
         # source. Require both source visibility and independent document READ.
@@ -110,7 +111,7 @@ class AnalysisService(BaseService):
         # Optimize query
         qs = (
             qs.select_related("annotation_label", "document", "corpus", "creator")
-            .annotate(feedback_count=Count("user_feedback"))
+            .prefetch_related(UserFeedbackService.prefetch_visible(user))
             .distinct()
         )
 

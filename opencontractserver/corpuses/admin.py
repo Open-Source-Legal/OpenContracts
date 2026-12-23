@@ -9,6 +9,7 @@ from opencontractserver.corpuses.models import (
     CorpusActionTemplate,
     CorpusCategory,
 )
+from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.shared.admin import GuardedModelAdmin
 from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
 
@@ -41,11 +42,14 @@ class CorpusAdmin(GuardedModelAdmin):
     display_icon.short_description = "Icon"  # type: ignore[attr-defined]
 
     def make_public(self, request, queryset):
-        for corpus in queryset:
-            make_corpus_public_task.si(corpus_id=corpus.pk).apply_async()
-        self.message_user(
-            request, f"Started making {queryset.count()} corpus(es) public."
-        )
+        selected = [corpus.pk for corpus in queryset]
+        started = [pk for pk in selected if CorpusService.claim_lock(pk)]
+        for pk in started:
+            make_corpus_public_task.si(corpus_id=pk).apply_async()
+        message = f"Started making {len(started)} corpus(es) public."
+        if skipped := len(selected) - len(started):
+            message += f" Skipped {skipped} that another job has locked."
+        self.message_user(request, message)
 
     make_public.short_description = "Make selected corpuses public"  # type: ignore[attr-defined]
 
@@ -70,7 +74,7 @@ class CorpusActionAdmin(GuardedModelAdmin):
 @admin.register(CorpusActionTemplate)
 class CorpusActionTemplateAdmin(admin.ModelAdmin):
     """Plain ModelAdmin (not GuardedModelAdmin) — CorpusActionTemplate has no
-    django-guardian permission tables; it is a global/system-level model."""
+    Django Walls permission tables; it is a global/system-level model."""
 
     list_display = ["name", "trigger", "is_active", "sort_order", "disabled_on_clone"]
     list_filter = ["is_active", "trigger"]

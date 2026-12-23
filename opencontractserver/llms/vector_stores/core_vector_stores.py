@@ -8,13 +8,9 @@ from typing import Any, Literal, Optional, Union
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 
-from opencontractserver.annotations.models import (
-    Annotation,
-    Relationship,
-    StructuralAnnotationSet,
-)
+from opencontractserver.annotations.models import Annotation, Relationship
 from opencontractserver.constants.annotations import (
     OC_SUBTREE_GROUP_LABEL_NAME,
 )
@@ -212,8 +208,8 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         embedder_path: Optional[str] = None,
         must_have_text: Optional[str] = None,
         embed_dim: int = 384,
-        only_current_versions: bool = True,  # NEW: Default to current versions only
-        check_corpus_deletion: bool = True,  # NEW: Check DocumentPath for deletion status
+        only_current_versions: bool = True,
+        check_corpus_deletion: bool = True,
         modalities: Optional[list[str]] = None,
         reranker: Optional[BaseReranker] = None,
         rerank_oversample_factor: int = RERANK_OVERSAMPLE_FACTOR,
@@ -228,8 +224,10 @@ class CoreAnnotationVectorStore(BaseVectorStore):
             embed_dim=embed_dim,
         )
         self.must_have_text = must_have_text
-        self.only_current_versions = only_current_versions
-        self.check_corpus_deletion = check_corpus_deletion
+        # Both opt-outs mean "also search what used to be here": superseded
+        # versions and documents since moved to the trash. Only callers pinned
+        # to an exact version (an extract) or doing recovery ask for it.
+        self.history = not (only_current_versions and check_corpus_deletion)
         self.modalities = modalities
         # Caller may inject a specific reranker (useful for tests) or leave
         # it ``None`` to pick up the global ``PipelineSettings.default_reranker``
@@ -241,247 +239,17 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         _logger.debug(f"Configured embedder path: {self.embedder_path}")
 
     async def _build_base_queryset(self) -> AnnotationQuerySet:
-        """Build the base annotation queryset applying the following rules.
+        """Annotations this store may search, narrowed by its relevance filters.
 
-        1. Scope by document or corpus if those identifiers were supplied.
-        2. Optionally filter annotations whose ``raw_text`` contains the
-           ``must_have_text`` substring provided at construction time.  The
-           match is case-insensitive (``icontains``).
-        3. Visibility rules:
-
-           • *Structural* annotations are **always** returned.
-
-           • *Non-structural* annotations:
-               – When ``user_id`` **is provided** ⇒ limit to annotations the
-                 user created (``creator_id == user_id``).
-               – When ``user_id`` is **not provided** ⇒ limit to annotations
-                 that are public (``is_public=True``).
-
-        These rules mirror the expectations captured in the Django test suite
-        (``tests/test_django_annotation_vector_store.py``).
+        Who may see which row is decided once, in
+        ``BaseService.filter_retrievable`` (the rule itself lives in
+        ``shared/services/authorization/retrieval.py``). Everything below
+        only removes rows from that scope.
         """
-        _logger.debug("Building base queryset for vector search")
-
-        # IDOR pre-check via BaseVectorStore: deny by empty result for both
-        # "user not found" and "no permission on document/corpus" cases.
-        from opencontractserver.documents.models import Document, DocumentPath
-
-        user, user_invalid = await self._aresolve_user()
-        if user_invalid:
-            return Annotation.objects.none()
-        if await self._acheck_idor(user):
-            return Annotation.objects.none()
-
-        # Select related for fields directly on Annotation or accessed often.
-        # Document's M2M to Corpus (corpus_set) is handled by JOINs in filters.
-        queryset = Annotation.objects.select_related(
+        queryset = (await sync_to_async(self._retrievable)(Annotation)).select_related(
             "annotation_label", "document", "corpus"
-        ).all()
-        if _diagnostics_enabled():
-            # NOTE: this one counts the ENTIRE annotation table, unfiltered.
-            _logger.debug(
-                await _safe_queryset_info(queryset, "Initial: Total annotations in DB")
-            )
+        )
 
-        active_filters = Q()
-
-        # ------------------------------------------------------------------ #
-        # Filter to current document versions if requested
-        # ------------------------------------------------------------------ #
-        # CRITICAL: This filter must preserve structural annotations!
-        #
-        # Background:
-        # - Regular annotations have document_id FK → can filter via document__is_current
-        # - Structural annotations from StructuralAnnotationSet have document_id=NULL
-        #   (they're linked via structural_set_id instead)
-        #
-        # Problem:
-        # - Q(document__is_current=True) creates INNER JOIN on document table
-        # - Annotations with document_id=NULL fail the JOIN and are excluded
-        # - This happens BEFORE document/corpus scoping (lines 196-228)
-        # - Result: Structural annotations are filtered out before scoping can include them
-        #
-        # Solution:
-        # - For annotations WITH document FK: require document.is_current=True
-        # - For structural annotations (document_id=NULL): allow through to scoping
-        # - Later scoping logic (lines 196-228) will filter by structural_set_id
-        #   to ensure only structural annotations from the relevant document are included
-        #
-        if self.only_current_versions:
-            active_filters &= Q(document__is_current=True) | Q(
-                document_id__isnull=True, structural=True
-            )
-            _logger.debug(
-                "Filtering to current document versions (preserving structural annotations)"
-            )
-
-        # Check for deleted documents in corpus
-        if self.check_corpus_deletion and self.corpus_id and not self.document_id:
-            # Lazy subquery — never round-trips through Python, so the
-            # generated SQL stays a single statement with a real subquery
-            # rather than a giant ``IN (val, val, ...)`` literal even for
-            # corpora with tens of thousands of documents.
-            active_doc_ids_qs = (
-                DocumentPath.objects.filter(
-                    corpus_id=self.corpus_id, is_current=True, is_deleted=False
-                )
-                .values("document_id")
-                .distinct()
-            )
-            # Trade-off: this ``EXISTS`` adds one extra round-trip on the
-            # happy path, but lets us short-circuit the entire vector search
-            # for empty/all-deleted corpora (returning ``Annotation.none()``
-            # spares a downstream HNSW probe and keeps the existing
-            # operational warning). For corpora with at least one active
-            # document the cost is a single boolean SELECT and is dwarfed
-            # by the main query. Removing the check would also remove the
-            # debug log of the active-doc count that the materialised list
-            # used to provide.
-            has_active_docs = await sync_to_async(active_doc_ids_qs.exists)()
-
-            if has_active_docs:
-                # Two annotation shapes pass this filter:
-                #   1. Direct: Annotation.document_id is in the active set.
-                #   2. Structural: Annotation.document_id is NULL but the
-                #      structural_set links to one of those active documents.
-                #      ``document_id__in`` cannot match NULL on its own, so
-                #      structural annotations need an explicit OR clause —
-                #      otherwise every parser-produced structural row is
-                #      silently dropped on this corpus-wide path.
-                active_struct_set_ids = (
-                    StructuralAnnotationSet.objects.filter(
-                        documents__in=active_doc_ids_qs
-                    )
-                    .values("id")
-                    .distinct()
-                )
-                active_filters &= Q(document_id__in=active_doc_ids_qs) | Q(
-                    structural=True, structural_set_id__in=active_struct_set_ids
-                )
-            else:
-                _logger.warning(f"No active documents found in corpus {self.corpus_id}")
-                return Annotation.objects.none()
-
-        # ------------------------------------------------------------------ #
-        # Document/Corpus scoping
-        # ------------------------------------------------------------------ #
-        # This section filters annotations by document and/or corpus context.
-        # IMPORTANT: Structural annotations allowed through by the version filter above
-        # (lines 190-196) are now scoped to only include those from the relevant
-        # document's structural_annotation_set.
-        #
-        if self.document_id is not None:
-            # --- Document-specific context ---
-            _logger.debug(
-                f"Document context: document_id={self.document_id}, corpus_id={self.corpus_id}"
-            )
-
-            # Get document to check for structural_annotation_set
-            # Note: Document already imported at top of _build_base_queryset
-            # Bind to a local so mypy can narrow inside the lambda closure.
-            doc_pk = self.document_id
-            document = await sync_to_async(
-                lambda: Document.objects.select_related(
-                    "structural_annotation_set"
-                ).get(pk=doc_pk)
-            )()
-
-            # Build filter for annotations from BOTH sources:
-            # 1. Direct document annotations (user-created, corpus-specific)
-            #    - Have document_id=self.document_id
-            #    - Have corpus_id set (if corpus-isolated) or NULL (if standalone)
-            # 2. Structural annotations from document's structural_annotation_set
-            #    - Have document_id=NULL (stored in StructuralAnnotationSet)
-            #    - Have structural_set_id=document.structural_annotation_set_id
-            #    - Have structural=True
-            #    - Shared across all corpus copies of this document
-            #
-            doc_filters = Q(document_id=self.document_id)
-
-            if document.structural_annotation_set_id and (
-                not self.only_current_versions or document.is_current
-            ):
-                # Include structural annotations from the shared set.
-                # These annotations were preserved by the version filter above
-                # (lines 190-196) and are now scoped to this specific document.
-                doc_filters |= Q(
-                    structural_set_id=document.structural_annotation_set_id,
-                    structural=True,
-                )
-                _logger.debug(
-                    f"Including structural annotations from set {document.structural_annotation_set_id}"
-                )
-
-            if self.corpus_id is not None:
-                doc_filters &= Q(corpus_id=self.corpus_id) | Q(corpus__isnull=True)
-            active_filters &= doc_filters
-
-        elif self.corpus_id is not None:
-            # --- Corpus-only context (no document_id specified) ---
-            _logger.debug(f"Corpus-only context: corpus_id={self.corpus_id}")
-            # Annotations must be either:
-            # a) Structural — restricted to ``structural_set``s reachable from
-            #    a document in this corpus that is *visible to the requesting
-            #    user*. This collapses two checks into one filter:
-            #
-            #      • Corpus boundary (was missing): a parser-produced
-            #        structural annotation has ``document_id = corpus_id =
-            #        NULL``; its corpus membership is only knowable via
-            #        ``structural_set → Document.structural_annotation_set
-            #        (reverse FK) → DocumentPath.corpus_id``.
-            #      • Per-document permission (was bypassed): structural rows
-            #        previously matched ``Q(structural=True)`` unconditionally,
-            #        so a user with permission on the *corpus* could be served
-            #        rows whose underlying documents they have no permission
-            #        on.
-            #
-            #    Without this, the corpus-wide path leaked structural rows from
-            #    every other corpus in the database (and from inaccessible
-            #    documents within the same corpus).
-            # b) Non-structural — directly linked to this corpus via
-            #    ``Annotation.corpus_id``. Per-document visibility for these
-            #    rows is enforced by the visibility filter further below
-            #    plus the upfront IDOR check on ``corpus_id``.
-            # Both subqueries below stay lazy so the SQL planner sees a
-            # nested ``IN (SELECT ...)`` rather than a Python-materialised
-            # ``IN (val, val, ...)`` literal — important for corpora with
-            # tens of thousands of documents.
-            documents = BaseService.filter_visible(Document, user, lightweight=True)
-            if self.only_current_versions:
-                documents = documents.filter(is_current=True)
-            # All conditions must hold on the same document and path. A
-            # deleted readable copy cannot authorize a different live copy.
-            paths = DocumentPath.objects.filter(corpus_id=self.corpus_id)
-            if self.check_corpus_deletion:
-                paths = paths.filter(is_current=True, is_deleted=False)
-            documents = documents.filter(pk__in=paths.values("document_id"))
-            active_filters &= (
-                Q(corpus_id=self.corpus_id) | Q(corpus__isnull=True)
-            ) & Q(
-                structural=True,
-                document__isnull=True,
-                structural_set_id__in=documents.values("structural_annotation_set_id"),
-            ) | Q(
-                structural=False, corpus_id=self.corpus_id
-            )
-
-        # ------------------------------------------------------------------ #
-        # Apply accumulated document/corpus scope filters if any were added
-        if active_filters != Q():  # Check if any conditions were actually added
-            queryset = queryset.filter(active_filters)
-            if _diagnostics_enabled():
-                _logger.debug(
-                    await _safe_queryset_info(queryset, "After document/corpus scoping")
-                )
-        else:
-            _logger.info(
-                "No document/corpus scope filters applied (e.g., "
-                "neither document_id nor corpus_id provided for scoping)."
-            )
-
-        # ------------------------------------------------------------------ #
-        # Text substring filtering (must_have_text)
-        # ------------------------------------------------------------------ #
         if self.must_have_text:
             queryset = queryset.filter(raw_text__icontains=self.must_have_text)
             if _diagnostics_enabled():
@@ -490,45 +258,6 @@ class CoreAnnotationVectorStore(BaseVectorStore):
                         queryset, f"After must_have_text='{self.must_have_text}' filter"
                     )
                 )
-
-        # -------------------------------------------------------------- #
-        # Visibility rules
-        # -------------------------------------------------------------- #
-        # For document-specific queries we want ALL structural annotations
-        # from that document irrespective of user/public flags **plus**
-        # the usual visibility logic for *non-structural* annotations.
-        #
-        #   structural annotations → always visible (document filtered above)
-        #   non-structural annotations → visible if public OR owned by user
-        #
-        # This translates to:
-        #     (structural=True) OR
-        #     (structural=False AND (is_public=True OR creator_id=<user>))
-        #
-        # For non-document contexts we keep similar behaviour but tighten
-        # non-structural visibility when a user_id is supplied.
-
-        if self.user_id is not None:
-            # User-specific request → include ALL structural annotations plus
-            # the requesting user's non-structural annotations.
-            visibility_q = Q(structural=True) | Q(
-                structural=False, creator_id=self.user_id
-            )
-        else:
-            # Anonymous / system request → structural annotations plus any
-            # non-structural annotations explicitly made public.
-            visibility_q = Q(structural=True) | Q(structural=False, is_public=True)
-
-        queryset = queryset.filter(visibility_q)
-        if _diagnostics_enabled():
-            _logger.debug("Applying visibility filter: %s", visibility_q)
-            # ``queryset.query`` compiles the SQL, so it is not free either.
-            _logger.debug("Query after visibility filter: %s", queryset.query)
-            _logger.debug(
-                await _safe_queryset_info(
-                    queryset, "Annotations after visibility filtering"
-                )
-            )
 
         # ------------------------------------------------------------------ #
         # Content modality filtering
@@ -559,25 +288,29 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         return queryset
 
+    # Filter keys a caller may name, and the column lookup each one means.
+    # Keys can come from a model's tool call, so anything else is refused
+    # rather than passed to the ORM, where ``creator__email`` would turn a
+    # search into a yes/no probe of any related column.
+    METADATA_FILTERS = {
+        "annotation_label": "annotation_label__text__icontains",
+        "label": "annotation_label__text__iexact",
+        "raw_text": "raw_text__icontains",
+    }
+
     def _apply_metadata_filters(
         self, queryset: AnnotationQuerySet, filters: Optional[dict[str, Any]]
     ) -> AnnotationQuerySet:
-        """Apply additional metadata filters to the queryset."""
-        if not filters:
-            return queryset
+        """Narrow the queryset by the supported metadata ``filters``."""
+        for key, value in (filters or {}).items():
+            if key not in self.METADATA_FILTERS:
+                raise ValueError(
+                    f"Unsupported search filter {key!r}. "
+                    f"Use one of: {sorted(self.METADATA_FILTERS)}"
+                )
+            queryset = queryset.filter(**{self.METADATA_FILTERS[key]: value})
 
-        _logger.debug(f"Applying metadata filters: {filters}")
-
-        for key, value in filters.items():
-            if key == "annotation_label":
-                queryset = queryset.filter(annotation_label__text__icontains=value)
-            elif key == "label":
-                queryset = queryset.filter(annotation_label__text__iexact=value)
-            else:
-                # Generic filter fallback
-                queryset = queryset.filter(**{f"{key}__icontains": value})
-
-        if _diagnostics_enabled():
+        if filters and _diagnostics_enabled():
             _logger.debug("After metadata filters: %s", queryset.query)
         return queryset
 
@@ -588,15 +321,14 @@ class CoreAnnotationVectorStore(BaseVectorStore):
     def _attach_block_context_sync(
         results: list["VectorSearchResult"],
         user_id: Union[str, int, None] = None,
+        scope: Optional[dict[str, Any]] = None,
     ) -> list["VectorSearchResult"]:
         """Populate ``result.block_context`` for hits inside a subtree group.
 
-        Security gate is mechanical: the relationship lookup runs through
-        ``Relationship.objects.visible_to_user`` using ``user_id`` (or
-        ``AnonymousUser`` when ``None``), so the helper cannot leak a
-        block whose parent doc/corpus the caller can't read — even if the
-        annotation-level filter upstream is later loosened or bypassed.
-        Defense in depth complementing the store's visibility queryset.
+        The group and the text of its members are read through
+        ``BaseService.filter_retrievable`` with the search's own ``scope``
+        (corpus, document, history), so a block is attached only when the
+        caller could have retrieved it directly.
         """
         if not results:
             return results
@@ -605,112 +337,62 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         if not hit_ids:
             return results
 
-        # Resolve user up front so the manager can apply MIN(doc, corpus)
-        # visibility via ``Document``/``Corpus`` visible_to_user lookups.
-        # ``None`` → ``AnonymousUser`` matches the manager's normalisation.
         if user_id is None:
             user: Any = AnonymousUser()
         else:
             user = User.objects.filter(id=user_id).first() or AnonymousUser()
+        scope = scope or {}
 
-        # ``OC_SUBTREE_GROUP`` rows are always structural; filter both on
-        # the label text AND ``structural=True`` so a hypothetical
-        # non-structural relationship with the same label text (e.g. an
-        # analyzer copying the label) cannot pollute block context. The
-        # ``target_annotations__in=hit_ids`` filter is the small side of
-        # the join — typical hit sets are <= ``similarity_top_k`` (≤200).
+        # IDs, text and group size must all come from the same visible
+        # endpoints. Ordering by PK matches the relationship embedder.
+        endpoints = (
+            BaseService.filter_retrievable(Annotation, user, **scope)
+            .only("id", "raw_text")
+            .order_by("pk")
+        )
         groups = (
-            BaseService.filter_visible(Relationship, user)
+            BaseService.filter_retrievable(Relationship, user, **scope)
             .filter(
                 relationship_label__text=OC_SUBTREE_GROUP_LABEL_NAME,
                 structural=True,
                 target_annotations__in=hit_ids,
             )
-            .prefetch_related("source_annotations", "target_annotations")
+            .prefetch_related(
+                Prefetch("source_annotations", queryset=endpoints),
+                Prefetch("target_annotations", queryset=endpoints),
+            )
             .distinct()
         )
 
-        # Two passes: build hit→best-group map, then fetch every annotation
-        # referenced by a winning group in a single query.
-        #
-        # ``best_for_hit`` keys on annotation_id; value is (descendant_count,
-        # relationship_obj). Tie-break on relationship pk for determinism so
-        # snapshot tests don't flake when two groups share a descendant count.
-        #
-        # We deliberately compute ``descendant_count`` from the prefetched
-        # ``target_annotations`` rather than via ``Count("target_annotations")``
-        # in the queryset. With ``target_annotations__in=hit_ids`` already
-        # joined, Django's COUNT on the same M2M is restricted by the join
-        # and would return only the matching subset (i.e. always 1 here),
-        # collapsing the "smallest enclosing" tie-break to the lowest pk.
-        best_for_hit: dict[int, tuple[int, Relationship]] = {}
+        # Pick the smallest enclosing group, breaking ties by primary key.
+        # Count the prefetched targets since the join only sees matching hits.
+        best_for_hit: dict[int, BlockContext] = {}
         for group in groups:
-            target_ids_in_group = {a.id for a in group.target_annotations.all()}
-            descendant_count = len(target_ids_in_group)
-            for hit_id in hit_ids & target_ids_in_group:
-                existing = best_for_hit.get(hit_id)
-                if existing is None:
-                    best_for_hit[hit_id] = (descendant_count, group)
-                    continue
-                existing_count, existing_group = existing
-                # Smaller descendant count wins (most-specific enclosing
-                # block). Tie-break by lower relationship pk for stable
-                # ordering across runs.
-                if descendant_count < existing_count or (
-                    descendant_count == existing_count and group.pk < existing_group.pk
+            source = next(iter(group.source_annotations.all()), None)
+            if source is None:
+                continue
+            targets = list(group.target_annotations.all())
+            target_ids = [target.pk for target in targets]
+            context = BlockContext(
+                relationship_id=group.pk,
+                source_annotation_id=source.pk,
+                source_text=source.raw_text or "",
+                target_annotation_ids=target_ids,
+                block_text=join_block_text_parts(
+                    [source.raw_text or "", *(t.raw_text or "" for t in targets)]
+                ),
+            )
+            for hit_id in hit_ids.intersection(target_ids):
+                best = best_for_hit.get(hit_id)
+                if best is None or (len(target_ids), group.pk) < (
+                    len(best.target_annotation_ids),
+                    best.relationship_id,
                 ):
-                    best_for_hit[hit_id] = (descendant_count, group)
+                    best_for_hit[hit_id] = context
 
-        if not best_for_hit:
-            return results
-
-        # Single fetch for every annotation referenced by a winning group's
-        # source or target set — keyed by ID so block_text assembly is O(N).
-        referenced_ann_ids: set[int] = set()
-        for _, winner_group in best_for_hit.values():
-            referenced_ann_ids.update(
-                a.id for a in winner_group.source_annotations.all()
-            )
-            referenced_ann_ids.update(
-                a.id for a in winner_group.target_annotations.all()
-            )
-        ann_text_map = dict(
-            Annotation.objects.filter(id__in=referenced_ann_ids).values_list(
-                "id", "raw_text"
-            )
-        )
-
-        for r in results:
-            if r.annotation is None:
-                continue
-            winner = best_for_hit.get(r.annotation.id)
-            if winner is None:
-                continue
-            _, hit_group = winner
-            source_ann = next(iter(hit_group.source_annotations.all()), None)
-            if source_ann is None:
-                # An OC_SUBTREE_GROUP without a source annotation is
-                # malformed (the materialiser always sets one). Skip
-                # silently rather than fabricate a context.
-                continue
-            target_ann_ids = sorted(a.id for a in hit_group.target_annotations.all())
-            source_text = ann_text_map.get(source_ann.id, "") or ""
-            # Order targets by ID for deterministic snapshots; the
-            # materialiser doesn't preserve a semantic ordering so any
-            # stable choice is fine. ``join_block_text_parts`` enforces
-            # SUBTREE_GROUP_BLOCK_TEXT_MAX_CHARS identically to the
-            # embedder so block_text matches what was indexed.
-            chunks: list[str] = [source_text]
-            chunks.extend(ann_text_map.get(tid, "") or "" for tid in target_ann_ids)
-            block_text = join_block_text_parts(chunks)
-
-            r.block_context = BlockContext(
-                relationship_id=hit_group.pk,
-                source_annotation_id=source_ann.id,
-                source_text=source_text,
-                target_annotation_ids=target_ann_ids,
-                block_text=block_text,
-            )
+        for result in results:
+            if result.annotation is not None:
+                result.block_context = best_for_hit.get(result.annotation.pk)
 
         return results
 
@@ -721,7 +403,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # One sync_to_async per call — the whole pass shares the same
         # M2M joins, so splitting would buy nothing.
         return await sync_to_async(self._attach_block_context_sync)(
-            results, self.user_id
+            results, self.user_id, self._scope
         )
 
     # Sync + async query-embedding generation are inherited from BaseVectorStore.
@@ -1043,7 +725,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         # Attach containing-subtree block context AFTER reranking so the
         # extra DB hop is bounded by the final top_k count rather than the
         # oversampled first-stage pool.
-        return self._attach_block_context_sync(reranked, self.user_id)
+        return self._attach_block_context_sync(reranked, self.user_id, self._scope)
 
     def _run_fts_only_sync(self, query: VectorSearchQuery) -> list[VectorSearchResult]:
         """Full-text-only sync search path (PostgreSQL ``tsvector`` ranking).
@@ -1078,7 +760,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         reranked = self._apply_rerank(
             results, query.query_text, query.similarity_top_k, reranker
         )
-        return self._attach_block_context_sync(reranked, self.user_id)
+        return self._attach_block_context_sync(reranked, self.user_id, self._scope)
 
     @staticmethod
     def _fuse_results(
@@ -1236,7 +918,7 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         reranked = self._apply_rerank(
             fused, query.query_text, query.similarity_top_k, reranker
         )
-        return self._attach_block_context_sync(reranked, self.user_id)
+        return self._attach_block_context_sync(reranked, self.user_id, self._scope)
 
     async def async_hybrid_search(
         self, query: VectorSearchQuery
@@ -1329,10 +1011,8 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         embeddings that are created for every annotation (as part of the dual embedding
         strategy).
 
-        PERMISSION MODEL (follows consolidated_permissioning_guide.md):
-        - Require a current readable document and a readable annotation.
-        - Preserve corpus, deletion and source restrictions for all results.
-        - Further restrict non-structural annotations to public or owned rows.
+        The permission scope is ``BaseService.filter_retrievable`` with no
+        corpus and no document, the same rule every other search uses.
 
         Args:
             user_id: ID of the user performing the search
@@ -1348,7 +1028,6 @@ class CoreAnnotationVectorStore(BaseVectorStore):
         Returns:
             List of VectorSearchResult with annotations and similarity scores
         """
-        from opencontractserver.documents.models import Document
         from opencontractserver.pipeline.utils import (
             get_default_embedder_path,
             get_default_reranker_instance,
@@ -1377,44 +1056,10 @@ class CoreAnnotationVectorStore(BaseVectorStore):
 
         default_embedder_path = get_default_embedder_path()
 
-        user = User.objects.get(id=user_id)
-        documents = (
-            BaseService.filter_visible(Document, user, lightweight=True)
-            .filter(is_current=True)
-            .order_by()
-        )
-        if not documents.exists():
-            _logger.info("User has no accessible documents for global search")
-            return []
-
-        # Keep eligibility in SQL. Many visible copies can reference one set.
-        # A membership test contributes each annotation only once before LIMIT
-        # and reciprocal rank fusion, regardless of the number of copies.
-        sets = documents.filter(structural_annotation_set_id__isnull=False)
-        # A readable document alone cannot authorize rows in private corpora
-        # or from private sources. Only unbound structural rows can use a copy.
-        base_queryset = (
-            BaseService.filter_visible(Annotation, user)
-            .select_related("annotation_label", "document", "corpus")
-            .filter(
-                Q(document_id__in=documents.values("pk"))
-                | Q(
-                    document__isnull=True,
-                    structural=True,
-                    structural_set_id__in=sets.values("structural_annotation_set_id"),
-                )
-            )
-        )
-
-        # Apply visibility rules per consolidated_permissioning_guide.md:
-        # - Structural annotations: no additional ownership filter
-        # - Non-structural annotations: visible if public OR owned by user
-        visibility_q = (
-            Q(structural=True)
-            | Q(structural=False, creator_id=user_id)
-            | Q(structural=False, is_public=True)
-        )
-        base_queryset = base_queryset.filter(visibility_q)
+        # Same scope as a corpus or document search, with neither named.
+        base_queryset = BaseService.filter_retrievable(
+            Annotation, User.objects.get(id=user_id)
+        ).select_related("annotation_label", "document", "corpus")
 
         # Apply modality filter if specified
         if modalities:

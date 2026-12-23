@@ -18,6 +18,17 @@ def strip_unset(kwargs: dict) -> dict:
     return out
 
 
+def ordered(queryset, requested: str | None, fields: tuple[str, ...], default: str):
+    """Order by one of ``fields`` (``-`` reverses), else by ``default``.
+
+    A client's sort key reaches SQL as a lookup path, so each query names the
+    columns that it offers.
+    """
+    if requested and requested.removeprefix("-") in fields:
+        return queryset.order_by(requested)
+    return queryset.order_by(default)
+
+
 def coerce_str(value: Any):
     """graphene String coercion (str() on anything non-null)."""
     if value is None:

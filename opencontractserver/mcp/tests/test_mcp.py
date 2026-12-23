@@ -3364,35 +3364,16 @@ class MCPScopedServerTest(TransactionTestCase):
             db.connections.close_all()
 
     def test_validate_corpus_slug_valid(self):
-        """Test validate_corpus_slug returns True for valid public corpus.
-
-        Mocks the Corpus queryset to avoid async database connection issues
-        in parallel test environments. The function's logic (checking if a
-        corpus is visible to anonymous users) is tested via the mock.
-        """
+        """validate_corpus_slug returns the full address of a public corpus."""
         import asyncio
-        from unittest.mock import MagicMock, patch
 
         from opencontractserver.mcp.server import validate_corpus_slug
-
-        # Mock the Corpus model's manager to avoid database access in async context
-        mock_queryset = MagicMock()
-        mock_queryset.filter.return_value.exists.return_value = True
-
-        async def run_test():
-            with patch(
-                "opencontractserver.corpuses.models.Corpus.objects.visible_to_user",
-                return_value=mock_queryset,
-            ):
-                return await validate_corpus_slug(self.corpus.slug)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            result = loop.run_until_complete(run_test())
-            self.assertTrue(result)
-            # Verify the queryset was called with the correct slug
-            mock_queryset.filter.assert_called_once_with(slug=self.corpus.slug)
+            result = loop.run_until_complete(validate_corpus_slug(self.corpus.slug))
+            self.assertEqual(result, f"{self.owner.slug}/{self.corpus.slug}")
         finally:
             loop.close()
 
@@ -4216,46 +4197,24 @@ class MCPPermissionChangeTest(TransactionTestCase):
         db.connections.close_all()
 
     def test_scoped_server_revalidates_permissions_on_tool_call(self):
-        """Test that scoped server re-validates corpus permissions on each tool call.
-
-        Mocks the Corpus queryset to avoid async database connection issues
-        in parallel test environments. Tests the function's logic by changing
-        mock return values to simulate permission changes.
-        """
+        """Test that scoped server re-validates corpus permissions on each tool call."""
         import asyncio
-        from unittest.mock import MagicMock, patch
 
         from opencontractserver.mcp.server import validate_corpus_slug
-
-        # Track call count to return different values on subsequent calls
-        call_count = 0
-
-        def mock_visible_to_user(user):
-            nonlocal call_count
-            call_count += 1
-            mock_queryset = MagicMock()
-            # First call: corpus is public (exists returns True)
-            # Second call: corpus is private (exists returns False)
-            mock_queryset.filter.return_value.exists.return_value = call_count == 1
-            return mock_queryset
-
-        async def run_test():
-            with patch(
-                "opencontractserver.corpuses.models.Corpus.objects.visible_to_user",
-                side_effect=mock_visible_to_user,
-            ):
-                # Initially should be valid (corpus is public)
-                is_valid = await validate_corpus_slug(self.corpus.slug)
-                self.assertTrue(is_valid)
-
-                # Second call should be invalid (simulating corpus became private)
-                is_valid = await validate_corpus_slug(self.corpus.slug)
-                self.assertFalse(is_valid)
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            loop.run_until_complete(run_test())
+            # Initially should be valid (corpus is public)
+            self.assertTrue(
+                loop.run_until_complete(validate_corpus_slug(self.corpus.slug))
+            )
+
+            # Should be invalid once the corpus is private
+            Corpus.objects.filter(pk=self.corpus.pk).update(is_public=False)
+            self.assertFalse(
+                loop.run_until_complete(validate_corpus_slug(self.corpus.slug))
+            )
         finally:
             loop.close()
 
@@ -5565,7 +5524,7 @@ class MCPScopedCallToolTelemetryTest(TransactionTestCase):
     def test_scoped_asgi_success_records_request_telemetry(self):
         """Test scoped ASGI success path records arecord_mcp_request."""
         import asyncio
-        from unittest.mock import AsyncMock, MagicMock, patch
+        from unittest.mock import AsyncMock, patch
 
         from opencontractserver.mcp.server import create_mcp_asgi_app
 
@@ -5587,10 +5546,6 @@ class MCPScopedCallToolTelemetryTest(TransactionTestCase):
                 "client": ("192.168.1.100", 54321),
             }
 
-            # Mock corpus validation to pass
-            mock_qs = MagicMock()
-            mock_qs.filter.return_value.exists.return_value = True
-
             mock_scoped_manager = AsyncMock()
             mock_scoped_manager.handle_request = AsyncMock()
 
@@ -5598,9 +5553,6 @@ class MCPScopedCallToolTelemetryTest(TransactionTestCase):
             mock_lifespan.ensure_started = AsyncMock(return_value=mock_scoped_manager)
 
             with patch(
-                "opencontractserver.corpuses.models.Corpus.objects.visible_to_user",
-                return_value=mock_qs,
-            ), patch(
                 "opencontractserver.mcp.server.get_scoped_lifespan_manager",
                 new_callable=AsyncMock,
                 return_value=mock_lifespan,
@@ -5629,7 +5581,7 @@ class MCPScopedCallToolTelemetryTest(TransactionTestCase):
     def test_scoped_asgi_error_records_failure_telemetry(self):
         """Test scoped ASGI error path records failure telemetry."""
         import asyncio
-        from unittest.mock import AsyncMock, MagicMock, patch
+        from unittest.mock import AsyncMock, patch
 
         from opencontractserver.mcp.server import create_mcp_asgi_app
 
@@ -5651,10 +5603,6 @@ class MCPScopedCallToolTelemetryTest(TransactionTestCase):
                 "client": ("192.168.1.100", 54321),
             }
 
-            # Mock corpus validation to pass
-            mock_qs = MagicMock()
-            mock_qs.filter.return_value.exists.return_value = True
-
             mock_scoped_manager = AsyncMock()
             mock_scoped_manager.handle_request = AsyncMock(
                 side_effect=Exception("Scoped handler error")
@@ -5664,9 +5612,6 @@ class MCPScopedCallToolTelemetryTest(TransactionTestCase):
             mock_lifespan.ensure_started = AsyncMock(return_value=mock_scoped_manager)
 
             with patch(
-                "opencontractserver.corpuses.models.Corpus.objects.visible_to_user",
-                return_value=mock_qs,
-            ), patch(
                 "opencontractserver.mcp.server.get_scoped_lifespan_manager",
                 new_callable=AsyncMock,
                 return_value=mock_lifespan,
@@ -7136,6 +7081,10 @@ class MCPSdkClientRoundTripTest(_MCPAsyncRunMixin, TransactionTestCase):
         self.assertEqual(
             {t.uri_template for t in templates.resource_templates},
             {
+                "corpus://{creator_slug}/{corpus_slug}",
+                "document://{creator_slug}/{corpus_slug}/{document_slug}",
+                "annotation://{creator_slug}/{corpus_slug}/{document_slug}/{annotation_id}",
+                "thread://{creator_slug}/{corpus_slug}/threads/{thread_id}",
                 "corpus://{corpus_slug}",
                 "document://{corpus_slug}/{document_slug}",
                 "annotation://{corpus_slug}/{document_slug}/{annotation_id}",

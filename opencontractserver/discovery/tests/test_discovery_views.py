@@ -221,7 +221,9 @@ class LlmsFullTxtTest(TestCase):
         content = response.content.decode()
         self.assertIn("## Available Collections", content)
         self.assertIn("Full Test Corpus", content)
-        self.assertIn(f"/mcp/corpus/{self.corpus.slug}/", content)
+        self.assertIn(
+            f"/mcp/corpus/{self.corpus.creator.slug}/{self.corpus.slug}/", content
+        )
 
     def test_resolves_hostname(self):
         response = self.client.get("/llms-full.txt")
@@ -347,9 +349,12 @@ class WellKnownMcpTest(TestCase):
         response = self.client.get("/.well-known/mcp.json")
         data = json.loads(response.content)
         slug = self.corpus.slug
-        key = f"cite-{slug}"
+        creator_slug = self.corpus.creator.slug
+        key = f"cite-{creator_slug}_{slug}"
         self.assertIn(key, data["mcpServers"])
-        self.assertIn(f"/mcp/corpus/{slug}/", data["mcpServers"][key]["url"])
+        self.assertIn(
+            f"/mcp/corpus/{creator_slug}/{slug}/", data["mcpServers"][key]["url"]
+        )
 
     def test_resolves_hostname(self):
         response = self.client.get("/.well-known/mcp.json")
@@ -378,8 +383,8 @@ class WellKnownMcpTest(TestCase):
         )
         # The same auth block must be attached to corpus-scoped server entries
         # so clients discover auth uniformly whichever endpoint they pick.
-        slug = self.corpus.slug
-        scoped_server = data["mcpServers"][f"cite-{slug}"]
+        key = f"cite-{self.corpus.creator.slug}_{self.corpus.slug}"
+        scoped_server = data["mcpServers"][key]
         self.assertEqual(
             scoped_server["authentication"], global_server["authentication"]
         )
@@ -684,3 +689,96 @@ class SearchApiTest(TestCase):
         response = self.client.get("/api/search/?q=zzzznonexistentquery")
         data = json.loads(response.content)
         self.assertEqual(data["results"], [])
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.dummy.DummyCache"}}
+)
+class SameSlugCorpusesTest(TestCase):
+    """Two public corpuses, and one private one, with the same slug."""
+
+    @classmethod
+    def setUpTestData(cls):
+        for slug, is_public in (("Ann", True), ("Bob", True), ("Hidden", False)):
+            creator = User.objects.create_user(username=slug, slug=slug)
+            corpus = Corpus.objects.create(
+                title="Lease forms", creator=creator, is_public=is_public
+            )
+            assert corpus.slug == "Lease-forms"
+            document = Document.objects.create(
+                title=f"Lease form by {slug}", creator=creator, is_public=is_public
+            )
+            DocumentPath.objects.create(
+                document=document,
+                corpus=corpus,
+                creator=creator,
+                version_number=1,
+                is_current=True,
+                is_deleted=False,
+            )
+
+    def search(self, **params):
+        response = self.client.get("/api/search/", {"q": "lease", **params})
+        return response.status_code, json.loads(response.content)
+
+    def test_mcp_json_has_an_endpoint_for_each_corpus(self):
+        servers = json.loads(self.client.get("/.well-known/mcp.json").content)[
+            "mcpServers"
+        ]
+        scoped = {k: v["url"] for k, v in servers.items() if "/corpus/" in v["url"]}
+        self.assertEqual(
+            scoped,
+            {
+                "cite-Ann_Lease-forms": "http://testserver/mcp/corpus/Ann/Lease-forms/",
+                "cite-Bob_Lease-forms": "http://testserver/mcp/corpus/Bob/Lease-forms/",
+            },
+        )
+
+    def test_corpus_slug_cannot_replace_the_authenticated_server(self):
+        creator = User.objects.get(slug="Ann")
+        Corpus.objects.create(title="authenticated", creator=creator, is_public=True)
+        with override_settings(USE_AUTH0=True, AUTH0_DOMAIN="example.auth0.com"):
+            response = self.client.get("/.well-known/mcp.json")
+        servers = json.loads(response.content)["mcpServers"]
+        self.assertTrue(servers["cite-authenticated"]["url"].endswith("/mcp/me/"))
+
+    def test_llms_files_name_each_corpus_with_its_creator(self):
+        short = self.client.get("/llms.txt").content.decode()
+        full = self.client.get("/llms-full.txt").content.decode()
+        for slug in ("Ann", "Bob"):
+            with self.subTest(creator=slug):
+                self.assertIn(f"slug: `Lease-forms`, creator_slug: `{slug}`", short)
+                self.assertIn(f"http://testserver/mcp/corpus/{slug}/Lease-forms/", full)
+        self.assertNotIn("Hidden", short + full)
+
+    def test_search_within_the_corpus_of_one_creator(self):
+        for slug in ("Ann", "Bob"):
+            with self.subTest(creator=slug):
+                status, data = self.search(corpus="Lease-forms", creator=slug)
+                self.assertEqual(status, 200)
+                self.assertEqual(
+                    (data["corpus"], data["creator"]), ("Lease-forms", slug)
+                )
+                self.assertEqual(
+                    [r["title"] for r in data["results"]], [f"Lease form by {slug}"]
+                )
+
+    def test_search_by_ambiguous_slug_lists_the_public_corpuses(self):
+        status, data = self.search(corpus="Lease-forms")
+        self.assertEqual(status, 409)
+        self.assertIn("Ann/Lease-forms, Bob/Lease-forms", data["error"])
+        self.assertIn("'creator'", data["hint"])
+        self.assertNotIn("Hidden", json.dumps(data))
+
+    def test_search_does_not_reveal_a_private_corpus(self):
+        hidden = self.search(corpus="Lease-forms", creator="Hidden")
+        missing = self.search(corpus="Lease-forms", creator="Nobody")
+        self.assertEqual(hidden[0], 404)
+        self.assertEqual(hidden, missing)
+
+    def test_global_search_results_name_the_creator(self):
+        _, data = self.search()
+        self.assertEqual(
+            {r["creator_slug"] for r in data["results"] if r["type"] == "corpus"},
+            {"Ann", "Bob"},
+        )

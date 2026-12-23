@@ -8,11 +8,13 @@ Issue #637: Added WebSocket broadcasting for real-time notifications
 """
 
 import logging
+from functools import partial
 from typing import Any
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -24,6 +26,7 @@ from opencontractserver.conversations.models import (
     ModerationAction,
     ModerationActionType,
 )
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.enrichment import constants as _EC
 from opencontractserver.notifications.models import (
     Notification,
@@ -37,18 +40,25 @@ logger = logging.getLogger(__name__)
 
 def broadcast_notification_via_websocket(notification: Notification) -> None:
     """
-    Broadcast a notification to the user via WebSocket.
+    Broadcast a notification to the user once its transaction has committed.
 
-    Sends the notification through the channel layer to the user-specific
-    notification channel group (notification_user_{user_id}).
-
-    Security: User-specific channel groups prevent cross-user data leakage.
-    Performance: Async broadcast doesn't block the request thread.
+    Until then other connections cannot read the row, so a browser that reacts
+    to the message would refetch and not find it. After a rollback the
+    notification does not exist and nothing is sent. Outside a transaction the
+    broadcast happens at once.
 
     Args:
         notification: The Notification instance to broadcast
 
     Issue #637: Real-time notification delivery via WebSocket
+    """
+    transaction.on_commit(partial(_send_to_recipient, notification))
+
+
+def _send_to_recipient(notification: Notification) -> None:
+    """Send ``notification`` to its recipient's own channel group.
+
+    Security: User-specific channel groups prevent cross-user data leakage.
     """
     try:
         # Import here to avoid issues during Django startup
@@ -250,8 +260,10 @@ def create_reply_notification(
     if message.parent_message and message.parent_message.creator:
         parent_creator = message.parent_message.creator
 
-        # Don't notify self
-        if parent_creator != message.creator:
+        # Don't notify self, or an author who can no longer read the conversation
+        if parent_creator != message.creator and ConversationService.filter_readers(
+            message.conversation, [parent_creator.pk]
+        ):
             try:
                 notification = Notification.objects.create(
                     recipient=parent_creator,
@@ -281,12 +293,16 @@ def create_reply_notification(
         try:
             # Get all users who have posted in this thread
             # Exclude the new message itself to prevent race conditions
-            participant_ids = (
+            author_ids = (
                 ChatMessage.objects.filter(conversation=message.conversation)
                 .exclude(pk=message.pk)  # Exclude the new message itself
                 .exclude(creator=message.creator)  # Don't notify self
                 .values_list("creator_id", flat=True)
                 .distinct()
+            )
+            # The notification quotes the message, so it goes to current readers.
+            participant_ids = ConversationService.filter_readers(
+                message.conversation, author_ids
             )
 
             # Build list of notifications to create in bulk (performance optimization)
@@ -375,10 +391,13 @@ def create_mention_notification(
     # Find users who were mentioned
     try:
         mentioned_users = User.objects.filter(username__in=mentioned_usernames)
+        reader_ids = ConversationService.filter_readers(
+            message.conversation, mentioned_users.values_list("pk", flat=True)
+        )
 
         for user in mentioned_users:
-            # Don't notify self
-            if user == message.creator:
+            # Don't notify self, or anyone the conversation is not shared with
+            if user == message.creator or user.pk not in reader_ids:
                 continue
 
             try:

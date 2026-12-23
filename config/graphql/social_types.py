@@ -44,59 +44,8 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import JSONString
 from opencontractserver.badges.models import Badge, UserBadge
-from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.base import BaseService
-
-
-def _resolve_NotificationType_message(root, info, **kwargs):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/social_types.py:149
-
-    Port of NotificationType.resolve_message
-
-    Resolve message field with permission check.
-    Returns None if user doesn't have permission to view the message.
-    """
-    if not root.message:
-        return None
-
-    user = info.context.user if hasattr(info.context, "user") else None
-    if not user or not user.is_authenticated:
-        return None
-
-    # Check via the service layer whether this user can see the message.
-    accessible_messages = BaseService.filter_visible(
-        ChatMessage, user, request=info.context
-    ).filter(id=root.message.id)
-
-    if accessible_messages.exists():
-        return root.message
-    return None
-
-
-def _resolve_NotificationType_conversation(root, info, **kwargs):
-    """PORT: /home/user/oc-graphene-ref/config/graphql/social_types.py:170
-
-    Port of NotificationType.resolve_conversation
-
-    Resolve conversation field with permission check.
-    Returns None if user doesn't have permission to view the conversation.
-    """
-    if not root.conversation:
-        return None
-
-    user = info.context.user if hasattr(info.context, "user") else None
-    if not user or not user.is_authenticated:
-        return None
-
-    # Check via the service layer whether this user can see the conversation.
-    accessible_conversations = BaseService.filter_visible(
-        Conversation, user, request=info.context
-    ).filter(id=root.conversation.id)
-
-    if accessible_conversations.exists():
-        return root.conversation
-    return None
 
 
 def _resolve_NotificationType_data(root, info, **kwargs):
@@ -141,8 +90,7 @@ class NotificationType(Node):
     ) -> None | (
         Annotated[MessageType, strawberry.lazy("config.graphql.conversation_types")]
     ):
-        kwargs = strip_unset({})
-        return _resolve_NotificationType_message(self, info, **kwargs)
+        return resolve_visible_fk(self, info, "message_id", "MessageType")
 
     @strawberry.field(
         name="conversation", description="Related conversation/thread if applicable"
@@ -154,8 +102,7 @@ class NotificationType(Node):
             ConversationType, strawberry.lazy("config.graphql.conversation_types")
         ]
     ):
-        kwargs = strip_unset({})
-        return _resolve_NotificationType_conversation(self, info, **kwargs)
+        return resolve_visible_fk(self, info, "conversation_id", "ConversationType")
 
     actor: None | (
         Annotated[UserType, strawberry.lazy("config.graphql.user_types")]
@@ -199,7 +146,7 @@ def _get_node_NotificationType(info, pk):
     Port of the graphene ``resolve_notification`` override on the Query
     mixin (graphene's ``relay.Node.Field(NotificationType)`` was shadowed
     by a ``resolve_notification`` method): notifications use a simple
-    ownership model (``recipient=user``), NOT the guardian permission
+    ownership model (``recipient=user``), NOT the object-permission
     manager, so the default ``BaseService.get_or_none`` node path cannot
     be used. Returns consistent error to prevent IDOR enumeration.
     """

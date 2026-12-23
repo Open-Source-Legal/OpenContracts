@@ -4085,7 +4085,7 @@ export const GET_ANNOTATIONS_FOR_ANALYSIS = gql`
         linkUrl
 
         json
-        userFeedback {
+        userFeedback(last: 1) {
           edges {
             node {
               id
@@ -5164,7 +5164,7 @@ export const GET_DOCUMENT_KNOWLEDGE_AND_ANNOTATIONS = gql`
           description
           labelType
         }
-        userFeedback {
+        userFeedback(last: 1) {
           edges {
             node {
               id
@@ -5277,7 +5277,7 @@ export const GET_DOCUMENT_ANNOTATIONS_ONLY = gql`
           description
           labelType
         }
-        userFeedback {
+        userFeedback(last: 1) {
           edges {
             node {
               id

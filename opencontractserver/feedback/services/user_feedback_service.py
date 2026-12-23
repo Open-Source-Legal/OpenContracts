@@ -12,7 +12,7 @@ Permission model:
   honouring the document + corpus inheritance and ``corpus.allow_comments``
   rules encoded by :meth:`Annotation.user_can`.
 - The creator's CRUD grant flows through ``set_permissions_for_obj_to_user``
-  with ``is_new=created`` so stale guardian rows from a prior CRUD → READ
+  with ``is_new=created`` so stale object-permission rows from a prior CRUD → READ
   downgrade are still swept on a re-issue.
 
 Phase 5 of the service-layer centralization roadmap — see
@@ -24,6 +24,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
+from django.db.models import Prefetch, Value
 
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -43,6 +44,22 @@ _ANNOTATION_NOT_FOUND_MSG = (
 
 class UserFeedbackService(BaseService):
     """Annotation-level feedback CRUD."""
+
+    @classmethod
+    def prefetch_visible(cls, user: Any) -> Prefetch:
+        """Load the feedback that ``user`` may read along with annotations.
+
+        ``_can_read`` tells ``UserFeedbackType`` that the rows are filtered
+        already, so ``userFeedback`` does not query them again per annotation.
+        """
+        from opencontractserver.feedback.models import UserFeedback
+
+        return Prefetch(
+            "user_feedback",
+            queryset=cls.filter_visible(UserFeedback, user).annotate(
+                _can_read=Value(True)
+            ),
+        )
 
     @classmethod
     def approve_annotation(
@@ -121,24 +138,22 @@ class UserFeedbackService(BaseService):
         if not annotation.user_can(user, PermissionTypes.COMMENT, request=request):
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
-        user_feedback, created = UserFeedback.objects.get_or_create(
-            commented_annotation=annotation,
-            defaults={
-                "creator": user,
-                "approved": approved,
-                "rejected": rejected,
-                "comment": comment or "",
-            },
-        )
-
-        if not created:
-            user_feedback.approved = approved
-            user_feedback.rejected = rejected
-            user_feedback.comment = comment or user_feedback.comment
-            user_feedback.save()
+        # A second click waits for the first one here, and then finds its row.
+        Annotation.objects.select_for_update().filter(pk=annotation.pk).first()
+        # Rows stored before there was a lock can be double. The latest counts.
+        user_feedback = UserFeedback.objects.filter(
+            commented_annotation=annotation, creator=user
+        ).last()
+        created = user_feedback is None
+        if user_feedback is None:
+            user_feedback = UserFeedback(commented_annotation=annotation, creator=user)
+        user_feedback.approved = approved
+        user_feedback.rejected = rejected
+        user_feedback.comment = comment or user_feedback.comment
+        user_feedback.save()
 
         # ``is_new=created`` so an existing UserFeedback row still flows
-        # through the ``remove_perm`` sweep that clears stale guardian rows
+        # through the ``remove_perm`` sweep that clears stale object-permission rows
         # from any prior CRUD → READ-only downgrade. Only fresh-creation
         # paths get the 7-DB-op skip.
         set_permissions_for_obj_to_user(

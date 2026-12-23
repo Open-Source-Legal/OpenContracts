@@ -477,7 +477,7 @@ def get_annotation_images_with_permission(
     ``opencontractserver/shared/QuerySets.py``), which already encodes
     the consolidated permissioning guide — anonymous structural-only
     rules (including the ``structural_set``-linked branch), authenticated
-    MIN(document, corpus) with guardian permissions, and the
+    MIN(document, corpus) with object permissions, and the
     analysis/extract privacy model. Superusers are computed like any
     other user (scoped admin access, 2026-05 — no blanket bypass).
 

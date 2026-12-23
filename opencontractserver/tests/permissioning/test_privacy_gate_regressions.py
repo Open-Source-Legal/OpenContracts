@@ -207,7 +207,7 @@ class LabelDistributionPrivacyRegressionTestCase(_PrivacyFixtureBase):
         handling is pinned elsewhere — this pins the aggregate surface
         end-to-end)."""
         from django.contrib.auth.models import Group
-        from guardian.shortcuts import assign_perm
+        from walls.shortcuts import assign_perm
 
         group = Group.objects.create(name="pgr_label_group")
         self.viewer.groups.add(group)

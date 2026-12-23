@@ -1,8 +1,15 @@
 """Authorizations for configuring actions and processing their events."""
 
+from collections.abc import Iterable
+from dataclasses import dataclass
+
 from django.db import transaction
 from django.db.models import Q
 
+from opencontractserver.constants.tools import (
+    ACTOR_SCOPED_TOOLS,
+    CORPUS_CREATING_TOOLS,
+)
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .corpuses import active_paths
@@ -50,6 +57,121 @@ def can_start(user, action, *, request=None):
         and action.user_can(user, P.READ, request=request)
         and configuration_allowed(action)
     )
+
+
+@dataclass(frozen=True)
+class RunScope:
+    """What one unattended agent run may reach.
+
+    The run acts as ``actor_id``, whose event triggered it, on instructions
+    written by ``installer_id``, and its answer is shown to everyone who can
+    read the corpus. So it stays inside that corpus, and leaves out results of
+    a private analysis or extract unless both of them can read it.
+    ``thread_id`` is the discussion that triggered it, if any, and
+    ``agent_config_id`` the agent it posts as.
+    """
+
+    corpus_id: int
+    installer_id: int
+    actor_id: int
+    thread_id: int | None = None
+    agent_config_id: int | None = None
+
+    @property
+    def is_installers_own(self) -> bool:
+        """Whether whoever triggered the run also set up its action."""
+        return self.actor_id == self.installer_id
+
+    def allows_tool(self, name: str) -> bool:
+        if name in CORPUS_CREATING_TOOLS:
+            return False
+        return self.is_installers_own or name not in ACTOR_SCOPED_TOOLS
+
+    def _rows(self, model):
+        from django.contrib.auth import get_user_model
+
+        from opencontractserver.annotations.models import Annotation, Note
+        from opencontractserver.conversations.models import (
+            ChatMessage,
+            Conversation,
+            ConversationTypeChoices,
+        )
+        from opencontractserver.corpuses.models import Corpus
+        from opencontractserver.documents.models import Document
+
+        from .retrieval import retrievable
+        from .sources import source_visible
+
+        documents = active_paths(self.corpus_id).values("document_id")
+        # A thread about a document has a narrower audience than its corpus.
+        threads = Conversation.objects.filter(
+            Q(chat_with_document__isnull=True) | Q(pk=self.thread_id),
+            chat_with_corpus_id=self.corpus_id,
+            conversation_type=ConversationTypeChoices.THREAD,
+        )
+        if model is Corpus:
+            return Corpus.objects.filter(pk=self.corpus_id)
+        if model is Document:
+            return Document.objects.filter(pk__in=documents)
+        if model is Conversation:
+            return threads
+        if model is ChatMessage:
+            return ChatMessage.objects.filter(conversation__in=threads)
+        if model is Note:
+            return Note.objects.filter(corpus_id=self.corpus_id, document__in=documents)
+        if model is Annotation:
+            # Only a private source needs the installer's READ. The admin behind
+            # an installation-wide action may have none on the corpus itself.
+            users = get_user_model().objects
+            rows = retrievable(
+                Annotation, users.get(pk=self.actor_id), corpus_id=self.corpus_id
+            )
+            return rows.filter(source_visible(users.get(pk=self.installer_id)))
+        return model.objects.none()
+
+    def _found(self, model, ids: Iterable[int]) -> set[int]:
+        return set(self._rows(model).filter(pk__in=ids).values_list("pk", flat=True))
+
+    def covers(self, model, ids: Iterable[int]) -> bool:
+        """Whether every row named in ``ids`` is inside the run's scope."""
+        wanted = set(ids)
+        return self._found(model, wanted) == wanted
+
+    def filter_hits(self, hits: list[dict]) -> list[dict]:
+        """Drop the annotation hits outside the scope. A search asks the actor only."""
+        from opencontractserver.annotations.models import Annotation
+
+        found = self._found(Annotation, [hit["annotation_id"] for hit in hits])
+        return [hit for hit in hits if hit["annotation_id"] in found]
+
+
+def runnable_tools(action, names):
+    """The tools an unattended run of ``action`` may use, in order.
+
+    Nobody is there to answer an approval prompt, so a tool that needs one runs
+    only if it was authorized in advance. ``pre_authorized_tools`` lists those.
+    Left empty, everything in ``names`` is authorized, except for the tools its
+    agent marks as needing permission every time. For a thread action ``names``
+    includes the moderation tools, whether or not its agent lists them.
+    """
+    from opencontractserver.llms.tools.tool_registry import (
+        TOOLS_REQUIRING_APPROVAL,
+        ToolFunctionRegistry,
+        get_tool_names,
+    )
+
+    def canonical(tools):
+        registry = ToolFunctionRegistry.get()
+        return list(dict.fromkeys(map(registry.canonical_name, tools or [])))
+
+    names = canonical(names)
+    marked = set(
+        canonical(getattr(action.agent_config, "permission_required_tools", None))
+    )
+    authorized = set(canonical(action.pre_authorized_tools)) or set(names) - marked
+    # The built-in agent tools that are not registered need approval as well.
+    gated = TOOLS_REQUIRING_APPROVAL | marked | (set(names) - set(get_tool_names()))
+    return [name for name in names if name not in gated or name in authorized]
 
 
 def triggered_actions(corpus_id, trigger):

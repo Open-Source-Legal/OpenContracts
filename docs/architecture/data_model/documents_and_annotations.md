@@ -390,13 +390,13 @@ A single extracted value for a Column from a Document.
 
 ## Permission Model
 
-OpenContracts uses django-guardian for object-level permissions.
+OpenContracts uses [Django Walls](../../permissioning/django_walls.md) for object-level permissions.
 
 | Model | Permission Model |
 |-------|------------------|
-| Document | Direct guardian permissions |
-| Corpus | Direct guardian permissions |
-| DocumentRelationship | Direct guardian permissions |
+| Document | Direct object permissions |
+| Corpus | Direct object permissions |
+| DocumentRelationship | Direct object permissions |
 | Annotation | Inherits from document + corpus |
 | Relationship (annotation) | Inherits from document + corpus |
 

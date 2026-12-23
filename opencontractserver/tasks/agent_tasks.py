@@ -18,13 +18,20 @@ from asgiref.sync import async_to_sync
 from celery import shared_task
 from channels.layers import get_channel_layer
 
+from opencontractserver.constants.websocket import (
+    AGENT_STREAM_PUBLISH_INTERVAL_SECONDS,
+)
 from opencontractserver.conversations.models import (
     MessageStateChoices,
     MessageTypeChoices,
 )
 from opencontractserver.shared.services.authorization.corpus_actions import (
+    RunScope,
     claim_agent_job,
+    runnable_tools,
 )
+from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.text_stream import PacedText
 
 if TYPE_CHECKING:
     from opencontractserver.corpuses.models import CorpusAction
@@ -118,6 +125,7 @@ def generate_agent_response(
 
     from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.conversations.models import ChatMessage
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.llms.agents.core_agents import (
         ContentEvent,
         FinalEvent,
@@ -135,12 +143,29 @@ def generate_agent_response(
         # 1. Load entities
         user = User.objects.get(pk=user_id)
         source_message = ChatMessage.objects.select_related(
-            "conversation", "conversation__chat_with_corpus"
+            "conversation",
+            "conversation__chat_with_corpus",
+            "conversation__chat_with_document",
         ).get(pk=source_message_id)
         agent_config = AgentConfiguration.objects.get(pk=agent_config_id)
         conversation = source_message.conversation
         conversation_id = conversation.pk
         corpus = conversation.chat_with_corpus
+        document = conversation.chat_with_document
+
+        # The agent answers from the conversation and from what it is about, and
+        # the reply belongs to ``user``. Access can change while the job is
+        # queued, and an author can read their thread after losing its corpus.
+        if not ConversationService.filter_readers(conversation, [user.pk]) or not all(
+            ConversationService.user_has(subject, user, PermissionTypes.READ)
+            for subject in (corpus, document)
+            if subject
+        ):
+            logger.info(
+                f"[AgentTask] User {user_id} cannot read conversation "
+                f"{conversation_id} or its subject; no response generated"
+            )
+            return {"status": "error", "error": "Conversation not available"}
 
         logger.info(
             f"[AgentTask] Generating response for message {source_message_id} "
@@ -196,19 +221,27 @@ def generate_agent_response(
                     agent_preferred_llm=agent_config.preferred_llm,
                     conversation=conversation,
                 )
-            else:
-                # No corpus context - create a minimal agent
-                # This shouldn't normally happen for thread agents
-                logger.warning(
-                    f"[AgentTask] No corpus found for conversation {conversation_id}"
-                )
-                agent = await agent_api.for_corpus(
-                    corpus=1,  # Fallback - will need proper handling
+            elif document:
+                agent = await agent_api.for_document(
+                    document=document,
                     user_id=user.pk,
                     system_prompt=agent_config.system_instructions,
                     agent_preferred_llm=agent_config.preferred_llm,
                     conversation=conversation,
                 )
+            else:
+                raise ValueError(
+                    "Conversation is not attached to a corpus or a document"
+                )
+
+            async def publish(text: str) -> None:
+                await async_broadcast_to_thread(
+                    conversation_id,
+                    "agent.stream_token",
+                    {"message_id": str(response_message.pk), "token": text},
+                )
+
+            reply = PacedText(publish, AGENT_STREAM_PUBLISH_INTERVAL_SECONDS)
 
             # Stream the agent response
             # Pass store_messages=False since we handle message persistence ourselves
@@ -221,15 +254,7 @@ def generate_agent_response(
                         accumulated_content + token
                     )
 
-                    # Broadcast token (use async version inside async context)
-                    await async_broadcast_to_thread(
-                        conversation_id,
-                        "agent.stream_token",
-                        {
-                            "message_id": str(response_message.pk),
-                            "token": token,
-                        },
-                    )
+                    reply.add(token)
 
                 elif isinstance(event, ThoughtEvent):
                     # Agent thinking/tool usage
@@ -238,6 +263,8 @@ def generate_agent_response(
                     tool_name = metadata.get("tool_name")
 
                     if tool_name:
+                        # Viewers see the text before the tool call it led to.
+                        await reply.flush()
                         timeline_data.append(
                             {
                                 "type": "tool_call",
@@ -276,6 +303,8 @@ def generate_agent_response(
                         for source in event.sources:
                             if source.to_dict() not in sources_data:
                                 sources_data.append(source.to_dict())
+
+            await reply.flush()
 
         # Run the async generator
         try:
@@ -549,8 +578,8 @@ def _resolve_action_tools(action: CorpusAction, trigger: str) -> list[str]:
     1. ``action.agent_config.available_tools`` (from linked agent config)
     2. Trigger-appropriate defaults from constants
 
-    Note: ``action.pre_authorized_tools`` controls which tools skip approval
-    gates — it does NOT restrict which tools are available to the agent.
+    Note: ``action.pre_authorized_tools`` does not add tools to this list.
+    ``runnable_tools`` later drops the ones that needed an entry there.
     """
     from opencontractserver.constants.corpus_actions import DEFAULT_TOOLS_BY_TRIGGER
 
@@ -568,14 +597,30 @@ def _resolve_action_tools(action: CorpusAction, trigger: str) -> list[str]:
         if extra:
             logger.warning(
                 "CorpusAction %s (id=%s) has pre_authorized_tools %s that are "
-                "not in the resolved tool set. pre_authorized_tools now only "
-                "controls approval gates, not tool availability.",
+                "not in the resolved tool set. Listing a tool there authorizes "
+                "it, but does not add it.",
                 action.name,
                 action.id,
                 sorted(extra),
             )
 
     return tools
+
+
+def _unattended_tools(
+    action: CorpusAction, names: list[str], scope: RunScope
+) -> list[str]:
+    """Narrow a tool list to what may run with nobody there to approve or read it."""
+    usable = [name for name in runnable_tools(action, names) if scope.allows_tool(name)]
+    left_out = sorted(set(names) - set(usable))
+    if left_out:
+        logger.info(
+            "CorpusAction %s runs without %s: not pre-authorized, or not available "
+            "to this unattended run.",
+            action.id,
+            left_out,
+        )
+    return usable
 
 
 def _build_document_action_system_prompt(
@@ -889,7 +934,15 @@ async def _run_agent_corpus_action_async(
 
     try:
         # Resolve tools (Suggestion 5: defaults when none specified)
-        tools = _resolve_action_tools(action, action.trigger)
+        scope = RunScope(
+            corpus_id=target_corpus_id,
+            installer_id=action.creator_id,
+            actor_id=user_id,
+            agent_config_id=action.agent_config_id,
+        )
+        tools = _unattended_tools(
+            action, _resolve_action_tools(action, action.trigger), scope
+        )
 
         # Build goal-oriented system prompt (Suggestions 1 & 4)
         system_prompt = _build_document_action_system_prompt(action, document, tools)
@@ -913,6 +966,7 @@ async def _run_agent_corpus_action_async(
             streaming=False,
             skip_approval_gate=True,
             restrict_tool_names=tools,
+            run_scope=scope,
             corpus_action_id=corpus_action_id,
         )
 
@@ -1140,9 +1194,18 @@ async def _run_agent_thread_action_async(
     )
 
     moderation_tools = get_moderation_tool_names()
-    for tool in moderation_tools:
-        if tool not in tools:
-            tools.append(tool)
+    scope = RunScope(
+        corpus_id=target.pk,
+        installer_id=action.creator_id,
+        actor_id=user_id,
+        thread_id=conversation_id,
+        agent_config_id=action.agent_config_id,
+    )
+    tools = _unattended_tools(
+        action,
+        [*tools, *(tool for tool in moderation_tools if tool not in tools)],
+        scope,
+    )
 
     # Build goal-oriented system prompt (Suggestions 1 & 4)
     system_prompt = _build_thread_action_system_prompt(
@@ -1221,6 +1284,8 @@ async def _run_agent_thread_action_async(
             tools=cast("list[Any]", tools),
             streaming=False,
             skip_approval_gate=True,
+            restrict_tool_names=tools,
+            run_scope=scope,
         )
 
         # Execute — the system prompt already contains task_instructions

@@ -2,7 +2,7 @@
 
 Visibility derives from the readable parent corpus plus the readable source
 and target objects carried by each row. ``CorpusReference`` carries no
-per-object guardian rows in v1.
+per-object object-permission rows in v1.
 """
 
 from __future__ import annotations

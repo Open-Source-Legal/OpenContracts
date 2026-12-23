@@ -1,15 +1,20 @@
-"""User-scoped Guardian prefetches with a shared grant-snapshot lifetime.
+"""User-scoped Walls prefetches with a shared grant-snapshot lifetime.
 
-``Managers._apply_document_prefetches`` records the snapshot before permission
-SQL. The grant collector and GraphQL permission fields consume it through
-``permission_prefetch``. Caller-supplied private attributes without a snapshot
-retain their explicit invalidation contract. Serialized models carry neither
-these snapshots nor prefetched grants; workers should re-fetch by ID.
+``Managers._apply_document_prefetches`` and ``load_permission_prefetches``
+record the snapshot before permission SQL. The grant collector and GraphQL
+permission fields consume it through ``permission_prefetch``. Caller-supplied
+private attributes without a snapshot retain their explicit invalidation
+contract. Serialized models carry neither these snapshots nor prefetched
+grants; workers should re-fetch by ID.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
+
 from django.db import transaction
+from django.db.models import Model, Prefetch, prefetch_related_objects
 from django.db.models.query import ModelIterable
 
 from opencontractserver.constants.permissioning import (
@@ -31,18 +36,65 @@ def user_group_perm_attr(user_id: int | str) -> str:
     return f"_prefetched_user_group_perms_uid_{user_id}"
 
 
+def permission_prefetches(model: type[Model], user: Any) -> list[Prefetch]:
+    """Prefetch the grants on ``model`` rows that ``user`` holds, own and by group.
+
+    The querysets stay lazy, so they can be built in async code.
+    """
+    return [
+        Prefetch(
+            relation,
+            queryset=getattr(model, relation)
+            .rel.related_model._default_manager.filter(**holder)
+            .select_related("permission"),
+            to_attr=attr,
+        )
+        for relation, holder, attr in (
+            (
+                f"{model._meta.model_name}userobjectpermission_set",
+                {"user_id": user.id},
+                user_perm_attr(user.id),
+            ),
+            (
+                f"{model._meta.model_name}groupobjectpermission_set",
+                {"group_id__in": user.groups.values("pk")},
+                user_group_perm_attr(user.id),
+            ),
+        )
+    ]
+
+
+def _record_read(instance, user_id):
+    snapshots = instance.__dict__.setdefault(_PREFETCH_READS_ATTR, {})
+    snapshots[user_id] = GrantSnapshot(
+        transaction.get_connection(instance._state.db),
+        grant_revision(instance, user_id),
+        user_id=user_id,
+    )
+
+
+def load_permission_prefetches(instances: Iterable[Model], user: Any) -> None:
+    """Attach ``user``'s grants to loaded rows of one model that lack current ones."""
+    stale = [
+        instance
+        for instance in instances
+        if permission_prefetch(instance, user.id) is None
+        or permission_prefetch(instance, user.id, groups=True) is None
+    ]
+    if not stale:
+        return
+    for instance in stale:
+        _record_read(instance, user.id)
+    prefetch_related_objects(stale, *permission_prefetches(type(stale[0]), user))
+
+
 class _PermissionPrefetchIterable(ModelIterable):
     def __iter__(self):
         user_id = getattr(self.queryset.query, "_oc_permission_prefetch_user_id")
         for instance in super().__iter__():
             # ModelIterable runs before Django's separate permission prefetch
             # queries, including when the queryset is consumed in chunks.
-            snapshots = instance.__dict__.setdefault(_PREFETCH_READS_ATTR, {})
-            snapshots[user_id] = GrantSnapshot(
-                transaction.get_connection(instance._state.db),
-                grant_revision(instance, user_id),
-                user_id=user_id,
-            )
+            _record_read(instance, user_id)
             yield instance
 
 

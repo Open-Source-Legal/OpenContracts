@@ -183,9 +183,8 @@ def _text_ids(
     That ``.distinct()`` is warranted because the text filters join to-many
     relations (``chat_messages``, label/doc joins) which would otherwise yield
     duplicate rows. The helper does NOT rely on the incoming ``visible_qs``
-    being distinct — Annotation's predicate was de-joined in #1906 (no longer
-    distinct), while Note/Document/Conversation remain distinct; either way the
-    explicit ``.distinct()`` here keeps the result correct.
+    being distinct (the Annotation and Conversation predicates join nothing, so
+    they are not); the explicit ``.distinct()`` here keeps the result correct.
     """
     # Over-fetch 2× before the application-side ``_dedupe`` + ``[:fetch_k]``
     # slice. ``order_field`` is a model field (constant per pk), so the
@@ -229,7 +228,10 @@ def _semantic_ids(
     except _UncacheableQueryVector:
         return []
     try:
-        results = visible_qs.search_by_embedding(  # type: ignore[attr-defined]
+        # Only primary keys leave this function, so the caller's prefetches
+        # would be loaded for every candidate and then thrown away.
+        candidates = visible_qs.prefetch_related(None)
+        results = candidates.search_by_embedding(  # type: ignore[attr-defined]
             vector, embedder_path, top_k=fetch_k
         )
     except Exception:  # noqa: BLE001 - semantic arm is best-effort
@@ -332,7 +334,12 @@ def _resolve_Query_discover_documents(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Document, user, request=info.context)
+    # ``lightweight``: a result card shows the title, description and creator.
+    # The default queryset would also load every annotation, note, relationship
+    # and analysis row of each candidate document.
+    visible = BaseService.filter_visible(
+        Document, user, request=info.context, lightweight=True
+    )
     text_q = Q(title__icontains=text) | Q(description__icontains=text)
     text_ids = _text_ids(visible, text_q, "modified", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
@@ -509,7 +516,13 @@ def _resolve_Query_discover_discussions(
         deleted_at__isnull=True,
     )
 
-    text_q = Q(title__icontains=text) | Q(chat_messages__content__icontains=text)
+    # Both conditions sit in one Q so they bind the same message row. A
+    # removed message keeps its text, so matching it would let any reader of
+    # the thread test for words a moderator took down.
+    text_q = Q(title__icontains=text) | Q(
+        chat_messages__content__icontains=text,
+        chat_messages__deleted_at__isnull=True,
+    )
     text_ids = _text_ids(visible, text_q, "created", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
     ids = _rrf([text_ids, semantic_ids], limit)

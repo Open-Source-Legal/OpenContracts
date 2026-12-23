@@ -17,6 +17,11 @@ from io import BytesIO
 from unittest.mock import PropertyMock, patch
 
 import pytest
+from contract_data_model.interop import (
+    normalize_worker_upload,
+    validate_worker_embeddings,
+)
+from contract_data_model.validation import validate
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
@@ -2109,6 +2114,53 @@ class TestWorkerUploadFidelity(TestCase):
         self.assertEqual(
             Embedding.objects.filter(annotation_id__in=list(ann_pks)).count(), 2
         )
+
+    @override_settings(EMBEDDING_MODEL_REVISIONS=PINNED)
+    def test_worker_embeddings_resolve_json_keys_for_integer_and_string_ids(self):
+        metadata = _structural_metadata(
+            with_embeddings=True,
+            preparation_identity="prepared-v1",
+            ingestion_run_id="60bd813f-d471-450d-b0e5-cbfb491934a2",
+        )
+        parent, child = metadata["labelled_text"]
+        parent["id"] = child["parent_id"] = 0
+        child["id"] = "child-1"
+        metadata["embeddings"]["annotation_embeddings"] = {
+            "0": list(_VEC),
+            "child-1": [0.02] * 384,
+        }
+        payload = json.loads(json.dumps(metadata))
+        normalized = normalize_worker_upload(payload)
+        validate(normalized, "WorkerDocumentUploadMetadataType")
+        validate_worker_embeddings(
+            normalized["embeddings"], model_identity="deployed-v2", dimension=384
+        )
+        self.assertEqual(normalized["text_labels"]["text"]["id"], "text")
+        self.assertEqual(payload, metadata)
+        upload, _ = self._process(self._stage(payload))
+        self.assertEqual(upload.status, UploadStatus.COMPLETED)
+        for key in ("preparation_identity", "ingestion_run_id"):
+            self.assertEqual(upload.metadata[key], payload[key])
+        annotations = Annotation.objects.filter(
+            structural_set=upload.result_document.structural_annotation_set
+        )
+        self.assertEqual(annotations.count(), 2)
+        for annotation in annotations:
+            embedding = Embedding.objects.get(annotation=annotation)
+            expected = 0.01 if annotation.raw_text == "SECTION 1" else 0.02
+            self.assertAlmostEqual(embedding.vector_384[0], expected, places=5)
+
+    @override_settings(EMBEDDING_MODEL_REVISIONS=PINNED)
+    def test_worker_embeddings_reject_ambiguous_json_keys(self):
+        from opencontractserver.worker_uploads.tasks import _store_embeddings
+
+        payload = {
+            "embedder_path": WORKER_EMBEDDER,
+            "model_identity": "deployed-v2",
+            "annotation_embeddings": {"7": list(_VEC)},
+        }
+        with self.assertRaisesMessage(ValueError, "Ambiguous annotation ID"):
+            _store_embeddings(payload, None, {7: 11, "7": 12}, self.admin)
 
     def test_no_embeddings_server_dispatches(self):
         upload = self._stage(_structural_metadata(with_embeddings=False))

@@ -17,12 +17,15 @@ services:
       - "8080:8080"  # Traefik dashboard for debugging
 
   # Override environment variables for testing
-  django:
+  django: &django
     environment:
       - DJANGO_DEBUG=False
       - DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
       - USE_TLS=False
       - DJANGO_SECURE_SSL_REDIRECT=False
+
+  django-web:
+    <<: *django
 
   frontend:
     environment:

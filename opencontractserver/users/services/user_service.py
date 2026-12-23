@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
 #: The set of user types accepted by the visibility helpers. Resolvers
 #: hand off whatever ``info.context.user`` happens to be — a concrete
-#: :class:`~opencontractserver.users.models.User`, a guardian
+#: :class:`~opencontractserver.users.models.User`, an object-permission
 #: :class:`AnonymousUser`, or ``None`` for unauthenticated WebSocket
 #: contexts. All three are normalised inside the helpers.
 RequestingUser = Optional[Union["User", AnonymousUser]]
@@ -120,11 +120,18 @@ class UserService(BaseService):
         Returns:
             True if target_user is visible to requesting_user, False otherwise
         """
-        return (
-            cls.get_visible_users(requesting_user, request=request)
-            .filter(id=target_user_id)
-            .exists()
+        # Users are named on almost every row, so one request asks this often.
+        answers = (
+            {} if request is None else vars(request).setdefault("_user_visibility", {})
         )
+        key = (getattr(requesting_user, "pk", None), target_user_id)
+        if key not in answers:
+            answers[key] = (
+                cls.get_visible_users(requesting_user, request=request)
+                .filter(id=target_user_id)
+                .exists()
+            )
+        return answers[key]
 
     @classmethod
     def get_users_for_mention(

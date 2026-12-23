@@ -203,7 +203,7 @@ class TestCoreTools(TestCase):
         # ---------------------------------------------------------------------
         # Without corpus filter – expect both notes
         # ---------------------------------------------------------------------
-        all_notes = await aget_notes_for_document_corpus(doc.id)
+        all_notes = await aget_notes_for_document_corpus(doc.id, user_id=user.id)
         self.assertEqual(
             {n["id"] for n in all_notes}, {note_no_corpus.id, note_with_corpus.id}
         )
@@ -212,7 +212,7 @@ class TestCoreTools(TestCase):
         # With corpus filter – expect only the linked note
         # ---------------------------------------------------------------------
         filtered_notes = await aget_notes_for_document_corpus(
-            doc.id, corpus_id=corpus.id
+            doc.id, corpus_id=corpus.id, user_id=user.id
         )
         self.assertEqual(len(filtered_notes), 1)
         self.assertEqual(filtered_notes[0]["id"], note_with_corpus.id)

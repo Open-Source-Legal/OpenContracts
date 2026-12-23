@@ -17,7 +17,7 @@ from django.db.models import Q, QuerySet
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.constants.users import (
     HANDLE_INSERT_RETRY_ATTEMPTS,
@@ -169,6 +169,10 @@ class User(PermissionStateMixin, AbstractUser):
         "First login", default=timezone.now
     )
     last_ip = django.db.models.CharField("Last IP Address", blank=True, max_length=255)
+    # Locally signed API tokens issued before this moment are no longer accepted.
+    password_changed_at = django.db.models.DateTimeField(
+        "Last password change", blank=True, null=True, editable=False
+    )
 
     # Slug for public/profile URLs (case-sensitive)
     slug = django.db.models.CharField(
@@ -264,6 +268,9 @@ class User(PermissionStateMixin, AbstractUser):
     # Custom manager for profile visibility
     objects: ClassVar[UserProfileManager] = UserProfileManager()
 
+    # Set until the next save, like ``_password`` after ``set_password``.
+    _password_withdrawn = False
+
     def __str__(self) -> str:
         # Avoid leaking email into __repr__/admin/log surfaces. Slug is the
         # public handle; falls back to username only when slug is unset
@@ -281,13 +288,28 @@ class User(PermissionStateMixin, AbstractUser):
         """
         return reverse("users:detail", kwargs={"username": self.username})
 
+    def set_unusable_password(self) -> None:
+        super().set_unusable_password()
+        self._password_withdrawn = True
+
     def save(self, *args: Any, **kwargs: Any) -> None:
+        # ``set_password`` leaves the raw value here until the row is saved.
+        changed = getattr(self, "_password", None) is not None
+        changed = changed or self._password_withdrawn
+        self._password_withdrawn = False
+        if changed and not self._state.adding:
+            self.password_changed_at = timezone.now()
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {
+                    *kwargs["update_fields"],
+                    "password_changed_at",
+                }
         update_fields = kwargs.get("update_fields")
 
         # ── Step 1: pre-compute handle (without saving) ──────────────────────
         # Handle is generated before slug so that OAuth/social users can use
         # it as the slug base rather than falling back to "user-N".
-        # The django-guardian Anonymous user is a system account that never
+        # The Django Walls Anonymous user is a system account that never
         # surfaces to other users and must never receive a handle.
         handle_column_exists = table_has_column(self._meta.db_table, "handle")
         handle_being_saved = update_fields is None or "handle" in update_fields
@@ -501,7 +523,7 @@ class Assignment(django.db.models.Model):
         return super().save(*args, **kwargs)
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AssignmentUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Assignment", on_delete=django.db.models.CASCADE
@@ -509,7 +531,7 @@ class AssignmentUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class AssignmentGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Assignment", on_delete=django.db.models.CASCADE
@@ -586,7 +608,7 @@ class UserExport(BaseOCModel):
         return super().save(*args, **kwargs)
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class UserExportUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "UserExport", on_delete=django.db.models.CASCADE
@@ -594,7 +616,7 @@ class UserExportUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions.
+# Model for Django Walls permissions.
 class UserExportGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "UserExport", on_delete=django.db.models.CASCADE

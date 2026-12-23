@@ -77,6 +77,12 @@ services:
       - ./.envs/.production/.postgres
     command: /bin/bash -c "echo 'Skipping collectstatic' && daphne -b 0.0.0.0 -p 5000 --websocket_timeout $$DJANGO_WORKER_TIMEOUT --websocket_connect_timeout 30 config.asgi:application"
 
+  # Serves /graphql, /admin and /api. ``django`` above runs Daphne, which has a
+  # single process, for WebSockets, /mcp and /sse. Traefik splits the traffic.
+  django-web:
+    <<: *django
+    command: /start-web
+
   postgres:
     build:
       context: .
@@ -110,6 +116,7 @@ services:
     container_name: frontend
     depends_on:
       - django
+      - django-web
     env_file:
       - ./.envs/.production/.frontend
 
@@ -120,6 +127,7 @@ services:
     image: opencontractserver_production_traefik
     depends_on:
       - django
+      - django-web
     volumes:
       - production_traefik:/etc/traefik/acme:z
     ports:

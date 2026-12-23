@@ -13,12 +13,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from asgiref.sync import sync_to_async
-from django.db.models import Q
+from django.db.models import Prefetch
 
-from opencontractserver.annotations.models import (
-    Relationship,
-    StructuralAnnotationSet,
-)
+from opencontractserver.annotations.models import Annotation, Relationship
 from opencontractserver.constants.annotations import (
     OC_SUBTREE_GROUP_LABEL_NAME,
 )
@@ -28,6 +25,7 @@ from opencontractserver.constants.search import (
     VALID_EMBEDDING_DIMS,
 )
 from opencontractserver.llms.vector_stores.base_vector_store import BaseVectorStore
+from opencontractserver.llms.vector_stores.evidence import structural_copies
 from opencontractserver.shared.db_portability import CosineDistance
 from opencontractserver.utils.embedding_identity import search_configurations
 from opencontractserver.utils.embedding_validation import usable_vector
@@ -70,8 +68,8 @@ class RelationshipVectorSearchResult:
 class CoreRelationshipVectorStore(BaseVectorStore):
     """Vector search over ``Relationship`` rows via the polymorphic Embedding FK.
 
-    Inherits user resolution, IDOR checks, embedder resolution, and query
-    embedding generation from :class:`BaseVectorStore`. Embedding lookup is
+    Inherits the search scope, embedder resolution, and query embedding
+    generation from :class:`BaseVectorStore`. Embedding lookup is
     done with a JOIN to ``Embedding`` ranked by cosine distance — same idea
     as ``VectorSearchViaEmbeddingMixin`` but inlined because
     ``RelationshipManager`` isn't a from_queryset(...) shape today.
@@ -83,73 +81,15 @@ class CoreRelationshipVectorStore(BaseVectorStore):
     def _build_visible_relationship_qs(
         self, label_texts: list[str]
     ) -> Any:  # Returns QuerySet[Relationship]
-        """Return Relationship qs filtered by visibility, label, and scope.
+        """Relationships this store may search, narrowed to ``label_texts``.
 
-        Returns ``Relationship.objects.none()`` for any of:
-        - User configured but not found.
-        - document_id / corpus_id provided but not visible to the user.
+        The permission scope is ``BaseService.filter_retrievable``, the same
+        rule the annotation store uses, so a block is searchable exactly when
+        its annotations are.
         """
-        from opencontractserver.documents.models import Document
-        from opencontractserver.shared.services import BaseService
-
-        user, user_invalid = self._resolve_user_sync()
-        if user_invalid or self._check_idor_sync(user):
-            return Relationship.objects.none()
-
-        qs = BaseService.filter_visible(Relationship, user).filter(
+        return self._retrievable(Relationship).filter(
             relationship_label__text__in=label_texts
         )
-
-        # Structural relationships are anchored via StructuralAnnotationSet
-        # (document=NULL); non-structural rows carry document/corpus FKs
-        # directly. The Q-OR handles both shapes — identical to the
-        # corresponding block in CoreAnnotationVectorStore.
-        if self.document_id is not None:
-            doc_filter = Q(document_id=self.document_id)
-            structural_set_id = (
-                Document.objects.filter(pk=self.document_id)
-                .values_list("structural_annotation_set_id", flat=True)
-                .first()
-            )
-            if structural_set_id is not None:
-                doc_filter |= Q(structural=True, structural_set_id=structural_set_id)
-            qs = qs.filter(doc_filter)
-
-        # NOTE: both document_id and corpus_id can be set. The two IDOR
-        # checks pass independently; we narrow to relationships matching
-        # the document AND the corpus by stacking the document filter
-        # above with the corpus filter below. If the document isn't in
-        # the corpus, the AND collapses to no rows.
-        if self.corpus_id is not None:
-            from opencontractserver.documents.models import DocumentPath
-
-            # Lazy subqueries — avoid materialising tens of thousands of
-            # IDs into Python for the IN clause (same rationale as the
-            # annotation store).
-            corpus_doc_ids_qs = (
-                DocumentPath.objects.filter(
-                    corpus_id=self.corpus_id, is_current=True, is_deleted=False
-                )
-                .values("document_id")
-                .distinct()
-            )
-            visible_corpus_set_ids = (
-                StructuralAnnotationSet.objects.filter(documents__in=corpus_doc_ids_qs)
-                .values("id")
-                .distinct()
-            )
-            qs = qs.filter(
-                Q(corpus_id=self.corpus_id)
-                | Q(document_id__in=corpus_doc_ids_qs)
-                | Q(
-                    structural=True,
-                    structural_set_id__in=visible_corpus_set_ids,
-                )
-            )
-
-        # The OR-filter can multiply rows when a relationship hits
-        # multiple branches; distinct() is cheap on the small final set.
-        return qs.distinct()
 
     # ------------------------------------------------------------------ #
     # Search core
@@ -194,9 +134,13 @@ class CoreRelationshipVectorStore(BaseVectorStore):
             .filter(_cosine_distance__lte=2.0)
             .order_by("_cosine_distance")
         )
+        # A block's text is assembled from its endpoints, so they pass through
+        # the same scope as the block itself.
+        endpoints = self._retrievable(Annotation)
         rows = list(
             scored_qs.select_related("relationship_label").prefetch_related(
-                "source_annotations", "target_annotations"
+                Prefetch("source_annotations", queryset=endpoints),
+                Prefetch("target_annotations", queryset=endpoints),
             )[:top_k]
         )
         # Tuple instead of mutating the model — avoids dynamic-attribute
@@ -210,6 +154,15 @@ class CoreRelationshipVectorStore(BaseVectorStore):
         self, rows: list[tuple[Relationship, float]]
     ) -> list[RelationshipVectorSearchResult]:
         """Convert raw Relationship rows into the result dataclass."""
+        scoped_corpus_id = int(self.corpus_id) if self.corpus_id is not None else None
+        copies = structural_copies(
+            self,
+            {
+                (r.structural_set_id, r.corpus_id or scoped_corpus_id)
+                for r, _ in rows
+                if r.document_id is None and r.structural_set_id is not None
+            },
+        )
         results: list[RelationshipVectorSearchResult] = []
         for r, similarity_score in rows:
             # Sort by id so multi-source relationships mirror
@@ -228,16 +181,14 @@ class CoreRelationshipVectorStore(BaseVectorStore):
                 [ann_text.get(aid, "") or "" for aid in ordered_ids]
             )
 
-            # corpus_id is NULL on structural relationships; best-effort
-            # fallback to scoping context for breadcrumbs / deep-links
-            # (this is a hint, not ground truth — a structural set can be
-            # shared across corpora).
-            corpus_id: int | None = r.corpus_id
-            document_id: int | None = r.document_id
-            if corpus_id is None and self.corpus_id is not None:
-                corpus_id = int(self.corpus_id)
-            if document_id is None and self.document_id is not None:
-                document_id = int(self.document_id)
+            corpus_id = r.corpus_id or scoped_corpus_id
+            document_id = r.document_id
+            if document_id is None and r.structural_set_id is not None:
+                source = copies.get((r.structural_set_id, corpus_id))
+                if source is None:
+                    # Membership or access changed between ranking and shaping.
+                    continue
+                document_id = source.document_id
 
             results.append(
                 RelationshipVectorSearchResult(

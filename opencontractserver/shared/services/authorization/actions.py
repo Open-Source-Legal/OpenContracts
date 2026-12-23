@@ -1,4 +1,4 @@
-"""Action bundles and Guardian names shared by storage, checks and projection."""
+"""Action bundles and Walls names shared by storage, checks and projection."""
 
 from opencontractserver.types.enums import PermissionTypes as P
 

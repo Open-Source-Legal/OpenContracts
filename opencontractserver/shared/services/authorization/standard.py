@@ -1,4 +1,7 @@
-"""Default object access. The public flag contributes READ only."""
+"""Default object access. The public flag contributes READ only.
+
+Ethical walls, when enforced, override every rule in this module.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +11,7 @@ from typing import TYPE_CHECKING, Any, cast
 from django.apps import apps
 from django.db.models import Q, QuerySet
 
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.permission_cache import (
     MISS,
     cached_user_can,
@@ -16,6 +20,7 @@ from opencontractserver.shared.permission_cache import (
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
+from . import ethical_walls
 from .actions import VERBS, allows, from_codenames
 
 if TYPE_CHECKING:
@@ -56,14 +61,16 @@ def _without_grants(user, action):
 
 
 def authorized(model, user, action, *, include_groups=True):
-    """Match creator or explicit grants for one action. Only READ can be public."""
+    """Match creator or explicit grants for one action. Only READ can be public.
+
+    An ethical wall overrides all of them (see ``ethical_walls.fence``).
+    """
     allowed = _without_grants(user, action)
-    if user is None or user.is_anonymous:
-        return allowed
-    allowed |= Q(pk__in=grant_ids(model, user, action=action))
-    if include_groups:
-        allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
-    return allowed
+    if user is not None and not user.is_anonymous:
+        allowed |= Q(pk__in=grant_ids(model, user, action=action))
+        if include_groups:
+            allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
+    return allowed & ethical_walls.fence(model, user, action)
 
 
 def readable_tree(model, user):
@@ -72,11 +79,17 @@ def readable_tree(model, user):
         return readable(model, user)
     except Exception:
         logger.exception("Could not resolve tree grants for %s", model._meta.label)
-        return _without_grants(user, P.READ)
+        return _without_grants(user, P.READ) & ethical_walls.fence(model, user)
 
 
 def readable(model, user, *, include_groups=True):
     return authorized(model, user, P.READ, include_groups=include_groups)
+
+
+def readable_rows(model, user, *, include_groups=True):
+    """Readable rows of ``model``, for use as a permission subquery."""
+    rows = model.objects.filter(readable(model, user, include_groups=include_groups))
+    return without_tree_walk(rows)
 
 
 def can_access(
@@ -92,6 +105,9 @@ def can_access(
 
     user = resolve_user_for_user_can(user_val)
     if user is None:
+        return False
+    # A wall beats the public flag, authorship and every grant.
+    if ethical_walls.walled(user, instance, permission, request=request):
         return False
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:
@@ -134,8 +150,8 @@ def can_access(
 def is_published(instance):
     """Legacy publication is a grant to the configured default group."""
     from django.conf import settings
-    from guardian.shortcuts import get_groups_with_perms
+    from walls.shortcuts import get_groups_with_perms
 
-    # Guardian returns a queryset when attach_perms is false.
+    # Walls returns a queryset when attach_perms is false.
     groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))
     return groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1

@@ -4,10 +4,13 @@ Every concrete service (``opencontractserver/*/services/*.py``) inherits
 ``BaseService``. It centralises the cross-cutting behaviour so per-model
 services stay small and contain only model-specific fetch/mutate logic:
 
-- IDOR-safe single-object lookup (``get_or_none``)
+- IDOR-safe single-object lookup (``get_or_none``; ``is_readable`` when only the
+  answer matters)
 - permission-filtered queryset access (``filter_visible`` for new querysets
   from a model manager; ``filter_visible_qs`` for chaining onto an
   existing queryset or related manager in a single SQL pass)
+- the search scope (``filter_retrievable`` for rows a search may return and
+  ``retrieval_documents`` for the documents they come from)
 - a uniform permission gate for write operations (``require_permission``)
 - a boolean companion for UI-state flags (``user_has``)
 - structured action logging (``log_action``)
@@ -24,6 +27,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from opencontractserver.shared.services.authorization import is_readable
 from opencontractserver.shared.services.conventions import get_for_user_or_none
 
 logger = logging.getLogger(__name__)
@@ -48,6 +52,11 @@ class BaseService:
         ``PermissionTypes.READ`` when omitted.
         """
         return get_for_user_or_none(model, pk, user, permission, request=request)
+
+    @staticmethod
+    def is_readable(model: Any, pk: Any, user: Any) -> bool:
+        """Whether ``get_or_none`` finds the row, in one query and without it."""
+        return is_readable(model.objects, pk, user)
 
     @staticmethod
     def filter_visible(
@@ -141,6 +150,48 @@ class BaseService:
         # checks (``user_has`` / ``require_permission``), not queryset
         # filters. Same silent-drop semantics as ``filter_visible`` above.
         return resolved.visible_to_user(user, **kwargs)
+
+    @staticmethod
+    def filter_retrievable(
+        model: Any,
+        user: Any,
+        *,
+        corpus_id: Any = None,
+        document_id: Any = None,
+        history: bool = False,
+    ) -> Any:
+        """Return the ``Annotation`` or ``Relationship`` rows a search may rank.
+
+        A search finds what its caller can already list in the same scope:
+        the corpus view inside a corpus, the cross-corpus listing outside
+        one. Every search surface (vector stores, agent tools, MCP, GraphQL)
+        starts from this queryset and may only narrow it. The rule itself is
+        ``authorization/retrieval.py``.
+        """
+        from opencontractserver.shared.services.authorization.retrieval import (
+            retrievable,
+        )
+
+        return retrievable(
+            model, user, corpus_id=corpus_id, document_id=document_id, history=history
+        )
+
+    @staticmethod
+    def retrieval_documents(
+        user: Any,
+        *,
+        corpus_id: Any = None,
+        document_id: Any = None,
+        history: bool = False,
+    ) -> Any:
+        """Return the documents ``filter_retrievable`` draws its rows from."""
+        from opencontractserver.shared.services.authorization.retrieval import (
+            source_documents,
+        )
+
+        return source_documents(
+            user, corpus_id=corpus_id, document_id=document_id, history=history
+        )
 
     @staticmethod
     def user_has(

@@ -17,3 +17,7 @@ in particular the ``bulk_soft_delete_documents`` primitive shared by
 # materialized at once to a small, predictable multiple of the per-row size
 # (a ``DocumentPath`` plus its joined ``Document``).
 BULK_SOFT_DELETE_CHUNK_SIZE = 500
+
+# Rows that ``CorpusVisibilityService.publish`` updates in one statement, which
+# bounds how long an edit of one of them can wait.
+PUBLISH_BATCH_SIZE = 5000

@@ -282,7 +282,7 @@ export const RESEARCH_STATUS_COLORS = {
 // stepCount/lastProgressAt and stops on the terminal WebSocket notification.
 export const RESEARCH_REPORT_POLL_INTERVAL_MS = 5000;
 
-// Guardian object-permission string that gates cancelling a research report.
+// Object-permission string that gates cancelling a research report.
 // Centralised here (not inlined) so a typo can't silently disable Cancel for
 // every user and any future check on the same model stays consistent.
 export const RESEARCH_REPORT_UPDATE_PERMISSION = "update_researchreport";
@@ -396,6 +396,11 @@ export const WS_ERROR_CONTEXT_EXHAUSTED = "CONTEXT_EXHAUSTED";
  * Enter presses or duplicate handlers.
  */
 export const CHAT_SEND_LOCK_MS = 300;
+/**
+ * How long a rate limit notice stays at least. The server asks for a retry
+ * after one second when its queue is full, which is too short to read.
+ */
+export const RATE_LIMIT_NOTICE_MIN_MS = 5000;
 /**
  * Auto-scroll suppression threshold (px). When the chat container's scrollTop
  * is more than this many pixels above the bottom we consider the user to have
@@ -1134,3 +1139,13 @@ export const AUTOMATION_CREDENTIAL_NAME_MAX_LENGTH = 100;
 /** The `message` a mutation returns when it did everything asked; anything
  * else on an `ok` result reports a partial outcome worth showing. */
 export const MUTATION_SUCCESS_MESSAGE = "Success";
+
+// Brand messaging, shared across the Open Source Legal stack. Files that cannot
+// import this module repeat the same copy (index.html, public/manifest.json,
+// mkdocs.yml, README.md); src/__tests__/brandMessaging.test.ts fails when one
+// of them drifts.
+export const BRAND_NAME = "OpenContracts";
+export const BRAND_TAGLINE = "The open-source document backend for legal AI";
+export const BRAND_TITLE = `${BRAND_NAME} — ${BRAND_TAGLINE.charAt(0).toLowerCase()}${BRAND_TAGLINE.slice(1)}`;
+export const BRAND_DESCRIPTION =
+  "OpenContracts turns a repository of contracts, filings and statutes into an open citation graph that people and AI agents read, annotate and query over GraphQL, REST and MCP.";

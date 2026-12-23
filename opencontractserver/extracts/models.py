@@ -5,7 +5,7 @@ from typing import Any
 import django
 import django.core.exceptions
 from django.contrib.auth import get_user_model
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.documents.models import Document
@@ -587,8 +587,6 @@ class Datacell(BaseOCModel):
             ("publish_datacell", "publish datacell"),
         )
         indexes = [
-            # Index for batch metadata queries (filtering by document)
-            django.db.models.Index(fields=["document"]),
             # Composite index for document + column lookups
             django.db.models.Index(fields=["document", "column"]),
         ]

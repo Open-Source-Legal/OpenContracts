@@ -13,8 +13,8 @@ from django.contrib.postgres.constraints import ExclusionConstraint
 from django.core.exceptions import FieldDoesNotExist, ValidationError
 from django.db import models, transaction
 from django.utils import timezone
-from guardian.models import GroupObjectPermissionBase, UserObjectPermissionBase
 from tree_queries.models import TreeNode
+from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.shared.db_portability import VectorField
 from opencontractserver.shared.defaults import jsonfield_default_value
@@ -24,6 +24,7 @@ from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.slug_utils import generate_unique_slug, sanitize_slug
 from opencontractserver.shared.utils import calc_oc_file_path
+from opencontractserver.utils.logging import is_sensitive_key
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AbstractBaseUser
@@ -212,7 +213,6 @@ class Document(TreeNode, BaseOCModel, HasEmbeddingMixin):
         indexes = [
             django.db.models.Index(fields=["title"]),
             django.db.models.Index(fields=["page_count"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -452,7 +452,7 @@ class Document(TreeNode, BaseOCModel, HasEmbeddingMixin):
         already references it. Callers in high-concurrency paths should
         hold an appropriate row-level lock spanning all sibling rows
         that could reference the blob — a ``select_for_update`` on the
-        single row being mutated (as in ``update_memory_content``) is
+        single row being mutated (as in ``agents/memory.py::write_memory``) is
         not sufficient on its own.
 
         Args:
@@ -499,7 +499,7 @@ class Document(TreeNode, BaseOCModel, HasEmbeddingMixin):
         return False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class DocumentUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Document", on_delete=django.db.models.CASCADE
@@ -507,7 +507,7 @@ class DocumentUserObjectPermission(UserObjectPermissionBase):
     # enabled = False
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class DocumentGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "Document", on_delete=django.db.models.CASCADE
@@ -591,7 +591,7 @@ class DocumentAnalysisRowUserObjectPermission(UserObjectPermissionBase):
     # enabled = Falses
 
 
-# Model for Django Guardian permissions... trying to improve performance...
+# Model for Django Walls permissions... trying to improve performance...
 class DocumentAnalysisRowGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "DocumentAnalysisRow", on_delete=django.db.models.CASCADE
@@ -655,17 +655,12 @@ class DocumentRelationship(BaseOCModel):
     )
 
     # Note: DocumentRelationship inherits permissions from source_document,
-    # target_document, and corpus - no individual guardian permissions needed.
+    # target_document, and corpus - no individual object permissions needed.
     # Use DocumentRelationshipService for permission-aware queries.
 
     class Meta:
         indexes = [
-            django.db.models.Index(fields=["source_document"]),
-            django.db.models.Index(fields=["target_document"]),
             django.db.models.Index(fields=["relationship_type"]),
-            django.db.models.Index(fields=["annotation_label"]),
-            django.db.models.Index(fields=["corpus"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             django.db.models.Index(fields=["modified"]),
         ]
@@ -786,9 +781,6 @@ class IngestionSource(BaseOCModel):
             django.db.models.Index(
                 fields=["source_type"], name="documents_i_source__5c7a8e_idx"
             ),
-            django.db.models.Index(
-                fields=["active"], name="documents_i_active_3f1b2a_idx"
-            ),
         ]
         permissions = (
             ("create_ingestionsource", "create IngestionSource"),
@@ -801,14 +793,14 @@ class IngestionSource(BaseOCModel):
         return f"IngestionSource({self.name}, type={self.source_type}, active={self.active})"
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class IngestionSourceUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "IngestionSource", on_delete=django.db.models.CASCADE
     )
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class IngestionSourceGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "IngestionSource", on_delete=django.db.models.CASCADE
@@ -942,9 +934,7 @@ class DocumentPath(TreeNode, BaseOCModel):
                 fields=["document", "corpus", "is_current", "is_deleted"],
                 name="documents_d_documen_224610_idx",
             ),
-            django.db.models.Index(fields=["path"]),
             django.db.models.Index(fields=["version_number"]),
-            django.db.models.Index(fields=["creator"]),
             django.db.models.Index(fields=["created"]),
             # Name pinned to match migration 0036 so unrelated index
             # additions on this model don't generate a RenameIndex.
@@ -1028,14 +1018,14 @@ class DocumentPath(TreeNode, BaseOCModel):
         return f"DocumentPath(doc={self.document_id}, path={self.path}, v{self.version_number}, {status}, {current})"
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class DocumentPathUserObjectPermission(UserObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "DocumentPath", on_delete=django.db.models.CASCADE
     )
 
 
-# Model for Django Guardian permissions
+# Model for Django Walls permissions
 class DocumentPathGroupObjectPermission(GroupObjectPermissionBase):
     content_object = django.db.models.ForeignKey(
         "DocumentPath", on_delete=django.db.models.CASCADE
@@ -1079,8 +1069,6 @@ class DocumentSummaryRevision(django.db.models.Model):
         ordering = ("document_id", "corpus_id", "version")
         indexes = [
             django.db.models.Index(fields=["document", "corpus"]),
-            django.db.models.Index(fields=["author"]),
-            django.db.models.Index(fields=["created"]),
         ]
 
     def __str__(self) -> str:
@@ -1352,6 +1340,12 @@ class PipelineSettings(django.db.models.Model):
             raise ValidationError(
                 "PipelineSettings is a singleton. Use PipelineSettings.get_instance() instead."
             )
+        if self.store_parser_credentials() and kwargs.get("update_fields"):
+            kwargs["update_fields"] = {
+                *kwargs["update_fields"],
+                "parser_kwargs",
+                "encrypted_secrets",
+            }
         super().save(*args, **kwargs)
         # Eagerly invalidate cache after save for immediate consistency
         # (required in autocommit mode and Django TestCase which never commits).
@@ -1398,9 +1392,12 @@ class PipelineSettings(django.db.models.Model):
         Returns:
             PipelineSettings: The singleton instance.
         """
-        from django.conf import settings as django_settings
         from django.core.cache import cache
         from django.db import transaction
+
+        from opencontractserver.documents._pipeline_settings_seed import (
+            singleton_defaults,
+        )
 
         # Try cache first (if enabled)
         if use_cache:
@@ -1413,37 +1410,7 @@ class PipelineSettings(django.db.models.Model):
         with transaction.atomic():
             instance, created = cls.objects.select_related("modified_by").get_or_create(
                 pk=1,
-                defaults={
-                    "preferred_parsers": getattr(
-                        django_settings, "PREFERRED_PARSERS", {}
-                    ),
-                    "preferred_embedders": getattr(
-                        django_settings, "PREFERRED_EMBEDDERS", {}
-                    ),
-                    "preferred_thumbnailers": {},  # No default in Django settings
-                    "preferred_enrichers": getattr(
-                        django_settings, "PREFERRED_ENRICHERS", {}
-                    ),
-                    "parser_kwargs": getattr(django_settings, "PARSER_KWARGS", {}),
-                    "component_settings": getattr(
-                        django_settings, "PIPELINE_SETTINGS", {}
-                    ),
-                    "default_embedder": getattr(
-                        django_settings, "DEFAULT_EMBEDDER", ""
-                    ),
-                    "default_reranker": getattr(
-                        django_settings, "DEFAULT_RERANKER", ""
-                    ),
-                    "default_file_converter": getattr(
-                        django_settings, "DEFAULT_FILE_CONVERTER", ""
-                    )
-                    or "",
-                    # ``DEFAULT_LLM`` may be explicitly set to ``None`` (e.g. in
-                    # tests exercising the legacy fallback). Coerce to "" so the
-                    # NOT NULL ``default_llm`` column is never given a null value;
-                    # an empty string already means "fall back to Django default".
-                    "default_llm": getattr(django_settings, "DEFAULT_LLM", "") or "",
-                },
+                defaults=singleton_defaults(),
             )
 
         # Cache the instance
@@ -1570,6 +1537,60 @@ class PipelineSettings(django.db.models.Model):
                 type(configured).__name__,
             )
         return []
+
+    def _parser_credentials(self) -> dict[str, dict]:
+        """The credentials that ``parser_kwargs`` holds itself, by parser."""
+        found = {
+            path: {
+                name: value
+                for name, value in values.items()
+                if value and is_sensitive_key(name)
+            }
+            for path, values in (self.parser_kwargs or {}).items()
+            if isinstance(values, dict)
+        }
+        return {path: credentials for path, credentials in found.items() if credentials}
+
+    def _blank_parser_credentials(self, credentials: dict[str, dict]) -> None:
+        # Rebuilt, not edited: the value can be the Django setting itself.
+        self.parser_kwargs = {
+            path: (
+                {**values, **dict.fromkeys(credentials[path], "")}
+                if path in credentials
+                else values
+            )
+            for path, values in (self.parser_kwargs or {}).items()
+        }
+
+    def store_parser_credentials(self, *, overwrite: bool = False) -> bool:
+        """Move credentials out of ``parser_kwargs`` into the encrypted store.
+
+        ``parser_kwargs`` is readable configuration, and deployments seed it
+        from Django settings that carry API keys. ``get_parser_kwargs`` merges
+        both, so parsers see no difference. A credential stored already is kept
+        unless ``overwrite`` is set. Returns whether anything moved: nothing does
+        while the store cannot be decrypted.
+        """
+        found = self._parser_credentials()
+        if not found:
+            return False
+        try:
+            secrets = self._decrypt_secrets()
+        except Exception:
+            # Storing would replace every secret that the right key still opens.
+            logger.critical(
+                "PipelineSettings: the stored secrets cannot be decrypted, so "
+                "credentials stay in parser_kwargs. Check SECRET_KEY."
+            )
+            return False
+        for path, credentials in found.items():
+            stored = secrets.get(path, {})
+            secrets[path] = (
+                {**stored, **credentials} if overwrite else {**credentials, **stored}
+            )
+        self.set_secrets(secrets)
+        self._blank_parser_credentials(found)
+        return True
 
     def get_parser_kwargs(self, parser_class_path: str) -> dict:
         """
@@ -1780,6 +1801,21 @@ class PipelineSettings(django.db.models.Model):
         )
         return base64.urlsafe_b64encode(key)
 
+    def _decrypt_secrets(self) -> dict:
+        """The stored secrets. Raises when they cannot be read."""
+        import json
+
+        from cryptography.fernet import Fernet
+
+        if not self.encrypted_secrets:
+            return {}
+        raw_data = bytes(self.encrypted_secrets)
+        salt_length = self._get_encryption_salt_length()
+        if len(raw_data) < salt_length:
+            raise ValueError("encrypted_secrets too short to contain salt")
+        fernet = Fernet(self._derive_key(raw_data[:salt_length]))
+        return json.loads(fernet.decrypt(raw_data[salt_length:]).decode("utf-8"))
+
     def get_secrets(self) -> dict:
         """
         Get the decrypted secrets dictionary.
@@ -1794,34 +1830,11 @@ class PipelineSettings(django.db.models.Model):
             }
         """
         import json
-        import logging
 
-        from cryptography.fernet import Fernet, InvalidToken
-
-        logger = logging.getLogger(__name__)
-
-        if not self.encrypted_secrets:
-            return {}
+        from cryptography.fernet import InvalidToken
 
         try:
-            raw_data = bytes(self.encrypted_secrets)
-
-            # Extract salt and ciphertext
-            salt_length = self._get_encryption_salt_length()
-            if len(raw_data) < salt_length:
-                logger.error(
-                    "PipelineSettings: encrypted_secrets too short to contain salt"
-                )
-                return {}
-
-            salt = raw_data[:salt_length]
-            ciphertext = raw_data[salt_length:]
-
-            # Derive key from salt and decrypt
-            key = self._derive_key(salt)
-            fernet = Fernet(key)
-            decrypted = fernet.decrypt(ciphertext)
-            return json.loads(decrypted.decode("utf-8"))
+            return self._decrypt_secrets()
 
         except InvalidToken:
             logger.critical(
@@ -1920,6 +1933,10 @@ class PipelineSettings(django.db.models.Model):
         if component_path in secrets:
             del secrets[component_path]
             self.set_secrets(secrets)
+        # Or the next save would store it again.
+        left = self._parser_credentials().get(component_path)
+        if left:
+            self._blank_parser_credentials({component_path: left})
 
     def get_full_component_settings(self, component_class_path: str) -> dict:
         """

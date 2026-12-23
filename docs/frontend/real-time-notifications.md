@@ -126,21 +126,11 @@ def create_badge_notification(sender, instance, created, **kwargs):
 
 ### Broadcasting Function
 
-```python
-def broadcast_notification_via_websocket(notification: Notification) -> None:
-    channel_layer = get_channel_layer()
-    group_name = get_notification_channel_group(notification.recipient_id)
-
-    async_to_sync(channel_layer.group_send)(
-        group_name,
-        {
-            "type": "notification_created",
-            "notification_id": str(notification.id),
-            "notification_type": notification.notification_type,
-            # ... additional fields
-        }
-    )
-```
+`opencontractserver/notifications/signals.py::broadcast_notification_via_websocket`
+sends the notification to the recipient's own channel group. It waits until the
+transaction has committed, so a browser that refetches on the message finds the
+row, and a rolled-back notification is never announced. Tests in a `TestCase`
+need `captureOnCommitCallbacks(execute=True)` to see a broadcast.
 
 ### ASGI Routing
 
@@ -162,34 +152,21 @@ websocket_urlpatterns = [
 
 **Location**: `frontend/src/hooks/useNotificationWebSocket.ts`
 
-Core hook for WebSocket connection management:
+Listens for notifications: pass `onNotificationCreated`, `onNotificationUpdated`
+or `onNotificationDeleted`. Any number of components may use it.
 
-```typescript
-const {
-  connectionState,  // 'disconnected' | 'connecting' | 'connected' | 'error'
-  sessionId,        // Server-assigned session ID
-  recentNotifications,  // Last 50 notifications received
-  connect,          // Manual connect function
-  disconnect,       // Manual disconnect function
-  sendPing,         // Health check
-  clearRecent,      // Clear notification buffer
-} = useNotificationWebSocket({
-  onNotificationCreated: (notification) => { /* handle */ },
-  onNotificationUpdated: (id, isRead) => { /* handle */ },
-  onNotificationDeleted: (id) => { /* handle */ },
-  autoReconnect: true,
-  reconnectDelay: 3000,
-  heartbeatInterval: 30000,
-  enabled: true,
-});
-```
+All of them share **one socket per tab**
+(`frontend/src/hooks/useNotificationConnection.ts`). The first to mount owns the
+socket and passes messages on; the next takes over when it unmounts. `App.tsx`
+listens for the whole session, so in practice the socket stays open.
 
 **Features**:
-- Automatic connection on mount
 - Auto-reconnection with exponential backoff (3s → 6s → 12s → 24s, max 8x)
 - Heartbeat every 30 seconds
 - Reconnection on page visibility change (mobile resume)
 - Reconnection on network recovery
+- After the server refused the socket (codes 4000 to 4003): one new attempt when
+  the login token changes or another component starts to listen
 
 ### useBadgeNotifications Hook
 
@@ -207,11 +184,8 @@ Filters `NOTIFICATION_CREATED` messages for `BADGE` type and maintains a list of
 
 **Location**: `frontend/src/components/chat/get_websockets.ts`
 
-```typescript
-export function getNotificationUpdatesWebSocket(token?: string): string {
-  // Constructs: wss://host/ws/notification-updates/?token=...
-}
-```
+`getNotificationUpdatesWebSocket` returns the address. The token is never part
+of it; `useWebSocketAuth` sends it as a subprotocol.
 
 ## Message Protocol
 
@@ -303,8 +277,11 @@ export function getNotificationUpdatesWebSocket(token?: string): string {
 | Code | Meaning |
 |------|---------|
 | 1000 | Normal closure (client disconnect) |
-| 4001 | Unauthenticated (no valid token) |
+| 4000 | Unauthenticated (no token) |
+| 4001 | Token expired |
 | 4002 | Invalid token |
+| 4003 | Permission denied |
+| 4029 | Too many connections (rate limited) |
 
 ## Testing
 
