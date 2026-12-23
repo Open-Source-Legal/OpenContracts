@@ -278,7 +278,7 @@ class AgentSocketRecheckTests(TransactionTestCase):
             (Conversation, self.chat),
         ):
             for user in (self.owner, self.reader, self.stranger, None):
-                for pk in (row.pk, row.pk + 1000):
+                for pk in (row.pk, row.pk + 1000, None, "x", 10**30):
                     with self.subTest(model=model, user=user, pk=pk):
                         self.assertEqual(
                             BaseService.is_readable(model, pk, user),

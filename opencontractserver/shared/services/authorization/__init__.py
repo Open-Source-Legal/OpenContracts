@@ -3,6 +3,8 @@
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
+_MALFORMED_KEY = (ValueError, TypeError, OverflowError)
+
 
 def is_readable(manager, pk, user):
     """Whether ``lookup`` finds the row, without loading it.
@@ -11,7 +13,10 @@ def is_readable(manager, pk, user):
     prefetches its annotations, notes and relationships.
     """
     rows = without_tree_walk(manager.visible_to_user(user))
-    return rows.filter(pk=pk).exists()
+    try:
+        return rows.filter(pk=pk).exists()
+    except _MALFORMED_KEY:
+        return False
 
 
 def lookup(manager, pk, user, permission=None, *, request=None):
@@ -25,11 +30,11 @@ def lookup(manager, pk, user, permission=None, *, request=None):
             )
         try:
             return manager.visible_to_user(user).filter(pk=pk).first()
-        except (ValueError, TypeError, OverflowError):
+        except _MALFORMED_KEY:
             return None
     try:
         instance = manager.get(pk=pk)
-    except (manager.model.DoesNotExist, ValueError, TypeError, OverflowError):
+    except (manager.model.DoesNotExist, *_MALFORMED_KEY):
         return None
     return (
         instance
