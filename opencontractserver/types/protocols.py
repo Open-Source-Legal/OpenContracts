@@ -14,8 +14,8 @@ required by the consumers in this repo. Concrete implementations are
 free to expose additional attributes/methods.
 
 See ``docs/architecture/llms/README.md`` for the LLM tool architecture
-and ``docs/permissioning/consolidated_permissioning_guide.md`` for the
-visibility-manager pattern.
+and ``opencontractserver/shared/services/authorization/policies.py`` for the
+rules behind ``visible_to_user``.
 """
 
 from __future__ import annotations

@@ -26,9 +26,7 @@ Tier 1.5  Optimizers             Private prefetch / bulk-permission helpers
 
 **Rule of thumb after Phase 6 (issue #1720):** resolvers, MCP/LLM tools, REST
 views, and user-context Celery tasks **never touch Tier 0 directly**. They
-call Tier 1. The invariant is enforced for `config/graphql/` by
-`opencontractserver/tests/architecture/test_graphql_service_layer.py` and
-should be extended to other consumer directories as they migrate.
+call Tier 1. See [Enforcement](#enforcement).
 
 ## Migration Recipes — "I just got an `opencontracts.E001` error, what do I type?"
 
@@ -154,7 +152,7 @@ operations that resolvers / tools used to inline against Tier 0:
 |--------|---------|---------|
 | `BaseService.filter_visible(Model, user, *, request=None, **kwargs)` | Listing a model's visible rows. `**kwargs` are passed straight through to the manager's `visible_to_user(...)` so per-model perf knobs (e.g. `Document(..., lightweight=True)`) keep working. | `QuerySet` |
 | `BaseService.filter_visible_qs(queryset, user, *, request=None, **kwargs)` | Same intent as `filter_visible`, but starts from an **existing queryset or related manager** — chains the queryset's own `visible_to_user` so the visibility predicate stays in the same `WHERE` expression tree as any prior `.filter(...)` clauses (no correlated `pk__in` subquery). Use this in `DjangoObjectType.get_queryset` overrides and reverse-relation field resolvers. Requires a model whose *queryset* carries `visible_to_user` (`PermissionManager`, `PermissionedTreeQuerySet`, per-app QuerySets); models that keep the bare `BaseVisibilityManager` (`UserExport`, `UserImport`, ...) fail closed with `TypeError` — use `filter_visible(Model, user).filter(pk__in=related.values("pk"))` for those (see `config/graphql/user_types.py::_filter_visible_transfers`). | `QuerySet` |
-| `BaseService.filter_retrievable(Model, user, *, corpus_id=None, document_id=None, history=False)` | The `Annotation` or `Relationship` rows a **search** may return. It finds what the caller can already list in that scope: the corpus view inside a corpus, the cross-corpus listing outside one. Start every retrieval from it and only narrow it. See [Retrieval scope](../permissioning/consolidated_permissioning_guide.md#4-retrieval-scope-what-a-search-may-return). | `QuerySet` |
+| `BaseService.filter_retrievable(Model, user, *, corpus_id=None, document_id=None, history=False)` | The `Annotation` or `Relationship` rows a **search** may return. It finds what the caller can already list in that scope: the corpus view inside a corpus, the cross-corpus listing outside one. Start every retrieval from it and only narrow it. See [Retrieval scope](../permissioning/consolidated_permissioning_guide.md#retrieval-scope). | `QuerySet` |
 | `BaseService.retrieval_documents(user, *, corpus_id=None, document_id=None, history=False)` | The documents those rows come from, for resolving a shared structural hit to one copy. | `QuerySet` |
 | `BaseService.get_or_none(Model, pk, user, permission=None, *, request=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
 | `BaseService.is_readable(Model, pk, user)` | Whether `get_or_none` would find the row, for checks that discard it. | `bool` |
@@ -234,10 +232,11 @@ which gives the arguments. Refused reads, and refusals inside some services, are
 | Document | Object (direct) | — | `read_document` via `documentuserobjectpermission` |
 | Annotation | None (inherited) | Document + Corpus | Active corpus membership supplies READ. Writes retain both checks. |
 | Relationship | None (inherited) | Document + Corpus | Same as Annotation |
-| Note | None (inherited) | Document + Corpus | Same as Annotation |
+| Note | Its author | Document + Corpus | Same as Annotation, and its author keeps every right. Visitors see public notes only |
 | Analysis | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
 | Extract | Hybrid | Own + Corpus | Own object permissions + corpus visibility |
-| Conversation | Simple | Corpus + Document | Corpus and document visibility checks |
+| Conversation (chat) | Object (direct) | — | Never opened by its corpus or document |
+| Conversation (thread) | Object (direct) | Corpus + Document | Also open to whoever can read both |
 
 ## Key patterns
 
@@ -269,13 +268,10 @@ single request collapse to one DB hit:
   Engaged by passing `request=` (any `BaseService` method threads it through
   for you).
 
-Invalidation contract: `set_permissions_for_obj_to_user(..., request=...)`
-clears both tiers for the affected `(user, instance)` pair when called
-inside the HTTP lifecycle. Out-of-band changes (raw `assign_perm`/`remove_perm`,
-migrations, Celery tasks reusing instances, group-permission changes) bypass
-this hook — callers must invalidate manually via
-`delattr(instance, INSTANCE_PERMS_CACHE_ATTR)` and/or
-`get_request_optimizer(request).invalidate(user_id=..., instance=...)`.
+Invalidation: `set_permissions_for_obj_to_user`, the Walls admin forms and changes to
+group membership expire what was remembered, on every loaded copy in the process. Only
+direct writes to the grant tables need `grant_cache.py::permission_grant_change` around
+them, with `groups=True` for a group grant.
 
 Implementation: `opencontractserver/utils/permission_optimizer.py`,
 `opencontractserver/utils/permissioning.py:get_users_permissions_for_obj`,
@@ -283,23 +279,11 @@ Implementation: `opencontractserver/utils/permission_optimizer.py`,
 
 Tests: `opencontractserver/tests/permissioning/test_permission_optimizer.py`.
 
-### Analysis/Extract Privacy Filtering
-Annotations created by analyses or extracts inherit visibility from those
-parent objects. If a user cannot see the analysis/extract, they cannot see
-its annotations. Implementation:
-`opencontractserver/shared/QuerySets.py` (AnnotationQuerySet).
-
 ### IDOR Protection
 Mutations use `BaseService.get_or_none` with unified error messages to prevent
 object ID enumeration. The helper returns `None` for both not-found and
 not-permitted, so the caller surfaces a single string that does not leak
 which condition failed.
-
-### Structural Annotation Handling
-Structural annotations (headers, sections) are always visible if the parent
-document is visible, regardless of creator. They are read-only for
-non-superusers. Implementation: `opencontractserver/shared/QuerySets.py`
-(AnnotationQuerySet visibility_filter).
 
 ## Enforcement
 
@@ -331,16 +315,6 @@ Every `config/graphql/` module is scanned (recursively, including
 subpackages such as `core/`) — `filters.py`
 no longer needs an entry because its only remaining references to forbidden
 identifiers are inside comments (which the AST scanner already ignores).
-
-**Enforcement scope (important):** both layers scan **`config/graphql/`
-only**. The "always go through services" rule is *policy* for the other
-user-context surfaces — MCP tools (`opencontractserver/mcp/`), LLM tools
-(`opencontractserver/llms/tools/`), REST views, and user-context Celery
-tasks — but the scanner does **not** cover them yet, and they still contain
-correct-but-inline Tier-0 calls. A green `opencontracts.E001` means "no
-inline Tier-0 in `config/graphql/`," not "none anywhere." Expanding the
-scan to those packages (after migrating their existing inline usage) is
-tracked as future work.
 
 When you add a new resolver/mutation/MCP tool/REST view that needs
 permission-filtered access, either:

@@ -20,16 +20,10 @@ must reach models through `opencontractserver/<app>/services/` —
 never inline `visible_to_user`, `user_can`, or
 `user_has_permission_for_obj`.
 
-**Scope of mechanical enforcement.** Both the system check and the pytest
-invariant scan **`config/graphql/` only** (recursively, including
-subpackages such as `core/`). The same rule
-is *policy* for the other user-context surfaces — MCP tools
-(`opencontractserver/mcp/`), LLM tools (`opencontractserver/llms/tools/`),
-REST views, and user-context Celery tasks — but those are **not** scanned
-today and still contain correct-but-inline Tier-0 calls. A green
-`opencontracts.E001` means "no inline Tier-0 in `config/graphql/`," not
-"none anywhere." Expanding the scan (after migrating their existing inline
-usage) is tracked as future work.
+**Scope.** The system check and its pytest twin scan `config/graphql/`, including
+subpackages. `opencontractserver/tests/architecture/test_authorization_consumers.py`
+applies the same rule to MCP, LLM tools, vector stores, REST views, socket consumers,
+tasks and `utils/`.
 
 **Why.** Phase 6 of the Service Layer Centralization initiative (issue
 #1720). The forbidden identifiers are Tier-0 authorization primitives;
@@ -151,6 +145,23 @@ that boundary's `seam_files` with the reason. The test also fails on a listed
 module that no longer imports the package, and, for Tabula Razer and Contract
 Data Model, on any importer that is not listed.
 
+### Every access rule is a policy (tests only)
+
+**Rule.** `visible_to_user` and `user_can` hold no rules. They ask
+`opencontractserver/shared/services/authorization/policies.py`, which has one entry for
+each model with a rule of its own. Only the shared base classes may define the two
+methods.
+
+**Why.** A list and a check that are written separately drift apart: a folder was
+listed for its creator after they lost the corpus, and an agent was offered to people
+the check then refused.
+
+**Where it fires.** `opencontractserver/tests/architecture/test_policy_ownership.py`.
+`opencontractserver/tests/permissioning/test_policies.py` compares list and check for
+every policy and every kind of user, and fails for a policy without a test row.
+
+**How to fix a violation.** Add an entry to `POLICIES` and a row to `build_rows`.
+
 ### Vector stores hold no permission rules (tests only)
 
 **Rule.** Modules under `opencontractserver/llms/vector_stores/` rank rows.
@@ -198,6 +209,15 @@ The scan covers fetches of one row by keyword (`get`, `filter(...).first()`) and
 any filter on `creator`. It does not follow variables, so
 `rows = Model.objects.all(); rows.get(pk=pk)` passes.
 
+### Also enforced (tests only)
+
+Each of these files in `opencontractserver/tests/architecture/` explains its rule:
+
+- `test_celery_task_registration.py`: every Celery task registers on a fresh worker.
+- `test_first_party_pins.py`: first-party packages are pinned to one release.
+- `test_frontend_graphql_documents.py`: every GraphQL query of the frontend is valid.
+- `test_graphql_dependencies.py`: the old GraphQL libraries do not come back.
+
 ### No table has the same index twice (tests only)
 
 Django already indexes foreign keys, `db_index` fields and unique constraints,
@@ -220,7 +240,7 @@ The Phase-6 invariant is the pattern. To add another:
    carries the copy-paste fix. Devs hitting your check for the first
    time shouldn't need to chase a doc link to know what to type.
 3. **Pick the enforcement surfaces by scan cost.** A scan that is
-   negligible at startup (the ~41-file `config/graphql/` scan is sub-50 ms)
+   negligible at startup (the `config/graphql/` scan is fast enough)
    also gets a Django system check: register it in
    `opencontractserver/shared/checks.py` with `@register("architecture")`
    and a fresh `opencontracts.EXXX` id, wire it into

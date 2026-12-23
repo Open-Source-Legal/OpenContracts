@@ -108,7 +108,7 @@ register_type("ReEmbedCorpus", ReEmbedCorpus, model=None)
 
 @strawberry.type(
     name="SetCorpusVisibility",
-    description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
+    description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus\n\nSuperusers need the same.\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
 )
 class SetCorpusVisibility:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -191,7 +191,7 @@ register_type("RemoveDocumentsFromCorpus", RemoveDocumentsFromCorpus, model=None
 
 @strawberry.type(
     name="CreateCorpusAction",
-    description="Create a new CorpusAction that will be triggered when events occur in a corpus.\n\nAction types:\n- **Fieldset**: Run data extraction (fieldset_id)\n- **Analyzer**: Run classification/annotation (analyzer_id)\n- **Agent**: Execute an AI agent task. Provide task_instructions describing what the\n  agent should do. Optionally link an agent_config_id for custom persona/tool defaults,\n  or use create_agent_inline=True for thread/message moderation.\n- **Lightweight agent**: Just provide task_instructions (no agent_config needed).\n  The system auto-selects tools based on the trigger type.\n\nRequires UPDATE permission on the corpus.",
+    description="Create a new CorpusAction that will be triggered when events occur in a corpus.\n\nAction types:\n- **Fieldset**: Run data extraction (fieldset_id)\n- **Analyzer**: Run classification/annotation (analyzer_id)\n- **Agent**: Execute an AI agent task. Provide task_instructions describing what the\n  agent should do. Optionally link an agent_config_id for custom persona/tool defaults,\n  or use create_agent_inline=True for thread/message moderation.\n- **Lightweight agent**: Just provide task_instructions (no agent_config needed).\n  The system auto-selects tools based on the trigger type.\n\nRequires CRUD permission on the corpus.",
 )
 class CreateCorpusAction:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -2580,7 +2580,7 @@ MUTATION_FIELDS = {
     "set_corpus_visibility": strawberry.field(
         resolver=m_set_corpus_visibility,
         name="setCorpusVisibility",
-        description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus, OR\n- User is superuser\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
+        description="Set corpus visibility (public/private).\n\nRequires one of:\n- User is the corpus creator (owner), OR\n- User has PERMISSION permission on the corpus\n\nSuperusers need the same.\n\nSecurity notes:\n- Permission check prevents users from escalating access\n- Uses existing make_corpus_public_task for cascading public visibility\n- Making private also closes the documents, extracts and analyses in the corpus",
     ),
     "create_corpus": strawberry.field(resolver=m_create_corpus, name="createCorpus"),
     "update_corpus": strawberry.field(resolver=m_update_corpus, name="updateCorpus"),
@@ -2603,7 +2603,7 @@ MUTATION_FIELDS = {
     "create_corpus_action": strawberry.field(
         resolver=m_create_corpus_action,
         name="createCorpusAction",
-        description="Create a new CorpusAction that will be triggered when events occur in a corpus.\n\nAction types:\n- **Fieldset**: Run data extraction (fieldset_id)\n- **Analyzer**: Run classification/annotation (analyzer_id)\n- **Agent**: Execute an AI agent task. Provide task_instructions describing what the\n  agent should do. Optionally link an agent_config_id for custom persona/tool defaults,\n  or use create_agent_inline=True for thread/message moderation.\n- **Lightweight agent**: Just provide task_instructions (no agent_config needed).\n  The system auto-selects tools based on the trigger type.\n\nRequires UPDATE permission on the corpus.",
+        description="Create a new CorpusAction that will be triggered when events occur in a corpus.\n\nAction types:\n- **Fieldset**: Run data extraction (fieldset_id)\n- **Analyzer**: Run classification/annotation (analyzer_id)\n- **Agent**: Execute an AI agent task. Provide task_instructions describing what the\n  agent should do. Optionally link an agent_config_id for custom persona/tool defaults,\n  or use create_agent_inline=True for thread/message moderation.\n- **Lightweight agent**: Just provide task_instructions (no agent_config needed).\n  The system auto-selects tools based on the trigger type.\n\nRequires CRUD permission on the corpus.",
     ),
     "update_corpus_action": strawberry.field(
         resolver=m_update_corpus_action,

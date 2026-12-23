@@ -25,7 +25,8 @@ before committing; row/user revisions expire other held instance/request snapsho
 in this process and the document manager's permission prefetches. Django's
 membership/model-permission m2m APIs invalidate actor/group-dependent snapshots.
 Raw Walls grants, creator/public fields and caller-supplied private prefetch
-attributes retain explicit invalidation duties; see the permission guide.
+attributes retain explicit invalidation duties: ``grant_cache.permission_grant_change``,
+or load the row again.
 
 ``refresh_from_db()`` does not clear this attribute. Model serialization via
 ``PermissionStateMixin.__getstate__`` strips it and permission prefetch data; pass
