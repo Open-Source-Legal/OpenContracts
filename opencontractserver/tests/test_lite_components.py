@@ -250,7 +250,10 @@ class LiteFrontendViewTests(TestCase):
         slash today, so have one match."""
         request = RequestFactory().get("/")
         request.path = "//elsewhere.example/api"
-        with mock.patch.object(lite_views, "is_valid_path", return_value=True):
+        with (
+            override_settings(LITE_FRONTEND_DIR=self.build),
+            mock.patch.object(lite_views, "is_valid_path", return_value=True),
+        ):
             response = lite_views.frontend(request, "/elsewhere.example/api")
         self.assertEqual(response["Location"], "/%2Felsewhere.example/api/")
 
