@@ -175,6 +175,8 @@ listens for the whole session, so in practice the socket stays open.
 - Heartbeat every 30 seconds
 - Reconnection on page visibility change (mobile resume)
 - Reconnection on network recovery
+- After the server refused the socket (codes 4000 to 4003): one new attempt when
+  the login token changes or another component starts to listen
 
 ### useBadgeNotifications Hook
 
@@ -285,8 +287,11 @@ of it; `useWebSocketAuth` sends it as a subprotocol.
 | Code | Meaning |
 |------|---------|
 | 1000 | Normal closure (client disconnect) |
-| 4001 | Unauthenticated (no valid token) |
+| 4000 | Unauthenticated (no token) |
+| 4001 | Token expired |
 | 4002 | Invalid token |
+| 4003 | Permission denied |
+| 4029 | Too many connections (rate limited) |
 
 ## Testing
 

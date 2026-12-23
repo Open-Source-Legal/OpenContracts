@@ -183,6 +183,22 @@ describe("useNotificationConnection", () => {
     }
   });
 
+  it("tries again for a page opened after the server refused the socket", () => {
+    listen();
+    FakeSocket.all[0].accept("s-1");
+    act(() => FakeSocket.all[0].close(4003));
+    expect(FakeSocket.open).toHaveLength(0);
+
+    const page = listen();
+    expect(FakeSocket.open).toHaveLength(1);
+    listen(); // still connecting: no further attempt
+    expect(FakeSocket.all).toHaveLength(2);
+
+    FakeSocket.all[1].accept("s-2");
+    FakeSocket.all[1].serve(notification("5", "EXTRACT_COMPLETE"));
+    expect(page.onNotificationCreated).toHaveBeenCalledTimes(1);
+  });
+
   it("does not let one failing listener keep a message from the others", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     listen(

@@ -5,6 +5,9 @@
  * to mount owns the socket (via useWebSocketAuth) and passes every message on;
  * the others only listen. When the owner unmounts, the next listener takes
  * over. App.tsx listens for the whole session, so that rarely happens.
+ *
+ * After the server refuses the socket (e.g. an expired login), a new token or
+ * the next component that listens tries again.
  */
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
@@ -21,6 +24,7 @@ interface NotificationConnection {
   sessionId: string | null;
   send: (data: string) => boolean;
   reconnect: () => void;
+  retryIfRefused: () => void;
 }
 
 interface Listener {
@@ -40,6 +44,7 @@ const OFFLINE: NotificationConnection = {
   sessionId: null,
   send: () => false,
   reconnect: () => {},
+  retryIfRefused: () => {},
 };
 
 type Member = { current: Listener };
@@ -63,6 +68,7 @@ const update = (changes: Partial<NotificationConnection>) => {
 };
 
 const join = (member: Member) => {
+  connection.retryIfRefused();
   members = [...members, member];
   announce();
   return () => {
@@ -97,35 +103,36 @@ export function useNotificationConnection({
   const isOwner = useSyncExternalStore(watch, () => members[0] === listener);
   useEffect(() => (enabled ? join(listener) : undefined), [enabled]);
 
-  const { isConnected, isAuthenticated, send, reconnect } = useWebSocketAuth({
-    url: getNotificationUpdatesWebSocket(),
-    enabled: enabled && isOwner,
-    // Notifications are inherently per-user; the server rejects
-    // anonymous connections. Without this gate the hook would open a
-    // token-less socket on app mount, the consumer would close 4001,
-    // and reconnects would be suppressed for the rest of the session.
-    requireAuth: true,
-    onOpen: () => tellAll((member) => member.onOpen()),
-    onMessage: (event) => {
-      let message: NotificationUpdateMessage;
-      try {
-        message = JSON.parse(event.data);
-      } catch (e) {
-        console.error("[useNotificationConnection] Failed to parse:", e);
-        return;
-      }
-      if (message.type === "CONNECTED") {
-        update({ sessionId: message.session_id || null });
-      }
-      tellAll((member) => member.onMessage(message));
-    },
-  });
+  const { isConnected, isAuthenticated, send, reconnect, retryIfRefused } =
+    useWebSocketAuth({
+      url: getNotificationUpdatesWebSocket(),
+      enabled: enabled && isOwner,
+      // Notifications are inherently per-user; the server rejects
+      // anonymous connections. Without this gate the hook would open a
+      // token-less socket on app mount, the consumer would close 4001,
+      // and reconnects would be suppressed for the rest of the session.
+      requireAuth: true,
+      onOpen: () => tellAll((member) => member.onOpen()),
+      onMessage: (event) => {
+        let message: NotificationUpdateMessage;
+        try {
+          message = JSON.parse(event.data);
+        } catch (e) {
+          console.error("[useNotificationConnection] Failed to parse:", e);
+          return;
+        }
+        if (message.type === "CONNECTED") {
+          update({ sessionId: message.session_id || null });
+        }
+        tellAll((member) => member.onMessage(message));
+      },
+    });
 
   useEffect(() => {
     if (!isOwner) return;
-    update({ isConnected, isAuthenticated, send, reconnect });
+    update({ isConnected, isAuthenticated, send, reconnect, retryIfRefused });
     if (!isConnected) update({ sessionId: null });
-  }, [isOwner, isConnected, isAuthenticated, send, reconnect]);
+  }, [isOwner, isConnected, isAuthenticated, send, reconnect, retryIfRefused]);
 
   useEffect(() => {
     if (!isConnected) return;
