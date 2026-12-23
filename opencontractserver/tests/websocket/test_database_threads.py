@@ -10,7 +10,6 @@ from urllib.parse import quote
 import psycopg2
 import pytest
 from asgiref.sync import sync_to_async
-from channels.testing import WebsocketCommunicator
 from django.db import connection
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 
@@ -22,6 +21,7 @@ from config.websocket.database_threads import (
 from config.websocket.middleware import WS_AUTH_SUBPROTOCOL
 from opencontractserver.constants.websocket import WEBSOCKET_DATABASE_THREADS
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
+from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 from opencontractserver.utils.ids import to_global_id
 
 

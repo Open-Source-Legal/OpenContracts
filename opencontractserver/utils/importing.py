@@ -40,7 +40,7 @@ def load_or_create_labels(
     user_id: int,
     labelset_obj,
     label_data_dict: Mapping[str, Mapping[str, Any]],
-    existing_labels: dict[str, AnnotationLabel] = {},
+    existing_labels: dict[str, AnnotationLabel] | None = None,
 ) -> dict[str, AnnotationLabel]:
     """
     Load existing labels or create new ones if they don't exist.
@@ -49,11 +49,16 @@ def load_or_create_labels(
         user_id (int): The ID of the user.
         labelset_obj: The LabelSet object to which labels should be added.
         label_data_dict (Dict[str, Dict]): Label data mapped by label name.
-        existing_labels (Dict[str, AnnotationLabel]): Existing labels.
+        existing_labels (Dict[str, AnnotationLabel] | None): Existing labels,
+            updated in place. Omit to start from an empty mapping.
 
     Returns:
         Dict[str, AnnotationLabel]: Updated existing labels.
     """
+    # ``is None``, not ``or {}``: a caller's empty dict must be filled in place.
+    if existing_labels is None:
+        existing_labels = {}
+
     for label_name, label_data in label_data_dict.items():
         if label_name not in existing_labels:
             logger.info(f"Creating new label: {label_name}")

@@ -125,6 +125,28 @@ class TestCoreTool(SimpleTestCase):
             },
         )
 
+    def test_default_with_custom_equality_is_not_compared(self):
+        """
+        "No default" is detected by identity, so a default whose ``__eq__``
+        matches everything, or refuses to compare, stays optional.
+        """
+
+        class EqualsEverything:
+            def __eq__(self, other):
+                return True
+
+        class RefusesComparison:
+            def __eq__(self, other):
+                raise TypeError("not comparable")
+
+        def tool_with_odd_defaults(
+            anything=EqualsEverything(), strict=RefusesComparison()
+        ):
+            """Take defaults with unusual equality."""
+
+        schema = CoreTool.from_function(tool_with_odd_defaults).parameters
+        self.assertEqual(schema["required"], [])
+
     def test_missing_docstring_fallback_description(self):
         """If a function lacks a docstring the description should fall back to a generic value."""
         tool = CoreTool.from_function(function_without_docstring)
