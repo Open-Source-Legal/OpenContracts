@@ -1,6 +1,6 @@
 """What an agent tool returns has to be something that a model can be sent."""
 
-from typing import get_type_hints
+from typing import Any, get_type_hints
 from unittest.mock import AsyncMock, patch
 
 from asgiref.sync import async_to_sync
@@ -17,6 +17,7 @@ from opencontractserver.corpuses.models import Corpus, CorpusAction
 from opencontractserver.documents.models import Document
 from opencontractserver.llms import agents
 from opencontractserver.llms.agents.pydantic_ai_agents import _build_tools_from_registry
+from opencontractserver.llms.tools.core_tools import get_corpus_description
 from opencontractserver.llms.tools.pydantic_ai_tools import PydanticAIDependencies
 from opencontractserver.llms.tools.tool_registry import (
     AVAILABLE_TOOLS,
@@ -41,10 +42,6 @@ def scripted(*calls):
     return FunctionModel(respond)
 
 
-# Still returns the new ``Document``, which an agent run cannot continue from.
-RETURNS_A_MODEL = {"update_corpus_description"}
-
-
 class DeclaredResultTests(SimpleTestCase):
     def test_every_registered_tool_declares_a_serializable_result(self):
         """Pydantic refuses to describe a Django model or an undeclared class."""
@@ -52,8 +49,6 @@ class DeclaredResultTests(SimpleTestCase):
         for tool in AVAILABLE_TOOLS:
             entry = registry.resolve(tool.name)
             if entry is None:  # Built by the agent factory, not the registry.
-                continue
-            if tool.name in RETURNS_A_MODEL:
                 continue
             with self.subTest(tool=tool.name):
                 hints = get_type_hints(entry.async_func)
@@ -146,34 +141,55 @@ class ToolRunTests(TransactionTestCase):
         self.assertEqual(told, str({"version": latest.version}))
         self.assertEqual(update("Rent is 12"), str({"version": None}))
 
-    def test_the_chat_agent_is_told_the_same_about_notes(self):
-        """It wraps these tools itself, so that the model gets fewer parameters."""
+    def chat(self, name, document=None, **arguments):
+        """The same in a chat, whose agent wraps the write tools itself."""
 
-        async def chat(name, **arguments):
+        async def run():
+            options: dict[str, Any] = {
+                "user_id": self.user.pk,
+                "skip_approval_gate": True,
+            }
             model = scripted((name, arguments))
             with patch(BUILD_MODEL, AsyncMock(return_value=model)):
-                agent = await agents.for_document(
-                    self.document.pk,
-                    self.corpus.pk,
-                    user_id=self.user.pk,
-                    skip_approval_gate=True,
-                )
+                if document is None:
+                    agent = await agents.for_corpus(self.corpus.pk, **options)
+                else:
+                    agent = await agents.for_document(
+                        document.pk, self.corpus.pk, **options
+                    )
             return (await agent.chat("Go")).content
 
-        told = async_to_sync(chat)(
-            "add_document_note", title="Rent", content="Rent is 10"
+        return async_to_sync(run)()
+
+    def test_a_chat_is_told_the_same_about_notes(self):
+        told = self.chat(
+            "add_document_note", self.document, title="Rent", content="Rent is 10"
         )
         note = Note.objects.get()
         self.assertEqual(told, str({"note_id": note.pk}))
         self.assertEqual((note.corpus, note.creator), (self.corpus, self.user))
 
-        told = async_to_sync(chat)(
-            "update_document_note", note_id=note.pk, new_content="Rent is 12"
+        told = self.chat(
+            "update_document_note",
+            self.document,
+            note_id=note.pk,
+            new_content="Rent is 12",
         )
         note.refresh_from_db()
         self.assertEqual(note.content, "Rent is 12")
         latest = note.revisions.order_by("-version").first()
         self.assertEqual(told, str({"version": latest.version}))
+
+    def test_updating_a_corpus_description_returns_its_version(self):
+        name = "update_corpus_description"
+        for version, call in enumerate((self.run_tool, self.chat), start=1):
+            with self.subTest(call=call.__name__):
+                text = f"Leases, edition {version}"
+                self.assertEqual(
+                    call(name, new_content=text), str({"version": version})
+                )
+                self.assertEqual(get_corpus_description(self.corpus.pk), text)
+                self.assertEqual(call(name, new_content=text), str({"version": None}))
 
     def test_a_document_action_adds_one_note_and_completes(self):
         action = CorpusAction.objects.create(

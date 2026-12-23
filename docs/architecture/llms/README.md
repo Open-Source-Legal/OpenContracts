@@ -1557,7 +1557,7 @@ This applies to all three agent creation sites in `pydantic_ai_agents.py`: `Pyda
 
 **All production tools MUST be async (`a`-prefixed in `core_tools.py`)**
 
-**Registered tools MUST declare a return type made of plain data.** The result is sent to the model, and a Django model instance can't be serialized. `opencontractserver/tests/test_agent_tool_results.py` checks the registered tools and lists the one exception.
+**Registered tools MUST declare a return type made of plain data.** The result is sent to the model, and a Django model instance can't be serialized. `opencontractserver/tests/test_agent_tool_results.py` checks every registered tool.
 
 `PydanticAIToolWrapper` accepts both sync and async functions, but the wrapper does **NOT** push sync callables onto a thread pool. A sync function that touches the Django ORM (e.g., `Document.objects.get(...)`) will raise `SynchronousOnlyOperation` the moment it runs inside an async agent loop.
 
@@ -2884,7 +2884,7 @@ Corpus agents (via `agents.for_corpus()`) get these **additional** tools on top 
 | Tool Name (as registered) | Short Description | Requires Approval | Source |
 |---------------------------|------------------|-------------------|--------|
 | `get_corpus_description` | Retrieve corpus markdown description | No | Wraps `aget_corpus_description` |
-| `update_corpus_description` | Update corpus description | No | Wraps `aupdate_corpus_description` |
+| `update_corpus_description` | Update corpus description | No | Wraps `aupdate_corpus_description_as_version` |
 | `list_documents` | List documents in the current corpus | No | Inline closure in `create()` |
 | `ask_document` | Ask a nested question to a per-document agent | No | Inline closure in `create()` |
 | `get_document_references` | What a document cites / what cites it (LLM names the doc) | No | Wraps `aget_document_references` |

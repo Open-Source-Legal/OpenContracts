@@ -1630,7 +1630,7 @@ class ToolFunctionRegistry:
             astart_analysis,
             astart_extract,
             asuggest_memory_update,
-            aupdate_corpus_description,
+            aupdate_corpus_description_as_version,
             aupdate_document_description,
             aupdate_document_note_as_version,
             aupdate_document_summary,
@@ -1716,7 +1716,7 @@ class ToolFunctionRegistry:
             "create_document_index": (acreate_document_index, ()),
             # Corpus tools
             "get_corpus_description": (aget_corpus_description, ()),
-            "update_corpus_description": (aupdate_corpus_description, ()),
+            "update_corpus_description": (aupdate_corpus_description_as_version, ()),
             "regenerate_corpus_icon": (
                 aregenerate_corpus_icon,
                 ("generate_corpus_icon",),
