@@ -17,7 +17,7 @@ OWNERS = {
     ("shared/user_can_mixin.py", "InstanceUserCanMixin"),
     ("shared/user_can_mixin.py", "UserCanMixin"),
     ("types/protocols.py", "PermissionedQueryManagerProtocol"),
-    ("users/models.py", "UserManager"),
+    ("users/models.py", "UserProfileManager"),
     # Typing only.
     ("corpuses/managers.py", "CorpusActionExecutionManager"),
     # A service. It adds options to the citation rules in ``links.py``.

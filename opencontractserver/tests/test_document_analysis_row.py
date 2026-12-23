@@ -151,6 +151,12 @@ class DocumentAnalysisRowTestCase(TestCase):
             other_user, self.row, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
 
+        # Reading a row takes READ on its document and on its extract, as it does
+        # in GraphQL. A grant on the row alone does not open them.
+        self.assertFalse(self.row.user_can(other_user, PermissionTypes.READ))
+        for parent in (self.document, self.extract):
+            set_permissions_for_obj_to_user(other_user, parent, [PermissionTypes.READ])
+
         self.assertTrue(self.row.user_can(other_user, PermissionTypes.READ))
         self.assertTrue(self.row.user_can(other_user, PermissionTypes.UPDATE))
         self.assertFalse(self.row.user_can(other_user, PermissionTypes.DELETE))
