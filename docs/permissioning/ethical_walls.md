@@ -115,8 +115,9 @@ condition. The expected behaviour of each surface is in
 - Replacing a document, and deleting it permanently.
 - Visitors. A restricted wall shuts them out of public content too, sitemap
   included.
-- A screened user's **own** notes, threads, private chats and chat messages
-  on the walled matter. Authorship does not reach back over the wall.
+- A screened user's **own** notes, threads, private chats, chat messages,
+  extracts, analyses, actions and feedback on the walled matter. Authorship does
+  not reach back over the wall (`ethical_walls.py::_ABOUT_A_MATTER`).
 - `@`-mention search.
 - GraphQL, MCP and agent tools, to the extent that they resolve access through
   the functions above, which the service-layer rule requires.

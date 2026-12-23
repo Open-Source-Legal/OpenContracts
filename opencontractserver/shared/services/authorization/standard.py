@@ -29,21 +29,28 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def grant_ids(model, user, *, groups=False, action=P.READ):
-    """Lazy direct or group grant IDs. An explicit None selects grants of any kind."""
+def grant_table(model, *, groups=False):
+    """The model that stores grants on ``model``. Some models have none."""
     name = model._meta.model_name
     if name is None:
         raise RuntimeError(f"Concrete manager invoked on abstract model {model}")
     kind = "group" if groups else "user"
     try:
-        table = apps.get_model(model._meta.app_label, f"{name}{kind}objectpermission")
+        return apps.get_model(model._meta.app_label, f"{name}{kind}objectpermission")
     except (LookupError, ImportError):
+        return None
+
+
+def grant_ids(model, user, *, groups=False, action=P.READ):
+    """Lazy direct or group grant IDs. An explicit None selects grants of any kind."""
+    table = grant_table(model, groups=groups)
+    if table is None:
         return []
     actor = (
         {"group_id__in": user.groups.values("pk")} if groups else {"user_id": user.pk}
     )
     if action is not None:
-        actor["permission__codename"] = f"{VERBS[action]}_{name}"
+        actor["permission__codename"] = f"{VERBS[action]}_{model._meta.model_name}"
     return table.objects.filter(**actor).values("content_object_id")
 
 

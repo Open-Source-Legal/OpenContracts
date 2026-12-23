@@ -4,36 +4,10 @@ from django.db.models import Q
 from django.utils.text import slugify
 from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
-from opencontractserver.shared.Managers import BaseVisibilityManager
+from opencontractserver.shared.Managers import PermissionManager
 from opencontractserver.shared.Models import BaseOCModel
 
 User = get_user_model()
-
-
-class AgentConfigurationQuerySet(models.QuerySet):
-    """QuerySet with permission filtering for AgentConfiguration."""
-
-    def visible_to_user(self, user, lightweight: bool = False):
-        from opencontractserver.shared.services.authorization.discovery import (
-            active_agents,
-        )
-
-        return active_agents(self, user)
-
-
-class AgentConfigurationManager(BaseVisibilityManager):
-    """Manager for AgentConfiguration with permission filtering."""
-
-    def get_queryset(self):
-        return AgentConfigurationQuerySet(self.model, using=self._db)
-
-    def visible_to_user(
-        self,
-        user=None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ):
-        return self.get_queryset().visible_to_user(user, lightweight=lightweight)
 
 
 class AgentConfiguration(BaseOCModel):
@@ -160,7 +134,7 @@ class AgentConfiguration(BaseOCModel):
         help_text="Whether this agent is active and can be used",
     )
 
-    objects = AgentConfigurationManager()  # type: ignore[misc]  # intentional manager override
+    objects = PermissionManager()  # type: ignore[misc]  # intentional manager override
 
     class Meta:
         constraints = [
@@ -251,32 +225,6 @@ class AgentConfigurationGroupObjectPermission(GroupObjectPermissionBase):
 # --------------------------------------------------------------------------- #
 
 
-class AgentActionResultQuerySet(models.QuerySet):
-    """QuerySet with permission filtering for AgentActionResult."""
-
-    def visible_to_user(self, user, lightweight: bool = False):
-        from opencontractserver.shared.services.authorization.discovery import (
-            agent_results,
-        )
-
-        return agent_results(self, user)
-
-
-class AgentActionResultManager(BaseVisibilityManager):
-    """Manager for AgentActionResult with permission filtering."""
-
-    def get_queryset(self):
-        return AgentActionResultQuerySet(self.model, using=self._db)
-
-    def visible_to_user(
-        self,
-        user=None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ):
-        return self.get_queryset().visible_to_user(user, lightweight=lightweight)
-
-
 class AgentActionResult(BaseOCModel):
     """
     Stores results from agent-based corpus actions.
@@ -364,7 +312,7 @@ class AgentActionResult(BaseOCModel):
 
     # Manager (django-stubs flags re-declaring ``objects`` as overriding a
     # class variable; intentional manager override).
-    objects = AgentActionResultManager()  # type: ignore[misc]
+    objects = PermissionManager()  # type: ignore[misc]
 
     class Meta:
         ordering = ["-started_at"]

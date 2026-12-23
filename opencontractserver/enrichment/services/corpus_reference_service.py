@@ -13,6 +13,10 @@ from opencontractserver.annotations.models import CorpusReference
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.enrichment import constants as C
+from opencontractserver.shared.services.authorization.links import (
+    citations,
+    citations_by_source,
+)
 from opencontractserver.shared.services.base import BaseService
 
 
@@ -110,85 +114,6 @@ class CorpusReferenceService(BaseService):
             )
         )
 
-    @staticmethod
-    def _build_visibility_querysets(user):
-        """The ``(visible_corpora, visible_documents)`` pair both visibility
-        filters need — built in one place so the source-side and target-side
-        filters cannot drift apart.
-
-        Materialised to plain pk lists (rather than left as lazy QuerySets):
-        each list is reused across up to four ``__in=`` positions in the
-        combined filter, and Django renders one SQL subquery per ``__in=``
-        use site of a QuerySet. Fetching the pks once here trades a single
-        list round-trip for avoiding that repeated-subquery fan-out.
-        """
-        return (
-            list(Corpus.objects.visible_to_user(user).values_list("pk", flat=True)),
-            list(Document.objects.visible_to_user(user).values_list("pk", flat=True)),
-        )
-
-    @staticmethod
-    def _source_visible_q(visible_corpora, visible_documents):
-        """``Q`` gating the reference row's parent corpus and its SOURCE
-        annotation under MIN(document_permission, corpus_permission).
-
-        Corpus READ gates the row itself. ``source_annotation`` is a
-        non-nullable FK, so every row has one; what needs the NULL-passthrough
-        guard is the source annotation's own ``document`` and ``corpus``
-        fields. A structural annotation has ``document=None``, and
-        ``Annotation.corpus`` is nullable — NULL is never a member of an
-        ``__in`` list, so without these isnull guards every
-        structural-annotation-sourced reference (including the corpus owner's
-        own) would be silently dropped.
-        """
-        visible_sets = Document.objects.filter(
-            pk__in=visible_documents,
-            structural_annotation_set__isnull=False,
-        ).values("structural_annotation_set_id")
-        return Q(corpus__in=visible_corpora) & (
-            (
-                (
-                    Q(source_annotation__document__isnull=True)
-                    & (
-                        Q(source_annotation__structural_set__isnull=True)
-                        | Q(source_annotation__structural_set_id__in=visible_sets)
-                    )
-                )
-                | Q(source_annotation__document__in=visible_documents)
-            )
-            & (
-                Q(source_annotation__corpus__isnull=True)
-                | Q(source_annotation__corpus__in=visible_corpora)
-            )
-        )
-
-    @staticmethod
-    def _target_visible_q(visible_corpora, visible_documents):
-        """``Q`` gating a reference's resolved TARGET (document / corpus /
-        annotation) under MIN(document_permission, corpus_permission).
-
-        A target whose document is public but whose corpus is private must not
-        leak its annotation FK, so the target annotation's document AND corpus
-        are both gated (NULLs passed through, as on the source side).
-        """
-        return (
-            (Q(target_document__isnull=True) | Q(target_document__in=visible_documents))
-            & (Q(target_corpus__isnull=True) | Q(target_corpus__in=visible_corpora))
-            & (
-                Q(target_annotation__isnull=True)
-                | (
-                    (
-                        Q(target_annotation__document__isnull=True)
-                        | Q(target_annotation__document__in=visible_documents)
-                    )
-                    & (
-                        Q(target_annotation__corpus__isnull=True)
-                        | Q(target_annotation__corpus__in=visible_corpora)
-                    )
-                )
-            )
-        )
-
     @classmethod
     def visible_to_user_by_source(cls, user, *, include_historical=False):
         """References whose parent corpus AND source annotation are visible.
@@ -206,10 +131,7 @@ class CorpusReferenceService(BaseService):
         GraphQL query), use :meth:`visible_to_user`, which additionally hides
         references whose target is invisible.
         """
-        visible_corpora, visible_documents = cls._build_visibility_querysets(user)
-        qs = CorpusReference.objects.filter(
-            cls._source_visible_q(visible_corpora, visible_documents)
-        )
+        qs = citations_by_source(CorpusReference.objects.all(), user)
         return qs if include_historical else cls.current_sources(qs)
 
     @classmethod
@@ -229,12 +151,7 @@ class CorpusReferenceService(BaseService):
         themselves should use :meth:`visible_to_user_by_source` instead so those
         references are not dropped before they can be degraded.
         """
-        visible_corpora, visible_documents = cls._build_visibility_querysets(user)
-        qs = CorpusReference.objects.filter(
-            cls._source_visible_q(visible_corpora, visible_documents)
-            & cls._target_visible_q(visible_corpora, visible_documents)
-        )
-        qs = qs.select_related(
+        qs = citations(CorpusReference.objects.all(), user).select_related(
             "source_annotation",
             "target_document",
             "target_corpus",

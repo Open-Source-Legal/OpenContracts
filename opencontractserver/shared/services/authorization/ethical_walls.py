@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from django.apps import apps
 from django.db.models import Model, Q, QuerySet
 from walls import barriers
 
@@ -124,13 +125,39 @@ def scope_walled(user: Any, row: Model, **lookups: str) -> bool:
     return not rows.filter(scope_fence(user, **lookups)).exists()
 
 
+# Rows that keep rights of their own (their creator, grants, a public flag) though
+# they are about a matter, and the lookups from the row to that matter.
+_ABOUT_A_MATTER = {
+    "agents.AgentActionResult": {"corpus": "corpus_action__corpus"},
+    "analyzer.Analysis": {"corpus": "analyzed_corpus"},
+    "conversations.ChatMessage": {
+        "corpus": "conversation__chat_with_corpus",
+        "document": "conversation__chat_with_document",
+    },
+    "conversations.Conversation": {
+        "corpus": "chat_with_corpus",
+        "document": "chat_with_document",
+    },
+    "corpuses.CorpusAction": {"corpus": "corpus"},
+    "corpuses.CorpusActionExecution": {"corpus": "corpus", "document": "document"},
+    "documents.DocumentAnalysisRow": {"document": "document"},
+    "extracts.Datacell": {"corpus": "extract__corpus", "document": "document"},
+    "extracts.Extract": {"corpus": "corpus"},
+    "feedback.UserFeedback": {
+        "corpus": "commented_annotation__corpus",
+        "document": "commented_annotation__document",
+    },
+}
+
+
 def register_cascades() -> None:
     """Declare which parents pass their walls on to which children.
 
     A wall around a corpus also covers the documents filed in it (current,
     undeleted paths), so screening someone from a matter screens them from
     its documents without listing each one. Everything keyed off document or
-    corpus READ (annotations, notes, threads) follows from that.
+    corpus READ (annotations, notes, threads) follows from that. What people
+    made about the matter with rights of its own is listed above.
     """
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document, DocumentPath
@@ -145,3 +172,9 @@ def register_cascades() -> None:
         )
 
     barriers.register_cascade(Document, Corpus, via=documents_in)
+    parents: dict[str, type[Model]] = {"corpus": Corpus, "document": Document}
+    for label, lookups in _ABOUT_A_MATTER.items():
+        for parent, lookup in lookups.items():
+            barriers.register_cascade(
+                apps.get_model(label), parents[parent], via=lookup
+            )

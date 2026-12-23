@@ -4,7 +4,7 @@ import logging
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from django.contrib.auth.models import AbstractBaseUser, AnonymousUser
+from django.contrib.auth.models import AbstractBaseUser
 from django.db import IntegrityError
 from django.db.models import Manager, Model, Prefetch, Q, QuerySet
 
@@ -21,7 +21,6 @@ from opencontractserver.shared.QuerySets import (
     UserFeedbackQuerySet,
 )
 from opencontractserver.shared.user_can_mixin import UserCanMixin
-from opencontractserver.types.enums import PermissionTypes as _PermissionTypes
 
 # Re-exported so callers receiving "a permissioned manager" can annotate
 # against ``PermissionedQueryManagerProtocol`` instead of any concrete
@@ -33,7 +32,6 @@ from opencontractserver.types.protocols import (  # noqa: F401
 
 if TYPE_CHECKING:
     from opencontractserver.documents.models import Document
-    from opencontractserver.users.models import User as UserModel
 
 logger = logging.getLogger(__name__)
 
@@ -107,23 +105,11 @@ _ModelT = TypeVar("_ModelT", bound=Model)
 
 class BaseVisibilityManager(UserCanMixin, Manager[_ModelT, QuerySet[Any, Any]]):
     """
-    Base manager that implements the standard visibility logic for non-annotations and non-relationships .
+    A manager whose lists (``visible_to_user``) and checks (``user_can``) follow
+    the model's access policy.
 
-    This manager provides a secure default implementation of visible_to_user that:
-    1. For anonymous users: only public objects
-    2. For authenticated users (superusers included — scoped admin access,
-       2026-05, no blanket bypass): public objects, objects they created, or
-       objects explicitly shared with them
-
-    This is the SECURE fallback logic that should be used by all models that don't have
-    more specific permission requirements.
-
-    ``user_can(user, instance, permission)`` is provided by ``UserCanMixin``
-    and mirrors ``visible_to_user`` semantics: for READ, it returns the same
-    boolean as ``self.visible_to_user(user).filter(pk=instance.pk).exists()``.
-    Per-model subclasses SHOULD override and add model-specific rules (e.g.
-    structural read-only, annotation privacy) before delegating back to
-    ``can_access`` for the default branch.
+    The rules are not here. ``shared/services/authorization/policies.py`` says
+    for every model which rule decides, and answers both questions with it.
     """
 
     def visible_to_user(
@@ -133,145 +119,27 @@ class BaseVisibilityManager(UserCanMixin, Manager[_ModelT, QuerySet[Any, Any]]):
         with_doc_label_annotations: bool = False,
     ) -> QuerySet:
         """
-        Returns queryset filtered to only objects visible to the user.
+        The rows ``user`` may read. ``None`` is a visitor.
 
-        Visibility rules:
-        - Superusers are computed like any other user (no blanket bypass —
-          scoped admin access, 2026-05)
-        - Anonymous users see only public objects
-        - Authenticated users see: public objects, objects they created, or
-          objects with an explicit object-permission READ grant (user- or group-level)
-
-        Args:
-            user: The requesting user (None treated as anonymous).
-            lightweight: If True, skip heavy prefetch_related lookups for
-                Document queries (doc_annotations, rows, relationships,
-                notes). Useful for queries that only need basic fields
-                like id, title, slug, icon, fileType, creator.
+        ``lightweight`` and ``with_doc_label_annotations`` choose what to load
+        along with documents (see ``DocumentManager``). Other models accept and
+        ignore them, so that callers need not know which model they have.
         """
+        from opencontractserver.shared.services.authorization.policies import visible
 
-        from opencontractserver.shared.services.authorization.standard import readable
-
-        queryset = self.get_queryset().filter(readable(self.model, user))
-        if user is None or user.is_anonymous:
-            return queryset
-        if self.model._meta.model_name == "corpus":
-            queryset = queryset.select_related("creator", "label_set", "user_lock")
-        elif self.model._meta.model_name == "document":
-            queryset = _apply_document_prefetches(
-                queryset,
-                user,
-                lightweight,
-                with_doc_label_annotations=with_doc_label_annotations,
-            )
-        return queryset.distinct()
+        return visible(self.get_queryset(), user)
 
 
 class PermissionManager(BaseVisibilityManager):
-    """
-    Manager that uses PermissionQuerySet which has its own visible_to_user implementation.
-    Inherits from BaseVisibilityManager but overrides to use PermissionQuerySet's version.
-    """
+    """Also offers ``visible_to_user`` on its querysets and related managers."""
 
     def get_queryset(self) -> PermissionQuerySet:
         return PermissionQuerySet(self.model, using=self._db)
-
-    def visible_to_user(
-        self,
-        user: Any = None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ) -> PermissionQuerySet:
-        """
-        Returns queryset filtered by user permission via PermissionQuerySet.
-        This overrides BaseVisibilityManager's implementation to use
-        PermissionQuerySet's simpler visible_to_user logic.
-
-        ``lightweight`` and ``with_doc_label_annotations`` are accepted for
-        signature parity with ``BaseVisibilityManager`` but have no effect
-        here — ``PermissionQuerySet`` only filters on creator / public.
-
-        Note: this override returns before reaching ``super().visible_to_user``;
-        ``PermissionQuerySet.visible_to_user`` encodes the full filter
-        (superusers are computed like any other user — scoped admin access,
-        2026-05).
-        """
-        if user is None:
-            user = AnonymousUser()
-        return self.get_queryset().visible_to_user(user)
 
 
 class UserFeedbackManager(BaseVisibilityManager):
     def get_queryset(self) -> UserFeedbackQuerySet:
         return UserFeedbackQuerySet(self.model, using=self._db)
-
-    def visible_to_user(
-        self,
-        user: Any = None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ) -> QuerySet:
-        """
-        Delegate to the queryset's visible_to_user method.
-
-        ``lightweight`` and ``with_doc_label_annotations`` are accepted for
-        signature parity with ``BaseVisibilityManager`` but have no effect
-        on UserFeedback (no heavy prefetches involved).
-        """
-        if user is None:
-            user = AnonymousUser()
-        return self.get_queryset().visible_to_user(user)
-
-    def user_can(
-        self,
-        user: int | str | UserModel | AnonymousUser | None,
-        instance: Model,
-        permission: _PermissionTypes,
-        *,
-        include_group_permissions: bool = True,
-        request: Any = None,
-    ) -> bool:
-        """Single-object authorization check for ``UserFeedback``.
-
-        Feedback inherits READ visibility from the annotation it
-        comments on: ``user`` can READ a feedback row when they can
-        READ the commented annotation (per
-        ``Annotation.objects.visible_to_user``), in addition to the
-        default creator / ``is_public`` / object-permission branches on the
-        feedback row itself. Non-READ permissions do NOT inherit from
-        the annotation — write access is creator or explicit object-permission
-        grant on the feedback row only.
-
-        Mirrors ``UserFeedbackQuerySet.visible_to_user``
-        (``shared/QuerySets.py``) so the Phase A invariant holds:
-        a row included by ``visible_to_user(u)`` always answers True
-        for ``user_can(u, READ)``.
-
-        Performance note: the inherited-visibility gate uses a targeted
-        ``Annotation.objects.visible_to_user(user).filter(pk=commented_annotation_id).exists()``
-        lookup keyed on the FK id rather than dereferencing
-        ``instance.commented_annotation`` (the descriptor would trigger
-        a DB round-trip per call when not prefetched).
-        """
-        from opencontractserver.annotations.models import Annotation
-        from opencontractserver.types.enums import PermissionTypes
-
-        if permission == PermissionTypes.READ:
-            commented_id = getattr(instance, "commented_annotation_id", None)
-            if (
-                commented_id
-                and Annotation.objects.visible_to_user(user)
-                .filter(pk=commented_id)
-                .exists()
-            ):
-                return True
-        return super().user_can(
-            user,
-            instance,
-            permission,
-            include_group_permissions=include_group_permissions,
-            request=request,
-        )
 
     def get_or_none(self, *args: Any, **kwargs: Any) -> Any | None:
         model_cls: Any = cast(Any, self.model)
@@ -493,29 +361,6 @@ class AnnotationManager(PermissionManager.from_queryset(AnnotationQuerySet)):  #
             query_vector, embedder_path, top_k
         )
 
-    def user_can(
-        self,
-        user: int | str | UserModel | AnonymousUser | None,
-        instance: Model,
-        permission: _PermissionTypes,
-        *,
-        include_group_permissions: bool = True,
-        request: Any = None,
-    ) -> bool:
-        from opencontractserver.shared.services.authorization.annotations import (
-            can_access_row,
-        )
-
-        return can_access_row(
-            self,
-            user,
-            instance,
-            permission,
-            relationship=False,
-            include_group_permissions=include_group_permissions,
-            request=request,
-        )
-
 
 # Same ``from_queryset`` dynamic-base-class rationale as ``AnnotationManager``
 # above — the runtime-synthesised base class isn't visible to mypy.
@@ -539,79 +384,6 @@ class NoteManager(PermissionManager.from_queryset(NoteQuerySet)):  # type: ignor
         """
         return self.get_queryset().search_by_embedding(
             query_vector, embedder_path, top_k
-        )
-
-    def user_can(
-        self,
-        user: int | str | UserModel | AnonymousUser | None,
-        instance: Model,
-        permission: _PermissionTypes,
-        *,
-        include_group_permissions: bool = True,
-        request: Any = None,
-    ) -> bool:
-        from opencontractserver.shared.services.authorization.annotations import (
-            can_access_note,
-        )
-
-        return can_access_note(
-            user,
-            instance,
-            permission,
-            include_group_permissions=include_group_permissions,
-            request=request,
-        )
-
-
-class RelationshipManager(BaseVisibilityManager):
-    """Visibility manager for the ``Relationship`` model.
-
-    Relationships don't have their own permission model — they inherit
-    visibility from their linked document and corpus. ``BaseVisibilityManager``
-    already handles the creator/public/explicit-permission base case; we
-    layer on the same DocumentPath-aware filter used for annotations so
-    that relationships pointing at a doc currently in the trash for a
-    corpus stop appearing in user-facing queries. The data is preserved
-    so that "Restore from trash" still works.
-    """
-
-    def visible_to_user(
-        self,
-        user: Any = None,
-        lightweight: bool = False,
-        # ``with_doc_label_annotations`` is part of ``BaseVisibilityManager``'s
-        # signature and is meaningless for Relationship (it only affects
-        # annotation-label prefetches). Accepted purely for compatibility with
-        # the parent manager so callers can use a uniform call shape.
-        with_doc_label_annotations: bool = False,
-    ) -> QuerySet:
-        from opencontractserver.shared.services.authorization.annotations import (
-            browse_relationships,
-        )
-
-        return browse_relationships(self.get_queryset(), user)
-
-    def user_can(
-        self,
-        user: int | str | UserModel | AnonymousUser | None,
-        instance: Model,
-        permission: _PermissionTypes,
-        *,
-        include_group_permissions: bool = True,
-        request: Any = None,
-    ) -> bool:
-        from opencontractserver.shared.services.authorization.annotations import (
-            can_access_row,
-        )
-
-        return can_access_row(
-            self,
-            user,
-            instance,
-            permission,
-            relationship=True,
-            include_group_permissions=include_group_permissions,
-            request=request,
         )
 
 

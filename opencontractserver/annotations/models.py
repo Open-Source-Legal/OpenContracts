@@ -41,7 +41,6 @@ from opencontractserver.shared.Managers import (
     AnnotationManager,
     EmbeddingManager,
     NoteManager,
-    RelationshipManager,
 )
 from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
@@ -224,8 +223,6 @@ class Relationship(BaseOCModel, HasEmbeddingMixin):
     routes ``add_embedding(...)`` through ``Embedding.objects.store_embedding``
     keyed on ``relationship_id=self.pk``.
     """
-
-    objects = RelationshipManager()  # type: ignore[misc]
 
     def get_embedding_reference_kwargs(self) -> dict[str, Any]:
         """Wire the polymorphic ``Embedding.relationship`` FK to this row."""

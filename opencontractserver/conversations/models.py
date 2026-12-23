@@ -1,8 +1,7 @@
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import django
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
 from django.db import models
 from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
@@ -16,9 +15,7 @@ from opencontractserver.shared.fields import NullableJSONField
 from opencontractserver.shared.Managers import BaseVisibilityManager
 from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
-
-if TYPE_CHECKING:
-    from opencontractserver.users.models import User as UserModel
+from opencontractserver.shared.QuerySets import PermissionQuerySet
 
 User = get_user_model()
 
@@ -71,76 +68,16 @@ class AgentTypeChoices(models.TextChoices):
     CORPUS_AGENT = "corpus_agent", "Corpus Agent"
 
 
-# Custom QuerySet for soft delete functionality
-class SoftDeleteQuerySet(models.QuerySet):
-    """
-    QuerySet that filters soft-deleted objects and implements user visibility.
-    """
-
-    def visible_to_user(self, user=None):
-        """
-        Returns queryset filtered to objects visible to the user.
-        Maintains soft-delete filtering from the base queryset.
-        """
-        from django.apps import apps
-        from django.db.models import Q
-
-        # Handle None user as anonymous
-        if user is None:
-            user = AnonymousUser()
-
-        # Start with current queryset (already has soft-delete filtering)
-        queryset = self
-
-        # Superusers are computed like any other user (scoped admin access, 2026-05) — no blanket bypass.
-
-        # Anonymous users only see public items
-        if user.is_anonymous:
-            return queryset.filter(is_public=True)
-
-        # Authenticated users: public, created by them, or explicitly shared
-        model_name = self.model._meta.model_name
-        app_label = self.model._meta.app_label
-
-        try:
-            permission_model_name = f"{model_name}userobjectpermission"
-            permission_model_type = apps.get_model(app_label, permission_model_name)
-            permitted_ids = permission_model_type.objects.filter(
-                permission__codename=f"read_{model_name}", user_id=user.id
-            ).values_list("content_object_id", flat=True)
-
-            return queryset.filter(
-                Q(creator_id=user.id) | Q(is_public=True) | Q(id__in=permitted_ids)
-            )
-        except LookupError:
-            # Fallback if permission model doesn't exist
-            return queryset.filter(Q(creator_id=user.id) | Q(is_public=True))
-
-
 # QuerySets with vector search support
-class ConversationQuerySet(SoftDeleteQuerySet):
+class ConversationQuerySet(PermissionQuerySet):
     """
     QuerySet for Conversation model with vector search capabilities.
-    Combines soft-delete filtering with vector similarity search.
-
-    Implements bifurcated visibility based on conversation_type:
-    - CHAT: Restrictive (creator + explicit permissions + public)
-    - THREAD: Context-based (inherits visibility from corpus/document)
     """
 
     from opencontractserver.shared.mixins import VectorSearchViaEmbeddingMixin
 
     # Use the VectorSearchViaEmbeddingMixin directly within the class
     EMBEDDING_RELATED_NAME = "embedding_set"
-
-    def visible_to_user(
-        self, user: "UserModel | AnonymousUser | None" = None
-    ) -> "ConversationQuerySet":
-        from opencontractserver.shared.services.authorization.discussions import (
-            conversations,
-        )
-
-        return conversations(self, user)
 
     def search_by_embedding(
         self,
@@ -184,25 +121,12 @@ class ConversationQuerySet(SoftDeleteQuerySet):
         )[:top_k]
 
 
-class ChatMessageQuerySet(SoftDeleteQuerySet):
+class ChatMessageQuerySet(PermissionQuerySet):
     """
     QuerySet for ChatMessage model with vector search capabilities.
-    Combines soft-delete filtering with vector similarity search.
-
-    Messages inherit the conversation's visibility. Message authors and
-    explicit READ grantees may also read an individual message.
     """
 
     EMBEDDING_RELATED_NAME = "embedding_set"
-
-    def visible_to_user(
-        self, user: "UserModel | AnonymousUser | None" = None
-    ) -> "ChatMessageQuerySet":
-        from opencontractserver.shared.services.authorization.discussions import (
-            messages,
-        )
-
-        return messages(self, user)
 
     def search_by_embedding(
         self,
@@ -246,95 +170,18 @@ class ChatMessageQuerySet(SoftDeleteQuerySet):
         )[:top_k]
 
 
-# Custom manager for soft delete functionality
 class SoftDeleteManager(BaseVisibilityManager):
-    """
-    Manager that combines visibility filtering with soft-delete filtering.
-    Filters out soft-deleted objects by default while respecting user permissions.
-    Use Model.all_objects to access soft-deleted objects.
+    """Leaves deleted rows out. ``Model.all_objects`` has them."""
 
-    Inherits from BaseVisibilityManager to provide the visible_to_user() method
-    required by GraphQL queries.
-    """
+    queryset_class: type[models.QuerySet]
 
     def get_queryset(self):
-        # Return our custom queryset, filtered for non-deleted objects
-        return SoftDeleteQuerySet(self.model, using=self._db).filter(
-            deleted_at__isnull=True
-        )
-
-    def visible_to_user(
-        self,
-        user=None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ):
-        """
-        Override to apply soft-delete filtering on top of visibility filtering.
-
-        ``lightweight`` and ``with_doc_label_annotations`` are forwarded to
-        ``BaseVisibilityManager`` for signature parity but have no effect on
-        soft-deleted models (no heavy prefetches involved).
-        """
-        # Get the visibility-filtered queryset from parent
-        queryset = super().visible_to_user(
-            user,
-            lightweight=lightweight,
-            with_doc_label_annotations=with_doc_label_annotations,
-        )
-        # Then filter out soft-deleted objects
-        return queryset.filter(deleted_at__isnull=True)
+        rows = self.queryset_class(self.model, using=self._db)
+        return rows.filter(deleted_at__isnull=True)
 
 
-# Specialized managers for Conversation and ChatMessage with vector search support
-class DiscussionManager(SoftDeleteManager):
-    """Use the list policy for READ and direct grants for writes."""
-
-    def user_can(
-        self,
-        user,
-        instance,
-        permission,
-        *,
-        include_group_permissions=True,
-        request=None,
-    ):
-        from opencontractserver.types.enums import PermissionTypes
-
-        if permission == PermissionTypes.READ:
-            return self.visible_to_user(user).filter(pk=instance.pk).exists()
-        return super().user_can(
-            user,
-            instance,
-            permission,
-            include_group_permissions=include_group_permissions,
-            request=request,
-        )
-
-
-class ConversationManager(DiscussionManager):
-    """Manager for Conversation model that uses ConversationQuerySet."""
-
-    def get_queryset(self):
-        return ConversationQuerySet(self.model, using=self._db).filter(
-            deleted_at__isnull=True
-        )
-
-    def visible_to_user(
-        self,
-        user=None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ):
-        """
-        Delegate to the queryset's visible_to_user method.
-        This ensures the custom visibility logic in ConversationQuerySet is used.
-
-        ``lightweight`` and ``with_doc_label_annotations`` are accepted for
-        signature parity with ``BaseVisibilityManager`` but unused — the
-        underlying queryset has no heavy prefetches.
-        """
-        return self.get_queryset().visible_to_user(user)
+class ConversationManager(SoftDeleteManager):
+    queryset_class = ConversationQuerySet
 
     def search_by_embedding(self, query_vector, embedder_path, top_k=10):
         """
@@ -346,29 +193,8 @@ class ConversationManager(DiscussionManager):
         )
 
 
-class ChatMessageManager(DiscussionManager):
-    """Manager for ChatMessage model that uses ChatMessageQuerySet."""
-
-    def get_queryset(self):
-        return ChatMessageQuerySet(self.model, using=self._db).filter(
-            deleted_at__isnull=True
-        )
-
-    def visible_to_user(
-        self,
-        user=None,
-        lightweight: bool = False,
-        with_doc_label_annotations: bool = False,
-    ):
-        """
-        Delegate to the queryset's visible_to_user method.
-        This ensures the custom visibility logic in ChatMessageQuerySet is used.
-
-        ``lightweight`` and ``with_doc_label_annotations`` are accepted for
-        signature parity with ``BaseVisibilityManager`` but unused — the
-        underlying queryset has no heavy prefetches.
-        """
-        return self.get_queryset().visible_to_user(user)
+class ChatMessageManager(SoftDeleteManager):
+    queryset_class = ChatMessageQuerySet
 
     def search_by_embedding(self, query_vector, embedder_path, top_k=10):
         """

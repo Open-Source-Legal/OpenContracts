@@ -1,0 +1,139 @@
+"""Say why someone may or may not do something, in words an administrator can use.
+
+The answer is always the one ``user_can`` gives. The reasons are looked up again
+for people to read, so nothing may be decided with them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from walls import barriers
+
+from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
+from opencontractserver.types.enums import PermissionTypes as P
+
+from .actions import ALL, CRUD, VERBS
+from .labels import is_shown_by_public_corpus
+from .policies import can, policy_for
+from .standard import grant_table
+
+
+@dataclass(frozen=True)
+class Explanation:
+    """One answer, the rule behind it, and the answers it was made of."""
+
+    allowed: bool
+    question: str
+    rule: str
+    reasons: tuple[str, ...] = ()
+    parents: tuple[tuple[str, Explanation], ...] = ()
+
+    def lines(self, label: str = "", depth: int = 0) -> list[str]:
+        pad = "  " * depth
+        answer = "yes" if self.allowed else "no"
+        prefix = f"{label}: " if label else ""
+        found = [f"{pad}{prefix}{self.question} {answer}"]
+        found.append(f"{pad}  rule: {self.rule}")
+        found += [f"{pad}  {reason}" for reason in self.reasons]
+        for name, parent in self.parents:
+            found += parent.lines(name, depth + 1)
+        return found
+
+    def __str__(self) -> str:
+        return "\n".join(self.lines())
+
+
+def _needed(action):
+    if action == P.ALL:
+        return ALL
+    if action == P.CRUD:
+        return CRUD
+    return {P.UPDATE if action == P.EDIT else action}
+
+
+def _walls(user, row, action) -> list[str]:
+    """The walls in the way. Only for administrators: a wall is itself a secret."""
+    names = {
+        wall.name
+        for needed in _needed(action)
+        if needed in VERBS
+        for wall in barriers.walls_between(
+            user, row, f"{VERBS[needed]}_{row._meta.model_name}"
+        )
+    }
+    return sorted(names)
+
+
+def _grants(user, row) -> dict[str, set[P]]:
+    """What ``user`` was granted on ``row`` itself, by how they got it."""
+    found: dict[str, set[P]] = {}
+    by_codename = {f"{verb}_{row._meta.model_name}": a for a, verb in VERBS.items()}
+    for groups in (False, True):
+        table = grant_table(type(row), groups=groups)
+        if table is None:
+            continue
+        holder = {"group__in": user.groups.all()} if groups else {"user": user}
+        rows = table.objects.filter(content_object=row, **holder)
+        fields = (
+            ("group__name", "permission__codename")
+            if groups
+            else (
+                "user__pk",
+                "permission__codename",
+            )
+        )
+        for name, codename in rows.values_list(*fields):
+            if codename in by_codename:
+                source = f'the group "{name}"' if groups else "a direct grant"
+                found.setdefault(source, set()).add(by_codename[codename])
+    return found
+
+
+def _own_rights(user, row, action) -> list[str]:
+    """Which of the row's own rights apply: public flag, creator, grants."""
+    reasons = []
+    needed = set(_needed(action))
+    if P.READ in needed and getattr(row, "is_public", False):
+        reasons.append("it is public, which gives READ")
+        needed.discard(P.READ)
+    elif P.READ in needed and is_shown_by_public_corpus(user, row):
+        reasons.append("a public corpus shows it, which gives READ")
+        needed.discard(P.READ)
+    if not user.is_authenticated:
+        return reasons or ["visitors only see what is public"]
+    if getattr(row, "creator_id", None) == user.pk:
+        return [*reasons, "the user created it, which gives every right"]
+    for source, held in sorted(_grants(user, row).items()):
+        names = ", ".join(sorted(action.value for action in held))
+        reasons.append(f"{source} gives {names}")
+        needed -= held
+    if needed:
+        names = ", ".join(sorted(action.value for action in needed))
+        reasons.append(f"nothing on the row itself gives {names}")
+    return reasons
+
+
+def explain_access(user: Any, row: Any, action: P) -> Explanation:
+    """Whether ``user`` may do ``action`` to ``row``, and which rule says so."""
+    policy = policy_for(type(row))
+    actor = resolve_user_for_user_can(user)
+    who = "nobody" if actor is None else actor.get_username() or "a visitor"
+    question = f"may {who} {action.value} {row._meta.label} {row.pk}?"
+    if actor is None:
+        return Explanation(False, question, policy.rule, ("no such account",))
+
+    reasons = [
+        f'the wall "{name}" is in the way' for name in _walls(actor, row, action)
+    ]
+    if policy.own_rights:
+        reasons += _own_rights(actor, row, action)
+    parents = []
+    for name in policy.parents:
+        parent = getattr(row, name, None)
+        if parent is not None:
+            parents.append((name, explain_access(actor, parent, action)))
+    return Explanation(
+        can(actor, row, action), question, policy.rule, tuple(reasons), tuple(parents)
+    )

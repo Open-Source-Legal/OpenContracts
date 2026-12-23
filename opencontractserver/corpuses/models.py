@@ -1930,17 +1930,8 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
     Hierarchical folder structure within a corpus for organizing documents.
     Uses TreeNode for efficient tree operations via CTEs.
 
-    Inherits ``InstanceUserCanMixin`` solely to keep the surface signature
-    consistent with peer models — the real authorization always delegates
-    to the parent corpus (see overridden ``user_can`` below).
-
-    Per-folder object-permission rows are not allocated for ``CorpusFolder``;
-    permissions are inherited from the parent ``Corpus``. The override on
-    ``user_can`` enforces that delegation structurally so callers that
-    type ``folder.user_can(user, perm)`` with plausible intent cannot
-    silently get a wrong answer from the default folder-row check (which
-    would return ``False`` for a shared reader because the folder has no
-    object-permission rows).
+    A folder has no permissions of its own. Its corpus decides (see
+    ``shared/services/authorization/policies.py``).
     """
 
     # Basic fields
@@ -2035,36 +2026,6 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
         for tag in self.tags:
             if not isinstance(tag, str):
                 raise ValidationError({"tags": "Each tag must be a string"})
-
-    def user_can(
-        self,
-        user: Any,
-        permission: Any,
-        *,
-        include_group_permissions: bool = True,
-        request: Any = None,
-    ) -> bool:
-        """Authorize against the parent corpus rather than the folder row.
-
-        ``CorpusFolder`` does not maintain its own object-permission object-permission
-        rows — sharing is inherited from the parent ``Corpus``. Calling the
-        default ``InstanceUserCanMixin.user_can`` against a folder would
-        check object-permission grants on the folder row, which never exist, so a
-        shared reader would receive a silent ``False``. Delegate to
-        ``self.corpus.user_can(user, perm)`` to keep the answer consistent
-        with the rest of the permissioning surface (the corpus services
-        and every call site already go through the corpus).
-
-        ``request`` is threaded through unchanged so the request-scoped
-        ``PermissionQueryOptimizer`` (issue #1640) can cache across
-        repeated folder visibility checks in a single request.
-        """
-        return self.corpus.user_can(
-            user,
-            permission,
-            include_group_permissions=include_group_permissions,
-            request=request,
-        )
 
     def get_path(self) -> str:
         """Get full path from root to this folder."""

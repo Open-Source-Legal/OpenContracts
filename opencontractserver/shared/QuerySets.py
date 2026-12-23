@@ -1,7 +1,7 @@
 import hashlib
 from collections.abc import Iterator
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from django.db import models
 from django.db.models.sql import Query
@@ -184,16 +184,11 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
         return self.filter(creator=creator)
 
     def visible_to_user(self, user: Any) -> "PermissionedTreeQuerySet":
-        """Apply ordinary READ before adding the tree traversal columns."""
-        from opencontractserver.shared.services.authorization.standard import (
-            readable_tree,
-        )
+        """Apply the access policy before adding the tree traversal columns."""
+        from opencontractserver.shared.services.authorization.policies import visible
 
-        queryset = self.filter(readable_tree(self.model, user)).distinct()
-
-        # Apply model-specific optimizations
-        model_name = self.model._meta.model_name
-        if model_name == "corpus":
+        queryset = visible(self, user)
+        if self.model._meta.model_name == "corpus":
             queryset = queryset.select_related(
                 "creator",
                 "label_set",
@@ -222,7 +217,15 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
         return super().with_tree_fields(tree_fields)
 
 
-class UserFeedbackQuerySet(models.QuerySet):
+class PermissionQuerySet(models.QuerySet):
+    def visible_to_user(self, user: Any = None) -> "PermissionQuerySet":
+        """The rows ``user`` may read, by the model's access policy."""
+        from opencontractserver.shared.services.authorization.policies import visible
+
+        return visible(self, user)
+
+
+class UserFeedbackQuerySet(PermissionQuerySet):
     def approved(self) -> "UserFeedbackQuerySet":
         return self.filter(approved=True)
 
@@ -242,22 +245,6 @@ class UserFeedbackQuerySet(models.QuerySet):
     def by_creator(self, creator: Any) -> "UserFeedbackQuerySet":
         return self.filter(creator=creator)
 
-    def visible_to_user(self, user: Any) -> "UserFeedbackQuerySet":
-        from opencontractserver.shared.services.authorization.annotations import (
-            readable_feedback,
-        )
-
-        return self.filter(readable_feedback(self.model, user)).distinct()
-
-
-class PermissionQuerySet(models.QuerySet):
-    def visible_to_user(
-        self, user: Any, perm: Optional[str] = None
-    ) -> "PermissionQuerySet":
-        from opencontractserver.shared.services.authorization.standard import readable
-
-        return self.filter(readable(self.model, user)).distinct()
-
 
 class DocumentQuerySet(PermissionQuerySet, VectorSearchViaEmbeddingMixin):
     """
@@ -275,15 +262,6 @@ class AnnotationQuerySet(PermissionQuerySet, VectorSearchViaEmbeddingMixin):
     CTE support: django-cte 3.0+ provides the standalone with_cte() function
     that works on any queryset, so CTEQuerySet inheritance is no longer needed.
     """
-
-    def visible_to_user(
-        self, user: Any, perm: Optional[str] = None
-    ) -> "AnnotationQuerySet":
-        from opencontractserver.shared.services.authorization.annotations import (
-            browse_annotations,
-        )
-
-        return browse_annotations(self, user)
 
     def with_cached_count(self) -> "CachedCountAnnotationQuerySet":
         """Return a clone whose ``.count()`` is cached (issue #1908).
@@ -323,11 +301,4 @@ class CachedCountAnnotationQuerySet(CachedCountQuerySetMixin, AnnotationQuerySet
 
 
 class NoteQuerySet(PermissionQuerySet, VectorSearchViaEmbeddingMixin):
-    """Notes inherit parent access with an independent author exception."""
-
-    def visible_to_user(self, user: Any, perm: Optional[str] = None) -> "NoteQuerySet":
-        from opencontractserver.shared.services.authorization.annotations import (
-            readable_notes,
-        )
-
-        return self.filter(readable_notes(user)).distinct()
+    """Notes with permission filtering and vector-based search."""
