@@ -32,7 +32,6 @@ def get_permissions_for_user_on_model_in_app(
     from django.contrib.contenttypes.models import ContentType
 
     this_model_permission_id_map: dict[int, str] = {}
-    this_user_group_ids: list[int] = []
     permissions_annotated_for_models: list[str] = []
     can_publish = False
 
@@ -50,10 +49,6 @@ def get_permissions_for_user_on_model_in_app(
                 can_publish = True
 
             model_type = ContentType.objects.get(app_label=app_name, model=model_name)
-
-            this_user_group_ids = list(user.groups.all().values_list("id", flat=True))
-            # logger.info(f"get_user_model_permissions_from_info_and_model() - "
-            #             f"this_user_group_ids: {this_user_group_ids}")
 
             # perms_objs = Permission.objects.filter(content_type_id=model_type.id)
             # logger.info(f"get_user_model_permissions_from_info_and_model - perms_objs: {perms_objs}")
@@ -80,7 +75,6 @@ def get_permissions_for_user_on_model_in_app(
 
     return {
         "permissions_annotated_for_models": permissions_annotated_for_models,
-        "this_user_group_ids": this_user_group_ids,
         "this_model_permission_id_map": this_model_permission_id_map,
         "can_publish": can_publish,
     }
