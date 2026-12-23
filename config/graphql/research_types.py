@@ -46,6 +46,7 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.filters import AnnotationFilter
 from opencontractserver.research.models import ResearchReport
+from opencontractserver.research.services.research_reports import ResearchReportService
 from opencontractserver.shared.services.authorization.roles import is_creator
 
 
@@ -85,7 +86,8 @@ def _resolve_ResearchReportType_full_source_annotation_list(root, info, **kwargs
 
     Port of ResearchReportType.resolve_full_source_annotation_list
     """
-    return root.source_annotations.all()
+    annotations, _ = ResearchReportService.readable_sources(root, info.context.user)
+    return annotations
 
 
 def _resolve_ResearchReportType_full_source_document_list(root, info, **kwargs):
@@ -93,7 +95,8 @@ def _resolve_ResearchReportType_full_source_document_list(root, info, **kwargs):
 
     Port of ResearchReportType.resolve_full_source_document_list
     """
-    return root.source_documents.all()
+    _, documents = ResearchReportService.readable_sources(root, info.context.user)
+    return documents
 
 
 @strawberry.type(

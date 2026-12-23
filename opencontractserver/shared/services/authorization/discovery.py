@@ -1,7 +1,9 @@
 """Special discovery rules. These scopes never confer mutation rights."""
 
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
+
+from opencontractserver.shared.db_utils import without_tree_walk
 
 
 def for_recipient(rows, user):
@@ -18,27 +20,41 @@ def personal_reports(rows, user):
     A report repeats passages and titles, in its text and in the agent's notes,
     so it closes as a whole. It needs READ on its corpus and on every corpus the
     run searched, no wall around a document it cites, and access to any private
-    analysis or extract that a cited annotation came from. What the run searched
-    and cited is recorded while it works (``ResearchReportService``), and stays
-    recorded when a source is trashed or deleted.
+    analysis or extract that a cited annotation came from. The run records these
+    as it works, and ``ResearchReportService.keep_closed`` covers deletion.
     """
-    from opencontractserver.annotations.models import Annotation
+    from opencontractserver.analyzer.models import Analysis
     from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+    from opencontractserver.extracts.models import Extract
 
-    from .ethical_walls import scope_fence
-    from .sources import source_visible
+    from .ethical_walls import walled_rows
+    from .sources import visible_analyses_for, visible_extracts_for
     from .standard import readable_rows
 
     if not getattr(user, "is_authenticated", False):
         return rows.none()
+
+    def hidden(model, readable):
+        return without_tree_walk(
+            model._base_manager.exclude(pk__in=readable.values("pk"))
+        )
+
     corpuses = readable_rows(Corpus, user)
-    cited = Annotation.objects.filter(cited_in_research_reports=OuterRef("pk"))
+    out_of_reach = {
+        "searched_corpus_ids": hidden(Corpus, corpuses),
+        "cited_document_ids": walled_rows(Document, user),
+        "cited_analysis_ids": hidden(Analysis, visible_analyses_for(user)),
+        "cited_extract_ids": hidden(Extract, visible_extracts_for(user)),
+    }
     return rows.filter(
-        scope_fence(user, document="source_documents"),
-        ~Exists(cited.exclude(source_visible(user))),
+        *(
+            ~Q(**{f"{field}__overlap": ArraySubquery(sources.values("pk"))})
+            for field, sources in out_of_reach.items()
+        ),
         creator=user,
         corpus__in=corpuses,
-        searched_corpus_ids__contained_by=ArraySubquery(corpuses.values("pk")),
+        sources_withdrawn=False,
     )
 
 

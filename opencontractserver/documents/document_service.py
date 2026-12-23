@@ -331,9 +331,11 @@ class DocumentService:
         Each one takes what deleting a single document takes: READ, DELETE and
         no lock held by someone else. An ethical wall or a legal hold overrides
         authorship and grants alike. A document filed in a corpus, now or in the
-        past, stays: it leaves through the trash of that corpus. Returns how many
-        were deleted, and nothing about the others: a missing document looks the
-        same as a forbidden one.
+        past, stays: it leaves through the trash of that corpus. Deleting a
+        document deletes the versions made from it, so one with a version that
+        has to stay does too. Returns how many of the given documents were
+        deleted, and nothing about the others: a missing document looks the same
+        as a forbidden one.
         """
         from opencontractserver.documents.models import Document, DocumentPath
         from opencontractserver.shared.db_utils import without_tree_walk
@@ -342,20 +344,38 @@ class DocumentService:
             readable,
         )
 
+        asked = {int(pk) for pk in document_ids}
+        # Each later version, and the one it was made from.
+        made_from: dict[int, int] = {}
+        found = asked
+        while found:
+            later = without_tree_walk(Document.objects.filter(parent_id__in=found))
+            newer = dict(later.values_list("pk", "parent_id"))
+            found = newer.keys() - made_from.keys()
+            made_from.update(newer)
+
         with transaction.atomic():
             rows = Document.objects.filter(
                 ~Exists(DocumentPath.objects.filter(document_id=OuterRef("pk"))),
                 Q(user_lock__isnull=True) | Q(user_lock_id=user.pk),
                 readable(Document, user),
                 authorized(Document, user, PermissionTypes.DELETE),
-                pk__in=list(document_ids),
+                pk__in=asked | made_from.keys(),
             )
             # Held until the delete, so that none is filed or locked in between.
-            deletable = list(
+            allowed = set(
                 without_tree_walk(rows)
                 .select_for_update(of=("self",))
                 .values_list("pk", flat=True)
             )
+            staying = (asked | made_from.keys()) - allowed
+            unchecked = list(staying)
+            while unchecked:
+                earlier = made_from.get(unchecked.pop())
+                if earlier is not None and earlier not in staying:
+                    staying.add(earlier)
+                    unchecked.append(earlier)
+            deletable = asked - staying
             Document.objects.filter(pk__in=deletable).delete()
         return len(deletable)
 

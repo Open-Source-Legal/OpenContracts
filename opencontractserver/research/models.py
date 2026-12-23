@@ -15,6 +15,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.postgres.fields import ArrayField
+from django.contrib.postgres.indexes import GinIndex
 from django.db import models
 from django.db.models import Q
 from django.utils.text import slugify
@@ -200,7 +201,7 @@ class ResearchReport(BaseOCModel):
         "annotations.Annotation",
         blank=True,
         related_name="cited_in_research_reports",
-        help_text="Annotations cited in a finding or in the final report",
+        help_text="Annotations cited in the final report",
     )
     source_documents = models.ManyToManyField(
         "documents.Document",
@@ -208,15 +209,26 @@ class ResearchReport(BaseOCModel):
         related_name="cited_in_research_reports",
         help_text="Documents that the cited annotations belong to",
     )
-    # Not a relation: the entry has to outlive the corpus. If it went when the
-    # corpus did, the report would open again to someone who had lost access.
-    searched_corpus_ids = ArrayField(
-        models.BigIntegerField(),
-        default=list,
-        blank=True,
-        help_text="Every corpus the run has searched. Reading the report takes "
-        "READ on all of them.",
+    # What reading the report depends on: everything the run searched or cited,
+    # in a finding or in the final text. ``personal_reports`` in
+    # ``authorization/discovery.py`` holds the rule. Entries are only ever added,
+    # because the findings and the agent's notes keep what they quote. They are
+    # ids rather than relations so that they outlive their source.
+    searched_corpus_ids = ArrayField(models.BigIntegerField(), default=list, blank=True)
+    cited_document_ids = ArrayField(models.BigIntegerField(), default=list, blank=True)
+    cited_analysis_ids = ArrayField(models.BigIntegerField(), default=list, blank=True)
+    cited_extract_ids = ArrayField(models.BigIntegerField(), default=list, blank=True)
+    sources_withdrawn = models.BooleanField(
+        default=False,
+        help_text="A source was deleted while the creator could not read it, so "
+        "the report stays closed.",
     )
+    SOURCE_RECORD_OF = {
+        "corpuses.Corpus": "searched_corpus_ids",
+        "documents.Document": "cited_document_ids",
+        "analyzer.Analysis": "cited_analysis_ids",
+        "extracts.Extract": "cited_extract_ids",
+    }
     conversation = models.ForeignKey(
         "conversations.Conversation",
         on_delete=models.SET_NULL,
@@ -256,6 +268,8 @@ class ResearchReport(BaseOCModel):
             models.Index(fields=["corpus", "status"]),
             models.Index(fields=["creator", "-created"]),
             models.Index(fields=["status", "last_progress_at"]),
+            # Asked for every document that is deleted.
+            GinIndex(fields=["cited_document_ids"], name="research_cited_documents"),
         ]
         constraints = [
             models.CheckConstraint(

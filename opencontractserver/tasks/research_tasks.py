@@ -793,6 +793,7 @@ def run_deep_research(self, research_report_id: int) -> dict:
         ResearchReportService.require_scope(
             report.creator, report.corpus, corpus_group=report.corpus_group
         )
+        ResearchReportService.cancel_if_requested(report)
         ResearchReportService.mark_started(report, resuming=resuming)
         result = asyncio.run(_run_deep_research_async(report, resuming=resuming))
     except ResearchCancelled:
@@ -1361,6 +1362,9 @@ async def _run_deep_research_async(
         streaming=False,
         skip_approval_gate=True,
         restrict_tool_names=restrict,
+        # The report is the record of the run. A saved chat would repeat its
+        # text and quotes where the rules for reading a report do not apply.
+        persist=False,
         similarity_top_k=getattr(settings, "DEEP_RESEARCH_SIMILARITY_TOP_K", 6),
         # Compact far earlier than a chat agent would. The message history is
         # resent on EVERY model call, so a research run's cumulative input

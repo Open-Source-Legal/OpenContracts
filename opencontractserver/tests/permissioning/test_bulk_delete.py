@@ -86,6 +86,24 @@ class BulkDeleteTests(EthicalWallCase):
         for document in filed:
             self.assertTrue(Document.objects.filter(pk=document.pk).exists())
 
+    def test_a_document_stays_with_a_later_version_that_must(self):
+        """Deleting a document deletes the versions made from it."""
+        first, other = self.drafts
+        second = Document.objects.create(title="v2", creator=self.owner, parent=first)
+        third = Document.objects.create(title="v3", creator=self.owner, parent=second)
+        hold = barriers.hold(
+            "Litigation hold",
+            objects=[third],
+            permissions=["documents.remove_document"],
+        )
+        result = self.delete(self.owner)
+        self.assertIn("Deleted 1 of 2 documents", result["message"])
+        self.assertEqual(self.left(), {first.title})
+        self.assertTrue(Document.objects.filter(pk=third.pk).exists())
+        hold.delete()
+        self.assertTrue(self.delete(self.owner, first)["ok"])
+        self.assertFalse(Document.objects.filter(pk=third.pk).exists())
+
     def test_an_unexpected_failure_does_not_repeat_the_exception(self):
         with patch.object(
             DocumentService, "delete_documents", side_effect=RuntimeError("Lease.pdf")

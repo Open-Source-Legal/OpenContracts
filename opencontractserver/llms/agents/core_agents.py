@@ -810,7 +810,10 @@ class CoreAgentBase(ABC):
     async def chat(self, message: str, **kwargs: Any) -> UnifiedChatResponse:
         """Framework-agnostic chat wrapper that transparently persists state."""
 
-        from opencontractserver.llms.exceptions import ToolConfirmationRequired
+        from opencontractserver.llms.exceptions import (
+            AgentRunStopped,
+            ToolConfirmationRequired,
+        )
 
         # Honour per-call override for message persistence
         store_messages: bool = kwargs.pop("store_messages", True)
@@ -872,6 +875,8 @@ class CoreAgentBase(ABC):
         except Exception as exc:
             if llm_msg_id:
                 await self.conversation_manager.mark_message_error(llm_msg_id, str(exc))
+            if isinstance(exc, AgentRunStopped):
+                raise
             # Return an error response so callers can surface the failure
             # gracefully. ``error_type`` matches what the streaming wrapper
             # already puts in its ErrorEvent metadata: this path swallows the

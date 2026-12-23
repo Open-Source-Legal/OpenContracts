@@ -15,10 +15,14 @@ from difflib import SequenceMatcher
 from typing import Any, NamedTuple
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 
+from opencontractserver.annotations.models import Annotation
+from opencontractserver.documents.models import Document
+from opencontractserver.llms.exceptions import AgentRunStopped
 from opencontractserver.research.constants import (
     DEFAULT_MAX_STEPS_FALLBACK,
     MAX_RESEARCH_MEMORY_KEY_CHARS,
@@ -51,10 +55,12 @@ from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus, PermissionTypes
 
+User = get_user_model()
+
 logger = logging.getLogger(__name__)
 
 
-class ResearchCancelled(Exception):
+class ResearchCancelled(AgentRunStopped):
     """Raised inside the agent loop when the user has requested cancel.
 
     The Celery task boundary catches this and transitions the report to
@@ -377,34 +383,81 @@ class ResearchReportService(BaseService):
     def _record_sources(
         cls, report: ResearchReport, annotation_ids: Iterable[int]
     ) -> None:
-        """Link the cited annotations that exist, and the documents they are in.
+        """Add what the cited annotations came from to the record of the report.
 
-        A structural annotation belongs to a parse that copies of a file share,
-        so it stands for each copy that the run could find.
+        Call it with the row locked. A structural annotation belongs to a parse
+        that copies of a file share, so it stands for each copy that the run
+        could find. The creator's own annotations need no analysis or extract.
         """
-        from opencontractserver.annotations.models import Annotation
-        from opencontractserver.documents.models import Document, DocumentPath
+        from opencontractserver.documents.models import DocumentPath
         from opencontractserver.shared.services.authorization.ethical_walls import (
             scope_fence,
         )
 
+        report.refresh_from_db(fields=ResearchReport.SOURCE_RECORD_OF.values())
         cited = Annotation.objects.filter(pk__in=list(annotation_ids))
         in_scope = DocumentPath.objects.filter(
             scope_fence(report.creator, document="document"),
             corpus_id__in={report.corpus_id, *report.searched_corpus_ids},
             is_current=True,
             is_deleted=False,
+            document__structural_annotation_set__in=cited.values("structural_set_id"),
         )
-        report.source_annotations.add(*cited)
-        report.source_documents.add(
-            *Document.objects.filter(
-                Q(pk__in=cited.values("document_id"))
-                | Q(
-                    pk__in=in_scope.values("document_id"),
-                    structural_annotation_set__in=cited.values("structural_set_id"),
-                )
-            )
+        generated = cited.filter(structural=False).exclude(creator=report.creator)
+        found = {
+            "cited_document_ids": {
+                *cited.values_list("document_id", flat=True),
+                *in_scope.values_list("document_id", flat=True),
+            },
+            "cited_analysis_ids": generated.values_list(
+                "created_by_analysis_id", flat=True
+            ),
+            "cited_extract_ids": generated.values_list(
+                "created_by_extract_id", flat=True
+            ),
+        }
+        for field, ids in found.items():
+            known = getattr(report, field)
+            setattr(report, field, sorted({*known, *ids} - {None}))
+        report.save(update_fields=[*found, "modified"])
+
+    @classmethod
+    def readable_sources(
+        cls, report: ResearchReport, user: Any
+    ) -> tuple[QuerySet[Annotation], QuerySet[Document]]:
+        """The cited annotations and documents that ``user`` can open now.
+
+        One that has gone to the trash, or that stayed behind when a document
+        was moved, is still quoted in the report but no longer listed.
+        """
+        annotations = Q(pk__in=cls.filter_retrievable(Annotation, user).values("pk"))
+        documents = Q(pk__in=cls.filter_visible(Document, user).values("pk"))
+        for corpus_id in {report.corpus_id, *report.searched_corpus_ids}:
+            cited = cls.filter_retrievable(Annotation, user, corpus_id=corpus_id)
+            annotations |= Q(pk__in=cited.values("pk"))
+            members = cls.retrieval_documents(user, corpus_id=corpus_id)
+            documents |= Q(pk__in=members.values("pk"))
+        return (
+            report.source_annotations.filter(annotations),
+            report.source_documents.filter(documents),
         )
+
+    @classmethod
+    def keep_closed(cls, source: Any) -> None:
+        """Before ``source`` is deleted: reports it has closed stay closed.
+
+        A deleted source no longer keeps anybody out, but the reports go on
+        quoting it. One that its creator can read stays open.
+        """
+        field = ResearchReport.SOURCE_RECORD_OF[source._meta.label]
+        quoting = ResearchReport.objects.filter(
+            sources_withdrawn=False, **{f"{field}__contains": [source.pk]}
+        )
+        for creator in User.objects.filter(pk__in=quoting.values("creator_id")):
+            readable = cls.filter_visible(ResearchReport, creator)
+            quoting.filter(creator=creator).exclude(
+                pk__in=readable.values("pk")
+            ).update(sources_withdrawn=True)
 
     @classmethod
     def append_finding(cls, report: ResearchReport, finding: dict) -> None:
@@ -845,6 +898,8 @@ class ResearchReportService(BaseService):
             locked = ResearchReport.objects.select_for_update().get(pk=report.pk)
             if locked.is_terminal:
                 return False
+            # Last look before the text is composed and filed.
+            cls.cancel_if_requested(report)
             # record_finding validates retrieval provenance before persisting.
             # Read under the lock: another live worker may have saved findings
             # since this worker started, and its accumulator is independent.
@@ -1182,9 +1237,16 @@ class ResearchReportService(BaseService):
         with transaction.atomic():
             report.save(update_fields=update_fields)
 
-            # The findings that were withheld above take their sources with them.
-            report.source_annotations.clear()
-            report.source_documents.clear()
+            # Provenance of the final text. Restricted to annotations that
+            # exist: the agent could in principle cite a deleted row.
+            if citations:
+                sources = Annotation.objects.filter(
+                    pk__in=[entry["annotation_id"] for entry in citations]
+                )
+                report.source_annotations.set(sources)
+                report.source_documents.set(
+                    Document.objects.filter(pk__in=sources.values("document_id"))
+                )
             cls._record_sources(report, cited_ids)
 
         # File the finished report in the creator's workspace. Deliberately
@@ -1286,11 +1348,16 @@ class ResearchReportService(BaseService):
         """Raise when the run should stop, else return False.
 
         It stops when a cancel has been requested, or when its creator has lost
-        access to something it searched and so could neither read nor cancel it.
-        Polled by the agent's scratchpad-tool closures between calls.
+        access to something it searched or cited. The task asks before it starts,
+        the agent's scratchpad tools between calls, and ``finalize_once`` before
+        it writes the report. A report that another worker has finished is not
+        touched: there is nothing left to stop.
         """
-        report.refresh_from_db(fields=["cancel_requested"])
-        if report.cancel_requested:
+        report.refresh_from_db(fields=["cancel_requested", "status"])
+        cancelled = report.status == JobStatus.CANCELLED.value
+        if report.is_terminal and not cancelled:
+            return False
+        if cancelled or report.cancel_requested:
             raise ResearchCancelled(f"Research report {report.pk} cancel requested")
         own = cls.filter_visible(ResearchReport, report.creator)
         if not own.filter(pk=report.pk).exists():
@@ -2069,8 +2136,6 @@ def _verify_cite_spans(
     }
     norm_by_id: dict[int, str] = {}
     if all_ids:
-        from opencontractserver.annotations.models import Annotation
-
         norm_by_id = {
             pk: _normalize_for_quote_match(raw or "")
             for pk, raw in Annotation.objects.filter(pk__in=all_ids).values_list(
@@ -2197,8 +2262,6 @@ def _render_citations(
     (``arecord_finding`` validates), but we keep this defensive so a
     rogue finding never produces a broken markdown link.
     """
-    from opencontractserver.annotations.models import Annotation
-
     # Shared with the verifier (_verify_cite_spans) so both parse the same cite
     # placeholder shape.
     pattern = _CITE_SPAN_RE

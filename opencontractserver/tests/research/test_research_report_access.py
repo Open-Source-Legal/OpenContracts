@@ -2,14 +2,17 @@
 
 import importlib
 from typing import Any, ClassVar
+from uuid import uuid4
 
 from django.apps import apps
 from walls import barriers
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, StructuralAnnotationSet
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusGroup
 from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.research.services.research_reports import (
     ResearchCancelled,
@@ -76,10 +79,11 @@ class ReportAccessTests(EthicalWallCase):
             report, {"section": "S", "claim": "They pay.", "citations": cited_ids}
         )
         if finish:
+            ids = ",".join(map(str, cited_ids))
             service.finalize(
                 report,
                 executive_summary="They pay.",
-                markdown_body="They must indemnify.",
+                markdown_body=f'They must indemnify. <cite ids="{ids}"/>',
                 retrieved_annotation_ids=cited_ids,
             )
         return report
@@ -133,6 +137,16 @@ class ReportAccessTests(EthicalWallCase):
         )
         self.assert_open(self.group_report, True)
 
+    def test_a_source_that_is_gone_is_no_longer_listed(self):
+        """The report goes on quoting it, but not what has become of it since."""
+        self.revoke(self.document)
+        data = self.open(self.colleague, self.report)
+        self.assertEqual(len(data["fullSourceDocumentList"]), 1)
+        self.matter.remove_document(document=self.document, user=self.owner)
+        data = self.open(self.colleague, self.report)
+        self.assertEqual(data["fullSourceDocumentList"], [])
+        self.assertEqual(data["fullSourceAnnotationList"], [])
+
     def test_nobody_else_reads_it(self):
         for user in (self.owner, self.stranger):
             self.assert_reach(user, self.report, False)
@@ -170,7 +184,7 @@ class ReportAccessTests(EthicalWallCase):
     def test_a_wall_around_a_source_named_only_by_the_parser_closes_it(self):
         clause = self.parsed_clause(self.document)
         report = self.run_report("Parsed", clause)
-        self.assertEqual(list(report.source_documents.all()), [self.document])
+        self.assertEqual(report.cited_document_ids, [self.document.pk])
         barriers.screen("Conflict", parties=[self.colleague], objects=[self.document])
         self.assert_open(report, False)
 
@@ -180,11 +194,11 @@ class ReportAccessTests(EthicalWallCase):
         clause = self.parsed_clause(self.document, copy)
         barriers.screen("Conflict", parties=[self.colleague], objects=[copy])
         report = self.run_report("Parsed", clause)
-        self.assertEqual(list(report.source_documents.all()), [self.document])
+        self.assertEqual(report.cited_document_ids, [self.document.pk])
         self.assert_open(report, True)
 
     def test_a_group_report_closes_with_a_corpus_it_searched_but_did_not_cite(self):
-        self.assertNotIn(self.other_document, self.group_report.source_documents.all())
+        self.assertEqual(self.group_report.cited_document_ids, [self.document.pk])
         self.revoke(self.other_matter, self.other_document)
         self.assert_open(self.group_report, False)
 
@@ -197,6 +211,90 @@ class ReportAccessTests(EthicalWallCase):
         self.revoke(self.matter)
         self.annotation.delete()
         self.assert_open(self.report, False)
+
+    def test_deleting_a_source_opens_no_report_and_closes_none(self):
+        """It stays as it was for each creator, whatever kind of source it is."""
+        for kind in ("document", "analysis", "extract", "corpus"):
+            for closed in (True, False):
+                with self.subTest(kind=kind, closed=closed):
+                    source, report, close = getattr(self, f"cite_{kind}")()
+                    self.assert_open(report, True)
+                    if closed:
+                        close()
+                        self.assert_open(report, False)
+                    source.delete()
+                    self.assert_open(report, not closed)
+
+    def cite_document(self):
+        document = Document.objects.create(title="Loose", creator=self.owner)
+        passage = self.make_annotation(raw_text="rent", document=document)
+        report = self.run_report("Document", passage)
+        return (
+            document,
+            report,
+            lambda: barriers.screen(
+                "Purged", parties=[self.colleague], objects=[document]
+            ),
+        )
+
+    def cite_analysis(self):
+        analysis = self.private_analysis()
+        passage = self.make_annotation(
+            raw_text="privileged", created_by_analysis=analysis
+        )
+        report = self.run_report("Analysis", passage)
+        return analysis, report, lambda: self.revoke(analysis)
+
+    def cite_extract(self):
+        extract = Extract.objects.create(
+            name="Terms",
+            corpus=self.matter,
+            creator=self.owner,
+            fieldset=Fieldset.objects.create(name="F", creator=self.owner),
+        )
+        set_permissions_for_obj_to_user(self.colleague, extract, [P.READ])
+        passage = self.make_annotation(raw_text="term", created_by_extract=extract)
+        report = self.run_report("Extract", passage)
+        return extract, report, lambda: self.revoke(extract)
+
+    def cite_corpus(self):
+        corpus = Corpus.objects.create(title="Third", creator=self.owner)
+        set_permissions_for_obj_to_user(self.colleague, corpus, [P.READ])
+        self.group.corpora.add(corpus)
+        report = self.run_report("Group", self.annotation, corpus_group=self.group)
+        return corpus, report, lambda: self.revoke(corpus)
+
+    def test_a_resumed_run_does_not_open_a_closed_report(self):
+        """A second worker starts with nothing retrieved, and may cite nothing."""
+        report = self.run_report("Resumed", self.annotation, finish=False)
+        barriers.screen("Conflict", parties=[self.colleague], objects=[self.document])
+        resumed = ResearchReport.objects.get(pk=report.pk)
+        with self.assertRaises(ResearchCancelled):
+            ResearchReportService.finalize_once(
+                resumed,
+                executive_summary="They pay.",
+                markdown_body="They must indemnify.",
+                retrieved_annotation_ids=[],
+            )
+        report.refresh_from_db()
+        self.assertEqual(report.content, "")
+        self.assertIsNone(report.workspace_document)
+        self.assert_open(report, False)
+
+    def test_a_source_dropped_from_the_final_text_still_counts(self):
+        """The findings keep quoting it."""
+        report = self.run_report("Dropped", self.annotation, finish=False)
+        self.assertTrue(
+            ResearchReportService.finalize_once(
+                report,
+                executive_summary="Nothing.",
+                markdown_body="Nothing to report.",
+                retrieved_annotation_ids=[],
+            )
+        )
+        self.assert_open(report, True)
+        barriers.screen("Conflict", parties=[self.colleague], objects=[self.document])
+        self.assert_open(report, False)
 
     def test_an_unfinished_report_closes_too(self):
         """Findings and notes quote the sources before there is a final text."""
@@ -221,7 +319,7 @@ class ReportAccessTests(EthicalWallCase):
 
     def private_analysis(self) -> Analysis:
         analyzer = Analyzer.objects.create(
-            id="a", description="", task_name="t", creator=self.owner
+            id=uuid4().hex, description="", task_name=uuid4().hex, creator=self.owner
         )
         analysis = Analysis.objects.create(
             analyzer=analyzer, analyzed_corpus=self.matter, creator=self.owner
@@ -247,6 +345,10 @@ class ReportAccessTests(EthicalWallCase):
         with self.assertRaises(ResearchCancelled):
             ResearchReportService.cancel_if_requested(report)
 
+    def test_a_finished_run_has_nothing_left_to_stop(self):
+        self.revoke(self.matter)
+        self.assertFalse(ResearchReportService.cancel_if_requested(self.report))
+
     def test_the_creator_can_cancel_a_run_they_can_no_longer_read(self):
         report = self.run_report("Running", self.annotation, finish=False)
         self.revoke(self.matter)
@@ -267,12 +369,11 @@ class ReportAccessTests(EthicalWallCase):
         self.assertTrue(report.cancel_requested)
 
     # -- reports written before searches were recorded -----------------------
-    def record_past_searches(self):
+    def record_past_sources(self):
         migration = importlib.import_module(
-            "opencontractserver.research.migrations."
-            "0006_researchreport_searched_corpus_ids"
+            "opencontractserver.research.migrations.0006_researchreport_source_records"
         )
-        migration.record_past_searches(apps, None)
+        migration.record_past_sources(apps, None)
 
     def past_report(self, *cited, finished=True, **fields) -> ResearchReport:
         """A report as it was stored before: only ``finalize`` linked its sources."""
@@ -304,12 +405,11 @@ class ReportAccessTests(EthicalWallCase):
                     report = self.past_report(
                         *cited, finished=finished, corpus_group=self.group
                     )
-                    self.record_past_searches()
+                    self.record_past_sources()
                     report.refresh_from_db()
                     self.assertEqual(report.searched_corpus_ids, expected)
-                    self.assertCountEqual(report.source_annotations.all(), cited)
                     self.assertCountEqual(
-                        report.source_documents.all(), [a.document for a in cited]
+                        report.cited_document_ids, [a.document_id for a in cited]
                     )
 
     def test_the_migration_finds_the_copy_a_parsed_passage_came_from(self):
@@ -324,9 +424,59 @@ class ReportAccessTests(EthicalWallCase):
                 )
                 clause = self.parsed_clause(*copies)
                 report = self.past_report(clause, corpus_group=self.group)
-                self.record_past_searches()
+                self.record_past_sources()
                 report.refresh_from_db()
                 self.assertCountEqual(
                     report.searched_corpus_ids, {self.matter.pk, corpus.pk}
                 )
-                self.assertEqual(list(report.source_documents.all()), [document])
+                self.assertEqual(report.cited_document_ids, [document.pk])
+
+    def test_the_migration_passes_over_a_copy_the_creator_could_not_read(self):
+        """Several corpora of the group hold the file. The run read one of them."""
+        third = Corpus.objects.create(title="Third", creator=self.owner)
+        source = Document.objects.create(title="Copy", creator=self.owner)
+        hidden, _, _ = third.add_document(document=source, user=self.owner)
+        self.group.corpora.add(third)
+        clause = self.parsed_clause(self.other_document, hidden)
+        report = self.past_report(clause, corpus_group=self.group)
+        self.record_past_sources()
+        report.refresh_from_db()
+        self.assertEqual(report.cited_document_ids, [self.other_document.pk])
+        self.assert_open(report, True)
+
+    def test_the_migration_records_private_sources(self):
+        analysis = self.private_analysis()
+        passage = self.make_annotation(raw_text="p", created_by_analysis=analysis)
+        report = self.past_report(passage)
+        self.record_past_sources()
+        report.refresh_from_db()
+        self.assertEqual(report.cited_analysis_ids, [analysis.pk])
+        self.revoke(analysis)
+        self.assert_open(report, False)
+
+    def test_chats_saved_by_past_runs_are_hidden(self):
+        chats = {}
+        for title, first in (
+            ("run", "Execute the research task described in your instructions."),
+            ("own", "What does clause 4 say?"),
+        ):
+            chat = Conversation.objects.create(
+                title=title, creator=self.colleague, chat_with_corpus=self.matter
+            )
+            for kind, content in (("HUMAN", first), ("LLM", "They must indemnify.")):
+                ChatMessage.objects.create(
+                    conversation=chat,
+                    creator=self.colleague,
+                    msg_type=kind,
+                    content=content,
+                )
+            chats[title] = chat
+        importlib.import_module(
+            "opencontractserver.research.migrations.0007_hide_saved_run_chats"
+        ).hide_saved_run_chats(apps, None)
+        self.assert_reach(self.colleague, chats["run"], False)
+        self.assert_reach(self.colleague, chats["own"], True)
+        messages = ChatMessage.objects.visible_to_user(self.colleague)
+        self.assertEqual(
+            set(messages.values_list("conversation_id", flat=True)), {chats["own"].pk}
+        )

@@ -15,8 +15,12 @@
 - A research report closes while its creator cannot read every corpus the run
   searched and the documents, analyses and extracts it cites. It used to stay
   open, with source text and titles, after access was revoked or a wall went up.
-  This covers unfinished reports, and the run stops
-  (`shared/services/authorization/discovery.py::personal_reports`). Migration
-  `research/0006` records the corpora of existing reports from their citations. A
-  corpus that a past group report searched but did not cite was never stored, so
-  it is not covered.
+  This covers unfinished reports, and deleting a source does not open a closed
+  report again (`shared/services/authorization/discovery.py::personal_reports`).
+  Migration `research/0006` works out the sources of existing reports from their
+  citations. A corpus that a past group report searched but did not cite was
+  never stored, so it is not covered.
+- Research runs no longer save a chat. The chat repeated the text of the report
+  and stayed readable after the report closed. Migration `research/0007` deletes
+  the chats of past runs the way a user would, so an administrator can still
+  restore one (`tasks/research_tasks.py`).
