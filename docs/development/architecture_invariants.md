@@ -181,6 +181,23 @@ The rules are `retrieval.py` and `discussions.py` in
 
 **How to fix a violation.** Change the rule there if the rule is wrong. Otherwise filter the queryset the store already has.
 
+### Requests do not fetch a row by its creator or by its id alone (tests only)
+
+`Model.objects.get(pk=pk, creator=user)` skips UPDATE grants and ethical walls.
+`Model.objects.get(pk=pk)` leaves the check to whoever edits the function next.
+Scanned: `config/graphql/`, `config/websocket/`, MCP and REST views
+(`architecture_audit.py::iter_request_modules`, `lookups_without_policy`).
+
+Use `BaseService.get_or_none`, `roles.py::owned_rows` for what stays with the
+author, or a named policy. The few lookups that are checked in the lines that
+follow are counted in `CHECKED_AFTER_LOOKUP`
+(`opencontractserver/tests/architecture/test_authorization_consumers.py`). That
+list only shrinks.
+
+The scan covers fetches of one row by keyword (`get`, `filter(...).first()`) and
+any filter on `creator`. It does not follow variables, so
+`rows = Model.objects.all(); rows.get(pk=pk)` passes.
+
 ### No table has the same index twice (tests only)
 
 Django already indexes foreign keys, `db_index` fields and unique constraints,

@@ -52,6 +52,10 @@ from opencontractserver.constants.extracts import MAX_FULL_DATACELL_LIST_LIMIT
 from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    site_admin,
+)
 from opencontractserver.shared.services.authorization.sources import (
     analysis_details,
     cell_columns,
@@ -2011,6 +2015,14 @@ def _resolve_AnalysisType_full_annotation_list(root, info, document_id=None):
     )
 
 
+def _diagnostics(analysis, info, field: str) -> str | None:
+    """Logs name files and hosts, so not everyone who reads the results gets them."""
+    user = info.context.user
+    if not (is_creator(user, analysis) or site_admin(user)):
+        return None
+    return coerce_str(getattr(analysis, field))
+
+
 @strawberry.type(name="AnalysisType")
 class AnalysisType(Node):
     user_lock: None | (
@@ -2024,10 +2036,6 @@ class AnalysisType(Node):
         strawberry.field(name="creator", default=None)
     )
     analyzer: AnalyzerType = strawberry.field(name="analyzer", default=None)
-
-    @strawberry.field(name="callbackTokenHash")
-    def callback_token_hash(self, info: strawberry.Info) -> str:
-        return coerce_str(getattr(self, "callback_token_hash", None))
 
     @strawberry.field(name="receivedCallbackFile")
     def received_callback_file(self, info: strawberry.Info) -> str | None:
@@ -2050,7 +2058,7 @@ class AnalysisType(Node):
 
     @strawberry.field(name="importLog")
     def import_log(self, info: strawberry.Info) -> str | None:
-        return coerce_str(getattr(self, "import_log", None))
+        return _diagnostics(self, info, "import_log")
 
     @strawberry.field(name="analyzedDocuments")
     def analyzed_documents(
@@ -2097,7 +2105,7 @@ class AnalysisType(Node):
 
     @strawberry.field(name="errorTraceback")
     def error_traceback(self, info: strawberry.Info) -> str | None:
-        return coerce_str(getattr(self, "error_traceback", None))
+        return _diagnostics(self, info, "error_traceback")
 
     @strawberry.field(name="resultMessage")
     def result_message(self, info: strawberry.Info) -> str | None:

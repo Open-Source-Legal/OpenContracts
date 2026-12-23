@@ -234,7 +234,7 @@ def format_violation(module_path: Path, lineno: int, name: str) -> tuple[str, st
 
 def iter_authorization_consumers():
     """User-facing packages, REST views, socket consumers and background tasks."""
-    yield from iter_graphql_modules()
+    yield from iter_request_modules()
     server = GRAPHQL_DIR.parents[1] / "opencontractserver"
     for path in server.rglob("*.py"):
         parts = path.relative_to(server).parts
@@ -243,11 +243,30 @@ def iter_authorization_consumers():
         ) or path.stem.startswith("test"):
             continue
         if (
-            parts[0] in {"mcp", "llms", "discovery", "tasks"}
-            or path.stem.endswith(("views", "consumers", "tasks"))
-            or {"views", "consumers"}.intersection(parts)
-        ):
+            parts[0] in {"llms", "discovery", "tasks", "utils"}
+            or path.stem.endswith(("consumers", "tasks"))
+            or "consumers" in parts
+        ) and path.name not in GRANT_MODULES:
             yield path
+
+
+def iter_request_modules():
+    """Where a request names a row by its id: GraphQL, sockets, MCP and REST views."""
+    yield from iter_graphql_modules()
+    root = GRAPHQL_DIR.parents[1]
+    yield from (root / "config/websocket").rglob("*.py")
+    for path in (root / "opencontractserver").rglob("*.py"):
+        parts = path.relative_to(root / "opencontractserver").parts
+        if {"tests", "migrations", "services"}.intersection(parts):
+            continue
+        if parts[0] == "mcp" or path.stem.endswith("views") or "views" in parts:
+            yield path
+
+
+# These read and write the grant tables for everybody else.
+GRANT_MODULES: frozenset[str] = frozenset(
+    {"permissioning.py", "permission_optimizer.py", "source_visibility.py"}
+)
 
 
 def inline_authorization(source: str):
@@ -307,6 +326,76 @@ def inline_authorization(source: str):
                 for value in ast.walk(node)
             ):
                 yield node.lineno, "creator comparison"
+
+
+# ---------------------------------------------------------------------------
+# Lookups by id
+# ---------------------------------------------------------------------------
+#
+# A request names a row by its id. Fetching that row by ``creator=user`` skips
+# grants and, worse, ethical walls. Fetching it by the id alone leaves the check
+# to whoever edits the function next.
+
+_MANAGERS: frozenset[str] = frozenset(
+    {"objects", "all_objects", "_base_manager", "_default_manager"}
+)
+_FETCHES: frozenset[str] = frozenset({"get", "aget", "first", "afirst"})
+_IDS: frozenset[str] = frozenset({"pk", "id"})
+_CREATOR: frozenset[str] = frozenset({"creator", "creator_id"})
+# A vote belongs to whoever cast it, and nobody else ever acts on it. Accounts
+# have rules of their own (``users/services``).
+_EXEMPT_MODELS: frozenset[str] = frozenset(
+    {"ConversationVote", "CorpusVote", "MessageVote", "User", "vote_model"}
+)
+
+
+def _manager_chain(node: ast.expr) -> tuple[str | None, list[ast.Call]]:
+    """The model a query starts from and the calls made on it, last call first."""
+    calls = []
+    while True:
+        if isinstance(node, ast.Call):
+            calls.append(node)
+            node = node.func
+        elif isinstance(node, ast.Attribute):
+            if node.attr in _MANAGERS and isinstance(node.value, ast.Name):
+                return node.value.id, calls
+            node = node.value
+        else:
+            return None, calls
+
+
+def lookups_without_policy(source: str):
+    """Yield ``(lineno, what)`` for rows fetched by creator or by id alone.
+
+    ``owned_rows`` serves what stays with the author, ``BaseService.get_or_none``
+    the rest. A query that filters on anything else, a policy ``Q`` included, is
+    left to review.
+    """
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        model, calls = _manager_chain(node)
+        if model is None or model in _EXEMPT_MODELS:
+            continue
+        narrowing = [
+            call
+            for call in calls
+            if isinstance(call.func, ast.Attribute)
+            and call.func.attr in {"get", "aget", "filter"}
+        ]
+        if node in narrowing and _CREATOR.intersection(
+            keyword.arg for keyword in node.keywords
+        ):
+            yield node.lineno, f"{model} by creator"
+            continue
+        fields = {keyword.arg for call in narrowing for keyword in call.keywords}
+        if (
+            node.func.attr in _FETCHES
+            and fields
+            and fields <= _IDS
+            and not any(call.args for call in narrowing)
+        ):
+            yield node.lineno, f"{model} by id"
 
 
 # ---------------------------------------------------------------------------

@@ -19,6 +19,7 @@ from opencontractserver.constants.users import (
     AUTOMATION_CREDENTIAL_MAX_PAGE_SIZE,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.users.models import AutomationCredential
 from opencontractserver.utils.ids import from_global_id
 
@@ -109,8 +110,7 @@ def management_scopes(actor):
 
 
 def _management_corpuses(actor):
-    queryset = Corpus.objects.all()
-    return queryset if actor.is_superuser else queryset.filter(creator_id=actor.pk)
+    return owned_rows(Corpus.objects.all(), actor, admins=True)
 
 
 def _managed_credentials(actor):

@@ -1436,6 +1436,8 @@ class SearchConversationsResolverCoverageTest(TestCase):
             ConversationSearchResult,
         )
 
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=True)
+
         # Create anonymous client
         anon_client = Client(schema, context_value=TestContext(None))
 

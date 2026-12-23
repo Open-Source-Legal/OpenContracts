@@ -17,6 +17,7 @@ from django.db.models import Count, Q
 from opencontractserver.constants.mcp import MAX_THREAD_MESSAGE_LENGTH
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.slug_utils import parse_corpus_address
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
 
 from .formatters import (
@@ -708,7 +709,6 @@ def create_thread_message(
     )
     from opencontractserver.corpuses.services import CorpusService
     from opencontractserver.tasks.agent_tasks import trigger_agent_responses_for_message
-    from opencontractserver.types.enums import PermissionTypes
     from opencontractserver.utils.mention_parser import (
         link_message_to_resources,
         parse_mentions_from_content,
@@ -825,6 +825,10 @@ def get_corpus_info(
     # about what the `label_text` filter can match.
     label_set_data = None
     if corpus.label_set:
+        # The labels show on the annotations, but the set itself may be private.
+        set_readable = CorpusService.user_has(
+            corpus.label_set, user, PermissionTypes.READ
+        )
         used_label_ids = set(
             AnnotationService.get_corpus_annotations(corpus.id, user)
             .exclude(annotation_label__isnull=True)
@@ -848,8 +852,8 @@ def get_corpus_info(
             if len(labels) >= 50:
                 break
         label_set_data = {
-            "title": corpus.label_set.title or "",
-            "description": corpus.label_set.description or "",
+            "title": corpus.label_set.title if set_readable else "",
+            "description": corpus.label_set.description if set_readable else "",
             "labels": labels,
         }
 

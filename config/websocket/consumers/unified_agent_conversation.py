@@ -73,6 +73,7 @@ from opencontractserver.llms.tools.delegation_tools import (
     filter_by_scope,
 )
 from opencontractserver.llms.types import AgentFramework
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -186,30 +187,11 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             if is_authenticated:
                 self.user_id = user.id
 
-            # 4. Load corpus (if provided) — existence check only
-            if self.corpus_id:
-                try:
-                    self.corpus = await Corpus.objects.aget(id=self.corpus_id)
-                except Corpus.DoesNotExist:
-                    logger.error(
-                        f"[Session {self.session_id}] Corpus not found: {self.corpus_id}"
-                    )
-                    await self.close(code=4004)
-                    return
-
-            # 5. Load document (if provided) — existence check only
-            if self.document_id:
-                try:
-                    self.document = await Document.objects.aget(id=self.document_id)
-                except Document.DoesNotExist:
-                    logger.error(
-                        f"[Session {self.session_id}] Document not found: {self.document_id}"
-                    )
-                    await self.close(code=4004)
-                    return
-
-            # 5a. Validate access rights for the loaded resources
-            if not await self._validate_resource_permissions(user):
+            # 4. Load the corpus and document, if any. One that is missing closes
+            # the socket like one the user may not read.
+            if not await self._load_resources(
+                user
+            ) or not await self._validate_resource_permissions(user):
                 logger.warning(
                     f"[Session {self.session_id}] Permission denied for user "
                     f"{getattr(user, 'id', 'anonymous')} on requested resources."
@@ -217,7 +199,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                 await self.close(code=4003)
                 return
 
-            # 6. Resolve agent configuration
+            # 5. Resolve agent configuration
             self.agent_config = await self._resolve_agent_config()
             if not self.agent_config:
                 logger.error(
@@ -231,7 +213,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                 f"(slug={self.agent_config.slug})"
             )
 
-            # 7. Accept connection (echoes subprotocol + sends initial AUTH_OK)
+            # 6. Accept connection (echoes subprotocol + sends initial AUTH_OK)
             await self.accept_with_auth()
             self._is_connected = True
             logger.debug(f"[Session {self.session_id}] Connection accepted.")
@@ -275,6 +257,26 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     #  Resource permission validation (AuthHandshakeMixin override)
     # -------------------------------------------------------------------------
 
+    async def _load_resources(self, user) -> bool:
+        """Load the corpus and document the client asked for, if it may read them."""
+
+        def find_document():
+            # Unlike ``get_or_none``, this does not load all of its annotations.
+            rows = BaseService.filter_visible(Document, user, lightweight=True)
+            return rows.filter(pk=self.document_id).first()
+
+        if self.corpus_id:
+            self.corpus = await database_sync_to_async(BaseService.get_or_none)(
+                Corpus, self.corpus_id, user
+            )
+            if self.corpus is None:
+                return False
+        if self.document_id:
+            self.document = await database_sync_to_async(find_document)()
+            if self.document is None:
+                return False
+        return True
+
     async def _validate_resource_permissions(self, user) -> bool:
         """
         Whether the user may still read what this consumer is bound to.
@@ -283,7 +285,6 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         nothing is loaded and all checks share one trip to a database thread.
         """
         from opencontractserver.conversations.models import Conversation
-        from opencontractserver.shared.services.base import BaseService
 
         bound = [
             (model, pk)
@@ -347,14 +348,13 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         Resolve which agent configuration to use.
 
         Priority:
-        1. Explicit agent_id → use that agent (gated by ``visible_to_user``)
+        1. Explicit agent_id → use that agent, if the user may see it
         2. document_id present → default-document-agent
         3. corpus_id present → ``Corpus.default_agent``, else default-corpus-agent
 
-        The explicit-agent path uses ``visible_to_user`` rather than a bare
-        ``aget(pk=...)`` so a caller can't load another user's private agent
-        by guessing the pk. The default agents are GLOBAL/active so the
-        guard isn't load-bearing for paths 2/3.
+        The explicit-agent path starts from the visible agents, so a caller
+        can't load another user's private agent by guessing the pk. The default
+        agents are GLOBAL/active so the guard isn't load-bearing for paths 2/3.
 
         ``Corpus.default_agent`` is consulted before the global slug so a
         corpus can carry its own default without every caller having to pass
@@ -371,7 +371,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
 
             def _visible_agent_lookup() -> AgentConfiguration | None:
                 return (
-                    AgentConfiguration.objects.visible_to_user(user)
+                    BaseService.filter_visible(AgentConfiguration, user)
                     .filter(pk=self.agent_config_id, is_active=True)
                     .first()
                 )
@@ -1022,7 +1022,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         document_id = self.document_id
 
         def _lookup() -> list[AgentConfiguration]:
-            qs = AgentConfiguration.objects.visible_to_user(user).filter(
+            qs = BaseService.filter_visible(AgentConfiguration, user).filter(
                 slug__in=slugs, is_active=True
             )
             scoped = filter_by_scope(qs, corpus_id=corpus_id, document_id=document_id)

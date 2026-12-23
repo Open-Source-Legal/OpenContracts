@@ -31,6 +31,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
 )
 from opencontractserver.shared.services.authorization.sources import export_rows
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,
     BoundingBoxPythonType,
@@ -109,7 +110,7 @@ def build_label_lookups(
     ):
         try:
             labelset_label_ids = list(
-                Corpus.objects.visible_to_user(user)
+                BaseService.filter_visible(Corpus, user)
                 .filter(pk=corpus_id)
                 .values_list("label_set__annotation_labels", flat=True)
                 .distinct()

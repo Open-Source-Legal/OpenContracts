@@ -451,18 +451,31 @@ class GraphQLResourceContractTests(TestCase):
         self.assertEqual(result["analyzer"]["hostGremlin"]["apiKey"], engine.api_key)
 
     def test_corpus_labelset_respects_visibility(self):
+        """A private label set is shown with a public corpus and with no other."""
         labelset = LabelSet.objects.create(
             title="SYNTHETIC_PRIVATE_LABELSET", creator=self.owner
         )
-        self.corpus.label_set = labelset
-        self.corpus.save(update_fields=["label_set"])
-        self.assertFalse(
-            LabelSet.objects.visible_to_user(AnonymousUser())
-            .filter(pk=labelset.pk)
-            .exists()
+        set_permissions_for_obj_to_user(
+            self.viewer, self.corpus, [PermissionTypes.READ]
         )
-        result = self.query(
-            "query($id: ID!) { corpus(id: $id) { labelSet { id title } } }",
-            {"id": to_global_id("CorpusType", self.corpus.pk)},
-        )
-        self.assertIsNone(result["corpus"]["labelSet"])
+
+        for is_public in (False, True):
+            with self.subTest(is_public=is_public):
+                self.corpus.label_set = labelset
+                self.corpus.is_public = is_public
+                self.corpus.save(update_fields=["label_set", "is_public"])
+                self.assertEqual(
+                    LabelSet.objects.visible_to_user(self.viewer)
+                    .filter(pk=labelset.pk)
+                    .exists(),
+                    is_public,
+                )
+                result = self.query(
+                    "query($id: ID!) { corpus(id: $id) { labelSet { title } } }",
+                    {"id": to_global_id("CorpusType", self.corpus.pk)},
+                    self.viewer,
+                )
+                self.assertEqual(
+                    result["corpus"]["labelSet"],
+                    {"title": labelset.title} if is_public else None,
+                )

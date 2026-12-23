@@ -41,6 +41,16 @@ class AnnotationService(BaseService):
     _get_document_for_request = staticmethod(document_for_request)
     _get_corpus_for_request = staticmethod(corpus_for_request)
 
+    @staticmethod
+    def _is_filed_in(document_id: int, corpus_id: int, *, current: bool) -> bool:
+        """Whether the document is in the corpus, or with ``current=False`` was."""
+        from opencontractserver.documents.models import DocumentPath
+
+        paths = DocumentPath.objects.filter(
+            document_id=document_id, corpus_id=corpus_id, is_deleted=False
+        )
+        return (paths.filter(is_current=True) if current else paths).exists()
+
     @classmethod
     def get_document_annotations(
         cls,
@@ -89,17 +99,9 @@ class AnnotationService(BaseService):
         # never part of. ``check_current_version`` only decides *which* path
         # counts — the live one, or any surviving one for historical reads.
         if corpus_id:
-            from opencontractserver.documents.models import DocumentPath
-
-            paths = DocumentPath.objects.filter(
-                document_id=document_id,
-                corpus_id=corpus_id,
-                is_deleted=False,
-            )
-            if check_current_version:
-                paths = paths.filter(is_current=True)
-
-            if not paths.exists():
+            if not cls._is_filed_in(
+                document_id, corpus_id, current=check_current_version
+            ):
                 # Document is deleted, superseded, or never lived in this corpus
                 return Annotation.objects.none()
 

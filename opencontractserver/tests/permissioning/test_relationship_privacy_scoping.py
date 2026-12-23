@@ -25,7 +25,7 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.annotations.services import RelationshipService
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -52,6 +52,13 @@ class RelationshipServicePrivacyScopingTestCase(TestCase):
         )
         self.document = Document.objects.create(
             title="Rel Privacy Doc", creator=self.owner, is_public=False
+        )
+        DocumentPath.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            creator=self.owner,
+            path="/rel-privacy-doc",
+            version_number=1,
         )
         for reader in (self.viewer, self.group_viewer):
             set_permissions_for_obj_to_user(reader, self.corpus, [PermissionTypes.READ])

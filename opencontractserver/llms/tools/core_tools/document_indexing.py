@@ -9,7 +9,7 @@ from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.files import read_field_file_text
 from opencontractserver.utils.span_projection import fold_lookalikes
 
-from ._helpers import _db_sync_to_async
+from ._helpers import _db_sync_to_async, label_for_new_annotations
 
 logger = logging.getLogger(__name__)
 
@@ -233,10 +233,8 @@ def create_document_index(
     # ---- All validation passed — perform DB writes ----
 
     with transaction.atomic():
-        label_obj = corpus.ensure_label_and_labelset(
-            label_text=OC_SECTION_LABEL,
-            creator_id=creator_id,
-            label_type=label_type_const,
+        label_obj = label_for_new_annotations(
+            creator_id, corpus, OC_SECTION_LABEL, label_type_const
         )
 
         annotations = [

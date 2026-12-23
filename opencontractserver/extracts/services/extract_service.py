@@ -27,16 +27,35 @@ class ExtractService(BaseService):
     - Datacells within are filtered by document permissions
     """
 
+    @staticmethod
+    def _editable(user) -> QuerySet:
+        """Extracts the user can read and UPDATE."""
+        from opencontractserver.extracts.models import Extract
+
+        return extract_details(user).filter(
+            authorized(Extract, user, PermissionTypes.UPDATE)
+        )
+
+    @classmethod
+    def editable_datacells(cls, user) -> QuerySet:
+        """Cells the user may approve, reject or correct.
+
+        That takes UPDATE on the extract, as its creator or through a grant, and
+        READ on the document.
+        """
+        from opencontractserver.documents.models import Document
+        from opencontractserver.extracts.models import Datacell
+
+        return Datacell.objects.filter(
+            extract__in=cls._editable(user),
+            document__in=cls.filter_visible(Document, user, lightweight=True),
+        )
+
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":
         """Changing membership requires a readable, open extract and UPDATE."""
-        from opencontractserver.extracts.models import Extract
-
         extract = (
-            extract_details(user)
-            .filter(authorized(Extract, user, PermissionTypes.UPDATE), pk=extract_id)
-            .select_related("corpus")
-            .first()
+            cls._editable(user).filter(pk=extract_id).select_related("corpus").first()
         )
         if extract is None:
             raise PermissionError("Extract not found or access denied.")

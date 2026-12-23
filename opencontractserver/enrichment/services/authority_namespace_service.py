@@ -44,6 +44,9 @@ from opencontractserver.enrichment.services.authority_permissions import (
     DENIED,
     is_authority_admin,
 )
+from opencontractserver.enrichment.services.corpus_reference_service import (
+    CorpusReferenceService,
+)
 from opencontractserver.shared.services.base import BaseService
 
 MANUAL = "manual"
@@ -199,10 +202,13 @@ class AuthorityNamespaceService(BaseService):
             .order_by("-count")
         ]
         reference_total = sum(r["count"] for r in reference_status_counts)
+        # The counts cover the installation. The rows name the documents they are
+        # in, and an administrator reads those like anyone else.
         reference_sample = list(
-            ref_qs.select_related(
-                "corpus", "target_document", "created_by_analysis"
-            ).order_by("-modified")[:DETAIL_REFERENCE_SAMPLE_CAP]
+            CorpusReferenceService.for_user(user)
+            .filter(canonical_key__startswith=key_prefix)
+            .select_related("corpus", "target_document", "created_by_analysis")
+            .order_by("-modified")[:DETAIL_REFERENCE_SAMPLE_CAP]
         )
 
         return AuthorityDetail(

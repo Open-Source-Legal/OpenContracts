@@ -754,12 +754,18 @@ class MetadataServiceTestCase(TestCase):
         self.assertIn("Document", msg)
 
     def test_mutation_permission_nonexistent_corpus(self):
-        """Should return error for nonexistent corpus."""
+        """A missing corpus answers like one the caller may not read."""
         has_perm, msg = MetadataService.check_metadata_mutation_permission(
             self.owner, self.doc1.id, 99999, "UPDATE"
         )
         self.assertFalse(has_perm)
-        self.assertIn("Corpus", msg)
+        private = Corpus.objects.create(title="Private", creator=self.stranger)
+        self.assertEqual(
+            MetadataService.check_metadata_mutation_permission(
+                self.owner, self.doc1.id, private.pk, "UPDATE"
+            ),
+            (False, msg),
+        )
 
     # =========================================================================
     # Tests for validate_metadata_column

@@ -235,6 +235,7 @@ async def _check_target_permissions(
     """
     from asgiref.sync import sync_to_async
 
+    from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.annotations.models import Annotation, Note
     from opencontractserver.conversations.models import ChatMessage, Conversation
     from opencontractserver.corpuses.models import Corpus
@@ -320,6 +321,12 @@ async def _check_target_permissions(
         (Corpus, ("corpus_id",), getattr(ctx.deps, "corpus_id", None)),
         (Annotation, ("annotation_id", "annotation_ids"), None),
         (Note, ("note_id",), None),
+        # Who a posted message says it is from. A run posts as its own agent.
+        (
+            AgentConfiguration,
+            ("agent_config_id",),
+            getattr(scope, "agent_config_id", None),
+        ),
     ]
     if tool.name not in (
         "delete_message",

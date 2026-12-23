@@ -10,6 +10,7 @@ from django.core.files.base import ContentFile
 
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     OpenContractCorpusType,
     OpenContractCorpusV2Type,
@@ -43,7 +44,7 @@ def package_corpus_for_export(
         labelset = corpus.label_set
         labelset_id = (
             str(labelset.pk)
-            if labelset and labelset.user_can(user, PermissionTypes.READ)
+            if labelset and BaseService.user_has(labelset, user, PermissionTypes.READ)
             else ""
         )
         if v2_format:
@@ -87,7 +88,9 @@ def package_label_set_for_export(
 ) -> OpenContractsLabelSetType | None:
     try:
         labelset = corpus.label_set
-        if labelset is None or not labelset.user_can(user, PermissionTypes.READ):
+        if labelset is None or not BaseService.user_has(
+            labelset, user, PermissionTypes.READ
+        ):
             # Re-import needs a container for visible labels even if the
             # source vocabulary's own metadata is unavailable.
             return {
@@ -227,6 +230,9 @@ def unpack_corpus_from_export(
 
             actor = User.objects.get(pk=user) if isinstance(user, int) else user
             corpus = import_destinations(actor, annotated=True).get(pk=corpus_id)
+            # Its documents are embedded already. reEmbedCorpus changes that.
+            if corpus.has_documents():
+                v2_fields.pop("preferred_embedder", None)
             corpus.icon = icon_file
             corpus.title = data["title"]
             corpus.description = data["description"]
