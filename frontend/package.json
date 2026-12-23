@@ -45,7 +45,7 @@
     "@uiw/react-color": "^2.10.10",
     "@uiw/react-json-view": "^2.0.0-alpha.44",
     "@vitejs/plugin-react-swc": "^4.3.3",
-    "axios": "^1.21.0",
+    "axios": "^1.22.0",
     "d3": "^7.9.0",
     "date-fns": "^4.4.0",
     "docxodus": "12.4.1",
