@@ -87,7 +87,7 @@ from opencontractserver.llms.tools.core_tools import (
     aload_document_txt_extract,
     asearch_exact_text_as_sources,
     aupdate_corpus_description,
-    aupdate_document_note,
+    aupdate_document_note_as_version,
     get_cached_txt_extract_length,
     is_txt_extract_cached,
 )
@@ -2794,7 +2794,7 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
         )
 
         # -----------------------------
-        # Near-passthrough note manipulation tools (result transformation)
+        # Near-passthrough note manipulation tools (fewer parameters)
         # -----------------------------
 
         async def add_document_note_tool(title: str, content: str) -> dict[str, int]:
@@ -2803,26 +2803,23 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
                 raise PermissionError(
                     "add_document_note requires an authenticated user"
                 )
-            note = await aadd_document_note(
+            return await aadd_document_note(
                 document_id=context.document.id,
                 title=title,
                 content=content,
                 creator_id=config.user_id,
                 corpus_id=context.corpus.id if context.corpus else None,
             )
-            return {"note_id": note.id}
 
         async def update_document_note_tool(
             note_id: int, new_content: str
         ) -> dict[str, int | None]:
             """Version-up an existing note and return new version number."""
-            rev = await aupdate_document_note(
+            return await aupdate_document_note_as_version(
                 note_id=note_id,
                 new_content=new_content,
                 author_id=config.user_id,
             )
-            version = rev.version if rev else None
-            return {"version": version}
 
         add_note_tool_wrapped = PydanticAIToolFactory.from_function(
             add_document_note_tool,

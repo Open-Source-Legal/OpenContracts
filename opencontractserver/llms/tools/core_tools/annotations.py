@@ -144,7 +144,7 @@ async def aduplicate_annotations_with_label(
     new_label_text: str,
     creator_id: int,
     label_type: str | None = None,
-):
+) -> list[int]:
     """Async wrapper around :func:`duplicate_annotations_with_label`."""
     return await _db_sync_to_async(duplicate_annotations_with_label)(
         annotation_ids,
@@ -416,7 +416,7 @@ async def aadd_annotations_from_exact_strings(
     corpus_id: int,
     creator_id: int,
     corpus_action_id: int | None = None,
-):
+) -> list[int]:
     """Async wrapper around :func:`add_annotations_from_exact_strings`."""
     return await _db_sync_to_async(add_annotations_from_exact_strings)(
         items,

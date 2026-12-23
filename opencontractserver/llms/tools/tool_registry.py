@@ -1462,6 +1462,9 @@ class ToolRegistryEntry:
     functions in a thread pool, so a sync tool that touches the Django
     ORM will raise ``SynchronousOnlyOperation`` at runtime.
 
+    They also declare what they return, as plain data. The result is sent to
+    the model, and a Django model instance cannot be serialized.
+
     If ``tool_class`` is set to a :class:`BaseTool` subclass, the tool
     is only available when ``tool_class.is_configured()`` returns True.
     This enables database-level enablement gating — the tool silently
@@ -1629,7 +1632,7 @@ class ToolFunctionRegistry:
             asuggest_memory_update,
             aupdate_corpus_description,
             aupdate_document_description,
-            aupdate_document_note,
+            aupdate_document_note_as_version,
             aupdate_document_summary,
         )
         from opencontractserver.llms.tools.image_tools import (
@@ -1680,7 +1683,7 @@ class ToolFunctionRegistry:
             ),
             "search_document_notes": (asearch_document_notes, ()),
             "add_document_note": (aadd_document_note, ()),
-            "update_document_note": (aupdate_document_note, ()),
+            "update_document_note": (aupdate_document_note_as_version, ()),
             "search_exact_text": (
                 asearch_exact_text_as_sources,
                 ("search_exact_text_as_sources",),
