@@ -18,6 +18,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 
 from opencontractserver.agents.models import AgentConfiguration
+from opencontractserver.constants.llm import CLAUDE_ANALYZER_DEFAULT_MODEL
 from opencontractserver.corpuses.models import Corpus
 
 if TYPE_CHECKING:
@@ -202,6 +203,19 @@ class TestPipelineRegistryDiscoversLLMProviders(TestCase):
         self.assertEqual(anthropic.title, "Anthropic")
         self.assertTrue(anthropic.requires_api_key)
         self.assertIn("claude-opus-4-6", anthropic.supported_models)
+
+    def test_anthropic_suggestions_exclude_retired_models(self):
+        """Picking a retired model only produces a 404, so none is suggested."""
+        anthropic = get_llm_provider_by_key_cached("anthropic")
+        assert anthropic is not None
+        self.assertEqual(
+            [m for m in anthropic.supported_models if m.startswith("claude-3")], []
+        )
+        self.assertIn(CLAUDE_ANALYZER_DEFAULT_MODEL, anthropic.supported_models)
+
+    def test_saved_spec_with_unlisted_model_still_validates(self):
+        """Suggestions are not an allow-list: stored preferences keep saving."""
+        validate_model_spec("anthropic:claude-3-5-sonnet-latest")
 
     def test_ollama_marked_no_api_key(self):
         ollama = get_llm_provider_by_key_cached("ollama")
