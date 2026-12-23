@@ -57,8 +57,15 @@ test_rate_limit() {
   fi
 
   # Traefik counts under "rate:<middleware>@file:<client address>". Without an
-  # address, all visitors share one count.
-  keys=$($COMPOSE_CMD exec -T redis redis-cli -n 1 --scan --pattern "rate:$3@file:*")
+  # address, all visitors share one count. A count lasts two seconds, and the
+  # answers above can take longer, so look while a new request is under way.
+  make_request "$1" > /dev/null &
+  for _ in 1 2 3 4 5; do
+    keys=$($COMPOSE_CMD exec -T redis redis-cli -n 1 --scan --pattern "rate:$3@file:*")
+    [ -n "$keys" ] && break
+    sleep 0.2
+  done
+  wait
   echo "   Counted as: ${keys:-nothing}"
   if ! echo "$keys" | grep -q "^rate:$3@file:."; then
     echo "❌ Expected one count per client address"
