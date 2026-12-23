@@ -6,4 +6,5 @@
   `tests/architecture/test_policy_ownership.py` keeps them out.
   - The rules for document relationships and citations moved to
     `shared/services/authorization/links.py`.
-  - A `CorpusAction` needs READ on its corpus everywhere, not only in GraphQL.
+  - A `CorpusAction`, an `Analysis` and an `Extract` need READ on their corpus
+    everywhere, not only in GraphQL and in their own services.

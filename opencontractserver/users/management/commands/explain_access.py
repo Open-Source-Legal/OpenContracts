@@ -19,7 +19,10 @@ class Command(BaseCommand):
     help = "Explain why an account may or may not do something to one object."
 
     def add_arguments(self, parser):
-        parser.add_argument("username", help='A username, or "anonymous" for a visitor')
+        parser.add_argument(
+            "account",
+            help='A username, a user ID as in the log, or "anonymous" for a visitor',
+        )
         parser.add_argument("model", help="For example corpuses.Corpus")
         parser.add_argument("pk", help="The primary key of the object")
         parser.add_argument(
@@ -30,12 +33,15 @@ class Command(BaseCommand):
             choices=[action.name.lower() for action in PermissionTypes],
         )
 
-    def handle(self, *args, username, model, pk, action, **options):
-        User = get_user_model()
-        account = User.objects.filter(username=username).first()
-        if account is None and username != "anonymous":
-            raise CommandError(f"There is no account {username!r}.")
-        user = account or AnonymousUser()
+    def handle(self, *args, account, model, pk, action, **options):
+        accounts = get_user_model().objects
+        user = accounts.filter(username=account).first()
+        if user is None and account.isdecimal():
+            user = accounts.filter(pk=account).first()
+        if user is None:
+            if account != "anonymous":
+                raise CommandError(f"There is no account {account!r}.")
+            user = AnonymousUser()
         try:
             rows = apps.get_model(model)._base_manager
         except (LookupError, ValueError) as error:

@@ -92,8 +92,8 @@ def _signed_in(rows, user):
     return rows if user.is_authenticated else rows.none()
 
 
-def _in_readable_corpus(rows, user):
-    return sources.source_details(_standard_rows(rows, user), user, "corpus")
+def _in_readable_corpus(rows, user, corpus="corpus"):
+    return sources.source_details(_standard_rows(rows, user), user, corpus)
 
 
 STANDARD = Policy(
@@ -119,6 +119,13 @@ POLICIES: dict[str, Policy] = {
         discovery.active_agents,
         _listed_or(_agent_change),
         parents=("corpus",),
+        own_rights=True,
+    ),
+    "analyzer.analysis": Policy(
+        "Its own rights, and READ also needs its corpus.",
+        lambda rows, user: _in_readable_corpus(rows, user, "analyzed_corpus"),
+        _listed_or(can_access),
+        parents=("analyzed_corpus",),
         own_rights=True,
     ),
     "annotations.annotation": Policy(
@@ -207,11 +214,10 @@ POLICIES: dict[str, Policy] = {
         own_rights=True,
     ),
     "extracts.extract": Policy(
-        "Its own rights, for people who are signed in. Never for visitors.",
-        lambda rows, user: _signed_in(_standard_rows(rows, user), user),
-        lambda user, row, action, **options: (
-            user.is_authenticated and can_access(user, row, action, **options)
-        ),
+        "Its own rights, and READ also needs its corpus. Never for visitors.",
+        lambda rows, user: _signed_in(_in_readable_corpus(rows, user), user),
+        _listed_or(can_access),
+        parents=("corpus",),
         own_rights=True,
     ),
     "feedback.userfeedback": Policy(

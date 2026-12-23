@@ -18,6 +18,7 @@ from walls import barriers
 from walls.shortcuts import assign_perm
 
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
+from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import (
     Annotation,
     CorpusReference,
@@ -95,8 +96,12 @@ def build_rows(corpus, documents, creator) -> dict[str, Any]:
         trigger=CorpusActionTrigger.ADD_DOCUMENT,
         **common,
     )
+    analyzer = Analyzer.objects.create(
+        id=f"task.analyzer.{creator.pk}", task_name=f"tasks.{creator.pk}", **common
+    )
     rows = [
         corpus,
+        Analysis.objects.create(analyzer=analyzer, analyzed_corpus=corpus, **common),
         annotation,
         extract,
         thread,
@@ -300,7 +305,6 @@ class PolicyAgreementTests(PolicyCase):
                 "conversations.chatmessage",
                 "conversations.conversation",
                 "corpuses.corpusactiontemplate",
-                "extracts.extract",
                 "feedback.userfeedback",
                 "users.user",
             },
@@ -445,6 +449,22 @@ class ExplainAccessTests(PolicyCase):
         self.assertIn("yes", text)
         self.assertIn('the group "Litigation" gives READ', text)
 
+    def test_command_takes_the_ids_from_the_log(self):
+        with self.assertLogs("opencontractserver", "INFO") as logged:
+            BaseService.require_permission(self.corpus, self.stranger, P.UPDATE)
+        entry = dict(
+            part.split("=") for part in logged.output[0].split() if "=" in part
+        )
+        out = StringIO()
+        call_command(
+            "explain_access",
+            entry["user"],
+            *entry["object"].split(":"),
+            entry["action"],
+            stdout=out,
+        )
+        self.assertIn(f"may {self.stranger.username} UPDATE", out.getvalue())
+
     def test_command_explains_visitors_and_rejects_mistakes(self):
         out = StringIO()
         arguments = ["corpuses.Corpus", str(self.corpus.pk), "update"]
@@ -453,6 +473,7 @@ class ExplainAccessTests(PolicyCase):
         content_type = ContentType.objects.get_for_model(Corpus)
         for wrong in (
             ["nobody-here", *arguments],
+            ["999999999", *arguments],
             [self.owner.username, "corpuses.Nothing", "1"],
             [self.owner.username, "nothing", "1"],
             [self.owner.username, "corpuses.Corpus", "999999999"],

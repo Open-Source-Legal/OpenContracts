@@ -186,9 +186,10 @@ checks the list against the check for every kind of user. Do not override the tw
 methods (`tests/architecture/test_policy_ownership.py`).
 
 **To find out why someone has access or not:**
-`python manage.py explain_access <username> <app.Model> <pk> [action]`, or
-`authorization/explain.py::explain_access` in code. Refused operations are logged
-by ID (`authorization/__init__.py::log_denial`), which gives the arguments.
+`python manage.py explain_access <account> <app.Model> <pk> [action]`, or
+`authorization/explain.py::explain_access` in code. The account is a username or a
+user ID. Refused changes are logged by ID (`authorization/__init__.py::log_denial`),
+which gives the arguments. Refused reads are not logged.
 
 ## Per-app service inventory (Tier 1)
 
