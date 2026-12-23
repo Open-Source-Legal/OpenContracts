@@ -24,10 +24,12 @@ const BACKEND_SOURCES = ["manage.py", "LICENSE", "config", "opencontractserver"]
 const NOT_AT_RUNTIME = ["opencontractserver/tests/"];
 
 // Parts of the Python distribution no server needs: headers, the Tk toolkit,
-// the standard library's own tests.
+// the standard library's own tests, and on Windows the commands of the packages,
+// which have the path of the build machine in them.
 const UNUSED_PYTHON_PARTS = [
   "include",
   "share",
+  "Scripts",
   "tcl",
   "lib/tcl",
   "lib/tk",
@@ -110,16 +112,16 @@ function removePackageTests(folder) {
 
 function downloadModels(python) {
   run(python, ["-m", "nltk.downloader", "-d", staged("models", "nltk"), "stopwords", "punkt"]);
-  run(python, [
-    "-c",
-    [
-      "import sys",
-      "from fastembed import TextEmbedding",
-      "from opencontractserver.constants.embeddings import LOCAL_ONNX_EMBEDDER_MODEL as model",
-      "list(TextEmbedding(model, cache_dir=sys.argv[1]).embed(['warm up']))",
-    ].join("\n"),
-    staged("models", "embedder"),
-  ]);
+  const download = [
+    "import sys",
+    "from fastembed import TextEmbedding",
+    "from opencontractserver.constants.embeddings import LOCAL_ONNX_EMBEDDER_MODEL as model",
+    "list(TextEmbedding(model, cache_dir=sys.argv[1]).embed(['warm up']))",
+  ].join("\n");
+  run(python, ["-c", download, staged("models", "embedder")], {
+    // Windows users may not create symbolic links, so an installer cannot have any.
+    env: { ...process.env, HF_HUB_DISABLE_SYMLINKS: "1" },
+  });
 }
 
 function copyBackend() {
