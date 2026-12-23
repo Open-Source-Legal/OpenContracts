@@ -19,7 +19,9 @@
   report again (`shared/services/authorization/discovery.py::personal_reports`).
   Migration `research/0006` works out the sources of existing reports from their
   citations. A corpus that a past group report searched but did not cite was
-  never stored, so it is not covered.
+  never stored, so it is not covered. Stop the workers before you migrate: a
+  group report finished by a worker on the old code has no record of its sources
+  and closes only with its own corpus.
 - Research runs no longer save a chat. The chat repeated the text of the report
   and stayed readable after the report closed. Migration `research/0007` deletes
   the chats of past runs the way a user would, so an administrator can still

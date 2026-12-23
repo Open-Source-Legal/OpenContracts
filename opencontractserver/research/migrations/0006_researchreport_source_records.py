@@ -9,9 +9,11 @@ from django.db.models import Q
 def _cited_ids(report):
     """Citations of the final text, and of findings, which quote as well."""
     ids = set(report.source_annotations.values_list("pk", flat=True))
-    for finding in report.findings or []:
-        for cited in finding.get("citations") or []:
-            if str(cited).isdigit():
+    findings = report.findings if isinstance(report.findings, list) else []
+    for finding in findings:
+        citations = finding.get("citations") if isinstance(finding, dict) else None
+        for cited in citations if isinstance(citations, list) else []:
+            if str(cited).isdecimal():
                 ids.add(int(cited))
     return ids
 
@@ -55,23 +57,27 @@ def record_past_sources(apps, schema_editor):
 
         # A structural annotation belongs to a parse that copies of a file
         # share. The copy the run read is in its own corpus, or else in one of
-        # its group that the creator could read.
+        # its group that the creator could read. It may have been replaced or
+        # trashed since, and the group changed, so then any copy can be it.
         members = {report.corpus_id}
         if report.corpus_group is not None:
             members.update(report.corpus_group.corpora.values_list("pk", flat=True))
-        copies = {}
-        for parse, *copy in DocumentPath.objects.filter(
-            corpus_id__in=members,
-            is_current=True,
-            is_deleted=False,
+        in_scope, elsewhere = {}, {}
+        for parse, current, deleted, *copy in DocumentPath.objects.filter(
             document__structural_annotation_set__in=cited.exclude(
                 structural_set=None
             ).values("structural_set_id"),
         ).values_list(
-            "document__structural_annotation_set_id", "corpus_id", "document_id"
+            "document__structural_annotation_set_id",
+            "is_current",
+            "is_deleted",
+            "corpus_id",
+            "document_id",
         ):
+            live = current and not deleted and copy[0] in members
+            copies = in_scope if live else elsewhere
             copies.setdefault(parse, []).append(copy)
-        for found in copies.values():
+        for found in {**elsewhere, **in_scope}.values():
             own = [copy for copy in found if copy[0] == report.corpus_id]
             if not own and len(found) > 1:
                 readable = set(

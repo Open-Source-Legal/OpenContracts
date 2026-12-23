@@ -2,19 +2,22 @@
 
 from unittest.mock import patch
 
+from celery.exceptions import SoftTimeLimitExceeded
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase, override_settings
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 from walls import barriers
+from walls.models import Wall
 
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusGroup
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.notifications.models import Notification
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.research.services.research_reports import ResearchReportService
-from opencontractserver.tasks.research_tasks import run_deep_research
+from opencontractserver.tasks import research_tasks
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -89,7 +92,7 @@ class ResearchRunTests(TransactionTestCase):
             "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
             return_value=FunctionModel(respond),
         ):
-            result = run_deep_research(self.report.pk)
+            result = research_tasks.run_deep_research(self.report.pk)
         self.report.refresh_from_db()
         return result
 
@@ -161,6 +164,90 @@ class ResearchRunTests(TransactionTestCase):
         result = self.run_script(SEARCH, self.record(0), cancel, self.finish(0))
         self.assert_stopped(result)
         self.assertEqual(self.turns, 3)
+
+    def test_a_stopped_run_does_nothing_more(self):
+        """The next tool call ends the run before it searches or stores anything."""
+        note = "Quoted: " + CLAUSE
+        stops = {
+            "cancel": lambda: ResearchReport.objects.update(cancel_requested=True),
+            "wall": lambda: barriers.screen(
+                "New", parties=[self.actor], objects=[self.documents[0]]
+            ),
+            "creator left": lambda: User.objects.filter(pk=self.actor.pk).update(
+                is_active=False
+            ),
+        }
+        calls = (
+            SEARCH,
+            ("similarity_search", {"query": "flood"}),
+            self.record(0),
+            ("write_memory", {"key": "k", "content": note}),
+            ("update_research_plan", {"plan": note}),
+        )
+        for reason, stop in stops.items():
+            for call in calls:
+                with self.subTest(reason=reason, tool=call[0]):
+
+                    def stop_first(stop=stop, call=call):
+                        stop()
+                        return call
+
+                    result = self.run_script(
+                        SEARCH, self.record(0), stop_first, *[SEARCH] * 5
+                    )
+                    self.assert_stopped(result)
+                    self.assertEqual(self.turns, 3)
+                    self.assertEqual(len(self.report.findings), 1)
+                    self.assertEqual(len(self.report.tool_call_log), 2)
+                    self.assertNotIn(note, f"{self.report.memory}{self.report.plan}")
+                    Wall.objects.all().delete()
+                    User.objects.update(is_active=True)
+
+    # -- two workers on one report --------------------------------------------
+    def notices(self) -> list[str]:
+        rows = Notification.objects.filter(recipient=self.actor)
+        return list(rows.values_list("notification_type", flat=True))
+
+    def test_only_the_worker_that_ends_the_run_announces_it(self):
+        """Here the other one ends it, and does not get to its own notice."""
+        service = ResearchReportService
+        for end, status in (
+            (service.mark_cancelled, JobStatus.CANCELLED),
+            (lambda report: service.mark_failed(report, "x"), JobStatus.FAILED),
+            (service.mark_completed, JobStatus.COMPLETED),
+        ):
+            for call in (MORE_WORK, self.finish(0), None):
+                with self.subTest(status=status.value, call=call and call[0]):
+
+                    def end_elsewhere(end=end, call=call):
+                        end(ResearchReport.objects.get(pk=self.report.pk))
+                        return call
+
+                    result = self.run_script(SEARCH, self.record(0), end_elsewhere)
+                    self.assertEqual(result["status"], "skipped_terminal")
+                    self.assertEqual(self.report.status, status.value)
+                    self.assertEqual(self.report.content, "")
+                    self.assertEqual(self.notices(), [])
+
+    def test_a_tool_call_after_the_end_does_not_spoil_the_report(self):
+        result = self.run_script(SEARCH, self.record(0), self.finish(0), MORE_WORK)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(self.report.status, JobStatus.COMPLETED.value)
+        self.assertEqual(self.report.plan, "")
+        self.assertEqual(self.notices(), ["RESEARCH_REPORT_COMPLETE"])
+
+    def test_the_time_limit_does_not_undo_a_report_that_was_just_saved(self):
+        run = research_tasks._run_deep_research_async
+
+        async def run_out_of_time(report, **kwargs):
+            await run(report, **kwargs)
+            raise SoftTimeLimitExceeded
+
+        with patch.object(research_tasks, "_run_deep_research_async", run_out_of_time):
+            result = self.run_script(SEARCH, self.record(0), self.finish(0))
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(self.report.status, JobStatus.COMPLETED.value)
+        self.assertEqual(self.notices(), ["RESEARCH_REPORT_COMPLETE"])
 
     def test_a_run_cancelled_in_the_queue_never_starts(self):
         self.assert_stopped(self.run_script(SEARCH, cancel_requested=True))

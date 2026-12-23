@@ -68,6 +68,10 @@ class ResearchCancelled(AgentRunStopped):
     """
 
 
+class ResearchEnded(AgentRunStopped):
+    """The report has been completed, or another worker marked the run failed."""
+
+
 class ConcurrentResearchInProgress(Exception):
     """Raised when a user tries to start a second concurrent job for the
     same corpus inside the concurrency-guard window."""
@@ -252,7 +256,26 @@ class ResearchReportService(BaseService):
     # Lifecycle transitions
     # ------------------------------------------------------------------
     @classmethod
-    def mark_started(cls, report: ResearchReport, *, resuming: bool = False) -> None:
+    def _move_to(cls, report: ResearchReport, status: JobStatus, **changes) -> bool:
+        """Give the run a new status, or return False if it has already ended.
+
+        Two workers can hold one report (``reap_stalled_research``). Whichever
+        ends the run first decides how it ended.
+        """
+        now = timezone.now()
+        if status != JobStatus.RUNNING:
+            changes["completed_at"] = now
+        with transaction.atomic():
+            if ResearchReport.objects.select_for_update().get(pk=report.pk).is_terminal:
+                return False
+            changes = {"status": status.value, "last_progress_at": now, **changes}
+            for name, value in changes.items():
+                setattr(report, name, value)
+            report.save(update_fields=[*changes, "modified"])
+        return True
+
+    @classmethod
+    def mark_started(cls, report: ResearchReport, *, resuming: bool = False) -> bool:
         """Transition a report to RUNNING.
 
         On a resume (``resuming=True``, i.e. a worker picking up a report that
@@ -261,20 +284,12 @@ class ResearchReportService(BaseService):
         just the final leg. ``error_message`` is still cleared — a prior
         transient error should not shadow a successful resume.
         """
-        now = timezone.now()
-        report.status = JobStatus.RUNNING.value
-        if not (resuming and report.started_at):
-            report.started_at = now
-        report.last_progress_at = now
-        report.error_message = ""
-        report.save(
-            update_fields=[
-                "status",
-                "started_at",
-                "last_progress_at",
-                "error_message",
-                "modified",
-            ]
+        started = report.started_at if resuming else None
+        return cls._move_to(
+            report,
+            JobStatus.RUNNING,
+            started_at=started or timezone.now(),
+            error_message="",
         )
 
     @classmethod
@@ -309,19 +324,9 @@ class ResearchReportService(BaseService):
         )
 
     @classmethod
-    def mark_failed(cls, report: ResearchReport, error: str) -> None:
-        report.status = JobStatus.FAILED.value
-        report.completed_at = timezone.now()
-        report.last_progress_at = report.completed_at
-        report.error_message = (error or "")[:4000]
-        report.save(
-            update_fields=[
-                "status",
-                "completed_at",
-                "last_progress_at",
-                "error_message",
-                "modified",
-            ]
+    def mark_failed(cls, report: ResearchReport, error: str) -> bool:
+        return cls._move_to(
+            report, JobStatus.FAILED, error_message=(error or "")[:4000]
         )
 
     @classmethod
@@ -330,18 +335,13 @@ class ResearchReportService(BaseService):
         report: ResearchReport,
         *,
         warning: str | None = None,
-    ) -> None:
-        report.status = JobStatus.CANCELLED.value
-        report.completed_at = timezone.now()
-        report.last_progress_at = report.completed_at
-        update_fields = ["status", "completed_at", "last_progress_at", "modified"]
+    ) -> bool:
+        """``warning`` tells the reader why the report stopped, for instance the
+        time limit, so that partial findings do not carry a misleading FAILED."""
+        changes = {}
         if warning:
-            # Append to the warnings JSON sidecar so the UI can surface
-            # *why* the report stopped (e.g. soft-time-limit) without
-            # losing partial findings to a misleading FAILED label.
-            report.warnings = list(report.warnings or []) + [warning]
-            update_fields.append("warnings")
-        report.save(update_fields=update_fields)
+            changes["warnings"] = [*(report.warnings or []), warning]
+        return cls._move_to(report, JobStatus.CANCELLED, **changes)
 
     # ------------------------------------------------------------------
     # Scratchpad writes (called from agent-bound tool closures)
@@ -373,7 +373,8 @@ class ResearchReportService(BaseService):
         with transaction.atomic():
             locked = ResearchReport.objects.select_for_update().get(pk=report.pk)
             searched = sorted({*locked.searched_corpus_ids, *found})
-            if searched != locked.searched_corpus_ids:
+            # A run that has ended keeps the record it has.
+            if searched != locked.searched_corpus_ids and not locked.is_terminal:
                 locked.searched_corpus_ids = searched
                 locked.save(update_fields=["searched_corpus_ids", "modified"])
         report.searched_corpus_ids = searched
@@ -430,9 +431,16 @@ class ResearchReportService(BaseService):
         One that has gone to the trash, or that stayed behind when a document
         was moved, is still quoted in the report but no longer listed.
         """
+        from opencontractserver.documents.models import DocumentPath
+
         annotations = Q(pk__in=cls.filter_retrievable(Annotation, user).values("pk"))
         documents = Q(pk__in=cls.filter_visible(Document, user).values("pk"))
-        for corpus_id in {report.corpus_id, *report.searched_corpus_ids}:
+        # A group can have hundreds of corpora. Few of them hold what is cited.
+        holding = DocumentPath.objects.filter(
+            document_id__in=report.cited_document_ids,
+            corpus_id__in={report.corpus_id, *report.searched_corpus_ids},
+        )
+        for corpus_id in set(holding.values_list("corpus_id", flat=True)):
             cited = cls.filter_retrievable(Annotation, user, corpus_id=corpus_id)
             annotations |= Q(pk__in=cited.values("pk"))
             members = cls.retrieval_documents(user, corpus_id=corpus_id)
@@ -447,17 +455,20 @@ class ResearchReportService(BaseService):
         """Before ``source`` is deleted: reports it has closed stay closed.
 
         A deleted source no longer keeps anybody out, but the reports go on
-        quoting it. One that its creator can read stays open.
+        quoting it. One that the creator can reach closes nothing, also when the
+        report is closed for another reason.
         """
+        from opencontractserver.shared.services.authorization.discovery import (
+            sources_out_of_reach,
+        )
+
         field = ResearchReport.SOURCE_RECORD_OF[source._meta.label]
         quoting = ResearchReport.objects.filter(
             sources_withdrawn=False, **{f"{field}__contains": [source.pk]}
         )
         for creator in User.objects.filter(pk__in=quoting.values("creator_id")):
-            readable = cls.filter_visible(ResearchReport, creator)
-            quoting.filter(creator=creator).exclude(
-                pk__in=readable.values("pk")
-            ).update(sources_withdrawn=True)
+            if sources_out_of_reach(creator)[field].filter(pk=source.pk).exists():
+                quoting.filter(creator=creator).update(sources_withdrawn=True)
 
     @classmethod
     def append_finding(cls, report: ResearchReport, finding: dict) -> None:
@@ -470,6 +481,8 @@ class ResearchReportService(BaseService):
         """
         with transaction.atomic():
             locked = ResearchReport.objects.select_for_update().get(pk=report.pk)
+            if locked.is_terminal:
+                raise ResearchEnded(f"Research report {report.pk} has ended")
             findings = list(locked.findings or [])
             findings.append(finding)
             locked.findings = findings
@@ -917,6 +930,7 @@ class ResearchReportService(BaseService):
                 warnings=warnings,
                 recovered_annotation_ids=recovered_annotation_ids,
             )
+            report.finalized_here = True
         return True
 
     @classmethod
@@ -1347,20 +1361,19 @@ class ResearchReportService(BaseService):
     def cancel_if_requested(cls, report: ResearchReport) -> bool:
         """Raise when the run should stop, else return False.
 
-        It stops when a cancel has been requested, or when its creator has lost
-        access to something it searched or cited. The task asks before it starts,
-        the agent's scratchpad tools between calls, and ``finalize_once`` before
-        it writes the report. A report that another worker has finished is not
-        touched: there is nothing left to stop.
+        It stops when it has ended, when a cancel has been requested, or when its
+        creator has left or has lost access to something it searched or cited.
+        The task asks before it starts, every tool before it does anything, and
+        ``finalize_once`` before it writes the report.
         """
         report.refresh_from_db(fields=["cancel_requested", "status"])
         cancelled = report.status == JobStatus.CANCELLED.value
         if report.is_terminal and not cancelled:
-            return False
+            raise ResearchEnded(f"Research report {report.pk} has ended")
         if cancelled or report.cancel_requested:
             raise ResearchCancelled(f"Research report {report.pk} cancel requested")
         own = cls.filter_visible(ResearchReport, report.creator)
-        if not own.filter(pk=report.pk).exists():
+        if not own.filter(pk=report.pk, creator__is_active=True).exists():
             raise ResearchCancelled(
                 f"The creator of research report {report.pk} can no longer read it"
             )

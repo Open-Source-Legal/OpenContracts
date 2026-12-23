@@ -5,17 +5,21 @@ from typing import Any, ClassVar
 from uuid import uuid4
 
 from django.apps import apps
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, StructuralAnnotationSet
 from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusGroup
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.research.services.research_reports import (
     ResearchCancelled,
+    ResearchEnded,
     ResearchReportService,
 )
 from opencontractserver.tests.helpers import execute_as
@@ -27,6 +31,8 @@ from opencontractserver.types.enums import JobStatus
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+
+User = get_user_model()
 
 REPORT = """
     query ($slug: String!) {
@@ -225,6 +231,27 @@ class ReportAccessTests(EthicalWallCase):
                     source.delete()
                     self.assert_open(report, not closed)
 
+    def test_a_source_the_creator_could_read_does_not_close_the_report(self):
+        """The report is closed at that moment, but for another reason."""
+        for kind in ("document", "analysis", "extract"):
+            with self.subTest(kind=kind):
+                source, report, _ = getattr(self, f"cite_{kind}")()
+                wall = barriers.screen(
+                    f"Not about the {kind}",
+                    parties=[self.colleague],
+                    objects=[self.other_document],
+                )
+                ResearchReport.objects.filter(pk=report.pk).update(
+                    cited_document_ids=[
+                        *report.cited_document_ids,
+                        self.other_document.pk,
+                    ]
+                )
+                self.assert_open(report, False)
+                source.delete()
+                wall.delete()
+                self.assert_open(report, True)
+
     def cite_document(self):
         document = Document.objects.create(title="Loose", creator=self.owner)
         passage = self.make_annotation(raw_text="rent", document=document)
@@ -345,9 +372,30 @@ class ReportAccessTests(EthicalWallCase):
         with self.assertRaises(ResearchCancelled):
             ResearchReportService.cancel_if_requested(report)
 
-    def test_a_finished_run_has_nothing_left_to_stop(self):
-        self.revoke(self.matter)
-        self.assertFalse(ResearchReportService.cancel_if_requested(self.report))
+    def test_a_run_stops_when_its_creator_leaves(self):
+        report = self.run_report("Running", self.annotation, finish=False)
+        User.objects.filter(pk=self.colleague.pk).update(is_active=False)
+        with self.assertRaises(ResearchCancelled):
+            ResearchReportService.cancel_if_requested(report)
+
+    def test_a_report_that_has_ended_does_not_change(self):
+        """A second worker can still hold it, and may have been slower."""
+        stale = ResearchReport.objects.get(pk=self.report.pk)
+        stale.status = JobStatus.RUNNING.value
+        before = ResearchReport.objects.values().get(pk=self.report.pk)
+        third = Corpus.objects.create(title="Third", creator=self.colleague)
+        self.group.corpora.add(third)
+        stale.corpus_group = self.group
+
+        self.assertFalse(ResearchReportService.mark_started(stale, resuming=True))
+        self.assertFalse(ResearchReportService.mark_cancelled(stale, warning="Late"))
+        self.assertFalse(ResearchReportService.mark_failed(stale, "Late"))
+        self.assertIn(third.pk, ResearchReportService.searchable_corpus_ids(stale))
+        with self.assertRaises(ResearchEnded):
+            ResearchReportService.append_finding(stale, {"claim": "Late"})
+        with self.assertRaises(ResearchEnded):
+            ResearchReportService.cancel_if_requested(stale)
+        self.assertEqual(ResearchReport.objects.values().get(pk=self.report.pk), before)
 
     def test_the_creator_can_cancel_a_run_they_can_no_longer_read(self):
         report = self.run_report("Running", self.annotation, finish=False)
@@ -443,6 +491,65 @@ class ReportAccessTests(EthicalWallCase):
         report.refresh_from_db()
         self.assertEqual(report.cited_document_ids, [self.other_document.pk])
         self.assert_open(report, True)
+
+    def test_the_migration_finds_a_parsed_copy_that_is_no_longer_there(self):
+        """Trashed or replaced since, or its corpus was taken out of the group."""
+        path = DocumentPath.objects.filter(document=self.other_document)
+        clause = self.parsed_clause(self.other_document)
+        for change in ({"is_deleted": True}, {"is_current": False}, {}):
+            with self.subTest(change=change):
+                path.update(**change)
+                report = self.past_report(
+                    clause, corpus_group=self.group if change else None
+                )
+                self.record_past_sources()
+                report.refresh_from_db()
+                self.assertEqual(
+                    report.searched_corpus_ids,
+                    sorted([self.matter.pk, self.other_matter.pk]),
+                )
+                self.assertEqual(report.cited_document_ids, [self.other_document.pk])
+
+    def test_the_migration_passes_over_malformed_findings(self):
+        good = {"citations": [self.annotation.pk]}
+        for findings in (
+            [None, "x", good],
+            [{"citations": 5}, {"citations": ["²", None]}, good],
+            {"a": 1},
+        ):
+            with self.subTest(findings=findings):
+                report = self.past_report()
+                ResearchReport.objects.filter(pk=report.pk).update(findings=findings)
+                self.record_past_sources()
+                report.refresh_from_db()
+                self.assertEqual(
+                    report.cited_document_ids,
+                    [self.document.pk] if isinstance(findings, list) else [],
+                )
+
+    def test_sources_are_listed_without_asking_about_every_corpus(self):
+        reader = self.colleague
+        report = self.run_report(
+            "Wide", self.annotation, corpus_group=self.group, finish=False
+        )
+
+        def queries() -> tuple[int, int]:
+            with CaptureQueriesContext(connection) as captured:
+                for rows in ResearchReportService.readable_sources(report, reader):
+                    list(rows)
+            return len(captured), sum(len(query["sql"]) for query in captured)
+
+        before = queries()
+        report.searched_corpus_ids = [
+            *report.searched_corpus_ids,
+            *(
+                Corpus.objects.create(title=f"C{i}", creator=self.owner).pk
+                for i in range(5)
+            ),
+        ]
+        count, size = queries()
+        self.assertEqual(count, before[0])
+        self.assertLess(size, before[1] + 200)
 
     def test_the_migration_records_private_sources(self):
         analysis = self.private_analysis()

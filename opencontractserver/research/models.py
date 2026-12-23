@@ -310,6 +310,9 @@ class ResearchReport(BaseOCModel):
             return (self.completed_at - self.started_at).total_seconds()
         return None
 
+    # Not a column: set on the instance of the worker that wrote the report.
+    finalized_here = False
+
     @property
     def is_terminal(self) -> bool:
         return self.status in (
