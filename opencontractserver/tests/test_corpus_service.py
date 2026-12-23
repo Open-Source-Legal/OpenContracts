@@ -73,7 +73,7 @@ class TestCorpusServiceDeleteCorpus(TestCase):
     Corpora here are created via ``Corpus.objects.create()`` rather than
     ``CreateCorpusMutation``, so no guardian object permissions are granted.
     The creator still clears ``require_permission(..., DELETE)`` via the
-    creator short-circuit in ``_default_user_can`` (``creator_id == user.id``
+    creator short-circuit in ``can_access`` (``creator_id == user.id``
     → True); the ``test_non_owner_without_permission_is_denied`` case proves
     a *non*-creator without an explicit grant is correctly denied, so the
     creator paths are not passing vacuously.
@@ -131,7 +131,7 @@ class TestCorpusServiceSetVisibility(TestCase):
 
     As in ``TestCorpusServiceDeleteCorpus``, the corpus is created directly
     (no guardian grants). The creator clears ``require_permission(...,
-    PERMISSION)`` via the creator short-circuit in ``_default_user_can``;
+    PERMISSION)`` via the creator short-circuit in ``can_access``;
     ``test_user_without_permission_is_denied`` proves a non-creator without
     an explicit grant is denied, so the creator paths are not vacuous.
     """

@@ -144,7 +144,7 @@ class DocumentAnalysisRowTestCase(TestCase):
         # Phase A semantics (PR #1663): the row's creator auto-receives all
         # permissions. Exercise partial-grant semantics against a second
         # user who is NOT the creator — otherwise the creator short-circuit
-        # in ``_default_user_can`` masks whatever ``set_permissions_for_obj_to_user``
+        # in ``can_access`` masks whatever ``set_permissions_for_obj_to_user``
         # writes.
         other_user = User.objects.create_user(username="other", password="otherpw")
         set_permissions_for_obj_to_user(

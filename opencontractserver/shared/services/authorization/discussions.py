@@ -84,9 +84,7 @@ def conversations(rows, user):
 
     direct = readable(rows.model, user)
     corpus = Q(chat_with_corpus__in=readable_rows(Corpus, user))
-    document = Q(
-        chat_with_document__in=Document.objects.filter(readable(Document, user))
-    )
+    document = Q(chat_with_document__in=readable_rows(Document, user))
     context = (
         (corpus & Q(chat_with_document__isnull=True))
         | (document & Q(chat_with_corpus__isnull=True))

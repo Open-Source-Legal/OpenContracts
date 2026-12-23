@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
+from django.db.models import Q
 from graphql.language import ast as gql_ast
 
 from opencontractserver.constants.annotations import MANUAL_ANNOTATION_SENTINEL
@@ -15,7 +16,7 @@ from opencontractserver.utils.ids import from_global_id
 # snake_case + ``__lookup`` form (``annotation_label__label_type``,
 # ``raw_text__contains``, …), NOT the camelCase GraphQL argument names. If this
 # set drifts from ``AnnotationFilter``'s declared filters, every request lands
-# in the ``extra``-key escape hatch below and returns ``self.doc_annotations.all()``,
+# in the ``extra``-key escape hatch below and returns ``_annotations_on(self)``,
 # defeating the ``_prefetched_doc_annotations`` prefetch and triggering an N+1
 # storm (one COUNT + one SELECT + one annotation_label FK SELECT + one Corpus
 # tree-CTE per document). The drift is pinned by
@@ -80,11 +81,32 @@ def _enum_value(value: Any) -> Any:
     return getattr(value, "value", value)
 
 
+def _annotations_on(document) -> Any:
+    """Everything on ``document``, the structure it shares with its copies included.
+
+    The connection applies READ and the filters in SQL. Pages need a fixed order.
+    """
+    from opencontractserver.annotations.models import Annotation
+
+    on_it = Q(document_id=document.pk)
+    if document.structural_annotation_set_id:
+        on_it |= Q(
+            document__isnull=True,
+            structural=True,
+            structural_set_id=document.structural_annotation_set_id,
+        )
+    return (
+        Annotation.objects.filter(on_it)
+        .select_related("annotation_label", "creator", "analysis")
+        .order_by("pk")
+    )
+
+
 def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
     """Resolve ``docAnnotations`` while favouring prefetched data and the optimizer."""
 
     if kwargs.get("after") or kwargs.get("before"):
-        return self.doc_annotations.all()
+        return _annotations_on(self)
 
     unsupported = {
         key
@@ -92,7 +114,7 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
         if value not in (None, "", []) and key in UNSUPPORTED_FILTER_KEYS
     }
     if unsupported:
-        return self.doc_annotations.all()
+        return _annotations_on(self)
 
     extra = {
         key
@@ -102,7 +124,7 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
         and key not in UNSUPPORTED_FILTER_KEYS
     }
     if extra:
-        return self.doc_annotations.all()
+        return _annotations_on(self)
 
     # Check if we have any filters that require list processing
     has_filters = any(
@@ -148,29 +170,10 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
     if prefetched is None:
         prefetched = getattr(self, "_prefetched_annotations", None)
 
-    if prefetched is not None:
-        annotations = list(prefetched)
-    else:
-        from opencontractserver.annotations.services import AnnotationService
+    if prefetched is None:
+        return _annotations_on(self)
 
-        optimizer_kwargs = {
-            "document_id": self.id,
-            "user": getattr(info.context, "user", None),
-            "context": info.context,
-        }
-
-        structural = kwargs.get("structural")
-        if structural is not None:
-            optimizer_kwargs["structural"] = structural
-
-        corpus_pk = kwargs.get("corpus_id")
-        if corpus_pk is not None:
-            optimizer_kwargs["corpus_id"] = int(corpus_pk)
-
-        annotations = list(
-            AnnotationService.get_document_annotations(**optimizer_kwargs)
-        )
-
+    annotations = list(prefetched)
     if not annotations:
         return self.doc_annotations.none()
 
@@ -219,7 +222,7 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
         try:
             pk = int(label_id)
         except (ValueError, TypeError):
-            return self.doc_annotations.all()
+            return _annotations_on(self)
         annotations = _apply_filter(
             annotations, lambda item: item.annotation_label_id == pk
         )
@@ -271,7 +274,7 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
         try:
             corpus_pk = int(corpus_id_value)
         except (ValueError, TypeError):
-            return self.doc_annotations.all()
+            return _annotations_on(self)
         annotations = _apply_filter(
             annotations, lambda item: item.corpus_id == corpus_pk
         )
@@ -286,7 +289,7 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
                 continue
             analysis_pk = _to_pk(token)
             if analysis_pk is None:
-                return self.doc_annotations.all()
+                return _annotations_on(self)
             analysis_pks.add(analysis_pk)
 
         annotations = _apply_filter(
@@ -304,7 +307,7 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
         for token in parts:
             analyzer_pk = _to_pk(token)
             if analyzer_pk is None:
-                return self.doc_annotations.all()
+                return _annotations_on(self)
             analyzer_pks.add(analyzer_pk)
 
         annotations = _apply_filter(
@@ -317,7 +320,7 @@ def resolve_doc_annotations_optimized(self, info, **kwargs) -> Any:
     if order_value:
         # The one order that ``AnnotationFilter`` offers.
         if order_value.removeprefix("-") != "modified":
-            return self.doc_annotations.all()
+            return _annotations_on(self)
         annotations.sort(
             key=lambda item: item.modified, reverse=order_value.startswith("-")
         )

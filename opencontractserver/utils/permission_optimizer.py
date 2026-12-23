@@ -2,7 +2,7 @@
 
 Tier 2 of the two-tier mitigation described in issue #1640 (the follow-up to
 PR #1637, which centralized authorization in ``Manager.user_can`` /
-``obj.user_can`` → ``_default_user_can``). The accompanying Tier 1 is the
+``obj.user_can`` → ``can_access``). The accompanying Tier 1 is the
 per-instance memoization that lives inside
 ``opencontractserver.utils.permissioning.get_users_permissions_for_obj``.
 
@@ -41,7 +41,7 @@ class PermissionQueryOptimizer:
     ``user_can`` API stay user-agnostic at the surface.
 
     The cache stores ``frozenset[str]`` (immutable). Callers receive
-    ``set[str]`` copies because the consumer in ``_default_user_can``
+    ``set[str]`` copies because the consumer in ``can_access``
     mutates the returned set locally when handling compound permission
     checks (CRUD / ALL).
     """
@@ -78,7 +78,7 @@ class PermissionQueryOptimizer:
 
         ``include_group_permissions`` defaults to ``True`` here, matching
         every other surface in the authorization stack
-        (``Manager.user_can`` / ``obj.user_can`` / ``_default_user_can`` /
+        (``Manager.user_can`` / ``obj.user_can`` / ``can_access`` /
         :func:`get_users_permissions_for_obj`). One default, one answer.
 
         Anonymous / unauthenticated users bypass the cache (their state

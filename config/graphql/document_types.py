@@ -75,6 +75,7 @@ from opencontractserver.documents.services import (
     DocumentRelationshipService,
     DocumentVersionService,
 )
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
@@ -174,27 +175,16 @@ def _assert_user_can_read(document, info, *, corpus_id=None):
     raise GraphQLError("Permission denied: You do not have access to this document")
 
 
-_VISIBLE_CORPUS_IDS_CACHE_KEY = "_docpath_visible_corpus_ids"
-
-
 def _docpath_visible_corpus_ids(info) -> Any:
     """Get visible corpus IDs with request-level caching to prevent N+1 queries."""
     from opencontractserver.corpuses.models import Corpus
 
     user = info.context.user
-    user_id = getattr(user, "id", "anonymous")
-    cache_key = f"{_VISIBLE_CORPUS_IDS_CACHE_KEY}_{user_id}"
-
-    if hasattr(info.context, cache_key):
-        return getattr(info.context, cache_key)
-
-    visible_ids = set(
-        BaseService.filter_visible(Corpus, user, request=info.context).values_list(
-            "id", flat=True
-        )
-    )
-    setattr(info.context, cache_key, visible_ids)
-    return visible_ids
+    memo = request_memo(info.context, "ids of readable corpuses")
+    if user.id not in memo:
+        rows = BaseService.filter_visible(Corpus, user, request=info.context)
+        memo[user.id] = set(rows.values_list("id", flat=True))
+    return memo[user.id]
 
 
 def _resolve_DocumentType_icon(root, info):

@@ -7,11 +7,7 @@ _MALFORMED_KEY = (ValueError, TypeError, OverflowError)
 
 
 def is_readable(manager, pk, user):
-    """Whether ``lookup`` finds the row, without loading it.
-
-    For checks that are repeated and discard the row. Loading a document also
-    prefetches its annotations, notes and relationships.
-    """
+    """Whether ``lookup`` finds the row, without loading it."""
     rows = without_tree_walk(manager.visible_to_user(user))
     try:
         return rows.filter(pk=pk).exists()
@@ -20,7 +16,11 @@ def is_readable(manager, pk, user):
 
 
 def lookup(manager, pk, user, permission=None, *, request=None):
-    """Keep missing and inaccessible keys indistinguishable. Writes need their own action."""
+    """Keep missing and inaccessible keys indistinguishable. Writes need their own action.
+
+    One row needs neither the walk over its whole tree nor the prefetches that
+    save queries on a list of documents. Its relations load when they are read.
+    """
     if pk is None:
         return None
     if permission is None or permission == PermissionTypes.READ:
@@ -28,12 +28,13 @@ def lookup(manager, pk, user, permission=None, *, request=None):
             raise TypeError(
                 f"{manager.model.__name__} manager does not implement visible_to_user()."
             )
+        rows = without_tree_walk(manager.visible_to_user(user))
         try:
-            return manager.visible_to_user(user).filter(pk=pk).first()
+            return rows.prefetch_related(None).filter(pk=pk).first()
         except _MALFORMED_KEY:
             return None
     try:
-        instance = manager.get(pk=pk)
+        instance = without_tree_walk(manager.all()).get(pk=pk)
     except (manager.model.DoesNotExist, *_MALFORMED_KEY):
         return None
     return (

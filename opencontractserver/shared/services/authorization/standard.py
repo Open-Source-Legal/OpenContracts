@@ -12,11 +12,6 @@ from django.apps import apps
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.permission_cache import (
-    MISS,
-    cached_user_can,
-    store_user_can,
-)
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -92,10 +87,14 @@ def readable(model, user, *, include_groups=True):
     return authorized(model, user, P.READ, include_groups=include_groups)
 
 
+def authorized_rows(model, user, action, *, include_groups=True):
+    """Rows of ``model`` that allow ``action``, in no order. Usually a subquery."""
+    allowed = authorized(model, user, action, include_groups=include_groups)
+    return without_tree_walk(model.objects.filter(allowed))
+
+
 def readable_rows(model, user, *, include_groups=True):
-    """Readable rows of ``model``, for use as a permission subquery."""
-    rows = model.objects.filter(readable(model, user, include_groups=include_groups))
-    return without_tree_walk(rows)
+    return authorized_rows(model, user, P.READ, include_groups=include_groups)
 
 
 def can_access(
@@ -132,18 +131,6 @@ def can_access(
     if not signed_in:
         return False
 
-    meta = instance._meta
-    key = (
-        user.id,
-        meta.app_label,
-        str(meta.model_name),
-        instance.pk,
-        permission.value,
-        include_group_permissions,
-    )
-    cached = cached_user_can(*key)
-    if cached is not MISS:
-        return cached
     if request is None:
         names = get_users_permissions_for_obj(
             user, instance, include_group_permissions=include_group_permissions
@@ -154,12 +141,16 @@ def can_access(
         names = get_request_optimizer(request).get_granted(
             user, instance, include_group_permissions=include_group_permissions
         )
-    granted = from_codenames(names, meta.model_name)
+    granted = from_codenames(names, instance._meta.model_name)
     if public:
         granted.add(P.READ)
-    result = allows(granted, permission)
-    store_user_can(*key, result)
-    return result
+    return allows(granted, permission)
+
+
+def is_locked_by_other(user, instance):
+    """A row someone else is working on cannot be edited or deleted."""
+    holder_id = getattr(instance, "user_lock_id", None)
+    return holder_id is not None and holder_id != getattr(user, "id", None)
 
 
 def is_published(instance):

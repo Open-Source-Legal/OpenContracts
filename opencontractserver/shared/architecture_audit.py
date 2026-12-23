@@ -54,7 +54,7 @@ def iter_graphql_modules() -> list[Path]:
     """Return every ``.py`` file under ``config/graphql/`` (recursively).
 
     Uses ``rglob`` so resolver logic in subpackages (e.g.
-    ``config/graphql/permissioning/permission_annotator/``) is scanned too —
+    ``config/graphql/core/``) is scanned too —
     a non-recursive ``glob('*.py')`` would silently exempt those files and
     let a future inline Tier-0 reference slip through.
 

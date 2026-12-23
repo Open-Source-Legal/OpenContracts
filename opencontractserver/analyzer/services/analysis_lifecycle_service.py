@@ -21,6 +21,9 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
 )
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.standard import (
+    is_locked_by_other,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import JobStatus, PermissionTypes
@@ -260,9 +263,7 @@ class AnalysisLifecycleService(BaseService):
         if analysis is None:
             return ServiceResult.failure(cls._DELETE_NOT_FOUND_MSG)
 
-        if analysis.user_lock is not None and analysis.user_lock_id != getattr(
-            user, "id", None
-        ):
+        if is_locked_by_other(user, analysis):
             return ServiceResult.failure(
                 "Specified object is locked by another user. Cannot be deleted."
             )

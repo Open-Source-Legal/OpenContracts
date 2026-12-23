@@ -1,11 +1,13 @@
 """Rights inherited by annotations, relationships and document metadata."""
 
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from django.db import transaction
 from django.db.models import BooleanField, Case, Q, Value, When
 
+from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
@@ -34,12 +36,8 @@ class Rights(NamedTuple):
         return allows(granted, action, all_actions=INHERITED)
 
 
-def _fetch(rows, pk, context, attribute):
-    cache: dict[Any, Any] | None = getattr(context, attribute, None)
-    if cache is None:
-        cache = {}
-        if context is not None:
-            setattr(context, attribute, cache)
+def _fetch(rows, pk, context):
+    cache = request_memo(context, f"{rows.model.__name__} by id")
     if pk not in cache:
         try:
             cache[pk] = rows.get(pk=pk)
@@ -55,14 +53,13 @@ def document_for_request(document_id, context):
         Document.objects.select_related("structural_annotation_set"),
         document_id,
         context,
-        "_document_instance_cache",
     )
 
 
 def corpus_for_request(corpus_id, context):
     from opencontractserver.corpuses.models import Corpus
 
-    return _fetch(Corpus.objects, corpus_id, context, "_corpus_instance_cache")
+    return _fetch(without_tree_walk(Corpus.objects.all()), corpus_id, context)
 
 
 def creation_paths(user, corpus_pk):
@@ -70,12 +67,12 @@ def creation_paths(user, corpus_pk):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document, DocumentPath
 
-    from .standard import authorized, readable
+    from .standard import authorized, readable, readable_rows
 
     if not getattr(user, "is_authenticated", False):
         return DocumentPath.objects.none()
     return active_paths(corpus_pk).filter(
-        document__in=Document.objects.filter(readable(Document, user)),
+        document__in=readable_rows(Document, user),
         corpus__in=Corpus.objects.filter(
             readable(Corpus, user), authorized(Corpus, user, P.CREATE)
         ),
@@ -113,13 +110,13 @@ def label_reaches_beyond(user, label, action):
     from opencontractserver.documents.models import Document, DocumentRelationship
 
     from .sources import source_visible
-    from .standard import authorized
+    from .standard import authorized_rows
 
-    editable = LabelSet.objects.filter(authorized(LabelSet, user, P.UPDATE))
+    editable = authorized_rows(LabelSet, user, P.UPDATE)
     if label.included_in_labelsets.exclude(pk__in=editable.values("pk")).exists():
         return True
-    documents = Document.objects.filter(authorized(Document, user, action))
-    corpuses = Corpus.objects.filter(authorized(Corpus, user, action))
+    documents = authorized_rows(Document, user, action)
+    corpuses = authorized_rows(Corpus, user, action)
     in_corpus = Q(corpus__in=corpuses.without_tree_fields())
     in_scope = in_corpus | Q(corpus__isnull=True)
     own = in_scope & Q(structural=False, document__in=documents)
@@ -224,9 +221,7 @@ def parent_rights(
     if context is None or not include_group_permissions:
         return compute()
     key = (user.pk, document_id, corpus_id)
-    cache = getattr(context, "_effective_perms_cache", None)
-    if cache is None:
-        cache = context._effective_perms_cache = {}
+    cache = request_memo(context, "annotation rights")
     connection = transaction.get_connection(document._state.db)
     if key in cache:
         snapshots, rights = cache[key]
@@ -410,14 +405,14 @@ def attached_corpus_annotations(user, corpus_id):
     from opencontractserver.documents.models import Document
 
     from .sources import source_visible
-    from .standard import readable
+    from .standard import readable_rows
 
     return Annotation.objects.filter(
         ethical_walls.scope_fence(user, document="document"),
         Q(corpus_id=corpus_id)
         | Q(
             corpus__isnull=True,
-            document__in=Document.objects.filter(readable(Document, user)),
+            document__in=readable_rows(Document, user),
         ),
         source_visible(user),
         document__path_records__corpus_id=corpus_id,
@@ -435,9 +430,9 @@ def browse_annotations(rows, user):
 
     from .corpuses import without_deleted_documents
     from .sources import source_visible
-    from .standard import readable, readable_rows
+    from .standard import readable_rows
 
-    documents = Document.objects.filter(readable(Document, user))
+    documents = readable_rows(Document, user)
     direct = Q(Exists(documents.filter(pk=OuterRef("document_id"))))
     shared_structure = Q(document__isnull=True, structural=True) & Exists(
         documents.filter(structural_annotation_set_id=OuterRef("structural_set_id"))

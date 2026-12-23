@@ -44,8 +44,7 @@ class _Ctx:
     """Minimal request-like context for the graphene test client.
 
     Production requests carry a ``permission_annotations`` dict populated
-    by the permissioning middleware (see
-    ``config.graphql.permissioning.permission_annotator.middleware``).
+    on first use (see ``config/graphql/core/permissions.py``).
     The mixin's ``resolve_object_shared_with`` references that attribute
     in a ``logger.info`` call *before* its try/except, so omitting it
     blows the resolver up. We provide an empty dict here so resolvers

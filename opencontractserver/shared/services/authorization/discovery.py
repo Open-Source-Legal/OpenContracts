@@ -67,13 +67,11 @@ def personal_reports(rows, user):
 def active_agents(rows, user):
     from opencontractserver.corpuses.models import Corpus
 
-    from .standard import readable
+    from .standard import readable_rows
 
     visible = Q(scope="GLOBAL")
     if getattr(user, "is_authenticated", False):
-        visible |= Q(
-            scope="CORPUS", corpus__in=Corpus.objects.filter(readable(Corpus, user))
-        )
+        visible |= Q(scope="CORPUS", corpus__in=readable_rows(Corpus, user))
     return rows.filter(visible, is_active=True).distinct()
 
 
@@ -91,7 +89,7 @@ def agent_results(rows, user):
 
     from .corpuses import covered_paths
     from .ethical_walls import scope_fence
-    from .standard import readable
+    from .standard import readable_rows
 
     member = covered_paths(user, OuterRef("corpus_action__corpus_id")).filter(
         document_id=OuterRef("document_id")
@@ -108,9 +106,9 @@ def agent_results(rows, user):
     return rows.filter(
         Q(document__isnull=True)
         | Exists(member)
-        | Q(document__in=Document.objects.filter(readable(Document, user))),
+        | Q(document__in=readable_rows(Document, user)),
         about_thread,
-        corpus_action__corpus__in=Corpus.objects.filter(readable(Corpus, user)),
+        corpus_action__corpus__in=readable_rows(Corpus, user),
     ).distinct()
 
 
