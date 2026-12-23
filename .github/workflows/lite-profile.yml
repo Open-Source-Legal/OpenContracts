@@ -8,7 +8,6 @@ on:
   workflow_dispatch: {}
 
   pull_request:
-    branches: ["master", "main", "v*"]
     paths:
       - "requirements/**"
       - "config/settings/base.py"

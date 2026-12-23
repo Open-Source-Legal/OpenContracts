@@ -9,7 +9,6 @@ from typing import Any
 from unittest import mock
 
 from django.contrib.auth import get_user_model
-from django.db.models.signals import post_save
 from django.test import TestCase
 from django.utils import timezone
 
@@ -26,10 +25,6 @@ from opencontractserver.documents.models import (
     Document,
     DocumentPath,
     DocumentProcessingStatus,
-)
-from opencontractserver.documents.signals import (
-    DOC_CREATE_UID,
-    process_doc_on_create_atomic,
 )
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.lite import recovery
@@ -51,13 +46,6 @@ class _RecoveryTestCase(TestCase):
 
     def setUp(self):
         self.user = User.objects.create_user(username="recovering", password="x")
-        post_save.disconnect(sender=Document, dispatch_uid=DOC_CREATE_UID)
-        self.addCleanup(
-            post_save.connect,
-            process_doc_on_create_atomic,
-            sender=Document,
-            dispatch_uid=DOC_CREATE_UID,
-        )
 
     def document(self, title="Lease", **fields) -> Document:
         return Document.objects.create(title=title, creator=self.user, **fields)
