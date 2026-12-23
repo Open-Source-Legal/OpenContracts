@@ -10,6 +10,7 @@ stays vendor-neutral:
 * ``ArrayField`` — a PostgreSQL array, or JSON text on SQLite.
 * ``full_text_q`` / ``rank_any_term_matches`` — ``tsvector`` search on
   PostgreSQL; token ``LIKE`` matching on SQLite (no stemming).
+* ``PostgresRunSQL`` — raw SQL in a migration that SQLite has no use for.
 
 On PostgreSQL every primitive compiles to exactly the SQL the pgvector /
 ``django.contrib.postgres`` original produces.
@@ -29,6 +30,7 @@ from django.contrib.postgres.fields import ArrayField as PostgresArrayField
 from django.contrib.postgres.fields import array as postgres_array
 from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.db import DEFAULT_DB_ALIAS, connections
+from django.db.migrations import RunSQL
 from django.db.models import Case, FloatField, Func, IntegerField, Q, Value, When
 from pgvector.django import CosineDistance as PgCosineDistance
 from pgvector.django import VectorField as PgVectorField
@@ -40,6 +42,7 @@ from opencontractserver.constants.search import (
 )
 
 SQLITE = "sqlite"
+POSTGRESQL = "postgresql"
 
 # Little-endian float32, the layout sqlite-vec also uses for its BLOB vectors.
 VECTOR_BLOB_DTYPE = "<f4"
@@ -48,6 +51,22 @@ VECTOR_BLOB_DTYPE = "<f4"
 def is_sqlite(using: str | None = None) -> bool:
     """Whether the given database alias (default: ``default``) is SQLite."""
     return connections[using or DEFAULT_DB_ALIAS].vendor == SQLITE
+
+
+class PostgresRunSQL(RunSQL):
+    """``RunSQL`` for a statement only PostgreSQL understands or needs.
+
+    Existing lite databases are upgraded with ``migrate``, so every new
+    migration also has to run on SQLite.
+    """
+
+    def database_forwards(self, app_label, schema_editor, from_state, to_state):
+        if schema_editor.connection.vendor == POSTGRESQL:
+            super().database_forwards(app_label, schema_editor, from_state, to_state)
+
+    def database_backwards(self, app_label, schema_editor, from_state, to_state):
+        if schema_editor.connection.vendor == POSTGRESQL:
+            super().database_backwards(app_label, schema_editor, from_state, to_state)
 
 
 # --------------------------------------------------------------------------- #

@@ -9,3 +9,6 @@ class LiteConfig(AppConfig):
 
     name = "opencontractserver.lite"
     verbose_name = "Lite run profile"
+
+    def ready(self) -> None:
+        from opencontractserver.lite import checks  # noqa: F401

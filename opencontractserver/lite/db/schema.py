@@ -7,6 +7,7 @@ import re
 from django.contrib.postgres.constraints import ExclusionConstraint
 from django.contrib.postgres.indexes import PostgresIndex
 from django.db.backends.sqlite3.schema import DatabaseSchemaEditor as SQLiteSchemaEditor
+from django.db.models import F, Func, UniqueConstraint
 
 from opencontractserver.shared.db_portability import array_to_json
 
@@ -18,6 +19,15 @@ _COLUMN_TYPE_REWRITES = (
     (re.compile(r"\[\d*\]$"), "text"),  # ArrayField -> JSON text
     (re.compile(r"^vector(\(\d+\))?$"), "blob"),  # pgvector -> float32 BLOB
     (re.compile(r"^tsvector$"), "text"),  # unused; search falls back to LIKE
+)
+
+
+# Migrations build and drop indexes on large tables with raw SQL like this. SQLite
+# has no CONCURRENTLY, and no index types other than its own.
+_CONCURRENTLY = re.compile(r"\bINDEX\s+CONCURRENTLY\b", re.IGNORECASE)
+_POSTGRES_INDEX_TYPE = re.compile(
+    r"^\s*CREATE\s+INDEX\b.*\bUSING\s+(gin|gist|hnsw|ivfflat|brin)\b",
+    re.IGNORECASE | re.DOTALL,
 )
 
 
@@ -33,7 +43,40 @@ def _is_postgres_only(index_or_constraint) -> bool:
     return isinstance(index_or_constraint, (PostgresIndex, ExclusionConstraint))
 
 
+class _NullAsValue(Func):
+    """The column, or a blob no column of ours holds where it is NULL."""
+
+    function = "IFNULL"
+    template = "%(function)s(%(expressions)s, x'00')"
+
+
+def _portable_constraint(constraint):
+    """The constraint, spelled so that SQLite enforces it too.
+
+    ``nulls_distinct=False`` needs PostgreSQL 15; for any other database Django
+    leaves the whole constraint out without a word. A unique index over
+    expressions that are never NULL enforces the same rule.
+    """
+    if (
+        not isinstance(constraint, UniqueConstraint)
+        or constraint.nulls_distinct is not False
+    ):
+        return constraint
+    return UniqueConstraint(
+        *(_NullAsValue(F(name)) for name in constraint.fields),
+        name=constraint.name,
+        condition=constraint.condition,
+    )
+
+
 class DatabaseSchemaEditor(SQLiteSchemaEditor):
+    def execute(self, sql, params=()):
+        if isinstance(sql, str):
+            sql = _CONCURRENTLY.sub("INDEX", sql)
+            if _POSTGRES_INDEX_TYPE.match(sql):
+                return
+        super().execute(sql, params)
+
     def quote_value(self, value):
         # A historical migration adding an ArrayField hands its default over as
         # a list; the column holds the JSON text the portable field writes.
@@ -48,11 +91,13 @@ class DatabaseSchemaEditor(SQLiteSchemaEditor):
 
     def table_sql(self, model):
         # table_sql() reads model._meta.constraints directly, and SQLite
-        # rebuilds a table (through here) on most ALTERs, so the exclusion
-        # constraint has to be hidden for the duration of the call.
+        # rebuilds a table (through here) on most ALTERs, so the constraints
+        # have to be swapped for the duration of the call.
         options = model._meta
         constraints = options.constraints
-        options.constraints = [c for c in constraints if not _is_postgres_only(c)]
+        options.constraints = [
+            _portable_constraint(c) for c in constraints if not _is_postgres_only(c)
+        ]
         try:
             return super().table_sql(model)
         finally:
@@ -88,8 +133,8 @@ class DatabaseSchemaEditor(SQLiteSchemaEditor):
 
     def add_constraint(self, model, constraint):
         if not _is_postgres_only(constraint):
-            super().add_constraint(model, constraint)
+            super().add_constraint(model, _portable_constraint(constraint))
 
     def remove_constraint(self, model, constraint):
         if not _is_postgres_only(constraint):
-            super().remove_constraint(model, constraint)
+            super().remove_constraint(model, _portable_constraint(constraint))

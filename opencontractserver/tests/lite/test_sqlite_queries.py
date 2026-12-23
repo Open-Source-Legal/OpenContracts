@@ -185,6 +185,44 @@ class FullTextFallbackOnSqliteTests(_Fixtures):
         self.assertEqual(list(matches), [note])
 
 
+class CaseInsensitiveSearchOnSqliteTests(_Fixtures):
+    def test_letters_outside_ascii_match_in_either_case(self):
+        """SQLite's own LIKE folds the case of ASCII letters only."""
+        french = self.annotation("Le bailleur est CRÉÉ par décret")
+        found = Annotation.objects.filter
+        self.assertEqual(list(found(raw_text__icontains="créé")), [french])
+        self.assertEqual(list(found(raw_text__icontains="DÉCRET")), [french])
+        self.assertEqual(list(found(raw_text__istartswith="le BAIL")), [french])
+        self.assertFalse(found(raw_text__icontains="100%").exists())
+
+
+class NullEqualUniqueConstraintOnSqliteTests(_Fixtures):
+    """Evidence rows are deduplicated by a constraint where NULL equals NULL."""
+
+    def _evidence(self, text="Rent is due monthly", **fields):
+        return Annotation.objects.create(
+            document=self.document,
+            page=1,
+            creator=self.user,
+            raw_text=text,
+            annotation_type="TOKEN_LABEL",
+            is_grounding_source=True,
+            **fields,
+        )
+
+    def test_the_same_evidence_is_refused_though_its_other_columns_are_null(self):
+        self._evidence()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            self._evidence()
+
+    def test_different_evidence_and_ordinary_annotations_are_not(self):
+        self._evidence()
+        self._evidence("Rent is due weekly")
+        for _ in range(2):
+            self.annotation("Rent is due monthly")
+        self.assertEqual(Annotation.objects.count(), 4)
+
+
 class OneCorpusPerDocumentOnSqliteTests(_Fixtures):
     """The trigger that stands in for PostgreSQL's exclusion constraint."""
 

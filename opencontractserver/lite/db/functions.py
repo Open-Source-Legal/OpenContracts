@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import re
+from functools import lru_cache
 
 import numpy as np
 
@@ -30,9 +32,39 @@ def vector_norm(value) -> float | None:
     return None if array is None else float(np.linalg.norm(array))
 
 
+@lru_cache(maxsize=256)
+def _like_regex(pattern: str, escape: str | None) -> re.Pattern[str]:
+    parts = []
+    characters = iter(pattern)
+    for character in characters:
+        if character == escape:
+            parts.append(re.escape(next(characters, "")))
+        elif character == "%":
+            parts.append(".*")
+        elif character == "_":
+            parts.append(".")
+        else:
+            parts.append(re.escape(character))
+    return re.compile("".join(parts), re.IGNORECASE | re.DOTALL)
+
+
+def like(pattern, value, escape=None) -> bool | None:
+    """``value LIKE pattern [ESCAPE escape]``, ignoring case in every script.
+
+    SQLite's own LIKE folds the case of ASCII letters only, so ``__icontains``
+    would not find "Économie" when asked for "économie".
+    """
+    if pattern is None or value is None:
+        return None
+    return bool(_like_regex(str(pattern), escape).fullmatch(str(value)))
+
+
 def register_functions(connection) -> None:
-    """Register the vector functions on a raw ``sqlite3`` connection."""
+    """Register them on a raw ``sqlite3`` connection."""
     connection.create_function(
         "oc_cosine_distance", 2, cosine_distance, deterministic=True
     )
     connection.create_function("oc_vector_norm", 1, vector_norm, deterministic=True)
+    # SQLite calls these for the LIKE operator, in place of its own.
+    connection.create_function("like", 2, like, deterministic=True)
+    connection.create_function("like", 3, like, deterministic=True)

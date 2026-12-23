@@ -23,21 +23,30 @@ REPO_ROOT = Path(settings.ROOT_DIR)
 _BOOTSTRAP_TIMEOUT_SECONDS = 300
 
 
-def run_manage(data_dir: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
-    """Run a management command in a fresh process on its own data directory."""
+def lite_environment(data_dir: Path, **env: str) -> dict[str, str]:
+    """This process's environment, for a lite process on its own data directory."""
     environment = {
         **os.environ,
         "DJANGO_SETTINGS_MODULE": "config.settings.lite",
         "OC_LITE_DATA_DIR": str(data_dir),
         "TELEMETRY_ENABLED": "false",
-        **env,
     }
-    environment.pop("DATABASE_URL", None)
-    environment.pop("OC_LITE_DATABASE", None)
+    for inherited in (
+        "DATABASE_URL",
+        "DJANGO_SECRET_KEY",
+        "LITE_TASK_MODE",
+        "OC_LITE_DATABASE",
+    ):
+        environment.pop(inherited, None)
+    return {**environment, **env}
+
+
+def run_manage(data_dir: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
+    """Run a management command in a fresh process on its own data directory."""
     return subprocess.run(
         [sys.executable, "manage.py", *args],
         cwd=REPO_ROOT,
-        env=environment,
+        env=lite_environment(data_dir, **env),
         capture_output=True,
         text=True,
         timeout=_BOOTSTRAP_TIMEOUT_SECONDS,
