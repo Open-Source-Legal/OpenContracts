@@ -11,6 +11,7 @@ import {
   GET_DOCUMENTS_FOR_LIST,
   GET_DOCUMENT_STATS,
 } from "../src/graphql/queries";
+import { DELETE_MULTIPLE_DOCUMENTS } from "../src/graphql/mutations";
 import {
   authToken,
   userObj,
@@ -790,6 +791,54 @@ test.describe("Documents View - Selection", () => {
 
     await component.unmount();
   });
+});
+
+test.describe("Documents View - Bulk Delete", () => {
+  for (const { outcome, result, toast } of [
+    {
+      outcome: "reports success",
+      result: { ok: true, message: "Success" },
+      toast: "SUCCESS - Deleted Documents",
+    },
+    {
+      outcome: "says why a document was kept",
+      result: { ok: false, message: "Deleted 0 of 1 documents." },
+      toast: "Deleted 0 of 1 documents.",
+    },
+  ]) {
+    test(outcome, async ({ mount, page }) => {
+      const component = await mount(
+        <DocumentsTestWrapper
+          signedIn
+          mocks={[
+            getDocumentsMock,
+            getDocumentsMock,
+            getDocumentStatsMock,
+            getDocumentStatsMock,
+            {
+              request: {
+                query: DELETE_MULTIPLE_DOCUMENTS,
+                variables: { documentIdsToDelete: [mockDocument1.id] },
+              },
+              result: { data: { deleteMultipleDocuments: result } },
+            },
+          ]}
+        />
+      );
+
+      await page
+        .locator('[role="button"][data-testid="document-card"]')
+        .first()
+        .locator('input[type="checkbox"]')
+        .click();
+      await page.getByRole("button", { name: "Delete (1)" }).click();
+      await page.getByRole("button", { name: "Yes" }).click();
+
+      await expect(page.getByRole("alert")).toHaveText(toast);
+
+      await component.unmount();
+    });
+  }
 });
 
 test.describe("Documents View - Stat Tiles", () => {

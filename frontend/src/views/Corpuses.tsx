@@ -2,6 +2,7 @@ import { useAuthenticated } from "../hooks/useAuthenticated";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import _ from "lodash";
 import { toast } from "react-toastify";
+import { toastOutcome } from "../utils/mutationOutcome";
 import { notifyTransientNetworkError } from "../utils/networkNotifications";
 import {
   useLazyQuery,
@@ -184,6 +185,7 @@ export const Corpuses = () => {
   const {
     setCorpus,
     canUpdateCorpus,
+    canDeleteCorpus,
     myPermissions: corpusAtomPermissions,
   } = corpusState;
 
@@ -914,9 +916,13 @@ export const Corpuses = () => {
         documentIdsToRemove: delete_ids,
       },
     })
-      .then(() => {
+      .then(({ data }) => {
         selectedDocumentIds([]);
-        toast.success("SUCCESS! Contracts removed.");
+        toastOutcome(
+          data?.removeDocumentsFromCorpus,
+          "SUCCESS! Contracts removed.",
+          "ERROR! Contract removal failed."
+        );
       })
       .catch(() => {
         selectedDocumentIds([]);
@@ -1022,7 +1028,7 @@ export const Corpuses = () => {
   }
 
   let contract_actions: DropdownActionProps[] = [];
-  if (selected_document_ids.length > 0 && isAuthenticated) {
+  if (selected_document_ids.length > 0 && canDeleteCorpus) {
     contract_actions.push({
       icon: "remove circle",
       title: "Remove Contract(s)",
@@ -1164,6 +1170,7 @@ export const Corpuses = () => {
                     viewMode={documentsViewMode}
                     onOpenArticleEditor={() => setShowArticleEditor(true)}
                     canUpdate={canUpdateCorpus}
+                    canDelete={canDeleteCorpus}
                   />
                 </FolderDocumentBrowser>
               )}
@@ -1515,6 +1522,7 @@ export const Corpuses = () => {
     stats.totalChats,
     stats.totalRelationships,
     canUpdateCorpus,
+    canDeleteCorpus,
     documentsViewMode, // Required for view mode toggle to work
     chatInConversation, // Required for chat tab header visibility
     currentSelectedThreadId, // Required for discussions tab header visibility (URL-driven)

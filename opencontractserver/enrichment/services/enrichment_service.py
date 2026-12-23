@@ -680,6 +680,7 @@ class EnrichmentService:
                 defaults={
                     "task_name": C.ENRICHMENT_ANALYZER_TASK,
                     "description": C.ENRICHMENT_ANALYZER_TITLE,
+                    "is_public": True,
                     "creator_id": creator_id,
                 },
             )

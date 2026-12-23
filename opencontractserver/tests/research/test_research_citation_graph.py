@@ -32,6 +32,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.llms import api as llms_api
 from opencontractserver.research.models import ResearchReport
+from opencontractserver.research.services.research_reports import ResearchCancelled
 from opencontractserver.tasks.research_tasks import _run_deep_research_async
 from opencontractserver.types.enums import JobStatus, PermissionTypes
 from opencontractserver.users.models import User
@@ -304,7 +305,7 @@ class CitationGraphContractTestCase(TransactionTestCase):
         self.assertNotIn("[^1]", self.report.content)
         self.assertNotIn(other, self.report.source_annotations.all())
 
-    def test_resume_rechecks_structural_citation_access_at_finalization(self):
+    def test_a_resumed_run_stops_when_its_corpus_is_lost_before_the_end(self):
         structural_set = StructuralAnnotationSet.objects.create(
             content_hash="lease-structure", creator=self.user
         )
@@ -325,18 +326,16 @@ class CitationGraphContractTestCase(TransactionTestCase):
 
         async def revoke_then_finalize(tools):
             # The worker has already loaded its recovery state. Document READ
-            # remains, but the shared structural source needs corpus READ too.
+            # remains, but the report needs corpus READ too.
             await sync_to_async(revoke_corpus_access)()
             await self._finalize_without_retrieving(tools)
 
-        self._drive(revoke_then_finalize)
+        with self.assertRaises(ResearchCancelled):
+            self._drive(revoke_then_finalize)
 
         self.report.refresh_from_db()
-        self.assertEqual(self.report.findings, [])
-        self.assertEqual(self.report.citations, [])
+        self.assertEqual(self.report.content, "")
         self.assertFalse(self.report.source_annotations.exists())
-        self.assertNotIn("[^1]", self.report.content)
-        self.assertTrue(any("no longer readable" in w for w in self.report.warnings))
 
     def test_finalizing_worker_keeps_finding_saved_by_an_overlapping_worker(self):
         async def other_worker_factory(**kwargs):

@@ -1,5 +1,6 @@
 """Authorizations for configuring actions and processing their events."""
 
+import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -15,6 +16,8 @@ from opencontractserver.types.enums import PermissionTypes as P
 from .corpuses import active_paths
 from .roles import site_admin
 
+logger = logging.getLogger(__name__)
+
 
 def can_manage(user, corpus, *, request=None):
     return bool(
@@ -27,11 +30,16 @@ def can_manage(user, corpus, *, request=None):
 
 
 def can_use_resource(user, resource, corpus_id, *, global_action=False):
-    """A corpus-bound schema or agent cannot be installed on another corpus."""
+    """An action or a run may use a schema, analyzer or agent that is switched on.
+
+    One bound to a corpus cannot be used on another.
+    """
     bound_id = getattr(resource, "corpus_id", None)
     if bound_id is not None and (global_action or bound_id != corpus_id):
         return False
-    return getattr(resource, "is_active", True) and resource.user_can(user, P.READ)
+    if getattr(resource, "disabled", False) or not getattr(resource, "is_active", True):
+        return False
+    return resource.user_can(user, P.READ)
 
 
 def configuration_allowed(action):
@@ -78,6 +86,13 @@ class RunScope:
     agent_config_id: int | None = None
 
     @property
+    def installer(self):
+        """The person whose instructions the run follows."""
+        from django.contrib.auth import get_user_model
+
+        return get_user_model().objects.get(pk=self.installer_id)
+
+    @property
     def is_installers_own(self) -> bool:
         """Whether whoever triggered the run also set up its action."""
         return self.actor_id == self.installer_id
@@ -122,11 +137,9 @@ class RunScope:
         if model is Annotation:
             # Only a private source needs the installer's READ. The admin behind
             # an installation-wide action may have none on the corpus itself.
-            users = get_user_model().objects
-            rows = retrievable(
-                Annotation, users.get(pk=self.actor_id), corpus_id=self.corpus_id
-            )
-            return rows.filter(source_visible(users.get(pk=self.installer_id)))
+            actor = get_user_model().objects.get(pk=self.actor_id)
+            rows = retrievable(Annotation, actor, corpus_id=self.corpus_id)
+            return rows.filter(source_visible(self.installer))
         return model.objects.none()
 
     def _found(self, model, ids: Iterable[int]) -> set[int]:
@@ -197,6 +210,12 @@ def triggered_actions(corpus_id, trigger):
     ):
         if configuration_allowed(action):
             yield action
+        else:
+            logger.info(
+                "CorpusAction %s skipped: its installer may not run it, or its "
+                "analyzer, fieldset or agent is unavailable or switched off.",
+                action.pk,
+            )
 
 
 def thread_in_scope(user, corpus_id, conversation_id, message_id=None):

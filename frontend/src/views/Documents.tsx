@@ -89,6 +89,7 @@ import { BulkUploadModal } from "../components/widgets/modals/BulkUploadModal";
 import { FetchMoreOnVisible } from "../components/widgets/infinite_scroll/FetchMoreOnVisible";
 import { FetchMoreFooter } from "../components/widgets/infinite_scroll/FetchMoreFooter";
 import { LoadingOverlay } from "../components/common/LoadingOverlay";
+import { toastOutcome } from "../utils/mutationOutcome";
 import { navigateToDocument } from "../utils/navigationUtils";
 import {
   VIEW_MODES,
@@ -383,8 +384,12 @@ export const Documents = () => {
   ) => {
     if (ids) {
       tryDeleteDocuments({ variables: { documentIdsToDelete: ids } })
-        .then(() => {
-          toast.success("SUCCESS - Deleted Documents");
+        .then(({ data }) => {
+          toastOutcome(
+            data?.deleteMultipleDocuments,
+            "SUCCESS - Deleted Documents",
+            "ERROR - Could Not Delete Documents"
+          );
           if (callback) callback();
         })
         .catch(() => {

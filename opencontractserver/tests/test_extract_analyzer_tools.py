@@ -989,15 +989,14 @@ class TestStartAnalysis(TransactionFixtureTestCase):
         ``run_task_name_analyzer`` spreads ``analysis_input_data`` into the
         analyzer task call. A payload crafted to override
         ``analysis_id`` / ``user_id`` / scoping IDs would shadow the
-        framework's own arguments — a privilege-escalation surface
-        unique to the agent path (the human GraphQL path doesn't
-        accept arbitrary input data from the client). The tool strips
-        the reserved key set before dispatch and logs a warning.
+        framework's own arguments. ``vetted_run_input``, which the GraphQL
+        path shares, strips the reserved key set before dispatch and logs a
+        warning.
         """
 
         with self._patch_process_analyzer() as mock_process:
             with self.assertLogs(
-                "opencontractserver.llms.tools.core_tools.extracts_and_analyzers",
+                "opencontractserver.analyzer.services.run_input",
                 level="WARNING",
             ) as logs:
                 start_analysis(

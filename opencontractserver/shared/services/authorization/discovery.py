@@ -1,6 +1,9 @@
 """Special discovery rules. These scopes never confer mutation rights."""
 
+from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import Q
+
+from opencontractserver.shared.db_utils import without_tree_walk
 
 
 def for_recipient(rows, user):
@@ -11,11 +14,53 @@ def for_recipient(rows, user):
     )
 
 
+def sources_out_of_reach(user):
+    """What closes a report that quotes it, by the field that records the quote."""
+    from opencontractserver.analyzer.models import Analysis
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+    from opencontractserver.extracts.models import Extract
+
+    from .ethical_walls import walled_rows
+    from .sources import visible_analyses_for, visible_extracts_for
+    from .standard import readable_rows
+
+    def hidden(model, readable):
+        return without_tree_walk(
+            model._base_manager.exclude(pk__in=readable.values("pk"))
+        )
+
+    return {
+        "searched_corpus_ids": hidden(Corpus, readable_rows(Corpus, user)),
+        "cited_document_ids": walled_rows(Document, user),
+        "cited_analysis_ids": hidden(Analysis, visible_analyses_for(user)),
+        "cited_extract_ids": hidden(Extract, visible_extracts_for(user)),
+    }
+
+
 def personal_reports(rows, user):
-    return (
-        rows.filter(creator=user)
-        if getattr(user, "is_authenticated", False)
-        else rows.none()
+    """The user's own reports, while they may still read what the reports quote.
+
+    A report repeats passages and titles, in its text and in the agent's notes,
+    so it closes as a whole. It needs READ on its corpus and on every corpus the
+    run searched, no wall around a document it cites, and access to any private
+    analysis or extract that a cited annotation came from. The run records these
+    as it works, and ``ResearchReportService.keep_closed`` covers deletion.
+    """
+    from opencontractserver.corpuses.models import Corpus
+
+    from .standard import readable_rows
+
+    if not getattr(user, "is_authenticated", False):
+        return rows.none()
+    return rows.filter(
+        *(
+            ~Q(**{f"{field}__overlap": ArraySubquery(sources.values("pk"))})
+            for field, sources in sources_out_of_reach(user).items()
+        ),
+        creator=user,
+        corpus__in=readable_rows(Corpus, user),
+        sources_withdrawn=False,
     )
 
 

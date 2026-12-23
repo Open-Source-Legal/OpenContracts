@@ -497,6 +497,11 @@ def import_metadata_schema(
     implementation so both export/import and the fork wrapper produce the
     same end state.
 
+    A schema that the corpus already has is replaced, which deletes its columns
+    and every value in them. That takes DELETE on the corpus, as deleting a
+    column does. Without it the corpus keeps its schema and the imported one is
+    left out.
+
     Args:
         metadata_schema: ``MetadataSchemaExport`` dict, or ``None`` to no-op.
         corpus: Target Corpus instance (the new Fieldset will be linked here).
@@ -509,6 +514,9 @@ def import_metadata_schema(
         if a caller wants to re-link other rows post-import.
     """
     from opencontractserver.extracts.models import Column, Datacell, Fieldset
+    from opencontractserver.shared.services.authorization.corpuses import (
+        can_delete_contents,
+    )
     from opencontractserver.types.enums import PermissionTypes
     from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -531,6 +539,18 @@ def import_metadata_schema(
             # delete raises ProtectedError and we leave it orphaned but
             # still functional — the data isn't actually unreachable.
             existing = getattr(corpus, "metadata_schema", None)
+            if (
+                existing is not None
+                and existing.columns.exists()
+                and not can_delete_contents(user_obj, corpus)
+            ):
+                logger.warning(
+                    "import_metadata_schema: user %s may not replace the metadata "
+                    "schema of corpus %s; keeping the existing one.",
+                    user_obj.pk,
+                    corpus.pk,
+                )
+                return column_map
             if existing is not None:
                 existing.corpus = None
                 existing.save(update_fields=["corpus"])

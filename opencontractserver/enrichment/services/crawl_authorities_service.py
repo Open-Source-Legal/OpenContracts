@@ -65,6 +65,7 @@ class CrawlAuthoritiesService(BaseService):
                 defaults={
                     "task_name": C.CRAWL_ANALYZER_TASK,
                     "description": C.CRAWL_ANALYZER_TITLE,
+                    "is_public": True,
                     "creator_id": creator_id,
                 },
             )

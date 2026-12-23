@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from "react";
 import { toast } from "react-toastify";
+import { toastOutcome } from "../../utils/mutationOutcome";
 import { notifyTransientNetworkError } from "../../utils/networkNotifications";
 import { useMutation, useQuery, useReactiveVar } from "@apollo/client";
 import { useNavigate } from "react-router-dom";
@@ -58,6 +59,8 @@ interface CorpusDocumentCardsProps {
   viewMode?: ViewMode;
   onOpenArticleEditor?: () => void;
   canUpdate?: boolean;
+  /** Removing a document from the corpus takes DELETE on the corpus. */
+  canDelete?: boolean;
 }
 
 export const CorpusDocumentCards = ({
@@ -65,6 +68,7 @@ export const CorpusDocumentCards = ({
   viewMode = "modern-list",
   onOpenArticleEditor,
   canUpdate = false,
+  canDelete = false,
 }: CorpusDocumentCardsProps) => {
   /**
    * Similar to AnnotationCorpusCards, this component wraps the DocumentCards component
@@ -266,9 +270,13 @@ export const CorpusDocumentCards = ({
         documentIdsToRemove: delete_ids,
       },
     })
-      .then(() => {
+      .then(({ data }) => {
         selectedDocumentIds([]);
-        toast.success("SUCCESS! Contracts removed.");
+        toastOutcome(
+          data?.removeDocumentsFromCorpus,
+          "SUCCESS! Contracts removed.",
+          "ERROR! Contract removal failed."
+        );
       })
       .catch(() => {
         selectedDocumentIds([]);
@@ -438,7 +446,7 @@ export const CorpusDocumentCards = ({
             onShiftClick={onSelect}
             onClick={onOpen}
             removeFromCorpus={
-              opened_corpus_id ? handleRemoveContracts : undefined
+              opened_corpus_id && canDelete ? handleRemoveContracts : undefined
             }
             onDrop={onDrop}
             viewMode={viewMode}

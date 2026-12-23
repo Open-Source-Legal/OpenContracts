@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from django.db.models import Model, Q
+from django.db.models import Model, Q, QuerySet
 from walls import barriers
 
 from opencontractserver.shared.db_utils import without_tree_walk
@@ -80,6 +80,14 @@ def walled(user: Any, instance: Model, permission: P, *, request: Any = None) ->
     return result
 
 
+def walled_rows(model: type[Model], user: Any) -> QuerySet:
+    """The rows of ``model`` that a wall keeps ``user`` from reading."""
+    if not barriers.enforced_for(user):
+        return model._base_manager.none()
+    blocked = barriers.blocked_any_q(user, model, _codenames(model, P.READ))
+    return without_tree_walk(model._base_manager.filter(blocked))
+
+
 def scope_fence(
     user: Any, *, corpus: str | None = None, document: str | None = None
 ) -> Q:
@@ -97,12 +105,8 @@ def scope_fence(
     from opencontractserver.documents.models import Document
 
     for lookup, model in ((corpus, Corpus), (document, Document)):
-        if lookup is None:
-            continue
-        walled_off = model._base_manager.filter(
-            barriers.blocked_any_q(user, model, _codenames(model, P.READ))
-        )
-        outside &= ~Q(**{f"{lookup}__in": without_tree_walk(walled_off).values("pk")})
+        if lookup is not None:
+            outside &= ~Q(**{f"{lookup}__in": walled_rows(model, user).values("pk")})
     return outside
 
 

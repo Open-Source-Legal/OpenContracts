@@ -217,8 +217,8 @@ export const canCreateFoldersAtom = atom<boolean>((get) => {
 
 /**
  * Whether the user can delete corpus contents (DELETE permission on corpus).
- * Gates the destructive "Empty Corpus" action. Fail-safe: hidden until
- * permissions load.
+ * Gates the "Remove from Corpus" and "Empty Corpus" actions. Fail-safe: hidden
+ * until permissions load.
  */
 export const canDeleteCorpusAtom = atom<boolean>((get) => {
   const corpusPermissions = get(corpusPermissionsAtom);

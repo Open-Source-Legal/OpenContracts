@@ -5,6 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 
+class AgentRunStopped(Exception):
+    """Raise from a tool to end the whole run.
+
+    Any other error in a tool goes back to the model as text, and ``chat()``
+    turns what escapes into a reply. This one reaches the caller of ``chat()``.
+    """
+
+
 class ToolConfirmationRequired(Exception):
     """Internal signal that a tool invocation requires human approval.
 
