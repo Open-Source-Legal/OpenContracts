@@ -8,11 +8,13 @@ Issue #637: Added WebSocket broadcasting for real-time notifications
 """
 
 import logging
+from functools import partial
 from typing import Any
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -38,18 +40,25 @@ logger = logging.getLogger(__name__)
 
 def broadcast_notification_via_websocket(notification: Notification) -> None:
     """
-    Broadcast a notification to the user via WebSocket.
+    Broadcast a notification to the user once its transaction has committed.
 
-    Sends the notification through the channel layer to the user-specific
-    notification channel group (notification_user_{user_id}).
-
-    Security: User-specific channel groups prevent cross-user data leakage.
-    Performance: Async broadcast doesn't block the request thread.
+    Until then other connections cannot read the row, so a browser that reacts
+    to the message would refetch and not find it. After a rollback the
+    notification does not exist and nothing is sent. Outside a transaction the
+    broadcast happens at once.
 
     Args:
         notification: The Notification instance to broadcast
 
     Issue #637: Real-time notification delivery via WebSocket
+    """
+    transaction.on_commit(partial(_send_to_recipient, notification))
+
+
+def _send_to_recipient(notification: Notification) -> None:
+    """Send ``notification`` to its recipient's own channel group.
+
+    Security: User-specific channel groups prevent cross-user data leakage.
     """
     try:
         # Import here to avoid issues during Django startup

@@ -10,6 +10,11 @@ WEBSOCKET_DATABASE_THREADS = 8
 # even if rate limiting is disabled or a turn spans several rate windows.
 AGENT_MAX_PENDING_TURNS = 4
 
+# How often a reply in a thread is published while the agent writes it. One
+# message per token would send hundreds of Redis messages for every reply, each
+# to every viewer. At this pace the text still appears to flow.
+AGENT_STREAM_PUBLISH_INTERVAL_SECONDS = 0.1
+
 # How long an agent turn may keep running after its client disconnects, so that
 # a nearly finished answer is still saved. Keep it below Daphne's
 # ``--application-close-timeout`` (10s by default), after which Daphne cancels

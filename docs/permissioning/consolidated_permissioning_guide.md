@@ -2410,40 +2410,7 @@ The permission system operates at three layers:
 
 **Location**: `config/websocket/consumers/unified_agent_conversation.py`
 
-The `UnifiedAgentConsumer` validates user permissions **before** accepting the WebSocket connection:
-
-```python
-# In UnifiedAgentConsumer._validate_resource_permissions()
-# (called from connect(); config/websocket/consumers/unified_agent_conversation.py)
-
-# For corpus context
-if self.corpus_id:
-    self.corpus = await Corpus.objects.aget(id=self.corpus_id)
-    if is_authenticated:
-        has_perm = await database_sync_to_async(
-            self.corpus.user_can
-        )(user, PermissionTypes.READ)
-        if not has_perm:
-            await self.close(code=4003)
-            return
-    elif not self.corpus.is_public:
-        await self.close(code=4003)
-        return
-
-# For document context
-if self.document_id:
-    self.document = await Document.objects.aget(id=self.document_id)
-    if is_authenticated:
-        has_perm = await database_sync_to_async(
-            self.document.user_can
-        )(user, PermissionTypes.READ)
-        if not has_perm:
-            await self.close(code=4003)
-            return
-    elif not self.document.is_public:
-        await self.close(code=4003)
-        return
-```
+`UnifiedAgentConsumer._validate_resource_permissions` checks READ on the corpus, the document and the conversation before it accepts the connection. `AuthHandshakeMixin` (`config/websocket/auth_handshake.py`) repeats the check for every client frame and periodically, so losing access closes the socket (4003).
 
 **Key Rules:**
 - **Authenticated users**: Must have READ permission on corpus/document
