@@ -389,9 +389,8 @@ def _resolve_ConversationType_all_messages(root, info, **kwargs):
 
     Port of ConversationType.resolve_all_messages
     """
-    return as_page(
-        visible_model_queryset(root.chat_messages.all(), info).select_related("creator")
-    )
+    messages = visible_model_queryset(root.chat_messages.all(), info)
+    return as_page(messages.select_related("creator").order_by("created", "pk"))
 
 
 def _resolve_ConversationType_user_vote(root, info, **kwargs):
