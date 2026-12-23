@@ -16,7 +16,6 @@ from urllib.parse import quote
 
 import pytest
 from channels.db import database_sync_to_async
-from channels.testing import WebsocketCommunicator
 from django.test import override_settings
 
 from config.ratelimit.rates import RateLimits
@@ -34,6 +33,7 @@ from opencontractserver.llms.agents.core_agents import (
     MessageState,
 )
 from opencontractserver.tests.base import WebsocketFixtureBaseTestCase
+from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
 
