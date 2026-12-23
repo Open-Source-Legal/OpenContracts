@@ -25,7 +25,9 @@ from typing import Any, Callable, Optional
 
 import django.db.models
 import strawberry
+from django.core.exceptions import ValidationError
 from django.db.models import Count, Manager, QuerySet
+from graphql import OperationType
 
 from config.graphql.core.pages import answer_for_page, as_page, is_listed
 from opencontractserver.utils.ids import (
@@ -608,8 +610,6 @@ def resolve_django_connection(
         if filterset.is_valid():
             iterable = filterset.qs
         else:
-            from django.core.exceptions import ValidationError
-
             raise ValidationError(filterset.form.errors.as_json())
 
     if node_type_name == "DocumentType" and isinstance(iterable, QuerySet):
@@ -667,7 +667,9 @@ def _visible_fk_targets(entry: TypeRegistryEntry, info: Any, pks: set) -> dict:
     """Map ``pks`` to the visible rows of the type, and to None for the others."""
     assert entry.model is not None
     known: dict[Any, Any] = {}
-    if entry.cache_fk:
+    # A mutation may change what a later payload of the same request shows.
+    operation = getattr(getattr(info, "operation", None), "operation", None)
+    if entry.cache_fk and operation is not OperationType.MUTATION:
         cache = info.context.__dict__.setdefault("_visible_fk_targets", {})
         viewer = getattr(info.context.user, "pk", None)
         known = cache.setdefault((entry.type_name, viewer), known)
@@ -676,8 +678,8 @@ def _visible_fk_targets(entry: TypeRegistryEntry, info: Any, pks: set) -> dict:
         queryset = apply_type_get_queryset(
             entry.type_name, entry.model._default_manager.filter(pk__in=missing), info
         )
-        known.update(dict.fromkeys(missing))
-        known.update({target.pk: target for target in as_page(queryset)})
+        visible = {target.pk: target for target in as_page(queryset)}
+        known.update({pk: visible.get(pk) for pk in missing})
     return known
 
 
@@ -714,13 +716,18 @@ def resolve_visible_fk(
     entry = _TYPE_REGISTRY.get(node_type_name)
     if entry is None or entry.model is None:
         return None
+    # An id that was assigned rather than loaded may still be a string.
+    to_key = entry.model._meta.pk.to_python
     try:
         if entry.batch_fk:
             if not is_listed(root):
+                fk_pk = to_key(fk_pk)
                 return _visible_fk_targets(entry, info, {fk_pk})[fk_pk]
 
             def load(rows: list[Any]) -> dict[Any, Any]:
-                wanted = {row.pk: getattr(row, fk_id_attr, None) for row in rows}
+                wanted = {
+                    row.pk: to_key(getattr(row, fk_id_attr, None)) for row in rows
+                }
                 targets = _visible_fk_targets(entry, info, {*wanted.values()} - {None})
                 return {pk: targets.get(fk_pk) for pk, fk_pk in wanted.items()}
 
@@ -731,5 +738,5 @@ def resolve_visible_fk(
             # request via ``info.context``.
             return entry.get_node(info, fk_pk)
         return None
-    except (ValueError, TypeError, OverflowError):
+    except (ValidationError, ValueError, TypeError, OverflowError):
         return None

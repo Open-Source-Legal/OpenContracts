@@ -29,6 +29,10 @@ class _Page:
     def rows(self) -> list[Any]:
         return [row for ref in self._rows if (row := ref()) is not None]
 
+    def __reduce__(self) -> tuple:
+        # Pickled as None: a copy of a row is no longer listed with the others.
+        return type(None), ()
+
 
 def as_page(rows: Iterable[Any]) -> list[Any]:
     """Load ``rows`` and let them share the answers to per-row fields."""
