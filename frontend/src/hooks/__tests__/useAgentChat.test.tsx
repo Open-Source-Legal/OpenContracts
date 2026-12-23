@@ -335,6 +335,29 @@ describe("useAgentChat", () => {
       expect(msg?.hasSources).toBe(true);
     });
 
+    it("reports a refused question with the time to retry", () => {
+      const { result } = renderHook(
+        () => useAgentChat({ context: { corpusId: "c1" } }),
+        { wrapper: createWrapper() }
+      );
+      act(() => latestSocket()._open());
+      act(() => result.current.sendMessage("hello"));
+      act(() =>
+        latestSocket()._deliver(
+          JSON.stringify({
+            type: "RATE_LIMITED",
+            error: "Too many queued questions.",
+            retry_after: 30,
+          })
+        )
+      );
+      expect(result.current.error).toBe(
+        "Too many queued questions. Try again in 30s."
+      );
+      act(() => result.current.clearError());
+      expect(result.current.error).toBeNull();
+    });
+
     it("ignores malformed JSON payloads without throwing", () => {
       const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
       const { result } = renderHook(
@@ -508,6 +531,39 @@ describe("useAgentChat", () => {
       expect(result.current.showApprovalModal).toBe(false);
       const msg = result.current.messages.find((m) => m.messageId === "m-a2");
       expect(msg?.approvalStatus).toBe("approved");
+    });
+
+    it("asks again when the server refuses the decision", () => {
+      const { result } = renderHook(
+        () => useAgentChat({ context: { corpusId: "c1" } }),
+        { wrapper: createWrapper() }
+      );
+      const deliver = (frame: object) =>
+        act(() => latestSocket()._deliver(JSON.stringify(frame)));
+      act(() => latestSocket()._open());
+      deliver({
+        type: "ASYNC_START",
+        content: "I",
+        data: { message_id: "m1" },
+      });
+      deliver({
+        type: "ASYNC_APPROVAL_NEEDED",
+        content: "",
+        data: {
+          message_id: "m1",
+          pending_tool_call: { name: "update_summary", arguments: {} },
+        },
+      });
+      const asked = result.current.pendingApproval;
+      act(() => result.current.sendApprovalDecision(true));
+      expect(result.current.pendingApproval).toBeNull();
+
+      deliver({ type: "RATE_LIMITED", error: "Slow down.", retry_after: 5 });
+
+      expect(result.current.pendingApproval).toEqual(asked);
+      expect(result.current.showApprovalModal).toBe(true);
+      const message = result.current.messages.find((m) => m.messageId === "m1");
+      expect(message?.approvalStatus).toBe("awaiting");
     });
 
     it("does not reconnect the socket when approval state changes (issue #1296)", () => {

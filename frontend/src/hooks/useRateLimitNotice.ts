@@ -26,7 +26,8 @@ interface UseRateLimitNoticeReturn {
   /** Pass to `useWebSocketAuth`. */
   onRateLimited: (frame: RateLimitedFrame) => void;
   /** Call after each message with a function that takes it back. */
-  onSent: (takeBack: () => void) => void;
+  onSent: (takeBack?: () => void) => void;
+  clearRateLimitNotice: () => void;
 }
 
 export function useRateLimitNotice(): UseRateLimitNoticeReturn {
@@ -38,7 +39,9 @@ export function useRateLimitNotice(): UseRateLimitNoticeReturn {
   const [now, setNow] = useState(0);
   const takeBacksRef = useRef<(() => void)[]>([]);
 
-  const onSent = useCallback((takeBack: () => void) => {
+  const clearRateLimitNotice = useCallback(() => setLimit(null), []);
+
+  const onSent = useCallback((takeBack: () => void = () => {}) => {
     takeBacksRef.current.push(takeBack);
     setLimit(null);
   }, []);
@@ -73,5 +76,5 @@ export function useRateLimitNotice(): UseRateLimitNoticeReturn {
     retry:
       seconds > 0 ? `Try again in ${formatElapsedSeconds(seconds)}.` : null,
   };
-  return { rateLimitNotice, onRateLimited, onSent };
+  return { rateLimitNotice, onRateLimited, onSent, clearRateLimitNotice };
 }
