@@ -161,9 +161,9 @@ class DocumentAnnotationTests(TestCase):
     def ask(self, arguments="", fields="", user=None):
         data = execute_as(
             user or self.owner,
-            """query ($id: ID!) { document(id: $id) { docAnnotations%s {
-                pageInfo { endCursor } edges { node { rawText %s } }
-            } } }""" % (arguments, fields),
+            f"""query ($id: ID!) {{ document(id: $id) {{ docAnnotations{arguments} {{
+                pageInfo {{ endCursor }} edges {{ node {{ rawText {fields} }} }}
+            }} }} }}""",
             id=to_global_id("DocumentType", self.document.pk),
         )
         found = data["document"]["docAnnotations"]
