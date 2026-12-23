@@ -26,8 +26,7 @@ walk through citations one at a time, asking the user before each edit:
      Readme.CAML.  Each call triggers one approval prompt, so the agent
      steps through the article one citation at a time.
 
-All three tools use the existing ``visible_to_user`` / ``user_can``
-patterns documented in ``docs/permissioning/consolidated_permissioning_guide.md``.
+All three tools check rights through ``BaseService``.
 """
 
 from __future__ import annotations

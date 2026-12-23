@@ -70,7 +70,7 @@ def set_permissions_for_obj_to_user(
     Django membership/model-permission edits and Walls admin forms share
     this cache lifetime. Raw Walls or through-table writes, caller-supplied
     prefetch attributes, and creator/public fields retain explicit invalidation
-    duties; see the permission guide.
+    duties: ``grant_cache.permission_grant_change``, or load the row again.
     """
 
     # Provides some flexibility to use ids where passing object is not practical

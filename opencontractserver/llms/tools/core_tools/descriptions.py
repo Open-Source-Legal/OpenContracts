@@ -183,7 +183,7 @@ async def aupdate_corpus_description(
     diff_text: str | None = None,
     author_id: int | None = None,
     author=None,
-):
+) -> Document | None:
     """Async variant of :func:`update_corpus_description` using database_sync_to_async.
 
     Since Django 4.2 doesn't support async transactions, we wrap the synchronous
@@ -198,6 +198,32 @@ async def aupdate_corpus_description(
         author_id=author_id,
         author=author,
     )
+
+
+async def aupdate_corpus_description_as_version(
+    *,
+    corpus_id: int,
+    new_content: str | None = None,
+    diff_text: str | None = None,
+    author_id: int | None = None,
+    author=None,
+) -> dict[str, int | None]:
+    """Update the description for an agent and return its new ``version``, if it changed.
+
+    The version is the one that the GraphQL mutation reports.
+    """
+    from opencontractserver.documents.versioning import calculate_content_version
+
+    head = await aupdate_corpus_description(
+        corpus_id=corpus_id,
+        new_content=new_content,
+        diff_text=diff_text,
+        author_id=author_id,
+        author=author,
+    )
+    if head is None:
+        return {"version": None}
+    return {"version": await _db_sync_to_async(calculate_content_version)(head)}
 
 
 # --------------------------------------------------------------------------- #

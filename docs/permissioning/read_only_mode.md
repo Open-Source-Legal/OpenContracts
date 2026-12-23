@@ -6,21 +6,24 @@ Read-only mode prevents users from modifying documents and annotations while sti
 
 ## When Read-Only Mode is Active
 
-1. **No UPDATE Permission**: User lacks CAN_UPDATE permission (corpus or document)
-2. **Explicit Override**: Parent component passes `readOnly={true}`
-3. **No Corpus Context**: Document viewed outside corpus (limited features)
-4. **Backend Lock**: Document has `backendLock: true`
+1. **Explicit Override**: Parent component passes `readOnly={true}`
+2. **No Corpus Context**: Document viewed outside corpus (limited features)
+
+Without either, `useAnnotationAccess`
+(`frontend/src/components/annotator/context/useAnnotationAccess.ts`) decides which controls
+a user gets: creating annotations follows the server's `canCreateAnnotations`, editing them
+takes UPDATE on the corpus and on the document.
 
 ## Component Support Status
 
 ### ✅ Fully Implemented
 
 #### Document Renderers
-- **PDF Component**: Accepts `read_only` prop, prevents annotation creation
+- **PdfAnnotatorWrapper**, **DocxAnnotatorWrapper**: Accept `readOnly` prop, prevent annotation creation
 - **TxtAnnotatorWrapper**: Accepts `readOnly` and `allowInput` props
 
 #### Annotation Components
-- **UnifiedLabelSelector**: Disabled when `readOnly={true}`
+- **EnhancedLabelSelector**: Disabled when `readOnly={true}`
 - **AnnotationSelectionMenu** (`annotator/bindings/`, the PDF/DOCX selection menu): Shows only Copy Text / Copy Link (no Apply Label) and a "Document is read-only" message
 
 #### Floating Components
@@ -51,16 +54,14 @@ Read-only mode prevents users from modifying documents and annotations while sti
 
 > **Naming note**: the codebase currently mixes two prop names for the same
 > concept:
-> - **`readOnly`** (camelCase) — the standard React convention, used by most
->   components (`TxtAnnotatorWrapper`, `UnifiedContentFeed`, `HighlightItem`,
->   `RelationItem`, the styled-component transient prop `$readOnly`, etc.).
-> - **`read_only`** (snake_case) — used by the legacy PDF viewer
->   (`PDF.tsx`) for historical reasons.
+> - **`readOnly`** (camelCase) — the standard React convention, used by the viewer
+>   wrappers, `UnifiedContentFeed`, the floating panels, the styled-component
+>   transient prop `$readOnly`, etc.
+> - **`read_only`** (snake_case) — used by older components (`TxtAnnotator`,
+>   `HighlightItem`, `RelationItem`, `AnnotationList`, the analysis and extract
+>   tray selectors).
 >
-> When wiring read-only state through a new component, prefer **`readOnly`**.
-> The `read_only` form on `PDF.tsx` is the outlier and is targeted for
-> normalisation; if you touch that component, accept both names during the
-> transition and forward the value to the renderer.
+> When wiring read-only state through a new component, use **`readOnly`**.
 
 ### Pattern 1: Conditional Rendering
 ```typescript
@@ -84,16 +85,10 @@ Read-only mode prevents users from modifying documents and annotations while sti
 
 ### Pattern 3: Conditional Handlers
 ```typescript
-// Disable handlers in read-only mode (most components — camelCase)
+// Disable handlers in read-only mode
 <HighlightItem
   annotation={annotation}
   onDelete={readOnly ? undefined : handleDelete}
-  readOnly={readOnly}
-/>
-
-// Legacy PDF viewer — snake_case
-<PDF
-  document={document}
   read_only={readOnly}
 />
 ```

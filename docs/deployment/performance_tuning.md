@@ -250,8 +250,7 @@ production-side win remaining (~5-15s/doc on annotation-heavy ingests),
 behaviour-preserving, and orthogonal to the embedder work above.
 
 Dual-tracking via `docs/permissioning/consolidated_permissioning_guide.md`
-which explicitly states "Annotations & Relationships: NO individual
-permissions - inherited from document + corpus."
+which states that annotations and relationships have no grants of their own.
 
 ## Lessons learned
 

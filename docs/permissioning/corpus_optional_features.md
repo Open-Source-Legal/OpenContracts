@@ -30,7 +30,7 @@ These features only work within corpus context:
 Features that enhance when corpus is added:
 
 - **Chat**: Basic chat without corpus, history with corpus
-- **Permissions**: Document permissions alone, or corpus permissions override
+- **Permissions**: Without a corpus, the document decides. In a corpus, reading follows the corpus and changing takes the right on both
 - **Sharing**: Limited without corpus, full sharing within corpus
 
 ## Implementation Strategy

@@ -2765,8 +2765,9 @@ Set corpus visibility (public/private).
 
 Requires one of:
 - User is the corpus creator (owner), OR
-- User has PERMISSION permission on the corpus, OR
-- User is superuser
+- User has PERMISSION permission on the corpus
+
+Superusers need the same.
 
 Security notes:
 - Permission check prevents users from escalating access
@@ -2846,7 +2847,7 @@ Action types:
 - **Lightweight agent**: Just provide task_instructions (no agent_config needed).
   The system auto-selects tools based on the trigger type.
 
-Requires UPDATE permission on the corpus.
+Requires CRUD permission on the corpus.
 """
 type CreateCorpusAction {
   ok: Boolean
@@ -9153,8 +9154,9 @@ type Mutation {
 
   Requires one of:
   - User is the corpus creator (owner), OR
-  - User has PERMISSION permission on the corpus, OR
-  - User is superuser
+  - User has PERMISSION permission on the corpus
+
+  Superusers need the same.
 
   Security notes:
   - Permission check prevents users from escalating access
@@ -9271,7 +9273,7 @@ type Mutation {
   - **Lightweight agent**: Just provide task_instructions (no agent_config needed).
     The system auto-selects tools based on the trigger type.
 
-  Requires UPDATE permission on the corpus.
+  Requires CRUD permission on the corpus.
   """
   createCorpusAction(
     """

@@ -53,10 +53,9 @@ never disclosed to you. The intersection is recomputed on every call by
 so putting a corpus into a public group can never widen access to it. The bound
 `default_agent` is gated the same way.
 
-See the
-[Consolidated Permissioning Guide](../permissioning/consolidated_permissioning_guide.md)
-("CorpusGroup (multi-corpus retrieval bundles)") for the full rule set and the
-anonymous-access behaviour.
+Visitors see public groups, with their public member corpora. An editor of a group can
+add or remove only the members they can read. The rest of the rules are in the
+[permissioning guide](../permissioning/consolidated_permissioning_guide.md).
 
 ## Django admin
 
