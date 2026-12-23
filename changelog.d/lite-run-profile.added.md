@@ -20,6 +20,12 @@
     (Warp-Ingest as a library) and
     `pipeline/embedders/local_onnx_embedder.py::LocalOnnxEmbedder` (384-dimension
     ONNX model via `fastembed`).
+  - **Restart recovery** `opencontractserver/lite/recovery.py`: queued tasks are
+    in memory, so `run_lite` restarts interrupted documents and missing
+    embeddings from what the database says, and marks other interrupted jobs
+    failed. `lite/instance.py` keeps a second server off the same data.
+  - **Signed media URLs** `opencontractserver/lite/media.py`: uploaded files are
+    served only through expiring signed URLs, like the presigned ones of S3 / GCS.
   - **Reference Electron shell** `desktop/` (`main.js`, `backend.js`): starts the
     lite backend on a free port, shows it in a window, stops it on quit. Not
     packaged.

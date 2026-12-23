@@ -11,6 +11,10 @@
   `llms/vector_stores/core_vector_stores.py::_run_fts_query`. Application code
   must not import `pgvector.django` or `django.contrib.postgres` lookups
   directly any more (`tests/test_db_portability.py`).
+- **New migrations also have to run on SQLite**, which is how existing lite
+  databases are upgraded. `db_portability.py::PostgresRunSQL` is for SQL that only
+  PostgreSQL needs; `extracts/migrations/0031_drop_duplicate_indexes.py` uses it.
+  `tests/lite/test_upgrade.py` fails on a migration that does not.
 - **`tasks/doc_tasks.py::set_doc_lock_state`** deduplicates a document's live
   paths per corpus in Python instead of with `DISTINCT ON` (PostgreSQL-only);
   the result is the same.

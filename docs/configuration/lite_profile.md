@@ -23,7 +23,7 @@ python -m nltk.downloader stopwords punkt        # data the PDF parser needs
 
 export DJANGO_SETTINGS_MODULE=config.settings.lite
 export DJANGO_SUPERUSER_USERNAME=admin DJANGO_SUPERUSER_EMAIL=you@example.com \
-       DJANGO_SUPERUSER_PASSWORD=change-me       # read on first start only
+       DJANGO_SUPERUSER_PASSWORD=change-me       # used until there is an administrator
 python manage.py run_lite                        # http://127.0.0.1:8000
 ```
 
@@ -36,9 +36,16 @@ DJANGO_SUPERUSER_PASSWORD=change-me docker compose -f lite.yml up --build
 
 `run_lite` creates the database on first start (about 7 seconds), starts the
 task worker on a thread pool and serves HTTP and WebSockets with Daphne.
-Without `DJANGO_SUPERUSER_*`, create the administrator afterwards with
-`python manage.py createsuperuser`, then `seed_action_templates` and
-`seed_default_labelset` for the defaults that need one.
+Without `DJANGO_SUPERUSER_*` it says that nobody can sign in yet; set them and
+start again to create the administrator and the defaults that need one.
+
+The container is published on `127.0.0.1` only, because the server speaks plain
+HTTP. To let others in, put a TLS proxy that sets `X-Forwarded-Proto` in front
+of it, and set `OC_LITE_BIND`, `DJANGO_ALLOWED_HOSTS` and
+`LITE_BEHIND_TLS_PROXY=true`.
+
+`/admin/settings` belongs to the frontend, so the Django admin is at
+`/django-admin/` (`DJANGO_ADMIN_URL`).
 
 ## What replaces what
 
@@ -51,7 +58,7 @@ Without `DJANGO_SUPERUSER_*`, create the administrator afterwards with
 | Docling / Warp-Ingest parser container | Warp-Ingest imported as a library | `pipeline/parsers/warp_ingest_local_parser.py` |
 | Sentence-transformer embedder container | 384-dimension ONNX model run by `fastembed` | `pipeline/embedders/local_onnx_embedder.py` |
 | nginx frontend container + Traefik | Django serves the `yarn build` output and `/env-config.js` | `opencontractserver/lite/views.py`, `urls.py` |
-| Object storage | `MEDIA_ROOT` inside the data directory | `config/settings/lite.py` |
+| Object storage with presigned URLs | `MEDIA_ROOT` inside the data directory, served through signed URLs that expire | `opencontractserver/lite/media.py` |
 
 Everything the profile persists is in one directory, `OC_LITE_DATA_DIR`: the
 SQLite database, uploaded files, the generated secret key and the embedding
@@ -67,8 +74,10 @@ annotations), embedded and searchable about 8 seconds after upload.
 - **Backend.** `opencontractserver/lite/db/` subclasses Django's SQLite backend.
   Its schema editor (`schema.py`) rewrites the column types SQLite has no
   spelling for and leaves out GIN / HNSW / trigram indexes and the exclusion
-  constraint. `functions.py` registers `oc_cosine_distance` and
-  `oc_vector_norm` (numpy) on every connection.
+  constraint. Unique constraints with `nulls_distinct=False`, which Django drops
+  silently on SQLite, become expression indexes. `functions.py` registers
+  `oc_cosine_distance` and `oc_vector_norm` (numpy) on every connection, and a
+  `LIKE` that ignores case in every script (SQLite's own does for ASCII only).
 - **Portability layer.** `opencontractserver/shared/db_portability.py` holds
   `VectorField`, `ArrayField`, `CosineDistance`, `VectorNorm`, `full_text_q` and
   `rank_any_term_matches`. On PostgreSQL each compiles to exactly what the
@@ -82,7 +91,10 @@ annotations), embedded and searchable about 8 seconds after upload.
   that data migrations create are written by re-running those migrations' own
   `RunPython` steps (`lite/seeds.py::SEED_MIGRATIONS`). A bootstrapped database
   has the same seed rows as a migrated PostgreSQL one. An existing database is
-  upgraded by a normal `migrate`.
+  upgraded by a normal `migrate`, so new migrations have to run on SQLite too:
+  use `PostgresRunSQL` for SQL that only PostgreSQL needs.
+  `tests/lite/test_upgrade.py` upgrades a database from the profile's first
+  release and compares it with a new one.
 - **Concurrency.** WAL mode, `BEGIN IMMEDIATE` and a 60-second busy timeout
   (`constants/lite.py`). SQLite has one writer: web requests and worker threads
   queue for it rather than fail.
@@ -98,14 +110,25 @@ Chains, chords, countdowns, retries and periodic tasks behave as on a real
 broker, so no task code changes. `LITE_TASK_MODE=eager` runs tasks in
 the calling thread instead, for hosts that cannot start threads.
 
-Tasks queued but not yet started are lost if the process stops. The periodic
-`reconcile_stuck_documents` task then deals with documents left mid-pipeline.
+**Stopping and restarting.** Queued tasks live in memory, so before the worker
+starts `lite/recovery.py` reads from the database what a stopped or killed
+server left undone. Documents are processed again (one that was being parsed
+both times the server died is marked failed instead) and missing embeddings are
+computed. Extracts, analyses, corpus actions and exports are marked failed, to be
+started again by hand, because they may call a paid model. ZIP and corpus
+imports are not resumed: upload the file again.
+
+A lock file keeps a second server off the same data directory
+(`lite/instance.py`). `run_lite --stop-with-stdin` stops the server when its
+standard input closes; a parent process can use that on every platform, and the
+server never outlives a parent that crashed.
 
 ### Parsing and embedding
 
 PDFs use `WarpIngestLocalParser`, pinned to the same `warp-ingest` release as
 the sidecar image, so both produce identical output. Text and Markdown already
-parse in-process. DOCX still needs the Docxodus service
+parse in-process; text is split with spaCy's `en_core_web_sm`, which
+`requirements/lite.txt` installs, instead of the 400 MB `en_core_web_lg`. DOCX still needs the Docxodus service
 (`DOCXODUS_PARSER_SERVICE_URL`); OCR needs the `warp-ingest[ocr]` extra.
 
 Embeddings default to `LocalOnnxEmbedder` (all-MiniLM-L6-v2, 87 MB, downloaded
@@ -128,17 +151,21 @@ exactly as in the standard stack and need its API key.
 | `LOCAL_EMBEDDER_CACHE_DIR` | `<data dir>/models` | Embedding model files |
 | `WARP_FE_WORKERS` | `1` | Warp-Ingest page-rendering processes |
 | `DJANGO_SECRET_KEY` | generated into the data directory | Signing and secret encryption |
-| `DJANGO_SUPERUSER_USERNAME` / `_EMAIL` / `_PASSWORD` | unset | Administrator created with the database |
+| `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` (`_EMAIL` optional) | unset | Administrator to create while there is none |
+| `DJANGO_ALLOWED_HOSTS` | loopback | Other host names the server is opened at; loopback always works |
+| `DJANGO_ADMIN_URL` | `django-admin/` | Path of the Django admin |
+| `LITE_BEHIND_TLS_PROXY` | `false` | Trust `X-Forwarded-Proto` and require HTTPS for cookies |
+| `OC_LITE_BIND` / `OC_LITE_PORT` | `127.0.0.1` / `8000` | Where `lite.yml` publishes the container |
 
-All other settings (`DJANGO_ALLOWED_HOSTS`, `OPENAI_API_KEY`, `USE_AUTH0`, ...)
-work as in the standard stack.
+All other settings (`OPENAI_API_KEY`, `USE_AUTH0`, ...) work as in the standard
+stack.
 
 ## Hosts
 
 | Host | Status | What it takes |
 |---|---|---|
 | **One container** | Works | `compose/lite/Dockerfile`, `lite.yml`. Healthy about 10 seconds after `docker run`; runs offline once built. |
-| **Desktop shell (Electron)** | Reference shell works from a checkout; not packaged | [`desktop/`](https://github.com/Open-Source-Legal/OpenContracts/tree/main/desktop) spawns `manage.py run_lite` on a free port with `OC_LITE_DATA_DIR` in the app's user-data folder, waits for `/api/health/`, opens a window and stops the backend on quit. Still to do: bundle a Python runtime with `requirements/lite.txt`, installers and signing, and sign-in without typing the password each launch. Only run on Linux so far; the profile uses no Unix-only facility. |
+| **Desktop shell (Electron)** | Reference shell works from a checkout; not packaged | [`desktop/`](https://github.com/Open-Source-Legal/OpenContracts/tree/main/desktop) spawns `manage.py run_lite` on a free port with `OC_LITE_DATA_DIR` in the app's user-data folder, waits for `/api/health/`, opens a window and stops the backend on quit. Still to do: bundle a Python runtime with `requirements/lite.txt`, installers and signing, and sign-in without typing the password each launch. Only run on Linux so far; neither the shell nor the profile uses a Unix-only facility. |
 | **Browser only (WebAssembly)** | Not possible yet | See below. |
 
 ### What a browser-only build still needs
@@ -167,15 +194,16 @@ these:
   layout and is the upgrade path if that becomes too slow.
 - **One writer.** A long write transaction delays other writes; the profile is
   not meant for many concurrent users.
-- **Database upgrades.** A lite database is upgraded by `migrate`, so a new
-  migration has to run on SQLite. Migrations written only for PostgreSQL (raw
-  `RunSQL`, PostgreSQL-only lookups in `RunPython`) will not; until CI replays
-  upgrades from a stored baseline, export corpuses before upgrading.
+- **Database upgrades** cannot be undone. Copy the data directory first.
+- **Ethical walls** need SQLite 3.46 or later; older versions cannot parse the
+  queries. With `WALLS_ENFORCE_WALLS` on, the server refuses to start on one
+  (`lite/checks.py`). The image has 3.46.
 - **Row locks.** `select_for_update` is a no-op on SQLite. `BEGIN IMMEDIATE`
   serializes writers instead, which is stricter. The plpgsql triggers that
   guard ingestion-run immutability do not exist.
 - **One process.** The cache, rate-limit counters and channel layer are
-  process-local. Do not run two lite processes on one data directory.
+  process-local, which is why only one server may use a data directory.
+- **Task time limits** are not enforced: a thread cannot be killed.
 - **Install size.** `requirements/lite.txt` builds on `base.txt`, so the Python
   environment is about 900 MB and the image 2.75 GB; trimming it is future work.
 
@@ -195,11 +223,12 @@ these:
 
 ## Tests
 
-- `opencontractserver/tests/test_db_portability.py` and
-  `test_lite_components.py` run in the main (PostgreSQL) suite.
-- `opencontractserver/tests/lite/` needs SQLite: bootstrap, real queries, and
-  `test_server_smoke.py`, which starts `run_lite` and uploads, searches and
-  receives a WebSocket push.
+- `opencontractserver/tests/test_db_portability.py` and `test_lite_*.py` run in
+  the main (PostgreSQL) suite.
+- `opencontractserver/tests/lite/` needs SQLite: bootstrap, upgrade, real
+  queries, and two modules that drive a real `run_lite` process:
+  `test_server_smoke.py` uploads, searches and receives a WebSocket push;
+  `test_restart.py` kills the server in the middle of its work.
 - The `Lite Profile` workflow runs those plus the main suite's search modules
   on SQLite: `pytest --ds=config.settings.lite ...`. Tests that cannot pass
   there are listed in `tests/lite/postgres_only.py`.

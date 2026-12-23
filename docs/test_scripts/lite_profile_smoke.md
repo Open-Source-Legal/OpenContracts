@@ -7,8 +7,9 @@ Redis, Celery worker or sidecar container: a document uploaded through the UI
 is parsed, embedded and searchable, and the browser is notified.
 
 Automated coverage of the same flow:
-`opencontractserver/tests/lite/test_server_smoke.py`. This script adds the parts
-a headless test cannot judge (the real UI, the real embedding model, a restart).
+`opencontractserver/tests/lite/test_server_smoke.py` and `test_restart.py`. This
+script adds the parts a headless test cannot judge (the real UI, the real
+embedding model).
 
 ## Prerequisites
 
@@ -36,6 +37,11 @@ a headless test cannot judge (the real UI, the real embedding model, a restart).
 5. Search the corpus for `who owns the intellectual property`.
 6. Stop the server (Ctrl-C), start it again with the same command, and reload
    the corpus page.
+7. Upload three more PDFs and kill the server right away
+   (`pkill -9 -f 'manage.py run_lite'`). Start it again.
+8. While it runs, start a second one with `python manage.py run_lite --port 8001`.
+9. Open <http://127.0.0.1:8000/admin/settings> and
+   <http://127.0.0.1:8000/django-admin/>.
 
 ## Expected Results
 
@@ -49,6 +55,10 @@ a headless test cannot judge (the real UI, the real embedding model, a restart).
 - Step 5: results include the intellectual-property clauses (Article 7).
 - Step 6: the log shows `Lite database is up to date.`; the corpus, document,
   annotations and search results are unchanged.
+- Step 7: all three documents finish without being uploaded again.
+- Step 8: the second server exits and names the data directory that is in use.
+- Step 9: the first is the application's own settings page, the second the
+  Django admin.
 - At no point does the log contain `database is locked`.
 
 ## Cleanup
