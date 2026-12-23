@@ -42,6 +42,9 @@ nsis:
   oneClick: true
   perMachine: false
   deleteAppDataOnUninstall: false
+  # Compress all files together. The default makes a larger installer, of which
+  # an app that updates itself could download only the changed parts.
+  differentialPackage: false
 
 linux:
   target: [AppImage, deb]

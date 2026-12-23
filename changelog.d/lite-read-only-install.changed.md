@@ -8,3 +8,6 @@
     `/tmp` (`config/settings/lite.py`), and `run_lite` works in that directory, so
     the FUNSD export writes its page images there. In the lite container, whose
     code belongs to another user, that export could not write them.
+  - File types come from Python's own table (`opencontractserver/lite/file_types.py`),
+    not from the Windows registry, where any program may have changed them. With a
+    wrong type for `.mjs`, browsers showed no PDF.

@@ -69,6 +69,9 @@ async function start(dataDir) {
   const window = await app.firstWindow();
   const problems = [];
   window.on("pageerror", (error) => problems.push(String(error)));
+  window.on("console", (message) => {
+    if (message.type() === "error") console.log(`Browser: ${message.text()}`);
+  });
   await window.waitForURL(/^http:\/\/127\.0\.0\.1:\d+\//, { timeout: START_TIMEOUT_MS });
   const seconds = ((Date.now() - began) / 1000).toFixed(1);
   console.log(`Backend ready after ${seconds}s at ${new URL(window.url()).origin}`);
@@ -188,6 +191,9 @@ async function firstRun(dataDir) {
     assert.deepEqual(problems, []);
     // Before it quits: the files of an AppImage are there only while it runs.
     assert.deepEqual(snapshot(resources), installed, "the app must not change its own files");
+  } catch (error) {
+    await screenshot(window, "failure");
+    throw error;
   } finally {
     await quit(running);
   }
