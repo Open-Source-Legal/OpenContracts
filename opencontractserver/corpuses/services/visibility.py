@@ -52,8 +52,9 @@ class CorpusVisibilityService(BaseService):
         """Make a corpus public together with what its publisher made for it.
 
         Publishing decides for the publisher's own rows. Another member's
-        extract, analysis, fieldset, analyzer or label set keeps the
-        visibility it has. ``publisher_id`` defaults to the corpus creator.
+        extract, analysis, fieldset or analyzer keeps the visibility it has.
+        ``publisher_id`` defaults to the corpus creator. The label set needs no
+        flag: a public corpus shows it (``authorization/labels.py``).
 
         Cells and annotations can be very many, so they change first, while
         the corpus row is free. Their flag shows nobody anything as long as
@@ -61,12 +62,7 @@ class CorpusVisibilityService(BaseService):
         one short transaction.
         """
         from opencontractserver.analyzer.models import Analysis, Analyzer
-        from opencontractserver.annotations.models import (
-            Annotation,
-            AnnotationLabel,
-            LabelSet,
-            Relationship,
-        )
+        from opencontractserver.annotations.models import Annotation, Relationship
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.documents.models import DocumentAnalysisRow
         from opencontractserver.extracts.models import Datacell, Extract, Fieldset
@@ -101,18 +97,13 @@ class CorpusVisibilityService(BaseService):
             # ``Corpus.save`` checks and publishes the documents.
             corpus.save(update_fields=["is_public", "backend_lock", "modified"])
 
-            label_sets = LabelSet.objects.filter(pk=corpus.label_set_id, **owner)
             for rows in (
                 extracts,
                 analyses,
-                label_sets,
                 Fieldset.objects.filter(extracts__in=extracts, **owner),
                 Analyzer.objects.filter(
                     Q(analysis__in=analyses) | Q(corpusaction__corpus=corpus), **owner
                 ),
-                AnnotationLabel.objects.filter(
-                    included_in_labelset__in=label_sets
-                ).exclude(included_in_labelset__in=LabelSet.objects.exclude(**owner)),
             ):
                 # The subquery keeps UPDATE valid for filters that join.
                 rows.model.objects.filter(

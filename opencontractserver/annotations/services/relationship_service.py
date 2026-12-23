@@ -73,6 +73,11 @@ class RelationshipService(BaseService):
         document = AnnotationService._get_document_for_request(document_id, context)
         if document is None:
             return Relationship.objects.none()
+        # READ on both does not mean that the document is in the corpus.
+        if corpus_id and not AnnotationService._is_filed_in(
+            document_id, corpus_id, current=document.is_current
+        ):
+            return Relationship.objects.none()
 
         from opencontractserver.shared.services.authorization.annotations import (
             document_rows,
@@ -155,7 +160,9 @@ class RelationshipService(BaseService):
             user, document_id, corpus_id
         )
 
-        if not can_read:
+        if not can_read or not AnnotationService._is_filed_in(
+            document_id, corpus_id, current=False
+        ):
             return {"total": 0, "by_type": {}}
 
         from opencontractserver.utils.source_visibility import (

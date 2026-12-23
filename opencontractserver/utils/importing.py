@@ -458,46 +458,38 @@ def validate_labels_data(labels_data: object) -> list[str]:
 
 
 def prepare_import_labels(
-    data_json: dict,
-    user_id: int,
-    labelset_obj,
+    data_json: Mapping[str, Any], user, corpus
 ) -> tuple[dict[str, AnnotationLabel], dict[str, AnnotationLabel]]:
     """
-    Load or create text and doc labels from export data.json, returning both
-    a combined label_lookup (keyed by label ID string) and a doc_label_lookup
-    (keyed by label text).
-
-    Args:
-        data_json: The parsed data.json from the export ZIP.
-        user_id: The ID of the importing user.
-        labelset_obj: The LabelSet to associate labels with.
+    The labels defined in an export's ``data.json`` or in a ``labels.json``.
 
     Returns:
         Tuple of (label_lookup, doc_label_lookup) where:
         - label_lookup: {label_id_string: AnnotationLabel} for all labels
         - doc_label_lookup: {label_text: AnnotationLabel} for doc-type labels only
     """
-    text_labels = data_json.get("text_labels", {})
-    doc_labels = data_json.get("doc_labels", {})
+    from opencontractserver.corpuses.services.labels import CorpusLabelService
 
-    existing_text_labels = load_or_create_labels(
-        user_id=user_id,
-        labelset_obj=labelset_obj,
-        label_data_dict=text_labels,
-        existing_labels={},
+    text_labels, doc_labels = CorpusLabelService.ensure(
+        user,
+        corpus,
+        *(
+            {
+                name: {
+                    **definition,
+                    "label_type": definition.get("label_type") or fallback,
+                }
+                for name, definition in data_json.get(key, {}).items()
+            }
+            for key, fallback in (
+                ("text_labels", TOKEN_LABEL),
+                ("doc_labels", DOC_TYPE_LABEL),
+            )
+        ),
     )
-
-    existing_doc_labels = load_or_create_labels(
-        user_id=user_id,
-        labelset_obj=labelset_obj,
-        label_data_dict=doc_labels,
-        existing_labels={},
-    )
-
-    label_lookup = {**existing_text_labels, **existing_doc_labels}
-    doc_label_lookup = {label.text: label for label in existing_doc_labels.values()}
-
-    return label_lookup, doc_label_lookup
+    return {**text_labels, **doc_labels}, {
+        label.text: label for label in doc_labels.values()
+    }
 
 
 def create_document_from_export_data(

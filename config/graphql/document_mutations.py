@@ -73,6 +73,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     annotated_import_target,
     readable_paths,
 )
+from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.shared.services.authorization.sources import analysis_details
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks import (
@@ -348,9 +349,8 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
                 type_name, source_pk = from_global_id(ingestion_source_id)
                 if type_name != INGESTION_SOURCE_GLOBAL_ID_TYPE:
                     raise IngestionSource.DoesNotExist
-                ingestion_source = IngestionSource.objects.get(
-                    pk=source_pk, creator=user
-                )
+                own_sources = owned_rows(IngestionSource.objects.all(), user)
+                ingestion_source = own_sources.get(pk=source_pk)
                 lineage_kwargs["ingestion_source"] = ingestion_source
             except (IngestionSource.DoesNotExist, ValueError, TypeError):
                 return UploadDocument(

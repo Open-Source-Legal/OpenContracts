@@ -39,7 +39,10 @@ from config.graphql.annotation_version_review import AnnotationVersionState
 from config.graphql.base_types import build_flat_tree
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import setup_filterset
-from config.graphql.core.permissions import get_anonymous_user_id
+from config.graphql.core.permissions import (
+    get_anonymous_user_id,
+    is_shown_label_set,
+)
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
@@ -1103,6 +1106,7 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
     context = getattr(info, "context", None)
     user = getattr(context, "user", None)
     anon_id = get_anonymous_user_id(info)
+    label_sets = list(root.included_in_labelsets.all())
     if (
         user is not None
         and getattr(user, "is_authenticated", False)
@@ -1121,9 +1125,11 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
         # rendered inside a large connection that also selects
         # ``myPermissions``, add ``prefetch_related("included_in_labelsets")``
         # to the source queryset before this fans out.
-        for labelset in root.included_in_labelsets.all():
+        for labelset in label_sets:
             for perm in get_users_permissions_for_obj(user, labelset):
                 permissions.add(perm.replace("labelset", "annotationlabel"))
+    if user is not None and any(is_shown_label_set(row, info) for row in label_sets):
+        permissions.add("read_annotationlabel")
 
     return list(permissions)
 

@@ -11,6 +11,7 @@ import logging
 
 from django.utils.text import slugify
 
+from opencontractserver.constants.annotations import KEY_TERM_LABEL
 from opencontractserver.corpuses.caml_authoring import (
     CAML_ARTICLE_SYSTEM_INSTRUCTIONS,
 )
@@ -201,7 +202,7 @@ TEMPLATES = [
             "and significant legal or business terminology. For each, find "
             "the exact text in the document using search_exact_text, then "
             "create annotations using add_annotations_from_exact_strings "
-            "with the label 'Key Term'. Limit to the 20 most important terms."
+            f"with the label '{KEY_TERM_LABEL}'. Limit to the 20 most important terms."
         ),
         "badge_config": {"icon": "tag", "color": "#D97706", "label": "Terms"},
     },

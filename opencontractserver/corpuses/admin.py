@@ -41,6 +41,7 @@ class CorpusAdmin(GuardedModelAdmin):
 
     display_icon.short_description = "Icon"  # type: ignore[attr-defined]
 
+    @admin.action(description="Make selected corpuses public", permissions=["change"])
     def make_public(self, request, queryset):
         selected = [corpus.pk for corpus in queryset]
         started = [pk for pk in selected if CorpusService.claim_lock(pk)]
@@ -50,8 +51,6 @@ class CorpusAdmin(GuardedModelAdmin):
         if skipped := len(selected) - len(started):
             message += f" Skipped {skipped} that another job has locked."
         self.message_user(request, message)
-
-    make_public.short_description = "Make selected corpuses public"  # type: ignore[attr-defined]
 
 
 @admin.register(CorpusCategory)

@@ -1084,16 +1084,12 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
 
     doc_django_pk = int(from_global_id(document_id)[1])
 
-    # Fetch the document (consider select_related if creator/etc. are used elsewhere)
-    # Using get_object_or_404 for better error handling if document not found/accessible
-    # For simplicity, assuming simple get for now based on original code.
-    try:
-        # Add select_related if document creator/etc. needed later
-        document = Document.objects.get(id=doc_django_pk)
-    except Document.DoesNotExist:
-        # Handle error appropriately, maybe return null or raise GraphQL error
-        logger.error(f"Document with pk {doc_django_pk} not found.")
-        return None  # Or raise appropriate GraphQL error
+    corpus_pk = None if corpus_id is None else from_global_id(corpus_id)[1]
+    document = BaseService.retrieval_documents(
+        info.context.user, corpus_id=corpus_pk, document_id=doc_django_pk, history=True
+    ).first()
+    if document is None:
+        return None
 
     # Get the base queryset using visible_to_user
     queryset = BaseService.filter_visible(
@@ -1112,10 +1108,7 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
 
     # Now build query filters
     q_objects = Q(document_id=doc_django_pk)
-    if corpus_id is not None:
-        corpus_pk = from_global_id(corpus_id)[
-            1
-        ]  # Get corpus_pk only if corpus_id is present
+    if corpus_pk is not None:
         q_objects.add(Q(corpus_id=corpus_pk), Q.AND)
 
     # If for_analysis_ids is passed in, only show annotations from those analyses
@@ -1183,9 +1176,7 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
             annotation_pk = int(from_global_id(page_containing_annotation_with_id)[1])
             # Optimized fetch for just the page number
             annotation_page_zero_indexed = (
-                Annotation.objects.filter(pk=annotation_pk)
-                .values_list("page", flat=True)
-                .first()
+                queryset.filter(pk=annotation_pk).values_list("page", flat=True).first()
             )  # Use first() to avoid DoesNotExist
 
             if annotation_page_zero_indexed is not None:

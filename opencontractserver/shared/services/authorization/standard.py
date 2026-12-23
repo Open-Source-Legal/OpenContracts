@@ -22,6 +22,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .actions import VERBS, allows, from_codenames
+from .labels import is_shown_by_public_corpus, shown_by_public_corpus
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
@@ -63,6 +64,7 @@ def _without_grants(user, action):
 def authorized(model, user, action, *, include_groups=True):
     """Match creator or explicit grants for one action. Only READ can be public.
 
+    A public corpus also shows its label set (see ``labels``).
     An ethical wall overrides all of them (see ``ethical_walls.fence``).
     """
     allowed = _without_grants(user, action)
@@ -70,6 +72,10 @@ def authorized(model, user, action, *, include_groups=True):
         allowed |= Q(pk__in=grant_ids(model, user, action=action))
         if include_groups:
             allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
+    if action == P.READ:
+        shown = shown_by_public_corpus(model, user)
+        if shown is not None:
+            allowed |= shown
     return allowed & ethical_walls.fence(model, user, action)
 
 
@@ -112,10 +118,19 @@ def can_access(
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:
         return True
-    if not getattr(user, "is_authenticated", False):
-        return False
-    if user.id is not None and getattr(instance, "creator_id", None) == user.id:
+    signed_in = getattr(user, "is_authenticated", False)
+    if (
+        signed_in
+        and user.id is not None
+        and getattr(instance, "creator_id", None) == user.id
+    ):
         return True
+    if permission in (P.READ, P.CRUD, P.ALL) and not public:
+        public = is_shown_by_public_corpus(user, instance)
+        if permission == P.READ and public:
+            return True
+    if not signed_in:
+        return False
 
     meta = instance._meta
     key = (

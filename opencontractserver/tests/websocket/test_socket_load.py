@@ -258,6 +258,18 @@ class AgentSocketRecheckTests(TransactionTestCase):
             self.assertNotIn("RECURSIVE", query["sql"])
             self.assertRegex(query["sql"], r"^SELECT (DISTINCT )?1 AS")
 
+    def test_connecting_does_not_load_the_annotations_of_the_document(self):
+        consumer = UnifiedAgentConsumer()
+        consumer.corpus_id = self.corpus.pk
+        consumer.document_id = self.document.pk
+        load = async_to_sync(consumer._load_resources)
+        with CaptureQueriesContext(connection) as queries:
+            self.assertTrue(load(self.reader))
+        self.assertEqual(consumer.document, self.document)
+        for query in queries:
+            self.assertNotIn('FROM "annotations_', query["sql"])
+        self.assertFalse(load(self.stranger))
+
     def test_losing_any_one_resource_ends_access(self):
         self.assertFalse(self.check(self.stranger))
         for subject in (self.corpus, self.document):

@@ -41,6 +41,7 @@ from opencontractserver.corpuses.models import (
     Corpus,
     CorpusFolder,
 )
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     AgentConfigExport,
     CorpusFolderExport,
@@ -76,9 +77,9 @@ def import_structural_annotation_set(
 
         from opencontractserver.documents.models import Document, DocumentPath
 
-        documents = Document.objects.visible_to_user(user_obj, lightweight=True)
+        documents = BaseService.filter_visible(Document, user_obj, lightweight=True)
         paths = DocumentPath.objects.filter(
-            corpus__in=Corpus.objects.visible_to_user(user_obj),
+            corpus__in=BaseService.filter_visible(Corpus, user_obj),
             is_current=True,
             is_deleted=False,
         )

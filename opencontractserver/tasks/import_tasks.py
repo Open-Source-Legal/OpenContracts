@@ -1008,11 +1008,9 @@ def import_zip_with_folder_structure(
                             )
                             corpus_obj.label_set = labelset_obj
                             corpus_obj.save(update_fields=["label_set"])
-                        else:
-                            labelset_obj = corpus_obj.label_set
 
                         label_lookup, doc_label_lookup = prepare_import_labels(
-                            labels_data, user_obj.id, labelset_obj
+                            labels_data, user_obj, corpus_obj
                         )
                         results["labels_loaded"] = True
                         logger.info(

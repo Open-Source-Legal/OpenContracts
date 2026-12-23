@@ -64,6 +64,8 @@ from opencontractserver.pipeline.utils import (
     get_components_by_mimetype,
 )
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpuses import can_ensure_label
+from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.sources import export_rows
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,
@@ -369,6 +371,8 @@ def _create_document_processing_failed_notification(
         doc_title = "Untitled"
 
     for recipient in _document_recipients(document):
+        if walled(recipient, document, PermissionTypes.READ):
+            continue
         try:
             notification = Notification.objects.create(
                 recipient=recipient,
@@ -610,6 +614,8 @@ def _create_document_processed_notifications(
 
     # Create notification for each recipient
     for recipient in recipients:
+        if walled(recipient, document, PermissionTypes.READ):
+            continue
         try:
             notification = Notification.objects.create(
                 recipient=recipient,
@@ -1710,6 +1716,19 @@ def _wire_pending_relationships(
             continue
 
         if label_name not in rel_label_lookup:
+            if not can_ensure_label(
+                user_id, corpus, label_name, LabelType.RELATIONSHIP_LABEL
+            ):
+                dropped += 1
+                report.append(
+                    {
+                        "id": spec.get("id"),
+                        "rawText": "",
+                        "dropped": True,
+                        "reason": "relationship label unavailable",
+                    }
+                )
+                continue
             rel_label_lookup[label_name] = corpus.ensure_label_and_labelset(
                 label_text=label_name,
                 creator_id=user_id,

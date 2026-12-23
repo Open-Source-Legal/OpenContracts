@@ -22,6 +22,7 @@ from opencontractserver.annotations.compact_json import (
     is_span_format,
 )
 from opencontractserver.annotations.models import SPAN_LABEL, TOKEN_LABEL, Annotation
+from opencontractserver.constants.annotations import ENTITY_GROUP_LABELS
 from opencontractserver.constants.document_processing import (
     PII_ANNOTATION_BULK_BATCH_SIZE,
     TEXT_MIMETYPES,
@@ -33,24 +34,10 @@ from opencontractserver.tasks.embeddings_task import (
 )
 from opencontractserver.utils.files import read_field_file_text
 
-from ._helpers import _db_sync_to_async
+from ._helpers import _db_sync_to_async, label_for_new_annotations
 from ._privacy_filter_client import Detection, adetect_pii
 
 logger = logging.getLogger(__name__)
-
-
-# Mapping from privacy-filter entity_group → (label_text, color, icon).
-# Labels are auto-created via Corpus.ensure_label_and_labelset on first use.
-ENTITY_GROUP_LABELS: dict[str, tuple[str, str, str]] = {
-    "private_email": ("PII: Email", "#1f77b4", "mail"),
-    "phone_number": ("PII: Phone", "#ff7f0e", "phone"),
-    "person_name": ("PII: Person Name", "#2ca02c", "user"),
-    "address": ("PII: Address", "#d62728", "home"),
-    "account_number": ("PII: Account Number", "#9467bd", "credit card"),
-    "url": ("PII: URL", "#8c564b", "linkify"),
-    "date": ("PII: Date", "#e377c2", "calendar"),
-    "secret": ("PII: Secret", "#7f7f7f", "key"),
-}
 
 
 class _DocTextResult(NamedTuple):
@@ -198,12 +185,8 @@ def _persist_annotations_sync(
     label_cache: dict[str, Any] = {}
     for group in needed_groups:
         label_text, color, icon = ENTITY_GROUP_LABELS[group]
-        label_cache[group] = corpus.ensure_label_and_labelset(
-            label_text=label_text,
-            creator_id=creator_id,
-            label_type=label_type_const,
-            color=color,
-            icon=icon,
+        label_cache[group] = label_for_new_annotations(
+            creator_id, corpus, label_text, label_type_const, color=color, icon=icon
         )
 
     # Build all Annotation instances first, then bulk_create. bulk_create

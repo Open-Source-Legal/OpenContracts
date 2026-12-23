@@ -7,6 +7,9 @@ public sibling modules.
 
 from functools import partial
 
+from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
+
 # --------------------------------------------------------------------------- #
 # Async DB helper                                                             #
 #                                                                             #
@@ -127,3 +130,23 @@ def _apply_ndiff_patch(original: str, diff_text: str) -> str:
         return "".join(patched_lines)
     except Exception as exc:  # pragma: no cover
         raise ValueError("Failed to apply diff_text to original note content") from exc
+
+
+def label_for_new_annotations(
+    user_id: int, corpus, text: str, label_type: str, **appearance: str
+):
+    """The corpus label an agent puts on the annotations it is about to create.
+
+    Creating annotations takes CREATE on the corpus. ``CorpusLabelService`` decides
+    whether a label that the model made up may be added.
+    """
+    from opencontractserver.corpuses.services.labels import CorpusLabelService
+
+    if not BaseService.user_has(corpus, user_id, PermissionTypes.CREATE):
+        raise PermissionError(
+            f"User {user_id} lacks CREATE permission on Corpus {corpus.pk}"
+        )
+    CorpusLabelService.require_right_to_add(user_id, corpus, [(label_type, text)])
+    return corpus.ensure_label_and_labelset(
+        label_text=text, creator_id=user_id, label_type=label_type, **appearance
+    )

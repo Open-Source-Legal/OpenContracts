@@ -50,8 +50,8 @@ from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import get_for_user_or_none
+from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.shared.services.authorization.sources import (
-    datacell_details,
     extract_details,
     fieldset_details,
 )
@@ -721,7 +721,7 @@ def _mutate_UpdateColumnMutation(
         pk = from_global_id(id)[1]
         obj = Column.objects.filter(
             fieldset__in=fieldset_details(info.context.user, editable=True)
-        ).get(pk=pk, creator=info.context.user)
+        ).get(pk=pk)
 
         if task_name is not None:
             obj.task_name = _extract_task(task_name, info.context.user)
@@ -816,11 +816,15 @@ def _mutate_DeleteColumn(payload_cls, root, info, id):
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    deleted, _ = Column.objects.filter(
-        pk=from_global_id(id)[1],
-        creator=info.context.user,
-        fieldset__in=fieldset_details(info.context.user, editable=True),
-    ).delete()
+    # This deletes the column's values in every extract, so it stays with the author.
+    deleted, _ = (
+        owned_rows(Column.objects.all(), info.context.user)
+        .filter(
+            pk=from_global_id(id)[1],
+            fieldset__in=fieldset_details(info.context.user, editable=True),
+        )
+        .delete()
+    )
     if not deleted:
         return payload_cls(ok=False, message="Column not found or access denied.")
     return payload_cls(ok=True, message="STARTED!", deleted_id=id)
@@ -1474,12 +1478,10 @@ def _mutate_ApproveDatacell(payload_cls, root, info, datacell_id):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = datacell_details(
-            Datacell.objects.filter(extract__isnull=False), info.context.user
-        ).get(pk=pk, creator=info.context.user)
+        obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
         obj.approved_by = info.context.user
         obj.rejected_by = None
-        obj.save()
+        obj.save(update_fields=["approved_by", "rejected_by", "modified"])
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1518,12 +1520,10 @@ def _mutate_RejectDatacell(payload_cls, root, info, datacell_id):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = datacell_details(
-            Datacell.objects.filter(extract__isnull=False), info.context.user
-        ).get(pk=pk, creator=info.context.user)
+        obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
         obj.rejected_by = info.context.user
         obj.approved_by = None
-        obj.save()
+        obj.save(update_fields=["approved_by", "rejected_by", "modified"])
 
     except Datacell.DoesNotExist:
         ok = False
@@ -1560,11 +1560,9 @@ def _mutate_EditDatacell(payload_cls, root, info, datacell_id, edited_data):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = datacell_details(
-            Datacell.objects.filter(extract__isnull=False), info.context.user
-        ).get(pk=pk, creator=info.context.user)
+        obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
         obj.corrected_data = edited_data
-        obj.save()
+        obj.save(update_fields=["corrected_data", "modified"])
 
     except Datacell.DoesNotExist:
         ok = False

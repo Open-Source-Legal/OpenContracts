@@ -7,7 +7,7 @@ from typing import Any
 
 import django_filters
 from django.contrib.auth import get_user_model
-from django.db.models import Q, QuerySet
+from django.db.models import Model, Q, QuerySet
 from django_filters import OrderingFilter
 from django_filters import rest_framework as filters
 
@@ -42,6 +42,18 @@ from opencontractserver.utils.ids import from_global_id
 User = get_user_model()
 
 
+def _visible(filterset: django_filters.FilterSet, model: type[Model]) -> QuerySet:
+    """What the caller may see of ``model``.
+
+    A filter that names another object must not tell whether a hidden one matches.
+    """
+    from opencontractserver.shared.services.base import BaseService
+
+    return BaseService.filter_visible(
+        model, getattr(filterset.request, "user", None), request=filterset.request
+    )
+
+
 class GremlinEngineFilter(django_filters.FilterSet):
     class Meta:
         model = GremlinEngine
@@ -69,7 +81,9 @@ class AnalyzerFilter(django_filters.FilterSet):
             int(from_global_id(value)[1])
             for value in list(filter(lambda raw_id: len(raw_id) > 0, value.split(",")))
         ]
-        return queryset.filter(analysis__in=analysis_pks)
+        return queryset.filter(
+            analysis__in=_visible(self, Analysis).filter(pk__in=analysis_pks)
+        )
 
     def filter_by_host_gremlin_engine(
         self, queryset: QuerySet, name: str, value: Any
@@ -508,38 +522,22 @@ class LabelFilter(django_filters.FilterSet):
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
         analysis_pks = [from_global_id(value)[1] for value in value.split(",")]
-        analyzer_pks = list(
-            Analysis.objects.filter(id__in=analysis_pks)
-            .values_list("analyzer_id", flat=True)
-            .distinct()
-        )
-        return queryset.filter(analyzer_id__in=analyzer_pks)
-
-    def filter_by_created_by_analysis_ids(
-        self, queryset: QuerySet, name: str, value: Any
-    ) -> QuerySet:
-        analysis_pks = [from_global_id(value)[1] for value in value.split(",")]
-        return queryset.filter(analysis_id__in=analysis_pks)
+        analyses = _visible(self, Analysis).filter(pk__in=analysis_pks)
+        return queryset.filter(analyzer__in=analyses.values("analyzer_id"))
 
     def filter_by_labelset_id(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
         django_pk = from_global_id(value)[1]
-        return queryset.filter(included_in_labelset__pk=django_pk)
+        return queryset.filter(
+            included_in_labelset__in=_visible(self, LabelSet).filter(pk=django_pk)
+        )
 
     def filter_by_used_in_labelset_for_corpus_id(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-
-        # print(f"Raw corpus id: {value}")
-        django_pk = from_global_id(value)[1]
-        # print("Lookup labels for pk", django_pk)
-        queryset = queryset.filter(Q(included_in_labelset__used_by_corpus=django_pk))
-        # print(
-        #     "Filtered to values",
-        #     queryset,
-        # )
-        return queryset.filter(included_in_labelset__used_by_corpus=django_pk)
+        corpus = _visible(self, Corpus).filter(pk=from_global_id(value)[1])
+        return queryset.filter(included_in_labelset__in=corpus.values("label_set_id"))
 
     class Meta:
         model = AnnotationLabel
@@ -665,11 +663,7 @@ class DocumentFilter(django_filters.FilterSet):
     include_caml = filters.BooleanFilter(method="handle_include_caml")
 
     def _visible_annotations(self) -> QuerySet:
-        from opencontractserver.shared.services.base import BaseService
-
-        rows = BaseService.filter_visible(
-            Annotation, getattr(self.request, "user", None), request=self.request
-        )
+        rows = _visible(self, Annotation)
         corpus = self.data.get("in_corpus_with_id")
         if corpus:
             corpus_pk = document_scope_corpus_id(corpus)
@@ -787,15 +781,7 @@ class DocumentFilter(django_filters.FilterSet):
                 folder_lookup["corpus_id"] = int(from_global_id(corpus_value)[1])
             except (ValueError, TypeError, IndexError):
                 return queryset.none()
-        from opencontractserver.shared.services.base import BaseService
-
-        folder = (
-            BaseService.filter_visible(
-                CorpusFolder, getattr(self.request, "user", None), request=self.request
-            )
-            .filter(**folder_lookup)
-            .first()
-        )
+        folder = _visible(self, CorpusFolder).filter(**folder_lookup).first()
         if folder is None:
             return queryset.none()
 

@@ -649,7 +649,7 @@ def _mutate_MoveDocumentToFolderMutation(
             folder = None
             if folder_id:
                 folder_pk = from_global_id(folder_id)[1]
-                folder = CorpusFolder.objects.get(pk=folder_pk)
+                folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
 
             # Delegate to service - handles permission checks, validation, dual-system update
             success, error = FolderDocumentService.move_document_to_folder(
@@ -758,7 +758,7 @@ def _mutate_MoveDocumentsToFolderMutation(
             folder = None
             if folder_id:
                 folder_pk = from_global_id(folder_id)[1]
-                folder = CorpusFolder.objects.get(pk=folder_pk)
+                folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
 
             # Convert document IDs from global IDs to integer PKs
             doc_pks = [int(from_global_id(doc_id)[1]) for doc_id in document_ids]
