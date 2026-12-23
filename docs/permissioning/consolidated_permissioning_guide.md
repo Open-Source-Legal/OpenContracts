@@ -253,9 +253,10 @@ moderation history of a corpus is for its owner, its moderators and superusers.
 **Voting** takes READ, and nobody votes on their own work. Visitors can vote on public
 corpuses, once per session (`corpuses/services/votes.py`).
 
-**Mentions.** People can mention public corpuses and documents, and private ones they
-can write to. A mention shows as a link only to readers who can open it. See
-[`mention_permissioning_spec.md`](mention_permissioning_spec.md).
+**Mentions.** People can mention public corpuses, public documents outside corpuses they
+cannot read, and private ones they can write to. The text of a mention, often a title, is part of the message, so every
+reader of the message sees it. Details beyond that go only to readers who can open the
+object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
 
 ## People
 

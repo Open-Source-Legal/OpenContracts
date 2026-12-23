@@ -217,6 +217,7 @@ Each of these files in `opencontractserver/tests/architecture/` explains its rul
 - `test_first_party_pins.py`: first-party packages are pinned to one release.
 - `test_frontend_graphql_documents.py`: every GraphQL query of the frontend is valid.
 - `test_graphql_dependencies.py`: the old GraphQL libraries do not come back.
+- `test_permission_docs.py`: links and code pointers in the permission docs lead somewhere.
 
 ### No table has the same index twice (tests only)
 
