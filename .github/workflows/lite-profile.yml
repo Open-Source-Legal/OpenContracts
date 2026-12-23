@@ -64,9 +64,6 @@ jobs:
           cache: pip
           cache-dependency-path: requirements/*.txt
 
-      - name: Install system packages
-        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y poppler-utils
-
       - name: Install lite requirements and test tooling
         run: |
           pip install -r requirements/lite.txt -r requirements/local.txt

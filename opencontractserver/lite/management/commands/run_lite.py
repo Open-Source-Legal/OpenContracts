@@ -1,3 +1,4 @@
+import contextlib
 import os
 import socket
 import sys
@@ -62,13 +63,16 @@ class Command(BaseCommand):
         from config.asgi import application
 
         host, port = options["host"], options["port"]
+        data_dir = getattr(settings, "LITE_DATA_DIR")
         _require_free_port(host, port)
         try:
-            lock = lock_data_directory(getattr(settings, "LITE_DATA_DIR"))
+            lock = lock_data_directory(data_dir)
         except DataDirectoryInUse as exc:
             raise CommandError(str(exc)) from exc
 
-        with lock:
+        # Some exports write to a relative path, and the installation may be
+        # read-only (a container image, an installed desktop app).
+        with lock, contextlib.chdir(data_dir):
             bootstrap_database()
             self._warn_about_missing_parts()
             if not options["no_worker"]:

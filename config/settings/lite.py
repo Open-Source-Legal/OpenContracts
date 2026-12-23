@@ -20,6 +20,8 @@ from django.core.management.utils import get_random_secret_key
 
 from opencontractserver.constants.embeddings import LOCAL_ONNX_EMBEDDER_PATH
 from opencontractserver.constants.lite import (
+    LITE_AUTHORITY_PACK_CACHE_DIR_NAME,
+    LITE_AUTHORITY_PACK_DIR_NAME,
     LITE_BROKER_POLLING_INTERVAL_SECONDS,
     LITE_CACHE_MAX_ENTRIES,
     LITE_DATABASE_FILENAME,
@@ -99,8 +101,13 @@ ADMIN_URL = env.str("DJANGO_ADMIN_URL", default=LITE_DEFAULT_ADMIN_URL)
 DATABASES = {
     "default": {
         "ENGINE": "opencontractserver.lite.db",
-        "NAME": env.str(
-            "OC_LITE_DATABASE", default=str(LITE_DATA_DIR / LITE_DATABASE_FILENAME)
+        "NAME": str(
+            Path(
+                env.str(
+                    "OC_LITE_DATABASE",
+                    default=str(LITE_DATA_DIR / LITE_DATABASE_FILENAME),
+                )
+            ).resolve()
         ),
         "ATOMIC_REQUESTS": True,
         "OPTIONS": {
@@ -196,6 +203,17 @@ LOCAL_EMBEDDER_CACHE_DIR = env.str(
 MEDIA_ROOT = str(LITE_DATA_DIR / LITE_MEDIA_DIR_NAME)
 MEDIA_URL = "/media/"
 
+# base.py keeps these beside the code and in /tmp. An installed desktop app's
+# folder is read-only, and Windows has no /tmp.
+AUTHORITY_PACK_INSTALL_DIR = env.str(
+    "AUTHORITY_PACK_INSTALL_DIR",
+    default=str(LITE_DATA_DIR / LITE_AUTHORITY_PACK_DIR_NAME),
+)
+AUTHORITY_PACK_CACHE_DIR = env.str(
+    "AUTHORITY_PACK_CACHE_DIR",
+    default=str(LITE_DATA_DIR / LITE_AUTHORITY_PACK_CACHE_DIR_NAME),
+)
+
 # Files are served by opencontractserver/lite/views.py to whoever holds a signed
 # URL, which is how object storage serves them in production.
 #
@@ -215,7 +233,7 @@ WHITENOISE_USE_FINDERS = True
 # admin still work and the root URL explains how to add it.
 LITE_FRONTEND_DIR = Path(
     env.str("OC_LITE_FRONTEND_DIR", default=str(ROOT_DIR / "frontend" / "dist"))
-)
+).resolve()
 
 # Frontend feature flag (REACT_APP_ALLOW_IMPORTS): show the corpus import UI.
 LITE_FRONTEND_ALLOW_IMPORTS = env.bool("LITE_FRONTEND_ALLOW_IMPORTS", default=True)

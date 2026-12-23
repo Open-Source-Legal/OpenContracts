@@ -54,10 +54,8 @@ ENV PYTHONUNBUFFERED=1 \
     NLTK_DATA=/opt/opencontracts/nltk_data \
     LOCAL_EMBEDDER_CACHE_DIR=/opt/opencontracts/models
 
-# poppler: PDF thumbnails / redaction (pdf2image). The rest are shared
-# libraries opencv-python-headless and onnxruntime load at import.
+# Shared libraries opencv-python-headless and onnxruntime load at import.
 RUN apt-get update && apt-get install --no-install-recommends -y \
-      poppler-utils \
       libgl1 \
       libglib2.0-0 \
       libgomp1 \
