@@ -21,7 +21,6 @@ from opencontractserver.benchmarks.loader import (
     load_benchmark_into_corpus,
 )
 from opencontractserver.benchmarks.metrics import (
-    char_iou,
     char_precision,
     char_precision_cross_doc,
     char_precision_paper,
@@ -29,10 +28,9 @@ from opencontractserver.benchmarks.metrics import (
     char_recall_cross_doc,
     char_recall_paper,
     contains_verbatim_span,
+    document_probe_scores,
     exact_match,
     overlaps_any,
-    precision_at_k,
-    recall_at_k,
     token_f1,
     token_recall,
 )
@@ -357,6 +355,10 @@ def _evaluate(
             disable_reranking=disable_reranking,
         )
 
+        probe_recall, probe_precision, probe_iou = document_probe_scores(
+            retrieval.spans, retrieval.document_ids, cell.document_id, gold_spans, top_k
+        )
+
         # Use the shared overlap helper from ``metrics`` so the citation-hit
         # definition stays in lockstep with ``recall_at_k`` / ``char_iou``
         # rather than reimplementing interval-intersection logic inline.
@@ -382,9 +384,9 @@ def _evaluate(
                 answer_contains_verbatim_span=contains_verbatim_span(
                     prediction, gold_answer
                 ),
-                probe_recall_at_k=recall_at_k(retrieval.spans, gold_spans, top_k),
-                probe_precision_at_k=precision_at_k(retrieval.spans, gold_spans, top_k),
-                probe_char_iou=char_iou(retrieval.spans, gold_spans),
+                probe_recall_at_k=probe_recall,
+                probe_precision_at_k=probe_precision,
+                probe_char_iou=probe_iou,
                 # When the probe is corpus-wide, retrieved spans may come
                 # from non-target documents.  Use the cross-doc-aware
                 # variants so intersection is filtered to the target doc
