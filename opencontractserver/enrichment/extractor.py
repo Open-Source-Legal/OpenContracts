@@ -96,6 +96,15 @@ def _compile_law_re(aliases) -> re.Pattern:
     )
 
 
+# Only continue an explicit plural list of dotted regulatory locators.
+# A bare year or a range endpoint is not a new, independently cited section.
+_NEXT_DOTTED_SECTION = re.compile(
+    r"(?:\s*,\s*(?:(?:and|or)\s+)?|\s+(?:and|or)\s+)"
+    r"(?P<sec>(?=\d+\.)" + _SECTION_NUMBER + r")(?!\w|\.\d|\(|[-–—]\d)",
+    re.IGNORECASE,
+)
+
+
 def _compile_prefix_law_re(aliases) -> re.Pattern:
     """Form-style citations with the authority BEFORE the section:
     "Securities Act Section 4(a)(5)", "Investment Company Act Section 3(c)",
@@ -105,7 +114,9 @@ def _compile_prefix_law_re(aliases) -> re.Pattern:
         r"(?P<auth>"
         + alt
         + r")\s*"
+        + r"(?P<token>"
         + _SECTION_TOKEN
+        + r")"
         + r"(?P<sec>"
         + _SECTION_NUMBER
         + r")",
@@ -248,7 +259,26 @@ class ReferenceExtractor:
 
     def _prefix_laws(self, text: str) -> Iterator[Candidate]:
         for m in self._prefix_law_re.finditer(text):
-            yield self._law_candidate(m)
+            first = self._law_candidate(m)
+            yield first
+            if "." not in m.group("sec") or m.group("token").strip().lower() not in {
+                "§§",
+                "sections",
+            }:
+                continue
+            end = m.end()
+            while peer := _NEXT_DOTTED_SECTION.match(text, end):
+                sec = peer.group("sec")
+                authority = first.normalized_data["authority"]
+                yield Candidate(
+                    reference_type=C.REF_LAW,
+                    start=peer.start("sec"),
+                    end=peer.end("sec"),
+                    raw_text=sec,
+                    canonical_key=f"{authority}:{sec.lower()}",
+                    normalized_data={**first.normalized_data, "section": sec},
+                )
+                end = peer.end()
 
     def _divisions(self, text: str) -> Iterator[Candidate]:
         """Roman-numeral divisions ("Category XI of the U.S. Munitions List").
