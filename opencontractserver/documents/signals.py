@@ -149,8 +149,8 @@ def process_doc_on_document_path_create(
     This is triggered when documents are added to corpuses via the modern API.
     It handles document text embedding using the corpus's preferred embedder.
 
-    Note: Structural annotation embeddings are handled by
-    StructuralAnnotationSet.duplicate() which is called during corpus.add_document().
+    Note: ``ensure_embeddings_for_corpus``, queued by ``Corpus.add_document``, adds
+    the embeddings of structural annotations.
 
     Args:
         sender: The DocumentPath model class.

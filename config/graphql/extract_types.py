@@ -1726,7 +1726,18 @@ def _resolve_DatacellType_full_source_list(root, info):
 
     Port of DatacellType.resolve_full_source_list
     """
-    return apply_type_get_queryset("AnnotationType", root.sources.all(), info)
+    # Deferred, like the services above, to keep the import graph flat.
+    from opencontractserver.annotations.services import AnnotationService
+
+    sources = apply_type_get_queryset("AnnotationType", root.sources.all(), info)
+    # A cited passage opens in the document and corpus of the cell.
+    return sources.select_related("structural_set").prefetch_related(
+        AnnotationService.structural_document_prefetch(
+            user=info.context.user,
+            corpus_id=root.extract.corpus_id if root.extract else None,
+            document_id=root.document_id,
+        )
+    )
 
 
 @strawberry.type(name="DatacellType")

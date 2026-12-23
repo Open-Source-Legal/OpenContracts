@@ -291,6 +291,9 @@ def _resolve_Query_discover_annotations(
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
     ids = _rrf([text_ids, semantic_ids], limit)
 
+    # Deferred to avoid a module-level import cycle.
+    from opencontractserver.annotations.services import AnnotationService
+
     # ``_order_by_ids`` applies the ``id__in=ids`` filter itself.
     qs = visible.select_related(
         "annotation_label",
@@ -298,7 +301,8 @@ def _resolve_Query_discover_annotations(
         "document__creator",
         "corpus",
         "corpus__creator",
-    )
+        "structural_set",
+    ).prefetch_related(AnnotationService.structural_document_prefetch(user=user))
     return _order_by_ids(qs, ids)
 
 

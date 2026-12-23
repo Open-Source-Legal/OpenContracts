@@ -425,7 +425,7 @@ async def apropose_caml_citation_match(
                 "label_color": label.color if label is not None else None,
                 "document_id": ann.document_id,
                 "document_title": document.title if document is not None else None,
-                "corpus_id": ann.corpus_id,
+                "corpus_id": corpus_id,
                 "page": ann.page,
                 "similarity_score": float(result.similarity_score),
             }

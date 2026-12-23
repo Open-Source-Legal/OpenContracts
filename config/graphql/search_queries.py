@@ -261,15 +261,20 @@ def _resolve_Query_search_annotations_for_mention(
     if user.is_anonymous:
         return Annotation.objects.none()
 
-    # Route through the service layer; the manager handles the composite
-    # document+corpus permission logic underneath.
-    qs = BaseService.filter_visible(Annotation, user, request=info.context)
+    # Deferred to avoid a module-level import cycle, as in the search below.
+    from opencontractserver.annotations.services import AnnotationService
 
-    # Scope to specific corpus if provided (major performance boost)
+    # Route through the service layer, which applies the composite
+    # document+corpus permission logic underneath.
     # Issue #741: Fix to properly convert GraphQL global ID to database primary key
-    if corpus_id:
-        _, corpus_pk = from_global_id(corpus_id)
-        qs = qs.filter(corpus_id=int(corpus_pk))
+    corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
+    if corpus_pk is None:
+        qs = BaseService.filter_visible(Annotation, user, request=info.context)
+    else:
+        # The rows the corpus lists, with the parser output its documents share.
+        qs = AnnotationService.get_corpus_annotations(
+            corpus_pk, user, context=info.context
+        )
 
     if text_search:
         # Three complementary matchers, OR'd together, so the search box
@@ -289,7 +294,11 @@ def _resolve_Query_search_annotations_for_mention(
         )
 
     # Select related for efficient queries
-    qs = qs.select_related("annotation_label", "document", "corpus")
+    qs = qs.select_related(
+        "annotation_label", "document", "corpus", "structural_set"
+    ).prefetch_related(
+        AnnotationService.structural_document_prefetch(user=user, corpus_id=corpus_pk)
+    )
 
     # Order by label match first (more relevant), then by created date
     # Annotations matching label text are usually more specific/useful

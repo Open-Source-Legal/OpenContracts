@@ -119,16 +119,6 @@ def process_note_on_create_atomic(
         transaction.on_commit(partial(_dispatch_note_embedding, instance.id, corpus_id))
 
 
-# NOTE: process_structural_annotation_for_corpuses is no longer needed with the new
-# corpus-isolated structural annotation architecture and dual embedding strategy.
-# The embedding task now automatically creates:
-# 1. DEFAULT_EMBEDDER embedding (always, for global search)
-# 2. Corpus-specific embedding (if corpus.preferred_embedder differs)
-#
-# With corpus-isolated StructuralAnnotationSets, each annotation belongs to exactly
-# one corpus context, so there's no need to iterate over multiple corpuses.
-
-
 def process_relationship_on_change_atomic(
     sender: type[Relationship],
     instance: Relationship,

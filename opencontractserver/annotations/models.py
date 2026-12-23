@@ -667,8 +667,9 @@ class StructuralAnnotationSet(BaseOCModel):
     Structural annotations represent the inherent document structure (headers,
     paragraphs, sections, etc.) created during parsing. They are:
     - Immutable: Cannot be modified per-corpus
-    - Shared: All corpus-isolated documents with same content share them
-    - Content-bound: Tied to the document content hash, not document instances
+    - Shared: Every copy of the document, in any corpus, shows them. The rows
+      therefore have no ``document`` and no ``corpus``
+    - One parse: Another upload of the same bytes has a set of its own
     """
 
     # Unique identifier based on content
@@ -743,6 +744,11 @@ class StructuralAnnotationSet(BaseOCModel):
     def relationship_count(self) -> int:
         """Get the count of structural relationships in this set."""
         return self.structural_relationships.count()
+
+    @property
+    def is_in_use(self) -> bool:
+        """Whether a document shows this set, or a parse was stored in it."""
+        return self.documents.exists() or self.structural_annotations.exists()
 
     def duplicate(self, corpus_id: int | None = None) -> StructuralAnnotationSet:
         """

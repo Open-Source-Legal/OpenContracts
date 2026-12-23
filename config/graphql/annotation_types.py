@@ -195,6 +195,23 @@ def _resolve_AnnotationType_document(root, info):
     )
 
 
+def _resolve_AnnotationType_corpus(root, info):
+    """Return the corpus, or for shared parser output the one it is viewed in.
+
+    Parser output belongs to no corpus, so take the corpus that the document
+    above was resolved in (``AnnotationService.structural_document_prefetch``).
+    Links then open the document inside that corpus.
+
+    Permission-filtered FK traversal (graphene routed auto-converted FKs to
+    CorpusType through CorpusType.get_queryset): an annotation must not leak a
+    private corpus.
+    """
+    if root.corpus_id is None and root.structural_set_id:
+        document = _resolve_AnnotationType_document(root, info)
+        return resolve_visible_fk(document, info, "viewed_corpus_id", "CorpusType")
+    return resolve_visible_fk(root, info, "corpus_id", "CorpusType")
+
+
 def _resolve_AnnotationType_content_modalities(root, info):
     """Return content modalities list from model."""
     return root.content_modalities or []
@@ -317,11 +334,7 @@ class AnnotationType(Node):
     def corpus(
         self, info: strawberry.Info
     ) -> None | (Annotated[CorpusType, strawberry.lazy("config.graphql.corpus_types")]):
-        # Permission-filtered FK traversal (graphene routed auto-converted FKs
-        # to CorpusType through CorpusType.get_queryset). A structural
-        # annotation reachable via one corpus must not leak a different,
-        # private corpus via its ``corpus_id``.
-        return resolve_visible_fk(self, info, "corpus_id", "CorpusType")
+        return _resolve_AnnotationType_corpus(self, info)
 
     @strawberry.field(name="analysis")
     def analysis(
