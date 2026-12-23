@@ -58,7 +58,7 @@ The custom `<a>` renderer:
 4. For tooltips, prefers metadata from the resource map. Annotations get a multi-line tooltip with the (truncated, sanitized) raw text plus label and document context. Other types fall back to the link's text content.
 5. Routes clicks through `react-router-dom`'s `navigate` instead of letting the browser do a full page load. Mention types whose detail page does not yet exist (currently only `agent`) render with `$navigable={false}` and suppress the `href`/click handler.
 
-A link whose URL does not match any known mention shape — or whose URL matches but is not in `mentionedResources` (anonymous user, deleted resource, future format) — falls through to the `RegularLink` branch and renders as an ordinary external link. This is the graceful-degradation contract: mentions never look broken, they just lose their richness.
+A link whose URL does not match any known mention shape renders as an ordinary external link (`RegularLink`). A link that matches but is not in `mentionedResources` (no access, deleted resource) still renders as a chip, without the metadata in its tooltip. Mentions never look broken, they just lose their richness.
 
 All user-controlled strings flowing into tooltips pass through `sanitizeForTooltip`. The composer also sanitizes annotation previews via `sanitizeForMention` before they enter the markdown body. Both live in `frontend/src/utils/textSanitization.ts`.
 
