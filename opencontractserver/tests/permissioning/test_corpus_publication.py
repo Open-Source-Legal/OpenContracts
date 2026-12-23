@@ -49,6 +49,7 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.services.authorization import sources
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.corpus_tasks import release_abandoned_corpus_locks
 from opencontractserver.tasks.permissioning_tasks import make_corpus_public_task
 from opencontractserver.types.enums import PermissionTypes as P
@@ -289,8 +290,11 @@ class OwnRowsTests(PublicationCase):
         self.assertEqual(self.is_public(*own), [False] * 4)
         self.assertEqual(self.is_public(*others), [True] * 4)
 
-    def test_label_set_is_published_by_its_owner_only(self):
-        for owner, expected in ((self.owner, True), (self.member, False)):
+    def test_label_set_is_shown_while_the_corpus_is_public(self):
+        """The rows keep their own flags, whoever owns them."""
+        reader = User.objects.create_user(username="reader")
+        shows = BaseService.is_readable
+        for owner in (self.owner, self.member):
             with self.subTest(owner=owner.username):
                 labels = LabelSet.objects.create(title=owner.username, creator=owner)
                 label = AnnotationLabel.objects.create(
@@ -305,9 +309,16 @@ class OwnRowsTests(PublicationCase):
                 Corpus.objects.filter(pk=self.corpus.pk).update(
                     label_set=labels, is_public=False
                 )
-                self.assertTrue(self.set_public(True).ok)
-                self.assertEqual(self.is_public(labels, label), [expected] * 2)
-                self.assertEqual(self.is_public(shared), [False])
+                for public in (True, False):
+                    self.assertTrue(self.set_public(public).ok)
+                    self.assertEqual(self.is_public(labels, label, shared), [False] * 3)
+                    for user in (reader, AnonymousUser()):
+                        self.assertEqual(shows(LabelSet, labels.pk, user), public)
+                        for row in (label, shared):
+                            self.assertEqual(
+                                shows(AnnotationLabel, row.pk, user), public
+                            )
+                        self.assertFalse(shows(LabelSet, other.pk, user))
 
 
 class QueuedPublicationTests(PublicationCase):

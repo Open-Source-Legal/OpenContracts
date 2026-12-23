@@ -7,6 +7,13 @@ public sibling modules.
 
 from functools import partial
 
+from opencontractserver.constants.annotations import (
+    KEY_TERM_LABEL,
+    OC_RESERVED_LABEL_PREFIX,
+)
+from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
+
 # --------------------------------------------------------------------------- #
 # Async DB helper                                                             #
 #                                                                             #
@@ -127,3 +134,32 @@ def _apply_ndiff_patch(original: str, diff_text: str) -> str:
         return "".join(patched_lines)
     except Exception as exc:  # pragma: no cover
         raise ValueError("Failed to apply diff_text to original note content") from exc
+
+
+def label_for_new_annotations(
+    user_id: int, corpus, text: str, label_type: str, **appearance: str
+):
+    """The corpus label an agent puts on the annotations it is about to create.
+
+    Creating annotations takes CREATE on the corpus. Label sets are shared
+    between corpuses, so adding a label the model made up follows
+    ``can_ensure_label``, as in the label selector. The labels of the built-in
+    features are always available.
+    """
+    from opencontractserver.shared.services.authorization.corpuses import (
+        can_ensure_label,
+    )
+
+    if not BaseService.user_has(corpus, user_id, PermissionTypes.CREATE):
+        raise PermissionError(
+            f"User {user_id} lacks CREATE permission on Corpus {corpus.pk}"
+        )
+    built_in = text.startswith(OC_RESERVED_LABEL_PREFIX) or text == KEY_TERM_LABEL
+    if not built_in and not can_ensure_label(user_id, corpus, text, label_type):
+        raise ValueError(
+            f"The label set of corpus {corpus.pk} has no label {text!r}, and this "
+            "user may not add one. Use a label that the set already has."
+        )
+    return corpus.ensure_label_and_labelset(
+        label_text=text, creator_id=user_id, label_type=label_type, **appearance
+    )

@@ -457,47 +457,87 @@ def validate_labels_data(labels_data: object) -> list[str]:
     return errors
 
 
+def ensure_corpus_labels(
+    user, corpus, *groups: Mapping[str, Mapping[str, Any]]
+) -> list[dict[str, AnnotationLabel]]:
+    """
+    The labels an import into ``corpus`` needs, keyed as in each group.
+
+    Labels the label set already has are reused. A set can be shared with corpuses
+    of other people, so adding to it takes the right to edit it. Every definition
+    names its ``label_type``.
+    """
+    from opencontractserver.shared.services.authorization.corpuses import (
+        can_ensure_labels,
+    )
+
+    def kind_and_text(name, definition) -> tuple[str, str]:
+        return definition["label_type"], definition.get("text", name)
+
+    needed: dict[str, set[str]] = {}
+    for group in groups:
+        for name, definition in group.items():
+            kind, text = kind_and_text(name, definition)
+            needed.setdefault(kind, set()).add(text)
+    if not can_ensure_labels(user, corpus, needed):
+        raise ValueError(
+            "The import uses labels that the label set of the corpus does not have, "
+            "and the user may not add to it."
+        )
+
+    label_set = corpus.label_set
+    known = {}
+    if label_set is not None:
+        known = {
+            (label.label_type, label.text): label
+            for label in label_set.annotation_labels.filter(label_type__in=needed)
+        }
+    return [
+        load_or_create_labels(
+            user_id=user.pk,
+            labelset_obj=label_set,
+            label_data_dict=group,
+            existing_labels={
+                name: known[key]
+                for name, definition in group.items()
+                if (key := kind_and_text(name, definition)) in known
+            },
+        )
+        for group in groups
+    ]
+
+
 def prepare_import_labels(
-    data_json: dict,
-    user_id: int,
-    labelset_obj,
+    data_json: Mapping[str, Any], user, corpus
 ) -> tuple[dict[str, AnnotationLabel], dict[str, AnnotationLabel]]:
     """
-    Load or create text and doc labels from export data.json, returning both
-    a combined label_lookup (keyed by label ID string) and a doc_label_lookup
-    (keyed by label text).
-
-    Args:
-        data_json: The parsed data.json from the export ZIP.
-        user_id: The ID of the importing user.
-        labelset_obj: The LabelSet to associate labels with.
+    The labels defined in an export's ``data.json`` or in a ``labels.json``.
 
     Returns:
         Tuple of (label_lookup, doc_label_lookup) where:
         - label_lookup: {label_id_string: AnnotationLabel} for all labels
         - doc_label_lookup: {label_text: AnnotationLabel} for doc-type labels only
     """
-    text_labels = data_json.get("text_labels", {})
-    doc_labels = data_json.get("doc_labels", {})
-
-    existing_text_labels = load_or_create_labels(
-        user_id=user_id,
-        labelset_obj=labelset_obj,
-        label_data_dict=text_labels,
-        existing_labels={},
+    text_labels, doc_labels = ensure_corpus_labels(
+        user,
+        corpus,
+        *(
+            {
+                name: {
+                    **definition,
+                    "label_type": definition.get("label_type") or fallback,
+                }
+                for name, definition in data_json.get(key, {}).items()
+            }
+            for key, fallback in (
+                ("text_labels", TOKEN_LABEL),
+                ("doc_labels", DOC_TYPE_LABEL),
+            )
+        ),
     )
-
-    existing_doc_labels = load_or_create_labels(
-        user_id=user_id,
-        labelset_obj=labelset_obj,
-        label_data_dict=doc_labels,
-        existing_labels={},
-    )
-
-    label_lookup = {**existing_text_labels, **existing_doc_labels}
-    doc_label_lookup = {label.text: label for label in existing_doc_labels.values()}
-
-    return label_lookup, doc_label_lookup
+    return {**text_labels, **doc_labels}, {
+        label.text: label for label in doc_labels.values()
+    }
 
 
 def create_document_from_export_data(

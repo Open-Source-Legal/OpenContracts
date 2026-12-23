@@ -18,6 +18,8 @@ from urllib.parse import parse_qs, urlparse
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
+from opencontractserver.shared.services.base import BaseService
+
 logger = logging.getLogger(__name__)
 
 User = get_user_model()
@@ -211,9 +213,8 @@ def link_message_to_resources(
     # Link annotations (ManyToMany - link all mentioned)
     if mentioned_ids.get("annotations"):
         try:
-            # Filter to only annotations that exist and user can access
-            # Note: Annotations inherit permissions from document + corpus
-            # so we trust that the user could only mention accessible annotations
+            # The text of a message can name any id. A link shows nothing by
+            # itself: whoever reads the message sees only the ones they may read.
             existing_annotations = Annotation.objects.filter(
                 pk__in=mentioned_ids["annotations"]
             )
@@ -242,10 +243,9 @@ def link_message_to_resources(
             corpus = getattr(chat_message.conversation, "chat_with_corpus", None)
 
             # SECURITY: Only link agents that the user has permission to access
-            # Use visible_to_user() to enforce server-side permission checks
             # (Frontend autocomplete already filters, but we must not trust clients)
             user = chat_message.creator
-            base_qs = AgentConfiguration.objects.visible_to_user(user)
+            base_qs = BaseService.filter_visible(AgentConfiguration, user)
 
             # Find agents by slug - global OR matching corpus (within visible set)
             if corpus:

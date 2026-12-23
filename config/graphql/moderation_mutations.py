@@ -46,6 +46,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -407,11 +408,10 @@ def _mutate_AddModeratorMutation(
         try:
             user = info.context.user
 
-            # Get corpus - use creator check to prevent IDOR
-            # This returns same error whether corpus doesn't exist or user isn't owner
+            # Same error whether the corpus is missing, walled off or not theirs.
             corpus_pk = from_global_id(corpus_id)[1]
             try:
-                corpus = Corpus.objects.get(pk=corpus_pk, creator=user)
+                corpus = owned_rows(Corpus.objects.all(), user).get(pk=corpus_pk)
             except Corpus.DoesNotExist:
                 return AddModeratorMutation(ok=False, message="Corpus not found")
 
@@ -500,11 +500,10 @@ def _mutate_RemoveModeratorMutation(payload_cls, root, info, corpus_id, user_id)
         try:
             user = info.context.user
 
-            # Get corpus - use creator check to prevent IDOR
-            # This returns same error whether corpus doesn't exist or user isn't owner
+            # Same error whether the corpus is missing, walled off or not theirs.
             corpus_pk = from_global_id(corpus_id)[1]
             try:
-                corpus = Corpus.objects.get(pk=corpus_pk, creator=user)
+                corpus = owned_rows(Corpus.objects.all(), user).get(pk=corpus_pk)
             except Corpus.DoesNotExist:
                 return RemoveModeratorMutation(ok=False, message="Corpus not found")
 
@@ -573,11 +572,10 @@ def _mutate_UpdateModeratorPermissionsMutation(
         try:
             user = info.context.user
 
-            # Get corpus - use creator check to prevent IDOR
-            # This returns same error whether corpus doesn't exist or user isn't owner
+            # Same error whether the corpus is missing, walled off or not theirs.
             corpus_pk = from_global_id(corpus_id)[1]
             try:
-                corpus = Corpus.objects.get(pk=corpus_pk, creator=user)
+                corpus = owned_rows(Corpus.objects.all(), user).get(pk=corpus_pk)
             except Corpus.DoesNotExist:
                 return UpdateModeratorPermissionsMutation(
                     ok=False, message="Corpus not found"
@@ -673,15 +671,28 @@ def _mutate_RollbackModerationActionMutation(
 
         user = info.context.user
 
-        try:
-            action_pk = from_global_id(action_id)[1]
-            original_action = ModerationAction.objects.select_related(
-                "conversation", "conversation__chat_with_corpus", "message"
-            ).get(pk=action_pk)
-        except ModerationAction.DoesNotExist:
+        action_pk = from_global_id(action_id)[1]
+        original_action = (
+            ModerationAction.objects.select_related(
+                "conversation__chat_with_corpus",
+                "message__conversation__chat_with_corpus",
+            )
+            .filter(pk=action_pk)
+            .first()
+        )
+        thread = original_action and (
+            original_action.message.conversation
+            if original_action.message
+            else original_action.conversation
+        )
+        # Someone who does not moderate the thread learns nothing about it.
+        if original_action is None or not thread or not thread.can_moderate(user):
             return RollbackModerationActionMutation(
                 ok=False,
-                message="Moderation action not found",
+                message=(
+                    "Moderation action not found, or you do not have permission "
+                    "to roll it back"
+                ),
                 rollback_action=None,
             )
 
@@ -726,17 +737,8 @@ def _mutate_RollbackModerationActionMutation(
             original_action.action_type
         ]
 
-        # Determine the target for rollback and the conversation for permission check
         target: ChatMessage | Conversation | None
-        if target_attr == "message":
-            target = original_action.message
-            # For message actions, use message's conversation for permission check
-            permission_conversation = target.conversation if target else None
-        else:
-            target = original_action.conversation
-            permission_conversation = target
-
-        # Check if target exists
+        target = getattr(original_action, target_attr)
         if target is None:
             return RollbackModerationActionMutation(
                 ok=False,
@@ -744,15 +746,8 @@ def _mutate_RollbackModerationActionMutation(
                 rollback_action=None,
             )
 
-        # Check permissions - user must be able to moderate
-        if permission_conversation is None:
-            return RollbackModerationActionMutation(
-                ok=False,
-                message="Cannot rollback: conversation not found",
-                rollback_action=None,
-            )
-
-        if not permission_conversation.can_moderate(user, method_name):
+        # Reading the history is not enough: this takes the power to do it.
+        if not thread.can_moderate(user, method_name):
             return RollbackModerationActionMutation(
                 ok=False,
                 message="You don't have permission to rollback this action",

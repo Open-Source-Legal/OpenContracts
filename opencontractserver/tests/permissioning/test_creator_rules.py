@@ -1,0 +1,224 @@
+"""Rights that rest on having created something.
+
+``creator=user`` alone forgets two things: an ethical wall stops the creator like
+anyone else, and most edits can be delegated with an UPDATE grant.
+"""
+
+from typing import ClassVar
+
+from django.contrib.auth.models import AnonymousUser
+from walls import barriers
+
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import IngestionSource
+from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.permissioning.test_ethical_walls import (
+    EthicalWallCase,
+    User,
+    enforced,
+)
+from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.users.services.automation_credentials import (
+    _management_corpuses,
+)
+from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+from opencontractserver.worker_uploads.models import WorkerAccount
+from opencontractserver.worker_uploads.services import (
+    CorpusAccessTokenService,
+    WorkerDocumentUploadService,
+)
+
+MODERATORS = """
+    mutation ($corpus: String!, $user: String!) {
+        addModerator(corpusId: $corpus, userId: $user, permissions: ["lock_threads"]) {
+            ok message
+        }
+        updateModeratorPermissions(
+            corpusId: $corpus, userId: $user, permissions: ["pin_threads"]
+        ) { ok message }
+        removeModerator(corpusId: $corpus, userId: $user) { ok message }
+    }
+"""
+
+
+@enforced
+class WalledCreatorTests(EthicalWallCase):
+    """The creator of a matter is screened from it, for instance after a conflict."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser(username="wall-admin")
+
+    def screen(self, *parties):
+        barriers.screen(
+            "Conflict", parties=parties, objects=[self.matter], reference="CONF-1"
+        )
+
+    def test_owned_rows(self):
+        both = {self.matter, self.other_matter}
+
+        def owned(user, **kwargs):
+            # Everyone also has a personal corpus.
+            return both & set(owned_rows(Corpus.objects.all(), user, **kwargs))
+
+        self.assertEqual(owned(self.owner), both)
+        self.assertEqual(owned(self.colleague), set())
+        self.assertEqual(owned(self.admin), set())
+        self.assertEqual(owned(self.admin, admins=True), both)
+        self.assertEqual(owned(AnonymousUser(), admins=True), set())
+
+        self.screen(self.owner, self.admin)
+        self.assertEqual(owned(self.owner), {self.other_matter})
+        self.assertEqual(owned(self.admin, admins=True), {self.other_matter})
+
+    def test_a_screened_creator_does_not_choose_moderators(self):
+        def appoint():
+            data = execute_as(
+                self.owner,
+                MODERATORS,
+                corpus=to_global_id("CorpusType", self.matter.pk),
+                user=to_global_id("UserType", self.colleague.pk),
+            )
+            return {(row["ok"], row["message"]) for row in data.values()}
+
+        self.assertEqual({ok for ok, _ in appoint()}, {True})
+        self.screen(self.owner)
+        self.assertEqual(appoint(), {(False, "Corpus not found")})
+
+    def test_worker_tokens_and_uploads(self):
+        worker = WorkerAccount.create_with_user(name="scanner", creator=self.admin)
+
+        def reach(user):
+            created = CorpusAccessTokenService.create_token(
+                user, worker_account_id=worker.pk, corpus_id=self.matter.pk
+            )
+            return (
+                created.ok,
+                CorpusAccessTokenService.list_for_corpus(user, self.matter.pk).ok,
+                WorkerDocumentUploadService.list_for_corpus(user, self.matter.pk).ok,
+                self.matter in _management_corpuses(user),
+            )
+
+        for user in (self.owner, self.admin):
+            self.assertEqual(reach(user), (True,) * 4, user)
+        self.assertEqual(reach(self.colleague), (False,) * 4)
+        token = self.matter.worker_access_tokens.first()
+
+        self.screen(self.owner, self.admin)
+        for user in (self.owner, self.admin):
+            self.assertEqual(reach(user), (False,) * 4, user)
+            self.assertFalse(CorpusAccessTokenService.revoke_token(user, token.pk).ok)
+
+    def test_ingestion_sources_stay_with_their_creator(self):
+        source = IngestionSource.objects.create(name="Feed", creator=self.owner)
+        set_permissions_for_obj_to_user(self.colleague, source, [P.CRUD])
+        rename = """
+            mutation ($id: ID!, $name: String) {
+                updateIngestionSource(id: $id, name: $name) { ok }
+                deleteIngestionSource(id: $id) { ok }
+            }
+        """
+        gid = to_global_id("IngestionSourceType", source.pk)
+        for user, expected in ((self.colleague, False), (self.owner, True)):
+            data = execute_as(user, rename, id=gid, name="Renamed")
+            self.assertEqual({row["ok"] for row in data.values()}, {expected})
+        self.assertFalse(IngestionSource.objects.exists())
+
+
+CELL = """
+    mutation ($cell: String!, $value: GenericScalar!) {
+        approveDatacell(datacellId: $cell) { ok }
+        rejectDatacell(datacellId: $cell) { ok }
+        editDatacell(datacellId: $cell, editedData: $value) { ok }
+    }
+"""
+COLUMN = """
+    mutation ($id: ID!, $name: String) { updateColumn(id: $id, name: $name) { ok } }
+"""
+
+
+@enforced
+class ExtractEditTests(EthicalWallCase):
+    """UPDATE on an extract covers its cells, and on a fieldset its columns."""
+
+    extract: ClassVar[Extract]
+    fieldset: ClassVar[Fieldset]
+    column: ClassVar[Column]
+    cell: ClassVar[Datacell]
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.fieldset = Fieldset.objects.create(name="Terms", creator=cls.owner)
+        cls.column = Column.objects.create(
+            name="Cap", fieldset=cls.fieldset, output_type="str", creator=cls.owner
+        )
+        cls.extract = Extract.objects.create(
+            name="Caps", corpus=cls.matter, fieldset=cls.fieldset, creator=cls.owner
+        )
+        cls.cell = Datacell.objects.create(
+            extract=cls.extract,
+            column=cls.column,
+            document=cls.document,
+            data={"data": "1M"},
+            data_definition="str",
+            creator=cls.owner,
+        )
+
+    def edit(self, user) -> set[bool]:
+        data = execute_as(
+            user,
+            CELL,
+            cell=to_global_id("DatacellType", self.cell.pk),
+            value={"data": f"edited by {user.username}"},
+        )
+        return {row["ok"] for row in data.values()}
+
+    def rename(self, user) -> bool:
+        gid = to_global_id("ColumnType", self.column.pk)
+        return execute_as(user, COLUMN, id=gid, name=user.username)["updateColumn"][
+            "ok"
+        ]
+
+    def share(self, *actions):
+        for row in (self.extract, self.fieldset):
+            set_permissions_for_obj_to_user(self.colleague, row, list(actions))
+
+    def test_an_update_grant_is_enough_and_read_is_not(self):
+        self.assertEqual(self.edit(self.owner), {True})
+        self.share(P.READ)
+        self.assertEqual(self.edit(self.colleague), {False})
+        self.assertFalse(self.rename(self.colleague))
+
+        self.share(P.READ, P.UPDATE)
+        self.assertEqual(self.edit(self.colleague), {True})
+        self.assertTrue(self.rename(self.colleague))
+        self.cell.refresh_from_db()
+        self.assertEqual(self.cell.rejected_by, self.colleague)
+        self.assertEqual(
+            self.cell.corrected_data, {"data": f"edited by {self.colleague.username}"}
+        )
+
+    def test_a_document_the_editor_cannot_read_keeps_its_cells(self):
+        self.share(P.READ, P.UPDATE)
+        set_permissions_for_obj_to_user(self.colleague, self.document, [])
+        self.assertEqual(self.edit(self.colleague), {False})
+
+    def test_a_wall_stops_the_creator_too(self):
+        self.share(P.READ, P.UPDATE)
+        barriers.screen(
+            "Conflict",
+            parties=[self.owner, self.colleague],
+            objects=[self.matter],
+            reference="CONF-2",
+        )
+        for user in (self.owner, self.colleague):
+            self.assertEqual(self.edit(user), {False})
+        self.cell.refresh_from_db()
+        self.assertIsNone(self.cell.corrected_data)
+
+    def test_a_cell_someone_else_extracted_is_covered_by_the_extract(self):
+        Datacell.objects.filter(pk=self.cell.pk).update(creator=self.stranger)
+        self.assertEqual(self.edit(self.owner), {True})

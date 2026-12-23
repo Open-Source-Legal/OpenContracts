@@ -57,6 +57,7 @@ from opencontractserver.conversations.models import (
     ModerationAction,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.discussions import (
     can_read_action,
     moderation_history,
@@ -195,6 +196,10 @@ def _resolve_Query_search_conversations(
     # Convert global IDs to database IDs
     corpus_pk = from_global_id(corpus_id)[1] if corpus_id else None
     document_pk = from_global_id(document_id)[1] if document_id else None
+    user = info.context.user
+    for model, pk in ((Corpus, corpus_pk), (Document, document_pk)):
+        if pk and not BaseService.is_readable(model, pk, user):
+            return []
 
     # Get embedder path from settings if no corpus specified
     embedder_path = None
@@ -691,13 +696,9 @@ def _resolve_Query_moderation_metrics(
     user = info.context.user
     corpus_pk = from_global_id(corpus_id)[1]
 
-    try:
-        corpus = Corpus.objects.get(pk=corpus_pk)
-    except Corpus.DoesNotExist:
-        return None
-
-    # Check permission via the canonical Corpus.user_can_moderate helper
-    if not corpus.user_can_moderate(user):
+    # Assigned moderators see these figures with or without READ on the corpus.
+    corpus = Corpus.objects.filter(pk=corpus_pk).first()
+    if corpus is None or not corpus.user_can_moderate(user):
         return None
 
     end_time = timezone.now()

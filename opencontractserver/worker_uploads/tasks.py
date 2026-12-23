@@ -25,7 +25,12 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from opencontractserver.annotations.models import Annotation, AnnotationLabel, Embedding
+from opencontractserver.annotations.models import (
+    DOC_TYPE_LABEL,
+    Annotation,
+    AnnotationLabel,
+    Embedding,
+)
 from opencontractserver.constants.document_processing import (
     MAX_PROCESSING_ATTEMPTS,
     MAX_UPLOAD_ERROR_MESSAGE_LENGTH,
@@ -42,9 +47,9 @@ from opencontractserver.types import dicts
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.importing import (
+    ensure_corpus_labels,
     import_annotations,
     import_relationships,
-    load_or_create_labels,
 )
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.utils.structural_sets import create_structural_annotation_set
@@ -426,8 +431,7 @@ def _process_single_upload(
         set_permissions_for_obj_to_user(user, doc, [PermissionTypes.ALL])
 
         # 2. Prepare labels (auto-create any that don't exist)
-        labelset = corpus.label_set
-        label_lookup, doc_label_lookup = _prepare_labels(metadata, user.id, labelset)
+        label_lookup, doc_label_lookup = _prepare_labels(metadata, user, corpus)
 
         # 3. Add document to corpus — returns the corpus-linked Document
         # record (not the original standalone doc). All subsequent annotations,
@@ -601,42 +605,34 @@ def _dispatch_thumbnail(upload_id, document_id):
 
 def _prepare_labels(
     metadata: dict[str, Any],
-    user_id: int,
-    labelset: Any,
+    user: Any,
+    corpus: Any,
 ) -> tuple[dict[str, AnnotationLabel], dict[str, AnnotationLabel]]:
     """
     Load or create text and document labels from the upload metadata.
-    Returns (label_lookup, doc_label_lookup).
+    Returns (label_lookup, doc_label_lookup), keyed by the names in the metadata.
     """
     fallback = settings.ANNOTATION_LABELS.get(
         metadata.get("file_type", "application/pdf"), "SPAN_LABEL"
     )
-    text_labels = {
-        name: {**definition, "label_type": definition.get("label_type") or fallback}
-        for name, definition in metadata.get("text_labels", {}).items()
-    }
-    doc_labels_defs = metadata.get("doc_labels_definitions", {})
-
-    existing_text = load_or_create_labels(
-        user_id=user_id,
-        labelset_obj=labelset,
-        label_data_dict=text_labels,
-        existing_labels={},
+    text_labels, doc_labels = ensure_corpus_labels(
+        user,
+        corpus,
+        *(
+            {
+                name: {
+                    **definition,
+                    "label_type": definition.get("label_type") or default,
+                }
+                for name, definition in metadata.get(key, {}).items()
+            }
+            for key, default in (
+                ("text_labels", fallback),
+                ("doc_labels_definitions", DOC_TYPE_LABEL),
+            )
+        ),
     )
-
-    existing_doc = load_or_create_labels(
-        user_id=user_id,
-        labelset_obj=labelset,
-        label_data_dict=doc_labels_defs,
-        existing_labels={},
-    )
-
-    label_lookup = {**existing_text, **existing_doc}
-
-    # existing_doc is already keyed by label name from metadata, so use it
-    # directly. Rebuilding via label.text could mismatch if the stored
-    # AnnotationLabel.text differs from the metadata key.
-    return label_lookup, existing_doc
+    return {**text_labels, **doc_labels}, doc_labels
 
 
 def _store_embeddings(

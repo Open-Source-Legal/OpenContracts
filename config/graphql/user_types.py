@@ -4953,9 +4953,7 @@ def _resolve_UserImportType_zip(root, info, **kwargs):
 
     Port of UserImportType.resolve_zip
     """
-    # NOTE: kept verbatim from the graphene resolver, including the
-    # ``self.file`` guard (UserImport has no ``file`` field — only ``zip``).
-    return "" if not root.file else info.context.build_absolute_uri(root.zip.url)
+    return "" if not root.zip else info.context.build_absolute_uri(root.zip.url)
 
 
 @strawberry.type(name="UserImportType")

@@ -9,7 +9,7 @@ from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.files import read_field_file_text
 from opencontractserver.utils.span_projection import fold_lookalikes
 
-from ._helpers import _db_sync_to_async
+from ._helpers import _db_sync_to_async, label_for_new_annotations
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,6 @@ def duplicate_annotations_with_label(
         TOKEN_LABEL,
         Annotation,
         AnnotationLabel,
-        LabelSet,
     )
 
     if label_type is None:
@@ -91,32 +90,9 @@ def duplicate_annotations_with_label(
             # Obtain / create label for this corpus (use cache to minimise DB chatter).
             label = label_cache.get(corpus.pk)
             if label is None:
-                # Ensure corpus has a label-set.
-                if corpus.label_set_id is None:
-                    corpus.label_set = LabelSet.objects.create(
-                        title=f"LabelSet for Corpus {corpus.pk}",
-                        description="",
-                        creator_id=creator_id,
-                    )
-                    corpus.save(update_fields=["label_set", "modified"])
-
-                # Look for existing label with given text & type.
-                label_qs = corpus.label_set.annotation_labels.filter(
-                    text=new_label_text, label_type=label_type
+                label = label_for_new_annotations(
+                    creator_id, corpus, new_label_text, label_type
                 )
-                label = label_qs.first()
-
-                if label is None:
-                    label = AnnotationLabel.objects.create(
-                        text=new_label_text,
-                        label_type=label_type,
-                        color="#05313d",
-                        description="",
-                        icon="tags",
-                        creator_id=creator_id,
-                    )
-                    corpus.label_set.annotation_labels.add(label)
-
                 label_cache[corpus.pk] = label
 
             # Create the duplicate annotation.
@@ -379,10 +355,8 @@ def add_annotations_from_exact_strings(
     search_text = fold_lookalikes(doc_text)
     with transaction.atomic():
         for label_text, exact_str, annotation_data in prepared:
-            label_obj = corpus.ensure_label_and_labelset(
-                label_text=label_text,
-                creator_id=creator_id,
-                label_type=label_type_const,
+            label_obj = label_for_new_annotations(
+                creator_id, corpus, label_text, label_type_const
             )
 
             needle = fold_lookalikes(exact_str)

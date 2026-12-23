@@ -369,7 +369,7 @@ class MetadataService(BaseService):
         try:
             corpus = Corpus.objects.get(id=corpus_id)
         except Corpus.DoesNotExist:
-            return False, "Corpus not found"
+            return False, "Document not found or not accessible"
 
         from opencontractserver.shared.services.authorization.corpuses import (
             documents_in_corpus,

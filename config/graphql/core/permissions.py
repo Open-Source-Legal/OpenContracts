@@ -23,6 +23,9 @@ from opencontractserver.shared.prefetch_attrs import (
     load_permission_prefetches,
     permission_prefetch,
 )
+from opencontractserver.shared.services.authorization.labels import (
+    is_shown_by_public_corpus,
+)
 from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 User = get_user_model()
@@ -156,7 +159,7 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
 
     permissions = set()
 
-    if instance.is_public:
+    if instance.is_public or is_shown_by_public_corpus(user, instance):
         permissions.add(f"read_{model_name}")
 
     try:

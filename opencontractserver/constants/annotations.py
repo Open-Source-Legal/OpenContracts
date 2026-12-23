@@ -21,6 +21,8 @@ SPAN_NO_PAGE = 0
 # Labels prefixed with OC_ are reserved for platform-generated annotations.
 # They drive built-in features such as the document index.
 OC_RESERVED_LABEL_PREFIX = "OC_"
+# The one label without the prefix that a built-in action template writes.
+KEY_TERM_LABEL = "Key Term"
 OC_SECTION_LABEL = "OC_SECTION"
 OC_EXTRACT_SOURCE_LABEL = "OC_EXTRACT_SOURCE"
 # OC_URL annotations carry a target URL in ``Annotation.link_url`` that the

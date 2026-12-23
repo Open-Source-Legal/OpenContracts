@@ -477,13 +477,10 @@ def _setup_corpus_and_labels(
         raise RuntimeError("Failed to unpack corpus from export")
     logger.info("Created corpus: %s", corpus_obj)
 
-    # ``data_json`` is dict[str, Any] from json.loads, but
-    # ``prepare_import_labels`` expects ``OpenContractsExportDataJsonPythonType``.
-    # See the label_set_data note above and TODO(#1447).
     label_lookup, doc_label_lookup = prepare_import_labels(
-        data_json,  # type: ignore[arg-type]  # TODO(#1447)
-        user_obj.id,
-        labelset_obj,
+        data_json,
+        user_obj,
+        corpus_obj,
     )
 
     return corpus_obj, labelset_obj, label_lookup, doc_label_lookup

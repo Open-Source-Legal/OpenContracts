@@ -77,6 +77,9 @@ from opencontractserver.enrichment.services.authority_mapping_service import (
 from opencontractserver.enrichment.services.authority_permissions import (
     is_authority_admin,
 )
+from opencontractserver.shared.services.authorization.labels import (
+    is_shown_by_public_corpus,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.tree_traversal import TreeTraversalService
 from opencontractserver.utils.ids import to_global_id
@@ -1124,6 +1127,10 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
         for labelset in root.included_in_labelsets.all():
             for perm in get_users_permissions_for_obj(user, labelset):
                 permissions.add(perm.replace("labelset", "annotationlabel"))
+    if "read_annotationlabel" not in permissions and is_shown_by_public_corpus(
+        user, root
+    ):
+        permissions.add("read_annotationlabel")
 
     return list(permissions)
 

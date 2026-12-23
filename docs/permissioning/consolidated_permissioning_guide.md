@@ -41,6 +41,8 @@ Start with an app service or `BaseService`. Read lookups return the same result 
 | Who sees profiles, notifications, agents, reports and assignments? | [discovery.py](../../opencontractserver/shared/services/authorization/discovery.py) |
 | Does an operation require authorship or site administration? | [roles.py](../../opencontractserver/shared/services/authorization/roles.py) |
 
+Code that starts from a row's creator uses `roles.py::owned_rows`, because a wall stops the creator too and `creator=user` forgets it. It is for what stays with the author even when UPDATE is delegated: appointing moderators, upload tokens, automation credentials, ingestion sources, deleting an extract column. Everything else follows UPDATE. Approving, rejecting and correcting an extracted cell takes UPDATE on the extract and READ on the document (`ExtractService.editable_datacells`). An analysis shows its traceback and import log to whoever ran it and to site administrators.
+
 An object grant replacement runs in one transaction. A failed removal aborts the replacement. Effective annotation rights validate snapshots of both parents before reuse. A membership-based read checks the live path again. Keep using the grant writer in `utils/permissioning.py` so revision invalidation runs with the write.
 
 Research kickoff and worker execution share the active-requester, corpus READ, and optional corpus-group checks (`ResearchReportService.require_scope`). Queued and resumed jobs recheck the stored requester before starting the loop (`tasks/research_tasks.py::run_deep_research`).
@@ -461,7 +463,9 @@ PostgreSQL enforces Rule I1 with `one_corpus_per_document`. All paths for a docu
 
 Publication checks the current paths before queueing work and again inside the transaction that changes visibility. A record also active in a different owner's private corpus blocks the entire publication until the publisher removes or copies it. No document flags or notifications change on failure. On success active copies become public.
 
-Closing a corpus also closes the earlier versions, trash, extracts and analyses in it, and preserves any legacy document still in a public corpus. Label sets, fieldsets and analyzers keep their flag, because other corpuses can use them. So do annotations and relationships: no access rule reads their flag, access comes from the document, the corpus and the analysis or extract that made them. Publishing the corpus again opens its current documents only; earlier versions stay private.
+Closing a corpus also closes the earlier versions, trash, extracts and analyses in it, and preserves any legacy document still in a public corpus. Fieldsets and analyzers keep their flag, because other corpuses can use them. So do annotations and relationships: no access rule reads their flag, access comes from the document, the corpus and the analysis or extract that made them. Publishing the corpus again opens its current documents only; earlier versions stay private.
+
+A public corpus shows its label set and every label in it, whoever owns them and whatever their own flag says. This gives READ only, ends when no public corpus uses the set, and stops at an ethical wall around the corpus or the set ([labels.py](../../opencontractserver/shared/services/authorization/labels.py)). Publishing therefore leaves the label set's flag alone.
 
 A document moved to the trash of a public corpus becomes private, and public again when it is restored. `python manage.py reconcile_corpus_visibility` lists rows that earlier releases left public, and closes them with `--apply`. Its docstring says what it can't tell apart.
 
@@ -1738,7 +1742,7 @@ The viewer passes `corpusId` to `document` and to the lazy structural queries. A
 | Apply a label, add a URL, use a creation shortcut | `DocumentType.canCreateAnnotations(corpusId:)` calls the same `creation_parents` rule as the mutations. The caller needs independent document READ, corpus READ and CREATE, and a live path. |
 | Edit an existing annotation | UPDATE on both parents and the row’s projected UPDATE flag |
 | Delete an annotation | The row’s projected DELETE flag |
-| Create a label or label set | Corpus UPDATE in the label selector |
+| Create a label or label set | Corpus UPDATE in the label selector. Adding to an existing set also takes UPDATE on the set (`corpuses.py::can_ensure_label`), and so it does for labels from agents, imports, sidecar files and worker uploads. |
 
 The query projects matching source grants for UPDATE and DELETE. The viewer hides structural edit actions. Every mutation checks authorization again at execution time.
 

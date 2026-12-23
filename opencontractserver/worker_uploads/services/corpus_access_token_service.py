@@ -2,7 +2,8 @@
 
 Tokens are scoped to a single corpus. Both the create and revoke flows are
 **gated by ownership / superuser**: only the corpus creator (or a superuser)
-may issue or revoke a token for a corpus. The list flow uses the same gate.
+may issue or revoke a token for a corpus, and neither may from behind an ethical
+wall. The list flow uses the same gate.
 
 Phase 5 of the service-layer centralization roadmap — see
 ``docs/refactor_plans/2026-05-19-service-layer-centralization-design.md``.
@@ -13,6 +14,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 
@@ -51,10 +54,8 @@ class CorpusAccessTokenService(BaseService):
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.worker_uploads.models import CorpusAccessToken
 
-        qs = Corpus.objects.filter(id=corpus_id)
-        if not getattr(user, "is_superuser", False):
-            qs = qs.filter(creator=user)
-        corpus = qs.first()
+        corpora = owned_rows(Corpus.objects.all(), user, admins=True)
+        corpus = corpora.filter(id=corpus_id).first()
         if corpus is None:
             return ServiceResult.failure("Not found or permission denied.")
 
@@ -107,10 +108,8 @@ class CorpusAccessTokenService(BaseService):
         # nonexistent corpus_id and a corpus_id the caller doesn't own
         # collapse onto the same response. Matches ``list_for_corpus`` /
         # ``revoke_token`` IDOR-safe pattern.
-        corpus_qs = Corpus.objects.filter(id=corpus_id)
-        if not getattr(user, "is_superuser", False):
-            corpus_qs = corpus_qs.filter(creator=user)
-        corpus = corpus_qs.first()
+        corpora = owned_rows(Corpus.objects.all(), user, admins=True)
+        corpus = corpora.filter(id=corpus_id).first()
         if corpus is None:
             return ServiceResult.failure("Not found or permission denied.")
 
@@ -144,12 +143,15 @@ class CorpusAccessTokenService(BaseService):
         owner-or-superuser gate into the queryset so the two branches are
         indistinguishable.
         """
+        from opencontractserver.corpuses.models import Corpus
         from opencontractserver.worker_uploads.models import CorpusAccessToken
 
-        qs = CorpusAccessToken.objects.select_related("corpus").filter(id=token_id)
-        if not getattr(user, "is_superuser", False):
-            qs = qs.filter(corpus__creator=user)
-        token = qs.first()
+        corpora = owned_rows(Corpus.objects.all(), user, admins=True)
+        token = (
+            CorpusAccessToken.objects.select_related("corpus")
+            .filter(id=token_id, corpus__in=without_tree_walk(corpora))
+            .first()
+        )
         if token is None:
             return ServiceResult.failure("Not found or permission denied.")
 

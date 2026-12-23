@@ -966,16 +966,17 @@ def _resolve_DocumentType_folder_in_corpus(root, info, corpus_id):
     from opencontractserver.corpuses.services import FolderDocumentService
 
     _, corpus_pk = from_global_id(corpus_id)
-    try:
-        corpus = Corpus.objects.get(pk=corpus_pk)
-        return FolderDocumentService.get_document_folder(
-            user=info.context.user,
-            document=root,
-            corpus=corpus,
-            request=info.context,
-        )
-    except Corpus.DoesNotExist:
+    corpus = BaseService.get_or_none(
+        Corpus, corpus_pk, info.context.user, request=info.context
+    )
+    if corpus is None:
         return None
+    return FolderDocumentService.get_document_folder(
+        user=info.context.user,
+        document=root,
+        corpus=corpus,
+        request=info.context,
+    )
 
 
 @strawberry.type(name="DocumentType")

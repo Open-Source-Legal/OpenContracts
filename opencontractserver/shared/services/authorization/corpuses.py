@@ -190,6 +190,19 @@ def can_ensure_label(user, corpus, text, kind, *, request=None):
     return can_extend_labels(user, corpus, request=request)
 
 
+def can_ensure_labels(user, corpus, names_by_kind):
+    """The same for many labels. ``names_by_kind`` maps a label type to texts."""
+    known: dict[str, set[str]] = {kind: set() for kind in names_by_kind}
+    if corpus.label_set_id:
+        for kind, text in corpus.label_set.annotation_labels.filter(
+            label_type__in=known
+        ).values_list("label_type", "text"):
+            known[kind].add(text)
+    if all(set(names) <= known[kind] for kind, names in names_by_kind.items()):
+        return True
+    return can_extend_labels(user, corpus)
+
+
 def import_destinations(user, *, annotated=False):
     """A document upload edits the corpus. Importing annotations also needs CREATE."""
     from opencontractserver.corpuses.models import Corpus
@@ -227,17 +240,11 @@ def annotated_import_target(user, corpus_id, data):
 
     # Existing vocabulary is available through the corpus. Extending a
     # potentially shared label set needs authority on the set itself.
-    for key, kind in (("text_labels", TOKEN_LABEL), ("doc_labels", DOC_TYPE_LABEL)):
-        names = set(data.get(key, {}))
-        if names and names.difference(
-            corpus.label_set.annotation_labels.filter(label_type=kind).values_list(
-                "text", flat=True
-            )
-        ):
-            if not can_extend_labels(user, corpus):
-                return None
-            break
-    return corpus
+    names = {
+        TOKEN_LABEL: data.get("text_labels", {}),
+        DOC_TYPE_LABEL: data.get("doc_labels", {}),
+    }
+    return corpus if can_ensure_labels(user, corpus, names) else None
 
 
 def can_delete_contents(user, corpus, *, request=None):

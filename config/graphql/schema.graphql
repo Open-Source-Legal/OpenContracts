@@ -5201,7 +5201,6 @@ type AnalysisType implements Node {
   corpusAction: CorpusActionType
   analysisStarted: DateTime
   analysisCompleted: DateTime
-  callbackTokenHash: String!
   receivedCallbackFile: String
   analyzedCorpus: CorpusType
   importLog: String

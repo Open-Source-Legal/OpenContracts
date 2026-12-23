@@ -20,6 +20,7 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
     can_use_resource,
 )
 from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import JobStatus, PermissionTypes
@@ -119,7 +120,7 @@ class AnalysisLifecycleService(BaseService):
             make_analysis_public_task,
         )
 
-        if not getattr(user, "is_superuser", False):
+        if not site_admin(user):
             return ServiceResult.failure("Only superusers can make analyses public.")
 
         logger.info(
@@ -193,7 +194,7 @@ class AnalysisLifecycleService(BaseService):
             )
             if corpus_obj is None:
                 return ServiceResult.failure(not_found_msg)
-            if not getattr(user, "is_superuser", False) and not corpus_obj.user_can(
+            if not site_admin(user) and not corpus_obj.user_can(
                 user, PermissionTypes.UPDATE, request=request
             ):
                 return ServiceResult.failure(not_found_msg)

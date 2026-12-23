@@ -31,6 +31,7 @@ from opencontractserver.documents.models import IngestionSource
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.sources import export_rows
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     AgentConfigExport,
     CompactAnnotationJsonType,
@@ -245,7 +246,7 @@ def package_document_paths(corpus: Corpus, *, user) -> list[DocumentPathExport]:
     paths_export = []
 
     try:
-        sources = IngestionSource.objects.visible_to_user(user)
+        sources = BaseService.filter_visible(IngestionSource, user)
         all_paths = (
             _export_paths(corpus, user)
             .select_related("document", "folder")
@@ -325,7 +326,7 @@ def package_ingestion_sources(corpus: Corpus, *, user) -> list[IngestionSourceEx
         List of IngestionSourceExport dicts
     """
     try:
-        sources = IngestionSource.objects.visible_to_user(user).filter(
+        sources = BaseService.filter_visible(IngestionSource, user).filter(
             pk__in=_export_paths(corpus, user).values("ingestion_source_id")
         )
         return [
@@ -431,7 +432,7 @@ def package_conversations(
             paths = paths.filter(document_id__in=document_ids)
         # Keep conversations with two parents inside both scopes.
         conversations = (
-            Conversation.objects.visible_to_user(user)
+            BaseService.filter_visible(Conversation, user)
             .filter(
                 Q(chat_with_corpus=corpus, chat_with_document__isnull=True)
                 | (Q(chat_with_corpus=corpus) | Q(chat_with_corpus__isnull=True))
@@ -477,7 +478,7 @@ def package_conversations(
 
         # Get all messages for these conversations, ordered chronologically
         messages = (
-            ChatMessage.objects.visible_to_user(user)
+            BaseService.filter_visible(ChatMessage, user)
             .filter(conversation__in=conversations)
             .order_by("created_at")
         )
@@ -649,21 +650,21 @@ def package_action_trail(
     # Configuration and execution payloads embed linked object identifiers
     # and diagnostics. Require access to the linked resources as well.
     actions = []
-    visible_actions = CorpusAction.objects.visible_to_user(user).filter(
+    visible_actions = BaseService.filter_visible(CorpusAction, user).filter(
         Q(fieldset__isnull=True) | Q(fieldset__in=fieldset_details(user)),
         Q(analyzer__isnull=True)
-        | Q(analyzer__in=Analyzer.objects.visible_to_user(user)),
+        | Q(analyzer__in=BaseService.filter_visible(Analyzer, user)),
         Q(agent_config__isnull=True)
-        | Q(agent_config__in=AgentConfiguration.objects.visible_to_user(user)),
+        | Q(agent_config__in=BaseService.filter_visible(AgentConfiguration, user)),
         corpus=corpus,
     )
-    visible_executions = CorpusActionExecution.objects.visible_to_user(user).filter(
+    visible_executions = BaseService.filter_visible(CorpusActionExecution, user).filter(
         Q(document__isnull=True)
-        | Q(document__in=Document.objects.visible_to_user(user, lightweight=True)),
+        | Q(document__in=BaseService.filter_visible(Document, user, lightweight=True)),
         Q(conversation__isnull=True)
-        | Q(conversation__in=Conversation.objects.visible_to_user(user)),
+        | Q(conversation__in=BaseService.filter_visible(Conversation, user)),
         Q(message__isnull=True)
-        | Q(message__in=ChatMessage.objects.visible_to_user(user)),
+        | Q(message__in=BaseService.filter_visible(ChatMessage, user)),
         corpus=corpus,
         corpus_action__in=visible_actions,
     )
