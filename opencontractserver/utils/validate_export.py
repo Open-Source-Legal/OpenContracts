@@ -312,6 +312,36 @@ def _check_label_set_metadata(data: dict, result: ValidationResult) -> None:
             result.error(f"label_set: missing required field '{f}'")
 
 
+def _check_annotation_tree(
+    annotations: list, prefix: str, result: ValidationResult
+) -> None:
+    """Check identity and parent chains within one import scope in linear time."""
+    parents: dict[str, str | None] = {}
+    for ann in annotations:
+        if not isinstance(ann, dict) or ann.get("id") is None:
+            continue
+        key = str(ann["id"])
+        if key in parents:
+            result.error(f"{prefix}: duplicate annotation id '{key}'")
+            continue
+        parent = ann.get("parent_id")
+        parents[key] = str(parent) if parent is not None else None
+
+    resolved: set[str] = set()
+    for start in parents:
+        path: set[str] = set()
+        current: str | None = start
+        while current is not None and current in parents and current not in resolved:
+            if current in path:
+                result.error(
+                    f"{prefix}: circular annotation parent reference at '{current}'"
+                )
+                break
+            path.add(current)
+            current = parents[current]
+        resolved.update(path)
+
+
 def _check_documents(data: dict, result: ValidationResult) -> set[str]:
     """
     Validate each document in annotated_docs.
@@ -362,7 +392,8 @@ def _check_documents(data: dict, result: ValidationResult) -> set[str]:
                     f"defined in top-level doc_labels"
                 )
 
-        # Validate annotations (single pass, defer parent_id checks)
+        _check_annotation_tree(doc.get("labelled_text", []), prefix, result)
+        # Validate annotation payloads and defer parent_id checks.
         local_annot_ids: set[str] = set()
         deferred_parent_checks: list[tuple[str | None, str | None]] = []
         if "labelled_text" not in doc:
@@ -1205,6 +1236,7 @@ def validate_dumb_anchor_sidecar(
         result.error("sidecar 'annotations' must be a JSON list")
         return result
 
+    _check_annotation_tree(annotations, "sidecar", result)
     label_types = _collect_sidecar_label_types(labels_json or {})
 
     # Collect all annotation ids first so parent_id and relationship endpoint

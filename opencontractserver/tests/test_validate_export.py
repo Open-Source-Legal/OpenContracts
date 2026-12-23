@@ -1544,3 +1544,43 @@ class TestDumbAnchorSidecarValidation(unittest.TestCase):
         }
         result = validate_dumb_anchor_sidecar(sidecar, self._rel_labels())
         self.assertTrue(result.ok, msg=result.summary())
+
+
+class AnnotationGraphTests(unittest.TestCase):
+    def test_cycles_and_duplicate_ids_are_rejected_in_each_format(self):
+        for edges in ([("a", "a")], [("a", "b"), ("b", "a")], [(1, None), ("1", None)]):
+            data = _minimal_v1_data()
+            doc = data["annotated_docs"]["sample.pdf"]
+            template = doc["labelled_text"][0]
+            doc["labelled_text"] = [
+                dict(template, id=key, parent_id=parent) for key, parent in edges
+            ]
+            for result in (validate_data_json(data), self.sidecar(edges)):
+                self.assertFalse(result.ok, result.summary())
+                self.assertTrue(
+                    any("duplicate" in e or "circular" in e for e in result.errors),
+                    result.summary(),
+                )
+
+    def sidecar(self, edges):
+        return validate_dumb_anchor_sidecar(
+            {
+                "annotations": [
+                    {
+                        "id": key,
+                        "parent_id": parent,
+                        "label": "Clause",
+                        "rawText": "x",
+                        "start": 0,
+                        "end": 1,
+                    }
+                    for key, parent in edges
+                ]
+            },
+            {"text_labels": {"Clause": {"label_type": "TOKEN_LABEL"}}},
+        )
+
+    def test_deep_forward_chain_requires_no_recursion(self):
+        edges = [(i, i + 1) for i in range(2500)] + [(2500, None)]
+        result = self.sidecar(edges)
+        self.assertTrue(result.ok, result.summary())
