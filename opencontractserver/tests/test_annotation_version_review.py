@@ -133,6 +133,31 @@ class AnnotationVersionReviewTests(TestCase):
         Review.carry_version(self.v2)
         self.assertEqual(Annotation.objects.filter(document=self.v2).count(), 1)
 
+    def test_revised_amount_and_longer_party_name_need_review(self):
+        for original, revised in [
+            ("30 days", "130 days"),
+            ("Tenant", "TenantCo"),
+            ("rent", "subrent"),
+            ("100", "1,100"),
+            ("10", "10.50"),
+            ("Section 4", "Section 4.2"),
+            ("100", "100,50"),
+            ("   ", "a   b"),
+        ]:
+            with self.subTest(original=original, revised=revised):
+                self.pay.raw_text = original
+                self.assertIsNone(
+                    Review.propose(
+                        self.pay, self.v2, loaded=(revised, None, SPAN_LABEL)
+                    )
+                )
+
+    def test_whole_term_between_punctuation_keeps_its_original_offset(self):
+        self.pay.raw_text = "30 days"
+        text = "Notice (30 days), effective immediately."
+        proposal = Review.propose(self.pay, self.v2, loaded=(text, None, SPAN_LABEL))
+        self.assertEqual(proposal["json"]["start"], text.index("30 days"))
+
     def test_repeated_text_is_never_auto_placed(self):
         ambiguous = self.upload("Pay promptly. Pay promptly.", path="/ambiguous.txt")
         self.assertIsNone(Review.propose(self.pay, ambiguous))

@@ -42,6 +42,25 @@ Decision = AnnotationVersionDecision.Decision
 PENDING = (Decision.AUTO, Decision.STALE)
 
 
+def _splits_term(text: str, offset: int) -> bool:
+    """An exact substring can be part of a revised name, amount or locator."""
+    if not 0 < offset < len(text):
+        return False
+    left, right = text[offset - 1], text[offset]
+    if left.isalnum() and right.isalnum():
+        return True
+    # Treat punctuation between digits as part of a number on either side
+    # of the match. Ordinary sentence punctuation remains a valid boundary.
+    return (
+        left.isdecimal() and right in ".," and text[offset + 1 : offset + 2].isdecimal()
+    ) or (
+        right.isdecimal()
+        and left in ".,"
+        and offset >= 2
+        and text[offset - 2].isdecimal()
+    )
+
+
 class AnnotationVersionReviewService(BaseService):
     @staticmethod
     def human_annotations(queryset):
@@ -103,7 +122,7 @@ class AnnotationVersionReviewService(BaseService):
             )
         text, layer, annotation_type = loaded or cls._load_placement_source(document)
         raw = annotation.raw_text
-        if not raw or not annotation_type:
+        if not raw or not raw.strip() or not annotation_type:
             return None
         # ``raw`` was stored by an earlier projection, possibly under a
         # PlasmaPDF release that folded ``’`` differently from the layer
@@ -114,6 +133,8 @@ class AnnotationVersionReviewService(BaseService):
         if start < 0 or search_text.find(needle, start + 1) >= 0:
             return None
         end = start + len(raw)
+        if _splits_term(search_text, start) or _splits_term(search_text, end):
+            return None
         raw = text[start:end]
         if layer is None:
             payload, page = span_annotation_payload(start, end, raw)
