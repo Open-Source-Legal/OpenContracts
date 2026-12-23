@@ -38,6 +38,7 @@ from opencontractserver.tests._corpus_fixture import _MINIMAL_PDF_BYTES
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.corpus_forking import build_fork_corpus_task
+from opencontractserver.utils.export_v2 import package_structural_annotation_set
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
@@ -214,6 +215,20 @@ class ForkTests(SharedParserOutputTestCase):
         copy = Corpus.objects.create(title="Imported again", creator=third)
         self.assertIsNotNone(import_corpus_v2_from_bytes(archive, third.pk, copy.pk))
         self.assertEqual(self.passages(copy, user=third), PASSAGES)
+
+    def test_an_archive_keeps_the_reading_order(self):
+        """PostgreSQL returns a row that was changed after the others."""
+        first = Annotation.objects.get(raw_text=PASSAGES[0])
+        Annotation.objects.filter(pk=first.pk).update(is_public=True)
+
+        shared = package_structural_annotation_set(
+            self.document.structural_annotation_set, corpus_id=self.corpus.pk
+        )
+
+        assert shared is not None
+        self.assertEqual(
+            [row["rawText"] for row in shared["structural_annotations"]], PASSAGES
+        )
 
 
 class RepeatedUploadTests(SharedParserOutputTestCase):
