@@ -53,12 +53,10 @@ existing wall.
 ### What to protect
 
 Usually the **corpus**. A wall around a corpus also covers every document
-filed in it, including documents filed later
+filed in it, including documents filed later, the trash and earlier versions
 (`opencontractserver/shared/services/authorization/ethical_walls.py::register_cascades`).
 Annotations, relationships, notes and discussion threads follow, because their
 visibility is derived from corpus and document READ.
-
-A document filed in two corpuses is walled off if **either** corpus is.
 
 Protect corpuses and documents, not what hangs off them. A thread or an
 annotation is reached through its corpus and document, so a wall around the
@@ -115,9 +113,12 @@ condition. The expected behaviour of each surface is in
 - Replacing a document, and deleting it permanently.
 - Visitors. A restricted wall shuts them out of public content too, sitemap
   included.
-- A screened user's **own** notes, threads, private chats, chat messages,
-  extracts, analyses, actions and feedback on the walled matter. Authorship does
-  not reach back over the wall (`ethical_walls.py::_ABOUT_A_MATTER`).
+- What a screened user **made** about the walled matter: notes, threads, private
+  chats, extracts, analyses, actions, metadata fields, posters, badges, feedback.
+  Authorship does not reach back over the wall (`ethical_walls.py::_ABOUT_A_MATTER`;
+  `test_policies.py::WallReachTests` fails for a new model that is left out).
+- Extracts and analyses without a corpus, as soon as one of their documents is
+  behind the wall.
 - `@`-mention search.
 - GraphQL, MCP and agent tools, to the extent that they resolve access through
   the functions above, which the service-layer rule requires.
@@ -130,6 +131,9 @@ condition. The expected behaviour of each surface is in
 - **Work that runs without a user.** Ingestion, embedding, analysis and other
   background pipelines read documents as the system. A wall does not stop
   processing; it stops people.
+- **Votes, reputation and moderator roles.** They say nothing about its content.
+- **Feedback on a structural annotation.** Only superusers can leave it, and the
+  annotation can be shared by copies of a file in several matters.
 - **Copies made before the wall went up.** Exports, downloaded files,
   notifications already sent, and anything a user saved elsewhere.
 - **The `myPermissions` field** reports stored grants. A walled object is not
@@ -152,9 +156,9 @@ With enforcement **off**: none.
 With enforcement **on**:
 
 - List queries carry extra `NOT IN` subqueries, one for each place where
-  corpus or document access is decided. An annotation listing has nine. With no
+  corpus or document access is decided. Annotation listings have the most. With no
   walls defined they are empty.
-- Django takes longer to build those queries: tens of milliseconds for each
+- Django takes longer to build those queries: up to about 100 ms for each
   listing of documents or annotations, even with no walls defined. Measure this
   on your own install during the rollout.
 - A single-object check costs one extra indexed query. When the caller passes

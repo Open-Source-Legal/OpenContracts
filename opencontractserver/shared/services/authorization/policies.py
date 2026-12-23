@@ -24,7 +24,7 @@ from .standard import can_access, readable, readable_tree
 class Policy(NamedTuple):
     """How access to one model is decided."""
 
-    # For people: shown by ``explain`` and in the permissioning guide.
+    # For people: shown by ``explain``.
     rule: str
     # (rows, user) -> the rows the user may read.
     rows: Callable[..., Any]
@@ -78,16 +78,6 @@ def _agent_change(user, agent, action, **options):
     return can_access(user, agent, action, **options)
 
 
-def _annotation_can(user, row, action, **options):
-    return annotations.can_access_row(
-        type(row)._default_manager, user, row, action, **options
-    )
-
-
-def _relationship_can(user, row, action, **options):
-    return _annotation_can(user, row, action, relationship=True, **options)
-
-
 def _signed_in(rows, user):
     return rows if user.is_authenticated else rows.none()
 
@@ -132,7 +122,7 @@ POLICIES: dict[str, Policy] = {
         f"{_INHERITED} Corpus READ is enough to read it. One made by a private "
         "analysis or extract also needs access to that. Structure is read-only.",
         annotations.browse_annotations,
-        _annotation_can,
+        _listed_or(annotations.can_change_row),
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
     ),
     "annotations.corpusreference": Policy(
@@ -143,7 +133,8 @@ POLICIES: dict[str, Policy] = {
         parents=("corpus", "source_annotation", "target_document", "target_corpus"),
     ),
     "annotations.note": Policy(
-        f"{_INHERITED} Its author keeps every right to it.",
+        f"{_INHERITED} Its author keeps every right to it. Grants on the note "
+        "itself do not count.",
         lambda rows, user: rows.filter(annotations.readable_notes(user)).distinct(),
         annotations.can_access_note,
         parents=("document", "corpus"),
@@ -153,11 +144,12 @@ POLICIES: dict[str, Policy] = {
         f"{_INHERITED} One made by a private analysis or extract also needs "
         "access to that. Structure is read-only.",
         annotations.browse_relationships,
-        _relationship_can,
+        _listed_or(annotations.can_change_row),
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
     ),
     "conversations.chatmessage": Policy(
-        "Read by whoever can read the conversation, its author, and by grant.",
+        "Read by whoever can read the conversation, its author, and by grant. Its "
+        "public flag does not count, and a deleted one is closed to everyone.",
         discussions.messages,
         _listed_or(can_access),
         parents=("conversation",),
@@ -165,7 +157,9 @@ POLICIES: dict[str, Policy] = {
     ),
     "conversations.conversation": Policy(
         "A chat is private to its creator and grants. A thread is also open to "
-        "whoever can read the corpus and the document it is about.",
+        "whoever can read the corpus and the document it is about. The public flag "
+        "opens a chat only to people who are signed in. A deleted one is closed to "
+        "everyone.",
         discussions.conversations,
         _listed_or(can_access),
         parents=("chat_with_corpus", "chat_with_document"),

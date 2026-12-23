@@ -143,7 +143,7 @@ class CorpusStatsTestCase(TestCase):
             self.assertEqual(stats, expected_stats)
 
         # BEHAVIOR CHANGE (2026-06 permissioning audit): extracts are never
-        # anonymous-visible at any layer (ExtractManager / ExtractService),
+        # anonymous-visible at any layer (the extract policy / ExtractService),
         # and corpusStats counts are per-viewer by contract ("all counts
         # respect the permission model" — resolve_corpus_stats). Anonymous
         # viewers therefore see a zero extract count on the same corpus.

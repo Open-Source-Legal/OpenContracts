@@ -94,28 +94,30 @@ def _grants(user, row) -> dict[str, set[P]]:
     return found
 
 
-def _own_rights(user, row, action) -> list[str]:
-    """Which of the row's own rights apply: public flag, creator, grants."""
+def _own_rights(user, row, action) -> tuple[list[str], bool]:
+    """What the row itself says about ``user``, and whether that is all it takes.
+
+    Facts only. Some rules want more than these, or do not count one of them.
+    """
     reasons = []
     needed = set(_needed(action))
-    if P.READ in needed and getattr(row, "is_public", False):
-        reasons.append("it is public, which gives READ")
+    if getattr(row, "is_public", False):
+        reasons.append("it is public")
         needed.discard(P.READ)
-    elif P.READ in needed and is_shown_by_public_corpus(user, row):
-        reasons.append("a public corpus shows it, which gives READ")
+    elif is_shown_by_public_corpus(user, row):
+        reasons.append("a public corpus shows it")
         needed.discard(P.READ)
-    if not user.is_authenticated:
-        return reasons or ["visitors only see what is public"]
-    if getattr(row, "creator_id", None) == user.pk:
-        return [*reasons, "the user created it, which gives every right"]
-    for source, held in sorted(_grants(user, row).items()):
-        names = ", ".join(sorted(action.value for action in held))
-        reasons.append(f"{source} gives {names}")
-        needed -= held
+    if user.is_authenticated:
+        if getattr(row, "creator_id", None) == user.pk:
+            return [*reasons, "the user created it"], True
+        for source, held in sorted(_grants(user, row).items()):
+            names = ", ".join(sorted(action.value for action in held))
+            reasons.append(f"{source} gives {names}")
+            needed -= held
     if needed:
         names = ", ".join(sorted(action.value for action in needed))
         reasons.append(f"nothing on the row itself gives {names}")
-    return reasons
+    return reasons, not needed
 
 
 def _shown_by_corpuses(user, document) -> list[str]:
@@ -142,17 +144,21 @@ def explain_access(user: Any, row: Any, action: P) -> Explanation:
     if actor is None:
         return Explanation(False, question, policy.rule, ("no such account",))
 
-    reasons = [
-        f'the wall "{name}" is in the way' for name in _walls(actor, row, action)
-    ]
-    if policy.own_rights:
-        reasons += _own_rights(actor, row, action)
-    parents = []
-    for name in policy.parents:
-        parent = getattr(row, name, None)
-        if parent is not None:
-            parents.append((name, explain_access(actor, parent, action)))
     allowed = can(actor, row, action)
+    walls = [f'the wall "{name}" is in the way' for name in _walls(actor, row, action)]
+    reasons, enough = (
+        _own_rights(actor, row, action) if policy.own_rights else ([], True)
+    )
+    parents = [
+        (name, explain_access(actor, parent, action))
+        for name in policy.parents
+        if (parent := getattr(row, name, None)) is not None
+    ]
+    if allowed and not enough:
+        reasons.append("the rule opens it all the same")
+    elif not allowed and enough and not walls and all(p.allowed for _, p in parents):
+        reasons.append("the rule asks for more than this")
     if action == P.READ and not allowed and isinstance(row, Document):
         reasons += _shown_by_corpuses(actor, row)
+    reasons = walls + reasons
     return Explanation(allowed, question, policy.rule, tuple(reasons), tuple(parents))

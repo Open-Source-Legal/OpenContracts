@@ -1226,18 +1226,11 @@ class CorpusActionTemplateType(Node):
     )
 
 
-def _get_queryset_CorpusActionTemplateType(queryset, info):
-    # Templates are a system catalog for authenticated users.
-    if not getattr(info.context.user, "is_authenticated", False):
-        return queryset.none()
-    return queryset
-
-
 register_type(
     "CorpusActionTemplateType",
     CorpusActionTemplateType,
     model=CorpusActionTemplate,
-    get_queryset=_get_queryset_CorpusActionTemplateType,
+    get_queryset=visible_model_queryset,
 )
 
 

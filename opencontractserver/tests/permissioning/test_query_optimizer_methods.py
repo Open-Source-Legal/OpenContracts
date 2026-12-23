@@ -1611,7 +1611,7 @@ class ExtractServiceTestCase(TestCase):
         corpora"). The agreed semantic — matching the consolidated
         permissioning guide's anonymous table and the annotation/relationship
         privacy gates — is that extracts are never anonymous-visible at any
-        layer. Enforced by ``ExtractManager`` and ``ExtractService``; full
+        layer. Enforced by the extract policy and ``ExtractService``; full
         coverage in ``test_extract_anonymous_lockdown.py``.
         """
         from django.contrib.auth.models import AnonymousUser

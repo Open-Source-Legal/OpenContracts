@@ -5,7 +5,7 @@ guide's anonymous-access contract ("Extract — never") is the intended
 semantic. ``ExtractService.get_visible_extracts`` previously exposed
 ``is_public`` extracts in public corpora to anonymous callers (drift
 copied from the analysis service, reachable through the un-gated
-``extracts`` GraphQL resolver); ``ExtractManager`` now denies anonymous
+``extracts`` GraphQL resolver); the extract policy now denies anonymous
 users on BOTH manager surfaces (``visible_to_user`` / ``user_can``) and
 the service mirrors it.
 """

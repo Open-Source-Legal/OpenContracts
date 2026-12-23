@@ -2,8 +2,7 @@
 
 2026-06 permissioning audit: relationships now enforce the same
 ``created_by_analysis`` / ``created_by_extract`` privacy model as
-annotations — in ``RelationshipManager.user_can`` and
-``RelationshipManager.visible_to_user`` (pinned by
+annotations — in the relationship policy (pinned by
 ``test_authorization_invariants``) and in the document-view listing path
 exercised here (``RelationshipService.get_document_relationships``, which
 routes its source-visibility subqueries through

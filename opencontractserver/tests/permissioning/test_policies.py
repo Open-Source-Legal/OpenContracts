@@ -14,6 +14,7 @@ from django.contrib.auth.models import AnonymousUser, Group
 from django.contrib.contenttypes.models import ContentType
 from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from walls import barriers
 from walls.shortcuts import assign_perm
 
@@ -26,10 +27,17 @@ from opencontractserver.annotations.models import (
     Note,
     Relationship,
 )
-from opencontractserver.conversations.models import ChatMessage, Conversation
+from opencontractserver.badges.models import Badge
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    ModerationAction,
+)
 from opencontractserver.corpuses.models import (
+    Artifact,
     Corpus,
     CorpusAction,
+    CorpusActionExecution,
     CorpusActionTemplate,
     CorpusActionTrigger,
     CorpusFolder,
@@ -44,6 +52,9 @@ from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.research.models import ResearchReport
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    _ABOUT_A_MATTER,
+)
 from opencontractserver.shared.services.authorization.explain import explain_access
 from opencontractserver.shared.services.authorization.policies import (
     POLICIES,
@@ -53,8 +64,10 @@ from opencontractserver.shared.services.authorization.policies import (
     visible,
 )
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import UserExport
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -209,8 +222,6 @@ class PolicyCase(TestCase):
     def readable(self, user, rows) -> set[str]:
         return {label for label, row in rows.items() if can(user, row, P.READ)}
 
-
-class PolicyAgreementTests(PolicyCase):
     def assert_lists_agree_with_checks(self):
         for rows in (self.rows, self.former_rows):
             for label, row in rows.items():
@@ -222,6 +233,8 @@ class PolicyAgreementTests(PolicyCase):
                             can(user, row, P.READ),
                         )
 
+
+class PolicyAgreementTests(PolicyCase):
     def test_every_policy_has_a_row(self):
         self.assertEqual(set(self.rows), set(POLICIES))
 
@@ -317,6 +330,171 @@ class PolicyAgreementTests(PolicyCase):
         self.assertIs(policy_for(UserExport), STANDARD)
 
 
+class RemovedDocumentTests(PolicyCase):
+    """One document is in the trash, the other was replaced by a new version."""
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        trashed, replaced = cls.documents
+        paths = DocumentPath.objects.filter(corpus=cls.corpus)
+        paths.filter(document=trashed).update(is_deleted=True)
+        paths.filter(document=replaced).update(is_current=False)
+        # Public documents, so that people other than the owner can read them.
+        Document.objects.filter(pk=trashed.pk).update(is_public=True)
+        for rows in (cls.rows, cls.former_rows):
+            for row in rows.values():
+                row.refresh_from_db()
+
+    def test_lists_agree_with_checks(self):
+        self.assert_lists_agree_with_checks()
+
+    def test_annotations_leave_with_their_document(self):
+        for label in ("annotations.annotation", "annotations.relationship"):
+            for user in (self.owner, self.colleague, self.stranger):
+                with self.subTest(model=label, user=user):
+                    self.assertFalse(can(user, self.rows[label], P.READ))
+
+
+@override_settings(WALLS_ENFORCE_WALLS=True)
+class WallReachTests(PolicyCase):
+    """A wall around a matter closes whatever people made about it."""
+
+    # Models that keep rights of their own and point at a matter, without a cascade.
+    LEFT_OUT = {
+        "agents.AgentConfiguration": "its rule asks the corpus",
+        "annotations.Embedding": "numbers only",
+        "annotations.Note": "its rule asks for the wall",
+        "conversations.ConversationVote": "a vote says nothing about the matter",
+        "conversations.CorpusModerator": "a role",
+        "conversations.MessageVote": "a vote says nothing about the matter",
+        "conversations.UserReputation": "a number",
+        "corpuses.Corpus": "the matter itself",
+        "corpuses.CorpusGroup": "its members are filtered one by one",
+        "corpuses.CorpusVote": "a vote says nothing about the matter",
+        "documents.Document": "covered by its path",
+    }
+
+    made: ClassVar[list[Any]]
+    outside_a_corpus: ClassVar[list[Any]]
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        common = {"creator": cls.owner}
+        schema = Fieldset.objects.create(name="Schema", corpus=cls.corpus, **common)
+        action = cls.rows["corpuses.corpusaction"]
+        extract = Extract.objects.create(name="Run", fieldset=schema, **common)
+        extract.documents.set(cls.documents)
+        analysis = Analysis.objects.create(
+            analyzer=cls.rows["analyzer.analysis"].analyzer, **common
+        )
+        analysis.analyzed_documents.set(cls.documents)
+        cls.outside_a_corpus = [extract, analysis]
+        cls.made = [
+            schema,
+            Column.objects.create(
+                name="Price", fieldset=schema, output_type="str", **common
+            ),
+            Artifact.objects.create(corpus=cls.corpus, template="x", **common),
+            Badge.objects.create(
+                name="Closer",
+                description="x",
+                icon="Trophy",
+                badge_type="CORPUS",
+                corpus=cls.corpus,
+                **common,
+            ),
+            ModerationAction.objects.create(
+                conversation=cls.rows["conversations.conversation"],
+                action_type="lock_thread",
+                moderator=cls.owner,
+                reason="About the price",
+                **common,
+            ),
+            CorpusActionExecution.objects.create(
+                corpus_action=action,
+                corpus=cls.corpus,
+                document=cls.documents[0],
+                action_type="fieldset",
+                trigger=CorpusActionTrigger.ADD_DOCUMENT,
+                queued_at=timezone.now(),
+                **common,
+            ),
+        ]
+
+    def assert_closed(self, user, rows, closed=True):
+        for row in rows:
+            with self.subTest(model=row._meta.label, user=user):
+                self.assertNotEqual(
+                    type(row).objects.visible_to_user(user).filter(pk=row.pk).exists(),
+                    closed,
+                )
+                for action in (P.READ, P.UPDATE):
+                    self.assertNotEqual(can(user, row, action), closed)
+
+    def test_every_model_about_a_matter_is_covered(self):
+        """Fails for a new model until it gets a cascade or a reason to go without."""
+        about = set()
+        matters = {Corpus, Document, Annotation, Conversation, ChatMessage, Fieldset}
+        for model in apps.get_models():
+            if not hasattr(model._default_manager, "visible_to_user"):
+                continue
+            if policy_for(model).own_rights and any(
+                field.related_model in matters
+                for field in model._meta.get_fields()
+                if field.many_to_one or field.one_to_one or field.many_to_many
+                if not field.auto_created
+            ):
+                about.add(model)
+        labels = {model._meta.label for model in about}
+        self.assertEqual(labels - set(self.LEFT_OUT) - set(_ABOUT_A_MATTER), set())
+        self.assertEqual(set(self.LEFT_OUT) - labels, set())
+        tested = {row._meta.label for row in [*self.rows.values(), *self.made]}
+        self.assertEqual(set(_ABOUT_A_MATTER) - tested, set())
+
+    def test_the_author_loses_what_they_made(self):
+        rows = [*self.made, *self.outside_a_corpus]
+        self.assert_closed(self.owner, rows, closed=False)
+        barriers.screen("Conflict", objects=[self.corpus], parties=[self.owner])
+        self.assert_closed(self.owner, rows)
+
+    def test_a_wall_around_one_document_closes_runs_outside_a_corpus_only(self):
+        barriers.screen("Memo", objects=[self.documents[1]], parties=[self.owner])
+        self.assert_closed(self.owner, self.outside_a_corpus)
+        extract = self.rows["extracts.extract"]
+        extract.documents.set(self.documents)
+        self.assert_closed(self.owner, [extract, *self.made], closed=False)
+
+    def test_trash_and_earlier_versions_stay_behind_the_wall(self):
+        """The uploader keeps rights to both, so only the wall can close them."""
+        paths = DocumentPath.objects.filter(corpus=self.corpus)
+        paths.filter(document=self.documents[0]).update(is_deleted=True)
+        paths.filter(document=self.documents[1]).update(is_current=False)
+        chat = Conversation.objects.create(
+            title="Chat",
+            chat_with_document=self.documents[0],
+            conversation_type="chat",
+            creator=self.owner,
+        )
+        rows = [*self.documents, chat]
+        self.assert_closed(self.owner, rows, closed=False)
+        barriers.screen("Conflict", objects=[self.corpus], parties=[self.owner])
+        self.assert_closed(self.owner, rows)
+
+
+class FeedbackGrantTests(PolicyCase):
+    def test_a_grant_to_a_group_counts_in_the_list_and_in_the_check(self):
+        feedback = self.rows["feedback.userfeedback"]
+        team = Group.objects.create(name="Quality")
+        self.stranger.groups.add(team)
+        self.assertFalse(can(self.stranger, feedback, P.READ))
+        assign_perm("read_userfeedback", team, feedback)
+        reader = User.objects.get(pk=self.stranger.pk)
+        self.assertTrue(can(reader, feedback, P.READ))
+        self.assertIn(feedback, BaseService.filter_visible(UserFeedback, reader))
+
+
 class FolderTests(PolicyCase):
     def test_folders_follow_the_corpus(self):
         folder = self.former_rows["corpuses.corpusfolder"]
@@ -359,6 +537,30 @@ class DocumentLinkFlagTests(PolicyCase):
                     ],
                 )
         self.assertEqual(self.flags(self.owner, link.pk), [True] * 4)
+
+    def test_a_new_link_says_the_same(self):
+        """CREATE on everything is enough to make a link, not to change it."""
+        set_permissions_for_obj_to_user(self.colleague, self.corpus, [P.READ, P.CREATE])
+        for document in self.documents:
+            set_permissions_for_obj_to_user(
+                self.colleague, document, [P.READ, P.CREATE]
+            )
+        data = execute_as(
+            self.colleague,
+            """mutation ($corpus: String!, $source: String!, $target: String!) {
+                createDocumentRelationship(
+                    corpusId: $corpus, sourceDocumentId: $source,
+                    targetDocumentId: $target, relationshipType: "NOTES"
+                ) { ok message documentRelationship { myPermissions } } }""",
+            corpus=to_global_id("CorpusType", self.corpus.pk),
+            source=to_global_id("DocumentType", self.documents[0].pk),
+            target=to_global_id("DocumentType", self.documents[1].pk),
+        )["createDocumentRelationship"]
+        self.assertTrue(data["ok"], data["message"])
+        self.assertCountEqual(
+            data["documentRelationship"]["myPermissions"],
+            ["read_documentrelationship", "create_documentrelationship"],
+        )
 
     def test_the_author_of_a_link_can_change_it_only_with_the_documents(self):
         link = self.former_rows["documents.documentrelationship"]
@@ -403,7 +605,10 @@ class ExplainAccessTests(PolicyCase):
             "nothing on the row itself gives READ",
             self.reasons(self.superuser, self.corpus),
         )
-        self.assertIn("visitors", self.reasons(AnonymousUser(), self.corpus))
+        self.assertIn(
+            "nothing on the row itself gives READ",
+            self.reasons(AnonymousUser(), self.corpus),
+        )
         self.assertEqual("no such account", self.reasons(None, self.corpus))
 
     def test_a_public_corpus_explains_itself_and_its_label_set(self):
@@ -412,12 +617,8 @@ class ExplainAccessTests(PolicyCase):
             title="Open", creator=self.owner, is_public=True, label_set=labels
         )
         visitor = AnonymousUser()
-        self.assertEqual(
-            "it is public, which gives READ", self.reasons(visitor, corpus)
-        )
-        self.assertEqual(
-            "a public corpus shows it, which gives READ", self.reasons(visitor, labels)
-        )
+        self.assertEqual("it is public", self.reasons(visitor, corpus))
+        self.assertEqual("a public corpus shows it", self.reasons(visitor, labels))
         self.assertTrue(explain_access(visitor, labels, P.READ).allowed)
 
     @override_settings(WALLS_ENFORCE_WALLS=True)
@@ -443,6 +644,31 @@ class ExplainAccessTests(PolicyCase):
         explanation = explain_access(self.owner, self.corpus, P.READ)
         self.assertFalse(explanation.allowed)
         self.assertEqual(explanation.reasons[0], 'the wall "Conflict 42" is in the way')
+
+    def test_a_rule_that_differs_from_the_rights_of_the_row_says_so(self):
+        """The reasons are facts. Where the rule weighs them its own way, it is named."""
+        more, anyway = "the rule asks for more", "the rule opens it all the same"
+        public_chat = Conversation.objects.create(
+            title="Chat", creator=self.owner, is_public=True, conversation_type="chat"
+        )
+        deleted_chat = Conversation.objects.create(
+            title="Gone", creator=self.owner, deleted_at=timezone.now()
+        )
+        agent = self.rows["agents.agentconfiguration"]
+        self.assertIn(anyway, self.reasons(self.colleague, agent))
+        self.assertNotIn(anyway, self.reasons(self.owner, agent))
+        type(agent).objects.filter(pk=agent.pk).update(is_active=False)
+        report = self.rows["research.researchreport"]
+        for user, row in (
+            (AnonymousUser(), public_chat),
+            (self.owner, deleted_chat),
+            (self.owner, agent),
+            (self.colleague, report),
+        ):
+            with self.subTest(row=row):
+                explanation = explain_access(user, row, P.READ)
+                self.assertFalse(explanation.allowed)
+                self.assertIn(more, " / ".join(explanation.reasons))
 
     def test_the_parents_are_explained_too(self):
         note = self.former_rows["annotations.note"]
@@ -486,7 +712,7 @@ class ExplainAccessTests(PolicyCase):
         out = StringIO()
         arguments = ["corpuses.Corpus", str(self.corpus.pk), "update"]
         call_command("explain_access", "anonymous", *arguments, stdout=out)
-        self.assertIn("visitors", out.getvalue())
+        self.assertIn("may a visitor UPDATE", out.getvalue())
         content_type = ContentType.objects.get_for_model(Corpus)
         for wrong in (
             ["nobody-here", *arguments],
