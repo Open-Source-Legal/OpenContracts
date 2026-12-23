@@ -8,6 +8,7 @@ from opencontractserver.annotations.models import (
     Annotation,
     AnnotationLabel,
     Relationship,
+    StructuralAnnotationSet,
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
@@ -131,6 +132,41 @@ class DocumentViewTests(QueryCounter):
         for user in (self.owner, self.reader):
             with self.subTest(user=user.username):
                 self.assert_reviews(self.open(document, user)[0]["allAnnotations"])
+
+    def test_a_review_that_the_viewer_may_not_read_is_neither_listed_nor_counted(self):
+        """Parser output is shared by all copies of a file, its reviews are not."""
+        document = self.document(0)
+        document.structural_annotation_set = StructuralAnnotationSet.objects.create(
+            content_hash="shared", creator=self.owner
+        )
+        document.save()
+        heading = Annotation.objects.create(
+            structural_set=document.structural_annotation_set,
+            structural=True,
+            annotation_label=self.label,
+            raw_text="heading",
+            creator=self.owner,
+            json={},
+        )
+        for is_public in (False, True):
+            UserFeedback.objects.create(
+                commented_annotation=heading,
+                creator=self.owner,
+                approved=True,
+                comment="public" if is_public else "private",
+                is_public=is_public,
+            )
+
+        for user, expected in ((self.owner, 2), (self.reader, 1)):
+            with self.subTest(user=user.username):
+                (row,) = self.open(document, user)[0]["allAnnotations"]
+                self.assertEqual(row["rawText"], "heading")
+                self.assertEqual(row["feedbackCount"], expected)
+                self.assertEqual(row["userFeedback"]["totalCount"], expected)
+                self.assertEqual(
+                    [edge["node"]["comment"] for edge in row["userFeedback"]["edges"]],
+                    ["public"],
+                )
 
     def test_each_relationship_keeps_its_own_ends(self):
         document = self.document(3)

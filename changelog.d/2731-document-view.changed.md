@@ -5,4 +5,5 @@
   that the document services have loaded instead of querying them again. A
   document with 10 annotations and 8 relationships takes 46 queries instead of
   108, and the number no longer grows with the document. `feedbackCount` now
-  counts the same rows that `userFeedback` lists.
+  counts the rows that `userFeedback` lists. It used to include reviews that
+  the viewer may not read, so some viewers see a lower number.
