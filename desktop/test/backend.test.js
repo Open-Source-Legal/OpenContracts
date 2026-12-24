@@ -83,7 +83,7 @@ test("backend environment selects the lite profile and the app's own Python", ()
   }
   assert.equal(env.PYTHONNOUSERSITE, "1");
   assert.equal(env.NLTK_DATA, path.join("/models", "nltk"));
-  assert.equal(env.LOCAL_EMBEDDER_CACHE_DIR, path.join("/models", "embedder"));
+  assert.equal(env.LOCAL_EMBEDDER_BUNDLED_DIR, path.join("/models", "embedder"));
   const fromCheckout = backend.backendEnv({
     dataDir: "/data",
     credentials: { username: "admin", email: "a@b", password: "pw" },
@@ -170,6 +170,38 @@ test("the log of the previous run is kept", async () => {
   }
   assert.equal(fs.readFileSync(logFile, "utf8").trim(), "exit 4");
   assert.equal(fs.readFileSync(`${logFile}.previous`, "utf8").trim(), "exit 3");
+});
+
+test("a log that cannot be replaced or written does not stop the app", async () => {
+  const start = async (logFile) => {
+    const dataDir = tempDir();
+    const { child } = await backend.startBackend({
+      ...fakeBackend(tempDir(), `console.log("started");${SERVE_HEALTH}`),
+      dataDir,
+      logFile,
+    });
+    await backend.stopBackend(child);
+  };
+  // As when another program has the log open on Windows: it cannot be renamed.
+  const logFile = path.join(tempDir(), "backend.log");
+  fs.writeFileSync(logFile, "previous run\n");
+  fs.mkdirSync(path.join(`${logFile}.previous`, "in-the-way"), { recursive: true });
+  await start(logFile);
+  assert.equal(fs.readFileSync(logFile, "utf8"), "previous run\nstarted\n");
+  // And when it cannot even be opened.
+  await start(path.join(tempDir(), "missing", "backend.log"));
+});
+
+test("embedding models can be chosen and downloaded in a packaged app", () => {
+  const env = backend.backendEnv({
+    dataDir: "/data",
+    modelsDir: "/models",
+    credentials: { username: "admin", email: "a@b", password: "pw" },
+    baseEnv: { LOCAL_EMBEDDER_CACHE_DIR: "/mine", LOCAL_EMBEDDER_MODEL: "another/model" },
+  });
+  assert.equal(env.LOCAL_EMBEDDER_CACHE_DIR, "/mine");
+  assert.equal(env.LOCAL_EMBEDDER_MODEL, "another/model");
+  assert.equal("HF_HUB_OFFLINE" in env, false);
 });
 
 test("startBackend reports a backend that dies on startup", async () => {

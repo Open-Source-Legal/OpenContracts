@@ -28,10 +28,10 @@ test("the help menu runs the shell's actions", () => {
     openLog: record("openLog"),
     openLink: record("openLink"),
   }).at(-1).submenu;
-  for (const item of help) item.click?.();
+  for (const item of help) item.click?.(item, "focused window");
   assert.deepEqual(calls, [
     ["openLink", DOCUMENTATION_URL],
-    ["signInAgain", undefined],
+    ["signInAgain", "focused window"],
     ["openDataFolder", undefined],
     ["openLog", undefined],
   ]);

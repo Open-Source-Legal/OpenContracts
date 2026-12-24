@@ -18,7 +18,7 @@ import pdf2image
 from django.test import SimpleTestCase
 from PIL import Image
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import RectangleObject
+from pypdf.generic import NameObject, RectangleObject
 from reportlab.pdfgen import canvas
 
 from opencontractserver.lite import pdf_rendering
@@ -92,6 +92,27 @@ class PdfiumRenderingTests(SimpleTestCase):
         (image,) = convert_from_bytes(cropped, dpi=_DPI)
         self.assertEqual(image.size, _PAGE)
         self.assertEqual(_mark(image), (100, 100, 150, 150))
+
+    def test_a_page_that_inherits_its_size_is_drawn_whole(self):
+        """PDFium reports US Letter for a media box on the parent node."""
+
+        def inherit(page, **boxes):
+            del page["/MediaBox"]
+            for name, box in boxes.items():
+                page["/Parent"].get_object()[NameObject(f"/{name}")] = RectangleObject(
+                    box
+                )
+
+        whole = (0, 0, *_PAGE)
+        for boxes in (
+            {"MediaBox": whole},
+            {"MediaBox": whole, "CropBox": (50, 50, 400, 780)},
+        ):
+            with self.subTest(boxes=boxes):
+                pdf = _edit(_pdf(), lambda page: inherit(page, **boxes))
+                (image,) = convert_from_bytes(pdf, dpi=_DPI)
+                self.assertEqual(image.size, _PAGE)
+                self.assertEqual(_mark(image), (100, 100, 150, 150))
 
     def test_a_rotated_page_is_drawn_as_it_is_read(self):
         (image,) = convert_from_bytes(_edit(_pdf(), lambda p: p.rotate(90)), dpi=_DPI)

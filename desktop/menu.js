@@ -18,9 +18,10 @@ function menuTemplate({ platform, signInAgain, openDataFolder, openLog, openLink
       submenu: [
         { label: "Documentation", click: () => openLink(DOCUMENTATION_URL) },
         { type: "separator" },
-        { label: "Sign In Again", click: signInAgain },
-        { label: "Open Data Folder", click: openDataFolder },
-        { label: "Open Log File", click: openLog },
+        // Electron passes the focused window as the second argument.
+        { label: "Sign In Again", click: (_item, window) => signInAgain(window) },
+        { label: "Open Data Folder", click: () => openDataFolder() },
+        { label: "Open Log File", click: () => openLog() },
       ],
     },
   ];

@@ -153,6 +153,7 @@ exactly as in the standard stack and need its API key.
 | `LITE_WORKER_CONCURRENCY` | `2` | Worker threads |
 | `LITE_EMBEDDER` | `LocalOnnxEmbedder` | Embedder class path |
 | `LOCAL_EMBEDDER_CACHE_DIR` | `<data dir>/models` | Embedding model files |
+| `LOCAL_EMBEDDER_BUNDLED_DIR` | unset | Read-only folder with the default embedding model, used without a download (the desktop app sets it) |
 | `WARP_FE_WORKERS` | `1` | Warp-Ingest page-rendering processes |
 | `DJANGO_SECRET_KEY` | generated into the data directory | Signing and secret encryption |
 | `DJANGO_SUPERUSER_USERNAME` / `_PASSWORD` (`_EMAIL` optional) | unset | Administrator to create while there is none |

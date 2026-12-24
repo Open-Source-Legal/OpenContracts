@@ -15,6 +15,12 @@ const { menuTemplate } = require("./menu");
 const { signIn } = require("./session");
 
 const WINDOW = { width: 1440, height: 900, minWidth: 960, minHeight: 640 };
+const WEB_PREFERENCES = {
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  preload: path.join(__dirname, "preload.js"),
+};
 const INK = "#1f2328";
 const MUTED = "#6b7280";
 
@@ -86,6 +92,8 @@ app.on("web-contents-created", (_event, contents) => {
   });
   contents.setWindowOpenHandler(({ url }) => ({
     action: openElsewhere(url) ? "deny" : "allow",
+    // Not inherited: without the preload script the window could never sign in.
+    overrideBrowserWindowOptions: { webPreferences: WEB_PREFERENCES },
   }));
 });
 
@@ -98,13 +106,25 @@ ipcMain.on("take-session", (event) => {
 /** Open the app signed in, or its login page when the account does not work. */
 async function openSignedIn(window) {
   session = await signIn({ url: backendUrl, credentials: backendCredentials });
+  if (window.isDestroyed()) return; // closed in the meantime
   await window.loadURL(session ? backendUrl : `${backendUrl}/login`);
 }
 
-function setMenu(window) {
+/** Sign in again in the window the menu was used from; links can open more. */
+async function signInAgain(window) {
+  if (!backendUrl || !window || window.isDestroyed()) return;
+  try {
+    await openSignedIn(window);
+  } catch (error) {
+    // The page went elsewhere, or the window closed, while it was loading.
+    console.warn(`Could not sign in again: ${error.message}`);
+  }
+}
+
+function setMenu() {
   const template = menuTemplate({
     platform: process.platform,
-    signInAgain: () => backendUrl && openSignedIn(window),
+    signInAgain,
     openDataFolder: () => shell.openPath(config().dataDir),
     openLog: () => shell.openPath(config().logFile),
     openLink: (url) => shell.openExternal(url),
@@ -117,14 +137,9 @@ async function launch() {
     ...WINDOW,
     backgroundColor: "#ffffff",
     title: "OpenContracts",
-    webPreferences: {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      preload: path.join(__dirname, "preload.js"),
-    },
+    webPreferences: WEB_PREFERENCES,
   });
-  setMenu(window);
+  setMenu();
   await window.loadURL(STARTING_PAGE);
 
   try {

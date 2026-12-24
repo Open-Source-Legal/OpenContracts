@@ -13,3 +13,7 @@
     has the data folder and the log.
   - On Windows the data is in `%LOCALAPPDATA%`, not in the roaming profile
     (`desktop/main.js`).
+  - **Other embedding models can be used.** The bundled one is read from
+    `LOCAL_EMBEDDER_BUNDLED_DIR` without a download; any other is downloaded into
+    the data folder
+    (`opencontractserver/pipeline/embedders/local_onnx_embedder.py`).

@@ -48,7 +48,9 @@ cannot be undone, so make a backup first.
 | `OC_DESKTOP_PYTHON`, `OC_DESKTOP_BACKEND_DIR` | Another Python or checkout, for development |
 
 Any lite-profile variable (`LITE_EMBEDDER`, `OPENAI_API_KEY`,
-`TELEMETRY_ENABLED`, ...) is passed on to the backend.
+`TELEMETRY_ENABLED`, ...) is passed on to the backend. The default embedding model
+is part of the app; another one (`LOCAL_EMBEDDER_MODEL`) is downloaded into the data
+folder when it is first used.
 
 ## Develop
 

@@ -81,8 +81,7 @@ function backendEnv({ dataDir, frontendDir, modelsDir, credentials, baseEnv = pr
   if (frontendDir) env.OC_LITE_FRONTEND_DIR = frontendDir;
   if (modelsDir) {
     env.NLTK_DATA = path.join(modelsDir, "nltk");
-    env.LOCAL_EMBEDDER_CACHE_DIR = path.join(modelsDir, "embedder");
-    env.HF_HUB_OFFLINE = "1";
+    env.LOCAL_EMBEDDER_BUNDLED_DIR = path.join(modelsDir, "embedder");
   }
   // Inherited from a developer shell, these would break or redirect the backend.
   for (const name of ["DATABASE_URL", "OC_LITE_DATABASE", "PYTHONHOME", "PYTHONPATH"]) delete env[name];
@@ -134,10 +133,23 @@ async function waitForHealth(
   throw new Error(`The OpenContracts backend did not start within ${timeoutMs / 1000}s.`);
 }
 
-/** Start a new log and keep the previous one: it explains a crash. */
+/**
+ * Start a new log and keep the previous one: it explains a crash. On Windows
+ * another program can lock the file. The app then goes on with the old log, or
+ * without one ("ignore"), rather than not start.
+ */
 function openLog(logFile) {
-  if (fs.existsSync(logFile)) fs.renameSync(logFile, `${logFile}.previous`);
-  return fs.openSync(logFile, "a");
+  try {
+    if (fs.existsSync(logFile)) fs.renameSync(logFile, `${logFile}.previous`);
+  } catch (error) {
+    console.warn(`Could not start a new log: ${error.message}`);
+  }
+  try {
+    return fs.openSync(logFile, "a");
+  } catch (error) {
+    console.warn(`Running without a log: ${error.message}`);
+    return "ignore";
+  }
 }
 
 /**
@@ -165,7 +177,7 @@ async function startBackend({
     stdio: ["pipe", log, log],
     windowsHide: true,
   });
-  fs.closeSync(log); // the child has its own copy
+  if (log !== "ignore") fs.closeSync(log); // the child has its own copy
   // Writing to or closing the pipe of a process that just died is not news.
   child.stdin.on("error", () => {});
   let exited = false;

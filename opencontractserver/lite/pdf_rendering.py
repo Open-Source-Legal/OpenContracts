@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 _DEFAULT_DPI = 200  # pdf2image's
 _POINTS_PER_INCH = 72
 _PNG_COMPRESSION = 1  # the files are read back at once
+# Larger than any page (PDF allows 14,400 points), on every side of the origin.
+_BEYOND_ANY_PAGE = 100_000
 
 
 def convert_from_bytes(
@@ -99,7 +101,15 @@ def _render_pages(options: argparse.Namespace) -> None:
             with closing(pdf[number - 1]) as page:
                 # The whole page, as Poppler draws it and as PAWLs measures it. PDFium
                 # draws the crop box, which would shift every redaction on the page.
-                page.set_cropbox(*page.get_mediabox())
+                # It limits the crop box to the media box itself. get_mediabox()
+                # cannot be used: it reports US Letter for a page that inherits its
+                # media box.
+                page.set_cropbox(
+                    -_BEYOND_ANY_PAGE,
+                    -_BEYOND_ANY_PAGE,
+                    _BEYOND_ANY_PAGE,
+                    _BEYOND_ANY_PAGE,
+                )
                 page_width, page_height = page.get_size()
                 scale = options.dpi / _POINTS_PER_INCH
                 if options.width or options.height:

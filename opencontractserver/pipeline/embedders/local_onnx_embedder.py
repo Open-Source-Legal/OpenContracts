@@ -6,7 +6,9 @@ Runtime (CPU, no PyTorch), so semantic search works with no sidecar container.
 
 ``fastembed`` is an optional dependency (``requirements/lite.txt``), imported on
 first use. The model is downloaded once into ``LOCAL_EMBEDDER_CACHE_DIR``; bake
-that directory into an image (or ship it with a desktop build) to run offline.
+that directory into an image to run offline. A desktop build ships the default
+model in a read-only ``LOCAL_EMBEDDER_BUNDLED_DIR`` instead, so that another model
+can still be downloaded.
 """
 
 from __future__ import annotations
@@ -43,9 +45,18 @@ def _load_model(model_name: str) -> Any:
         if model_name not in _models:
             from fastembed import TextEmbedding
 
-            cache_dir = getattr(django_settings, "LOCAL_EMBEDDER_CACHE_DIR", None)
+            bundled_dir = getattr(django_settings, "LOCAL_EMBEDDER_BUNDLED_DIR", None)
+            options: dict[str, Any]
+            if bundled_dir and model_name == LOCAL_ONNX_EMBEDDER_MODEL:
+                options = {"cache_dir": bundled_dir, "local_files_only": True}
+            else:
+                options = {
+                    "cache_dir": getattr(
+                        django_settings, "LOCAL_EMBEDDER_CACHE_DIR", None
+                    )
+                }
             logger.info("Loading local embedding model %s", model_name)
-            _models[model_name] = TextEmbedding(model_name, cache_dir=cache_dir)
+            _models[model_name] = TextEmbedding(model_name, **options)
         return _models[model_name]
 
 
