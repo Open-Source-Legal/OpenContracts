@@ -24,6 +24,8 @@ async function signIn({ url, credentials }) {
   try {
     const response = await fetch(`${url}/graphql/`, {
       method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(30_000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         query: TOKEN_MUTATION,

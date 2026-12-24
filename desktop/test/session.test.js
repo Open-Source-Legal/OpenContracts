@@ -45,6 +45,16 @@ test("signIn returns the session the frontend restores on load", async () => {
   });
 });
 
+test("signIn refuses redirects and bounds the wait for the backend", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("backend unavailable");
+  });
+  assert.equal(await signIn({ url: "http://localhost", credentials }), null);
+  const options = fetch.mock.calls[0].arguments[1];
+  assert.equal(options.redirect, "error");
+  assert.ok(options.signal instanceof AbortSignal);
+});
+
 test("signIn gives up quietly when the account no longer works", async () => {
   const refused = JSON.stringify({ errors: [{ message: "no" }], data: { tokenAuth: null } });
   for (const answer of [refused, "<html>not json</html>"]) {

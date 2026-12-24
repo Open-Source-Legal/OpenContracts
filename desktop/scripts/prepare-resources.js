@@ -5,7 +5,7 @@
  *
  *   python/   a relocatable Python with requirements/lite.txt installed
  *   models/   the embedding model and NLTK data, so the app works offline
- *   backend/  manage.py, config/ and opencontractserver/, without ignored files
+ *   backend/  manage.py, config/ and opencontractserver/, tracked files only
  *
  * electron-builder.yml copies them, and the frontend build, into the app. Needs
  * `uv` and `git`. Builds for the machine it runs on: the wheels are native.
@@ -124,16 +124,17 @@ function downloadModels(python) {
   });
 }
 
-function copyBackend() {
+function trackedBackendFiles(repository) {
   const listed = execFileSync(
     "git",
-    [
-      ...["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"],
-      ...BACKEND_SOURCES,
-    ],
-    { cwd: REPOSITORY, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
+    ["ls-files", "-z", "--cached", "--", ...BACKEND_SOURCES],
+    { cwd: repository, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
   );
-  for (const file of backendFiles(listed.split("\0").filter(Boolean))) {
+  return backendFiles(listed.split("\0").filter(Boolean));
+}
+
+function copyBackend() {
+  for (const file of trackedBackendFiles(REPOSITORY)) {
     const target = staged("backend", file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.join(REPOSITORY, file), target);
@@ -190,4 +191,5 @@ module.exports = {
   removeLongCompiledPaths,
   removePackageTests,
   standardLibrary,
+  trackedBackendFiles,
 };

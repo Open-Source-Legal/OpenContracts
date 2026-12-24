@@ -67,6 +67,7 @@ test("backend environment selects the lite profile and the app's own Python", ()
     modelsDir: "/models",
     baseEnv: {
       PATH: "/bin",
+      OC_LITE_DATABASE: "/another/workspace.sqlite3",
       DATABASE_URL: "postgres://elsewhere",
       PYTHONHOME: "/usr",
       PYTHONPATH: "/home/me/lib",
@@ -77,7 +78,7 @@ test("backend environment selects the lite profile and the app's own Python", ()
   assert.equal(env.OC_LITE_FRONTEND_DIR, "/frontend");
   assert.equal(env.DJANGO_SUPERUSER_PASSWORD, "pw");
   assert.equal(env.PATH, "/bin");
-  for (const inherited of ["DATABASE_URL", "PYTHONHOME", "PYTHONPATH"]) {
+  for (const inherited of ["DATABASE_URL", "OC_LITE_DATABASE", "PYTHONHOME", "PYTHONPATH"]) {
     assert.equal(inherited in env, false, inherited);
   }
   assert.equal(env.PYTHONNOUSERSITE, "1");

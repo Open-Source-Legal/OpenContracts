@@ -103,3 +103,9 @@ screenshots/
 
 # The Electron desktop app is not part of any image
 desktop/
+
+# Other checkouts can contain their own staged desktop runtimes and installers.
+.worktrees/
+.lite-ci-data/
+build/
+dist/

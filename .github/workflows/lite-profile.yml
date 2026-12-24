@@ -83,9 +83,7 @@ jobs:
           pytest --ds=config.settings.lite -p no:cacheprovider -n 4 --dist loadscope --timeout=600 \
             opencontractserver/tests/lite \
             opencontractserver/tests/test_db_portability.py \
-            opencontractserver/tests/test_lite_components.py \
-            opencontractserver/tests/test_lite_bootstrap.py \
-            opencontractserver/tests/test_lite_recovery.py \
+            opencontractserver/tests/test_lite_*.py \
             opencontractserver/tests/research \
             opencontractserver/tests/test_embedding_search.py \
             opencontractserver/tests/test_embedding_manager.py \

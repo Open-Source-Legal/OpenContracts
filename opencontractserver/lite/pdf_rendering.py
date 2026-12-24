@@ -17,6 +17,7 @@ import argparse
 import subprocess
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -91,28 +92,30 @@ def _render_pages(options: argparse.Namespace) -> None:
     """Write one PNG per page of the PDF on standard input."""
     import pypdfium2
 
-    pdf = pypdfium2.PdfDocument(sys.stdin.buffer.read())
-    pdf.init_forms()  # draw the values of filled-in form fields
-    last_page = min(options.last_page or len(pdf), len(pdf))
-    for number in range(options.first_page, last_page + 1):
-        page = pdf[number - 1]
-        # The whole page, as Poppler draws it and as PAWLs measures it. PDFium
-        # draws the crop box, which would shift every redaction on the page.
-        page.set_cropbox(*page.get_mediabox())
-        page_width, page_height = page.get_size()
-        scale = options.dpi / _POINTS_PER_INCH
-        if options.width or options.height:
-            scale = max(
-                (options.width or 0) / page_width, (options.height or 0) / page_height
-            )
-        image = page.render(scale=scale).to_pil().convert("RGB")
-        exact = (options.width or image.width, options.height or image.height)
-        if image.size != exact:
-            image = image.resize(exact)
-        image.save(
-            Path(options.folder) / f"{number:08d}.png",
-            compress_level=_PNG_COMPRESSION,
-        )
+    with pypdfium2.PdfDocument(sys.stdin.buffer.read()) as pdf:
+        pdf.init_forms()  # draw the values of filled-in form fields
+        last_page = min(options.last_page or len(pdf), len(pdf))
+        for number in range(options.first_page, last_page + 1):
+            with closing(pdf[number - 1]) as page:
+                # The whole page, as Poppler draws it and as PAWLs measures it. PDFium
+                # draws the crop box, which would shift every redaction on the page.
+                page.set_cropbox(*page.get_mediabox())
+                page_width, page_height = page.get_size()
+                scale = options.dpi / _POINTS_PER_INCH
+                if options.width or options.height:
+                    scale = max(
+                        (options.width or 0) / page_width,
+                        (options.height or 0) / page_height,
+                    )
+                with closing(page.render(scale=scale)) as bitmap:
+                    image = bitmap.to_pil().convert("RGB")
+                exact = (options.width or image.width, options.height or image.height)
+                if image.size != exact:
+                    image = image.resize(exact)
+                image.save(
+                    Path(options.folder) / f"{number:08d}.png",
+                    compress_level=_PNG_COMPRESSION,
+                )
 
 
 def main() -> None:

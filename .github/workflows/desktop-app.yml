@@ -21,6 +21,7 @@ on:
       - "desktop/**"
       - "requirements/base.txt"
       - "requirements/lite.txt"
+      - "requirements/postprocessors/redact.txt"
       - "config/settings/lite.py"
       - "opencontractserver/lite/**"
       - "frontend/src/utils/localAuthSession.ts"

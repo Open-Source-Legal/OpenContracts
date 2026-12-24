@@ -94,6 +94,14 @@ screenshots/
 
 # The lite run profile's runtime state (SQLite database, media, secret key)
 lite_data/
+compose/lite/
+lite.yml
 
 # The Electron desktop app is not part of any image
 desktop/
+
+# Other checkouts can contain their own staged desktop runtimes and installers.
+.worktrees/
+.lite-ci-data/
+build/
+dist/

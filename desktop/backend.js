@@ -85,7 +85,7 @@ function backendEnv({ dataDir, frontendDir, modelsDir, credentials, baseEnv = pr
     env.HF_HUB_OFFLINE = "1";
   }
   // Inherited from a developer shell, these would break or redirect the backend.
-  for (const name of ["DATABASE_URL", "PYTHONHOME", "PYTHONPATH"]) delete env[name];
+  for (const name of ["DATABASE_URL", "OC_LITE_DATABASE", "PYTHONHOME", "PYTHONPATH"]) delete env[name];
   return env;
 }
 

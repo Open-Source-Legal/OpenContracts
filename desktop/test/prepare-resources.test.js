@@ -1,6 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -51,4 +52,12 @@ test("compiled files that Windows could not open are removed", () => {
   assert.equal(fs.existsSync(path.join(root, `${long}.pyc`)), false);
   assert.equal(fs.existsSync(path.join(root, `${long}.py`)), true);
   assert.equal(fs.existsSync(path.join(root, "package/short.pyc")), true);
+});
+
+test("local files outside the Git index stay out of the installer", (t) => {
+  const root = folderWith("manage.py", "config/local.json", "opencontractserver/notes.txt");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "-q"], { cwd: root });
+  execFileSync("git", ["add", "manage.py"], { cwd: root });
+  assert.deepEqual(resources.trackedBackendFiles(root), ["manage.py"]);
 });

@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.19
 # Pin to a specific patch (not the floating 3.12 alias) so rebuilds on
 # different dates do not silently pick up a new CPython point release that
 # could change runtime behaviour. Bump deliberately when upstream ships a
@@ -46,7 +47,7 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy the entire requirements directory for recursive building
-COPY ./requirements ./requirements
+COPY --exclude=lite.txt --exclude=local.txt ./requirements ./requirements
 
 RUN pip install --upgrade pip
 
@@ -158,8 +159,15 @@ RUN sed -i 's/\r$//g' /start-celerybeat && chmod +x /start-celerybeat
 COPY ./compose/production/django/celery/flower/start /start-flower
 RUN sed -i 's/\r$//g' /start-flower && chmod +x /start-flower
 
-# Copy the full application code
-COPY --chown=django:django . ${APP_HOME}
+# Keep local build inputs out of the cloud runtime. Local Django and lite
+# builds still need their own settings, dependencies and entrypoints.
+COPY --chown=django:django \
+    --exclude=compose/local --exclude=local*.yml \
+    --exclude=requirements/local.txt --exclude=requirements/lite.txt \
+    --exclude=config/settings/lite.py --exclude=opencontractserver/lite \
+    --exclude=opencontractserver/constants/lite.py \
+    --exclude=opencontractserver/tests/lite --exclude=opencontractserver/tests/test_lite_*.py \
+    . ${APP_HOME}
 
 RUN chown django:django ${APP_HOME}
 
