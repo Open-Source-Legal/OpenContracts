@@ -54,7 +54,7 @@
     "fuse.js": "^7.5.0",
     "graphql": "^16.15.0",
     "history": "^5.3.0",
-    "jotai": "^3.0.1",
+    "jotai": "^3.1.0",
     "jotai-apollo": "^0.2.1",
     "leaflet": "^1.9.4",
     "leaflet.markercluster": "^2.0.0",

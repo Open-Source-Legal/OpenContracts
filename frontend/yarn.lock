@@ -4400,10 +4400,10 @@ jotai-apollo@^0.2.1:
   resolved "https://registry.yarnpkg.com/jotai-apollo/-/jotai-apollo-0.2.1.tgz#50e5c6a2b99ca1cfe5f67cdeabc6f0c6a0076f1d"
   integrity sha512-iUYmMCG1ootEZ21UD41kMQ2emI4FzJ3MQQN6cYHySIc4aDbTnUPIpsEu4svjdmKGmg0rybZuwc9oGGm5zW0Dhg==
 
-jotai@^3.0.1:
-  version "3.0.1"
-  resolved "https://registry.yarnpkg.com/jotai/-/jotai-3.0.1.tgz#41dccd9fb2cae4a4a467acf2866194002b38ad10"
-  integrity sha512-6tS7wY9otdiNp26Wqb/1ds3OuVJVoV+tJlN4hpLrYmfFf/t9bauVt+zKBNSpS5qSl5h6GieVQ+OknVraZX+udQ==
+jotai@^3.0.1, jotai@^3.1.0:
+  version "3.1.0"
+  resolved "https://registry.yarnpkg.com/jotai/-/jotai-3.1.0.tgz#e6b52a458c48fad449663ed81ea44c9f51af615f"
+  integrity sha512-WF8XycAynX1HqDuJuyG8RVqN/oXhXB6ZAbBXkvFt32zlpdlUMZT7I2jRbDqCOP42QCYmuBUiCfpWGl39o1sTfg==
 
 "js-tokens@^3.0.0 || ^4.0.0", js-tokens@^4.0.0:
   version "4.0.0"
