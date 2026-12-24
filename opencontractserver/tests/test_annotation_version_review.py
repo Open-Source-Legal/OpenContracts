@@ -198,6 +198,61 @@ class AnnotationVersionReviewTests(TestCase):
                     )
                 )
 
+    def test_selection_that_always_was_part_of_a_term_still_carries(self):
+        """Only a term that changed around the selection needs a person."""
+        for number, (raw, clause, revised, decision) in enumerate(
+            [
+                ("Tenant", "The Tenants shall pay.", "The Tenants shall pay.", "AUTO"),
+                ("30", "Due on the 30th.", "Due on the 30th.", "AUTO"),
+                ("$1,000", "Pay $1,000.00 now.", "Pay $1,000.00 now.", "AUTO"),
+                ("$1,000", "Pay $1,000.00 now.", "Pay $1,000.50 now.", "STALE"),
+                ("30", "Within 130 days.", "Within 1130 days.", "STALE"),
+                (
+                    "Tenant",
+                    "The Tenants shall pay.",
+                    "The TenantCo shall pay.",
+                    "STALE",
+                ),
+                ("Tenant", "The Tenant shall pay.", "The Tenants shall pay.", "STALE"),
+            ]
+        ):
+            with self.subTest(raw=raw, clause=clause, revised=revised):
+                path = f"/partial-{number}.txt"
+                original = self.annotate(
+                    raw, clause.index(raw), document=self.upload(clause, path=path)
+                )
+                Review.carry_version(self.upload("New. " + revised, path=path))
+                carried = AnnotationVersionDecision.objects.get(annotation=original)
+                self.assertEqual(carried.decision, decision)
+
+    def test_partial_selection_is_compared_with_the_version_it_was_made_on(self):
+        """A row still waiting on v2 is matched against v1, where it was selected."""
+        path = "/waiting.txt"
+        clause = "The Tenants shall pay."
+        original = self.annotate(
+            "Tenant", clause.index("Tenant"), document=self.upload(clause, path=path)
+        )
+        Review.carry_version(self.upload("Nothing here.", path=path))
+        Review.carry_version(self.upload("New. " + clause, path=path))
+        carried = AnnotationVersionDecision.objects.get(annotation=original)
+        self.assertEqual(carried.decision, "AUTO")
+
+    def test_partial_selection_without_usable_offsets(self):
+        """Offsets that do not point at the text are ignored; a single occurrence
+        in the original still shows what the selection was part of."""
+        for clause, carries in [
+            ("The Tenants shall pay.", True),
+            ("The Tenants and Tenants shall pay.", False),
+        ]:
+            with self.subTest(clause=clause):
+                original = self.annotate(
+                    "Tenant", 0, document=self.upload(clause, path=f"/{carries}.txt")
+                )
+                proposal = Review.propose(
+                    original, self.v2, loaded=("All Tenants pay.", None, SPAN_LABEL)
+                )
+                self.assertEqual(proposal is not None, carries)
+
     def test_repeated_text_is_never_auto_placed(self):
         ambiguous = self.upload("Pay promptly. Pay promptly.", path="/ambiguous.txt")
         self.assertIsNone(Review.propose(self.pay, ambiguous))

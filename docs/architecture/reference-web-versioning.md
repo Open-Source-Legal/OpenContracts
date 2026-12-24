@@ -81,7 +81,7 @@ corpus of the new version, every human annotation on the parent gets one
 
 | `decision` | Set by | Meaning |
 |---|---|---|
-| `AUTO` | system | Unique exact text match of whole terms; `successor` created, unreviewed |
+| `AUTO` | system | Unique exact text match of the same terms; `successor` created, unreviewed |
 | `STALE` | system | No match, several, or one inside a longer term; no successor, needs placement |
 | `REAPPROVED` | reviewer | Successor confirmed unchanged |
 | `CORRECTED` | reviewer | Successor re-placed or relabelled |
@@ -94,7 +94,8 @@ the original author as `creator`; the reviewer is recorded on the decision.
 rows (`human_annotations`). TXT offsets and PDF tokens use the shared
 `span_projection` helpers; repeated text is never auto-placed. Neither is text
 that now sits inside a longer number, name or section number ("30 days" in
-"130 days"). Scripts written without spaces between words have no such boundary
+"130 days"), unless the original selection already was that same part of the
+term ("Tenant" in an unchanged "Tenants"). Scripts written without spaces between words have no such boundary
 for letters, so there only numbers are checked (`version_review.py::_splits_term`).
 
 **Multi-hop.** A v3 upload carries v2's human annotations, including v2

@@ -79,6 +79,17 @@ def _splits_term(text: str, offset: int) -> bool:
     )
 
 
+def _cut_off(text: str, start: int, end: int) -> tuple[str, str]:
+    """What ``text[start:end]`` leaves of the terms at its edges: ``("", "s")``
+    for "Tenant" in "Tenants", ``("", "")`` if it consists of whole terms."""
+    before, after = start, end
+    while _splits_term(text, before):
+        before -= 1
+    while _splits_term(text, after):
+        after += 1
+    return text[before:start], text[end:after]
+
+
 class AnnotationVersionReviewService(BaseService):
     @staticmethod
     def human_annotations(queryset):
@@ -129,8 +140,28 @@ class AnnotationVersionReviewService(BaseService):
             return "", None, None
 
     @classmethod
-    def propose(cls, annotation, document, *, loaded=None):
-        """An exact, unique match of whole terms is a suggestion; else place by hand."""
+    def _originally_cut_off(cls, annotation, needle, originals):
+        """``_cut_off`` where the annotation was made, or ``None`` if not found.
+
+        ``originals`` caches the folded text per document.
+        """
+        key = annotation.document_id
+        if key not in originals:
+            text, _layer, _type = cls._load_placement_source(annotation.document)
+            originals[key] = fold_lookalikes(text)
+        text = originals[key]
+        start = annotation.json.get("start") if annotation.json else None
+        if type(start) is not int or not text.startswith(needle, start):
+            # PDF selections have no offsets, but may still be unambiguous.
+            start = text.find(needle)
+            if start < 0 or text.find(needle, start + 1) >= 0:
+                return None
+        return _cut_off(text, start, start + len(needle))
+
+    @classmethod
+    def propose(cls, annotation, document, *, loaded=None, originals=None):
+        """An exact, unique match of the same terms is a suggestion; else place
+        by hand. Pass one ``originals`` dict to reuse loaded original texts."""
         if annotation.annotation_type == DOC_TYPE_LABEL:
             return dict(
                 json={},
@@ -151,7 +182,12 @@ class AnnotationVersionReviewService(BaseService):
         if start < 0 or search_text.find(needle, start + 1) >= 0:
             return None
         end = start + len(raw)
-        if _splits_term(search_text, start) or _splits_term(search_text, end):
+        # A person may select part of a term, so what matters is that the rest of
+        # it is still the same.
+        cut_off = _cut_off(search_text, start, end)
+        if any(cut_off) and cut_off != cls._originally_cut_off(
+            annotation, needle, {} if originals is None else originals
+        ):
             return None
         raw = text[start:end]
         if layer is None:
@@ -345,6 +381,7 @@ class AnnotationVersionReviewService(BaseService):
         if not document.parent_id or document.backend_lock:
             return
         loaded = cls._load_placement_source(document)
+        originals: dict[int, str] = {}
         corpus_ids = (
             DocumentPath.objects.filter(document=document, is_deleted=False)
             .values_list("corpus_id", flat=True)
@@ -368,7 +405,9 @@ class AnnotationVersionReviewService(BaseService):
                 *(AnnotationVersionDecision(annotation=a) for a in fresh),
             ]:
                 annotation = decision.annotation
-                proposal = cls.propose(annotation, document, loaded=loaded)
+                proposal = cls.propose(
+                    annotation, document, loaded=loaded, originals=originals
+                )
                 decision.target_document = document
                 decision.decision = Decision.AUTO if proposal else Decision.STALE
                 if proposal:
