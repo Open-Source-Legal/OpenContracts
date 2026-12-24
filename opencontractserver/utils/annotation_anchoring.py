@@ -9,6 +9,7 @@ dropped and recorded in the returned report. Pure: no DB, no IO.
 
 from __future__ import annotations
 
+import re
 from difflib import SequenceMatcher
 from typing import cast
 
@@ -67,6 +68,13 @@ def _passthrough_annotation_metadata(ann: dict) -> dict:
     return out
 
 
+def _numeric_terms(text: str) -> list[str]:
+    """Preserve ordered amounts, section numbers and dates across fuzzy matches."""
+    # PDF tokenization may split punctuation and currency symbols.
+    text = re.sub(r"(?<=\d)\s*([.,/])\s*(?=\d)", r"\1", text)
+    return re.findall(r"\d+(?:[.,/]\d+)*|[%$€£¥]|[+−-](?=\s*\d)", text)
+
+
 def _anchor_pdf_page(
     page_idx: object, bbox: object, raw: str, pawls: list[dict]
 ) -> list[int] | None:
@@ -82,6 +90,7 @@ def _anchor_pdf_page(
     tokens = page.get("tokens", []) or []
     indices: list[int] | None = None
 
+    expected_terms = _numeric_terms(raw)
     if isinstance(bbox, dict):
         cand = select_tokens_in_region(
             cast(PawlsPagePythonType, page),
@@ -90,8 +99,10 @@ def _anchor_pdf_page(
         )
         if cand:
             joined = " ".join((tokens[i].get("text") or "") for i in cand)
-            if SequenceMatcher(None, _norm(joined), _norm(raw)).ratio() >= (
-                ANNOTATION_ANCHOR_TEXT_CONFIRM_RATIO
+            if (
+                _numeric_terms(joined) == expected_terms
+                and SequenceMatcher(None, _norm(joined), _norm(raw)).ratio()
+                >= ANNOTATION_ANCHOR_TEXT_CONFIRM_RATIO
             ):
                 indices = cand
 
@@ -99,7 +110,9 @@ def _anchor_pdf_page(
         texts, original = page_text_tokens(cast(PawlsPagePythonType, page))
         span = match_title_to_tokens(raw, texts, ANNOTATION_ANCHOR_TEXT_FUZZY_THRESHOLD)
         if span is not None:
-            indices = original[span[0] : span[1] + 1]
+            matched = " ".join(texts[span[0] : span[1] + 1])
+            if _numeric_terms(matched) == expected_terms:
+                indices = original[span[0] : span[1] + 1]
 
     return indices or None
 
