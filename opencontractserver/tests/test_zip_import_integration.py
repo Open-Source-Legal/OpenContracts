@@ -1480,6 +1480,45 @@ gamma.pdf,DERIVES_FROM,alpha.pdf,
         )
         self.assertNotEqual(rel.source_document_id, rel.target_document_id)
 
+    def test_unusable_relationship_rows_are_reported(self):
+        """A row that ends before its target creates nothing, so the result has
+        to say so, whether or not other rows in the file are usable."""
+        from opencontractserver.tasks.import_tasks import (
+            import_zip_with_folder_structure,
+        )
+
+        header = b"source_path,relationship_label,target_path,notes\n"
+        for name, rows, created, errors in [
+            ("some", b"a.pdf,Amends,b.pdf\nb.pdf,Amends\n", 1, ["Row 3"]),
+            ("all", b"b.pdf,Amends\na.pdf\n", 0, ["Row 2", "Row 3"]),
+        ]:
+            with self.subTest(name):
+                handle = self._create_temp_file_handle(
+                    self._create_test_zip(
+                        {
+                            f"{name}/a.pdf": self.pdf_bytes,
+                            f"{name}/b.pdf": self.pdf_bytes,
+                            "relationships.csv": header
+                            + rows.replace(b"a.pdf", f"{name}/a.pdf".encode()).replace(
+                                b"b.pdf", f"{name}/b.pdf".encode()
+                            ),
+                        }
+                    )
+                )
+                result = import_zip_with_folder_structure.apply(
+                    kwargs={
+                        "temporary_file_handle_id": handle.id,
+                        "user_id": self.user.id,
+                        "job_id": f"unusable-rows-{name}",
+                        "corpus_id": self.corpus.id,
+                    }
+                ).get()
+                self.assertTrue(result["success"], result["errors"])
+                self.assertEqual(result["relationships_created"], created)
+                self.assertEqual(
+                    [e.split(":")[0] for e in result["relationship_errors"]], errors
+                )
+
     @override_settings(ZIP_MAX_SINGLE_FILE_SIZE_BYTES=500)
     def test_oversized_relationship_file_rejected_not_read_unbounded(self):
         """Regression: relationships.csv previously had no size guard at its
