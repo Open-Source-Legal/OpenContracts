@@ -100,3 +100,31 @@ test("AnnotationMap zoom band selects city pins at high zoom", async ({
   await expect(markers).toHaveCount(1, { timeout: 20000 });
   await expect(markers.first()).toHaveAttribute("alt", /Paris/);
 });
+
+test("AnnotationMap groups nearby pins into a cluster", async ({
+  mount,
+  page,
+}) => {
+  // Two countries a fraction of a degree apart overlap at the country band, so
+  // the cluster layer must collapse them into a single counted icon.
+  await mount(
+    <AnnotationMapTestWrapper
+      pins={[
+        COUNTRY_PIN,
+        {
+          ...COUNTRY_PIN,
+          canonicalName: "Neighbour",
+          lat: COUNTRY_PIN.lat + 0.1,
+        },
+      ]}
+      center={[46.6, 2.2]}
+      zoom={3}
+      height={MAP_TEST_HEIGHT}
+    />
+  );
+
+  const cluster = page.locator(".marker-cluster");
+  await expect(cluster).toHaveText("2", { timeout: 20000 });
+  // Styled by MarkerCluster.Default.css: an unstyled cluster has no fill.
+  await expect(cluster).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+});
