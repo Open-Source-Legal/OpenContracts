@@ -35,6 +35,8 @@ export function ExportItemRow({ onDelete, item }: ExportItemRowProps) {
     completedDate = dCompleted.toLocaleDateString();
   }
 
+  const failed = !item.finished && Boolean(item.errors);
+
   return (
     <Table.Row>
       <Table.Cell>{item.name}</Table.Cell>
@@ -49,7 +51,14 @@ export function ExportItemRow({ onDelete, item }: ExportItemRowProps) {
         )}
       </Table.Cell>
       <Table.Cell align="center">
-        {!item.finished || !item.started ? (
+        {failed ? (
+          <span
+            title={item.errors}
+            style={{ color: OS_LEGAL_COLORS.dangerText }}
+          >
+            Failed
+          </span>
+        ) : !item.finished || !item.started ? (
           <Loader2 size={24} style={{ animation: "spin 1s linear infinite" }} />
         ) : (
           <DateTimeWidget

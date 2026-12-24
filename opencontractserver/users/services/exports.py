@@ -1,10 +1,14 @@
 """Requester and corpus scope for queued export stages."""
 
+import logging
+
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService
 from opencontractserver.users.models import UserExport
+
+logger = logging.getLogger(__name__)
 
 
 class UserExportService(BaseService):
@@ -15,6 +19,28 @@ class UserExportService(BaseService):
         if export.creator is None or not export.creator.is_active:
             raise PermissionError("Export requester is inactive or missing")
         return export
+
+    @staticmethod
+    def record_failure(export_id: int, error: Exception) -> None:
+        """Mark the export as failed and withdraw any file it already has.
+
+        The file is the input of the stage that failed, for example the PDFs
+        that were still to be redacted. Never raises: the caller is about to
+        re-raise ``error``. Loads the row directly, because an export whose
+        requester was disabled has failed too.
+        """
+        try:
+            export = UserExport.objects.get(pk=export_id)
+            file_name, storage = export.file.name, export.file.storage
+            export.file = ""
+            export.errors = str(error) or type(error).__name__
+            export.finished = None
+            export.backend_lock = False
+            export.save()
+            if file_name:
+                storage.delete(file_name)
+        except Exception:
+            logger.exception("Could not record the failure of export %s", export_id)
 
     @classmethod
     def get_corpus_context(

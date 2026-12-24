@@ -49,7 +49,6 @@ from opencontractserver.types.dicts import (
     StructuralAnnotationSetExport,
 )
 from opencontractserver.types.enums import AnnotationFilterMode
-from opencontractserver.users.models import UserExport
 from opencontractserver.users.services.exports import UserExportService
 from opencontractserver.utils.etl import build_document_export, build_label_lookups
 from opencontractserver.utils.export_v2 import (
@@ -500,11 +499,5 @@ def package_corpus_export_v2(
 
     except Exception as e:
         logger.error("Error in V2 export for corpus %s: %s", corpus_pk, e)
-        try:
-            export = UserExport.objects.get(pk=export_id)
-            export.errors = str(e)
-            export.backend_lock = False
-            export.save()
-        except Exception:
-            pass
+        UserExportService.record_failure(export_id, e)
         raise

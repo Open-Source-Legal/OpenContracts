@@ -4,7 +4,8 @@ Tests for fixes introduced during typing graduation of opencontractserver.tasks.
 Covers:
 - ``finalize_export``: streams the ZIP buffer to storage via
   ``django.core.files.File`` (no full-buffer re-copy via ``ContentFile``)
-- ``on_demand_post_processors``: RuntimeError when export.file is missing
+- ``on_demand_post_processors``: RuntimeError when export.file is missing, and
+  an export is only finished once its post-processors have succeeded
 - ``package_funsd_exports``: int-keyed annotation_map lookup (regression test)
 - ``package_corpus_export_v2``: errors field (was incorrectly ``error``)
 """
@@ -16,14 +17,18 @@ import json
 import os
 import tempfile
 import zipfile
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from celery.app.task import Task
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.core.files.storage import default_storage
 from django.test import TestCase
+from django.utils import timezone
 from walls.shortcuts import assign_perm, remove_perm
 
+from config.graphql.user_types import _resolve_UserExportType_file
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
@@ -257,6 +262,98 @@ class OnDemandPostProcessorsTestCase(TestCase):
 
         # Should not raise.
         on_demand_post_processors(self.export.id, self.corpus.id)
+
+
+class PendingPostProcessorsTestCase(TestCase):
+    """The archive a post-processor still has to change is not a finished export."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="pending_user", password="pw")
+        self.corpus = Corpus.objects.create(
+            title="PendingCorpus",
+            creator=self.user,
+            label_set=LabelSet.objects.create(creator=self.user),
+        )
+        self.export = UserExport.objects.create(
+            name="pending-test",
+            creator=self.user,
+            started=timezone.now(),
+            backend_lock=True,
+            post_processors=["some.Redactor"],
+        )
+
+    def _notifications(self) -> int:
+        return Notification.objects.filter(recipient=self.user).count()
+
+    def _file_url(self) -> str:
+        """What the API hands out as the download."""
+        info = SimpleNamespace(
+            context=SimpleNamespace(build_absolute_uri=lambda url: url)
+        )
+        return _resolve_UserExportType_file(self.export, info)
+
+    def _package(self, task) -> str:
+        task((), self.export.pk, self.corpus.pk)
+        self.export.refresh_from_db()
+        self.assertTrue(self.export.file.name)
+        self.assertIsNone(self.export.finished)
+        self.assertTrue(self.export.backend_lock)
+        self.assertEqual(self._file_url(), "")
+        self.assertEqual(self._notifications(), 0)
+        return self.export.file.name
+
+    def _assert_failed(self, stored: str, message: str) -> None:
+        self.export.refresh_from_db()
+        self.assertFalse(self.export.file)
+        self.assertFalse(default_storage.exists(stored))
+        self.assertIsNone(self.export.finished)
+        self.assertFalse(self.export.backend_lock)
+        self.assertIn(message, self.export.errors)
+        self.assertEqual(self._notifications(), 0)
+
+    def test_export_is_finished_by_the_post_processors(self):
+        self._package(package_annotated_docs)
+        with patch(
+            "opencontractserver.tasks.export_tasks.run_post_processors",
+            return_value=(b"redacted", {}),
+        ):
+            on_demand_post_processors(self.export.pk, self.corpus.pk)
+        self.export.refresh_from_db()
+        with self.export.file.open("rb") as stored:
+            self.assertEqual(stored.read(), b"redacted")
+        self.assertIsNotNone(self.export.finished)
+        self.assertFalse(self.export.backend_lock)
+        self.assertNotEqual(self._file_url(), "")
+        self.assertEqual(self._notifications(), 1)
+
+    def test_failed_post_processor_withdraws_the_archive(self):
+        stored = self._package(package_annotated_docs)
+        with patch(
+            "opencontractserver.tasks.export_tasks.run_post_processors",
+            side_effect=ValueError("Could not render the PDF"),
+        ), self.assertRaises(ValueError):
+            on_demand_post_processors(self.export.pk, self.corpus.pk)
+        self._assert_failed(stored, "Could not render the PDF")
+
+    def test_funsd_archive_cannot_be_post_processed(self):
+        """It has no data.json, which used to leave the raw archive finished."""
+        stored = self._package(package_funsd_exports)
+        with self.assertRaises(KeyError):
+            on_demand_post_processors(self.export.pk, self.corpus.pk)
+        self._assert_failed(stored, "data.json")
+
+    def test_failed_corpus_post_processor_is_recorded(self):
+        self.corpus.post_processors = ["some.Redactor"]
+        self.corpus.save()
+        with patch(
+            "opencontractserver.tasks.export_tasks.run_post_processors",
+            side_effect=ValueError("Could not render the PDF"),
+        ), self.assertRaises(ValueError):
+            package_annotated_docs((), self.export.pk, self.corpus.pk)
+        self.export.refresh_from_db()
+        self.assertFalse(self.export.file)
+        self.assertFalse(self.export.backend_lock)
+        self.assertIn("Could not render the PDF", self.export.errors)
 
 
 class PackageFunsdExportsIntKeyTestCase(TestCase):

@@ -73,6 +73,40 @@ test.describe("ExportList", () => {
     await component.unmount();
   });
 
+  test("shows a failed export as failed, without a download", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount(
+      <ExportListTestWrapper
+        items={[
+          {
+            id: "export-failed",
+            name: "Redacted Export",
+            created: "2024-03-15T10:30:00Z",
+            started: "2024-03-15T10:30:05Z",
+            finished: null as any,
+            errors: "Could not render the PDF",
+            backendLock: false,
+            file: "",
+          },
+        ]}
+      />
+    );
+
+    await expect(page.getByText("Failed", { exact: true })).toHaveAttribute(
+      "title",
+      "Could not render the PDF",
+      { timeout: 5000 }
+    );
+    await expect(page.locator("svg.lucide-loader-circle")).toHaveCount(0);
+    await expect(
+      page.locator('button[aria-label="Download export"]')
+    ).toHaveCount(0);
+
+    await component.unmount();
+  });
+
   test("shows loading overlay on initial load (no items yet)", async ({
     mount,
     page,

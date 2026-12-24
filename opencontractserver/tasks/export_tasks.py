@@ -103,6 +103,26 @@ def finalize_export(
     _create_export_notification(export, corpus_title)
 
 
+def _finish_packaging(
+    export: UserExport,
+    filename: str,
+    output_bytes: IO[bytes],
+    corpus_title: str,
+) -> None:
+    """
+    Finalize a packaged export, unless its own post-processors still have to run.
+
+    In that case only store the archive for ``on_demand_post_processors``, which
+    finalizes it. The export stays locked and unfinished until then: the archive
+    may hold what the user asked to have redacted.
+    """
+    if not export.post_processors:
+        finalize_export(export.pk, filename, output_bytes, corpus_title)
+        return
+    output_bytes.seek(io.SEEK_SET)
+    export.file.save(filename, DjangoFile(output_bytes, name=filename))
+
+
 @shared_task
 def on_demand_post_processors(
     export_id: int,
@@ -150,6 +170,7 @@ def on_demand_post_processors(
 
     except Exception as e:
         logger.error(f"Error running post-processors for export {export_id}: {str(e)}")
+        UserExportService.record_failure(export_id, e)
         raise
 
 
@@ -255,6 +276,7 @@ def package_annotated_docs(
             logger.error(
                 f"Error running post-processors for corpus {corpus_pk}: {str(e)}"
             )
+            UserExportService.record_failure(export_id, e)
             raise
 
     # Write the final data.json
@@ -263,8 +285,8 @@ def package_annotated_docs(
     zip_file.writestr("data.json", json_bytes)
     zip_file.close()
 
-    finalize_export(export.pk, f"{corpus.title} EXPORT.zip", output_bytes, corpus.title)
-    logger.info(f"Export {export_id} is completed.")
+    _finish_packaging(export, f"{corpus.title} EXPORT.zip", output_bytes, corpus.title)
+    logger.info(f"Export {export_id} is packaged.")
 
 
 @shared_task
@@ -356,8 +378,8 @@ def package_funsd_exports(
 
     zip_file.close()
 
-    finalize_export(
-        export.pk,
+    _finish_packaging(
+        export,
         f"{only_alphanumeric_chars(corpus.title)} FUNSD EXPORT.zip",
         output_bytes,
         corpus.title,
