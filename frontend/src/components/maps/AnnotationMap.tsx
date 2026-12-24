@@ -8,9 +8,8 @@ import React, {
 import styled from "styled-components";
 import { MapContainer, TileLayer, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
-import "leaflet.markercluster";
+import { MarkerClusterGroup } from "leaflet.markercluster";
 import "leaflet/dist/leaflet.css";
-import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 
 // Leaflet's default marker icon paths break under bundlers (Leaflet computes
@@ -158,7 +157,7 @@ const ClusteredMarkers: React.FC<ClusteredMarkersProps> = ({
   onPinClick,
 }) => {
   const map = useMap();
-  const clusterGroupRef = useRef<L.MarkerClusterGroup | null>(null);
+  const clusterGroupRef = useRef<L.FeatureGroup | null>(null);
   // Keep the latest click handler without re-binding every marker.
   const onPinClickRef = useRef(onPinClick);
   onPinClickRef.current = onPinClick;
@@ -166,11 +165,13 @@ const ClusteredMarkers: React.FC<ClusteredMarkersProps> = ({
   // Create the cluster group once and attach it to the map.
   useEffect(() => {
     const animate = !prefersReducedMotion();
-    const group = L.markerClusterGroup({
+    // The package's bundled types target Leaflet 2.0; on 1.9 they don't
+    // resolve to a ``Layer``, so narrow to the group API used here.
+    const group = new MarkerClusterGroup({
       maxClusterRadius: MAP_CLUSTER_MAX_RADIUS,
       animate,
       animateAddingMarkers: animate,
-    });
+    }) as unknown as L.FeatureGroup;
     clusterGroupRef.current = group;
     map.addLayer(group);
     return () => {
