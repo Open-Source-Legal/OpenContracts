@@ -212,17 +212,19 @@ class EnrichmentWriter:
         src = fold_lookalikes(src)
         doc_text = fold_lookalikes(doc_text)
         pattern = re.compile(r"\s+".join(re.escape(part) for part in raw.split()))
-        # The mention's own occurrence is the src match whose span contains
-        # cand.start. Containment (not "starts before") matters because some
-        # extractors anchor the span inside the raw text — see-quoted SECTION
-        # refs put "See " in raw_text but start the span at the quoted
-        # heading, so the own occurrence begins before cand.start.
+        # Find the mention's own occurrence. Its span need not start where its
+        # raw text does: see-quoted SECTION refs put "See " in raw_text but start
+        # the span at the quoted heading, so the match contains cand.start;
+        # defined terms start the span at the opening quote but leave the quotes
+        # out of raw_text, so the match lies inside the span.
         # An insertion or deletion in either layer breaks ordinal alignment.
         # Verify both counts before trusting even the first matching span.
         ordinal = None
         source_count = 0
         for match in pattern.finditer(src):
-            if match.start() <= cand.start < match.end():
+            if match.start() <= cand.start < match.end() or (
+                cand.start <= match.start() and match.end() <= cand.end
+            ):
                 ordinal = source_count
             source_count += 1
         if ordinal is None:
