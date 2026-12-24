@@ -3,11 +3,13 @@ from typing import Any
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import URLValidator
+from django.db import transaction
 from drf_extra_fields.fields import Base64ImageField
 from rest_framework import serializers
 
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, LabelSet
 from opencontractserver.corpuses.models import Corpus, CorpusCategory
+from opencontractserver.corpuses.services import CorpusService, CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract
 from opencontractserver.shared.fields import PDFBase64File
@@ -70,6 +72,26 @@ class CorpusSerializer(serializers.ModelSerializer):
             "created_with_embedder",
             "created_with_llm",
         ]
+
+    def validate_label_set(self, value: LabelSet | None) -> LabelSet | None:
+        """A public corpus shows its label set, so that takes more than READ."""
+        corpus = self.instance
+        if corpus is not None and corpus.is_public:
+            request = self.context["request"]
+            error = CorpusVisibilityService.label_set_error(
+                request.user, corpus, value, request=request
+            )
+            if error:
+                raise serializers.ValidationError(error)
+        return value
+
+    def update(self, instance: Corpus, validated_data: dict[str, Any]) -> Corpus:
+        """Change the row as it is now, not as it was when the request read it."""
+        with transaction.atomic():
+            current = CorpusService.lock_current(instance)
+            if not current.ok:
+                raise serializers.ValidationError(current.error)
+            return super().update(current.value, validated_data)
 
     def validate_preferred_llm(self, value: str | None) -> str | None:
         """Normalise ``""`` / whitespace to ``None`` and validate the spec.

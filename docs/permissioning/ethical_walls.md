@@ -120,14 +120,23 @@ condition. The expected behaviour of each surface is in
 - Extracts and analyses without a corpus, as soon as one of their documents is
   behind the wall.
 - `@`-mention search.
+- The ingestion lists of a superuser. A row about a walled matter stays, without title,
+  file name, owner and error text (`IngestionAdminService.behind_wall`). That includes the
+  original of a document in the matter, unless it is in a corpus of its own.
 - GraphQL, MCP and agent tools, to the extent that they resolve access through
   the functions above, which the service-layer rule requires.
 
 **Not covered:**
 
 - **Totals.** Corpus and folder document counts include walled documents.
+- **A bulk upload without a corpus.** It goes to the uploader's personal corpus, but does
+  not name it. The ingestion lists show its file name and owner, also when that corpus is
+  behind a wall.
 - **Names that repeat a title.** A folder name or a corpus description is part
   of the corpus, whatever it mentions.
+- **Label sets that people made themselves.** The set that a corpus got for itself
+  (`LabelSet.corpus`) is behind the wall. Any other has rights of its own, also if only
+  the walled corpus uses it. Put a wall around it if its labels or title say too much.
 - **Work that runs without a user.** Ingestion, embedding, analysis and other
   background pipelines read documents as the system. A wall does not stop
   processing; it stops people.

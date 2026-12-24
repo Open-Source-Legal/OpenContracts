@@ -1,10 +1,10 @@
-"""GraphQL resolver tests for ``MessageType.mentioned_resources`` — agent branch.
+"""GraphQL resolver tests for ``MessageType.mentioned_resources``.
 
-These tests focus on the new ``agent`` mention type wired up in Task 3 of the
-rich-mention agent delegation feature. They exercise the GraphQL resolver
-(``chatMessage`` -> ``mentionedResources``) end-to-end so we can be confident
-that ``resolve_mentions_for_user`` correctly resolves agent URLs and honors
-visibility rules.
+``CorpusOfAMentionTests`` covers documents and annotations. The other tests focus
+on the ``agent`` mention type. They exercise the GraphQL resolver (``chatMessage``
+-> ``mentionedResources``) end-to-end so we can be confident that
+``resolve_mentions_for_user`` correctly resolves agent URLs and honors visibility
+rules.
 
 Note: The Django/Graphene type ``MessageType`` is what the plan calls
 ``ChatMessageType`` — it's the only GraphQL type that wraps the
@@ -17,8 +17,15 @@ from django.test import TestCase
 from config.graphql.schema import schema
 from config.graphql.testing import Client as GrapheneClient
 from opencontractserver.agents.models import AgentConfiguration
-from opencontractserver.conversations.models import ChatMessage, Conversation
+from opencontractserver.annotations.models import Annotation
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    ConversationTypeChoices,
+)
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -273,3 +280,75 @@ class ChatMessageAgentMentionResolverTests(TestCase):
         self.assertIsNone(result.get("errors"))
         mentions = result["data"]["chatMessage"]["mentionedResources"]
         self.assertEqual(mentions, [])
+
+
+class CorpusOfAMentionTests(TestCase):
+    """A link leaves out the corpus. The server adds it for those who may read it."""
+
+    def test_the_address_goes_through_the_corpus_for_its_readers(self):
+        partner, associate, outsider = (
+            User.objects.create_user(username=name, slug=name)
+            for name in ("partner", "associate", "outsider")
+        )
+        corpus = Corpus.objects.create(title="Acme v. Beta", creator=partner)
+        source = Document.objects.create(title="Lease", creator=partner)
+        document, _, _ = corpus.add_document(document=source, user=partner)
+        annotation = Annotation.objects.create(
+            raw_text="Rent is due",
+            page=1,
+            json={},
+            document=document,
+            corpus=corpus,
+            creator=partner,
+        )
+        set_permissions_for_obj_to_user(associate, corpus, [PermissionTypes.READ])
+        for reader in (associate, outsider):
+            set_permissions_for_obj_to_user(reader, document, [PermissionTypes.READ])
+        thread = Conversation.objects.create(
+            title="General",
+            creator=partner,
+            conversation_type=ConversationTypeChoices.THREAD,
+            is_public=True,
+        )
+        address = f"/d/partner/{document.slug}"
+        rent = f"{address}?ann={to_global_id('AnnotationType', annotation.pk)}"
+        message = ChatMessage.objects.create(
+            conversation=thread,
+            msg_type="HUMAN",
+            creator=partner,
+            content=f"[Lease]({address}) [Rent]({rent})",
+        )
+
+        def addresses(reader):
+            data = execute_as(
+                reader,
+                """query ($id: ID!) { chatMessage(id: $id) { mentionedResources {
+                    type url corpus { title } document { url }
+                } } }""",
+                id=to_global_id("MessageType", message.pk),
+            )
+            return data["chatMessage"]["mentionedResources"]
+
+        inside = f"/d/partner/{corpus.slug}/{document.slug}"
+        for reader in (partner, associate):
+            with self.subTest(reader=reader.username):
+                self.assertEqual(
+                    addresses(reader),
+                    [
+                        {
+                            "type": "document",
+                            "url": inside,
+                            "corpus": {"title": "Acme v. Beta"},
+                            "document": None,
+                        },
+                        {
+                            "type": "annotation",
+                            "url": rent,
+                            "corpus": None,
+                            "document": {"url": inside},
+                        },
+                    ],
+                )
+        shown = addresses(outsider)
+        self.assertEqual((shown[0]["url"], shown[0]["corpus"]), (address, None))
+        self.assertNotIn(corpus.slug, str(shown))

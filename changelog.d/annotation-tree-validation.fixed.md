@@ -1,0 +1,1 @@
+- Export and sidecar validation now flags duplicate annotation IDs and circular parent references before import, including cycles in deep hierarchies.

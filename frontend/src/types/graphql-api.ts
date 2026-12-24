@@ -1742,7 +1742,7 @@ export type ConversationTypeEdge = {
 // Mentioned resource type for @corpus:, @document:, and annotation mentions (Issue #623, #689)
 export type MentionedResourceType = {
   __typename?: "MentionedResourceType";
-  type: "CORPUS" | "DOCUMENT" | "ANNOTATION";
+  type: "corpus" | "document" | "annotation" | "agent";
   id: Scalars["ID"];
   slug?: Maybe<Scalars["String"]>; // Null for annotations
   title: Scalars["String"];
@@ -1758,6 +1758,7 @@ export type MentionedResourceType = {
     id: Scalars["ID"];
     slug: Scalars["String"];
     title: Scalars["String"];
+    url?: Scalars["String"];
   }>;
 };
 

@@ -629,11 +629,14 @@ def _resolve_SemanticSearchResultType_corpus(root, info, **kwargs):
 
     Port of SemanticSearchResultType.resolve_corpus
 
-    Resolve the corpus from the annotation.
+    Resolve the corpus exactly like the nested ``annotation { corpus }`` field.
     """
-    if root.annotation:
-        return root.annotation.corpus
-    return None
+    # Deferred for the same reason as in the document resolver above.
+    from config.graphql.annotation_types import _resolve_AnnotationType_corpus
+
+    if root.annotation is None:
+        return None
+    return _resolve_AnnotationType_corpus(root.annotation, info)
 
 
 @strawberry.type(

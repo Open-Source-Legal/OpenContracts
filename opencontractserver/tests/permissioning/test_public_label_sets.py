@@ -6,7 +6,7 @@ from typing import ClassVar
 from django.contrib.auth.models import AnonymousUser
 from django.db import connection
 from django.db.models import Q
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
@@ -170,7 +170,11 @@ class PublicLabelSetTests(TestCase):
         self.assertEqual(queries(8), few)
 
     def test_a_check_for_a_write_right_does_not_ask(self):
-        with CaptureQueriesContext(connection) as captured:
+        # Without walls: a wall around the corpus of a set does concern the check.
+        with (
+            override_settings(WALLS_ENFORCE_WALLS=False),
+            CaptureQueriesContext(connection) as captured,
+        ):
             BaseService.user_has(self.labels, self.reader, P.UPDATE)
         self.assertNotIn("corpuses_corpus", str(captured.captured_queries))
 

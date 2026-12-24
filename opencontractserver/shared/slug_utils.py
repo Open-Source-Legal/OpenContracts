@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from django.conf import settings
 from django.db.models import QuerySet
@@ -70,6 +70,7 @@ def generate_unique_slug(
     slug_field: str = "slug",
     max_length: int,
     fallback_prefix: str,
+    reserved: Collection[str] = (),
 ) -> str:
     """Generate a unique, case-sensitive slug within a queryset scope.
 
@@ -79,6 +80,7 @@ def generate_unique_slug(
         slug_field: Name of the slug field to check within scope
         max_length: Maximum length of the slug
         fallback_prefix: Used if sanitization results in an empty string
+        reserved: Slugs that count as taken
 
     Returns:
         A unique slug string within the given scope.
@@ -90,7 +92,7 @@ def generate_unique_slug(
 
     candidate = base_slug
     suffix = 2
-    while scope_qs.filter(**{slug_field: candidate}).exists():
+    while candidate in reserved or scope_qs.filter(**{slug_field: candidate}).exists():
         # Leave room for hyphen and suffix digits
         trimmed = base_slug[: max(1, max_length - (len(str(suffix)) + 1))]
         candidate = f"{trimmed}-{suffix}"

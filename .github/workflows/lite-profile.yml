@@ -1,0 +1,95 @@
+name: Lite Profile
+
+# The single-process run profile (config/settings/lite.py): SQLite, in-process
+# worker, in-process parser. Runs without Docker; see
+# docs/configuration/lite_profile.md.
+
+on:
+  workflow_dispatch: {}
+
+  pull_request:
+    paths:
+      - "requirements/**"
+      - "config/settings/base.py"
+      - "config/settings/lite.py"
+      - "config/urls.py"
+      - "conftest.py"
+      - "opencontractserver/**/models.py"
+      - "opencontractserver/**/migrations/**"
+      - "opencontractserver/lite/**"
+      - "desktop/**"
+      - "opencontractserver/shared/**"
+      - "opencontractserver/pipeline/**"
+      - "opencontractserver/llms/vector_stores/**"
+      - "opencontractserver/tests/lite/**"
+      - "opencontractserver/tests/test_db_portability.py"
+      - "opencontractserver/tests/test_lite_*.py"
+      - "opencontractserver/constants/lite.py"
+      - "opencontractserver/tasks/doc_tasks.py"
+      - "opencontractserver/tasks/embeddings_task.py"
+      - "opencontractserver/utils/structural_sets.py"
+      - "config/graphql/search_queries.py"
+      - "config/graphql/discover_queries.py"
+      - ".github/workflows/lite-profile.yml"
+
+  push:
+    branches: ["master", "main", "v*"]
+
+concurrency:
+  group: lite-profile-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  lite-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.lite
+      DJANGO_READ_DOT_ENV_FILE: "False"
+      OC_LITE_DATA_DIR: ${{ github.workspace }}/.lite-ci-data
+      TELEMETRY_ENABLED: "false"
+      # No model download in CI: deterministic vectors from the test embedder.
+      LITE_EMBEDDER: opencontractserver.pipeline.embedders.test_embedder.TestEmbedder
+
+    steps:
+      - name: Checkout Code Repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+
+      - name: Install system packages
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y poppler-utils
+
+      - name: Install lite requirements and test tooling
+        run: |
+          pip install -r requirements/lite.txt -r requirements/local.txt
+          python -m nltk.downloader stopwords punkt
+
+      - name: Desktop shell unit tests
+        run: node --test
+        working-directory: desktop
+
+      - name: Bootstrap a lite database
+        run: python manage.py lite_bootstrap
+
+      - name: Lite profile tests and the search and research suites on SQLite
+        run: |
+          pytest --ds=config.settings.lite -p no:cacheprovider -n 4 --dist loadscope --timeout=600 \
+            opencontractserver/tests/lite \
+            opencontractserver/tests/test_db_portability.py \
+            opencontractserver/tests/test_lite_components.py \
+            opencontractserver/tests/test_lite_bootstrap.py \
+            opencontractserver/tests/test_lite_recovery.py \
+            opencontractserver/tests/research \
+            opencontractserver/tests/test_embedding_search.py \
+            opencontractserver/tests/test_embedding_manager.py \
+            opencontractserver/tests/test_conversation_search.py \
+            opencontractserver/tests/test_hybrid_search.py \
+            opencontractserver/tests/test_discover_search_graphql.py

@@ -112,7 +112,9 @@ class ReferenceResolver:
 
     def __init__(self, documents, *, identity_candidates=None, corpus=None) -> None:
         # Build {exhibit_number -> document_id} from document titles.
-        self._exhibit_index: dict[str, int] = {}
+        # A repeated number across filings has no unique target. Keep a
+        # tombstone so a third filing cannot reclaim an ambiguous number.
+        self._exhibit_index: dict[str, int | None] = {}
         # {canonical identifier -> document_id} for identifier-carrying
         # documents (CBP CROSS-style corpora). Identity is derived per
         # document from external_id / active corpus path / title, in that
@@ -138,7 +140,9 @@ class ReferenceResolver:
         ambiguous: set[str] = set()
         for doc in documents:
             for m in _TITLE_EXHIBIT_RE.finditer(doc.title or ""):
-                self._exhibit_index.setdefault(m.group("num").lower(), doc.id)
+                number = m.group("num").lower()
+                if self._exhibit_index.setdefault(number, doc.id) != doc.id:
+                    self._exhibit_index[number] = None
             candidates = identity_candidates.get(doc.id, [])
             self._doc_identifiers[doc.id] = set(candidates)
             if not candidates:

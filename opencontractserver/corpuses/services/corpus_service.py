@@ -30,6 +30,7 @@ from django.utils import timezone
 
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
+from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
 )
@@ -150,9 +151,10 @@ class CorpusService(BaseService):
         ``Corpus.description`` / ``.description_preview`` /
         ``.readme_caml_document_id``.
 
-        Creator-only by design: even collaborators with an object-permission UPDATE
-        grant cannot edit the description, so revision history stays
-        attributable to a single author. Callers MUST have already gated
+        For the creator only, so the history written here has a single
+        author. The short ``Corpus.description`` is not reserved for them:
+        ``updateCorpus`` changes it for anyone with UPDATE, until the next
+        version of the article replaces it. Callers MUST have already gated
         corpus READ (the GraphQL wrapper does so via ``get_for_user_or_none``).
 
         Returns ``ServiceResult.success`` whose value is the new Readme.CAML
@@ -287,13 +289,11 @@ class CorpusService(BaseService):
         image_bytes: bytes,
         extension: str,
     ) -> ServiceResult[None]:
-        """Persist a logo image to ``corpus.icon`` (creator-only).
+        """Persist a generated logo to ``corpus.icon``, for the creator only.
 
-        Mirrors :meth:`update_description`'s creator-only contract so an
-        auto-generated (or agent-generated) logo carries the same write
-        authority as the rest of the corpus row — even a collaborator with a
-        object-permission UPDATE grant cannot replace the icon. Callers MUST have
-        already gated corpus READ.
+        Having a logo made is up to the creator. The icon itself is not:
+        ``updateCorpus`` lets anyone with UPDATE upload another one. Callers MUST
+        have already gated corpus READ.
 
         The bytes are written through the configured storage backend
         (LOCAL / S3 / GCP) via ``ContentFile``; ``FieldFile.save`` persists the
@@ -379,6 +379,24 @@ class CorpusService(BaseService):
         return ServiceResult.success(None)
 
     @classmethod
+    def lock_current(cls, corpus: Corpus) -> ServiceResult[Corpus]:
+        """The row of ``corpus`` as it is now, locked until the transaction ends.
+
+        For a request that checked ``corpus`` and is about to save it. An upload can
+        hold the row for long and give it another label set, which saving the older
+        copy would undo. Fails if the corpus was locked, published or made private
+        meanwhile, since that changes what the request may do.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        current = Corpus.objects.select_for_update().get(pk=corpus.pk)
+        if current.backend_lock or current.is_public != corpus.is_public:
+            return ServiceResult.failure(
+                "This corpus was locked, published or made private meanwhile. Try again."
+            )
+        return ServiceResult.success(current)
+
+    @classmethod
     def set_visibility(
         cls,
         user: User,
@@ -431,11 +449,21 @@ class CorpusService(BaseService):
         except ValidationError as conflict:
             return ServiceResult.failure(str(conflict.message))
 
-        # Claims the lock, so of two concurrent requests only one publishes.
-        # ``make_corpus_public`` releases it.
         rows = type(corpus).objects.filter(pk=corpus.pk)
-        if not cls.claim_lock(corpus.pk):
-            return ServiceResult.failure(cls.BUSY)
+        with transaction.atomic():
+            # So nobody chooses another label set after the check.
+            current = cls.lock_current(corpus).value
+            if current is None:
+                return ServiceResult.failure(cls.BUSY)
+            error = CorpusVisibilityService.label_set_error(
+                user, current, current.label_set, request=request
+            )
+            if error:
+                return ServiceResult.failure(error)
+            # Claims the lock, so of two concurrent requests only one publishes.
+            # ``make_corpus_public`` releases it.
+            if not cls.claim_lock(corpus.pk):
+                return ServiceResult.failure(cls.BUSY)
 
         # Imported locally to avoid a circular import: the tasks module
         # imports from the corpuses package at module load time.

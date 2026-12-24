@@ -209,7 +209,9 @@ class Command(BaseCommand):
         # --- publish --------------------------------------------------------
         if options["public"]:
             corpus.is_public = True
-            corpus.save()  # propagate_is_public_to_documents runs on save
+            # propagate_is_public_to_documents runs on save. Processing may have
+            # changed other fields meanwhile, such as the label set.
+            corpus.save(update_fields=["is_public", "modified"])
             self.stdout.write(self.style.SUCCESS("Marked corpus public."))
 
         # --- report ---------------------------------------------------------

@@ -39,10 +39,8 @@ from config.graphql.annotation_version_review import AnnotationVersionState
 from config.graphql.base_types import build_flat_tree
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import setup_filterset
-from config.graphql.core.permissions import (
-    get_anonymous_user_id,
-    is_shown_label_set,
-)
+from config.graphql.core.pages import answer_for_page, as_page
+from config.graphql.core.permissions import get_anonymous_user_id
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
@@ -80,10 +78,10 @@ from opencontractserver.enrichment.services.authority_mapping_service import (
 from opencontractserver.enrichment.services.authority_permissions import (
     is_authority_admin,
 )
+from opencontractserver.shared.services.authorization.labels import rights_on_labels
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.tree_traversal import TreeTraversalService
 from opencontractserver.utils.ids import to_global_id
-from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 
 @strawberry.input(name="RelationInputType")
@@ -193,6 +191,23 @@ def _resolve_AnnotationType_document(root, info):
         corpus_id=root.corpus_id,
         user=user,
     )
+
+
+def _resolve_AnnotationType_corpus(root, info):
+    """Return the corpus, or for shared parser output the one it is viewed in.
+
+    Parser output belongs to no corpus, so take the corpus that the document
+    above was resolved in (``AnnotationService.structural_document_prefetch``).
+    Links then open the document inside that corpus.
+
+    Permission-filtered FK traversal (graphene routed auto-converted FKs to
+    CorpusType through CorpusType.get_queryset): an annotation must not leak a
+    private corpus.
+    """
+    if root.corpus_id is None and root.structural_set_id:
+        document = _resolve_AnnotationType_document(root, info)
+        return resolve_visible_fk(document, info, "viewed_corpus_id", "CorpusType")
+    return resolve_visible_fk(root, info, "corpus_id", "CorpusType")
 
 
 def _resolve_AnnotationType_content_modalities(root, info):
@@ -317,11 +332,7 @@ class AnnotationType(Node):
     def corpus(
         self, info: strawberry.Info
     ) -> None | (Annotated[CorpusType, strawberry.lazy("config.graphql.corpus_types")]):
-        # Permission-filtered FK traversal (graphene routed auto-converted FKs
-        # to CorpusType through CorpusType.get_queryset). A structural
-        # annotation reachable via one corpus must not leak a different,
-        # private corpus via its ``corpus_id``.
-        return resolve_visible_fk(self, info, "corpus_id", "CorpusType")
+        return _resolve_AnnotationType_corpus(self, info)
 
     @strawberry.field(name="analysis")
     def analysis(
@@ -1089,49 +1100,27 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
     tables of their own — the LabelSet is the permissioned entity that
     governs its labels. A label can belong to multiple labelsets; the
     caller's effective permissions are the union of their permissions
-    across those labelsets, with ``*_labelset`` codenames mapped onto
-    ``*_annotationlabel``. Public / built-in (``read_only``) labels are
+    across those labelsets. Public / built-in (``read_only``) labels are
     always readable.
 
-    This override replaces the generic mixin resolver, which assumes the
-    model exposes a ``{model}userobjectpermission_set`` reverse accessor
-    and otherwise raises ``AttributeError`` (caught + error-logged) for
-    every annotation-label node.
+    The starter labels are in the set of nearly every corpus, so the answer for
+    all listed labels comes from one query (``rights_on_labels``).
     """
-    permissions: set[str] = set()
-
+    verbs: set[str] = set()
+    user = getattr(getattr(info, "context", None), "user", None)
+    if user is not None:
+        found = answer_for_page(
+            root,
+            info,
+            "rights through label sets",
+            lambda labels: rights_on_labels(user, labels),
+        )
+        verbs = set(found or ())
+        if not user.is_authenticated or user.id == get_anonymous_user_id(info):
+            verbs &= {"read"}
     if getattr(root, "is_public", False) or getattr(root, "read_only", False):
-        permissions.add("read_annotationlabel")
-
-    context = getattr(info, "context", None)
-    user = getattr(context, "user", None)
-    anon_id = get_anonymous_user_id(info)
-    label_sets = list(root.included_in_labelsets.all())
-    if (
-        user is not None
-        and getattr(user, "is_authenticated", False)
-        and user.id != anon_id
-    ):
-        # ``get_users_permissions_for_obj`` returns only the perms the
-        # caller actually holds on each labelset (creator / direct /
-        # group / is_public), so labelsets they cannot see contribute
-        # nothing.
-        #
-        # Known limitation (accepted): this is a per-label N+1 — each label
-        # node runs ``included_in_labelsets.all()`` plus a permission lookup
-        # per labelset, with no resolver-level ``prefetch_related`` to
-        # collapse it. Acceptable only because label↔labelset membership is
-        # small (typically 1) in practice. If ``AnnotationLabelType`` is ever
-        # rendered inside a large connection that also selects
-        # ``myPermissions``, add ``prefetch_related("included_in_labelsets")``
-        # to the source queryset before this fans out.
-        for labelset in label_sets:
-            for perm in get_users_permissions_for_obj(user, labelset):
-                permissions.add(perm.replace("labelset", "annotationlabel"))
-    if user is not None and any(is_shown_label_set(row, info) for row in label_sets):
-        permissions.add("read_annotationlabel")
-
-    return list(permissions)
+        verbs.add("read")
+    return [f"{verb}_annotationlabel" for verb in verbs]
 
 
 @strawberry.type(name="AnnotationLabelType")
@@ -1479,7 +1468,7 @@ def _resolve_LabelSetType_corpus_count(root, info):
 
 
 def _resolve_LabelSetType_all_annotation_labels(root, info):
-    return root.annotation_labels.all()
+    return as_page(root.annotation_labels.all())
 
 
 @strawberry.type(name="LabelSetType")

@@ -1,0 +1,211 @@
+import { describe, expect, it } from "vitest";
+import type { UnifiedMentionResource } from "../../components/threads/hooks/useUnifiedMentionSearch";
+import type { MentionedResourceType } from "../../types/graphql-api";
+import {
+  buildMentionLink,
+  findMentionedResource,
+  mentionDestination,
+} from "../mentionLink";
+
+const acme = {
+  id: "corpus-acme",
+  slug: "acme-v-beta",
+  title: "Acme v. Beta",
+  creator: { slug: "partner" },
+};
+const lease = { slug: "lease", creator: { slug: "associate" } };
+
+const picked = {
+  document: {
+    id: "doc-1",
+    type: "document",
+    title: "Lease",
+    document: { ...lease, corpus: acme },
+  },
+  annotation: {
+    id: "ann-1",
+    type: "annotation",
+    title: "Rent is due",
+    annotation: {
+      rawText: "Rent is due",
+      page: 1,
+      label: { text: "Clause", color: "#000" },
+      document: { id: "doc-1", title: "Lease", ...lease },
+      corpus: acme,
+    },
+  },
+  agent: {
+    id: "agent-1",
+    type: "agent",
+    title: "Helper",
+    agent: {
+      id: "agent-1",
+      name: "Helper",
+      slug: "helper",
+      description: "",
+      scope: "CORPUS",
+      mentionFormat: "@agent:helper",
+      corpus: acme,
+    },
+  },
+} satisfies Record<string, UnifiedMentionResource>;
+
+describe("buildMentionLink", () => {
+  it.each([
+    ["document", "Lease", "/d/associate/lease"],
+    [
+      "annotation",
+      '"Rent is due" (Clause)',
+      "/d/associate/lease?ann=ann-1&structural=true",
+    ],
+    ["agent", "@agent:helper", "/agents/helper"],
+  ] as const)(
+    "does not say which corpus a %s is in to readers from elsewhere",
+    (kind, label, href) => {
+      for (const corpusId of [undefined, "corpus-other"]) {
+        expect(buildMentionLink(picked[kind], corpusId)).toEqual({
+          label,
+          href,
+        });
+      }
+    }
+  );
+
+  it.each([
+    ["document", "Lease", "/d/partner/acme-v-beta/lease"],
+    [
+      "annotation",
+      '"Rent is due" (Clause)',
+      "/d/partner/acme-v-beta/lease?ann=ann-1&structural=true",
+    ],
+    ["agent", "@agent:helper", "/c/corpus-acme/acme-v-beta/agents/helper"],
+  ] as const)(
+    "links to a %s inside the corpus of the conversation",
+    (kind, label, href) => {
+      expect(buildMentionLink(picked[kind], acme.id)).toEqual({ label, href });
+    }
+  );
+
+  it("links to what belongs to no corpus", () => {
+    const { document, annotation, agent } = picked;
+    const loose: [UnifiedMentionResource, string][] = [
+      [
+        { ...document, document: { ...lease, corpus: undefined } },
+        "/d/associate/lease",
+      ],
+      [
+        {
+          ...annotation,
+          annotation: { ...annotation.annotation, corpus: null },
+        },
+        "/d/associate/lease?ann=ann-1&structural=true",
+      ],
+      [
+        { ...agent, agent: { ...agent.agent, scope: "GLOBAL", corpus: null } },
+        "/agents/helper",
+      ],
+    ];
+    for (const [resource, href] of loose) {
+      expect(buildMentionLink(resource, acme.id).href).toBe(href);
+    }
+  });
+
+  it("names a corpus that was picked itself", () => {
+    expect(
+      buildMentionLink({
+        id: acme.id,
+        type: "corpus",
+        title: acme.title,
+        corpus: acme,
+      })
+    ).toEqual({ label: "Acme v. Beta", href: "/c/partner/acme-v-beta" });
+  });
+
+  it("links to a person by slug, or by ID without one", () => {
+    const person = (slug: string | null): UnifiedMentionResource => ({
+      id: "user-1",
+      type: "user",
+      title: "ann",
+      user: { id: "user-1", slug },
+    });
+    expect(buildMentionLink(person("ann"))).toEqual({
+      label: "@ann",
+      href: "/users/ann",
+    });
+    expect(buildMentionLink(person(null)).href).toBe("/users/user-1");
+  });
+
+  it("shortens a long annotation and falls back to its label", () => {
+    const quote = (rawText: string | null) =>
+      buildMentionLink({
+        ...picked.annotation,
+        annotation: { ...picked.annotation.annotation, rawText },
+      }).label;
+    expect(quote("a".repeat(500))).toMatch(/^"a+…" \(Clause\)$/);
+    expect(quote("a".repeat(500)).length).toBeLessThan(100);
+    expect(quote(null)).toBe("[Clause] (Clause)");
+  });
+
+  it("gives an agent without a mention format the usual one", () => {
+    const { agent } = picked;
+    expect(
+      buildMentionLink({
+        ...agent,
+        agent: { ...agent.agent, mentionFormat: null },
+      }).label
+    ).toBe("@agent:helper");
+  });
+});
+
+describe("the way a mention leads", () => {
+  const inCorpus = "/d/partner/acme-v-beta/lease";
+  const annotated = "/d/associate/lease?ann=7&structural=true";
+  const document: MentionedResourceType = {
+    id: "1",
+    type: "document",
+    slug: "lease",
+    title: "Lease",
+    url: inCorpus,
+  };
+  const annotation: MentionedResourceType = {
+    id: "7",
+    type: "annotation",
+    title: "Clause",
+    url: annotated,
+    document: { id: "1", slug: "lease", title: "Lease", url: inCorpus },
+  };
+  const follow = (href: string, resources: MentionedResourceType[]) =>
+    mentionDestination(href, findMentionedResource(href, resources));
+
+  it("goes through the corpus that the server names to this reader", () => {
+    const resources = [annotation, document];
+    expect(follow("/d/associate/lease", resources)).toBe(inCorpus);
+    expect(follow(inCorpus, resources)).toBe(inCorpus);
+    expect(follow(annotated, resources)).toBe(
+      `${inCorpus}?ann=7&structural=true`
+    );
+  });
+
+  it("follows the link as written when the server names nothing", () => {
+    const others: MentionedResourceType[] = [
+      { ...document, slug: "other", url: "/d/partner/acme-v-beta/other" },
+      { ...document, type: "corpus", url: "/c/partner/lease" },
+    ];
+    for (const href of [
+      "/d/associate/lease",
+      annotated,
+      "/c/partner/lease/agents/helper",
+      "/users/ann",
+    ]) {
+      expect(follow(href, [])).toBe(href);
+      expect(follow(href, others)).toBe(href);
+    }
+  });
+
+  it("keeps an annotation link whose document has no address", () => {
+    const { url: _url, ...unaddressed } = annotation.document!;
+    expect(follow(annotated, [{ ...annotation, document: unaddressed }])).toBe(
+      annotated
+    );
+  });
+});

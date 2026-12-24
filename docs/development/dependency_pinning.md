@@ -17,6 +17,7 @@ arrives as its own reviewed diff, with the test suites run against it.
 | `plasmapdf` | `requirements/base.txt` | PDF data layer. |
 | `contract-data-model` | `requirements/base.txt` | The JSON types of the data model (PAWLS, annotations, exports) and their JSON Schema. Re-exported by `opencontractserver/types/`. See its [README](https://github.com/Open-Source-Legal/contract-data-model#readme). |
 | `django-walls` | `requirements/base.txt` | Object permissions and ethical walls. See [Django Walls](../permissioning/django_walls.md). |
+| `warp-ingest` | `requirements/lite.txt` | In-process PDF parser of the [lite profile](../configuration/lite_profile.md). |
 | `@os-legal/ui` | `frontend/package.json` | Design system. |
 | `@os-legal/react-contract-annotate` | `frontend/package.json` | PDF/DOCX viewer. See [Document viewer](../frontend/document_viewer.md). |
 | `@os-legal/caml`, `@os-legal/caml-react` | `frontend/package.json` | Released together. `@os-legal/caml` is also in `resolutions`. |
@@ -45,6 +46,10 @@ see "A split-out package is imported only at its seam" in
 - **`@os-legal/caml` in `dependencies` and in `resolutions`**, together with
   `@os-legal/caml-react`. Dependabot groups the two packages
   (`.github/dependabot.yml`).
+- **`warp-ingest` in `requirements/lite.txt` and the Warp-Ingest image** in
+  `compose/compose.images.yml`. The in-process parser and the sidecar are the
+  same engine and must produce the same output for the same PDF
+  (`test_lite_components.py::WarpIngestPinTests`).
 - **`docxodus` and the Docxodus parser image** in `compose/compose.images.yml`.
   The browser and the parser must agree on character offsets, so Dependabot
   ignores `docxodus` and the pair is bumped by hand.

@@ -21,7 +21,6 @@ from opencontractserver.benchmarks.loader import (
     load_benchmark_into_corpus,
 )
 from opencontractserver.benchmarks.metrics import (
-    char_iou,
     char_precision,
     char_precision_cross_doc,
     char_precision_paper,
@@ -29,10 +28,9 @@ from opencontractserver.benchmarks.metrics import (
     char_recall_cross_doc,
     char_recall_paper,
     contains_verbatim_span,
+    document_probe_scores,
     exact_match,
     overlaps_any,
-    precision_at_k,
-    recall_at_k,
     token_f1,
     token_recall,
 )
@@ -341,7 +339,7 @@ def _evaluate(
         # ``Datacell.sources``.  This is the TRUE retrieval signal — what
         # the retrieval tools surfaced during extraction — independent of
         # the synthetic top-k probe run by :func:`_probe_retrieval_safely`.
-        cited_spans, cited_text = _extract_cited_spans_and_text(cell)
+        cited_spans, cited_texts = _extract_cited_spans_and_text(cell)
 
         usage = extract_usage_from_llm_log(cell.llm_call_log)
 
@@ -357,11 +355,18 @@ def _evaluate(
             disable_reranking=disable_reranking,
         )
 
+        probe_recall, probe_precision, probe_iou = document_probe_scores(
+            retrieval.spans, retrieval.document_ids, cell.document_id, gold_spans, top_k
+        )
+
         # Use the shared overlap helper from ``metrics`` so the citation-hit
         # definition stays in lockstep with ``recall_at_k`` / ``char_iou``
         # rather than reimplementing interval-intersection logic inline.
         citation_span_hit = float(overlaps_any(cited_spans, gold_spans))
-        citation_verbatim_hit = contains_verbatim_span(cited_text, gold_answer)
+        # Separate sources may be disjoint or returned in arbitrary order.
+        citation_verbatim_hit = float(
+            any(contains_verbatim_span(text, gold_answer) for text in cited_texts)
+        )
 
         task_results.append(
             TaskResult(
@@ -382,9 +387,9 @@ def _evaluate(
                 answer_contains_verbatim_span=contains_verbatim_span(
                     prediction, gold_answer
                 ),
-                probe_recall_at_k=recall_at_k(retrieval.spans, gold_spans, top_k),
-                probe_precision_at_k=precision_at_k(retrieval.spans, gold_spans, top_k),
-                probe_char_iou=char_iou(retrieval.spans, gold_spans),
+                probe_recall_at_k=probe_recall,
+                probe_precision_at_k=probe_precision,
+                probe_char_iou=probe_iou,
                 # When the probe is corpus-wide, retrieved spans may come
                 # from non-target documents.  Use the cross-doc-aware
                 # variants so intersection is filtered to the target doc
@@ -450,8 +455,8 @@ def _evaluate(
     return task_results
 
 
-def _extract_cited_spans_and_text(cell) -> tuple[list[tuple[int, int]], str]:
-    """Return (citation char spans, concatenated citation text) for ``cell``.
+def _extract_cited_spans_and_text(cell) -> tuple[list[tuple[int, int]], list[str]]:
+    """Return (citation char spans, individual citation texts) for ``cell``.
 
     Citations are the :class:`Annotation` rows the extract pipeline attached
     to ``cell.sources`` after grounding the LLM answer back to the document.
@@ -469,7 +474,7 @@ def _extract_cited_spans_and_text(cell) -> tuple[list[tuple[int, int]], str]:
             spans.append((start, end))
         if src.raw_text:
             texts.append(src.raw_text)
-    return spans, " ".join(texts)
+    return spans, texts
 
 
 def _probe_retrieval_safely(

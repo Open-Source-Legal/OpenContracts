@@ -1,8 +1,8 @@
 """Special discovery rules. These scopes never confer mutation rights."""
 
-from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import Q
 
+from opencontractserver.shared.db_portability import ArraySubquery
 from opencontractserver.shared.db_utils import without_tree_walk
 
 

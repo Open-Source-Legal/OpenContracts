@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, renderHook } from "../../test-utils/renderHook";
+import { act, cleanup, renderHook } from "../../test-utils/renderHook";
 import React from "react";
 import { Provider as JotaiProvider, createStore } from "jotai";
 import { useAgentChat, AgentMessageData } from "../useAgentChat";
@@ -119,6 +119,8 @@ describe("useAgentChat", () => {
   });
 
   afterEach(() => {
+    // First, or the resets below re-render hooks after the test environment is gone.
+    cleanup();
     globalThis.WebSocket = originalWebSocket;
     authToken(null as any);
     userObj(null as any);

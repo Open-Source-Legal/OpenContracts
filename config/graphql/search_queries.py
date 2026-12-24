@@ -31,7 +31,6 @@ import logging as _logging
 from typing import Annotated, Any
 
 import strawberry
-from django.contrib.postgres.search import SearchQuery
 from django.db.models import Q
 from django.db.models.functions import Left
 
@@ -52,9 +51,10 @@ from opencontractserver.constants.annotations import (
     SEMANTIC_SEARCH_DEFAULT_LIMIT,
     SEMANTIC_SEARCH_MAX_OFFSET,
 )
-from opencontractserver.constants.search import FTS_CONFIG
+from opencontractserver.constants.search import ANNOTATION_TEXT_FIELDS
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.db_portability import full_text_q
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
@@ -261,15 +261,20 @@ def _resolve_Query_search_annotations_for_mention(
     if user.is_anonymous:
         return Annotation.objects.none()
 
-    # Route through the service layer; the manager handles the composite
-    # document+corpus permission logic underneath.
-    qs = BaseService.filter_visible(Annotation, user, request=info.context)
+    # Deferred to avoid a module-level import cycle, as in the search below.
+    from opencontractserver.annotations.services import AnnotationService
 
-    # Scope to specific corpus if provided (major performance boost)
+    # Route through the service layer, which applies the composite
+    # document+corpus permission logic underneath.
     # Issue #741: Fix to properly convert GraphQL global ID to database primary key
-    if corpus_id:
-        _, corpus_pk = from_global_id(corpus_id)
-        qs = qs.filter(corpus_id=int(corpus_pk))
+    corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
+    if corpus_pk is None:
+        qs = BaseService.filter_visible(Annotation, user, request=info.context)
+    else:
+        # The rows the corpus lists, with the parser output its documents share.
+        qs = AnnotationService.get_corpus_annotations(
+            corpus_pk, user, context=info.context
+        )
 
     if text_search:
         # Three complementary matchers, OR'd together, so the search box
@@ -282,15 +287,18 @@ def _resolve_Query_search_annotations_for_mention(
         #   3. search_vector        — full-text search; keeps stemming and
         #      ranking (e.g. "running" finds "ran"), which raw substring
         #      matching cannot. Populated from raw_text by a DB trigger.
-        search_query = SearchQuery(text_search, config=FTS_CONFIG)
         qs = qs.filter(
             Q(annotation_label__text__icontains=text_search)
             | Q(raw_text__icontains=text_search)
-            | Q(search_vector=search_query)
+            | full_text_q(text_search, text_fields=ANNOTATION_TEXT_FIELDS)
         )
 
     # Select related for efficient queries
-    qs = qs.select_related("annotation_label", "document", "corpus")
+    qs = qs.select_related(
+        "annotation_label", "document", "corpus", "structural_set"
+    ).prefetch_related(
+        AnnotationService.structural_document_prefetch(user=user, corpus_id=corpus_pk)
+    )
 
     # Order by label match first (more relevant), then by created date
     # Annotations matching label text are usually more specific/useful

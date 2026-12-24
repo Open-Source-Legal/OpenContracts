@@ -209,49 +209,35 @@ def verify_and_place(
 
     Returns a placement dict (or ``None`` if the citation is a hallucination).
 
-    Algorithm:
-    1. Compute absolute offsets using the chunk-relative offsets the LLM gave.
-    2. If the slice at those offsets exactly matches ``raw_text`` → accept.
-    3. Else search for ``raw_text`` in ``chunk_text`` (drift recovery).
-    4. If still not found (or ``raw_text`` is empty) → ``None`` (hallucination).
+    Accept only text visible in the supplied chunk. Recover offset drift
+    when a single nearest occurrence exists and verify the resulting slice
+    against the original document.
     """
-    if not cand.raw_text:
+    raw = cand.raw_text
+    if not raw.strip() or chunk_start < 0:
         return None
-
-    abs_start = chunk_start + cand.start
-    abs_end = chunk_start + cand.end
-
-    # Fast path: LLM offsets are exact.
     if (
-        0 <= abs_start < abs_end <= len(full_text)
-        and full_text[abs_start:abs_end] == cand.raw_text
+        0 <= cand.start < cand.end <= len(chunk_text)
+        and chunk_text[cand.start : cand.end] == raw
     ):
-        return {
-            "raw_text": cand.raw_text,
-            "start": abs_start,
-            "end": abs_end,
-            "jurisdiction": cand.jurisdiction,
-            "authority_type": cand.authority_type,
-            "normalized_citation": cand.normalized_citation,
-            "confidence": cand.confidence,
-        }
-
-    # Recovery: the LLM's offsets drifted. Anchor on raw_text, choosing the
-    # occurrence NEAREST the claimed offset (a repeated citation must not be
-    # mis-anchored to an unrelated duplicate).
-    if not cand.raw_text.strip():
-        return None
-    occurrences = []
-    idx = chunk_text.find(cand.raw_text)
-    while idx != -1:
-        occurrences.append(idx)
-        idx = chunk_text.find(cand.raw_text, idx + 1)
-    if not occurrences:
-        logger.debug("LLM hallucination rejected: %r not in chunk", cand.raw_text)
-        return None
-    local = min(occurrences, key=lambda o: abs(o - cand.start))
+        local = cand.start
+    else:
+        # Occurrences are ordered. Only the nearest on each side can win.
+        # Include matches that overlap the claimed start or one another.
+        before = chunk_text.rfind(raw, 0, cand.start + len(raw))
+        after = chunk_text.find(raw, cand.start)
+        if before < 0 and after < 0:
+            return None
+        if before >= 0 and after >= 0 and before != after:
+            if cand.start - before == after - cand.start:
+                return None
+            local = before if cand.start - before < after - cand.start else after
+        else:
+            local = max(before, after)
     placed_start = chunk_start + local
-    placed_end = placed_start + len(cand.raw_text)
+    placed_end = placed_start + len(raw)
+    if full_text[placed_start:placed_end] != raw:
+        return None
     return {
         "raw_text": cand.raw_text,
         "start": placed_start,

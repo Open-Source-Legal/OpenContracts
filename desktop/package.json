@@ -1,0 +1,15 @@
+{
+  "name": "opencontracts-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reference desktop shell for the OpenContracts lite run profile",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  }
+}

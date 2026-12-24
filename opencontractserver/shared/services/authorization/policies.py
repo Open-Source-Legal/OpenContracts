@@ -17,7 +17,7 @@ from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import annotations, discovery, discussions, links, sources
+from . import annotations, discovery, discussions, labels, links, sources
 from .standard import can_access, readable, readable_tree
 
 
@@ -88,7 +88,7 @@ def _in_readable_corpus(rows, user, corpus="corpus"):
 
 STANDARD = Policy(
     "The creator, a grant to the user or one of their groups, or, for READ, the "
-    "public flag. A public corpus also shows its label set.",
+    "public flag. A public corpus also shows the labels of its label set.",
     _standard_rows,
     can_access,
     own_rights=True,
@@ -131,6 +131,15 @@ POLICIES: dict[str, Policy] = {
         links.citations,
         _listed_or(_nobody),
         parents=("corpus", "source_annotation", "target_document", "target_corpus"),
+    ),
+    "annotations.labelset": Policy(
+        "Its own rights. One that was made for a corpus, and is in use there, also "
+        "follows that corpus for READ and UPDATE. A public corpus shows its label "
+        "set to everyone.",
+        lambda rows, user: rows.filter(labels.label_sets(user, P.READ)).distinct(),
+        labels.can_access_label_set,
+        parents=("corpus",),
+        own_rights=True,
     ),
     "annotations.note": Policy(
         f"{_INHERITED} Its author keeps every right to it. Grants on the note "

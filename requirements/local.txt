@@ -31,7 +31,7 @@ django-silk==5.6.0
 flake8==7.5.0 # https://github.com/PyCQA/flake8
 flake8-isort==7.1.0  # https://github.com/gforcada/flake8-isort
 coverage==7.18.0  # https://github.com/nedbat/coveragepy
-black==26.10.1  # https://github.com/psf/black
+black==26.12.0  # https://github.com/psf/black
 pre-commit==4.7.0  # https://github.com/pre-commit/pre-commit
 
 # Django
@@ -58,7 +58,7 @@ pytesseract
 
 # Not directly required, pinned by Snyk to avoid a vulnerability
 # ------------------------------------------------------------------------------
-django==5.2.19  # https://www.djangoproject.com/
+django==5.2.20  # https://www.djangoproject.com/
 twisted>=26.10.0 # not directly required, pinned by Snyk to avoid a vulnerability
 ipython>=9.19.1 # not directly required, pinned by Snyk to avoid a vulnerability
 requests>=2.34.2,<3 # not directly required, pinned by Snyk to avoid a vulnerability

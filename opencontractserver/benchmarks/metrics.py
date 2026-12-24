@@ -127,15 +127,20 @@ def contains_verbatim_span(
     negligible for contract/policy text.  Returns 0.0 when the gold answer
     is shorter than ``min_consecutive_tokens`` tokens.
     """
-    pred = normalize_answer(prediction)
+    pred = normalize_answer(prediction).split()
     gold_tokens = normalize_answer(gold).split()
-    if len(gold_tokens) < min_consecutive_tokens or not pred:
+    if (
+        min_consecutive_tokens < 1
+        or min(len(gold_tokens), len(pred)) < min_consecutive_tokens
+    ):
         return 0.0
-    for start in range(len(gold_tokens) - min_consecutive_tokens + 1):
-        window = " ".join(gold_tokens[start : start + min_consecutive_tokens])
-        if window in pred:
-            return 1.0
-    return 0.0
+    size = min_consecutive_tokens
+    windows = {
+        tuple(gold_tokens[i : i + size]) for i in range(len(gold_tokens) - size + 1)
+    }
+    return float(
+        any(tuple(pred[i : i + size]) in windows for i in range(len(pred) - size + 1))
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -431,6 +436,42 @@ def char_f1(
     if r + p == 0.0:
         return 0.0
     return 2 * r * p / (r + p)
+
+
+def document_probe_scores(
+    spans: Sequence[Span],
+    document_ids: Sequence[int | None],
+    target_id: int,
+    gold: Sequence[Span],
+    k: int,
+) -> tuple[float, float, float]:
+    """Recall@k, precision@k and IoU in document-local coordinates.
+
+    Keep off-target hits in the ranking. For IoU, merge within each
+    document only. Unattributed hits have no shared coordinate system,
+    so charge each separately.
+    """
+    if len(spans) != len(document_ids):
+        raise ValueError("spans and document_ids must be parallel")
+    by_doc: dict[int, list[Span]] = {}
+    ranked: list[Span] = []
+    noise = 0
+    for rank, (span, doc_id) in enumerate(zip(spans, document_ids)):
+        if doc_id is None:
+            noise += _span_length(span)
+        else:
+            by_doc.setdefault(doc_id, []).append(span)
+        if rank < k and doc_id == target_id:
+            ranked.append(span)
+
+    count = min(len(spans), max(k, 0))
+    precision = predicted_spans_matching(ranked, gold) / count if count else 0.0
+    target = _merge_spans(by_doc.pop(target_id, []))
+    noise += sum(_total_span_length(_merge_spans(group)) for group in by_doc.values())
+    expected = _merge_spans(gold)
+    shared = _intersection_length(target, expected)
+    union = _total_span_length(target) + _total_span_length(expected) - shared + noise
+    return recall_at_k(ranked, gold, k), precision, shared / union if union else 0.0
 
 
 def char_iou(

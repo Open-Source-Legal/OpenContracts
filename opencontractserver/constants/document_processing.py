@@ -305,6 +305,10 @@ ADMIN_INGESTION_DEFAULT_PAGE_SIZE = 50
 # fan out into hundreds of storage round-trips.
 ADMIN_INGESTION_MAX_PAGE_SIZE = 100
 
+# Stands in for the error of a row that an ethical wall keeps the superuser from.
+# Error texts can quote file names, titles and content.
+WALLED_INGESTION_ERROR = "Hidden by an ethical wall."
+
 # ---------------------------------------------------------------------------
 # Chunked document processing constants
 # ---------------------------------------------------------------------------
@@ -403,3 +407,7 @@ CAML_CITATION_MAX_CANDIDATES = 25
 # so the approval modal can show "before/after" context without dumping the
 # whole document.
 CAML_EDIT_PREVIEW_RADIUS_CHARS = 80
+
+# Largest PDF either Warp-Ingest parser (REST or in-process) accepts by default.
+# Warp-Ingest takes a whole document at once, so this bounds peak memory per parse.
+WARP_INGEST_DEFAULT_MAX_FILE_SIZE_MB = 200

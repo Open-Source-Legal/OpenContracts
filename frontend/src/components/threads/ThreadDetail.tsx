@@ -350,6 +350,8 @@ export function ThreadDetail({
   });
 
   const thread = data?.conversation;
+  // Mentions may name the corpus of the thread, not the one it is opened from.
+  const threadCorpusId = thread?.chatWithCorpus?.id;
 
   /**
    * Determine if current user can moderate this thread.
@@ -591,7 +593,7 @@ export function ThreadDetail({
               conversationId={conversationId}
               currentUserId={currentUser?.id}
               canModerate={canModerate}
-              corpusId={corpusId}
+              corpusId={threadCorpusId}
               onMessageUpdated={handleMessageChange}
               onMessageDeleted={handleMessageChange}
             />
@@ -619,7 +621,7 @@ export function ThreadDetail({
                 setReplyingToMessageId(null);
               }}
               autoFocus={false}
-              corpusId={corpusId}
+              corpusId={threadCorpusId}
             />
           </ReplyComposerInner>
         </ReplyComposerArea>

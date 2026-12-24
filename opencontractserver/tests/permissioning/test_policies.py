@@ -131,6 +131,7 @@ def build_rows(corpus, documents, creator) -> dict[str, Any]:
             target_document=target,
             **common,
         ),
+        LabelSet.objects.create(title="Labels", corpus=corpus, **common),
         Note.objects.create(title="Note", document=source, corpus=corpus, **common),
         Relationship.objects.create(document=source, corpus=corpus, **common),
         ChatMessage.objects.create(
@@ -205,6 +206,8 @@ class PolicyCase(TestCase):
         cls.member.groups.add(team)
         assign_perm("read_corpus", team, cls.corpus)
         cls.rows = build_rows(cls.corpus, cls.documents, cls.owner)
+        cls.corpus.label_set = cls.rows["annotations.labelset"]
+        cls.corpus.save(update_fields=["label_set"])
         # Rows written by someone who has since lost the corpus.
         cls.former_rows = build_rows(cls.corpus, cls.documents, cls.former)
 
@@ -282,6 +285,7 @@ class PolicyAgreementTests(PolicyCase):
             "agents.agentactionresult",
             "agents.agentconfiguration",
             "annotations.annotation",
+            "annotations.labelset",
             "annotations.note",
             "annotations.relationship",
             "conversations.chatmessage",
@@ -314,6 +318,7 @@ class PolicyAgreementTests(PolicyCase):
         self.assertEqual(
             self.readable(self.former, self.former_rows),
             {
+                "annotations.labelset",
                 "annotations.note",
                 "conversations.chatmessage",
                 "conversations.conversation",

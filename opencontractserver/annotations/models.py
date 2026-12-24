@@ -11,14 +11,13 @@ from typing import TYPE_CHECKING, Any, Union, cast
 
 import django
 from django.contrib.auth import get_user_model
-from django.contrib.postgres.fields import ArrayField
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVectorField
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
-from pgvector.django import HnswIndex, VectorField
+from pgvector.django import HnswIndex
 
 # Switching from Django-tree-queries to django-cte as it
 # appears that django-tree-query has performance issues for large tables.
@@ -31,6 +30,7 @@ from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.constants.search import HNSW_EF_CONSTRUCTION, HNSW_M
 from opencontractserver.enrichment import constants as enrichment_constants
+from opencontractserver.shared.db_portability import ArrayField, VectorField
 from opencontractserver.shared.defaults import (
     jsonfield_default_value,
 )
@@ -667,8 +667,9 @@ class StructuralAnnotationSet(BaseOCModel):
     Structural annotations represent the inherent document structure (headers,
     paragraphs, sections, etc.) created during parsing. They are:
     - Immutable: Cannot be modified per-corpus
-    - Shared: All corpus-isolated documents with same content share them
-    - Content-bound: Tied to the document content hash, not document instances
+    - Shared: Every copy of the document, in any corpus, shows them. The rows
+      therefore have no ``document`` and no ``corpus``
+    - One parse: Another upload of the same bytes has a set of its own
     """
 
     # Unique identifier based on content
@@ -743,6 +744,11 @@ class StructuralAnnotationSet(BaseOCModel):
     def relationship_count(self) -> int:
         """Get the count of structural relationships in this set."""
         return self.structural_relationships.count()
+
+    @property
+    def is_in_use(self) -> bool:
+        """Whether a document shows this set, or a parse was stored in it."""
+        return self.documents.exists() or self.structural_annotations.exists()
 
     def duplicate(self, corpus_id: int | None = None) -> StructuralAnnotationSet:
         """
@@ -1549,6 +1555,17 @@ class LabelSet(BaseOCModel):
     # If this is created by an analyzer, let's link to it
     analyzer = django.db.models.ForeignKey(
         "analyzer.Analyzer", on_delete=django.db.models.SET_NULL, null=True, blank=True
+    )
+
+    # The corpus that this set was made for. Whoever may read or edit that corpus
+    # may do the same to the set (``authorization/labels.py``). Empty for sets that
+    # people make and share themselves.
+    corpus = django.db.models.ForeignKey(
+        "corpuses.Corpus",
+        on_delete=django.db.models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="own_label_sets",
     )
 
     # Marks the install-wide default labelset. Pre-selected in the new-corpus
