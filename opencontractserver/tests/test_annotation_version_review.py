@@ -133,6 +133,126 @@ class AnnotationVersionReviewTests(TestCase):
         Review.carry_version(self.v2)
         self.assertEqual(Annotation.objects.filter(document=self.v2).count(), 1)
 
+    def test_revised_amount_and_longer_party_name_need_review(self):
+        for original, revised in [
+            ("30 days", "130 days"),
+            ("Tenant", "TenantCo"),
+            ("rent", "subrent"),
+            ("100", "1,100"),
+            ("10", "10.50"),
+            ("Section 4", "Section 4.2"),
+            ("100", "100,50"),
+            ("   ", "a   b"),
+        ]:
+            with self.subTest(original=original, revised=revised):
+                self.pay.raw_text = original
+                self.assertIsNone(
+                    Review.propose(
+                        self.pay, self.v2, loaded=(revised, None, SPAN_LABEL)
+                    )
+                )
+
+    def test_whole_term_between_punctuation_keeps_its_original_offset(self):
+        self.pay.raw_text = "30 days"
+        text = "Notice (30 days), effective immediately."
+        proposal = Review.propose(self.pay, self.v2, loaded=(text, None, SPAN_LABEL))
+        self.assertEqual(proposal["json"]["start"], text.index("30 days"))
+
+    def test_unchanged_clause_carries_in_scripts_without_word_spaces(self):
+        """Every neighbour of a selection is a letter in these scripts, which says
+        nothing about whether the selection ends inside a word."""
+        for number, (raw, clause) in enumerate(
+            [
+                ("支付租金", "乙方应当按月支付租金给甲方。"),
+                ("賃料", "借主は賃料を毎月支払う。"),
+                ("ﾁﾝﾘｮｳ", "ｶﾘﾇｼﾊﾁﾝﾘｮｳｦｼﾊﾗｳ｡"),
+                ("임대료", "임차인은 임대료를 매월 지급한다."),
+                ("ค่าเช่า", "ผู้เช่าชำระค่าเช่ารายเดือน"),
+                ("30日", "通知后30日内付款。"),
+            ]
+        ):
+            with self.subTest(raw=raw):
+                path = f"/unspaced-{number}.txt"
+                original = self.annotate(
+                    raw, clause.index(raw), document=self.upload(clause, path=path)
+                )
+                revised = "2025. " + clause
+                Review.carry_version(self.upload(revised, path=path))
+                decision = AnnotationVersionDecision.objects.get(annotation=original)
+                self.assertEqual(decision.decision, "AUTO")
+                assert decision.successor is not None
+                self.assertEqual(decision.successor.json["start"], revised.index(raw))
+
+    def test_revised_amount_needs_review_in_scripts_without_word_spaces(self):
+        for original, revised in [
+            ("30", "租金30万元"),
+            ("30日", "通知后130日内付款"),
+            ("３０日", "１３０日以内"),
+            ("三十日", "百三十日以内"),
+        ]:
+            with self.subTest(original=original, revised=revised):
+                self.pay.raw_text = original
+                self.assertIsNone(
+                    Review.propose(
+                        self.pay, self.v2, loaded=(revised, None, SPAN_LABEL)
+                    )
+                )
+
+    def test_selection_that_always_was_part_of_a_term_still_carries(self):
+        """Only a term that changed around the selection needs a person."""
+        for number, (raw, clause, revised, decision) in enumerate(
+            [
+                ("Tenant", "The Tenants shall pay.", "The Tenants shall pay.", "AUTO"),
+                ("30", "Due on the 30th.", "Due on the 30th.", "AUTO"),
+                ("$1,000", "Pay $1,000.00 now.", "Pay $1,000.00 now.", "AUTO"),
+                ("$1,000", "Pay $1,000.00 now.", "Pay $1,000.50 now.", "STALE"),
+                ("30", "Within 130 days.", "Within 1130 days.", "STALE"),
+                (
+                    "Tenant",
+                    "The Tenants shall pay.",
+                    "The TenantCo shall pay.",
+                    "STALE",
+                ),
+                ("Tenant", "The Tenant shall pay.", "The Tenants shall pay.", "STALE"),
+            ]
+        ):
+            with self.subTest(raw=raw, clause=clause, revised=revised):
+                path = f"/partial-{number}.txt"
+                original = self.annotate(
+                    raw, clause.index(raw), document=self.upload(clause, path=path)
+                )
+                Review.carry_version(self.upload("New. " + revised, path=path))
+                carried = AnnotationVersionDecision.objects.get(annotation=original)
+                self.assertEqual(carried.decision, decision)
+
+    def test_partial_selection_is_compared_with_the_version_it_was_made_on(self):
+        """A row still waiting on v2 is matched against v1, where it was selected."""
+        path = "/waiting.txt"
+        clause = "The Tenants shall pay."
+        original = self.annotate(
+            "Tenant", clause.index("Tenant"), document=self.upload(clause, path=path)
+        )
+        Review.carry_version(self.upload("Nothing here.", path=path))
+        Review.carry_version(self.upload("New. " + clause, path=path))
+        carried = AnnotationVersionDecision.objects.get(annotation=original)
+        self.assertEqual(carried.decision, "AUTO")
+
+    def test_partial_selection_without_usable_offsets(self):
+        """Offsets that do not point at the text are ignored; a single occurrence
+        in the original still shows what the selection was part of."""
+        for clause, carries in [
+            ("The Tenants shall pay.", True),
+            ("The Tenants and Tenants shall pay.", False),
+        ]:
+            with self.subTest(clause=clause):
+                original = self.annotate(
+                    "Tenant", 0, document=self.upload(clause, path=f"/{carries}.txt")
+                )
+                proposal = Review.propose(
+                    original, self.v2, loaded=("All Tenants pay.", None, SPAN_LABEL)
+                )
+                self.assertEqual(proposal is not None, carries)
+
     def test_repeated_text_is_never_auto_placed(self):
         ambiguous = self.upload("Pay promptly. Pay promptly.", path="/ambiguous.txt")
         self.assertIsNone(Review.propose(self.pay, ambiguous))

@@ -7,6 +7,8 @@ or drops them. Relationships follow once all their endpoints have successors.
 """
 
 import json
+import re
+import unicodedata
 from typing import Any
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -25,6 +27,7 @@ from opencontractserver.annotations.models import (
     AnnotationVersionDecision,
     Relationship,
 )
+from opencontractserver.constants.annotations import UNSPACED_SCRIPT_RANGES
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services.base import BaseService
@@ -40,6 +43,51 @@ from opencontractserver.utils.span_projection import (
 
 Decision = AnnotationVersionDecision.Decision
 PENDING = (Decision.AUTO, Decision.STALE)
+_UNSPACED_SCRIPT_RE = re.compile(f"[{UNSPACED_SCRIPT_RANGES}]")
+
+
+def _joins_words_without_spaces(char: str) -> bool:
+    """Whether ``char`` is from a script that does not mark where a word ends.
+
+    Full-width Latin letters ("F") are left out: they are spelled like Latin.
+    """
+    return unicodedata.east_asian_width(char) in ("W", "H") or bool(
+        _UNSPACED_SCRIPT_RE.match(char)
+    )
+
+
+def _splits_term(text: str, offset: int) -> bool:
+    """An exact substring can be part of a revised name, amount or locator."""
+    if not 0 < offset < len(text):
+        return False
+    left, right = text[offset - 1], text[offset]
+    # In every script, and not only for digits: "30" is part of the amount in
+    # "30万" (300,000), and "三十日" (30 days) of "百三十日" (130 days).
+    if left.isnumeric() and right.isnumeric():
+        return True
+    if left.isalnum() and right.isalnum():
+        return not any(map(_joins_words_without_spaces, (left, right)))
+    # Treat punctuation between digits as part of a number on either side
+    # of the match. Ordinary sentence punctuation remains a valid boundary.
+    return (
+        left.isdecimal() and right in ".," and text[offset + 1 : offset + 2].isdecimal()
+    ) or (
+        right.isdecimal()
+        and left in ".,"
+        and offset >= 2
+        and text[offset - 2].isdecimal()
+    )
+
+
+def _cut_off(text: str, start: int, end: int) -> tuple[str, str]:
+    """What ``text[start:end]`` leaves of the terms at its edges: ``("", "s")``
+    for "Tenant" in "Tenants", ``("", "")`` if it consists of whole terms."""
+    before, after = start, end
+    while _splits_term(text, before):
+        before -= 1
+    while _splits_term(text, after):
+        after += 1
+    return text[before:start], text[end:after]
 
 
 class AnnotationVersionReviewService(BaseService):
@@ -92,8 +140,28 @@ class AnnotationVersionReviewService(BaseService):
             return "", None, None
 
     @classmethod
-    def propose(cls, annotation, document, *, loaded=None):
-        """An exact, unique text match is a suggestion; repeated text needs placement."""
+    def _originally_cut_off(cls, annotation, needle, originals):
+        """``_cut_off`` where the annotation was made, or ``None`` if not found.
+
+        ``originals`` caches the folded text per document.
+        """
+        key = annotation.document_id
+        if key not in originals:
+            text, _layer, _type = cls._load_placement_source(annotation.document)
+            originals[key] = fold_lookalikes(text)
+        text = originals[key]
+        start = annotation.json.get("start") if annotation.json else None
+        if type(start) is not int or not text.startswith(needle, start):
+            # PDF selections have no offsets, but may still be unambiguous.
+            start = text.find(needle)
+            if start < 0 or text.find(needle, start + 1) >= 0:
+                return None
+        return _cut_off(text, start, start + len(needle))
+
+    @classmethod
+    def propose(cls, annotation, document, *, loaded=None, originals=None):
+        """An exact, unique match of the same terms is a suggestion; else place
+        by hand. Pass one ``originals`` dict to reuse loaded original texts."""
         if annotation.annotation_type == DOC_TYPE_LABEL:
             return dict(
                 json={},
@@ -103,7 +171,7 @@ class AnnotationVersionReviewService(BaseService):
             )
         text, layer, annotation_type = loaded or cls._load_placement_source(document)
         raw = annotation.raw_text
-        if not raw or not annotation_type:
+        if not raw or not raw.strip() or not annotation_type:
             return None
         # ``raw`` was stored by an earlier projection, possibly under a
         # PlasmaPDF release that folded ``’`` differently from the layer
@@ -114,6 +182,13 @@ class AnnotationVersionReviewService(BaseService):
         if start < 0 or search_text.find(needle, start + 1) >= 0:
             return None
         end = start + len(raw)
+        # A person may select part of a term, so what matters is that the rest of
+        # it is still the same.
+        cut_off = _cut_off(search_text, start, end)
+        if any(cut_off) and cut_off != cls._originally_cut_off(
+            annotation, needle, {} if originals is None else originals
+        ):
+            return None
         raw = text[start:end]
         if layer is None:
             payload, page = span_annotation_payload(start, end, raw)
@@ -306,6 +381,7 @@ class AnnotationVersionReviewService(BaseService):
         if not document.parent_id or document.backend_lock:
             return
         loaded = cls._load_placement_source(document)
+        originals: dict[int, str] = {}
         corpus_ids = (
             DocumentPath.objects.filter(document=document, is_deleted=False)
             .values_list("corpus_id", flat=True)
@@ -329,7 +405,9 @@ class AnnotationVersionReviewService(BaseService):
                 *(AnnotationVersionDecision(annotation=a) for a in fresh),
             ]:
                 annotation = decision.annotation
-                proposal = cls.propose(annotation, document, loaded=loaded)
+                proposal = cls.propose(
+                    annotation, document, loaded=loaded, originals=originals
+                )
                 decision.target_document = document
                 decision.decision = Decision.AUTO if proposal else Decision.STALE
                 if proposal:
