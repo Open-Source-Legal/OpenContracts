@@ -153,6 +153,80 @@ class AnchorPdfTests(SimpleTestCase):
         self.assertEqual(anchored, {"0": first + second})
         self.assertFalse(set(earlier) & set(anchored["0"]))
 
+    def test_sentence_end_before_a_number_is_not_a_decimal_point(self):
+        """ "4. 30 days" is a clause number and a deadline, not 4.30."""
+        tokens, (earlier, clause, year) = self._lines(
+            "30 days after notice the Tenant shall vacate the premises",
+            "4. 30 days after notice the Tenant shall vacate the premises",
+            "Notice is due by December 31, 2024. 5 Term",
+        )
+        for raw, row in [
+            ("30 days after notice the Tenant shall vacate the premises", clause),
+            ("Notice is due by December 31, 2024.", year),
+        ]:
+            with self.subTest(raw=raw):
+                anchored = self._anchor_export(
+                    raw, [tokens], {0: self._box(tokens, row)}
+                )
+                self.assertEqual(anchored, {"0": row})
+
+    def test_number_split_by_the_tokenizer_is_still_one_number(self):
+        for printed, raw, kept in [
+            ("Pay $10. 50 on demand", "Pay $10.50 on demand", True),
+            ("Pay $1, 000 on demand", "Pay $1,000 on demand", True),
+            ("4. Pay $1, 000 on demand", "Pay $1,000 on demand", True),
+            ("Pay $1, 500 on demand", "Pay $1 on demand", False),
+            ("Pay $1, 500 on demand", "Pay $1,000 on demand", False),
+            ("Pay $10. 75 on demand", "Pay $10.50 on demand", False),
+        ]:
+            for boxed in (True, False):
+                with self.subTest(printed=printed, raw=raw, boxed=boxed):
+                    tokens, (row,) = self._lines(printed)
+                    ann = {"id": "p", "label": "pay", "page": 0, "rawText": raw}
+                    if boxed:
+                        top, left, right, bottom = self._box(tokens, row)
+                        ann["bbox"] = dict(
+                            top=top, left=left, right=right, bottom=bottom
+                        )
+                    out, _ = anchor_annotations(
+                        [ann], is_pdf=True, pawls=[_page(tokens)], content=""
+                    )
+                    self.assertEqual(bool(out), kept)
+
+    def test_page_number_is_not_compared_with_the_text_of_the_next_page(self):
+        """Only one of the two numbers belongs to the clause: the other is a
+        footnote marker or page number caught in the box."""
+        clause = "Rent is payable monthly in advance to the Landlord without set-off"
+        for name, one, two, raw in [
+            ("footnote", f"{clause} 12", "within 30 days", f"{clause} within 30 days"),
+            ("footer", f"{clause} Page 12", "in 30 days", f"{clause} in 30 days"),
+            ("header", "30 days later", f"12 {clause}", f"30 days later {clause}"),
+        ]:
+            with self.subTest(name):
+                pages = [self._lines(one), self._lines(two)]
+                long = 1 if name == "header" else 0
+                anchored = self._anchor_export(
+                    raw,
+                    [tokens for tokens, _rows in pages],
+                    {
+                        i: self._box(tokens, rows[0])
+                        for i, (tokens, rows) in enumerate(pages)
+                    },
+                )
+                self.assertEqual(anchored[str(long)], pages[long][1][0])
+
+    def test_changed_amount_is_refused_without_a_shared_word_beside_it(self):
+        for raw, stale in [
+            ("$9,000", "$1,000"),
+            ("Year one $9,000", "Year two $8,000"),
+        ]:
+            with self.subTest(raw=raw):
+                tokens, (other, wanted) = self._lines(stale, raw)
+                anchored = self._anchor_export(
+                    raw, [tokens], {0: self._box(tokens, other)}
+                )
+                self.assertEqual(anchored, {"0": wanted})
+
     def test_stale_box_on_the_neighbouring_table_row_is_refused(self):
         """The rows share a figure ("60"), so finding it in both is not enough."""
         tokens, (wanted, neighbour) = self._lines(
