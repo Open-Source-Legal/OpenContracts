@@ -5951,10 +5951,10 @@ react-virtualized-auto-sizer@^2.0.4:
   resolved "https://registry.yarnpkg.com/react-virtualized-auto-sizer/-/react-virtualized-auto-sizer-2.0.4.tgz#cd7e4f98121a4e367ba978fa1f919d442157b805"
   integrity sha512-OgkJ2qCvm7ahHpkiHwHyRz9n1nSLr+U1Tz1xewtXF++KKwLt5X7tcuQA8dmsL2RPpEhB3Uz8jtSNSZ86Mx/lEQ==
 
-react-window@*, react-window@^2.5.6:
-  version "2.5.6"
-  resolved "https://registry.yarnpkg.com/react-window/-/react-window-2.5.6.tgz#0ee9b51dd935c2f04995dd3017efd0c36e2ce8cf"
-  integrity sha512-MZTg/fckHCtSU1uo6MoBzzEzhg73dTYA2Y0shFOUvfKatGDg7/0awwX3NoSbMC2Ana/a1GOK+w76evLYLAHgIQ==
+react-window@*, react-window@^2.5.7:
+  version "2.5.7"
+  resolved "https://registry.yarnpkg.com/react-window/-/react-window-2.5.7.tgz#d2b34d71675d4b8c678cf269bc1307731eb81f3e"
+  integrity sha512-9JY0Ia238K0m07oJeP+QigQ41UB52l4eyD01q12jNaBzHFe6NbkiqZNrv4ZrjVXb9pDCcB9bczIH5Pi5M2f1jw==
 
 react@18:
   version "18.3.1"
