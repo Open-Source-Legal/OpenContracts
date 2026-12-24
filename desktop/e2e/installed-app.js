@@ -114,6 +114,19 @@ async function quit({ app, origin }) {
   await until("the backend stops with the app", PAGE_TIMEOUT_MS, async () => !(await isServing(origin)));
 }
 
+/** One start of the app: `steps` get the running app, which quits afterwards. */
+async function run(dataDir, steps) {
+  const running = await start(dataDir);
+  try {
+    await steps(running);
+  } catch (error) {
+    await screenshot(running.window, "failure");
+    throw error;
+  } finally {
+    await quit(running);
+  }
+}
+
 /** Every file below `folder` with its size and date. */
 function snapshot(folder) {
   const files = fs.readdirSync(folder, { recursive: true, withFileTypes: true });
@@ -143,90 +156,80 @@ async function readNotice(window) {
   await notice(window).waitFor({ state: "detached", timeout: PAGE_TIMEOUT_MS });
 }
 
-async function firstRun(dataDir) {
-  const running = await start(dataDir);
-  const { app, window, problems } = running;
+async function firstRun({ app, window, problems, origin }) {
   const resources = await resourcesOf(app);
   const installed = snapshot(resources);
-  try {
-    const { me } = await graphql(window, "{ me { username isSuperuser } }");
-    assert.deepEqual(me, { username: "admin", isSuperuser: true });
-    await readNotice(window);
+  const { me } = await graphql(window, "{ me { username isSuperuser } }");
+  assert.deepEqual(me, { username: "admin", isSuperuser: true });
+  await readNotice(window);
 
-    const { createCorpus } = await graphql(
+  const { createCorpus } = await graphql(
+    window,
+    'mutation { createCorpus(title: "Leases", description: "Installed app") { ok objId } }'
+  );
+  const { uploadDocument } = await graphql(
+    window,
+    `mutation ($file: String!, $corpus: ID) {
+       uploadDocument(base64FileString: $file, filename: "sample.pdf", title: "Sample",
+         description: "Installed app", makePublic: false, addToCorpusId: $corpus) {
+         ok message document { id } } }`,
+    { file: fs.readFileSync(SAMPLE_PDF).toString("base64"), corpus: createCorpus.objId }
+  );
+  assert.ok(uploadDocument.ok, uploadDocument.message);
+
+  const began = Date.now();
+  const document = await until("the PDF is parsed", PROCESSING_TIMEOUT_MS, async () => {
+    const { document: current } = await graphql(
       window,
-      'mutation { createCorpus(title: "Leases", description: "Installed app") { ok objId } }'
+      `query ($id: ID!) { document(id: $id) {
+         slug creator { slug } backendLock processingStatus pageCount icon } }`,
+      { id: uploadDocument.document.id }
     );
-    const { uploadDocument } = await graphql(
+    assert.notEqual(current.processingStatus, "FAILED");
+    return current.backendLock ? null : current;
+  });
+  assert.equal(document.processingStatus, "COMPLETED");
+  assert.equal(document.pageCount, 9);
+  assert.ok(document.icon, "the PDF has a thumbnail, drawn without Poppler");
+
+  const [hit] = await until("search by meaning finds it", PROCESSING_TIMEOUT_MS, async () => {
+    const { semanticSearch } = await graphql(
       window,
-      `mutation ($file: String!, $corpus: ID) {
-         uploadDocument(base64FileString: $file, filename: "sample.pdf", title: "Sample",
-           description: "Installed app", makePublic: false, addToCorpusId: $corpus) {
-           ok message document { id } } }`,
-      { file: fs.readFileSync(SAMPLE_PDF).toString("base64"), corpus: createCorpus.objId }
+      `query ($text: String!, $corpus: ID) {
+         semanticSearch(query: $text, corpusId: $corpus, limit: 3) { annotation { rawText } } }`,
+      { text: SEARCH, corpus: createCorpus.objId }
     );
-    assert.ok(uploadDocument.ok, uploadDocument.message);
+    // Passages become searchable one after the other.
+    return ANSWER.test(semanticSearch[0]?.annotation.rawText) ? semanticSearch : null;
+  });
+  console.log(
+    `Parsed and searchable after ${((Date.now() - began) / 1000).toFixed(1)}s; ` +
+      `"${SEARCH}" finds: ${hit.annotation.rawText.slice(0, 80)}`
+  );
 
-    const began = Date.now();
-    const document = await until("the PDF is parsed", PROCESSING_TIMEOUT_MS, async () => {
-      const { document: current } = await graphql(
-        window,
-        `query ($id: ID!) { document(id: $id) {
-           slug creator { slug } backendLock processingStatus pageCount icon } }`,
-        { id: uploadDocument.document.id }
-      );
-      assert.notEqual(current.processingStatus, "FAILED");
-      return current.backendLock ? null : current;
-    });
-    assert.equal(document.processingStatus, "COMPLETED");
-    assert.equal(document.pageCount, 9);
-    assert.ok(document.icon, "the PDF has a thumbnail, drawn without Poppler");
-
-    const [hit] = await until("search by meaning finds it", PROCESSING_TIMEOUT_MS, async () => {
-      const { semanticSearch } = await graphql(
-        window,
-        `query ($text: String!, $corpus: ID) {
-           semanticSearch(query: $text, corpusId: $corpus, limit: 3) { annotation { rawText } } }`,
-        { text: SEARCH, corpus: createCorpus.objId }
-      );
-      // Passages become searchable one after the other.
-      return ANSWER.test(semanticSearch[0]?.annotation.rawText) ? semanticSearch : null;
-    });
-    console.log(
-      `Parsed and searchable after ${((Date.now() - began) / 1000).toFixed(1)}s; ` +
-        `"${SEARCH}" finds: ${hit.annotation.rawText.slice(0, 80)}`
-    );
-
-    await window.goto(`${running.origin}/documents`);
-    await window.getByText("Sample").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
-    await screenshot(window, "documents");
-    await window.goto(`${running.origin}/d/${document.creator.slug}/${document.slug}`);
-    await window.locator("canvas").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
-    await sleep(3 * POLL_MS); // let the page finish drawing for the picture
-    await screenshot(window, "document");
-    assert.deepEqual(problems, []);
-    // Before it quits: the files of an AppImage are there only while it runs.
-    assert.deepEqual(snapshot(resources), installed, "the app must not change its own files");
-  } catch (error) {
-    await screenshot(window, "failure");
-    throw error;
-  } finally {
-    await quit(running);
-  }
+  await window.goto(`${origin}/documents`);
+  await window.getByText("Sample").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
+  await screenshot(window, "documents");
+  await window.goto(`${origin}/d/${document.creator.slug}/${document.slug}`);
+  await window.locator("canvas").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
+  await sleep(3 * POLL_MS); // let the page finish drawing for the picture
+  await screenshot(window, "document");
+  assert.deepEqual(problems, []);
+  // Before it quits: the files of an AppImage are there only while it runs.
+  assert.deepEqual(snapshot(resources), installed, "the app must not change its own files");
 }
 
-async function secondRun(dataDir) {
-  const running = await start(dataDir);
-  try {
-    const { documents } = await graphql(running.window, "{ documents { edges { node { title } } } }");
-    const titles = documents.edges.map((edge) => edge.node.title);
-    assert.ok(titles.includes("Sample"), `the document is still there: ${titles}`);
-    await running.window.getByRole("navigation").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
-    await sleep(3 * POLL_MS); // it would open by now
-    assert.equal(await notice(running.window).count(), 0, "the notice was already read");
-  } finally {
-    await quit(running);
-  }
+async function secondRun({ window }) {
+  const { documents } = await graphql(window, "{ documents { edges { node { title } } } }");
+  const titles = documents.edges.map((edge) => edge.node.title);
+  assert.ok(titles.includes("Sample"), `the document is still there: ${titles}`);
+  // The header's name: in a small window, its links are behind a menu button.
+  await window
+    .getByText("[OpenContracts]", { exact: true })
+    .first()
+    .waitFor({ timeout: PAGE_TIMEOUT_MS });
+  await sleep(3 * POLL_MS); // the notice would open by now
+  assert.equal(await notice(window).count(), 0, "the notice was already read");
 }
 
 async function main() {
@@ -234,8 +237,8 @@ async function main() {
   fs.mkdirSync(SCREENSHOTS, { recursive: true });
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "oc installed app ü "));
   try {
-    await firstRun(dataDir);
-    await secondRun(dataDir);
+    await run(dataDir, firstRun);
+    await run(dataDir, secondRun);
     console.log("The installed app works.");
   } catch (error) {
     const log = path.join(dataDir, "backend.log");
