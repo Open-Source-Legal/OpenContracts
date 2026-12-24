@@ -1,0 +1,1 @@
+- Annotation version review now sends partial matches inside longer names, deadlines and decimal amounts to manual placement.
