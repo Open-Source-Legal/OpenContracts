@@ -1,1 +1,1 @@
-- Annotation version review now sends partial matches inside longer names, deadlines and decimal amounts to manual placement.
+- Annotation version review now sends partial matches inside longer names, deadlines and decimal amounts to manual placement. In scripts written without spaces between words, such as Chinese, Japanese, Korean and Thai, only numbers are checked, so unchanged clauses still carry forward (`opencontractserver/annotations/services/version_review.py::_splits_term`).

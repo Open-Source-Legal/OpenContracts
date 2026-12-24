@@ -7,6 +7,8 @@ or drops them. Relationships follow once all their endpoints have successors.
 """
 
 import json
+import re
+import unicodedata
 from typing import Any
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -25,6 +27,7 @@ from opencontractserver.annotations.models import (
     AnnotationVersionDecision,
     Relationship,
 )
+from opencontractserver.constants.annotations import UNSPACED_SCRIPT_RANGES
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services.base import BaseService
@@ -40,6 +43,17 @@ from opencontractserver.utils.span_projection import (
 
 Decision = AnnotationVersionDecision.Decision
 PENDING = (Decision.AUTO, Decision.STALE)
+_UNSPACED_SCRIPT_RE = re.compile(f"[{UNSPACED_SCRIPT_RANGES}]")
+
+
+def _joins_words_without_spaces(char: str) -> bool:
+    """Whether ``char`` is from a script that does not mark where a word ends.
+
+    Full-width Latin letters ("F") are left out: they are spelled like Latin.
+    """
+    return unicodedata.east_asian_width(char) in ("W", "H") or bool(
+        _UNSPACED_SCRIPT_RE.match(char)
+    )
 
 
 def _splits_term(text: str, offset: int) -> bool:
@@ -47,8 +61,12 @@ def _splits_term(text: str, offset: int) -> bool:
     if not 0 < offset < len(text):
         return False
     left, right = text[offset - 1], text[offset]
-    if left.isalnum() and right.isalnum():
+    # In every script, and not only for digits: "30" is part of the amount in
+    # "30万" (300,000), and "三十日" (30 days) of "百三十日" (130 days).
+    if left.isnumeric() and right.isnumeric():
         return True
+    if left.isalnum() and right.isalnum():
+        return not any(map(_joins_words_without_spaces, (left, right)))
     # Treat punctuation between digits as part of a number on either side
     # of the match. Ordinary sentence punctuation remains a valid boundary.
     return (
@@ -112,7 +130,7 @@ class AnnotationVersionReviewService(BaseService):
 
     @classmethod
     def propose(cls, annotation, document, *, loaded=None):
-        """An exact, unique text match is a suggestion; repeated text needs placement."""
+        """An exact, unique match of whole terms is a suggestion; else place by hand."""
         if annotation.annotation_type == DOC_TYPE_LABEL:
             return dict(
                 json={},
