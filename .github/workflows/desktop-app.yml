@@ -25,6 +25,7 @@ on:
       - "config/settings/lite.py"
       - "opencontractserver/lite/**"
       - "frontend/src/utils/localAuthSession.ts"
+      - "frontend/src/components/cookies/**"
       - ".github/workflows/desktop-app.yml"
 
 concurrency:

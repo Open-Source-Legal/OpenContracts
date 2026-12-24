@@ -22,6 +22,8 @@ import {
   Check,
   Shield,
   FileText,
+  HardDrive,
+  Plug,
   Share2,
 } from "lucide-react";
 import {
@@ -43,6 +45,7 @@ import {
   isPostHogConfigured,
 } from "../../utils/analytics";
 import { CiteMark } from "../brand/CiteMark";
+import { useEnv } from "../hooks/UseEnv";
 
 /**
  * CookieConsentDialog — cite rebrand.
@@ -56,6 +59,9 @@ import { CiteMark } from "../brand/CiteMark";
  * instead of decorative badges, no warning-yellow demo banner, and a
  * navy primary button per the brand spec (navy chrome for primary CTAs,
  * teal reserved for accent / links / active states).
+ *
+ * That is `HostedTerms`. A local install (`REACT_APP_LOCAL_INSTALL`) has no
+ * terms to agree to and shows `LocalInstallNotice` instead.
  */
 
 // Brand-correct typography stacks. OS_LEGAL_TYPOGRAPHY.fontFamilySerif
@@ -477,11 +483,145 @@ const rememberAcceptance = () => {
   showCookieAcceptModal(false);
 };
 
+/** What a visitor of the hosted demo agrees to. */
+const HostedTerms = () => (
+  <>
+    {/* role="note" surfaces the demo-system caveat as an ancillary
+        advisory inside the dialog's reading order. role="alert"
+        would double-announce on top of the dialog open event — the
+        banner is informational, not time-sensitive. */}
+    <DemoBanner role="note">
+      <AlertTriangle size={18} aria-hidden="true" />
+      <DemoBannerText>
+        <strong>Demo system.</strong> No guarantee of uptime or data retention —
+        accounts and data may be deleted at any time.
+      </DemoBannerText>
+    </DemoBanner>
+
+    <LeadSection>
+      <SectionLabel>
+        <Shield size={14} />
+        Cookie usage
+      </SectionLabel>
+      <LeadBody>
+        <em>OpenContracts</em> uses cookies to enhance your experience and help
+        us improve the platform. We do not sell or share user information.
+      </LeadBody>
+    </LeadSection>
+
+    <TwoColumnGrid>
+      <DataCard>
+        <SectionLabel>
+          <FileText size={14} />
+          Data we collect
+        </SectionLabel>
+        <DataList>
+          <DataListItem>
+            <Users size={14} />
+            User information (email, name, IP)
+          </DataListItem>
+          <DataListItem>
+            <Settings size={14} />
+            Usage information
+          </DataListItem>
+          <DataListItem>
+            <Monitor size={14} />
+            System information
+          </DataListItem>
+        </DataList>
+      </DataCard>
+
+      <DataCard>
+        <SectionLabel>
+          <Share2 size={14} />
+          Data you agree to share
+        </SectionLabel>
+        <DataCardLead>
+          By using this demo, you agree to share the following under a CC0 1.0
+          Universal license:
+        </DataCardLead>
+        <DataList>
+          <DataListItem>
+            <Users size={14} />
+            Labelsets &amp; labels
+          </DataListItem>
+          <DataListItem>
+            <Monitor size={14} />
+            Configured data extractors
+          </DataListItem>
+        </DataList>
+      </DataCard>
+    </TwoColumnGrid>
+  </>
+);
+
+/** Where a local install keeps its data, and what it sends out. */
+const LocalInstallNotice = ({
+  sendsUsageStatistics,
+}: {
+  sendsUsageStatistics: boolean;
+}) => (
+  <>
+    <LeadSection>
+      <SectionLabel>
+        <HardDrive size={14} />
+        Stored locally
+      </SectionLabel>
+      <LeadBody>
+        <em>OpenContracts</em> keeps your documents, annotations and account on
+        the computer it runs on. Your documents go elsewhere only if you set up
+        a service that needs them, such as an AI provider.
+      </LeadBody>
+    </LeadSection>
+
+    {sendsUsageStatistics && (
+      <DataCard className="cookie-consent__analytics">
+        <SectionLabel>
+          <BarChart3 size={14} />
+          Usage statistics
+        </SectionLabel>
+        <DataCardLead>
+          To help its developers improve it, <em>OpenContracts</em> sends the
+          following to PostHog, with a random ID for this installation:
+        </DataCardLead>
+        <DataList>
+          <DataListItem>
+            <BarChart3 size={14} />
+            How many users, documents, corpuses, annotations and messages it has
+          </DataListItem>
+          <DataListItem>
+            <MousePointer size={14} />
+            When a feature is used, such as an upload or an export
+          </DataListItem>
+          <DataListItem>
+            <Settings size={14} />
+            The version and age of the installation
+          </DataListItem>
+          <DataListItem>
+            <Plug size={14} />
+            Requests to its MCP server, with the short names of the corpuses and
+            documents they are about
+          </DataListItem>
+        </DataList>
+        <DataCardLead>
+          The contents of your documents are never part of this. To turn it off,
+          set the environment variable <code>TELEMETRY_ENABLED</code> to{" "}
+          <code>false</code> and start OpenContracts again.
+        </DataCardLead>
+      </DataCard>
+    )}
+  </>
+);
+
 export const CookieConsentDialog = () => {
+  const { REACT_APP_LOCAL_INSTALL, REACT_APP_USAGE_STATISTICS } = useEnv();
   const currentUser = useReactiveVar(userObj);
   // Use userObj for auth check - consistent with NavMenu pattern
   const isAuthenticated = Boolean(currentUser);
   const analyticsEnabled = isPostHogConfigured();
+  const title = REACT_APP_LOCAL_INSTALL
+    ? "Where your data is kept"
+    : "Cookies and terms";
 
   const [acceptCookieConsent, { loading }] = useMutation<
     AcceptCookieConsentOutputs,
@@ -502,11 +642,12 @@ export const CookieConsentDialog = () => {
   });
 
   const handleAccept = () => {
-    if (isAuthenticated) {
+    if (isAuthenticated && !REACT_APP_LOCAL_INSTALL) {
       // For authenticated users, call the mutation
       acceptCookieConsent();
     } else {
-      // Anonymous users have no account to record it on
+      // Anonymous users have no account to record it on, and a local install
+      // asks for no consent
       rememberAcceptance();
     }
   };
@@ -519,6 +660,7 @@ export const CookieConsentDialog = () => {
         onClose={() => {}}
         className="cookie-consent-modal"
         overlayClassName="cookie-consent-overlay"
+        aria-label={title}
       >
         <ModalHeader
           title={
@@ -527,78 +669,18 @@ export const CookieConsentDialog = () => {
                 <CiteMark size={12} ariaLabel="" />
                 Privacy
               </Eyebrow>
-              Cookies and terms
+              {title}
             </TitleColumn>
           }
         />
         <ModalBody>
-          {/* role="note" surfaces the demo-system caveat as an ancillary
-              advisory inside the dialog's reading order. role="alert"
-              would double-announce on top of the dialog open event — the
-              banner is informational, not time-sensitive. */}
-          <DemoBanner role="note">
-            <AlertTriangle size={18} aria-hidden="true" />
-            <DemoBannerText>
-              <strong>Demo system.</strong> No guarantee of uptime or data
-              retention — accounts and data may be deleted at any time.
-            </DemoBannerText>
-          </DemoBanner>
-
-          <LeadSection>
-            <SectionLabel>
-              <Shield size={14} />
-              Cookie usage
-            </SectionLabel>
-            <LeadBody>
-              <em>OpenContracts</em> uses cookies to enhance your experience and
-              help us improve the platform. We do not sell or share user
-              information.
-            </LeadBody>
-          </LeadSection>
-
-          <TwoColumnGrid>
-            <DataCard>
-              <SectionLabel>
-                <FileText size={14} />
-                Data we collect
-              </SectionLabel>
-              <DataList>
-                <DataListItem>
-                  <Users size={14} />
-                  User information (email, name, IP)
-                </DataListItem>
-                <DataListItem>
-                  <Settings size={14} />
-                  Usage information
-                </DataListItem>
-                <DataListItem>
-                  <Monitor size={14} />
-                  System information
-                </DataListItem>
-              </DataList>
-            </DataCard>
-
-            <DataCard>
-              <SectionLabel>
-                <Share2 size={14} />
-                Data you agree to share
-              </SectionLabel>
-              <DataCardLead>
-                By using this demo, you agree to share the following under a CC0
-                1.0 Universal license:
-              </DataCardLead>
-              <DataList>
-                <DataListItem>
-                  <Users size={14} />
-                  Labelsets &amp; labels
-                </DataListItem>
-                <DataListItem>
-                  <Monitor size={14} />
-                  Configured data extractors
-                </DataListItem>
-              </DataList>
-            </DataCard>
-          </TwoColumnGrid>
+          {REACT_APP_LOCAL_INSTALL ? (
+            <LocalInstallNotice
+              sendsUsageStatistics={REACT_APP_USAGE_STATISTICS}
+            />
+          ) : (
+            <HostedTerms />
+          )}
 
           {analyticsEnabled && (
             <DataCard className="cookie-consent__analytics">
@@ -654,7 +736,7 @@ export const CookieConsentDialog = () => {
             leftIcon={<Check size={16} />}
             onClick={handleAccept}
           >
-            Accept and continue
+            {REACT_APP_LOCAL_INSTALL ? "Continue" : "Accept and continue"}
           </Button>
         </ModalFooter>
       </Modal>

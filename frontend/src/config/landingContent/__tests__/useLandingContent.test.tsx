@@ -36,6 +36,8 @@ const envWith = (variant: string) =>
     REACT_APP_POSTHOG_API_KEY: "",
     REACT_APP_POSTHOG_HOST: "https://us.i.posthog.com",
     REACT_APP_LANDING_VARIANT: variant,
+    REACT_APP_LOCAL_INSTALL: false,
+    REACT_APP_USAGE_STATISTICS: false,
   }) as const;
 
 describe("useLandingContent", () => {

@@ -53,6 +53,9 @@ def env_config(request):
         "REACT_APP_ALLOW_IMPORTS": getattr(
             settings, "LITE_FRONTEND_ALLOW_IMPORTS", True
         ),
+        # For the first-start dialog: not the hosted demo, and what it sends.
+        "REACT_APP_LOCAL_INSTALL": True,
+        "REACT_APP_USAGE_STATISTICS": settings.TELEMETRY_ENABLED,
     }
     response = HttpResponse(
         f"window._env_ = {json.dumps(config)};\n"

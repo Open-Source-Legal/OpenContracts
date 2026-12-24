@@ -45,6 +45,42 @@ test("findFreePort returns a port that can be bound", async () => {
   });
 });
 
+/** Start the fake backend on `dataDir`, stop it, and return its port. */
+async function runOnce(dataDir) {
+  const { child, url } = await backend.startBackend({
+    ...fakeBackend(tempDir(), SERVE_HEALTH),
+    dataDir,
+    logFile: path.join(dataDir, "backend.log"),
+  });
+  await backend.stopBackend(child);
+  return Number(new URL(url).port);
+}
+
+test("the app keeps its address, which what the frontend remembers is tied to", async () => {
+  const dataDir = tempDir();
+  const first = await runOnce(dataDir);
+  assert.equal(await runOnce(dataDir), first);
+});
+
+test("a port that was taken in the meantime is replaced for good", async () => {
+  const dataDir = tempDir();
+  const first = await runOnce(dataDir);
+  const other = net.createServer();
+  await new Promise((resolve) => other.listen(first, backend.HOST, resolve));
+  const second = await runOnce(dataDir);
+  await new Promise((resolve) => other.close(resolve));
+  assert.notEqual(second, first);
+  assert.equal(await runOnce(dataDir), second);
+});
+
+test("a damaged port file does not stop the app", async () => {
+  for (const content of ["", "not a port", "0", "-1", "70000", "80.5"]) {
+    const dataDir = tempDir();
+    fs.writeFileSync(path.join(dataDir, "port"), content);
+    assert.ok((await runOnce(dataDir)) > 0, content);
+  }
+});
+
 test("credentials are generated once, kept private and reused", () => {
   const dir = tempDir();
   const first = backend.loadOrCreateCredentials(dir);

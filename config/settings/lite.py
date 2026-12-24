@@ -265,6 +265,11 @@ LITE_FRONTEND_DIR = Path(
 # Frontend feature flag (REACT_APP_ALLOW_IMPORTS): show the corpus import UI.
 LITE_FRONTEND_ALLOW_IMPORTS = env.bool("LITE_FRONTEND_ALLOW_IMPORTS", default=True)
 
+# TELEMETRY
+# ------------------------------------------------------------------------------
+# Off unless asked for: people keep confidential documents on their own machine.
+TELEMETRY_ENABLED = env.bool("TELEMETRY_ENABLED", default=False)
+
 # SECURITY
 # ------------------------------------------------------------------------------
 # Set when a reverse proxy terminates TLS in front of the server and sets

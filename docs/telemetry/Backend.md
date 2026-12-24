@@ -48,7 +48,7 @@ Backend telemetry is controlled by environment variables in your Django settings
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `TELEMETRY_ENABLED` | `True` | Master switch for backend telemetry |
+| `TELEMETRY_ENABLED` | `True`; `False` in the lite profile and the desktop app | Master switch for backend telemetry |
 | `POSTHOG_API_KEY` | (set) | PostHog project API key |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog API endpoint |
 

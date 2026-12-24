@@ -75,6 +75,21 @@ describe("getRuntimeEnv", () => {
     expect(env.REACT_APP_ALLOW_IMPORTS).toBe(false);
   });
 
+  it("is a local install only when the server says so", () => {
+    Object.assign(window, { _env_: {} });
+    expect(getRuntimeEnv().REACT_APP_LOCAL_INSTALL).toBe(false);
+    expect(getRuntimeEnv().REACT_APP_USAGE_STATISTICS).toBe(false);
+
+    Object.assign(window, {
+      _env_: {
+        REACT_APP_LOCAL_INSTALL: true,
+        REACT_APP_USAGE_STATISTICS: true,
+      },
+    });
+    expect(getRuntimeEnv().REACT_APP_LOCAL_INSTALL).toBe(true);
+    expect(getRuntimeEnv().REACT_APP_USAGE_STATISTICS).toBe(true);
+  });
+
   it("coerces non-string values to strings", () => {
     (window as any)._env_ = {
       REACT_APP_APPLICATION_CLIENT_ID: 12345,
