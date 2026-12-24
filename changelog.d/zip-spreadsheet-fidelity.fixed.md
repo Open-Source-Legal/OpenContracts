@@ -1,0 +1,1 @@
+- ZIP metadata and relationship imports accept UTF-8 spreadsheet headers and missing trailing optional cells, preserve multiline descriptions and reject ambiguous duplicate columns.
