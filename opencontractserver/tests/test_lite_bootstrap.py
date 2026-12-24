@@ -8,7 +8,9 @@ against the suite's database (its steps are plain ORM calls).
 
 from __future__ import annotations
 
+import contextlib
 import io
+import mimetypes
 import os
 import socket
 import tempfile
@@ -17,6 +19,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import pdf2image
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
@@ -27,11 +30,12 @@ from django.db.migrations.recorder import MigrationRecorder
 from django.db.utils import ConnectionHandler
 from django.test import SimpleTestCase, TestCase, override_settings
 
+from opencontractserver import lite
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.badges.models import Badge
 from opencontractserver.corpuses.models import CorpusActionTemplate, CorpusCategory
-from opencontractserver.lite import bootstrap, seeds
+from opencontractserver.lite import bootstrap, pdf_rendering, seeds
 from opencontractserver.lite.apps import LiteConfig
 from opencontractserver.lite.db.schema import DatabaseSchemaEditor, _is_postgres_only
 from opencontractserver.lite.instance import DataDirectoryInUse, lock_data_directory
@@ -440,8 +444,39 @@ class LiteCommandTests(SimpleTestCase):
             self.assertTrue(stopped.wait(5))
         run.Server.return_value.stop.assert_called_once_with()
 
+    def test_run_lite_works_in_the_data_directory(self):
+        """Relative writes must not land in an installation that is read-only."""
+        before = Path.cwd()
+        seen: list[Path] = []
+
+        def lock(data_dir):
+            seen.append(data_dir.resolve())
+            return contextlib.nullcontext()
+
+        run = self._run_lite(
+            "--port",
+            str(_free_port()),
+            start_embedded_worker=mock.Mock(
+                side_effect=lambda: seen.append(Path.cwd())
+            ),
+            lock_data_directory=mock.Mock(side_effect=lock),
+        )
+        self.assertIsNone(run.error)
+        data_dir, working_dir = seen
+        self.assertEqual(working_dir, data_dir)
+        self.assertEqual(Path.cwd(), before)
+
     def test_app_config(self):
         self.assertEqual(LiteConfig.name, "opencontractserver.lite")
+
+    def test_starting_the_app_replaces_what_the_system_may_lack(self):
+        with mock.patch.object(pdf2image, "convert_from_bytes"):
+            mimetypes.add_type("text/plain", ".mjs")
+            LiteConfig("opencontractserver.lite", lite).ready()
+            self.assertIs(
+                pdf2image.convert_from_bytes, pdf_rendering.convert_from_bytes
+            )
+        self.assertEqual(mimetypes.guess_type("a.mjs")[0], "text/javascript")
 
 
 class LiteSchemaEditorOperationTests(SimpleTestCase):

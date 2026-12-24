@@ -7,6 +7,8 @@ LITE_DATABASE_FILENAME = "opencontracts.sqlite3"
 LITE_SECRET_KEY_FILENAME = "secret_key"
 LITE_MEDIA_DIR_NAME = "media"
 LITE_MODEL_CACHE_DIR_NAME = "models"
+LITE_AUTHORITY_PACK_DIR_NAME = "authority_packs"
+LITE_AUTHORITY_PACK_CACHE_DIR_NAME = "authority_pack_cache"
 # Held for as long as a server runs on the directory (see lite/instance.py).
 LITE_LOCK_FILENAME = "run_lite.lock"
 

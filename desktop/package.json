@@ -1,15 +1,25 @@
 {
   "name": "opencontracts-desktop",
+  "productName": "OpenContracts",
   "version": "0.1.0",
   "private": true,
-  "description": "Reference desktop shell for the OpenContracts lite run profile",
+  "desktopName": "opencontracts-desktop.desktop",
+  "description": "OpenContracts as a desktop app for macOS, Windows and Linux",
+  "homepage": "https://github.com/Open-Source-Legal/OpenContracts",
+  "author": "Open Source Legal",
   "license": "MIT",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test"
+    "test": "node --test",
+    "stage": "node scripts/prepare-resources.js",
+    "dist": "npm run stage && electron-builder --publish never",
+    "test:installed": "node e2e/installed-app.js"
   },
   "devDependencies": {
-    "electron": "45.8.2"
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "graceful-fs": "4.2.12",
+    "playwright-core": "1.66.1"
   }
 }

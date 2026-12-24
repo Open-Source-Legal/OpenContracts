@@ -1,5 +1,6 @@
 """``manage.py lite_bootstrap`` against a real, empty data directory."""
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -51,6 +52,45 @@ def run_manage(data_dir: Path, *args: str, **env: str) -> subprocess.CompletedPr
         text=True,
         timeout=_BOOTSTRAP_TIMEOUT_SECONDS,
     )
+
+
+class LitePathSettingsTests(SimpleTestCase):
+    def test_relative_paths_do_not_depend_on_the_working_directory(self):
+        """``run_lite`` changes into the data directory after reading them."""
+        names = (
+            "LOCAL_EMBEDDER_CACHE_DIR",
+            "LOCAL_EMBEDDER_BUNDLED_DIR",
+            "AUTHORITY_PACK_INSTALL_DIR",
+            "AUTHORITY_PACK_CACHE_DIR",
+            "AUTHORITY_PACK_PATHS",
+            "AUTHORITY_PACK_ROOTS",
+        )
+        script = (
+            "import json, os; from config.settings import lite; "
+            f"print(json.dumps([getattr(lite, name) for name in {names!r}]"
+            " + [os.environ['NLTK_DATA']]))"
+        )
+        with tempfile.TemporaryDirectory() as data_dir:
+            completed = subprocess.run(
+                [sys.executable, "-c", script],
+                cwd=REPO_ROOT,
+                env=lite_environment(
+                    Path(data_dir),
+                    NLTK_DATA=os.pathsep.join(["nltk", "more-nltk"]),
+                    **{name: "relative" for name in names},
+                ),
+                capture_output=True,
+                text=True,
+                timeout=_BOOTSTRAP_TIMEOUT_SECONDS,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        relative = str(REPO_ROOT / "relative")
+        self.assertEqual(
+            json.loads(completed.stdout.splitlines()[-1]),
+            [relative] * 4
+            + [[relative]] * 2
+            + [os.pathsep.join(str(REPO_ROOT / n) for n in ("nltk", "more-nltk"))],
+        )
 
 
 class LiteBootstrapTests(SimpleTestCase):

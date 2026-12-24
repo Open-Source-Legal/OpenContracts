@@ -12,3 +12,8 @@ class LiteConfig(AppConfig):
 
     def ready(self) -> None:
         from opencontractserver.lite import checks  # noqa: F401
+        from opencontractserver.lite.file_types import use_standard_file_types
+        from opencontractserver.lite.pdf_rendering import use_pdfium_for_pdf2image
+
+        use_standard_file_types()
+        use_pdfium_for_pdf2image()

@@ -101,5 +101,11 @@ CLAUDE.md
 node_modules/
 screenshots/
 
-# The Electron reference shell is not part of any image
+# The Electron desktop app is not part of any image
 desktop/
+
+# Other checkouts can contain their own staged desktop runtimes and installers.
+.worktrees/
+.lite-ci-data/
+build/
+dist/

@@ -20,6 +20,8 @@ from django.core.management.utils import get_random_secret_key
 
 from opencontractserver.constants.embeddings import LOCAL_ONNX_EMBEDDER_PATH
 from opencontractserver.constants.lite import (
+    LITE_AUTHORITY_PACK_CACHE_DIR_NAME,
+    LITE_AUTHORITY_PACK_DIR_NAME,
     LITE_BROKER_POLLING_INTERVAL_SECONDS,
     LITE_CACHE_MAX_ENTRIES,
     LITE_DATABASE_FILENAME,
@@ -44,6 +46,8 @@ os.environ.setdefault("DATABASE_URL", "sqlite:///unused-by-the-lite-profile")
 from .base import *  # noqa: E402,F401,F403
 from .base import (  # noqa: E402
     ALLOWED_HOSTS,
+    AUTHORITY_PACK_PATHS,
+    AUTHORITY_PACK_ROOTS,
     INSTALLED_APPS,
     PIPELINE_SETTINGS,
     PREFERRED_PARSERS,
@@ -52,6 +56,12 @@ from .base import (  # noqa: E402
     STORAGES,
     env,
 )
+
+
+def _absolute(path: str | Path) -> str:
+    """``path`` as seen from here: ``run_lite`` changes the working directory."""
+    return str(Path(path).resolve())
+
 
 # DATA DIRECTORY
 # ------------------------------------------------------------------------------
@@ -99,8 +109,11 @@ ADMIN_URL = env.str("DJANGO_ADMIN_URL", default=LITE_DEFAULT_ADMIN_URL)
 DATABASES = {
     "default": {
         "ENGINE": "opencontractserver.lite.db",
-        "NAME": env.str(
-            "OC_LITE_DATABASE", default=str(LITE_DATA_DIR / LITE_DATABASE_FILENAME)
+        "NAME": _absolute(
+            env.str(
+                "OC_LITE_DATABASE",
+                default=str(LITE_DATA_DIR / LITE_DATABASE_FILENAME),
+            )
         ),
         "ATOMIC_REQUESTS": True,
         "OPTIONS": {
@@ -182,19 +195,51 @@ PIPELINE_SETTINGS = {
 # WebAssembly host cannot spawn more), so parse serially unless told otherwise.
 os.environ.setdefault("WARP_FE_WORKERS", "1")
 
+# NLTK, which Warp-Ingest uses, reads this list of folders when it is imported.
+if os.environ.get("NLTK_DATA"):
+    os.environ["NLTK_DATA"] = os.pathsep.join(
+        _absolute(folder)
+        for folder in os.environ["NLTK_DATA"].split(os.pathsep)
+        if folder
+    )
+
 DEFAULT_EMBEDDER = env.str("LITE_EMBEDDER", default=LOCAL_ONNX_EMBEDDER_PATH)
 PREFERRED_EMBEDDERS = {
     mime_type: DEFAULT_EMBEDDER for mime_type in PREFERRED_EMBEDDERS  # noqa: F405
 }
 # Where the in-process embedder keeps its downloaded model.
-LOCAL_EMBEDDER_CACHE_DIR = env.str(
-    "LOCAL_EMBEDDER_CACHE_DIR", default=str(LITE_DATA_DIR / LITE_MODEL_CACHE_DIR_NAME)
+LOCAL_EMBEDDER_CACHE_DIR = _absolute(
+    env.str(
+        "LOCAL_EMBEDDER_CACHE_DIR",
+        default=str(LITE_DATA_DIR / LITE_MODEL_CACHE_DIR_NAME),
+    )
 )
+# Read-only folder with the default model, which an installed app brings along.
+# Other models are still downloaded into the folder above.
+_bundled_embedder = env.str("LOCAL_EMBEDDER_BUNDLED_DIR", default="")
+LOCAL_EMBEDDER_BUNDLED_DIR = _absolute(_bundled_embedder) if _bundled_embedder else None
 
 # STORAGE AND STATIC FILES (replace object storage and the frontend container)
 # ------------------------------------------------------------------------------
 MEDIA_ROOT = str(LITE_DATA_DIR / LITE_MEDIA_DIR_NAME)
 MEDIA_URL = "/media/"
+
+# base.py keeps these beside the code and in /tmp. An installed desktop app's
+# folder is read-only, and Windows has no /tmp.
+AUTHORITY_PACK_INSTALL_DIR = _absolute(
+    env.str(
+        "AUTHORITY_PACK_INSTALL_DIR",
+        default=str(LITE_DATA_DIR / LITE_AUTHORITY_PACK_DIR_NAME),
+    )
+)
+AUTHORITY_PACK_CACHE_DIR = _absolute(
+    env.str(
+        "AUTHORITY_PACK_CACHE_DIR",
+        default=str(LITE_DATA_DIR / LITE_AUTHORITY_PACK_CACHE_DIR_NAME),
+    )
+)
+AUTHORITY_PACK_PATHS = [_absolute(path) for path in AUTHORITY_PACK_PATHS]
+AUTHORITY_PACK_ROOTS = [_absolute(path) for path in AUTHORITY_PACK_ROOTS]
 
 # Files are served by opencontractserver/lite/views.py to whoever holds a signed
 # URL, which is how object storage serves them in production.
@@ -215,7 +260,7 @@ WHITENOISE_USE_FINDERS = True
 # admin still work and the root URL explains how to add it.
 LITE_FRONTEND_DIR = Path(
     env.str("OC_LITE_FRONTEND_DIR", default=str(ROOT_DIR / "frontend" / "dist"))
-)
+).resolve()
 
 # Frontend feature flag (REACT_APP_ALLOW_IMPORTS): show the corpus import UI.
 LITE_FRONTEND_ALLOW_IMPORTS = env.bool("LITE_FRONTEND_ALLOW_IMPORTS", default=True)

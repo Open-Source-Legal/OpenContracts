@@ -487,8 +487,8 @@ class LocalOnnxEmbedderTests(TestCase):
         loaded = self.loaded
 
         class TextEmbedding:
-            def __init__(self, model_name, cache_dir=None):
-                loaded.append((model_name, cache_dir))
+            def __init__(self, model_name, cache_dir=None, local_files_only=False):
+                loaded.append((model_name, cache_dir, local_files_only))
 
             def embed(self, texts):
                 import numpy as np
@@ -519,7 +519,22 @@ class LocalOnnxEmbedderTests(TestCase):
         self.assertEqual([v[0] for v in vectors], [2.0, 4.0])
         self.assertEqual(len(vectors[0]), LOCAL_ONNX_EMBEDDER_VECTOR_SIZE)
         self.assertIsInstance(vectors[0], list)
-        self.assertEqual(self.loaded, [(LOCAL_ONNX_EMBEDDER_MODEL, "/models")])
+        self.assertEqual(self.loaded, [(LOCAL_ONNX_EMBEDDER_MODEL, "/models", False)])
+
+    @override_settings(
+        LOCAL_EMBEDDER_CACHE_DIR="/models", LOCAL_EMBEDDER_BUNDLED_DIR="/app/models"
+    )
+    def test_only_the_bundled_model_is_kept_offline(self):
+        """Another model must be downloaded, and not into the installed app."""
+        LocalOnnxEmbedder().embed_texts_batch(["a"])
+        LocalOnnxEmbedder().embed_texts_batch(["a"], model_name="another/model")
+        self.assertEqual(
+            self.loaded,
+            [
+                (LOCAL_ONNX_EMBEDDER_MODEL, "/app/models", True),
+                ("another/model", "/models", False),
+            ],
+        )
 
     def test_single_text_goes_through_the_batch_path(self):
         vector: Any = LocalOnnxEmbedder().embed_text("abc")

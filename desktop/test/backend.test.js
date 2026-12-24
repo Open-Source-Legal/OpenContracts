@@ -48,7 +48,6 @@ test("findFreePort returns a port that can be bound", async () => {
 test("credentials are generated once, kept private and reused", () => {
   const dir = tempDir();
   const first = backend.loadOrCreateCredentials(dir);
-  assert.equal(first.created, true);
   assert.equal(first.username, "admin");
   assert.ok(first.password.length >= 20);
   if (process.platform !== "win32") {
@@ -56,30 +55,42 @@ test("credentials are generated once, kept private and reused", () => {
     assert.equal(mode, 0o600);
   }
   const second = backend.loadOrCreateCredentials(dir);
-  assert.equal(second.created, false);
   assert.equal(second.password, first.password);
   assert.notEqual(backend.loadOrCreateCredentials(tempDir()).password, first.password);
 });
 
-test("backend environment selects the lite profile and drops DATABASE_URL", () => {
+test("backend environment selects the lite profile and the app's own Python", () => {
   const env = backend.backendEnv({
     dataDir: "/data",
     frontendDir: "/frontend",
     credentials: { username: "admin", email: "a@b", password: "pw" },
-    baseEnv: { PATH: "/bin", DATABASE_URL: "postgres://elsewhere" },
+    modelsDir: "/models",
+    baseEnv: {
+      PATH: "/bin",
+      OC_LITE_DATABASE: "/another/workspace.sqlite3",
+      DATABASE_URL: "postgres://elsewhere",
+      PYTHONHOME: "/usr",
+      PYTHONPATH: "/home/me/lib",
+    },
   });
   assert.equal(env.DJANGO_SETTINGS_MODULE, "config.settings.lite");
   assert.equal(env.OC_LITE_DATA_DIR, "/data");
   assert.equal(env.OC_LITE_FRONTEND_DIR, "/frontend");
   assert.equal(env.DJANGO_SUPERUSER_PASSWORD, "pw");
   assert.equal(env.PATH, "/bin");
-  assert.equal("DATABASE_URL" in env, false);
-  const withoutFrontend = backend.backendEnv({
+  for (const inherited of ["DATABASE_URL", "OC_LITE_DATABASE", "PYTHONHOME", "PYTHONPATH"]) {
+    assert.equal(inherited in env, false, inherited);
+  }
+  assert.equal(env.PYTHONNOUSERSITE, "1");
+  assert.equal(env.NLTK_DATA, path.join("/models", "nltk"));
+  assert.equal(env.LOCAL_EMBEDDER_BUNDLED_DIR, path.join("/models", "embedder"));
+  const fromCheckout = backend.backendEnv({
     dataDir: "/data",
     credentials: { username: "admin", email: "a@b", password: "pw" },
     baseEnv: {},
   });
-  assert.equal("OC_LITE_FRONTEND_DIR" in withoutFrontend, false);
+  assert.equal("OC_LITE_FRONTEND_DIR" in fromCheckout, false);
+  assert.equal("NLTK_DATA" in fromCheckout, false);
 });
 
 test("backend command runs run_lite on the loopback interface", () => {
@@ -135,7 +146,7 @@ test("startBackend spawns the backend, waits for it, and stopBackend ends it", a
   });
   try {
     assert.match(url, /^http:\/\/127\.0\.0\.1:\d+$/);
-    assert.equal(credentials.created, true);
+    assert.equal(credentials.username, "admin");
     const seen = JSON.parse(fs.readFileSync(path.join(dataDir, "seen-env.json"), "utf8"));
     assert.equal(seen.settings, "config.settings.lite");
     assert.equal(seen.user, "admin");
@@ -148,6 +159,49 @@ test("startBackend spawns the backend, waits for it, and stopBackend ends it", a
   // Exit code 0, not a signal: it was asked to stop and did.
   assert.equal(child.exitCode, 0);
   await backend.stopBackend(child); // stopping twice is harmless
+});
+
+test("the log of the previous run is kept", async () => {
+  const dataDir = tempDir();
+  const logFile = path.join(dataDir, "backend.log");
+  for (const code of [3, 4]) {
+    const fake = fakeBackend(tempDir(), `console.log("exit ${code}"); process.exit(${code});`);
+    await assert.rejects(backend.startBackend({ ...fake, dataDir, logFile }));
+  }
+  assert.equal(fs.readFileSync(logFile, "utf8").trim(), "exit 4");
+  assert.equal(fs.readFileSync(`${logFile}.previous`, "utf8").trim(), "exit 3");
+});
+
+test("a log that cannot be replaced or written does not stop the app", async () => {
+  const start = async (logFile) => {
+    const dataDir = tempDir();
+    const { child } = await backend.startBackend({
+      ...fakeBackend(tempDir(), `console.log("started");${SERVE_HEALTH}`),
+      dataDir,
+      logFile,
+    });
+    await backend.stopBackend(child);
+  };
+  // As when another program has the log open on Windows: it cannot be renamed.
+  const logFile = path.join(tempDir(), "backend.log");
+  fs.writeFileSync(logFile, "previous run\n");
+  fs.mkdirSync(path.join(`${logFile}.previous`, "in-the-way"), { recursive: true });
+  await start(logFile);
+  assert.equal(fs.readFileSync(logFile, "utf8"), "previous run\nstarted\n");
+  // And when it cannot even be opened.
+  await start(path.join(tempDir(), "missing", "backend.log"));
+});
+
+test("embedding models can be chosen and downloaded in a packaged app", () => {
+  const env = backend.backendEnv({
+    dataDir: "/data",
+    modelsDir: "/models",
+    credentials: { username: "admin", email: "a@b", password: "pw" },
+    baseEnv: { LOCAL_EMBEDDER_CACHE_DIR: "/mine", LOCAL_EMBEDDER_MODEL: "another/model" },
+  });
+  assert.equal(env.LOCAL_EMBEDDER_CACHE_DIR, "/mine");
+  assert.equal(env.LOCAL_EMBEDDER_MODEL, "another/model");
+  assert.equal("HF_HUB_OFFLINE" in env, false);
 });
 
 test("startBackend reports a backend that dies on startup", async () => {

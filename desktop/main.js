@@ -1,21 +1,35 @@
 "use strict";
 
 /**
- * Reference desktop shell for the OpenContracts lite run profile
- * (docs/configuration/lite_profile.md): start the single-process backend on a
- * free local port, show it in a window, stop it when the app quits.
+ * OpenContracts as a desktop app: start the single-process backend
+ * (docs/configuration/lite_profile.md) on a free local port, show it in a
+ * window, stop it when the app quits.
  */
 
 const path = require("node:path");
-const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require("electron");
 
 const { startBackend, stopBackend } = require("./backend");
 const { linkDestination } = require("./links");
+const { menuTemplate } = require("./menu");
+const { signIn } = require("./session");
 
 const WINDOW = { width: 1440, height: 900, minWidth: 960, minHeight: 640 };
+const WEB_PREFERENCES = {
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  preload: path.join(__dirname, "preload.js"),
+};
 const INK = "#1f2328";
 const MUTED = "#6b7280";
-const ACCENT = "#f26d5b";
+
+// Documents and the database do not belong in a Windows profile that roams.
+if (process.env.OC_DESKTOP_DATA_DIR) {
+  app.setPath("userData", path.resolve(process.env.OC_DESKTOP_DATA_DIR));
+} else if (process.platform === "win32" && process.env.LOCALAPPDATA) {
+  app.setPath("userData", path.join(process.env.LOCALAPPDATA, app.getName()));
+}
 
 // A packaged app carries its Python runtime, the backend and the frontend
 // build under resources/; a development run uses this checkout.
@@ -35,17 +49,12 @@ const config = () => ({
   backendDir:
     process.env.OC_DESKTOP_BACKEND_DIR || (app.isPackaged ? resource("backend") : resource()),
   frontendDir: app.isPackaged ? resource("frontend") : undefined,
+  modelsDir: app.isPackaged ? resource("models") : undefined,
   dataDir: path.join(app.getPath("userData"), "data"),
   logFile: path.join(app.getPath("userData"), "backend.log"),
 });
 
-const escapeHtml = (text) =>
-  String(text).replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
-  );
-
-const page = (body) =>
+const STARTING_PAGE =
   "data:text/html;charset=utf-8," +
   encodeURIComponent(`<!doctype html><meta charset="utf-8"><title>OpenContracts</title>
 <style>
@@ -53,26 +62,14 @@ const page = (body) =>
          color: ${INK}; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
   main { max-width: 440px; padding: 32px; }
   h1 { font-size: 22px; font-weight: 650; margin: 0 0 12px; letter-spacing: -0.01em; }
-  p { margin: 0 0 20px; color: ${MUTED}; }
-  dl { margin: 0 0 28px; display: grid; grid-template-columns: auto 1fr; gap: 8px 20px; }
-  dt { color: ${MUTED}; } dd { margin: 0; font-family: ui-monospace, Menlo, monospace; }
-  a { display: inline-block; padding: 10px 18px; border-radius: 10px; background: ${ACCENT};
-      color: #fff; font-weight: 600; text-decoration: none; }
-</style><main>${body}</main>`);
-
-const startingPage = () =>
-  page("<h1>Starting OpenContracts</h1><p>Preparing your local workspace…</p>");
-
-const welcomePage = (url, credentials) =>
-  page(`<h1>Your workspace is ready</h1>
-<p>A local administrator account was created for you. These details are also
-saved with your data.</p>
-<dl><dt>Username</dt><dd id="username">${escapeHtml(credentials.username)}</dd>
-<dt>Password</dt><dd id="password">${escapeHtml(credentials.password)}</dd></dl>
-<a id="continue" href="${url}/login">Continue to sign in</a>`);
+  p { margin: 0; color: ${MUTED}; }
+</style><main><h1>Starting OpenContracts</h1>
+<p>Preparing your local workspace. The first start takes a little longer.</p></main>`);
 
 let backendProcess = null;
 let backendUrl = null;
+let backendCredentials = null;
+let session = null; // for the next page that asks (preload.js)
 let quitting = false;
 
 function failAndQuit(title, message) {
@@ -95,17 +92,55 @@ app.on("web-contents-created", (_event, contents) => {
   });
   contents.setWindowOpenHandler(({ url }) => ({
     action: openElsewhere(url) ? "deny" : "allow",
+    // Not inherited: without the preload script the window could never sign in.
+    overrideBrowserWindowOptions: { webPreferences: WEB_PREFERENCES },
   }));
 });
+
+ipcMain.on("take-session", (event) => {
+  const fromBackend = linkDestination(event.senderFrame?.url, backendUrl) === "app";
+  event.returnValue = fromBackend ? session : null;
+  if (fromBackend) session = null;
+});
+
+/** Open the app signed in, or its login page when the account does not work. */
+async function openSignedIn(window) {
+  session = await signIn({ url: backendUrl, credentials: backendCredentials });
+  if (window.isDestroyed()) return; // closed in the meantime
+  await window.loadURL(session ? backendUrl : `${backendUrl}/login`);
+}
+
+/** Sign in again in the window the menu was used from; links can open more. */
+async function signInAgain(window) {
+  if (!backendUrl || !window || window.isDestroyed()) return;
+  try {
+    await openSignedIn(window);
+  } catch (error) {
+    // The page went elsewhere, or the window closed, while it was loading.
+    console.warn(`Could not sign in again: ${error.message}`);
+  }
+}
+
+function setMenu() {
+  const template = menuTemplate({
+    platform: process.platform,
+    signInAgain,
+    openDataFolder: () => shell.openPath(config().dataDir),
+    openLog: () => shell.openPath(config().logFile),
+    openLink: (url) => shell.openExternal(url),
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
 
 async function launch() {
   const window = new BrowserWindow({
     ...WINDOW,
     backgroundColor: "#ffffff",
     title: "OpenContracts",
-    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: WEB_PREFERENCES,
   });
-  await window.loadURL(startingPage());
+  setMenu();
+  await window.loadURL(STARTING_PAGE);
 
   try {
     const { child, url, credentials } = await startBackend({
@@ -116,12 +151,11 @@ async function launch() {
     });
     if (quitting) return;
     backendUrl = url;
+    backendCredentials = credentials;
     child.once("exit", () =>
       failAndQuit("OpenContracts stopped", "The OpenContracts backend stopped unexpectedly.")
     );
-    await window.loadURL(
-      credentials.created ? welcomePage(url, credentials) : `${url}/login`
-    );
+    await openSignedIn(window);
   } catch (error) {
     failAndQuit("OpenContracts could not start", error.message);
   }

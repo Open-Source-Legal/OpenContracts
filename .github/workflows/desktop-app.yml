@@ -1,0 +1,181 @@
+name: Desktop App
+
+# Installers for macOS, Windows and Linux (desktop/README.md). Each one is
+# installed and used on the system it is for before it is offered to anyone. A
+# published release gets them as downloads; a pull request keeps them as
+# artifacts of the run.
+
+on:
+  release:
+    types: [published]
+  # For a release that already exists: builds the tag's source with the current
+  # version of this file and adds the installers to the release.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build installers for (e.g. v3.2.0)"
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "requirements/base.txt"
+      - "requirements/lite.txt"
+      - "requirements/postprocessors/redact.txt"
+      - "config/settings/lite.py"
+      - "opencontractserver/lite/**"
+      - "frontend/src/utils/localAuthSession.ts"
+      - ".github/workflows/desktop-app.yml"
+
+concurrency:
+  group: desktop-app-${{ inputs.tag || github.event.release.tag_name || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Empty on a pull request, which builds the version in desktop/package.json.
+  RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Build
+        working-directory: frontend
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: |
+          npm install --global yarn@1.22.22
+          yarn install --frozen-lockfile
+          yarn build
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: frontend-build
+          path: frontend/dist
+          retention-days: 1
+
+  installers:
+    name: Installers (${{ matrix.name }})
+    needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-24.04 }
+          - { name: Windows, os: windows-2025 }
+          # Not a newer macOS: the wheels chosen here set the oldest version the
+          # app runs on (minimumSystemVersion in electron-builder.yml).
+          - { name: macOS, os: macos-15 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.11.32"
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: frontend-build
+          path: frontend/dist
+
+      - name: Install dependencies
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Take the version from the release tag
+        if: env.RELEASE_TAG != ''
+        run: npm version --no-git-tag-version --allow-same-version "$(node scripts/version.js "$RELEASE_TAG")"
+      - name: Build the installers
+        run: npm run dist
+        env:
+          # electron-builder signs nothing on a pull request, to protect signing
+          # secrets. This step has none, and Apple Silicon runs no unsigned app.
+          CSC_FOR_PULL_REQUEST: "true"
+
+      - name: Install and test (deb and AppImage)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./dist/*.deb
+          OC_DESKTOP_APP=/opt/OpenContracts/opencontracts-desktop xvfb-run -a npm run test:installed
+          OC_DESKTOP_APP=$(ls "$PWD"/dist/*.AppImage) xvfb-run -a npm run test:installed
+
+      - name: Install and test (exe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist/*.exe | Select-Object -First 1
+          Start-Process -Wait -FilePath $installer.FullName -ArgumentList '/S'
+          $env:OC_DESKTOP_APP = "$env:LOCALAPPDATA\Programs\opencontracts-desktop\OpenContracts.exe"
+          npm run test:installed
+
+      - name: Install and test (dmg)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -nobrowse -mountpoint /Volumes/oc-installer dist/*.dmg
+          cp -R /Volumes/oc-installer/OpenContracts.app /Applications/
+          hdiutil detach /Volumes/oc-installer
+          codesign --verify --deep --strict /Applications/OpenContracts.app
+          OC_DESKTOP_APP=/Applications/OpenContracts.app/Contents/MacOS/OpenContracts npm run test:installed
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: installers-${{ matrix.name }}
+          path: |
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
+            desktop/dist/*.dmg
+            desktop/dist/*.exe
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0 # they are compressed
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: desktop/dist/screenshots
+          retention-days: 14
+
+  publish:
+    name: Add to the release
+    # Only when every system's installer works.
+    needs: installers
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: installers-*
+          path: installers
+          merge-multiple: true
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd installers
+          sha256sum OpenContracts-* > OpenContracts-SHA256SUMS.txt
+          gh release upload "$RELEASE_TAG" OpenContracts-* --clobber

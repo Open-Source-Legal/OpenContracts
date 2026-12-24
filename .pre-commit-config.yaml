@@ -16,11 +16,11 @@ repos:
       # else stays strictly validated.
       - id: check-yaml
         name: check yaml
-        exclude: ^(local|production|test)[\w.-]*\.ya?ml$
+        exclude: ^(compose/)?(local|production|test)[\w.-]*\.ya?ml$
       - id: check-yaml
         name: check yaml (compose, syntax only)
         args: ["--unsafe"]
-        files: ^(local|production|test)[\w.-]*\.ya?ml$
+        files: ^(compose/)?(local|production|test)[\w.-]*\.ya?ml$
 
   - repo: local
     hooks:

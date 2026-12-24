@@ -1,0 +1,54 @@
+# Installers for the desktop app; see README.md. `npm run stage` collects what
+# extraResources copies.
+appId: legal.opensource.opencontracts
+copyright: Open Source Legal
+directories:
+  buildResources: assets
+  output: dist
+files:
+  - "*.js"
+extraResources:
+  - { from: staged/python, to: python }
+  - { from: staged/models, to: models }
+  - { from: staged/backend, to: backend }
+  - { from: ../frontend/dist, to: frontend }
+# No update feed: the app does not update itself.
+publish: null
+beforePack: ./scripts/queue-open-files.js
+toolsets:
+  # Its runtime is static. The default one needs libfuse2, which current Linux
+  # distributions no longer install.
+  appimage: "1.0.3"
+artifactName: OpenContracts-${version}-${os}-${arch}.${ext}
+
+mac:
+  target: [dmg]
+  category: public.app-category.business
+  # The oldest macOS the pinned opencv-python-headless wheel supports.
+  minimumSystemVersion: "15.0"
+  # An ad-hoc signature: Apple Silicon runs nothing without one. It does not say
+  # who made the app, so macOS asks before its first start.
+  identity: "-"
+  hardenedRuntime: false
+  # Every file that is not text would be signed, one by one. Of the resources,
+  # only programs and libraries need it; the signature of the app covers the rest.
+  signIgnore: /Contents/Resources/(?!.*(\.so|\.dylib|/bin/[^/]+)$)
+
+win:
+  target: [nsis]
+nsis:
+  # For the current user, so that no administrator is needed. Uninstalling keeps
+  # the documents.
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+  # Compress all files together. The default makes a larger installer, of which
+  # an app that updates itself could download only the changed parts.
+  differentialPackage: false
+
+linux:
+  target: [AppImage, deb]
+  syncDesktopName: true
+  category: Office
+  synopsis: Document analytics for contracts and other documents, on your computer
+  maintainer: Open Source Legal
