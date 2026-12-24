@@ -24,6 +24,14 @@ export interface EnvConfig {
    * src/config/landingContent/index.ts.
    */
   REACT_APP_LANDING_VARIANT: string;
+  /**
+   * The app runs on its user's own computer or server (the lite profile, which
+   * the desktop app uses) and sets this itself. The first-start dialog then says
+   * where the data is, not the terms of the hosted demo.
+   */
+  REACT_APP_LOCAL_INSTALL: boolean;
+  /** Whether the local install's server sends usage statistics. */
+  REACT_APP_USAGE_STATISTICS: boolean;
 }
 
 function toBoolean(value: unknown): boolean {
@@ -82,5 +90,7 @@ export function getRuntimeEnv(): EnvConfig {
       "REACT_APP_LANDING_VARIANT",
       "default"
     ),
+    REACT_APP_LOCAL_INSTALL: toBoolean(winEnv["REACT_APP_LOCAL_INSTALL"]),
+    REACT_APP_USAGE_STATISTICS: toBoolean(winEnv["REACT_APP_USAGE_STATISTICS"]),
   };
 }

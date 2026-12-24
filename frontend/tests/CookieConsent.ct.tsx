@@ -52,6 +52,36 @@ test.describe("CookieConsent — Rendering", () => {
     await releaseScreenshot(page, "v3.0.0.rc1", "cookie-consent-modal");
   });
 
+  test("a local install says where the data is, without the demo's terms", async ({
+    mount,
+    page,
+  }) => {
+    // As the lite server's /env-config.js does before the app loads.
+    await page.evaluate(() => {
+      Object.assign(window, {
+        _env_: {
+          REACT_APP_LOCAL_INSTALL: true,
+          REACT_APP_USAGE_STATISTICS: true,
+        },
+      });
+    });
+    await mount(<CookieConsentHarness />);
+
+    const modal = page.locator('[role="dialog"]');
+    await expect(modal).toBeVisible({ timeout: 5000 });
+    await expect(page.locator(".oc-modal-header__title")).toContainText(
+      "Where your data is kept"
+    );
+    await expect(page.getByText("Stored locally")).toBeVisible();
+    await expect(page.getByText("Usage statistics")).toBeVisible();
+    await expect(page.getByText("TELEMETRY_ENABLED")).toBeVisible();
+    await expect(page.getByText("Demo system.")).toHaveCount(0);
+
+    const button = page.getByRole("button", { name: "Continue", exact: true });
+    await expect(button).toBeInViewport();
+    await docScreenshot(page, "cookie-consent--modal--local-install");
+  });
+
   test("renders cleanly inside a phone viewport", async ({ mount, page }) => {
     // iPhone 13 logical viewport — below MOBILE_VIEW_BREAKPOINT (600px),
     // so the mobile-only flex layout, footer lift, and inline icon

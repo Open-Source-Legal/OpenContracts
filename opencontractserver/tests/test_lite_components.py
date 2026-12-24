@@ -204,6 +204,15 @@ class LiteFrontendViewTests(TestCase):
         self.assertIn('"REACT_APP_USE_AUTH0": false', body)
         self.assertIn('"REACT_APP_ALLOW_IMPORTS": true', body)
 
+    def test_env_config_tells_the_frontend_what_a_local_install_sends(self):
+        """The first-start dialog shows this instead of the hosted demo's terms."""
+        for enabled, sent in ((True, "true"), (False, "false")):
+            with self.subTest(TELEMETRY_ENABLED=enabled):
+                with override_settings(TELEMETRY_ENABLED=enabled):
+                    body = self._get("/env-config.js").content.decode()
+                self.assertIn('"REACT_APP_LOCAL_INSTALL": true', body)
+                self.assertIn(f'"REACT_APP_USAGE_STATISTICS": {sent}', body)
+
     def test_root_and_client_side_routes_get_the_spa_shell(self):
         for path in ("/", "/corpuses", "/c/some-user/some-corpus"):
             response = self._get(path)

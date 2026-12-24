@@ -42,6 +42,10 @@ password is in `data/admin-credentials.json`, readable by you only. Installing a
 newer version over the old one upgrades the database on the next start; that
 cannot be undone, so make a backup first.
 
+Usage statistics are sent to PostHog unless `TELEMETRY_ENABLED` is `false`: counts
+and which features are used, never the contents of documents. The first start says
+so (`frontend/src/components/cookies/CookieConsent.tsx`).
+
 | Variable | Purpose |
 |---|---|
 | `OC_DESKTOP_DATA_DIR` | Another data folder |

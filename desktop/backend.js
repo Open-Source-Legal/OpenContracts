@@ -15,6 +15,8 @@ const { spawn } = require("node:child_process");
 const HOST = "127.0.0.1";
 const HEALTH_PATH = "/api/health/";
 const CREDENTIALS_FILE = "admin-credentials.json";
+const PORT_FILE = "port";
+const MAX_PORT = 65_535;
 const ADMIN_USERNAME = "admin";
 const ADMIN_EMAIL = "admin@localhost";
 const PASSWORD_BYTES = 18;
@@ -25,16 +27,30 @@ const HEALTH_INTERVAL_MS = 500;
 const HEALTH_REQUEST_TIMEOUT_MS = 2_000;
 const STOP_GRACE_MS = 10_000;
 
-/** A TCP port nothing is listening on right now. */
-function findFreePort() {
+/** A TCP port nothing is listening on right now: `preferred`, if it is free. */
+function findFreePort(preferred = 0) {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
-    probe.once("error", reject);
-    probe.listen(0, HOST, () => {
+    probe.once("error", (error) => (preferred ? resolve(findFreePort()) : reject(error)));
+    probe.listen(preferred, HOST, () => {
       const { port } = probe.address();
       probe.close(() => resolve(port));
     });
   });
+}
+
+/**
+ * The port of the last run, if it is still free. The window stores what the
+ * frontend remembers (settings, the notice already read) by address, port
+ * included: under another port all of that would be gone.
+ */
+async function choosePort(dataDir) {
+  const file = path.join(dataDir, PORT_FILE);
+  const last = fs.existsSync(file) ? Number(fs.readFileSync(file, "utf8")) : 0;
+  const usable = Number.isInteger(last) && last > 0 && last <= MAX_PORT;
+  const port = await findFreePort(usable ? last : 0);
+  if (port !== last) fs.writeFileSync(file, String(port));
+  return port;
 }
 
 /**
@@ -167,7 +183,7 @@ async function startBackend({
   onSpawn = () => {},
 }) {
   const credentials = loadOrCreateCredentials(dataDir);
-  const port = await findFreePort();
+  const port = await choosePort(dataDir);
   const url = `http://${HOST}:${port}`;
   const { command, args, cwd } = backendCommand({ python, backendDir, port });
   const log = openLog(logFile);

@@ -128,6 +128,17 @@ function snapshot(folder) {
 
 const resourcesOf = (app) => app.evaluate(() => process.resourcesPath);
 
+const notice = (window) => window.getByRole("dialog", { name: /where your data is kept/i });
+
+/** The first start says where the data is; the hosted demo's terms do not apply. */
+async function readNotice(window) {
+  await notice(window).waitFor({ timeout: PAGE_TIMEOUT_MS });
+  await screenshot(window, "first-start");
+  assert.doesNotMatch(await notice(window).innerText(), /demo|deleted|CC0/i);
+  await window.getByRole("button", { name: "Continue", exact: true }).click();
+  await notice(window).waitFor({ state: "detached", timeout: PAGE_TIMEOUT_MS });
+}
+
 async function firstRun(dataDir) {
   const running = await start(dataDir);
   const { app, window, problems } = running;
@@ -136,6 +147,7 @@ async function firstRun(dataDir) {
   try {
     const { me } = await graphql(window, "{ me { username isSuperuser } }");
     assert.deepEqual(me, { username: "admin", isSuperuser: true });
+    await readNotice(window);
 
     const { createCorpus } = await graphql(
       window,
@@ -205,6 +217,9 @@ async function secondRun(dataDir) {
     const { documents } = await graphql(running.window, "{ documents { edges { node { title } } } }");
     const titles = documents.edges.map((edge) => edge.node.title);
     assert.ok(titles.includes("Sample"), `the document is still there: ${titles}`);
+    await running.window.getByRole("navigation").first().waitFor({ timeout: PAGE_TIMEOUT_MS });
+    await sleep(3 * POLL_MS); // it would open by now
+    assert.equal(await notice(running.window).count(), 0, "the notice was already read");
   } finally {
     await quit(running);
   }

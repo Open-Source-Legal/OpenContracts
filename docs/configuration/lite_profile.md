@@ -160,6 +160,7 @@ exactly as in the standard stack and need its API key.
 | `DJANGO_ALLOWED_HOSTS` | loopback | Other host names the server is opened at; loopback always works |
 | `DJANGO_ADMIN_URL` | `django-admin/` | Path of the Django admin |
 | `LITE_BEHIND_TLS_PROXY` | `false` | Trust `X-Forwarded-Proto` and require HTTPS for cookies |
+| `TELEMETRY_ENABLED` | `true` | Send usage statistics to PostHog; while on, the first-start dialog lists them |
 | `OC_LITE_BIND` / `OC_LITE_PORT` | `127.0.0.1` / `8000` | Where `lite.yml` publishes the container |
 
 All other settings (`OPENAI_API_KEY`, `USE_AUTH0`, ...) work as in the standard
