@@ -6,7 +6,9 @@ shared with Alice, and a public one that Zed created.
 """
 
 import json
-from unittest.mock import AsyncMock, patch
+from collections.abc import Iterator
+from contextlib import contextmanager
+from unittest.mock import Mock, patch
 
 import httpx
 from asgiref.sync import sync_to_async
@@ -14,9 +16,15 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.files.base import ContentFile
-from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from django.test import (
+    SimpleTestCase,
+    TestCase,
+    TransactionTestCase,
+    override_settings,
+)
 from mcp.types import CallToolRequestParams
 
+from config import telemetry
 from config.jwt_auth.shortcuts import get_token
 from opencontractserver.conversations.models import (
     ChatMessage,
@@ -38,6 +46,27 @@ OLIVIA_ROOM = f"Olivia-Owner/{SHARED_SLUG}"
 ZED_ROOM = f"Zed-Zebra/{SHARED_SLUG}"
 OLIVIA_TEXT = "Olivia keeps the key under the mat."
 ZED_TEXT = "Zed left this door open."
+
+
+@contextmanager
+def events_sent_to_posthog() -> Iterator[list[dict]]:
+    """Collect every event that would leave this server, as PostHog gets it."""
+    events: list[dict] = []
+    client = Mock()
+    client.capture.side_effect = lambda **event: events.append(event)
+    with (
+        override_settings(MODE="PRODUCTION", TELEMETRY_ENABLED=True),
+        patch.object(telemetry, "_get_posthog_client", return_value=client),
+        patch.object(telemetry, "_get_installation_id", return_value="installation"),
+    ):
+        yield events
+
+
+def names_in(events: list[dict]) -> list[str]:
+    """The slugs of corpuses, documents and people that the events have."""
+    sent = json.dumps(events)
+    names = (SHARED_SLUG, "House-rules", "Not-there", "Olivia", "Zed", "Alice")
+    return [name for name in names if name in sent]
 
 
 class _SameSlugFixture:
@@ -320,43 +349,63 @@ class SameSlugErrorsTest(_SameSlugFixture, _MCPAsyncRunMixin, TransactionTestCas
             messages.add(str(caught.exception))
         self.assertEqual(len(messages), 1, messages)
 
-    def test_telemetry_has_the_corpus_slug_without_its_creator(self):
-        uri = f"document://{OLIVIA_ROOM}/House-rules"
-        with patch.object(server, "arecord_mcp_resource_read") as record:
-            self.as_user(self.alice, server.read_resource_handler, uri)
-        record.assert_called_once_with(
-            "document",
-            success=True,
-            corpus_slug=SHARED_SLUG,
-            document_slug="House-rules",
+    def test_usage_statistics_name_nothing_that_was_read(self):
+        """Slugs are made from titles, which can name a client or a matter."""
+        thread = self.thread_of(self.olivia_room)
+        with events_sent_to_posthog() as events:
+            for uri in (
+                f"corpus://{OLIVIA_ROOM}",
+                f"document://{OLIVIA_ROOM}/House-rules",
+                f"thread://{OLIVIA_ROOM}/threads/{thread.pk}",
+            ):
+                self.as_user(self.alice, server.read_resource_handler, uri)
+            for uri in (
+                f"document://{OLIVIA_ROOM}/Not-there",
+                f"annotation://{OLIVIA_ROOM}/House-rules/0",
+            ):
+                with self.assertRaises(ObjectDoesNotExist):
+                    self.as_user(self.alice, server.read_resource_handler, uri)
+        self.assertEqual(
+            [
+                (event["properties"]["resource_type"], event["properties"]["success"])
+                for event in events
+            ],
+            [
+                ("corpus", True),
+                ("document", True),
+                ("thread", True),
+                ("document", False),
+                ("annotation", False),
+            ],
         )
+        self.assertEqual(names_in(events), [])
 
-    def test_tool_telemetry_leaves_out_a_creator_in_the_corpus_slug(self):
-        """A client may send ``creator/corpus``, the form that links and errors show."""
+    def test_usage_statistics_name_nothing_a_tool_was_given(self):
+        """Also when the call fails, is malformed or names an unknown tool."""
         entry = server.mcp_server.get_request_handler("tools/call")
         assert entry is not None
-        for arguments, error_type, recorded in (
-            ({"corpus_slug": OLIVIA_ROOM}, "DoesNotExist", SHARED_SLUG),
-            (
-                {"corpus_slug": OLIVIA_ROOM, "limit": "ten"},
-                "InputValidationError",
-                SHARED_SLUG,
-            ),
-            ({"corpus_slug": 5}, "InputValidationError", None),
-            ({}, "InputValidationError", None),
-        ):
-            call = CallToolRequestParams(name="list_documents", arguments=arguments)
-            with self.subTest(arguments=arguments), patch.object(
-                server, "arecord_mcp_tool_call"
-            ) as record:
-                self.as_user(self.alice, entry.handler, None, call)
-                record.assert_awaited_once_with(
-                    "list_documents",
-                    success=False,
-                    error_type=error_type,
-                    corpus_slug=recorded,
-                    document_slug=None,
+        document = {"corpus_slug": ZED_ROOM, "document_slug": "House-rules"}
+        calls = (
+            ("get_document_text", {**document, "corpus_slug": SHARED_SLUG}, None),
+            ("get_document_text", document, "DoesNotExist"),
+            ("list_documents", {**document, "limit": "ten"}, "InputValidationError"),
+            ("no_such_tool", document, "UnknownTool"),
+        )
+        with events_sent_to_posthog() as events:
+            for name, arguments, _ in calls:
+                call = CallToolRequestParams(name=name, arguments=arguments)
+                self.as_user(self.zed, entry.handler, None, call)
+        self.assertEqual(
+            [
+                (
+                    event["properties"]["tool_name"],
+                    event["properties"].get("error_type"),
                 )
+                for event in events
+            ],
+            [(name, error_type) for name, _, error_type in calls],
+        )
+        self.assertEqual(names_in(events), [])
 
 
 class SameSlugScopedEndpointTest(
@@ -564,22 +613,27 @@ class SameSlugScopedEndpointTest(
             ["Olivia-Owner", "Zed-Zebra"],
         )
 
-    def test_telemetry_has_the_corpus_slug_without_its_creator(self):
-        with patch.object(
-            server, "arecord_mcp_request", AsyncMock()
-        ) as request, patch.object(
-            server, "arecord_mcp_tool_call", AsyncMock()
-        ) as tool_call:
-            self.post((self.alice, OLIVIA_ROOM, *self.call("get_corpus_info")))
-        request.assert_awaited_once_with(
-            f"/mcp/corpus/{SHARED_SLUG}", method="POST", success=True
+    def test_usage_statistics_name_nothing_the_request_was_about(self):
+        read = self.call("get_document_text", document_slug="House-rules")
+        missing = self.call("get_document_text", document_slug="Not-there")
+        malformed = self.call("get_document_text", document_slug=["House-rules"])
+        with events_sent_to_posthog() as events:
+            self.post(
+                (self.alice, OLIVIA_ROOM, *read),
+                (self.alice, OLIVIA_ROOM, *missing),
+                (self.alice, SHARED_SLUG, *malformed),
+            )
+        requests = [e for e in events if e["event"] == "opencontracts.mcp_request"]
+        tool_calls = [e for e in events if e["event"] == "opencontracts.mcp_tool_call"]
+        self.assertEqual(
+            [e["properties"]["endpoint"] for e in requests], ["/mcp/corpus"] * 3
         )
-        tool_call.assert_awaited_once_with(
-            "get_corpus_info",
-            success=True,
-            corpus_slug=SHARED_SLUG,
-            document_slug=None,
+        self.assertEqual(
+            [e["properties"].get("error_type") for e in tool_calls],
+            [None, "DoesNotExist", "InputValidationError"],
         )
+        self.assertEqual(len(events), 6)
+        self.assertEqual(names_in(events), [])
 
 
 class ScopedResourceListingTest(_SameSlugFixture, TestCase):

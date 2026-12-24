@@ -599,14 +599,15 @@ const LocalInstallNotice = ({
           </DataListItem>
           <DataListItem>
             <Plug size={14} />
-            Requests to its MCP server, with the short names of the corpuses and
-            documents they are about
+            Requests to its MCP server: the tool, the program that asked and a
+            code made from its network address
           </DataListItem>
         </DataList>
         <DataCardLead>
-          The contents of your documents are never part of this. To turn it off,
-          set the environment variable <code>TELEMETRY_ENABLED</code> to{" "}
-          <code>false</code> and start OpenContracts again.
+          The contents and names of your documents are never part of this. To
+          turn it off, set the environment variable{" "}
+          <code>TELEMETRY_ENABLED</code> to <code>false</code> and start
+          OpenContracts again.
         </DataCardLead>
       </DataCard>
     )}

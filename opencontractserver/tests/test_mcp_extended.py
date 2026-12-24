@@ -173,30 +173,6 @@ class TestTelemetryRecording(TestCase):
         self.assertIn("client_ip_hash", props)
 
     @patch("opencontractserver.mcp.telemetry.record_event")
-    def test_record_mcp_tool_call_with_resource_slugs(self, mock_record):
-        mock_record.return_value = True
-        with isolated_telemetry_context():
-            result = record_mcp_tool_call(
-                "list_documents",
-                success=True,
-                corpus_slug="my-corpus",
-                document_slug="my-doc",
-            )
-        self.assertTrue(result)
-        props = mock_record.call_args[0][1]
-        self.assertEqual(props["corpus_slug"], "my-corpus")
-        self.assertEqual(props["document_slug"], "my-doc")
-
-    @patch("opencontractserver.mcp.telemetry.record_event")
-    def test_record_mcp_tool_call_omits_none_slugs(self, mock_record):
-        mock_record.return_value = True
-        with isolated_telemetry_context():
-            record_mcp_tool_call("list_public_corpuses", success=True)
-        props = mock_record.call_args[0][1]
-        self.assertNotIn("corpus_slug", props)
-        self.assertNotIn("document_slug", props)
-
-    @patch("opencontractserver.mcp.telemetry.record_event")
     def test_record_mcp_tool_call_failure(self, mock_record):
         mock_record.return_value = True
         with isolated_telemetry_context():
@@ -216,31 +192,6 @@ class TestTelemetryRecording(TestCase):
         self.assertTrue(result)
         props = mock_record.call_args[0][1]
         self.assertEqual(props["resource_type"], "corpus")
-
-    @patch("opencontractserver.mcp.telemetry.record_event")
-    def test_record_mcp_resource_read_with_slugs(self, mock_record):
-        mock_record.return_value = True
-        with isolated_telemetry_context():
-            result = record_mcp_resource_read(
-                "document",
-                success=True,
-                corpus_slug="my-corpus",
-                document_slug="my-doc",
-            )
-        self.assertTrue(result)
-        props = mock_record.call_args[0][1]
-        self.assertEqual(props["resource_type"], "document")
-        self.assertEqual(props["corpus_slug"], "my-corpus")
-        self.assertEqual(props["document_slug"], "my-doc")
-
-    @patch("opencontractserver.mcp.telemetry.record_event")
-    def test_record_mcp_resource_read_omits_none_slugs(self, mock_record):
-        mock_record.return_value = True
-        with isolated_telemetry_context():
-            record_mcp_resource_read("corpus", success=True)
-        props = mock_record.call_args[0][1]
-        self.assertNotIn("corpus_slug", props)
-        self.assertNotIn("document_slug", props)
 
     @patch("opencontractserver.mcp.telemetry.record_event")
     def test_record_mcp_request(self, mock_record):
@@ -346,24 +297,6 @@ class TestAsyncTelemetryRecording(TestCase):
         self.assertIn("client_ip_hash", props)
 
     @patch("opencontractserver.mcp.telemetry.arecord_event")
-    def test_arecord_mcp_tool_call_with_slugs(self, mock_arecord):
-        async def _test():
-            mock_arecord.return_value = True
-            with isolated_telemetry_context():
-                return await arecord_mcp_tool_call(
-                    "list_documents",
-                    success=True,
-                    corpus_slug="my-corpus",
-                    document_slug="my-doc",
-                )
-
-        result = self._run(_test())
-        self.assertTrue(result)
-        props = mock_arecord.call_args[0][1]
-        self.assertEqual(props["corpus_slug"], "my-corpus")
-        self.assertEqual(props["document_slug"], "my-doc")
-
-    @patch("opencontractserver.mcp.telemetry.arecord_event")
     def test_arecord_mcp_tool_call_failure(self, mock_arecord):
         async def _test():
             mock_arecord.return_value = True
@@ -391,24 +324,6 @@ class TestAsyncTelemetryRecording(TestCase):
         props = mock_arecord.call_args[0][1]
         self.assertEqual(props["resource_type"], "corpus")
         self.assertTrue(props["success"])
-
-    @patch("opencontractserver.mcp.telemetry.arecord_event")
-    def test_arecord_mcp_resource_read_with_slugs(self, mock_arecord):
-        async def _test():
-            mock_arecord.return_value = True
-            with isolated_telemetry_context():
-                return await arecord_mcp_resource_read(
-                    "document",
-                    success=True,
-                    corpus_slug="my-corpus",
-                    document_slug="my-doc",
-                )
-
-        result = self._run(_test())
-        self.assertTrue(result)
-        props = mock_arecord.call_args[0][1]
-        self.assertEqual(props["corpus_slug"], "my-corpus")
-        self.assertEqual(props["document_slug"], "my-doc")
 
     @patch("opencontractserver.mcp.telemetry.arecord_event")
     def test_arecord_mcp_resource_read_failure(self, mock_arecord):
@@ -505,53 +420,6 @@ class TestUserAgentTruncation(TestCase):
         scope = {"headers": [(b"user-agent", b"cursor/0.45")]}
         result = get_user_agent_from_scope(scope)
         self.assertEqual(result, "cursor/0.45")
-
-
-class TestEmptySlugFiltering(TestCase):
-    """Tests that empty-string slugs are excluded from telemetry properties."""
-
-    def tearDown(self):
-        clear_request_context()
-
-    @patch("opencontractserver.mcp.telemetry.record_event")
-    def test_empty_corpus_slug_omitted(self, mock_record):
-        mock_record.return_value = True
-        with isolated_telemetry_context():
-            record_mcp_tool_call("test", success=True, corpus_slug="")
-        props = mock_record.call_args[0][1]
-        self.assertNotIn("corpus_slug", props)
-
-    @patch("opencontractserver.mcp.telemetry.record_event")
-    def test_empty_document_slug_omitted(self, mock_record):
-        mock_record.return_value = True
-        with isolated_telemetry_context():
-            record_mcp_resource_read("corpus", success=True, document_slug="")
-        props = mock_record.call_args[0][1]
-        self.assertNotIn("document_slug", props)
-
-    @patch("opencontractserver.mcp.telemetry.arecord_event")
-    def test_async_empty_corpus_slug_omitted(self, mock_arecord):
-        async def _test():
-            mock_arecord.return_value = True
-            with isolated_telemetry_context():
-                return await arecord_mcp_tool_call("test", success=True, corpus_slug="")
-
-        asyncio.run(_test())
-        props = mock_arecord.call_args[0][1]
-        self.assertNotIn("corpus_slug", props)
-
-    @patch("opencontractserver.mcp.telemetry.arecord_event")
-    def test_async_empty_document_slug_omitted(self, mock_arecord):
-        async def _test():
-            mock_arecord.return_value = True
-            with isolated_telemetry_context():
-                return await arecord_mcp_resource_read(
-                    "corpus", success=True, document_slug=""
-                )
-
-        asyncio.run(_test())
-        props = mock_arecord.call_args[0][1]
-        self.assertNotIn("document_slug", props)
 
 
 class TestGetUserAgentFromScope(TestCase):

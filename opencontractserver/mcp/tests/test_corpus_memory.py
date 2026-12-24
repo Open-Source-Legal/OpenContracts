@@ -786,8 +786,6 @@ class WhatTheAgentIsTold(McpMemory):
                 mock_call(
                     name,
                     success=True,
-                    corpus_slug=self.room.slug,
-                    document_slug=None,
                 )
                 for name in MEMORY_TOOLS
             ],

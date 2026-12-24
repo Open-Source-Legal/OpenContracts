@@ -2730,8 +2730,6 @@ class MCPTelemetryIntegrationTest(TestCase):
                     mock_record.assert_called_once_with(
                         "list_public_corpuses",
                         success=True,
-                        corpus_slug=None,
-                        document_slug=None,
                     )
 
                     # Verify the mock handler was actually called
@@ -2777,8 +2775,6 @@ class MCPTelemetryIntegrationTest(TestCase):
                     "unknown_tool",
                     success=False,
                     error_type="UnknownTool",
-                    corpus_slug=None,
-                    document_slug=None,
                 )
 
         loop = asyncio.new_event_loop()
@@ -2812,9 +2808,7 @@ class MCPTelemetryIntegrationTest(TestCase):
                 result = await read_resource_handler(uri)
 
                 # Verify telemetry was recorded
-                mock_record.assert_called_once_with(
-                    "corpus", success=True, corpus_slug="test-corpus-slug"
-                )
+                mock_record.assert_called_once_with("corpus", success=True)
 
                 return result
 
@@ -2853,8 +2847,6 @@ class MCPTelemetryIntegrationTest(TestCase):
                     "unknown",
                     success=False,
                     error_type="ValueError",
-                    corpus_slug=None,
-                    document_slug=None,
                 )
 
         loop = asyncio.new_event_loop()
@@ -2891,8 +2883,6 @@ class MCPTelemetryIntegrationTest(TestCase):
                 mock_record.assert_called_once_with(
                     "document",
                     success=True,
-                    corpus_slug="test-corpus",
-                    document_slug="test-document",
                 )
                 mock_get_doc.assert_called_once_with(
                     "test-corpus", "test-document", user=None
@@ -2935,8 +2925,6 @@ class MCPTelemetryIntegrationTest(TestCase):
                 mock_record.assert_called_once_with(
                     "annotation",
                     success=True,
-                    corpus_slug="test-corpus",
-                    document_slug="test-document",
                 )
                 mock_get_ann.assert_called_once_with(
                     "test-corpus", "test-document", 123, user=None
@@ -2976,9 +2964,7 @@ class MCPTelemetryIntegrationTest(TestCase):
                 result = await read_resource_handler(uri)
 
                 # Verify telemetry was recorded with thread type
-                mock_record.assert_called_once_with(
-                    "thread", success=True, corpus_slug="test-corpus"
-                )
+                mock_record.assert_called_once_with("thread", success=True)
                 mock_get_thread.assert_called_once_with("test-corpus", 456, user=None)
 
                 return result
@@ -5372,8 +5358,6 @@ class MCPServerCallToolExceptionTest(TestCase):
                         "list_public_corpuses",
                         success=False,
                         error_type="RuntimeError",
-                        corpus_slug=None,
-                        document_slug=None,
                     )
             finally:
                 if original is not None:
@@ -5566,7 +5550,7 @@ class MCPScopedCallToolTelemetryTest(TransactionTestCase):
 
                 # Verify success telemetry was recorded for scoped path
                 mock_record.assert_called_once_with(
-                    f"/mcp/corpus/{self.corpus.slug}",
+                    "/mcp/corpus",
                     method="POST",
                     success=True,
                 )
@@ -5625,7 +5609,7 @@ class MCPScopedCallToolTelemetryTest(TransactionTestCase):
 
                 # Verify failure telemetry was recorded for scoped path
                 mock_record.assert_called_once_with(
-                    f"/mcp/corpus/{self.corpus.slug}",
+                    "/mcp/corpus",
                     method="POST",
                     success=False,
                     error_type="Exception",
@@ -7166,8 +7150,6 @@ class MCPSdkClientRoundTripTest(_MCPAsyncRunMixin, TransactionTestCase):
             "list_documents",
             success=False,
             error_type="InputValidationError",
-            corpus_slug=self.corpus.slug,
-            document_slug=None,
         )
 
     def test_schema_rejection_honors_per_tool_rate_limit(self):
@@ -7200,10 +7182,8 @@ class MCPSdkClientRoundTripTest(_MCPAsyncRunMixin, TransactionTestCase):
         self.assertTrue(result.is_error)
         self.assertEqual(result.content[0].text, "Rate limit exceeded")
 
-    def test_scoped_schema_rejection_records_url_bound_corpus(self):
-        """Scoped tools carry no ``corpus_slug`` argument; telemetry for a
-        rejected call must still attribute it to the URL-bound corpus.
-        """
+    def test_scoped_schema_rejection_records_telemetry(self):
+        """A call that a corpus-scoped server rejects is counted too."""
         from unittest.mock import AsyncMock, patch
 
         from opencontractserver.mcp.server import create_scoped_mcp_server
@@ -7225,8 +7205,6 @@ class MCPSdkClientRoundTripTest(_MCPAsyncRunMixin, TransactionTestCase):
             "list_documents",
             success=False,
             error_type="InputValidationError",
-            corpus_slug=self.corpus.slug,
-            document_slug=None,
         )
 
     def test_global_server_unknown_tool_is_error_result(self):
