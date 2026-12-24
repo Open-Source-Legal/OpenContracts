@@ -68,11 +68,50 @@ def _passthrough_annotation_metadata(ann: dict) -> dict:
     return out
 
 
-def _numeric_terms(text: str) -> list[str]:
-    """Preserve ordered amounts, section numbers and dates across fuzzy matches."""
-    # PDF tokenization may split punctuation and currency symbols.
+_DASHES = str.maketrans(dict.fromkeys("‐‑‒–—−", "-"))
+# Symbols and signs are terms of their own: a PDF tokenizer may split them off
+# the number they belong to.
+_TERM_RE = re.compile(
+    r"(?P<number>\d+(?:[.,/]\d+)*)"
+    r"|(?P<symbol>[%$€£¥])"
+    r"|(?P<sign>[+-](?=\s*\d))"
+    r"|(?P<word>[^\W\d_]+)"
+)
+
+
+def _terms(text: str) -> list[tuple[str, str]]:
+    """``(kind, value)`` of every number, symbol, sign and word, in order."""
+    text = text.translate(_DASHES)
+    # Rejoin a number the tokenizer split at its own punctuation.
     text = re.sub(r"(?<=\d)\s*([.,/])\s*(?=\d)", r"\1", text)
-    return re.findall(r"\d+(?:[.,/]\d+)*|[%$€£¥]|[+−-](?=\s*\d)", text)
+    return [(str(m.lastgroup), m.group().casefold()) for m in _TERM_RE.finditer(text)]
+
+
+def _numeric_terms(text: str) -> list[tuple[str, str]]:
+    """Ordered amounts, section numbers and dates, with their symbols and signs."""
+    return [term for term in _terms(text) if term[0] != "word"]
+
+
+def _changes_a_number(found: str, expected: str) -> bool:
+    """Whether a number of ``expected`` reads differently in ``found``.
+
+    The texts are aligned with their numbers masked, so a number is compared
+    with the one between the same words. A number that only one side has is not
+    a change: a box around wrapped lines also covers the clause number before
+    them, and the text of a clause that crosses a page break includes the
+    numbers on the other page.
+    """
+
+    def masked(terms: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        return [(kind, value if kind == "word" else "") for kind, value in terms]
+
+    a, b = _terms(found), _terms(expected)
+    # autojunk would skip terms that repeat often, which masked numbers do.
+    aligned = SequenceMatcher(None, masked(a), masked(b), autojunk=False)
+    return any(
+        a[i : i + size] != b[j : j + size]
+        for i, j, size in aligned.get_matching_blocks()
+    )
 
 
 def _anchor_pdf_page(
@@ -82,7 +121,9 @@ def _anchor_pdf_page(
 
     Tries geometry (bbox overlap, text-confirmed) first, then a fuzzy rawText
     match against the page's tokens. Returns ``None`` when neither yields a
-    confident match.
+    confident match. Similar text with a different amount or deadline is not
+    one: a box must not change a number, and a text match, which has no
+    geometry to support it, must have exactly the same numbers.
     """
     if not isinstance(page_idx, int) or not (0 <= page_idx < len(pawls)):
         return None
@@ -90,7 +131,6 @@ def _anchor_pdf_page(
     tokens = page.get("tokens", []) or []
     indices: list[int] | None = None
 
-    expected_terms = _numeric_terms(raw)
     if isinstance(bbox, dict):
         cand = select_tokens_in_region(
             cast(PawlsPagePythonType, page),
@@ -99,11 +139,9 @@ def _anchor_pdf_page(
         )
         if cand:
             joined = " ".join((tokens[i].get("text") or "") for i in cand)
-            if (
-                _numeric_terms(joined) == expected_terms
-                and SequenceMatcher(None, _norm(joined), _norm(raw)).ratio()
-                >= ANNOTATION_ANCHOR_TEXT_CONFIRM_RATIO
-            ):
+            if SequenceMatcher(None, _norm(joined), _norm(raw)).ratio() >= (
+                ANNOTATION_ANCHOR_TEXT_CONFIRM_RATIO
+            ) and not _changes_a_number(joined, raw):
                 indices = cand
 
     if indices is None:
@@ -111,7 +149,7 @@ def _anchor_pdf_page(
         span = match_title_to_tokens(raw, texts, ANNOTATION_ANCHOR_TEXT_FUZZY_THRESHOLD)
         if span is not None:
             matched = " ".join(texts[span[0] : span[1] + 1])
-            if _numeric_terms(matched) == expected_terms:
+            if _numeric_terms(matched) == _numeric_terms(raw):
                 indices = original[span[0] : span[1] + 1]
 
     return indices or None

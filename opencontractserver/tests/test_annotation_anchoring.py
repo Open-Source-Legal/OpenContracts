@@ -66,6 +66,119 @@ class AnchorPdfTests(SimpleTestCase):
         self.assertEqual(out, [])
         self.assertTrue(report[0]["dropped"])
 
+    # -- numbers that differ without having changed ------------------------
+
+    @staticmethod
+    def _lines(*lines):
+        """Tokens for ``lines``, each on its own row; also each row's indices."""
+        tokens: list[dict] = []
+        rows: list[list[int]] = []
+        for row, line in enumerate(lines):
+            x, first = 10, len(tokens)
+            for word in line.split():
+                tokens.append(_tok(x, word, y=10 + row * 20))
+                x += len(word) * 8 + 4
+            rows.append(list(range(first, len(tokens))))
+        return tokens, rows
+
+    @staticmethod
+    def _box(tokens, indices):
+        """``[top, left, right, bottom]`` around tokens, as the exporter writes it."""
+        picked = [tokens[i] for i in indices]
+        return [
+            min(t["y"] for t in picked),
+            min(t["x"] for t in picked),
+            max(t["x"] + t["width"] for t in picked),
+            max(t["y"] + t["height"] for t in picked),
+        ]
+
+    def _anchor_export(self, raw, pages, boxes):
+        """Re-anchor a compact-v2 export annotation; return its indices by page."""
+        ann = {
+            "id": "a",
+            "annotationLabel": "clause",
+            "rawText": raw,
+            "annotation_json": {
+                "v": 2,
+                "p": {str(page): {"b": box, "t": ""} for page, box in boxes.items()},
+            },
+        }
+        out, report = anchor_annotations(
+            [ann],
+            is_pdf=True,
+            pawls=[_page(tokens, i) for i, tokens in enumerate(pages)],
+            content="",
+        )
+        self.assertEqual(report[0]["dropped"], not out)
+        return {
+            page: [t["tokenIndex"] for t in single["tokensJsons"]]
+            for page, single in (out[0]["annotation_json"] if out else {}).items()
+        }
+
+    def test_clause_over_a_page_break_keeps_its_box(self):
+        """An export stores the whole clause's text for every page, so each page
+        is compared with numbers that are printed on the other one."""
+        for name, first_line in [
+            ("number on the next page", "Rent of $9,000 is payable monthly in advance"),
+            ("clause number in the box", "4.2 Rent is payable monthly in advance"),
+            ("both", "4.2 Rent of $9,000 is payable monthly in advance"),
+        ]:
+            with self.subTest(name):
+                one, (top, bottom) = self._lines(first_line, "to the Landlord")
+                two, (rest,) = self._lines("within 30 days")
+                raw = (
+                    first_line.removeprefix("4.2 ") + " to the Landlord within 30 days"
+                )
+                anchored = self._anchor_export(
+                    raw,
+                    [one, two],
+                    {0: self._box(one, top + bottom), 1: self._box(two, rest)},
+                )
+                self.assertEqual(anchored["0"], top + bottom)
+
+    def test_clause_number_in_the_box_does_not_move_the_annotation(self):
+        """The box around a wrapped selection also covers what precedes it on
+        its first line. The same sentence appears earlier on the page."""
+        tokens, (earlier, _gap, first, second) = self._lines(
+            "Rent is payable monthly in advance to the Landlord",
+            "Other terms",
+            "4.2 Rent is payable monthly in",
+            "advance to the Landlord",
+        )
+        anchored = self._anchor_export(
+            "Rent is payable monthly in advance to the Landlord",
+            [tokens],
+            {0: self._box(tokens, first + second)},
+        )
+        self.assertEqual(anchored, {"0": first + second})
+        self.assertFalse(set(earlier) & set(anchored["0"]))
+
+    def test_stale_box_on_the_neighbouring_table_row_is_refused(self):
+        """The rows share a figure ("60"), so finding it in both is not enough."""
+        tokens, (wanted, neighbour) = self._lines(
+            "30 to 60 days overdue 5%", "60 to 90 days overdue 10%"
+        )
+        anchored = self._anchor_export(
+            "30 to 60 days overdue 5%", [tokens], {0: self._box(tokens, neighbour)}
+        )
+        self.assertEqual(anchored, {"0": wanted})
+
+    def test_dash_style_is_not_a_changed_number(self):
+        for printed in ("2024-2025", "2024\u20132025", "2024\u20112025"):
+            with self.subTest(printed=printed):
+                tokens, (row,) = self._lines(f"Budget for {printed} season")
+                ann = {
+                    "id": "s",
+                    "label": "season",
+                    "page": 0,
+                    "rawText": "Budget for 2024-2025 season",
+                }
+                out, _ = anchor_annotations(
+                    [ann], is_pdf=True, pawls=[_page(tokens)], content=""
+                )
+                refs = out[0]["annotation_json"]["0"]["tokensJsons"]
+                self.assertEqual([r["tokenIndex"] for r in refs], row)
+
     def setUp(self):
         self.pawls = [
             _page([_tok(10, "CHAPTER"), _tok(90, "1"), _tok(10, "Body", y=40)])
