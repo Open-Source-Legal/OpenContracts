@@ -186,6 +186,12 @@ COMPACT_JSON_MAX_RANGE_SPAN = 10_000
 # Maximum total tokens across all pages (safety guard).
 COMPACT_JSON_MAX_TOTAL_TOKENS = 50_000
 
+# --- Carrying annotations onto a new document version ------------------------
+# Thai and Lao, Myanmar, Khmer: scripts written without spaces between words that
+# ``unicodedata.east_asian_width`` does not single out, as it does for Chinese,
+# Japanese and Korean. For use inside a regex character class.
+UNSPACED_SCRIPT_RANGES = r"\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF"
+
 # --- Post-ingest annotation remap (dumb-anchor sidecars) ----------------------
 # Min fraction of an OC token's area that must intersect a producer bbox for the
 # token to be selected when anchoring a PDF annotation.

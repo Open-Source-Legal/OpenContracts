@@ -158,6 +158,46 @@ class AnnotationVersionReviewTests(TestCase):
         proposal = Review.propose(self.pay, self.v2, loaded=(text, None, SPAN_LABEL))
         self.assertEqual(proposal["json"]["start"], text.index("30 days"))
 
+    def test_unchanged_clause_carries_in_scripts_without_word_spaces(self):
+        """Every neighbour of a selection is a letter in these scripts, which says
+        nothing about whether the selection ends inside a word."""
+        for number, (raw, clause) in enumerate(
+            [
+                ("支付租金", "乙方应当按月支付租金给甲方。"),
+                ("賃料", "借主は賃料を毎月支払う。"),
+                ("ﾁﾝﾘｮｳ", "ｶﾘﾇｼﾊﾁﾝﾘｮｳｦｼﾊﾗｳ｡"),
+                ("임대료", "임차인은 임대료를 매월 지급한다."),
+                ("ค่าเช่า", "ผู้เช่าชำระค่าเช่ารายเดือน"),
+                ("30日", "通知后30日内付款。"),
+            ]
+        ):
+            with self.subTest(raw=raw):
+                path = f"/unspaced-{number}.txt"
+                original = self.annotate(
+                    raw, clause.index(raw), document=self.upload(clause, path=path)
+                )
+                revised = "2025. " + clause
+                Review.carry_version(self.upload(revised, path=path))
+                decision = AnnotationVersionDecision.objects.get(annotation=original)
+                self.assertEqual(decision.decision, "AUTO")
+                assert decision.successor is not None
+                self.assertEqual(decision.successor.json["start"], revised.index(raw))
+
+    def test_revised_amount_needs_review_in_scripts_without_word_spaces(self):
+        for original, revised in [
+            ("30", "租金30万元"),
+            ("30日", "通知后130日内付款"),
+            ("３０日", "１３０日以内"),
+            ("三十日", "百三十日以内"),
+        ]:
+            with self.subTest(original=original, revised=revised):
+                self.pay.raw_text = original
+                self.assertIsNone(
+                    Review.propose(
+                        self.pay, self.v2, loaded=(revised, None, SPAN_LABEL)
+                    )
+                )
+
     def test_repeated_text_is_never_auto_placed(self):
         ambiguous = self.upload("Pay promptly. Pay promptly.", path="/ambiguous.txt")
         self.assertIsNone(Review.propose(self.pay, ambiguous))
