@@ -9,7 +9,9 @@ import random
 import shutil
 import unittest
 import zipfile
+from typing import cast
 from unittest import TestCase
+from unittest.mock import patch
 
 from pypdf import PdfReader
 
@@ -317,6 +319,31 @@ class TestPDFRedaction(TestCase):
         except Exception as e:
             logger.error(f"Error in no annotations test: {str(e)}")
             raise
+
+    def test_a_failed_redaction_does_not_return_the_original(self):
+        """The unredacted input must not pass for a redacted export."""
+        filename = "secret.pdf"
+        zip_buffer = io.BytesIO()
+        with zipfile.ZipFile(zip_buffer, "w") as zip_file:
+            zip_file.writestr(filename, self.pdf_bytes)
+        export_data = {
+            "annotated_docs": {
+                filename: {"pawls_file_content": self.pawls_data, "labelled_text": []}
+            }
+        }
+        with patch(
+            "opencontractserver.pipeline.post_processors.pdf_redactor."
+            "redact_pdf_to_images",
+            side_effect=ValueError("Could not render the PDF"),
+        ), self.assertRaisesRegex(ValueError, "Could not render the PDF"):
+            run_post_processors(
+                [
+                    "opencontractserver.pipeline.post_processors.pdf_redactor."
+                    "PDFRedactor"
+                ],
+                zip_buffer.getvalue(),
+                cast(OpenContractsExportDataJsonPythonType, export_data),
+            )
 
     def test_pdf_redactor_with_non_pdf_files(self):
         """Test that PDFRedactor correctly handles non-PDF files in the export."""

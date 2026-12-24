@@ -4868,8 +4868,13 @@ def _resolve_UserExportType_file(root, info, **kwargs):
     """PORT: config/graphql/user_types.py:465
 
     Port of UserExportType.resolve_file
+
+    Empty until the export is finished: before that, the file is the input of a
+    post-processor, for example the PDFs that are still to be redacted.
     """
-    return "" if not root.file else info.context.build_absolute_uri(root.file.url)
+    if not root.file or root.finished is None:
+        return ""
+    return info.context.build_absolute_uri(root.file.url)
 
 
 @strawberry.type(name="UserExportType")
