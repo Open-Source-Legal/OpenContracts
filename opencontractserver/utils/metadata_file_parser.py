@@ -181,7 +181,11 @@ def parse_csv_metadata(content: str) -> MetadataFileParseResult:
         return result
 
     try:
-        reader = csv.DictReader(StringIO(content))
+        # Spreadsheet exports may have a BOM, embedded CRLFs and omitted
+        # trailing optional cells. Missing required values are checked below.
+        reader = csv.DictReader(
+            StringIO(content.removeprefix("\ufeff"), newline=""), restval=""
+        )
 
         # Validate required columns exist
         if reader.fieldnames is None:
@@ -190,6 +194,10 @@ def parse_csv_metadata(content: str) -> MetadataFileParseResult:
             return result
 
         fieldnames_lower = [f.lower().strip() for f in reader.fieldnames]
+        if len(set(fieldnames_lower)) != len(fieldnames_lower):
+            result.is_valid = False
+            result.errors.append("Duplicate CSV column names after normalization")
+            return result
 
         if "source_path" not in fieldnames_lower:
             result.is_valid = False
