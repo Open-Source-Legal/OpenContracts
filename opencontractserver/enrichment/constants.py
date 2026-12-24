@@ -29,6 +29,12 @@ STATUS_RESOLVED = "RESOLVED"
 STATUS_UNRESOLVED = "UNRESOLVED"
 STATUS_EXTERNAL = "EXTERNAL"
 
+# Telling repeated mentions apart when a PDF's text extract and token layer do
+# not have the same number of them (``writer._surrounding_words``): words
+# compared on each side, and how many characters away they may be.
+REMAP_CONTEXT_WORDS = 5
+REMAP_CONTEXT_REACH = 200
+
 LABEL_FOR_TYPE = {
     REF_LAW: LABEL_REF_LAW,
     REF_DOCUMENT: LABEL_REF_DOC,

@@ -683,6 +683,8 @@ class PdfTokenMentionTests(TestCase):
         assert len({m.page for m in mentions}) >= 2
 
     def test_missing_duplicate_cannot_move_a_citation_to_another_occurrence(self):
+        from opencontractserver.annotations.models import TOKEN_LABEL
+
         citation = "Section 145 of the Delaware General Corporation Law"
         drifted = "Cover: " + citation + ". " + self.doc_text
         self.in_corpus.txt_extract_file.save(
@@ -690,12 +692,14 @@ class PdfTokenMentionTests(TestCase):
         )
         EnrichmentService().apply(corpus_id=self.corpus.id, creator_id=self.user.id)
         mentions = [m for m in self._law_mentions() if "145" in m.raw_text]
-        self.assertEqual(len(mentions), 2)
-        for mention in mentions:
-            self.assertEqual(mention.annotation_type, SPAN_LABEL)
-            self.assertEqual(
-                drifted[mention.json["start"] : mention.json["end"]], citation
-            )
+        # The cover's citation is not in the PDF layer, so it stays a span. The
+        # other is recognised by the words around it.
+        by_type = {m.annotation_type: m for m in mentions}
+        self.assertEqual((len(mentions), len(by_type)), (2, 2))
+        cover, body = by_type[SPAN_LABEL], by_type[TOKEN_LABEL]
+        self.assertEqual(drifted[cover.json["start"] : cover.json["end"]], citation)
+        self.assertEqual(cover.json["start"], drifted.index(citation))
+        self.assertEqual(body.data["char_span"]["start"], drifted.rindex(citation))
 
     def test_equal_counts_preserve_ordinal_and_reject_unrelated_offsets(self):
         from opencontractserver.enrichment.extractor import Candidate
@@ -717,6 +721,43 @@ class PdfTokenMentionTests(TestCase):
         )
         self.assertIsNone(remap(7, target))
         self.assertIsNone(remap(0, "Rule 1 extra " + target))
+
+    def test_unequal_counts_are_settled_by_the_surrounding_words(self):
+        from opencontractserver.enrichment.extractor import Candidate
+        from opencontractserver.enrichment.writer import EnrichmentWriter
+
+        writer = EnrichmentWriter(self.corpus, self.user.id)
+        definition = "Acme Corp. (the 'Company') sells goods."
+        uses = " The Company pays its own costs." * 2
+        source = definition + uses + " Signed by the Company today."
+
+        def remap(start, text):
+            writer._src_texts[self.in_corpus.id] = source
+            cand = Candidate(
+                reference_type=C.REF_LAW,
+                start=start,
+                end=start + len("Company"),
+                raw_text="Company",
+            )
+            return writer._remap_span(self.in_corpus.id, text, cand)
+
+        first = source.index("Company")
+        last = source.rindex("Company")
+        for name, target in [
+            ("extra footer", source + " Company footer"),
+            ("missing at the end", source.replace(" Signed by the Company today.", "")),
+            ("wrapped", source.replace(" ", "\n") + " Company footer"),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(remap(first, target), (first, first + len("Company")))
+        # Gone from the other text: never the nearest survivor.
+        self.assertIsNone(
+            remap(last, source.replace(" Signed by the Company today.", ""))
+        )
+        # The same words surround two occurrences and only one is left, so
+        # which of them it is cannot be told.
+        source = "a b c d e Company f g h i j. " * 2
+        self.assertIsNone(remap(source.index("Company"), source[: len(source) // 2]))
 
     def test_defined_terms_are_highlighted_where_they_are_defined(self):
         """A defined term's span starts at its opening quote and its raw text at
