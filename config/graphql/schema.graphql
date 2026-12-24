@@ -9706,7 +9706,7 @@ type Mutation {
     inputKwargs: GenericScalar
 
     """
-    List of fully qualified Python paths to post-processor functions to run (rejected for OPEN_CONTRACTS_V2)
+    List of fully qualified Python paths to post-processor functions to run (OPEN_CONTRACTS format only)
     """
     postProcessors: [String]
   ): StartCorpusExport

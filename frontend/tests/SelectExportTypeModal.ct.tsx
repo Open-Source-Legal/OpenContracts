@@ -9,6 +9,8 @@ import React from "react";
 import { test, expect } from "./utils/coverage";
 import { MockedProvider } from "@apollo/client/testing";
 import { SelectExportTypeModal } from "../src/components/widgets/modals/SelectExportTypeModal";
+import { SelectExportTypeModalTestWrapper } from "./SelectExportTypeModalTestWrapper";
+import { START_EXPORT_CORPUS } from "../src/graphql/mutations";
 import { GET_POST_PROCESSORS } from "../src/graphql/queries";
 import { docScreenshot } from "./utils/docScreenshot";
 
@@ -307,6 +309,85 @@ test.describe("SelectExportTypeModal - Mobile Responsiveness", () => {
 
     // Screenshot for mobile documentation
     await docScreenshot(page, "export--config-modal--mobile");
+
+    await component.unmount();
+  });
+});
+
+test.describe("SelectExportTypeModal - Server response", () => {
+  const startExportMock = (exportCorpus: object) => ({
+    request: {
+      query: START_EXPORT_CORPUS,
+      variables: {
+        corpusId: "corpus-1",
+        exportFormat: "FUNSD",
+        postProcessors: [],
+        inputKwargs: {},
+      },
+    },
+    result: { data: { exportCorpus } },
+  });
+
+  test("should show the reason and stay open when the export is refused", async ({
+    mount,
+    page,
+  }) => {
+    const message = "This corpus has post-processors configured";
+    let closed = false;
+    const component = await mount(
+      <SelectExportTypeModalTestWrapper
+        mocks={[
+          postProcessorsMock,
+          postProcessorsMock,
+          startExportMock({ ok: false, message, export: null }),
+        ]}
+        corpus={{ id: "corpus-1", title: "Redacted corpus" }}
+        onClose={() => {
+          closed = true;
+        }}
+      />
+    );
+
+    await page.locator('[data-testid="format-funsd"]').click();
+    await page.locator('button:has-text("Start Export")').click();
+
+    await expect(
+      page.getByText(`Could not start export: ${message}`)
+    ).toBeVisible();
+    await expect(page.getByText(/^Export started/)).not.toBeVisible();
+    expect(closed).toBe(false);
+
+    await component.unmount();
+  });
+
+  test("should confirm and close when the export starts", async ({
+    mount,
+    page,
+  }) => {
+    let closed = false;
+    const component = await mount(
+      <SelectExportTypeModalTestWrapper
+        mocks={[
+          postProcessorsMock,
+          postProcessorsMock,
+          startExportMock({
+            ok: true,
+            message: "SUCCESS",
+            export: { id: "export-1" },
+          }),
+        ]}
+        corpus={{ id: "corpus-1", title: "Plain corpus" }}
+        onClose={() => {
+          closed = true;
+        }}
+      />
+    );
+
+    await page.locator('[data-testid="format-funsd"]').click();
+    await page.locator('button:has-text("Start Export")').click();
+
+    await expect(page.getByText(/^Export started/)).toBeVisible();
+    expect(closed).toBe(true);
 
     await component.unmount();
   });

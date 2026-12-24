@@ -1421,18 +1421,6 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                 "authorize your account."
             )
 
-        # V2 packaging runs no post-processors. Refuse rather than drop them: the
-        # caller may be relying on one to redact the documents.
-        if post_processors and export_format == ExportType.OPEN_CONTRACTS_V2.value:
-            return StartCorpusExport(
-                ok=False,
-                message=(
-                    "OPEN_CONTRACTS_V2 exports do not support post-processors. "
-                    "Use OPEN_CONTRACTS, or leave postProcessors empty."
-                ),
-                export=None,
-            )
-
         try:
             # Prepare a new UserExport row
             started = timezone.now()
@@ -1451,6 +1439,22 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
             ):
                 return StartCorpusExport(
                     ok=False, message="Corpus not found", export=None
+                )
+
+            # Only OPEN_CONTRACTS packaging runs post-processors. Refuse rather
+            # than drop them: one may be there to redact the documents.
+            if export_format != ExportType.OPEN_CONTRACTS.value and (
+                corpus.post_processors or post_processors
+            ):
+                reason = (
+                    "This corpus has post-processors configured"
+                    if corpus.post_processors
+                    else "This export requests post-processors"
+                )
+                return StartCorpusExport(
+                    ok=False,
+                    message=f"{reason}, which only the OpenContracts format runs.",
+                    export=None,
                 )
 
             export = UserExport.objects.create(
@@ -1645,7 +1649,7 @@ def m_export_corpus(
         list[str | None] | None,
         strawberry.argument(
             name="postProcessors",
-            description="List of fully qualified Python paths to post-processor functions to run (rejected for OPEN_CONTRACTS_V2)",
+            description="List of fully qualified Python paths to post-processor functions to run (OPEN_CONTRACTS format only)",
         ),
     ] = strawberry.UNSET,
 ) -> StartCorpusExport | None:
