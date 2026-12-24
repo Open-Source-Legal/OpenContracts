@@ -34,7 +34,7 @@
     "@tiptap/suggestion": "^3.35.3",
     "@types/jest": "^30.0.0",
     "@types/lodash": "^4.17.28",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@types/pdfjs-dist": "^2.10.0",
     "@types/react": "18.3.23",
     "@types/react-color": "^3.0.6",
