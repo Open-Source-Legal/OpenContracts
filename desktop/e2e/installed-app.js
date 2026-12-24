@@ -57,7 +57,8 @@ function decoys() {
 /** Start the app and wait until its window shows the frontend, signed in. */
 async function start(dataDir) {
   const began = Date.now();
-  const env = { ...process.env, OC_DESKTOP_DATA_DIR: dataDir, TELEMETRY_ENABLED: "false" };
+  const env = { ...process.env, OC_DESKTOP_DATA_DIR: dataDir };
+  delete env.TELEMETRY_ENABLED; // as on a user's computer: off by itself
   if (process.platform !== "win32") env.PATH = `${decoys()}:${env.PATH}`;
   const app = await _electron.launch({
     executablePath: APP,
@@ -130,11 +131,14 @@ const resourcesOf = (app) => app.evaluate(() => process.resourcesPath);
 
 const notice = (window) => window.getByRole("dialog", { name: /where your data is kept/i });
 
-/** The first start says where the data is; the hosted demo's terms do not apply. */
+/**
+ * The first start says where the data is. The hosted demo's terms do not apply,
+ * and no usage statistics are sent (it would name PostHog).
+ */
 async function readNotice(window) {
   await notice(window).waitFor({ timeout: PAGE_TIMEOUT_MS });
   await screenshot(window, "first-start");
-  assert.doesNotMatch(await notice(window).innerText(), /demo|deleted|CC0/i);
+  assert.doesNotMatch(await notice(window).innerText(), /demo|deleted|CC0|PostHog/i);
   await window.getByRole("button", { name: "Continue", exact: true }).click();
   await notice(window).waitFor({ state: "detached", timeout: PAGE_TIMEOUT_MS });
 }

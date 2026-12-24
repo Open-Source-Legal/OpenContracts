@@ -30,13 +30,13 @@ def lite_environment(data_dir: Path, **env: str) -> dict[str, str]:
         **os.environ,
         "DJANGO_SETTINGS_MODULE": "config.settings.lite",
         "OC_LITE_DATA_DIR": str(data_dir),
-        "TELEMETRY_ENABLED": "false",
     }
     for inherited in (
         "DATABASE_URL",
         "DJANGO_SECRET_KEY",
         "LITE_TASK_MODE",
         "OC_LITE_DATABASE",
+        "TELEMETRY_ENABLED",
     ):
         environment.pop(inherited, None)
     return {**environment, **env}
@@ -52,6 +52,30 @@ def run_manage(data_dir: Path, *args: str, **env: str) -> subprocess.CompletedPr
         text=True,
         timeout=_BOOTSTRAP_TIMEOUT_SECONDS,
     )
+
+
+class LiteTelemetryTests(SimpleTestCase):
+    def test_usage_statistics_are_sent_only_when_asked_for(self):
+        chosen: dict[str, str]
+        for chosen, expected in (
+            ({}, "False"),
+            ({"TELEMETRY_ENABLED": "true"}, "True"),
+        ):
+            with self.subTest(chosen), tempfile.TemporaryDirectory() as data_dir:
+                completed = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        "from config.settings import lite; print(lite.TELEMETRY_ENABLED)",
+                    ],
+                    cwd=REPO_ROOT,
+                    env=lite_environment(Path(data_dir), **chosen),
+                    capture_output=True,
+                    text=True,
+                    timeout=_BOOTSTRAP_TIMEOUT_SECONDS,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(completed.stdout.splitlines()[-1], expected)
 
 
 class LitePathSettingsTests(SimpleTestCase):

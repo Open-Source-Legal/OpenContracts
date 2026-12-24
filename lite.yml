@@ -36,5 +36,6 @@ services:
       # Optional: LLM features (agents, extracts) call these providers.
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - TELEMETRY_ENABLED=${TELEMETRY_ENABLED:-true}
+      # Usage statistics: passed on when set; off otherwise (config/settings/lite.py).
+      - TELEMETRY_ENABLED
     restart: unless-stopped
