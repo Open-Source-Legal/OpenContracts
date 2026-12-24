@@ -1401,19 +1401,18 @@ def import_zip_with_folder_structure(
                     import_zip, manifest.relationship_file
                 )
 
+                # A usable file can still have rows that are not.
+                results["relationship_errors"].extend(parse_result.errors)
                 if not parse_result.is_valid:
-                    for error in parse_result.errors:
-                        results["relationship_errors"].append(error)
                     logger.warning(
                         f"import_zip_with_folder_structure() - Relationships file "
                         f"parsing failed: {parse_result.errors}"
                     )
                 else:
-                    # Log any warnings
-                    for warning in parse_result.warnings:
+                    for problem in parse_result.errors + parse_result.warnings:
                         logger.warning(
                             f"import_zip_with_folder_structure() - "
-                            f"Relationship warning: {warning}"
+                            f"Relationship warning: {problem}"
                         )
 
                     # Create relationships if there are any

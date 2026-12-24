@@ -30,11 +30,14 @@ Notes:
 import csv
 import logging
 from dataclasses import dataclass, field
-from io import StringIO
 from typing import Optional
 from zipfile import ZipFile
 
 from opencontractserver.utils.relationship_file_parser import normalize_path
+from opencontractserver.utils.spreadsheet_csv import (
+    CsvHeaderError,
+    open_spreadsheet_csv,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +49,7 @@ METADATA_FILE_NAMES = [
     "METADATA.csv",
 ]
 
+METADATA_COLUMNS = ("source_path", "title", "description", "external_id")
 
 # Matches DocumentPath.external_id (max_length=512); longer values are
 # rejected per-row with a warning rather than silently truncated.
@@ -181,31 +185,17 @@ def parse_csv_metadata(content: str) -> MetadataFileParseResult:
         return result
 
     try:
-        reader = csv.DictReader(StringIO(content))
+        reader, col_map = open_spreadsheet_csv(content, METADATA_COLUMNS)
 
-        # Validate required columns exist
-        if reader.fieldnames is None:
-            result.is_valid = False
-            result.errors.append("CSV file has no header row")
-            return result
-
-        fieldnames_lower = [f.lower().strip() for f in reader.fieldnames]
-
-        if "source_path" not in fieldnames_lower:
+        if "source_path" not in col_map:
             result.is_valid = False
             result.errors.append("Missing required column: source_path")
             return result
 
-        # Build column name mapping (handle case variations)
-        col_map = {}
-        for original in reader.fieldnames:
-            lower = original.lower().strip()
-            col_map[lower] = original
-
         # Check which optional columns are present
-        has_title = "title" in fieldnames_lower
-        has_description = "description" in fieldnames_lower
-        has_external_id = "external_id" in fieldnames_lower
+        has_title = "title" in col_map
+        has_description = "description" in col_map
+        has_external_id = "external_id" in col_map
 
         if not has_title and not has_description and not has_external_id:
             result.warnings.append(
@@ -281,6 +271,9 @@ def parse_csv_metadata(content: str) -> MetadataFileParseResult:
             except Exception as e:
                 result.warnings.append(f"Row {row_num}: Error parsing row: {str(e)}")
 
+    except CsvHeaderError as e:
+        result.is_valid = False
+        result.errors.append(str(e))
     except csv.Error as e:
         result.is_valid = False
         result.errors.append(f"CSV parsing error: {str(e)}")

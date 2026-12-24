@@ -27,9 +27,13 @@ import csv
 import logging
 import re
 from dataclasses import dataclass, field
-from io import StringIO
 from typing import Optional
 from zipfile import ZipFile
+
+from opencontractserver.utils.spreadsheet_csv import (
+    CsvHeaderError,
+    open_spreadsheet_csv,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +42,9 @@ RELATIONSHIP_FILE_NAMES = [
     "relationships.csv",
     "RELATIONSHIPS.csv",
 ]
+
+REQUIRED_RELATIONSHIP_COLUMNS = ("source_path", "relationship_label", "target_path")
+RELATIONSHIP_COLUMNS = (*REQUIRED_RELATIONSHIP_COLUMNS, "notes")
 
 
 @dataclass
@@ -196,30 +203,15 @@ def parse_csv_relationships(content: str) -> RelationshipFileParseResult:
         return result
 
     try:
-        reader = csv.DictReader(StringIO(content))
+        reader, col_map = open_spreadsheet_csv(content, RELATIONSHIP_COLUMNS)
 
-        # Validate required columns exist
-        if reader.fieldnames is None:
-            result.is_valid = False
-            result.errors.append("CSV file has no header row")
-            return result
-
-        fieldnames_lower = [f.lower().strip() for f in reader.fieldnames]
-        required_columns = ["source_path", "relationship_label", "target_path"]
-
-        for col in required_columns:
-            if col not in fieldnames_lower:
+        for col in REQUIRED_RELATIONSHIP_COLUMNS:
+            if col not in col_map:
                 result.is_valid = False
                 result.errors.append(f"Missing required column: {col}")
 
         if not result.is_valid:
             return result
-
-        # Build column name mapping (handle case variations)
-        col_map = {}
-        for original in reader.fieldnames:
-            lower = original.lower().strip()
-            col_map[lower] = original
 
         # Parse rows
         for row_num, row in enumerate(reader, start=2):  # Start at 2 (header is row 1)
@@ -228,7 +220,9 @@ def parse_csv_relationships(content: str) -> RelationshipFileParseResult:
                 source_path = row.get(col_map.get("source_path", ""), "").strip()
                 label = row.get(col_map.get("relationship_label", ""), "").strip()
                 target_path = row.get(col_map.get("target_path", ""), "").strip()
-                notes = row.get(col_map.get("notes", ""), "").strip() or None
+                notes = None
+                if "notes" in col_map:
+                    notes = row[col_map["notes"]].strip() or None
 
                 # Skip empty rows
                 if not source_path and not label and not target_path:
@@ -280,6 +274,9 @@ def parse_csv_relationships(content: str) -> RelationshipFileParseResult:
             except Exception as e:
                 result.warnings.append(f"Row {row_num}: Error parsing row: {str(e)}")
 
+    except CsvHeaderError as e:
+        result.is_valid = False
+        result.errors.append(str(e))
     except csv.Error as e:
         result.is_valid = False
         result.errors.append(f"CSV parsing error: {str(e)}")
