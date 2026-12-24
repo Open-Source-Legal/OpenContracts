@@ -9,6 +9,7 @@ dropped and recorded in the returned report. Pure: no DB, no IO.
 
 from __future__ import annotations
 
+import re
 from difflib import SequenceMatcher
 from typing import cast
 
@@ -67,14 +68,98 @@ def _passthrough_annotation_metadata(ann: dict) -> dict:
     return out
 
 
+_DASHES = str.maketrans(dict.fromkeys("‐‑‒–—−", "-"))
+# Symbols and signs are terms of their own: a PDF tokenizer may split them off
+# the number they belong to.
+_TERM_RE = re.compile(
+    r"(?P<number>\d+(?:[.,/]\d+)*)"
+    r"|(?P<symbol>[%$€£¥])"
+    r"|(?P<sign>[+-](?=\s*\d))"
+    r"|(?P<word>[^\W\d_]+)"
+)
+
+
+# "1, 000" and "12/ 31" can only be one number each.
+_SPLIT_GROUPING_RE = re.compile(r"(?<=\d)\s*(?:(,)\s*(?=\d{3}(?!\d))|(/)\s*(?=\d))")
+
+
+def _rejoin_split_numbers(text: str, other: str) -> str:
+    """Rejoin the numbers a tokenizer split at their own punctuation.
+
+    "4. 30" is either 4.30 or a clause number before 30, so it is one number
+    only if ``other``, the text it is compared with, has that number.
+    """
+    text = _SPLIT_GROUPING_RE.sub(r"\1\2", text)
+    for number in set(re.findall(r"\d+(?:[.,/]\d+)+", other)):
+        parts = map(re.escape, re.findall(r"\d+|[.,/]", number))
+        text = re.sub(rf"(?<!\d){r'\s*'.join(parts)}(?!\d)", number, text)
+    return text
+
+
+def _terms(text: str, other: str) -> list[tuple[str, str]]:
+    """``(kind, value)`` of every number, symbol, sign and word of ``text``, in
+    order, for comparison with those of ``other``."""
+    text = _rejoin_split_numbers(text.translate(_DASHES), other.translate(_DASHES))
+    return [(str(m.lastgroup), m.group().casefold()) for m in _TERM_RE.finditer(text)]
+
+
+def _same_numbers(a: str, b: str) -> bool:
+    """Whether both have the same amounts, section numbers and dates, in order,
+    with their symbols and signs."""
+
+    def numeric(terms: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        return [term for term in terms if term[0] != "word"]
+
+    return numeric(_terms(a, b)) == numeric(_terms(b, a))
+
+
+def _changes_a_number(found: str, expected: str, *, on_one_page: bool) -> bool:
+    """Whether a number of ``expected`` reads differently in ``found``.
+
+    The texts are aligned with their numbers masked, so a number is compared
+    with the one between the same words. A number that only one side has is not
+    a change: a box around wrapped lines also covers the clause number before
+    them, and the text of a clause that crosses a page break includes the
+    numbers on the other page. Unless ``expected`` is ``on_one_page``, such a
+    number can also line up with a footnote marker or page number in the box,
+    so there a number is compared only if a word next to it matches as well.
+    """
+
+    def masked(terms: list[tuple[str, str]]) -> list[tuple[str, str]]:
+        return [(kind, value if kind == "word" else "") for kind, value in terms]
+
+    def has_word(terms: list[tuple[str, str]]) -> bool:
+        return any(kind == "word" for kind, _value in terms)
+
+    a, b = _terms(found, expected), _terms(expected, found)
+    # autojunk would skip terms that repeat often, which masked numbers do.
+    aligned = SequenceMatcher(None, masked(a), masked(b), autojunk=False)
+    matches = [
+        (a[i : i + size], b[j : j + size])
+        for i, j, size in aligned.get_matching_blocks()
+    ]
+    # An amount on its own has no words to go by and is always compared.
+    if not on_one_page and has_word(b):
+        matches = [match for match in matches if has_word(match[0])]
+    return any(ours != theirs for ours, theirs in matches)
+
+
 def _anchor_pdf_page(
-    page_idx: object, bbox: object, raw: str, pawls: list[dict]
+    page_idx: object,
+    bbox: object,
+    raw: str,
+    pawls: list[dict],
+    *,
+    on_one_page: bool,
 ) -> list[int] | None:
     """Resolve token indices for a single ``(page, bbox, rawText)`` anchor.
 
     Tries geometry (bbox overlap, text-confirmed) first, then a fuzzy rawText
     match against the page's tokens. Returns ``None`` when neither yields a
-    confident match.
+    confident match. Similar text with a different amount or deadline is not
+    one: a box must not change a number, and a text match, which has no
+    geometry to support it, must have exactly the same numbers. ``on_one_page``
+    is false when part of ``raw`` is printed on other pages.
     """
     if not isinstance(page_idx, int) or not (0 <= page_idx < len(pawls)):
         return None
@@ -92,14 +177,16 @@ def _anchor_pdf_page(
             joined = " ".join((tokens[i].get("text") or "") for i in cand)
             if SequenceMatcher(None, _norm(joined), _norm(raw)).ratio() >= (
                 ANNOTATION_ANCHOR_TEXT_CONFIRM_RATIO
-            ):
+            ) and not _changes_a_number(joined, raw, on_one_page=on_one_page):
                 indices = cand
 
     if indices is None:
         texts, original = page_text_tokens(cast(PawlsPagePythonType, page))
         span = match_title_to_tokens(raw, texts, ANNOTATION_ANCHOR_TEXT_FUZZY_THRESHOLD)
         if span is not None:
-            indices = original[span[0] : span[1] + 1]
+            matched = " ".join(texts[span[0] : span[1] + 1])
+            if _same_numbers(matched, raw):
+                indices = original[span[0] : span[1] + 1]
 
     return indices or None
 
@@ -124,7 +211,14 @@ def _anchor_pdf(ann: dict, pawls: list[dict]) -> dict | None:
     for anc in anchors:
         page_idx = anc.get("page")
         anc_raw = anc.get("rawText") or raw
-        indices = _anchor_pdf_page(page_idx, anc.get("bbox"), anc_raw, pawls)
+        indices = _anchor_pdf_page(
+            page_idx,
+            anc.get("bbox"),
+            anc_raw,
+            pawls,
+            # Without text of its own, a page is given that of all of them.
+            on_one_page=len(anchors) == 1 or anc_raw != raw,
+        )
         if not indices:
             continue
         tokens = pawls[page_idx].get("tokens", []) or []
