@@ -1,0 +1,1 @@
+- PDF annotation remapping checks numbers before accepting a nearby or fuzzy text match, so a different payment amount or deadline cannot win on text similarity alone.

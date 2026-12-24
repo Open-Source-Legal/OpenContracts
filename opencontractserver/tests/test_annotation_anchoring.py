@@ -21,6 +21,51 @@ def _page(tokens, index=0):
 
 
 class AnchorPdfTests(SimpleTestCase):
+
+    def test_split_percentage_still_anchors(self):
+        tokens = [_tok(i * 35, word) for i, word in enumerate(["Interest", "30", "%"])]
+        ann = {"id": "r", "label": "rate", "page": 0, "rawText": "Interest 30%"}
+        out, _ = anchor_annotations(
+            [ann], is_pdf=True, pawls=[_page(tokens)], content=""
+        )
+        self.assertEqual(len(out), 1)
+
+    def test_changed_payment_amount_cannot_win_by_geometry(self):
+        tokens = [
+            _tok(10, "Pay"),
+            _tok(50, "$1,000"),
+            _tok(10, "Pay", y=60),
+            _tok(50, "$9,000", y=60),
+        ]
+        ann = {
+            "id": "p",
+            "label": "payment",
+            "page": 0,
+            "rawText": "Pay $9,000",
+            "bbox": {"left": 0, "right": 150, "top": 0, "bottom": 25},
+        }
+        out, _ = anchor_annotations(
+            [ann], is_pdf=True, pawls=[_page(tokens)], content=""
+        )
+        refs = out[0]["annotation_json"]["0"]["tokensJsons"]
+        self.assertEqual([r["tokenIndex"] for r in refs], [2, 3])
+
+    def test_fuzzy_fallback_does_not_substitute_a_deadline(self):
+        ann = {
+            "id": "d",
+            "label": "deadline",
+            "page": 0,
+            "rawText": "Due within 30 days",
+        }
+        tokens = [
+            _tok(i * 50, word) for i, word in enumerate("Due within 60 days".split())
+        ]
+        out, report = anchor_annotations(
+            [ann], is_pdf=True, pawls=[_page(tokens)], content=""
+        )
+        self.assertEqual(out, [])
+        self.assertTrue(report[0]["dropped"])
+
     def setUp(self):
         self.pawls = [
             _page([_tok(10, "CHAPTER"), _tok(90, "1"), _tok(10, "Body", y=40)])
