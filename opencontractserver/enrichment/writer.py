@@ -48,6 +48,15 @@ from opencontractserver.utils.span_projection import (
 logger = logging.getLogger(__name__)
 
 
+def _surrounding_words(text: str, span: tuple[int, int]) -> tuple[list[str], list[str]]:
+    """The last words before ``span`` and the first after it, without regard to
+    whitespace. Fewer at either end of the text."""
+    start, end = span
+    size, reach = C.REMAP_CONTEXT_WORDS, C.REMAP_CONTEXT_REACH
+    before = text[max(0, start - reach) : start].split()
+    return before[-size:], text[end : end + reach].split()[:size]
+
+
 @dataclass
 class WriteResult:
     annotations_created: int = 0
@@ -194,14 +203,16 @@ class EnrichmentWriter:
 
         Both texts contain the same mention occurrences in the same order
         when the drift is whitespace/formatting-level, so the N-th occurrence
-        of the raw text in one is the N-th in the other. Matching is
+        of the raw text in one is the N-th in the other. If their numbers
+        differ, only occurrences between the same words are counted. Matching is
         whitespace-insensitive (``\\s+`` between words) because hard
         line-wraps put ``\\n`` inside citations where the PAWLs text has
         spaces, and look-alike-insensitive (``fold_lookalikes``, which keeps
         offsets) because the two texts may come from PlasmaPDF releases that
         fold ``’`` differently. Returns ``(start, end)`` in ``doc_text``
-        coords, or ``None`` when the occurrence doesn't exist there (material
-        divergence — caller falls back to a span mention).
+        coords, or ``None`` when the occurrence doesn't exist there or cannot be
+        told from another (material divergence — caller falls back to a span
+        mention).
         """
         import re
 
@@ -212,25 +223,28 @@ class EnrichmentWriter:
         src = fold_lookalikes(src)
         doc_text = fold_lookalikes(doc_text)
         pattern = re.compile(r"\s+".join(re.escape(part) for part in raw.split()))
-        # The mention's own occurrence is the src match whose span contains
-        # cand.start. Containment (not "starts before") matters because some
-        # extractors anchor the span inside the raw text — see-quoted SECTION
-        # refs put "See " in raw_text but start the span at the quoted
-        # heading, so the own occurrence begins before cand.start.
-        ordinal = None
-        preceding = 0
-        for i, m in enumerate(pattern.finditer(src)):
-            if m.start() <= cand.start < m.end():
-                ordinal = i
-                break
-            if m.end() <= cand.start:
-                preceding += 1
-        if ordinal is None:
-            ordinal = preceding
-        for i, m in enumerate(pattern.finditer(doc_text)):
-            if i == ordinal:
-                return m.start(), m.end()
-        return None
+        # Find the mention's own occurrence. Its span need not start where its
+        # raw text does: see-quoted SECTION refs put "See " in raw_text but start
+        # the span at the quoted heading, so the match contains cand.start;
+        # defined terms start the span at the opening quote but leave the quotes
+        # out of raw_text, so the match lies inside the span.
+        spans = [match.span() for match in pattern.finditer(src)]
+        own = None
+        for start, end in spans:
+            if start <= cand.start < end or (cand.start <= start and end <= cand.end):
+                own = (start, end)
+        if own is None:
+            return None
+
+        targets = [match.span() for match in pattern.finditer(doc_text)]
+        if len(targets) != len(spans):
+            # One text has an occurrence that the other lacks, so the N-th is not
+            # the N-th any more. Compare only those between the same words, which
+            # must agree in number in turn.
+            words = _surrounding_words(src, own)
+            spans = [s for s in spans if _surrounding_words(src, s) == words]
+            targets = [t for t in targets if _surrounding_words(doc_text, t) == words]
+        return targets[spans.index(own)] if len(targets) == len(spans) else None
 
     def _span_text(self, cand, document_id: int) -> str:
         """The document text at ``[cand.start:cand.end]`` for a span mention.

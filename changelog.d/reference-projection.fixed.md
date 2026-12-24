@@ -1,0 +1,1 @@
+- When PDF text layers disagree on the number of occurrences of a citation, offset recovery highlights an occurrence only if the words around it single it out, and otherwise keeps a text span instead of highlighting a different occurrence (`opencontractserver/enrichment/writer.py::_remap_span`).

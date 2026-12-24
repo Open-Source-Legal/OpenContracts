@@ -682,6 +682,147 @@ class PdfTokenMentionTests(TestCase):
             assert m.annotation_type == TOKEN_LABEL, (m.raw_text, m.json)
         assert len({m.page for m in mentions}) >= 2
 
+    def test_missing_duplicate_cannot_move_a_citation_to_another_occurrence(self):
+        from opencontractserver.annotations.models import TOKEN_LABEL
+
+        citation = "Section 145 of the Delaware General Corporation Law"
+        drifted = "Cover: " + citation + ". " + self.doc_text
+        self.in_corpus.txt_extract_file.save(
+            "duplicate.txt", ContentFile(drifted.encode())
+        )
+        EnrichmentService().apply(corpus_id=self.corpus.id, creator_id=self.user.id)
+        mentions = [m for m in self._law_mentions() if "145" in m.raw_text]
+        # The cover's citation is not in the PDF layer, so it stays a span. The
+        # other is recognised by the words around it.
+        by_type = {m.annotation_type: m for m in mentions}
+        self.assertEqual((len(mentions), len(by_type)), (2, 2))
+        cover, body = by_type[SPAN_LABEL], by_type[TOKEN_LABEL]
+        self.assertEqual(drifted[cover.json["start"] : cover.json["end"]], citation)
+        self.assertEqual(cover.json["start"], drifted.index(citation))
+        self.assertEqual(body.data["char_span"]["start"], drifted.rindex(citation))
+
+    def test_equal_counts_preserve_ordinal_and_reject_unrelated_offsets(self):
+        from opencontractserver.enrichment.extractor import Candidate
+        from opencontractserver.enrichment.writer import EnrichmentWriter
+
+        writer = EnrichmentWriter(self.corpus, self.user.id)
+        source = "Rule 1 ... Rule 1"
+        target = "New Rule 1 ... Rule\n1"
+        writer._src_texts[self.in_corpus.id] = source
+
+        def remap(start, text):
+            cand = Candidate(
+                reference_type=C.REF_LAW, start=start, end=start + 6, raw_text="Rule 1"
+            )
+            return writer._remap_span(self.in_corpus.id, text, cand)
+
+        self.assertEqual(
+            remap(source.rindex("Rule"), target), (target.rindex("Rule"), len(target))
+        )
+        self.assertIsNone(remap(7, target))
+        self.assertIsNone(remap(0, "Rule 1 extra " + target))
+
+    def test_unequal_counts_are_settled_by_the_surrounding_words(self):
+        from opencontractserver.enrichment.extractor import Candidate
+        from opencontractserver.enrichment.writer import EnrichmentWriter
+
+        writer = EnrichmentWriter(self.corpus, self.user.id)
+        definition = "Acme Corp. (the 'Company') sells goods."
+        uses = " The Company pays its own costs." * 2
+        source = definition + uses + " Signed by the Company today."
+
+        def remap(start, text):
+            writer._src_texts[self.in_corpus.id] = source
+            cand = Candidate(
+                reference_type=C.REF_LAW,
+                start=start,
+                end=start + len("Company"),
+                raw_text="Company",
+            )
+            return writer._remap_span(self.in_corpus.id, text, cand)
+
+        first = source.index("Company")
+        last = source.rindex("Company")
+        for name, target in [
+            ("extra footer", source + " Company footer"),
+            ("missing at the end", source.replace(" Signed by the Company today.", "")),
+            ("wrapped", source.replace(" ", "\n") + " Company footer"),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(remap(first, target), (first, first + len("Company")))
+        # Gone from the other text: never the nearest survivor.
+        self.assertIsNone(
+            remap(last, source.replace(" Signed by the Company today.", ""))
+        )
+        # The same words surround two occurrences and only one is left, so
+        # which of them it is cannot be told.
+        source = "a b c d e Company f g h i j. " * 2
+        self.assertIsNone(remap(source.index("Company"), source[: len(source) // 2]))
+
+    def test_defined_terms_are_highlighted_where_they_are_defined(self):
+        """A defined term's span starts at its opening quote and its raw text at
+        the first letter, so its offsets never match directly, drift or not."""
+        import json as jsonlib
+
+        from plasmapdf.models.PdfDataLayer import build_translation_layer
+
+        from opencontractserver.annotations.compact_json import iter_page_annotations
+        from opencontractserver.annotations.models import TOKEN_LABEL
+        from opencontractserver.tests.test_extraction_grounding import (
+            _build_pawls_for_text,
+        )
+
+        # The terms are also used before they are defined: the definition is not
+        # the first occurrence in either text.
+        pawls_json = _build_pawls_for_text(
+            [
+                "Issuer details. Acme Corp. (the “Issuer”) offers the Notes.",
+                "On a Change of Control the Issuer repays. "
+                + "“Change of Control” means a sale of the Issuer.",
+            ]
+        )
+        pages = jsonlib.loads(pawls_json)
+        doc_text = build_translation_layer(pages).doc_text
+        self.in_corpus.pawls_parse_file.save(
+            "terms.pawls", ContentFile(pawls_json.encode())
+        )
+
+        for name, extract in [
+            ("identical", doc_text),
+            ("drifted", "COVER\n\n" + doc_text.replace(". ", ".  ")),
+        ]:
+            with self.subTest(name):
+                Annotation.objects.filter(document=self.in_corpus).delete()
+                self.in_corpus.txt_extract_file.save(
+                    f"{name}.txt", ContentFile(extract.encode())
+                )
+                EnrichmentService().apply(
+                    corpus_id=self.corpus.id,
+                    creator_id=self.user.id,
+                    types=list(C.ALL_REFERENCE_TYPES),
+                )
+                highlighted = {}
+                for mention in Annotation.objects.filter(
+                    document=self.in_corpus, annotation_label__text=C.LABEL_REF_TERM
+                ):
+                    self.assertEqual(mention.annotation_type, TOKEN_LABEL)
+                    highlighted[mention.raw_text] = [
+                        (page.page_index, pages[page.page_index]["tokens"][i]["text"])
+                        for page in iter_page_annotations(mention.json)
+                        for i in page.token_indices
+                    ]
+                self.assertEqual(
+                    highlighted,
+                    {
+                        "Issuer": [(0, "“Issuer”)")],
+                        "Change of Control": [
+                            (1, "“Change"),
+                            (1, "of"),
+                            (1, "Control”"),
+                        ],
+                    },
+                )
+
     def test_unfindable_mention_falls_back_to_span(self):
         """A mention whose raw text does not exist in the PAWLs-derived text
         at all (txt extract materially diverged) cannot be projected — keep
