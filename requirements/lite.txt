@@ -20,7 +20,7 @@ warp-ingest==2.1.0  # https://github.com/Open-Source-Legal/Warp-Ingest
 en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl#sha256=1932429db727d4bff3deed6b34cfc05df17794f4a52eeb26cf8928f7c1a0fb85
 
 # One server per data directory (opencontractserver/lite/instance.py).
-filelock>=3.12,<5  # https://github.com/tox-dev/filelock
+filelock>=4.7.0,<5  # https://github.com/tox-dev/filelock
 
 # In-process text embedder (pipeline/embedders/local_onnx_embedder.py).
 fastembed>=0.10,<1  # https://github.com/qdrant/fastembed
