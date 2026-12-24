@@ -8,6 +8,7 @@ from django.test import TestCase, TransactionTestCase, override_settings
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.documents.models import Document
@@ -116,6 +117,56 @@ class ForkLifecycleTests(TestCase):
         fork.refresh_from_db()
         self.assertEqual((fork.parent_id, fork.error), (None, False))
         self.assertEqual(fork._get_active_documents().count(), 1)
+
+    def test_copied_conversations_open_with_the_fork(self):
+        document = self.source.add_document(
+            document=Document.objects.create(
+                title="Lease", creator=self.owner, pdf_file_hash="a" * 64
+            ),
+            user=self.owner,
+        )[0]
+        for title, kind, place in (
+            ("On the corpus", "thread", {"chat_with_corpus": self.source}),
+            ("On the lease", "thread", {"chat_with_document": document}),
+            ("A chat", "chat", {"chat_with_corpus": self.source}),
+        ):
+            original = Conversation.objects.create(
+                title=title,
+                conversation_type=kind,
+                creator=self.owner,
+                is_public=True,
+                **place,
+            )
+            ChatMessage.objects.create(
+                conversation=original,
+                creator=self.owner,
+                msg_type="HUMAN",
+                content="The rent is 10",
+            )
+        fork, _ = self.fork()
+        self.assertEqual(self.fill(), fork.pk)
+
+        stranger = User.objects.create_user(username="stranger")
+
+        def titles(user, creator):
+            rows = Conversation.objects.visible_to_user(user).filter(creator=creator)
+            return sorted(rows.values_list("title", flat=True))
+
+        everything = ["A chat", "On the corpus", "On the lease"]
+        self.assertEqual(titles(self.reader, self.reader), everything)
+        for user in (AnonymousUser(), self.owner, stranger):
+            with self.subTest(user=str(user)):
+                self.assertEqual(titles(user, self.reader), [])
+                messages = ChatMessage.objects.visible_to_user(user)
+                self.assertFalse(messages.filter(creator=self.reader).exists())
+        # The originals keep their flag.
+        self.assertEqual(titles(stranger, self.owner), everything)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            fork.refresh_from_db()
+            published = CorpusService.set_visibility(self.reader, fork, True)
+        self.assertTrue(published.ok, published.error)
+        self.assertEqual(titles(stranger, self.reader), everything[1:])
 
     def test_label_set_of_the_source_is_never_shared(self):
         self.source.label_set = LabelSet.objects.create(

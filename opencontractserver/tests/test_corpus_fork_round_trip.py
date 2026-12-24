@@ -2211,7 +2211,8 @@ class CorpusForkRegressionTest(TestCase):
 # Parity tests: fork(C) MUST produce the same end-state as export(C)+import(C).
 # These are the contract the V2 fork refactor is built around.  Each fork
 # generation produces a corpus whose state — stripped of fork-prefix
-# decorations — matches what a fresh export/import would produce.
+# decorations — matches what a fresh export/import would produce, except that
+# the conversations of a fork start private.
 # ============================================================================
 
 
@@ -2270,16 +2271,29 @@ class CorpusForkExportImportParityTest(TestCase):
         self.assertIsNotNone(new_id, "import_corpus_v2_from_bytes returned None")
         return Corpus.objects.get(pk=new_id)
 
+    @staticmethod
+    def _as_fork(snapshot: dict) -> dict:
+        """What a fork of the corpus in ``snapshot`` must look like."""
+        return {
+            **snapshot,
+            "conversations": [
+                {**conversation, "is_public": False}
+                for conversation in snapshot["conversations"]
+            ],
+        }
+
     # ----- tests ---------------------------------------------------------
 
     def test_fork_matches_export_import(self) -> None:
         """
         Fork(C) and export+import(C) must produce snapshot-identical
-        corpora (modulo the fork's ``"[FORK] "`` title prefix).
+        corpora (modulo the fork's ``"[FORK] "`` title prefix and its
+        private conversations).
         """
         from opencontractserver.tests._corpus_snapshot import snapshot_corpus
 
         baseline = snapshot_corpus(self.source_corpus)
+        fork_baseline = self._as_fork(baseline)
 
         forked = self._fork(self.source_corpus)
         fork_snap = snapshot_corpus(forked, strip_fork_prefix=True)
@@ -2290,7 +2304,7 @@ class CorpusForkExportImportParityTest(TestCase):
         for key in baseline.keys():
             self.assertEqual(
                 fork_snap[key],
-                baseline[key],
+                fork_baseline[key],
                 msg=f"Fork lost data in '{key}'",
             )
             self.assertEqual(
@@ -2300,7 +2314,7 @@ class CorpusForkExportImportParityTest(TestCase):
             )
             self.assertEqual(
                 fork_snap[key],
-                ei_snap[key],
+                self._as_fork(ei_snap)[key],
                 msg=(
                     f"Fork and export+import diverged in '{key}' — "
                     "the parity invariant is broken"
@@ -2310,11 +2324,12 @@ class CorpusForkExportImportParityTest(TestCase):
     def test_three_fork_generations_preserve_state(self) -> None:
         """
         3 sequential forks must produce the same end-state corpus as the
-        original, modulo the stacking ``"[FORK] "`` prefix.
+        original, modulo the stacking ``"[FORK] "`` prefix and the private
+        conversations.
         """
         from opencontractserver.tests._corpus_snapshot import snapshot_corpus
 
-        baseline = snapshot_corpus(self.source_corpus)
+        baseline = self._as_fork(snapshot_corpus(self.source_corpus))
 
         gen1 = self._fork(self.source_corpus)
         snap1 = snapshot_corpus(gen1, strip_fork_prefix=True)

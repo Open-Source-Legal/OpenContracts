@@ -11,8 +11,8 @@ lineage; differing behavior on off-labelset annotation labels; etc.).
 The current implementation flips the relationship: forking is now defined
 as *export the source corpus to an in-memory ZIP, then import it into a
 fresh shell corpus*.  Fork-specific tweaks (``[FORK]`` title prefix on
-the corpus / labelset / documents, optional ``preferred_embedder``
-override) are applied after the import returns.
+the corpus / labelset / documents, private conversations, optional
+``preferred_embedder`` override) are applied after the import returns.
 
 This guarantees fork ≡ export+import by construction, so any future
 addition to the V2 schema flows through to fork automatically.
@@ -25,6 +25,7 @@ import logging
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.db import transaction
+from django.db.models import Q
 
 from config import celery_app
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
@@ -32,6 +33,7 @@ from opencontractserver.constants.document_processing import (
     CAML_ARTICLE_TITLE,
     MARKDOWN_MIME_TYPE,
 )
+from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
@@ -224,6 +226,13 @@ def fork_corpus(
             updates.append("backend_lock")
 
             new_corpus.save(update_fields=updates)
+
+            # A public conversation can be read without access to its corpus.
+            Conversation.objects.filter(
+                Q(chat_with_corpus=new_corpus)
+                | Q(chat_with_document__path_records__corpus=new_corpus),
+                is_public=True,
+            ).update(is_public=False)
 
             # LabelSet title prefix — matches historical fork behavior.
             label_set = new_corpus.label_set
