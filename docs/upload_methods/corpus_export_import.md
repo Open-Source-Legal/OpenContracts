@@ -20,7 +20,7 @@ superset of V1.
 3. Choose an export format:
    - **OpenContracts** (default) -- full archive for backup/transfer
    - **FUNSD** -- form understanding research format
-4. Optionally select post-processors
+4. Optionally select post-processors (OpenContracts format only)
 5. Click **Start Export**
 
 The export runs asynchronously. Download the result from the user dropdown menu

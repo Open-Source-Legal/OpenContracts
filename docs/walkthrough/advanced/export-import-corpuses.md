@@ -20,7 +20,7 @@ the export action when you right-click on a corpus:
 
    ![FUNSD format selected](../../assets/images/screenshots/auto/export--config-modal--funsd-selected.png)
 
-3. **Select post-processors (optional).** If post-processing pipelines are available on your instance, you can select one or more from the dropdown. Post-processors with configurable settings will display a form where you can set parameters.
+3. **Select post-processors (optional).** If post-processing pipelines are available on your instance, you can select one or more from the dropdown. Post-processors with configurable settings will display a form where you can set parameters. Only the OpenContracts format runs post-processors, so a FUNSD export is refused if you select one or if the corpus has its own configured.
 
 4. **Start the export.** Click **Start Export** to begin. You will see a confirmation toast. The export runs asynchronously on the server.
 

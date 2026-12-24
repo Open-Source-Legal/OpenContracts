@@ -361,7 +361,13 @@ export function SelectExportTypeModal({
     StartExportCorpusOutputs,
     StartExportCorpusInputs
   >(START_EXPORT_CORPUS, {
-    onCompleted: () => {
+    onCompleted: ({ exportCorpus }) => {
+      if (!exportCorpus?.ok) {
+        toast.error(
+          `Could not start export: ${exportCorpus?.message ?? "unknown error"}`
+        );
+        return;
+      }
       toast.success(
         "Export started. Check export status under the user menu dropdown in the top right."
       );

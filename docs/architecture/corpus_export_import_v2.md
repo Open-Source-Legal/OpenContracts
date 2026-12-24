@@ -225,7 +225,7 @@ V1 fields are preserved unchanged in V2:
 
 The existing `StartCorpusExport` mutation accepts an `export_format` argument. When the value is `OPEN_CONTRACTS_V2`, the mutation dispatches `package_corpus_export_v2` with the appropriate flags (`include_conversations`, `include_action_trail`, `analysis_pk_list`, `annotation_filter_mode`). No separate V2 export mutation exists — and none is needed.
 
-V2 packaging does not run post-processors, so the mutation rejects a V2 request with a non-empty `postProcessors` and creates no export. Use `OPEN_CONTRACTS` to have an export redacted. Post-processors configured on the corpus itself are carried in the archive as settings, not run.
+Only `OPEN_CONTRACTS` packaging runs post-processors. The mutation therefore rejects any other format, V2 and FUNSD included, when `postProcessors` is non-empty or the corpus has post-processors configured (`Corpus.post_processors`), and creates no export. Forking does not go through this mutation and carries the setting to the copy.
 
 ### Import
 

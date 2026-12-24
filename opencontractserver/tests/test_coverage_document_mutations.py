@@ -1103,6 +1103,67 @@ class StartCorpusExportEdgeCaseTests(BaseFixtureTestCase):
         mock_delay.assert_not_called()
         self.assertFalse(UserExport.objects.filter(creator=self.user).exists())
 
+    def test_formats_that_skip_the_corpus_post_processors_are_rejected(self):
+        """The corpus owner's redaction must not be avoidable by format choice."""
+        self.corpus.post_processors = [
+            "opencontractserver.pipeline.post_processors.pdf_redactor.PDFRedactor"
+        ]
+        self.corpus.save()
+
+        for export_format in ("OPEN_CONTRACTS_V2", "FUNSD"):
+            with (
+                self.subTest(export_format=export_format),
+                patch(
+                    "opencontractserver.tasks.export_tasks_v2."
+                    "package_corpus_export_v2.delay"
+                ) as mock_delay,
+                patch("celery.canvas._chain.apply_async") as mock_chain,
+            ):
+                result = self._execute(export_format)
+
+                self.assertIsNone(result.get("errors"))
+                data = result["data"]["exportCorpus"]
+                self.assertFalse(data["ok"])
+                self.assertIn("This corpus has post-processors", data["message"])
+                self.assertIsNone(data["export"])
+                mock_delay.assert_not_called()
+                mock_chain.assert_not_called()
+                self.assertFalse(UserExport.objects.filter(creator=self.user).exists())
+
+    def test_open_contracts_is_accepted_with_corpus_post_processors(self):
+        self.corpus.post_processors = [
+            "opencontractserver.pipeline.post_processors.pdf_redactor.PDFRedactor"
+        ]
+        self.corpus.save()
+
+        with patch("celery.canvas._chain.apply_async") as mock_chain:
+            result = self._execute("OPEN_CONTRACTS")
+
+        self.assertTrue(result["data"]["exportCorpus"]["ok"])
+        mock_chain.assert_called_once()
+
+    def test_corpus_post_processors_are_not_revealed_without_corpus_access(self):
+        self.corpus.post_processors = ["some.module.Processor"]
+        self.corpus.save()
+        stranger = User.objects.create_user(username="export_stranger", password="x")
+        self.graphene_client = Client(schema, context_value=TestContext(stranger))
+
+        with override_settings(USAGE_CAPPED_USER_CAN_EXPORT_CORPUS=True):
+            result = self._execute("FUNSD")
+
+        self.assertEqual(result["data"]["exportCorpus"]["message"], "Corpus not found")
+
+    def test_funsd_with_requested_post_processors_is_rejected(self):
+        with patch("celery.canvas._chain.apply_async") as mock_chain:
+            result = self._execute_with_post_processors(
+                "FUNSD", ["some.module.Processor"]
+            )
+
+        data = result["data"]["exportCorpus"]
+        self.assertFalse(data["ok"])
+        self.assertIn("post-processors", data["message"])
+        mock_chain.assert_not_called()
+
     def test_open_contracts_v2_accepts_an_empty_post_processor_list(self):
         with patch(
             "opencontractserver.tasks.export_tasks_v2.package_corpus_export_v2.delay"
