@@ -1058,6 +1058,61 @@ class StartCorpusExportEdgeCaseTests(BaseFixtureTestCase):
         self.assertEqual(data["message"], "SUCCESS")
         mock_delay.assert_called_once()
 
+    def _execute_with_post_processors(self, export_format, post_processors):
+        return self.graphene_client.execute(
+            """
+            mutation ExportCorpus(
+                $corpusId: String!, $exportFormat: ExportType!, $postProcessors: [String]
+            ) {
+                exportCorpus(
+                    corpusId: $corpusId,
+                    exportFormat: $exportFormat,
+                    postProcessors: $postProcessors
+                ) {
+                    ok
+                    message
+                    export { id }
+                }
+            }
+            """,
+            variables={
+                "corpusId": to_global_id("CorpusType", self.corpus.id),
+                "exportFormat": export_format,
+                "postProcessors": post_processors,
+            },
+        )
+
+    def test_open_contracts_v2_with_post_processors_is_rejected(self):
+        """V2 packaging runs no post-processors, so a requested redaction would
+        be dropped and the original documents delivered."""
+        with patch(
+            "opencontractserver.tasks.export_tasks_v2.package_corpus_export_v2.delay"
+        ) as mock_delay:
+            result = self._execute_with_post_processors(
+                "OPEN_CONTRACTS_V2",
+                [
+                    "opencontractserver.pipeline.post_processors.pdf_redactor.PDFRedactor"
+                ],
+            )
+
+        self.assertIsNone(result.get("errors"))
+        data = result["data"]["exportCorpus"]
+        self.assertFalse(data["ok"])
+        self.assertIn("post-processors", data["message"])
+        self.assertIsNone(data["export"])
+        mock_delay.assert_not_called()
+        self.assertFalse(UserExport.objects.filter(creator=self.user).exists())
+
+    def test_open_contracts_v2_accepts_an_empty_post_processor_list(self):
+        with patch(
+            "opencontractserver.tasks.export_tasks_v2.package_corpus_export_v2.delay"
+        ) as mock_delay:
+            result = self._execute_with_post_processors("OPEN_CONTRACTS_V2", [])
+
+        self.assertIsNone(result.get("errors"))
+        self.assertTrue(result["data"]["exportCorpus"]["ok"])
+        mock_delay.assert_called_once()
+
     def test_unknown_export_format_is_rejected(self):
         result = self._execute("LANGCHAIN")
 

@@ -1421,6 +1421,18 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                 "authorize your account."
             )
 
+        # V2 packaging runs no post-processors. Refuse rather than drop them: the
+        # caller may be relying on one to redact the documents.
+        if post_processors and export_format == ExportType.OPEN_CONTRACTS_V2.value:
+            return StartCorpusExport(
+                ok=False,
+                message=(
+                    "OPEN_CONTRACTS_V2 exports do not support post-processors. "
+                    "Use OPEN_CONTRACTS, or leave postProcessors empty."
+                ),
+                export=None,
+            )
+
         try:
             # Prepare a new UserExport row
             started = timezone.now()
@@ -1633,7 +1645,7 @@ def m_export_corpus(
         list[str | None] | None,
         strawberry.argument(
             name="postProcessors",
-            description="List of fully qualified Python paths to post-processor functions to run",
+            description="List of fully qualified Python paths to post-processor functions to run (rejected for OPEN_CONTRACTS_V2)",
         ),
     ] = strawberry.UNSET,
 ) -> StartCorpusExport | None:
