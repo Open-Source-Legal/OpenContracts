@@ -217,20 +217,26 @@ class EnrichmentWriter:
         # extractors anchor the span inside the raw text — see-quoted SECTION
         # refs put "See " in raw_text but start the span at the quoted
         # heading, so the own occurrence begins before cand.start.
+        # An insertion or deletion in either layer breaks ordinal alignment.
+        # Verify both counts before trusting even the first matching span.
         ordinal = None
-        preceding = 0
-        for i, m in enumerate(pattern.finditer(src)):
-            if m.start() <= cand.start < m.end():
-                ordinal = i
-                break
-            if m.end() <= cand.start:
-                preceding += 1
+        source_count = 0
+        for match in pattern.finditer(src):
+            if match.start() <= cand.start < match.end():
+                ordinal = source_count
+            source_count += 1
         if ordinal is None:
-            ordinal = preceding
-        for i, m in enumerate(pattern.finditer(doc_text)):
-            if i == ordinal:
-                return m.start(), m.end()
-        return None
+            return None
+
+        target = None
+        target_count = 0
+        for match in pattern.finditer(doc_text):
+            if target_count == ordinal:
+                target = match.span()
+            target_count += 1
+            if target_count > source_count:
+                return None
+        return target if target_count == source_count else None
 
     def _span_text(self, cand, document_id: int) -> str:
         """The document text at ``[cand.start:cand.end]`` for a span mention.

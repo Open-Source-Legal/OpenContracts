@@ -682,6 +682,42 @@ class PdfTokenMentionTests(TestCase):
             assert m.annotation_type == TOKEN_LABEL, (m.raw_text, m.json)
         assert len({m.page for m in mentions}) >= 2
 
+    def test_missing_duplicate_cannot_move_a_citation_to_another_occurrence(self):
+        citation = "Section 145 of the Delaware General Corporation Law"
+        drifted = "Cover: " + citation + ". " + self.doc_text
+        self.in_corpus.txt_extract_file.save(
+            "duplicate.txt", ContentFile(drifted.encode())
+        )
+        EnrichmentService().apply(corpus_id=self.corpus.id, creator_id=self.user.id)
+        mentions = [m for m in self._law_mentions() if "145" in m.raw_text]
+        self.assertEqual(len(mentions), 2)
+        for mention in mentions:
+            self.assertEqual(mention.annotation_type, SPAN_LABEL)
+            self.assertEqual(
+                drifted[mention.json["start"] : mention.json["end"]], citation
+            )
+
+    def test_equal_counts_preserve_ordinal_and_reject_unrelated_offsets(self):
+        from opencontractserver.enrichment.extractor import Candidate
+        from opencontractserver.enrichment.writer import EnrichmentWriter
+
+        writer = EnrichmentWriter(self.corpus, self.user.id)
+        source = "Rule 1 ... Rule 1"
+        target = "New Rule 1 ... Rule\n1"
+        writer._src_texts[self.in_corpus.id] = source
+
+        def remap(start, text):
+            cand = Candidate(
+                reference_type=C.REF_LAW, start=start, end=start + 6, raw_text="Rule 1"
+            )
+            return writer._remap_span(self.in_corpus.id, text, cand)
+
+        self.assertEqual(
+            remap(source.rindex("Rule"), target), (target.rindex("Rule"), len(target))
+        )
+        self.assertIsNone(remap(7, target))
+        self.assertIsNone(remap(0, "Rule 1 extra " + target))
+
     def test_unfindable_mention_falls_back_to_span(self):
         """A mention whose raw text does not exist in the PAWLs-derived text
         at all (txt extract materially diverged) cannot be projected — keep
