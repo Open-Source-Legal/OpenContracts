@@ -1,0 +1,1 @@
+- When PDF text layers disagree on the number of occurrences of a citation, offset recovery keeps a text span instead of highlighting a different occurrence.
