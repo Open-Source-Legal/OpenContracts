@@ -28,6 +28,11 @@ The `usage_heartbeat` event includes:
 |-------|-------------|------------|
 | `user_created` | A new user account is created | `user_count` (total users) |
 | `document_uploaded` | A document is uploaded | `user_id`, `env` |
+| `corpus_forked`, `analysis_started`, `export_started`, `fieldset_created`, `extract_started`, `extract_iteration_created` | The feature is used | `user_id`, `env`; the export format or the kind of iteration |
+| `discovery_endpoint_served` | A crawler or agent reads a [discovery endpoint](../architecture/discovery_system.md) | `endpoint`, `user_agent` |
+| `mcp_request`, `mcp_tool_call`, `mcp_resource_read` | An AI client uses the MCP server (`opencontractserver/mcp/telemetry.py`) | Endpoint, tool or kind of resource; `success`, `error_type`, `transport`, `user_agent`, `client_ip_hash` |
+
+`user_id` is the number of the account in your database, not a name or an address.
 
 All events include:
 - `installation_id` — Unique anonymous identifier for your installation
@@ -36,11 +41,15 @@ All events include:
 
 ## What We Do NOT Collect
 
-- Document contents or filenames
+- Document contents, filenames, or the titles and slugs of corpuses and documents
 - User identities, emails, or personal information
 - Extracted data or annotations
 - Query contents or search terms
-- IP addresses or location data
+- IP addresses of the people who use your installation. MCP events have a salted
+  hash instead: set `TELEMETRY_IP_SALT` to a secret of your own, because a hash
+  made with the default salt, which is public, can be traced back to the address
+
+PostHog sees the address your server sends from and can derive a rough location from it.
 
 ## Configuration
 
@@ -51,6 +60,7 @@ Backend telemetry is controlled by environment variables in your Django settings
 | `TELEMETRY_ENABLED` | `True`; `False` in the lite profile and the desktop app | Master switch for backend telemetry |
 | `POSTHOG_API_KEY` | (set) | PostHog project API key |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog API endpoint |
+| `TELEMETRY_IP_SALT` | A public default | Secret for hashing the addresses of MCP clients |
 
 ## Disabling Telemetry
 

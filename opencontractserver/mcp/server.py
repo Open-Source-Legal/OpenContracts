@@ -155,6 +155,10 @@ def _extract_bearer_token(scope: MutableMapping[str, Any]) -> str | None:
 # (Claude web/desktop, ChatGPT) begin the OAuth 2.1 sign-in flow.
 MCP_AUTHED_PATH = "/mcp/me"
 
+# Prefix of the corpus-scoped endpoints. Telemetry gets it without the corpus,
+# whose slug is made from its title.
+MCP_SCOPED_PATH = "/mcp/corpus"
+
 
 def _path_requires_auth(path: str) -> bool:
     """Return True for MCP entrypoints that must reject anonymous callers."""
@@ -443,7 +447,6 @@ async def _check_per_tool_rate_limit(name: str) -> None:
             scope, tool_name=name, skip_global=True
         )
         if is_limited:
-            # slugs not available at this stage (extracted from arguments later)
             await arecord_mcp_tool_call(
                 name, success=False, error_type="RateLimitExceeded"
             )
@@ -552,20 +555,14 @@ async def read_resource_handler(uri: str) -> str:
     uri_str = str(uri)
 
     resource_type = "unknown"
-    # Telemetry gets the corpus slug alone: a creator slug identifies a user.
-    _corpus_slug: str | None = None
-    _document_slug: str | None = None
     user = _mcp_user.get()
     try:
         # Try corpus URI
         corpus_address = URIParser.parse_corpus(uri_str)
         if corpus_address:
             resource_type = "corpus"
-            _corpus_slug, _ = parse_corpus_address(corpus_address)
             result = await sync_to_async(get_corpus_resource)(corpus_address, user=user)
-            await arecord_mcp_resource_read(
-                resource_type, success=True, corpus_slug=_corpus_slug
-            )
+            await arecord_mcp_resource_read(resource_type, success=True)
             return result
 
         # Try document URI
@@ -573,16 +570,12 @@ async def read_resource_handler(uri: str) -> str:
         if doc_parts:
             resource_type = "document"
             corpus_address, document_slug = doc_parts
-            _corpus_slug, _ = parse_corpus_address(corpus_address)
-            _document_slug = document_slug
             result = await sync_to_async(get_document_resource)(
                 corpus_address, document_slug, user=user
             )
             await arecord_mcp_resource_read(
                 resource_type,
                 success=True,
-                corpus_slug=_corpus_slug,
-                document_slug=_document_slug,
             )
             return result
 
@@ -591,16 +584,12 @@ async def read_resource_handler(uri: str) -> str:
         if ann_parts:
             resource_type = "annotation"
             corpus_address, document_slug, annotation_id = ann_parts
-            _corpus_slug, _ = parse_corpus_address(corpus_address)
-            _document_slug = document_slug
             result = await sync_to_async(get_annotation_resource)(
                 corpus_address, document_slug, annotation_id, user=user
             )
             await arecord_mcp_resource_read(
                 resource_type,
                 success=True,
-                corpus_slug=_corpus_slug,
-                document_slug=_document_slug,
             )
             return result
 
@@ -609,13 +598,10 @@ async def read_resource_handler(uri: str) -> str:
         if thread_parts:
             resource_type = "thread"
             corpus_address, thread_id = thread_parts
-            _corpus_slug, _ = parse_corpus_address(corpus_address)
             result = await sync_to_async(get_thread_resource)(
                 corpus_address, thread_id, user=user
             )
-            await arecord_mcp_resource_read(
-                resource_type, success=True, corpus_slug=_corpus_slug
-            )
+            await arecord_mcp_resource_read(resource_type, success=True)
             return result
 
         raise ValueError(f"Invalid or unrecognized resource URI: {uri_str}")
@@ -624,8 +610,6 @@ async def read_resource_handler(uri: str) -> str:
             resource_type,
             success=False,
             error_type=type(e).__name__,
-            corpus_slug=_corpus_slug,
-            document_slug=_document_slug,
         )
         raise
 
@@ -718,31 +702,14 @@ def _safe_tool_arguments(
     return safe
 
 
-def _corpus_slug_for_telemetry(arguments: dict) -> str | None:
-    """The ``corpus_slug`` argument without a creator: their slug identifies a user.
-
-    A client may send ``{creator_slug}/{corpus_slug}``, the form that links and
-    errors show. No tool accepts it, but the failed call is recorded. ``None`` if
-    the argument is missing or not a string.
-    """
-    value = arguments.get("corpus_slug")
-    return parse_corpus_address(value)[0] if isinstance(value, str) else None
-
-
 async def _record_and_return_tool_error(
-    e: BaseException,
-    *,
-    name: str,
-    corpus_slug: str | None,
-    document_slug: str | None,
+    e: BaseException, *, name: str
 ) -> list[TextContent]:
     """Telemetry + structured ``error`` payload for handled tool failures."""
     await arecord_mcp_tool_call(
         name,
         success=False,
         error_type=type(e).__name__,
-        corpus_slug=corpus_slug,
-        document_slug=document_slug,
     )
     return [
         TextContent(
@@ -765,20 +732,12 @@ async def call_tool_handler(name: str, arguments: dict) -> list[TextContent]:
     """
     await _check_per_tool_rate_limit(name)
 
-    # Extract resource slugs from arguments for telemetry (public identifiers only).
-    # "corpus_slug" / "document_slug" are the enforced convention across all tools.
-    # Extracted for telemetry; validated downstream before DB use.
-    _corpus_slug = _corpus_slug_for_telemetry(arguments)
-    _document_slug = arguments.get("document_slug")
-
     handler = TOOL_HANDLERS.get(name)
     if not handler:
         await arecord_mcp_tool_call(
             name,
             success=False,
             error_type="UnknownTool",
-            corpus_slug=_corpus_slug,
-            document_slug=_document_slug,
         )
         raise ValueError(f"Unknown tool: {name}")
 
@@ -795,8 +754,6 @@ async def call_tool_handler(name: str, arguments: dict) -> list[TextContent]:
         await arecord_mcp_tool_call(
             name,
             success=True,
-            corpus_slug=_corpus_slug,
-            document_slug=_document_slug,
         )
         return [TextContent(type="text", text=json.dumps(result, indent=2))]
     except (PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
@@ -808,16 +765,12 @@ async def call_tool_handler(name: str, arguments: dict) -> list[TextContent]:
         return await _record_and_return_tool_error(
             e,
             name=name,
-            corpus_slug=_corpus_slug,
-            document_slug=_document_slug,
         )
     except Exception as e:
         await arecord_mcp_tool_call(
             name,
             success=False,
             error_type=type(e).__name__,
-            corpus_slug=_corpus_slug,
-            document_slug=_document_slug,
         )
         raise
 
@@ -846,11 +799,7 @@ def _tool_error_result(message: str) -> CallToolResult:
 
 
 async def _reject_malformed_arguments(
-    name: str,
-    arguments: dict,
-    error: jsonschema.ValidationError,
-    *,
-    corpus_slug: str | None,
+    name: str, error: jsonschema.ValidationError
 ) -> CallToolResult:
     """Account for a call rejected by schema validation, then report it.
 
@@ -868,14 +817,12 @@ async def _reject_malformed_arguments(
         name,
         success=False,
         error_type="InputValidationError",
-        corpus_slug=corpus_slug or _corpus_slug_for_telemetry(arguments),
-        document_slug=arguments.get("document_slug"),
     )
     return _tool_error_result(f"Input validation error: {error.message}")
 
 
 def _build_on_call_tool(
-    dispatch: ToolDispatcher, tools: list[Tool], *, corpus_slug: str | None = None
+    dispatch: ToolDispatcher, tools: list[Tool]
 ) -> Callable[[ServerRequestContext, CallToolRequestParams], Awaitable[CallToolResult]]:
     """Wrap a tool dispatcher as an ``on_call_tool`` handler.
 
@@ -896,10 +843,6 @@ def _build_on_call_tool(
     ``PermissionDenied`` / ``ValidationError`` / ``ObjectDoesNotExist`` never
     reach the ``except`` here — both dispatchers already convert those into a
     structured ``{"error": ...}`` payload (``_record_and_return_tool_error``).
-
-    ``corpus_slug`` is the URL-bound corpus of a scoped server (``None`` for
-    the global server, whose tools carry the slug in their arguments); it only
-    feeds telemetry for schema-rejected calls.
     """
     tools_by_name = {tool.name: tool for tool in tools}
 
@@ -913,9 +856,7 @@ def _build_on_call_tool(
                 try:
                     jsonschema.validate(instance=arguments, schema=tool.input_schema)
                 except jsonschema.ValidationError as e:
-                    return await _reject_malformed_arguments(
-                        params.name, arguments, e, corpus_slug=corpus_slug
-                    )
+                    return await _reject_malformed_arguments(params.name, e)
             content = await dispatch(params.name, arguments)
         except Exception as e:
             # Client-facing shape is the isError result; keep a server-side
@@ -1802,8 +1743,6 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
     """
     scoped_handlers = get_scoped_tool_handlers(corpus_address)
     scoped_tools = get_scoped_tool_definitions(corpus_address)
-    # Telemetry gets the corpus slug alone: a creator slug identifies a user.
-    corpus_slug, _ = parse_corpus_address(corpus_address)
 
     async def on_list_resources(
         ctx: ServerRequestContext, params: PaginatedRequestParams | None
@@ -1840,9 +1779,6 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
         """
         await _check_per_tool_rate_limit(name)
 
-        # Extract document_slug from arguments for telemetry
-        _document_slug = arguments.get("document_slug")
-
         # Pick up the authenticated user (if any) from the ASGI-level
         # ContextVar so scoped endpoints honor per-user visibility.
         user = _mcp_user.get()
@@ -1857,8 +1793,6 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
                 name,
                 success=False,
                 error_type="UnknownTool",
-                corpus_slug=corpus_slug,
-                document_slug=_document_slug,
             )
             raise ValueError(f"Unknown tool: {name}")
 
@@ -1884,8 +1818,6 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
             await arecord_mcp_tool_call(
                 name,
                 success=True,
-                corpus_slug=corpus_slug,
-                document_slug=_document_slug,
             )
             return [TextContent(type="text", text=json.dumps(result, indent=2))]
         except (PermissionDenied, ValidationError, ObjectDoesNotExist) as e:
@@ -1895,16 +1827,12 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
             return await _record_and_return_tool_error(
                 e,
                 name=name,
-                corpus_slug=corpus_slug,
-                document_slug=_document_slug,
             )
         except Exception as e:
             await arecord_mcp_tool_call(
                 name,
                 success=False,
                 error_type=type(e).__name__,
-                corpus_slug=corpus_slug,
-                document_slug=_document_slug,
             )
             raise
 
@@ -1918,9 +1846,7 @@ def create_scoped_mcp_server(corpus_address: str) -> Server:
         # Resource reads reuse the global handler (it validates corpus access).
         on_read_resource=partial(_on_read_resource, corpus_address=corpus_address),
         on_list_tools=_build_on_list_tools(scoped_tools),
-        on_call_tool=_build_on_call_tool(
-            call_tool, scoped_tools, corpus_slug=corpus_slug
-        ),
+        on_call_tool=_build_on_call_tool(call_tool, scoped_tools),
     )
     server.middleware.append(_build_memory_injector(corpus_address))
     return server
@@ -2290,7 +2216,7 @@ def create_mcp_asgi_app() -> ASGIApp:
     # Regex to match corpus-scoped endpoints: /mcp/corpus/{corpus_address}, with or
     # without a trailing slash. Shares the address pattern of the resource URIs.
     corpus_path_pattern = re.compile(
-        rf"^/mcp/corpus/({URIParser.CORPUS_ADDRESS_PATTERN})/?$"
+        rf"^{MCP_SCOPED_PATH}/({URIParser.CORPUS_ADDRESS_PATTERN})/?$"
     )
 
     async def app(scope: ASGIScope, receive: ASGIReceive, send: ASGISend) -> None:
@@ -2412,8 +2338,6 @@ def create_mcp_asgi_app() -> ASGIApp:
         corpus_match = corpus_path_pattern.match(path)
         if corpus_match:
             corpus_address = corpus_match.group(1)
-            # Telemetry gets the corpus slug alone: a creator slug identifies a user.
-            corpus_slug, _ = parse_corpus_address(corpus_address)
 
             # Set telemetry context for this request
             client_ip = get_client_ip_from_scope(scope)
@@ -2470,14 +2394,14 @@ def create_mcp_asgi_app() -> ASGIApp:
             try:
                 await scoped_manager.handle_request(scope, receive, send)
                 await arecord_mcp_request(
-                    f"/mcp/corpus/{corpus_slug}",
+                    MCP_SCOPED_PATH,
                     method=scope.get("method", "POST"),
                     success=True,
                 )
             except Exception as e:
                 logger.error(f"MCP Scoped Streamable HTTP request error: {e}")
                 await arecord_mcp_request(
-                    f"/mcp/corpus/{corpus_slug}",
+                    MCP_SCOPED_PATH,
                     method=scope.get("method", "POST"),
                     success=False,
                     error_type=type(e).__name__,

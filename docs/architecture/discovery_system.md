@@ -41,7 +41,7 @@ Tunable constants live in `opencontractserver/constants/discovery.py`:
 
 Each discovery endpoint hit fires a `discovery_endpoint_served` PostHog event (handled by `config.telemetry.record_event`) with the endpoint name and the requesting user-agent. This is useful for understanding which AI crawlers are actually using your instance.
 
-To opt out, leave `REACT_APP_POSTHOG_API_KEY` unset and the backend will no-op the event call.
+To opt out, set `TELEMETRY_ENABLED` to `false` ([Backend telemetry](../telemetry/Backend.md)).
 
 ## Customisation
 
