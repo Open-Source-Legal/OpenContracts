@@ -718,6 +718,70 @@ class PdfTokenMentionTests(TestCase):
         self.assertIsNone(remap(7, target))
         self.assertIsNone(remap(0, "Rule 1 extra " + target))
 
+    def test_defined_terms_are_highlighted_where_they_are_defined(self):
+        """A defined term's span starts at its opening quote and its raw text at
+        the first letter, so its offsets never match directly, drift or not."""
+        import json as jsonlib
+
+        from plasmapdf.models.PdfDataLayer import build_translation_layer
+
+        from opencontractserver.annotations.compact_json import iter_page_annotations
+        from opencontractserver.annotations.models import TOKEN_LABEL
+        from opencontractserver.tests.test_extraction_grounding import (
+            _build_pawls_for_text,
+        )
+
+        # The terms are also used before they are defined: the definition is not
+        # the first occurrence in either text.
+        pawls_json = _build_pawls_for_text(
+            [
+                "Issuer details. Acme Corp. (the “Issuer”) offers the Notes.",
+                "On a Change of Control the Issuer repays. "
+                + "“Change of Control” means a sale of the Issuer.",
+            ]
+        )
+        pages = jsonlib.loads(pawls_json)
+        doc_text = build_translation_layer(pages).doc_text
+        self.in_corpus.pawls_parse_file.save(
+            "terms.pawls", ContentFile(pawls_json.encode())
+        )
+
+        for name, extract in [
+            ("identical", doc_text),
+            ("drifted", "COVER\n\n" + doc_text.replace(". ", ".  ")),
+        ]:
+            with self.subTest(name):
+                Annotation.objects.filter(document=self.in_corpus).delete()
+                self.in_corpus.txt_extract_file.save(
+                    f"{name}.txt", ContentFile(extract.encode())
+                )
+                EnrichmentService().apply(
+                    corpus_id=self.corpus.id,
+                    creator_id=self.user.id,
+                    types=list(C.ALL_REFERENCE_TYPES),
+                )
+                highlighted = {}
+                for mention in Annotation.objects.filter(
+                    document=self.in_corpus, annotation_label__text=C.LABEL_REF_TERM
+                ):
+                    self.assertEqual(mention.annotation_type, TOKEN_LABEL)
+                    highlighted[mention.raw_text] = [
+                        (page.page_index, pages[page.page_index]["tokens"][i]["text"])
+                        for page in iter_page_annotations(mention.json)
+                        for i in page.token_indices
+                    ]
+                self.assertEqual(
+                    highlighted,
+                    {
+                        "Issuer": [(0, "“Issuer”)")],
+                        "Change of Control": [
+                            (1, "“Change"),
+                            (1, "of"),
+                            (1, "Control”"),
+                        ],
+                    },
+                )
+
     def test_unfindable_mention_falls_back_to_span(self):
         """A mention whose raw text does not exist in the PAWLs-derived text
         at all (txt extract materially diverged) cannot be projected — keep
