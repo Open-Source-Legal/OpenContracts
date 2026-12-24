@@ -11,7 +11,9 @@ services:
       - --entrypoints.flower.address=:5555
     volumes:
       - ./compose/production/traefik/traefik-ci.yml:/etc/traefik/traefik.yml:ro
-    ports:
+    # Replaces production's list, which also publishes 443: nothing here serves
+    # HTTPS, and the stack could not start when the runner had that port in use.
+    ports: !override
       - "80:80"
       - "5555:5555"
       - "8080:8080"  # Traefik dashboard for debugging
