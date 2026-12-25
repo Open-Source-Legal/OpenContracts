@@ -9,8 +9,10 @@ from django.test import TestCase
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
+from config.jwt_auth.shortcuts import get_token
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import LabelType, PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -567,3 +569,113 @@ class SmartLabelMutationTestCase(TestCase):
         self.assertTrue(data["ok"])
         self.assertEqual(len(data["labels"]), 1)
         self.assertEqual(data["labels"][0]["text"], "Existing Label")
+
+
+class SmartLabelValuesTestCase(TestCase):
+    """The text that a person types becomes the text of a label."""
+
+    MUTATION = """
+        mutation ($corpus: String!, $text: String!, $create: Boolean) {
+          smartLabelSearchOrCreate(corpusId: $corpus, searchTerm: $text,
+                                   labelType: "SPAN_LABEL", createIfNotFound: $create) {
+            ok message labelCreated labelsetCreated labels { text } labelset { title }
+          }
+        }
+    """
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="editor", password="x")
+        self.corpus = Corpus.objects.create(title="Matter", creator=self.user)
+        self.corpus_id = to_global_id("CorpusType", self.corpus.pk)
+
+    def ask(self, text, create=True, user=None):
+        return execute_as(
+            user or self.user,
+            self.MUTATION,
+            corpus=self.corpus_id,
+            text=text,
+            create=create,
+        )["smartLabelSearchOrCreate"]
+
+    def test_a_refused_label_leaves_the_corpus_without_a_label_set(self):
+        for text in ("   ", "x" * 129):
+            with self.subTest(length=len(text)):
+                answer = self.ask(text)
+                self.assertIn("text: ", answer.pop("message"))
+                self.assertEqual(
+                    answer,
+                    {
+                        "ok": False,
+                        "labelCreated": False,
+                        "labelsetCreated": False,
+                        "labels": [],
+                        "labelset": None,
+                    },
+                )
+                self.corpus.refresh_from_db()
+                self.assertIsNone(self.corpus.label_set)
+
+    def test_spaces_do_not_hide_a_label_that_exists(self):
+        first, second = self.ask(" Termination "), self.ask("  Termination")
+
+        self.assertEqual(first["labels"], [{"text": "Termination"}])
+        self.assertIn("'Termination'", first["message"])
+        self.assertTrue(first["labelCreated"])
+        self.assertEqual(second["labels"], first["labels"])
+        self.assertFalse(second["labelCreated"])
+        self.corpus.refresh_from_db()
+        self.assertEqual(
+            self.corpus.label_set.annotation_labels.filter(text="Termination").count(),
+            1,
+        )
+
+    def test_a_search_saves_nothing_so_any_text_is_accepted(self):
+        self.ask("Termination")
+        for text, found in (("x" * 129, []), ("", [{"text": "Termination"}])):
+            with self.subTest(length=len(text)):
+                answer = self.ask(text, create=False)
+                self.assertTrue(answer["ok"], answer["message"])
+                self.assertEqual(answer["labels"], found)
+
+    def test_a_stranger_learns_nothing_from_a_refusal(self):
+        stranger = User.objects.create_user(username="stranger", password="x")
+
+        self.assertEqual(
+            self.ask("   ", user=stranger), self.ask("Termination", user=stranger)
+        )
+
+    def test_a_refusal_keeps_what_the_same_request_saved(self):
+        """A request is one transaction (ATOMIC_REQUESTS)."""
+        response = self.client.post(
+            "/graphql/",
+            {
+                "query": """
+                    mutation ($corpus: String!, $text: String!) {
+                      before: createAnnotationLabel(text: "Before") { ok }
+                      refused: smartLabelSearchOrCreate(
+                        corpusId: $corpus, searchTerm: $text, labelType: "SPAN_LABEL",
+                        createIfNotFound: true
+                      ) { ok message }
+                      after: createAnnotationLabel(text: "After") { ok }
+                    }
+                """,
+                "variables": {"corpus": self.corpus_id, "text": "x" * 129},
+            },
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {get_token(self.user)}",
+        )
+
+        result = response.json()
+        self.assertNotIn("errors", result)
+        self.assertEqual(result["data"]["before"], {"ok": True})
+        self.assertFalse(result["data"]["refused"]["ok"])
+        self.assertIn("128 characters", result["data"]["refused"]["message"])
+        self.assertEqual(result["data"]["after"], {"ok": True})
+        self.assertEqual(
+            set(
+                AnnotationLabel.objects.filter(creator=self.user).values_list(
+                    "text", flat=True
+                )
+            ),
+            {"Before", "After"},
+        )
