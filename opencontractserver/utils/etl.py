@@ -149,10 +149,9 @@ def build_label_lookups(
     doc_type_labels_queryset = labels.filter(label_type=DOC_TYPE_LABEL)
 
     for tl in text_label_queryset:
-        hex_color = getattr(tl, "color", "#9ACD32")
         text_labels[str(tl.pk)] = {
             "id": str(tl.pk),
-            "color": hex_color,
+            "color": tl.color,
             "description": tl.description,
             "icon": tl.icon,
             "text": tl.text,
@@ -160,10 +159,9 @@ def build_label_lookups(
         }
 
     for dl in doc_type_labels_queryset:
-        hex_color = getattr(dl, "color", "#9ACD32")
         doc_labels[str(dl.pk)] = {
             "id": str(dl.pk),
-            "color": hex_color,
+            "color": dl.color,
             "description": dl.description,
             "icon": dl.icon,
             "text": dl.text,
@@ -417,6 +415,7 @@ def build_document_export(
 
             from opencontractserver.utils.files import (
                 add_highlight_to_new_page,
+                convert_hex_to_rgb_tuple,
                 createHighlight,
             )
 
@@ -459,14 +458,10 @@ def build_document_export(
                         for label_id in page_highlights[f"{i + 1}"]:
 
                             label = text_labels[f"{label_id}"]
+                            red, green, blue = convert_hex_to_rgb_tuple(label["color"])
+                            color = (red / 256, green / 256, blue / 256)
 
                             for rect in page_highlights[f"{i + 1}"][label_id]:
-                                hex_color = label["color"].lstrip("#")
-                                color: tuple[float, float, float] = (
-                                    int(hex_color[0:2], 16) / 256,
-                                    int(hex_color[2:4], 16) / 256,
-                                    int(hex_color[4:6], 16) / 256,
-                                )
                                 highlight = createHighlight(
                                     round(x_scale * rect["left"]),
                                     round(float(page_height) - y_scale * rect["top"]),

@@ -9,6 +9,7 @@ from io import BytesIO
 from typing import Union
 
 from django.conf import settings
+from PIL import ImageColor
 from pypdf import PdfReader
 from pypdf.generic import (
     ArrayObject,
@@ -18,6 +19,8 @@ from pypdf.generic import (
     NumberObject,
     TextStringObject,
 )
+
+from opencontractserver.constants.annotations import DEFAULT_LABEL_COLOR
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
@@ -110,9 +113,25 @@ def read_document_plain_text(doc: typing.Any, *, errors: str = "replace") -> str
     return ""
 
 
-def convert_hex_to_rgb_tuple(color: str) -> tuple[int, ...]:
-    color_tuple = tuple(int(color[i : i + 2], 16) for i in (0, 2, 4))
-    return color_tuple
+def convert_hex_to_rgb_tuple(color: str) -> tuple[int, int, int]:
+    """Convert a label color to 8-bit RGB, whatever form it was stored in.
+
+    Accepts 3, 4, 6 or 8 hex digits with or without ``#`` (alpha is dropped) and
+    everything else ``PIL.ImageColor`` reads, such as CSS names. Never raises for
+    a string: one that is not a color gives ``DEFAULT_LABEL_COLOR``, so a single
+    bad label cannot fail the operation it is part of.
+    """
+    value = color.strip()
+    for candidate in (value, f"#{value}"):
+        try:
+            red, green, blue = ImageColor.getrgb(candidate)[:3]
+        except ValueError:
+            continue
+        # getrgb() does not range-check functional notation: "rgb(999,0,0)".
+        return min(red, 255), min(green, 255), min(blue, 255)
+
+    logger.warning("%r is not a color; using %s", color, DEFAULT_LABEL_COLOR)
+    return convert_hex_to_rgb_tuple(DEFAULT_LABEL_COLOR)
 
 
 # Courtesy of SO: https://gist.github.com/agentcooper/4c55133f5d95866acdee5017cd318558
