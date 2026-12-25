@@ -11,7 +11,8 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
-from django.core.exceptions import ValidationError
+from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q, QuerySet
 
@@ -79,8 +80,12 @@ class CorpusVisibilityService(BaseService):
 
         Publishing decides for the publisher's own rows. Another member's
         extract, analysis, fieldset or analyzer keeps the visibility it has.
-        ``publisher_id`` defaults to the corpus creator. The label set needs no
-        flag: a public corpus shows it (``authorization/labels.py``).
+        The label set needs no flag: a public corpus shows it
+        (``authorization/labels.py``).
+
+        This runs some time after the request, so the publisher's right is
+        checked again. Without a ``publisher_id`` the site administration
+        publishes, for the corpus creator and with nobody's rights to check.
 
         Cells and annotations can be very many, so they change first, while
         the corpus row is free. Their flag shows nobody anything as long as
@@ -118,6 +123,8 @@ class CorpusVisibilityService(BaseService):
             corpus = Corpus.objects.select_for_update().get(pk=corpus_id)
             if was_public and not corpus.is_public:
                 raise ValidationError("The corpus was made private meanwhile.")
+            if publisher_id is not None:
+                cls._check_publisher(corpus, publisher_id)
             corpus.is_public = True
             corpus.backend_lock = False
             # ``Corpus.save`` checks and publishes the documents.
@@ -136,6 +143,25 @@ class CorpusVisibilityService(BaseService):
                     pk__in=rows.values_list("pk", flat=True)
                 ).update(is_public=True)
         logger.info("Published corpus %s", corpus_id)
+
+    @classmethod
+    def _check_publisher(cls, corpus: Corpus, publisher_id: int) -> None:
+        """Refuse a publisher who lost the right while the work was queued.
+
+        Call it with ``corpus`` locked. Replacing a grant or choosing another
+        label set then waits for the outcome.
+        """
+        users = get_user_model().objects
+        publisher = users.filter(pk=publisher_id, is_active=True).first()
+        if publisher is None:
+            raise PermissionDenied(cls.PUBLISH_DENIED)
+        # The request took READ as well, and a wall or a grant can end it alone.
+        for right in (PermissionTypes.READ, PermissionTypes.PERMISSION):
+            if cls.require_permission(corpus, publisher, right):
+                raise PermissionDenied(cls.PUBLISH_DENIED)
+        error = cls.label_set_error(publisher, corpus, corpus.label_set)
+        if error:
+            raise PermissionDenied(error)
 
     @staticmethod
     @contextmanager

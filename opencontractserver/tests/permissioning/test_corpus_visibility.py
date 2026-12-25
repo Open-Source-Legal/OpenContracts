@@ -115,7 +115,9 @@ class TestSetCorpusVisibilityMutation(TestCase):
         # Verify task was called. ``CorpusService.set_visibility`` passes the
         # corpus's integer pk; the former inline mutation passed the string
         # returned by ``from_global_id`` — the task accepts either.
-        mock_task.si.assert_called_once_with(corpus_id=self.corpus.id)
+        mock_task.si.assert_called_once_with(
+            corpus_id=self.corpus.id, publisher_id=self.owner.id
+        )
 
     def test_owner_can_make_corpus_private(self):
         """Owner can make their corpus private."""
