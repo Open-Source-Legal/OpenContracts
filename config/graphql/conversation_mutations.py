@@ -780,34 +780,17 @@ def _mutate_DeleteConversationMutation(payload_cls, root, info, conversation_id)
                     message="You do not have permission to delete this conversation",
                 )
 
-            conversation = get_for_user_or_none(Conversation, conversation_pk, user)
-            if conversation is None:
+            if not ConversationService.delete(
+                user, Conversation, conversation_pk, request=info.context
+            ).ok:
                 return payload_cls(
                     ok=False,
                     message="You do not have permission to delete this conversation",
                 )
-
-            # Check if user has permission to delete via the service layer.
-            has_delete_permission = BaseService.user_has(
-                conversation, user, PermissionTypes.DELETE, request=info.context
-            )
-            is_moderator = conversation.can_moderate(user, "soft_delete_thread")
-
-            if not has_delete_permission and not is_moderator:
-                return payload_cls(
-                    ok=False,
-                    message="You do not have permission to delete this conversation",
-                )
-
-            # Soft delete the conversation
-            conversation.deleted_at = timezone.now()
-            conversation.save(update_fields=["deleted_at"])
 
             ok = True
             message = "Conversation deleted successfully"
 
-        except Conversation.DoesNotExist:
-            message = "You do not have permission to delete this conversation"
         except Exception as e:
             logger.error(f"Error deleting conversation: {e}")
             message = "Failed to delete conversation"
@@ -858,36 +841,17 @@ def _mutate_DeleteMessageMutation(payload_cls, root, info, message_id):
                     message="You do not have permission to delete this message",
                 )
 
-            chat_message = get_for_user_or_none(ChatMessage, message_pk, user)
-            if chat_message is None:
+            if not ConversationService.delete(
+                user, ChatMessage, message_pk, request=info.context
+            ).ok:
                 return payload_cls(
                     ok=False,
                     message="You do not have permission to delete this message",
                 )
-
-            # Check if user has permission to delete via service layer.
-            has_delete_permission = BaseService.user_has(
-                chat_message, user, PermissionTypes.DELETE, request=info.context
-            )
-            is_moderator = chat_message.conversation.can_moderate(
-                user, "soft_delete_message"
-            )
-
-            if not has_delete_permission and not is_moderator:
-                return payload_cls(
-                    ok=False,
-                    message="You do not have permission to delete this message",
-                )
-
-            # Soft delete the message
-            chat_message.deleted_at = timezone.now()
-            chat_message.save(update_fields=["deleted_at"])
 
             ok = True
             message = "Message deleted successfully"
 
-        except ChatMessage.DoesNotExist:
-            message = "You do not have permission to delete this message"
         except Exception as e:
             logger.error(f"Error deleting message: {e}")
             message = "Failed to delete message"

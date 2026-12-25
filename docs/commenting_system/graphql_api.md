@@ -281,11 +281,12 @@ mutation DeleteConversation($conversationId: ID!) {
 }
 ```
 
-**Implementation** (`conversation_mutations.py:240-287`):
-1. Validates conversation exists
-2. Checks user is creator OR has moderation permission
+**Implementation** (`ConversationService.delete`):
+1. Looks the conversation up. It takes READ
+2. Checks DELETE on the row OR the moderation power
 3. Sets `deleted_at`
-4. Writes no ModerationAction record. `deleteThread` does
+4. If a moderator deletes someone else's thread, writes a ModerationAction, which
+   notifies the author. Use `deleteThread` to give a reason
 
 **Permissions**:
 - Conversation creator can always delete
@@ -307,11 +308,8 @@ mutation DeleteMessage($messageId: ID!) {
 }
 ```
 
-**Implementation** (`conversation_mutations.py:290-338`):
-1. Validates message exists
-2. Checks user is creator OR has moderation permission
-3. Sets `deleted_at`
-4. Writes no ModerationAction record
+**Implementation** (`ConversationService.delete`): as for `deleteConversation`.
+A moderator who deletes someone else's message leaves a ModerationAction.
 
 ### Voting Mutations
 

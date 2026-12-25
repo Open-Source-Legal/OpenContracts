@@ -39,8 +39,6 @@ from config.graphql.core.relay import (
 )
 from config.graphql.ratelimits import graphql_ratelimit
 from opencontractserver.conversations.models import (
-    ChatMessage,
-    Conversation,
     CorpusModerator,
     ModeratorPermissionChoices,
 )
@@ -662,117 +660,20 @@ def _mutate_RollbackModerationActionMutation(
 
     @graphql_ratelimit(rate="10/m")
     def mutate(root, info, action_id, reason=None):
-        from opencontractserver.conversations.models import (
-            ModerationAction,
-        )
-        from opencontractserver.conversations.models import (
-            ModerationActionType as ModerationActionTypeEnum,
-        )
-
-        user = info.context.user
-
-        action_pk = from_global_id(action_id)[1]
-        original_action = (
-            ModerationAction.objects.select_related(
-                "conversation__chat_with_corpus",
-                "message__conversation__chat_with_corpus",
-            )
-            .filter(pk=action_pk)
-            .first()
-        )
-        thread = original_action and (
-            original_action.message.conversation
-            if original_action.message
-            else original_action.conversation
-        )
-        # Someone who does not moderate the thread learns nothing about it.
-        if original_action is None or not thread or not thread.can_moderate(user):
-            return RollbackModerationActionMutation(
-                ok=False,
-                message=(
-                    "Moderation action not found, or you do not have permission "
-                    "to roll it back"
-                ),
-                rollback_action=None,
-            )
-
-        # Define rollback mappings: action_type -> (rollback_action_type, method_name, target_attr)
-        # - rollback_action_type: The action type for the new audit log entry
-        # - method_name: The model method to call for the rollback operation
-        # - target_attr: Which object the action operates on ('message' or 'conversation'),
-        #   used for permission checking (message actions need message's conversation)
-        #   and for invoking the correct method on the target object
-        # Use string values for comparison since DB stores strings
-        rollback_map = {
-            ModerationActionTypeEnum.DELETE_MESSAGE.value: (
-                ModerationActionTypeEnum.RESTORE_MESSAGE.value,
-                "restore_message",
-                "message",
-            ),
-            ModerationActionTypeEnum.DELETE_THREAD.value: (
-                ModerationActionTypeEnum.RESTORE_THREAD.value,
-                "restore_thread",
-                "conversation",
-            ),
-            ModerationActionTypeEnum.LOCK_THREAD.value: (
-                ModerationActionTypeEnum.UNLOCK_THREAD.value,
-                "unlock",
-                "conversation",
-            ),
-            ModerationActionTypeEnum.PIN_THREAD.value: (
-                ModerationActionTypeEnum.UNPIN_THREAD.value,
-                "unpin",
-                "conversation",
-            ),
-        }
-
-        if original_action.action_type not in rollback_map:
-            return RollbackModerationActionMutation(
-                ok=False,
-                message=f"Action type '{original_action.action_type}' cannot be rolled back",
-                rollback_action=None,
-            )
-
-        _rollback_action_type, method_name, target_attr = rollback_map[
-            original_action.action_type
-        ]
-
-        target: ChatMessage | Conversation | None
-        target = getattr(original_action, target_attr)
-        if target is None:
-            return RollbackModerationActionMutation(
-                ok=False,
-                message=f"Cannot rollback: target {target_attr} no longer exists",
-                rollback_action=None,
-            )
-
-        # Reading the history is not enough: this takes the power to do it.
-        if not thread.can_moderate(user, method_name):
-            return RollbackModerationActionMutation(
-                ok=False,
-                message="You don't have permission to rollback this action",
-                rollback_action=None,
-            )
-
-        # Execute the rollback - methods now return the created ModerationAction
         try:
-            rollback_action = getattr(target, method_name)(
-                moderator=user, reason=reason or "Rollback"
+            rollback_action, error = ConversationService.roll_back(
+                info.context.user, from_global_id(action_id)[1], reason
             )
-
-            return RollbackModerationActionMutation(
-                ok=True,
-                message=f"Successfully rolled back {original_action.action_type}",
-                rollback_action=rollback_action,
-            )
-
         except Exception as e:
             logger.error(f"Error rolling back moderation action: {e}", exc_info=True)
-            return RollbackModerationActionMutation(
-                ok=False,
-                message=f"Failed to rollback: {str(e)}",
-                rollback_action=None,
-            )
+            error = f"Failed to rollback: {str(e)}"
+        if error:
+            return RollbackModerationActionMutation(ok=False, message=error)
+        return RollbackModerationActionMutation(
+            ok=True,
+            message="Successfully rolled back the moderation action",
+            rollback_action=rollback_action,
+        )
 
     return mutate(root, info, action_id, reason=reason)
 

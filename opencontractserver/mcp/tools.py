@@ -578,7 +578,11 @@ def list_threads(
         .filter(
             conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
         )
-        .annotate(message_count=Count("chat_messages"))
+        .annotate(
+            message_count=Count(
+                "chat_messages", filter=Q(chat_messages__deleted_at__isnull=True)
+            )
+        )
     )
 
     if document_slug:

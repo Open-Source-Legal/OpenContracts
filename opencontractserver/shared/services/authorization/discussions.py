@@ -13,6 +13,32 @@ def walled_off(user, conversation) -> bool:
 
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:
+    """Whoever started a conversation moderates it, and so do those over its context."""
+    if not getattr(user, "is_authenticated", False) or walled_off(user, conversation):
+        return False
+    return conversation.creator_id == user.pk or _moderates_context(
+        conversation, user, action
+    )
+
+
+def can_undo(action, conversation, user, method: str) -> bool:
+    """Whether ``user`` may take back a moderation ``action`` in ``conversation``.
+
+    It takes the power to run ``method``, its inverse. Having started the thread is
+    not enough to bring back a message of one's own that someone else removed.
+    """
+    message = action.message
+    if not can_moderate(conversation, user, method):
+        return False
+    return (
+        message is None
+        or message.creator_id != user.pk
+        or action.moderator_id == user.pk
+        or _moderates_context(conversation, user, method)
+    )
+
+
+def _moderates_context(conversation, user, action: str | None) -> bool:
     """Threads are moderated by their context's owners. A chat has no moderators."""
     from opencontractserver.conversations.models import (
         ConversationTypeChoices,
@@ -22,9 +48,7 @@ def can_moderate(conversation, user, action: str | None = None) -> bool:
         ModeratorPermissionChoices as Power,
     )
 
-    if not getattr(user, "is_authenticated", False) or walled_off(user, conversation):
-        return False
-    if user.is_superuser or conversation.creator_id == user.pk:
+    if user.is_superuser:
         return True
     if conversation.conversation_type != ConversationTypeChoices.THREAD:
         # Owning the corpus or document a chat is about gives no say over it.

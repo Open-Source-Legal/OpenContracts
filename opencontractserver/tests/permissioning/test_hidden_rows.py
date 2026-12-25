@@ -324,8 +324,10 @@ class NamedRowTests(EthicalWallCase):
         self.assertFalse(missing["ok"])
         for action in actions:
             self.assertEqual(attempt(self.stranger, action.pk), missing)
-        self.thread.lock(self.owner, "Done")
-        self.assertTrue(attempt(self.owner, actions[0].pk)["ok"])
+        latest = self.thread.lock(self.owner, "Done")
+        # Only the latest action of its kind can be undone.
+        self.assertFalse(attempt(self.owner, actions[0].pk)["ok"])
+        self.assertTrue(attempt(self.owner, latest.pk)["ok"])
         self.thread.refresh_from_db()
         self.assertFalse(self.thread.is_locked)
 
