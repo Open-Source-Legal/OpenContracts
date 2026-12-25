@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 
 from opencontractserver.types.enums import PermissionTypes
 
-from . import ethical_walls
+from . import _MALFORMED_KEY, ethical_walls, log_denial
 
 PUBLICATION_BLOCKED = (
     "Cannot publish this corpus. Remove or copy documents shared with another "
@@ -139,6 +139,33 @@ def can_read_contents(user, corpus, *, request=None):
 def can_change_contents(user, corpus, *, request=None):
     """Add, move, rename or restore a folder or file."""
     return corpus.user_can(user, PermissionTypes.UPDATE, request=request)
+
+
+def document_record_error(user, corpus_id, document_id, action, *, request=None):
+    """Why ``user`` may not write what a corpus keeps about a document, or ``""``.
+
+    That is its metadata values and its summary. They belong to the corpus, so
+    writing takes ``action`` there, and READ on the document itself. Owning the
+    document or having written the last value gives no right of its own.
+    """
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+
+    if not user.is_authenticated:
+        return "Authentication required"
+    readable = Document.objects.visible_to_user(user, lightweight=True)
+    try:
+        contents = documents_in_corpus(readable, user, corpus_id)
+        found = contents.filter(pk=document_id).exists()
+    except _MALFORMED_KEY:
+        found = False
+    if not found:
+        return "Document not found or not accessible"
+    corpus = Corpus.objects.get(pk=corpus_id)
+    if not corpus.user_can(user, action, request=request):
+        log_denial(user, corpus, action)
+        return f"You don't have {action.value} permission on this corpus"
+    return ""
 
 
 def can_replace_document(user, path, *, request=None):

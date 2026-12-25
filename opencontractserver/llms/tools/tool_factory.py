@@ -5,7 +5,10 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from opencontractserver.constants.tools import TOOL_ACTOR_IDENTITY_PARAMS
+from opencontractserver.constants.tools import (
+    CORPUS_ENTRY_RIGHTS,
+    TOOL_ACTOR_IDENTITY_PARAMS,
+)
 from opencontractserver.llms.types import AgentFramework
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 
@@ -14,6 +17,7 @@ from opencontractserver.shared.services.authorization.corpus_actions import RunS
 # protocol pins the minimum surface (`name` / `description` /
 # `parameters` / `requires_approval`) — the dataclass adds optional
 # behaviour like ``inject_params`` on top.
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.types.protocols import ToolProtocol  # noqa: F401
 
 logger = logging.getLogger(__name__)
@@ -173,16 +177,20 @@ class CoreTool:
     @property
     def writes_corpus(self) -> bool:
         """Whether the tool writes in the corpus, not only in its document."""
-        # A summary belongs to the document's owner, who writes it for a corpus
-        # they can read.
-        return (
-            self.requires_write_permission
-            and self.name != "update_document_summary"
-            and (
-                self.requires_corpus
-                or "corpus_id" in inspect.signature(self.function).parameters
-            )
+        return self.requires_write_permission and (
+            self.requires_corpus
+            or "corpus_id" in inspect.signature(self.function).parameters
         )
+
+    @property
+    def corpus_right(self) -> PermissionTypes | None:
+        """What it takes on the corpus, for a tool that writes there alone."""
+        return CORPUS_ENTRY_RIGHTS.get(self.name)
+
+    @property
+    def writes_document(self) -> bool:
+        """Whether the tool changes the document, not only its corpus."""
+        return self.requires_write_permission and self.corpus_right is None
 
     @property
     def parameters(self) -> dict[str, Any]:

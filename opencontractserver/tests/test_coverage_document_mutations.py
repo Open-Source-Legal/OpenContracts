@@ -221,8 +221,7 @@ class UploadDocumentExtractLinkingTests(TestCase):
 
 
 class UpdateDocumentSummaryEdgeCaseTests(TestCase):
-    """``UpdateDocumentSummary`` not-found/permission/exception branches
-    (document_mutations.py:568-579, 593-611, 641-648)."""
+    """``UpdateDocumentSummary`` not-found/permission/exception branches."""
 
     SUMMARY_MUTATION = """
         mutation UpdateSummary($documentId: ID!, $corpusId: ID!, $newContent: String!) {
@@ -294,7 +293,7 @@ class UpdateDocumentSummaryEdgeCaseTests(TestCase):
         self.assertFalse(data["ok"])
         self.assertIn("not found", data["message"].lower())
 
-    def test_existing_summary_can_only_be_updated_by_original_author(self):
+    def test_existing_summary_cannot_be_updated_by_a_reader(self):
         variables = dict(
             documentId=to_global_id("DocumentType", self.document.id),
             corpusId=to_global_id("CorpusType", self.corpus.id),

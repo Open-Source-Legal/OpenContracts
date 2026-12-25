@@ -65,7 +65,7 @@ class ToolWriteAuthorizationTests(TransactionTestCase):
                 )
             return async_to_sync(agents.for_document)(
                 document=self.document,
-                corpus=self.corpus,
+                corpus=None if kind == "loose document" else self.corpus,
                 user_id=user.pk,
                 persist=True,
                 model="openai:gpt-4o",
@@ -97,6 +97,15 @@ class ToolWriteAuthorizationTests(TransactionTestCase):
                 ctx: Any = SimpleNamespace(deps=deps)
                 with self.assertRaisesRegex(PermissionError, "actor and resource"):
                     async_to_sync(_check_user_permissions)(ctx, require_write=True)
+
+    def test_a_document_without_a_corpus_has_no_summary_to_write(self):
+        """Approving the call would only lead to a refusal."""
+        for kind, offered in (("document", True), ("loose document", False)):
+            with self.subTest(kind=kind):
+                agent = self.agent(self.owner, kind)
+                tools = _get_function_tools(agent.pydantic_ai_agent)
+                self.assertIn("update_document_description", tools)
+                self.assertEqual("update_document_summary" in tools, offered)
 
     def test_all_context_built_writers_enforce_write_before_the_body(self):
         for kind, names in (

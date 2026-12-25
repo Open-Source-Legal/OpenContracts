@@ -7,7 +7,7 @@ from django.test import TestCase, TransactionTestCase
 from opencontractserver.annotations.models import TOKEN_LABEL, Annotation, Note
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.llms.agents.core_agents import SourceNode
 from opencontractserver.llms.tools.core_tools import (
     _token_count,
@@ -61,6 +61,14 @@ class TestLLMTools(TestCase):
             creator=self.user,
             title="Test Document",
             description="Test Description",
+        )
+        # A summary is written for a document that the corpus holds.
+        DocumentPath.objects.create(
+            corpus=self.corpus,
+            document=self.doc,
+            creator=self.user,
+            path="/test",
+            version_number=1,
         )
 
         # Create a mock summary file
@@ -1567,12 +1575,13 @@ class AsyncTestDocumentSummary(TransactionTestCase):
             title="Async Summary Corpus",
             creator=self.user,
         )
-        self.doc = Document.objects.create(
+        original = Document.objects.create(
             creator=self.user,
             title="Async Summary Document",
             description="Test Description",
         )
-        self.corpus.add_document(document=self.doc, user=self.user)
+        # The corpus holds a copy, and the summary belongs to that one.
+        self.doc, _, _ = self.corpus.add_document(document=original, user=self.user)
 
     async def _update_summary_async(self, document, new_content, author, corpus):
         """Helper to update document summary asynchronously."""

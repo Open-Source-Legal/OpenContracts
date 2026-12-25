@@ -3758,9 +3758,7 @@ type UpdateDocument {
 
 """
 Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.
-Users can create/update summaries if:
-- No summary exists yet and they have permission on the corpus (public or their corpus)
-- A summary exists and they are the original author
+Takes UPDATE on the corpus and READ on the document itself, whoever wrote the earlier versions.
 """
 type UpdateDocumentSummary {
   ok: Boolean
@@ -9532,9 +9530,7 @@ type Mutation {
 
   """
   Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.
-  Users can create/update summaries if:
-  - No summary exists yet and they have permission on the corpus (public or their corpus)
-  - A summary exists and they are the original author
+  Takes UPDATE on the corpus and READ on the document itself, whoever wrote the earlier versions.
   """
   updateDocumentSummary(
     """ID of the corpus this summary is for"""

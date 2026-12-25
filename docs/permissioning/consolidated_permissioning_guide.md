@@ -79,7 +79,7 @@ through a corpus does not count. It is needed for
 - citations (`CorpusReference`), because they give away that their target exists,
 - threads about the document,
 - cells of an extract, and results looked up through an analysis,
-- creating annotations, commenting, and changing metadata,
+- creating annotations, commenting, and changing metadata or the summary,
 - choosing inputs for an extract or a corpus action,
 - restoring the document from the trash, and
 - opening an agent on the document.
@@ -233,9 +233,10 @@ set and row that carries it
 - The traceback and import log of an analysis are for whoever ran it and for site
   administrators. A callback token works once, for the submitted documents only.
 
-**Metadata** of a document belongs to the corpus and is read with it. Changing it takes
-READ on the document itself and UPDATE (or DELETE) on the corpus
-(`MetadataService.check_metadata_mutation_permission`).
+**Metadata and the summary** of a document belong to the corpus and are read with it.
+Changing them takes READ on the document itself and UPDATE (or DELETE) on the corpus,
+through GraphQL and through an agent (`corpuses.py::document_record_error`). Who wrote
+the earlier versions of a summary makes no difference. Each version names its author.
 
 **Corpus actions.** Reading one takes rights of its own and READ on the corpus. Creating
 one takes READ and CRUD on the corpus, and for all corpuses also a superuser. Its
@@ -318,8 +319,10 @@ when the socket opens and with every message, when its tools are chosen
 (`llms/tools/pydantic_ai_tools.py::_check_user_permissions`). Tools that write need CRUD
 on the agent's document, or on its corpus if it has no document, and on every corpus,
 document, annotation and note they name. What the agent of a document adds to the corpus
-also takes UPDATE there. Moving, renaming and trashing documents follow the rules for
-[changing a corpus](#changing-a-corpus). Tools that need approval are left out for
+also takes UPDATE there. Writing a summary and moving, renaming or trashing a document
+change the corpus alone. Those tools take READ on the document and, on the corpus, what
+`constants/tools.py::CORPUS_ENTRY_RIGHTS` names: DELETE to trash, UPDATE for the rest. They
+then follow the rules for [changing a corpus](#changing-a-corpus). Tools that need approval are left out for
 everyone when the corpus or document is public. In a tool, permission errors stop the
 run; other errors go back to the model as text. Tools check rights with
 `BaseService.user_has` or `get_or_none`, inside `database_sync_to_async`.

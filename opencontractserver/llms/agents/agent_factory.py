@@ -34,13 +34,15 @@ logger = logging.getLogger(__name__)
 async def _user_has_write_permission(
     user_id: Optional[int],
     resource: Optional[Union[Document, Corpus]],
+    permission: PermissionTypes = PermissionTypes.CRUD,
 ) -> bool:
     """
-    Check if user has WRITE (CRUD) permission on the resource.
+    Check if user has WRITE permission on the resource.
 
     Args:
         user_id: The user's ID, or None for anonymous users
         resource: The Document or Corpus to check permissions on
+        permission: What writing takes there
 
     Returns:
         True if user has write permission, False otherwise
@@ -63,8 +65,51 @@ async def _user_has_write_permission(
 
     # Use database_sync_to_async since user_can is synchronous
     return await database_sync_to_async(BaseService.user_has)(
-        resource, user, PermissionTypes.CRUD
+        resource, user, permission
     )
+
+
+async def _usable_tools(
+    tools: Optional[Sequence[Union[CoreTool, Callable, str]]],
+    *,
+    user_id: Optional[int],
+    resource: Optional[Union[Document, Corpus]],
+    corpus: Optional[Corpus],
+) -> list[Union[CoreTool, Callable, str]]:
+    """Leave out the tools this person cannot use on ``resource``.
+
+    ``resource`` is the agent's document, or its corpus if it has no document.
+    ``pydantic_ai_tools.py::_check_user_permissions`` asks for the same rights
+    again before every call.
+    """
+    if not tools:
+        return []
+    public = _is_public(resource) or _is_public(corpus)
+    may_write: dict[Optional[PermissionTypes], bool] = {
+        None: await _user_has_write_permission(user_id, resource)
+    }
+    for tool in tools:
+        right = tool.corpus_right if isinstance(tool, CoreTool) else None
+        if right is not None and right not in may_write:
+            may_write[right] = await _user_has_write_permission(user_id, corpus, right)
+
+    def obstacle(tool: CoreTool) -> str:
+        if public and tool.requires_approval:
+            return "it needs approval and the context is public"
+        if corpus is None and tool.requires_corpus:
+            return "it needs a corpus"
+        if tool.requires_write_permission and not may_write[tool.corpus_right]:
+            return f"user {user_id} lacks WRITE permission"
+        return ""
+
+    usable: list[Union[CoreTool, Callable, str]] = []
+    for tool in tools:
+        reason = obstacle(tool) if isinstance(tool, CoreTool) else ""
+        if reason and isinstance(tool, CoreTool):
+            logger.info("Skipping tool '%s': %s", tool.name, reason)
+        else:
+            usable.append(tool)
+    return usable
 
 
 async def _may_receive_personal_memory(config) -> bool:
@@ -416,42 +461,9 @@ class UnifiedAgentFactory:
         # analysis from training data.
         await _inject_temporal_grounding(config, corpus_obj)
 
-        public_context = _is_public(doc_obj) or (corpus_obj and _is_public(corpus_obj))
-
-        # Check user's write permission on document (for filtering write tools)
-        has_write_permission = await _user_has_write_permission(user_id, doc_obj)
-
-        filtered_tools: list[Union[CoreTool, Callable, str]] = []
-        if tools:
-            for t in tools:
-                if public_context and isinstance(t, CoreTool) and t.requires_approval:
-                    logger.warning(
-                        "Skipping approval-required tool '%s' for public context",
-                        t.name,
-                    )
-                    continue
-                # Filter out corpus-dependent tools when no corpus provided
-                if corpus is None and isinstance(t, CoreTool) and t.requires_corpus:
-                    logger.info(
-                        "Skipping corpus-required tool '%s' - no corpus provided for document agent",
-                        t.name,
-                    )
-                    continue
-                # Filter out write tools if user lacks write permission
-                if (
-                    not has_write_permission
-                    and isinstance(t, CoreTool)
-                    and t.requires_write_permission
-                ):
-                    logger.info(
-                        "Skipping write tool '%s' - user %s lacks WRITE permission on document %s",
-                        t.name,
-                        user_id,
-                        doc_obj.id if doc_obj else "unknown",
-                    )
-                    continue
-                filtered_tools.append(t)
-        tools = filtered_tools
+        tools = await _usable_tools(
+            tools, user_id=user_id, resource=doc_obj, corpus=corpus_obj
+        )
 
         # Keep config in sync so downstream logic respects the filtered list
         config.tools = tools
@@ -641,35 +653,9 @@ class UnifiedAgentFactory:
         # analysis from training data.
         await _inject_temporal_grounding(config, corpus_obj)
 
-        public_context = _is_public(corpus_obj)
-
-        # Check user's write permission on corpus (for filtering write tools)
-        has_write_permission = await _user_has_write_permission(user_id, corpus_obj)
-
-        filtered_tools: list[Union[CoreTool, Callable, str]] = []
-        if tools:
-            for t in tools:
-                if public_context and isinstance(t, CoreTool) and t.requires_approval:
-                    logger.warning(
-                        "Skipping approval-required tool '%s' for public context",
-                        t.name,
-                    )
-                    continue
-                # Filter out write tools if user lacks write permission
-                if (
-                    not has_write_permission
-                    and isinstance(t, CoreTool)
-                    and t.requires_write_permission
-                ):
-                    logger.info(
-                        "Skipping write tool '%s' - user %s lacks WRITE permission on corpus %s",
-                        t.name,
-                        user_id,
-                        corpus_obj.id if corpus_obj else "unknown",
-                    )
-                    continue
-                filtered_tools.append(t)
-        tools = filtered_tools
+        tools = await _usable_tools(
+            tools, user_id=user_id, resource=corpus_obj, corpus=corpus_obj
+        )
 
         # Keep config in sync so downstream logic respects the filtered list
         config.tools = tools

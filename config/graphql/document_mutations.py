@@ -36,7 +36,6 @@ import strawberry
 from celery import chain, chord, group
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Max
 from django.utils import timezone
 from graphql import GraphQLError
 
@@ -65,11 +64,13 @@ from opencontractserver.document_imports.services import (
 )
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document, DocumentPath, IngestionSource
-from opencontractserver.documents.services import DocumentVersionService
+from opencontractserver.documents.services import (
+    DocumentSummaryService,
+    DocumentVersionService,
+)
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import ServiceResult
 from opencontractserver.shared.services.authorization.corpuses import (
-    active_paths,
     annotated_import_target,
     readable_paths,
 )
@@ -126,7 +127,7 @@ register_type("UpdateDocument", UpdateDocument, model=None)
 
 @strawberry.type(
     name="UpdateDocumentSummary",
-    description="Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.\nUsers can create/update summaries if:\n- No summary exists yet and they have permission on the corpus (public or their corpus)\n- A summary exists and they are the original author",
+    description="Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.\nTakes UPDATE on the corpus and READ on the document itself, whoever wrote the earlier versions.",
 )
 class UpdateDocumentSummary:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -563,80 +564,31 @@ def _mutate_UpdateDocumentSummary(payload_cls, root, info, **kwargs):
         root, info, document_id, corpus_id, new_content
     ) -> UpdateDocumentSummary:
         try:
-            from opencontractserver.documents.models import DocumentSummaryRevision
-
-            user = info.context.user
-            not_found_msg = (
-                "Document or corpus not found, or you do not have permission."
+            result = DocumentSummaryService.revise(
+                info.context.user,
+                from_global_id(document_id)[1],
+                from_global_id(corpus_id)[1],
+                new_content,
+                request=info.context,
             )
-
-            # Extract pks from graphene ids
-            _, doc_pk = from_global_id(document_id)
-            _, corpus_pk = from_global_id(corpus_id)
-
-            # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(
-                Document, doc_pk, user, request=info.context
-            )
-            if document is None:
+            if result.value is None:
                 return UpdateDocumentSummary(
-                    ok=False, message=not_found_msg, obj=None, version=None
+                    ok=False,
+                    message="Document or corpus not found, or you do not have permission.",
+                    obj=None,
+                    version=None,
                 )
 
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
-            if (
-                corpus is None
-                or not active_paths(corpus.pk).filter(document=document).exists()
-                or BaseService.require_permission(
-                    corpus, user, PermissionTypes.UPDATE, request=info.context
-                )
-            ):
-                return UpdateDocumentSummary(
-                    ok=False, message=not_found_msg, obj=None, version=None
-                )
-
-            # Check if user has any existing summary for this document-corpus combination
-            existing_summary = (
-                DocumentSummaryRevision.objects.filter(
-                    document_id=doc_pk, corpus_id=corpus_pk
-                )
-                .order_by("version")
-                .first()
-            )
-
-            if existing_summary and existing_summary.author_id != user.pk:
-                return UpdateDocumentSummary(
-                    ok=False, message=not_found_msg, obj=None, version=None
-                )
-
-            # Update the summary using the new method
-            revision = document.update_summary(
-                new_content=new_content, author=info.context.user, corpus=corpus
-            )
-
-            # If no change, revision will be None
-            if revision is None:
-                latest_version = (
-                    DocumentSummaryRevision.objects.filter(
-                        document_id=doc_pk, corpus_id=corpus_pk
-                    ).aggregate(max_version=Max("version"))["max_version"]
-                    or 0
-                )
-
-                return UpdateDocumentSummary(
-                    ok=True,
-                    message="No changes detected in summary content.",
-                    obj=document,
-                    version=latest_version,
-                )
-
+            change = result.value
             return UpdateDocumentSummary(
                 ok=True,
-                message=f"Summary updated successfully. New version: {revision.version}",
-                obj=document,
-                version=revision.version,
+                message=(
+                    f"Summary updated successfully. New version: {change.version}"
+                    if change.created
+                    else "No changes detected in summary content."
+                ),
+                obj=change.document,
+                version=change.version,
             )
 
         except Exception as e:
@@ -1693,7 +1645,7 @@ MUTATION_FIELDS = {
     "update_document_summary": strawberry.field(
         resolver=m_update_document_summary,
         name="updateDocumentSummary",
-        description="Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.\nUsers can create/update summaries if:\n- No summary exists yet and they have permission on the corpus (public or their corpus)\n- A summary exists and they are the original author",
+        description="Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.\nTakes UPDATE on the corpus and READ on the document itself, whoever wrote the earlier versions.",
     ),
     "delete_document": strawberry.field(
         resolver=m_delete_document, name="deleteDocument"

@@ -38,7 +38,9 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.tools.core_tools import duplicate_annotations_with_label
 from opencontractserver.llms.tools.core_tools._helpers import label_for_new_annotations
+from opencontractserver.llms.tools.moderation_tools import aadd_thread_message
 from opencontractserver.llms.tools.pydantic_ai_tools import _check_target_permissions
+from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.tasks.doc_tasks import _wire_pending_relationships
 from opencontractserver.tasks.import_tasks import (
     import_document_to_corpus,
@@ -715,9 +717,7 @@ class MessageSenderTests(TestCase):
             )
             for scope, about in (("GLOBAL", {}), ("CORPUS", {"corpus": corpus}))
         )
-        tool: Any = SimpleNamespace(
-            name="add_thread_message", requires_write_permission=False
-        )
+        tool = CoreTool.from_function(aadd_thread_message, "add_thread_message")
         ctx: Any = SimpleNamespace(
             deps=SimpleNamespace(document_id=None, corpus_id=None)
         )
