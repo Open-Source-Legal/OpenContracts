@@ -164,16 +164,23 @@ With enforcement **off**: none.
 
 With enforcement **on**:
 
-- List queries carry extra `NOT IN` subqueries, one for each place where
-  corpus or document access is decided. Annotation listings have the most. With no
-  walls defined they are empty.
-- Django takes longer to build those queries: up to about 100 ms for each
-  listing of documents or annotations, even with no walls defined. Measure this
-  on your own install during the rollout.
-- A single-object check costs one extra indexed query, or two for anything but READ,
-  because nobody changes what they cannot read. When the caller passes
-  its request (GraphQL resolvers do), the answer is remembered per object and
-  permission for that request.
+- One short query finds out which permissions the walls take from this person
+  (`shared/services/authorization/ethical_walls.py::_taken_away`). An HTTP request asks
+  once and remembers the answer. Sockets, MCP and Celery tasks ask once for every list
+  and every check, so a new wall takes effect while they run.
+- **People no wall concerns** pay nothing else: their queries are the ones of an
+  install without walls. A screen concerns the people listed on it. A restricted
+  wall concerns everybody who is *not* listed, so the first one brings the cost
+  below to nearly everyone. A wall limited to some permissions (a legal hold)
+  leaves reading as it was.
+- **People a wall concerns** get extra `NOT IN` subqueries, one for each place where
+  corpus or document access is decided. Listings of annotations and messages have
+  the most: Django needs around 100 ms to build such a query, and the database scans
+  for longer. Measure this on your own install during the rollout. Queries that are
+  built inside an event loop, as agent tools do, carry the subqueries for everyone.
+- A single-object check costs them one more indexed query for each permission it needs,
+  on the row and on the parents its rule looks at (an annotation's document and
+  corpus). A request remembers most of these answers.
 
 ## Audit trail
 

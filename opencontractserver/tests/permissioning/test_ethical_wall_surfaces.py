@@ -8,13 +8,15 @@ or a visitor is let in by the public flag. A wall has to hold on each of them.
 
 import json
 import zipfile
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from uuid import uuid4
 
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from walls import barriers
 
@@ -59,6 +61,10 @@ from opencontractserver.extracts.services import MetadataService
 from opencontractserver.llms.tools.core_tools.multi_corpus import (
     _documents_by_structural_set,
     _resolve_group_document,
+)
+from opencontractserver.llms.tools.core_tools.notes import (
+    aget_notes_for_document_corpus,
+    asearch_document_notes,
 )
 from opencontractserver.llms.tools.pydantic_ai_tools import _check_user_permissions
 from opencontractserver.mcp.tools import search_corpus
@@ -695,6 +701,28 @@ class PublicMatterTests(SurfaceCase):
                 self.restrict(row)
                 with self.assertRaisesMessage(PermissionError, "Anonymous access"):
                     self.tool_check(**scope)
+
+
+@enforced
+class NoteToolTests(EthicalWallCase):
+    async def test_the_tools_work_in_a_process_that_has_looked_nothing_up_yet(self):
+        """A query on the event loop fails, also the first one for a content type."""
+        await Note.objects.acreate(
+            document=self.document, title="Rent", content="Rent", creator=self.owner
+        )
+        document = self.document.pk
+        for tool in (
+            partial(aget_notes_for_document_corpus, document),
+            partial(asearch_document_notes, document, "Rent"),
+        ):
+            with self.subTest(tool.func.__name__):
+                ContentType.objects.clear_cache()
+                found = await tool(user_id=self.owner.pk)
+                self.assertEqual([note["title"] for note in found], ["Rent"])
+        await sync_to_async(barriers.screen)(
+            "Screen", parties=[self.owner], objects=[self.document]
+        )
+        self.assertEqual(await tool(user_id=self.owner.pk), [])
 
 
 class DormantCostTests(EthicalWallCase):

@@ -70,6 +70,14 @@ def authorized(model, user, action, *, include_groups=True):
     A public corpus also shows its label set (see ``labels``).
     An ethical wall overrides all of them (see ``ethical_walls.fence``).
     """
+    allowed = _own_rights(model, user, action, include_groups)
+    if action != P.READ:
+        allowed &= _own_rights(model, user, P.READ, include_groups)
+    return allowed & ethical_walls.fence(model, user, action)
+
+
+def _own_rights(model, user, action, include_groups):
+    """What ``authorized`` says about one action, before walls."""
     allowed = _without_grants(user, action)
     if user is not None and not user.is_anonymous:
         allowed |= Q(pk__in=grant_ids(model, user, action=action))
@@ -79,9 +87,7 @@ def authorized(model, user, action, *, include_groups=True):
         shown = shown_by_public_corpus(model, user)
         if shown is not None:
             allowed |= shown
-    else:
-        allowed &= readable(model, user, include_groups=include_groups)
-    return allowed & ethical_walls.fence(model, user, action)
+    return allowed
 
 
 def readable_tree(model, user):
@@ -122,9 +128,8 @@ def can_access(
     if user is None:
         return False
     # A wall beats the public flag, authorship and every grant.
-    for needed in dict.fromkeys((permission, P.READ)):
-        if ethical_walls.walled(user, instance, needed, request=request):
-            return False
+    if ethical_walls.walled(user, instance, permission, request=request):
+        return False
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:
         return True

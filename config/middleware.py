@@ -17,6 +17,8 @@ import secrets
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
+from opencontractserver.shared.request_memo import answering
+
 
 def validate_csp_domain(domain):
     """
@@ -30,6 +32,17 @@ def validate_csp_domain(domain):
         raise ImproperlyConfigured(
             f"AUTH0_DOMAIN contains invalid characters for CSP: {domain!r}"
         )
+
+
+class CurrentRequestMiddleware:
+    """Lets access checks remember things for this request (``request_memo``)."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        with answering(request):
+            return self.get_response(request)
 
 
 class SecurityHeadersMiddleware:

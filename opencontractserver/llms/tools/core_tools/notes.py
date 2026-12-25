@@ -2,6 +2,8 @@
 
 from typing import Any, Optional
 
+from asgiref.sync import sync_to_async
+
 from opencontractserver.annotations.models import Note, NoteRevision
 from opencontractserver.constants.truncation import MAX_NOTE_CONTENT_PREVIEW_LENGTH
 from opencontractserver.documents.models import Document
@@ -12,7 +14,6 @@ from ._helpers import (
     _apply_ndiff_patch,
     _db_sync_to_async,
     _token_count,
-    aget_user_or_none,
     get_user_or_none,
 )
 
@@ -205,25 +206,9 @@ async def aget_notes_for_document_corpus(
     Raises:
         ValueError: If document doesn't exist
     """
-    if not await Document.objects.filter(pk=document_id).aexists():
-        raise ValueError(f"Document with id={document_id} does not exist.")
-
-    queryset = _readable_notes(await aget_user_or_none(user_id), document_id, corpus_id)
-
-    notes = []
-    async for note in queryset.order_by("created"):
-        notes.append(
-            {
-                "id": note.id,
-                "title": note.title,
-                "content": truncate(note.content, MAX_NOTE_CONTENT_PREVIEW_LENGTH),
-                "creator_id": note.creator_id,
-                "created": note.created.isoformat() if note.created else None,
-                "modified": note.modified.isoformat() if note.modified else None,
-            }
-        )
-
-    return notes
+    return await sync_to_async(get_notes_for_document_corpus)(
+        document_id, corpus_id, user_id
+    )
 
 
 def add_document_note(
@@ -399,35 +384,6 @@ async def asearch_document_notes(
     user_id: int | None = None,
 ) -> list[dict[str, str | int | None]]:
     """Async search for notes matching *search_term* within a document."""
-
-    import django
-
-    # Validate document existence.
-    exists = await Document.objects.filter(pk=document_id).aexists()
-    if not exists:
-        raise ValueError(f"Document with id={document_id} does not exist.")
-
-    notes_qs = _readable_notes(await aget_user_or_none(user_id), document_id, corpus_id)
-
-    notes_qs = notes_qs.filter(
-        django.db.models.Q(title__icontains=search_term)
-        | django.db.models.Q(content__icontains=search_term)
-    ).order_by("-modified")
-
-    if limit and limit > 0:
-        notes_qs = notes_qs[:limit]
-
-    results: list[dict[str, str | int | None]] = []
-    async for note in notes_qs:
-        results.append(
-            {
-                "id": note.id,
-                "title": note.title,
-                "content": note.content,
-                "creator_id": note.creator_id,
-                "created": note.created.isoformat() if note.created else None,
-                "modified": note.modified.isoformat() if note.modified else None,
-            }
-        )
-
-    return results
+    return await sync_to_async(search_document_notes)(
+        document_id, search_term, corpus_id=corpus_id, limit=limit, user_id=user_id
+    )

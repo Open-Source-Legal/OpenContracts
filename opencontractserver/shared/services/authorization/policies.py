@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 from django.contrib.auth.models import AnonymousUser
 
 from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -372,6 +373,7 @@ def policy_for(model) -> Policy:
     return policy
 
 
+@deciding()
 def visible(rows, user):
     """The ``rows`` that ``user`` may read. An unknown user is a visitor."""
     actor = resolve_user_for_user_can(user)
@@ -393,13 +395,14 @@ def can(user, row, action, *, include_group_permissions=True, request=None) -> b
     wanted = [action]
     if action != P.READ and policy.can is not can_access:  # That one asks for READ.
         wanted.append(P.READ)
-    return all(
-        policy.can(
-            actor,
-            row,
-            needed,
-            include_group_permissions=include_group_permissions,
-            request=request,
+    with deciding(request):
+        return all(
+            policy.can(
+                actor,
+                row,
+                needed,
+                include_group_permissions=include_group_permissions,
+                request=request,
+            )
+            for needed in wanted
         )
-        for needed in wanted
-    )

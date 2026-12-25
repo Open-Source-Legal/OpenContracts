@@ -74,6 +74,7 @@ from opencontractserver.llms.tools.delegation_tools import (
     filter_by_scope,
 )
 from opencontractserver.llms.types import AgentFramework
+from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id
 
@@ -291,7 +292,8 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         ]
 
         def all_readable() -> bool:
-            return all(BaseService.is_readable(model, pk, user) for model, pk in bound)
+            with deciding():
+                return all(BaseService.is_readable(*row, user) for row in bound)
 
         return await database_sync_to_async(all_readable)()
 

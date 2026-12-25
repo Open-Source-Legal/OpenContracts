@@ -12,6 +12,7 @@ An ethical wall around the corpus or the label set still applies to both.
 
 from django.db.models import Exists, F, OuterRef, Q
 
+from opencontractserver.shared.request_memo import deciding
 from opencontractserver.types.enums import PermissionTypes
 
 from .actions import VERBS
@@ -45,9 +46,7 @@ def label_sets(user, action):
     if action in FOLLOWS_CORPUS:
         corpuses = authorized_rows(Corpus, user, action)
         through_corpus = Q(corpus__in=corpuses, corpus__label_set=F("pk"))
-        for needed in dict.fromkeys((action, PermissionTypes.READ)):
-            through_corpus &= fence(LabelSet, user, needed)
-        allowed |= through_corpus
+        allowed |= through_corpus & fence(LabelSet, user, action)
     return allowed
 
 
@@ -61,14 +60,12 @@ def can_access_label_set(user, label_set, action, **options):
         action in FOLLOWS_CORPUS
         and label_set.corpus is not None
         and label_set.corpus.label_set_id == label_set.pk
-        and not any(
-            walled(user, label_set, needed, request=options.get("request"))
-            for needed in (action, PermissionTypes.READ)
-        )
+        and not walled(user, label_set, action, request=options.get("request"))
         and label_set.corpus.user_can(user, action, **options)
     )
 
 
+@deciding()
 def rights_on_labels(user, labels):
     """What ``user`` may do to each label through the label sets that it is in.
 
