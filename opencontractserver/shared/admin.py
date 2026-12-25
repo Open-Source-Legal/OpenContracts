@@ -30,7 +30,11 @@ class _GroupPermissionsForm(_ObjectPermissionsForm, AdminGroupObjectPermissionsF
 
 
 class GuardedModelAdmin(WallsGuardedModelAdmin):
-    """Keep Walls admission, querysets, choices and widgets at their owner."""
+    """Keep Walls admission, querysets, choices and widgets at their owner.
+
+    For models that take grants (``policies.takes_grants``). On any other the page
+    for them would promise something that no rule reads.
+    """
 
     def get_obj_perms_manage_user_form(self, request):
         return _UserPermissionsForm

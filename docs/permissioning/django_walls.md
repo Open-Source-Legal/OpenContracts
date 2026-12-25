@@ -50,8 +50,8 @@ Three things made it worth replacing:
   fields and constraints as guardian's, so `makemigrations` reports nothing for
   them.
 - `walls.0001` creates the Walls tables. `walls.0002` copies any rows from
-  guardian's two generic tables. (Only models without their own permission
-  table use those; in OpenContracts that is a handful of legacy rows.)
+  guardian's two generic tables. No rule in OpenContracts reads those, and
+  `python manage.py remove_unread_grants` deletes them.
 - `corpuses.0027` and `corpuses.0028` no longer import guardian. `0028` now
   writes its grant through the historical `CorpusUserObjectPermission` model.
   It previously wrote to guardian's generic table, which is never read for a

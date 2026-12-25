@@ -1385,10 +1385,6 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             AnnotationLabel,
             LabelSet,
         )
-        from opencontractserver.types.enums import PermissionTypes
-        from opencontractserver.utils.permissioning import (
-            set_permissions_for_obj_to_user,
-        )
 
         if not label_data:
             return {}
@@ -1458,9 +1454,6 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                         read_only=bool(data.get("read_only", False)),
                     )
                     label_set.annotation_labels.add(label)
-                    set_permissions_for_obj_to_user(
-                        creator_id, label, [PermissionTypes.ALL], is_new=True
-                    )
                     existing_by_pair[pair] = label
                 labels_by_key[label_key] = label
 

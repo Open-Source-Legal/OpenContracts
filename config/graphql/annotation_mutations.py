@@ -78,7 +78,6 @@ from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import LabelType, PermissionTypes
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 logger = logging.getLogger(__name__)
 
@@ -1945,15 +1944,6 @@ def _mutate_CreateNote(
 
         # Create the note
         note = Note.objects.create(**note_data)
-
-        # Set permissions
-        set_permissions_for_obj_to_user(
-            user,
-            note,
-            [PermissionTypes.CRUD],
-            is_new=True,
-            request=info.context,
-        )
 
         return payload_cls(ok=True, message="Note created successfully!", obj=note)
 

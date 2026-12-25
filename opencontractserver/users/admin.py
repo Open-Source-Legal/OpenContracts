@@ -50,7 +50,7 @@ class UserAdmin(auth_admin.UserAdmin):
 
 
 @admin.register(UserImport)
-class ImportAdmin(GuardedModelAdmin):
+class ImportAdmin(admin.ModelAdmin):
     list_display = ["id", "name", "created", "started", "finished", "errors"]
 
 
@@ -60,5 +60,5 @@ class ExportAdmin(GuardedModelAdmin):
 
 
 @admin.register(Assignment)
-class AssignmentAdmin(GuardedModelAdmin):
+class AssignmentAdmin(admin.ModelAdmin):
     list_display = ["id", "document", "corpus", "assignor", "assignee"]

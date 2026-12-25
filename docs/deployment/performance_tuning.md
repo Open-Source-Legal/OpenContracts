@@ -229,28 +229,15 @@ and settings that have no env var (`embedding_model_revision`,
 
 ## What's still slow (open work)
 
-The 80% per-doc overhead breaks down roughly as:
+Per-document overhead outside parsing and embedding:
 
 | Suspected cost | Per-doc estimate | Status |
 |---|---:|---|
-| Per-annotation `set_permissions_for_obj_to_user` | ~5-15s | **Likely dead work** — `AnnotationQuerySet.visible_to_user` doesn't consult `AnnotationUserObjectPermission` |
 | Label create/lookup (`load_or_create_labels`) | ~50-100ms | Cached after first doc; small |
 | Doc-level embedding (single HTTP call) | ~100-500ms | Could piggyback on annotation batch task |
 | Thumbnail generation | ~150ms | Separate celery task; non-blocking on batch |
 | Badge auto-check | ~50ms × N tasks | Could move to corpus-level |
 | File saves (`txt_extract_file`) | ~50ms | Disk-bound; minimal upside |
-
-**Top suspect: per-annotation permission writes are dead work.**
-`AnnotationQuerySet.visible_to_user` doesn't query `AnnotationUserObjectPermission`
-— annotation visibility derives from document + corpus + structural +
-creator + analysis/extract privacy. The per-annotation `assign_perm` /
-`remove_perm` calls in `import_annotations` populate permission rows that
-are never read. Removing them is potentially the single biggest
-production-side win remaining (~5-15s/doc on annotation-heavy ingests),
-behaviour-preserving, and orthogonal to the embedder work above.
-
-Dual-tracking via `docs/permissioning/consolidated_permissioning_guide.md`
-which states that annotations and relationships have no grants of their own.
 
 ## Lessons learned
 
@@ -359,7 +346,7 @@ you've got connection reuse + transient-failure absorption for free.
 
 - LegalBench-RAG benchmark methodology and results:
   [`docs/benchmarks/legalbench_rag_results.md`](../benchmarks/legalbench_rag_results.md)
-- Permission system (why annotation-level permissions are dead work):
+- Permission system:
   [`docs/permissioning/consolidated_permissioning_guide.md`](../permissioning/consolidated_permissioning_guide.md)
 - Pipeline component architecture:
   [`docs/pipelines/pipeline_overview.md`](../pipelines/pipeline_overview.md)

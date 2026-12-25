@@ -173,6 +173,12 @@ def is_published(instance):
     from django.conf import settings
     from walls.shortcuts import get_groups_with_perms
 
+    from .policies import POLICIES
+
+    policy = POLICIES.get(instance._meta.label_lower)
+    if policy is not None and not policy.grants:
+        return False
+
     # Walls returns a queryset when attach_perms is false.
     groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))
     return groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1

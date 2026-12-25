@@ -47,9 +47,6 @@ from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import (
-    set_permissions_for_obj_to_user,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -221,11 +218,6 @@ def _mutate_CreateBadgeMutation(
                 criteria_config=criteria_config,
                 creator=user,
                 is_public=True,  # Badges are generally public
-            )
-
-            # Set permissions
-            set_permissions_for_obj_to_user(
-                user, badge, [PermissionTypes.CRUD], is_new=True, request=info.context
             )
 
             return CreateBadgeMutation(

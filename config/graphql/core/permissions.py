@@ -198,11 +198,19 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
             if rights.permits(action)
         ]
 
-    if model_name == "documentrelationship":
-        # The answer of a mutation. Lists bring the flags above.
+    from opencontractserver.shared.services.authorization.policies import POLICIES
+
+    policy = POLICIES.get(instance._meta.label_lower)
+    if (
+        policy is not None
+        and not policy.grants
+        and hasattr(type(instance).objects, "user_can")
+    ):
         from opencontractserver.shared.services.authorization.actions import CRUD, VERBS
         from opencontractserver.shared.services.base import BaseService
 
+        # Nothing is stored for it, so ask the rule: a note, or the document
+        # relationship that a mutation returns. Lists of those bring the flags above.
         return [
             f"{VERBS[action]}_{model_name}"
             for action in CRUD
