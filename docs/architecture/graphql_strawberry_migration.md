@@ -60,8 +60,8 @@ Reproduces graphene / graphene-django behaviours on top of strawberry:
   mapping (graphene's `to_camel_case`, `GlobalIDFilter`, filterset factory).
 - `core/permissions.py` — `myPermissions` / `isPublished` / `objectSharedWith`
   resolvers (port of the graphene `AnnotatePermissionsForReadMixin`), with the
-  same per-request `info.context.permission_annotations` memoisation the old
-  `PermissionAnnotatingMiddleware` provided — now lazy, no middleware.
+  same per-request memoisation the old `PermissionAnnotatingMiddleware` provided —
+  now lazy, no middleware (`opencontractserver/shared/request_memo.py`).
 - `core/auth.py` — `login_required` / `superuser_required` / `user_passes_test`
   resolver decorators with graphql_jwt-compatible error messages.
 - `core/mutations.py` — `drf_mutation` / `drf_deletion` (ports of the graphene

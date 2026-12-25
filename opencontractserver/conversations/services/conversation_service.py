@@ -27,6 +27,7 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.discussions import (
@@ -89,9 +90,6 @@ class ConversationService(BaseService):
         "pin_thread": ("unpin_thread", "unpin"),
     }
 
-    # Request attribute prefix for the cached visible-conversation-id set.
-    _VISIBLE_CONVERSATION_IDS_CACHE_KEY = "_conversation_visible_ids"
-
     @staticmethod
     def _normalize_user(user: Optional[Any]) -> Any:
         """Return ``user`` unchanged, or an ``AnonymousUser`` when ``None``."""
@@ -113,18 +111,12 @@ class ConversationService(BaseService):
         from opencontractserver.conversations.models import Conversation
 
         # scoped admin access, 2026-05: admins computed like a normal user (no superuser short-circuit).
-        cache_key = (
-            f"{cls._VISIBLE_CONVERSATION_IDS_CACHE_KEY}_{getattr(user, 'id', None)}"
-        )
-        if request is not None and hasattr(request, cache_key):
-            return getattr(request, cache_key)
-
-        visible_ids = set(
-            cls.filter_visible(Conversation, user).values_list("id", flat=True)
-        )
-        if request is not None:
-            setattr(request, cache_key, visible_ids)
-        return visible_ids
+        memo = request_memo(request, "ids of readable conversations")
+        key = getattr(user, "pk", None)
+        if key not in memo:
+            rows = cls.filter_visible(Conversation, user)
+            memo[key] = set(rows.values_list("pk", flat=True))
+        return memo[key]
 
     @classmethod
     def check_conversation_visibility(

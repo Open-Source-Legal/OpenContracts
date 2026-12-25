@@ -1,7 +1,10 @@
 """What access checks remember for the rest of one request.
 
 Every memo lives in one attribute of the request, so there is one place to look
-at and to clear. A memo must not outlive the request: rights can change.
+at and to clear. A memo must not outlive the request, and ``forget_memos`` empties
+all of them when the request itself changes rights. The rights granted on single
+objects have a cache of their own, which notices changes
+(``grant_cache.PermissionGrantCache``).
 """
 
 from collections.abc import Iterator
@@ -31,6 +34,17 @@ def request_memo(request: Any, name: str) -> dict[Any, Any]:
         except AttributeError:  # An object that cannot carry attributes.
             return {}
     return memos.setdefault(name, {})
+
+
+def forget_memos(request: Any = None) -> None:
+    """Whoever changes rights calls this, so that later answers are up to date.
+
+    Changes of grants and group membership do it by themselves (``grant_cache``), and
+    so does every GraphQL mutation before it shows its result. A change that is rolled
+    back, or made by a task, does not reach the memos of the request around it.
+    """
+    for holder in (request, current_scope()):
+        getattr(holder, _ATTRIBUTE, {}).clear()
 
 
 def current_scope() -> Any:

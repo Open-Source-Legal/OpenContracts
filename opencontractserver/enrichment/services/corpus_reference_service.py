@@ -13,6 +13,7 @@ from opencontractserver.annotations.models import CorpusReference
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.enrichment import constants as C
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.links import (
     citations,
     citations_by_source,
@@ -54,8 +55,9 @@ class CorpusReferenceService(BaseService):
         """Resolve visible current targets in one batch per source corpus/request."""
         if reference.target_document_id is None:
             return None
-        cache = getattr(request, "_reference_current_targets", {})
-        if reference.corpus_id not in cache:
+        cache = request_memo(request, "current targets of citations")
+        key = (user.pk, reference.corpus_id)
+        if key not in cache:
             trees = CorpusReference.objects.filter(
                 corpus_id=reference.corpus_id,
                 target_document__isnull=False,
@@ -75,13 +77,11 @@ class CorpusReferenceService(BaseService):
                 )
                 .select_related("creator")
             )
-            cache[reference.corpus_id] = {
+            cache[key] = {
                 (doc.version_tree_id, doc._reference_corpus_id): doc
                 for doc in documents
             }
-            if request is not None:
-                request._reference_current_targets = cache
-        return cache[reference.corpus_id].get(
+        return cache[key].get(
             (
                 reference.target_document.version_tree_id,
                 reference.target_corpus_id or reference.corpus_id,
@@ -90,7 +90,7 @@ class CorpusReferenceService(BaseService):
 
     @staticmethod
     def target_version_number(reference, *, request):
-        cache = getattr(request, "_reference_target_versions", {})
+        cache = request_memo(request, "version numbers of cited documents")
         if reference.corpus_id not in cache:
             targets = CorpusReference.objects.filter(
                 corpus_id=reference.corpus_id
@@ -101,7 +101,6 @@ class CorpusReferenceService(BaseService):
                     document_id__in=targets,
                 ).values_list("document_id", "corpus_id", "version_number")
             }
-            request._reference_target_versions = cache
         return cache[reference.corpus_id].get(
             (
                 reference.target_document_id,

@@ -128,7 +128,7 @@ docker compose -f production.yml up
 3. **Permission-annotation fields** (`myPermissions`, `isPublished`, `objectSharedWith`):
    - Resolved by `config/graphql/core/permissions.py` (port of the graphene-era `AnnotatePermissionsForReadMixin`); most GraphQL types expose them
    - Requires model to have object-permission tables (`{model}userobjectpermission_set`)
-   - Per-request model-permission maps are memoised on `info.context.permission_annotations`
+   - What access checks remember for a request lives in `opencontractserver/shared/request_memo.py` (`tests/architecture/test_request_memos.py`). Keep the user in the key. `forget_memos` empties it when rights change. Only object grants are kept elsewhere: `utils/permission_optimizer.py` notices their changes itself
    - Notifications use simple ownership model and DON'T expose these fields
 
 4. **Django Signal Handlers**:

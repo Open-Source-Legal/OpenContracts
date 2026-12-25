@@ -24,6 +24,7 @@ from opencontractserver.shared.grant_cache import (
 from opencontractserver.shared.prefetch_attrs import (
     permission_prefetch,
 )
+from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.actions import (
     VERBS,
     expand_grants,
@@ -143,6 +144,7 @@ def copy_grants(source: django.db.models.Model, target: django.db.models.Model) 
             for names, holders in alike.items():
                 kind = get_content_type(target)
                 audit.record_grants(holder, holders, names, kind, [target.pk])
+    forget_memos()
 
 
 def _granted_codenames(

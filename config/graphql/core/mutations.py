@@ -15,10 +15,12 @@ from typing import Any, cast
 
 from django.db.models import Model
 from rest_framework import serializers
+from strawberry.extensions import FieldExtension
 
 from config.graphql.core.auth import require_authenticated
 from config.ratelimit.decorators import graphql_ratelimit
 from config.ratelimit.rates import RateLimits
+from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
 )
@@ -28,6 +30,16 @@ from opencontractserver.utils.ids import from_global_id, to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 logger = logging.getLogger(__name__)
+
+
+class ForgetAccess(FieldExtension):
+    """After a mutation, its payload and the next mutation look everything up again."""
+
+    def resolve(self, next_: Any, source: Any, info: Any, **kwargs: Any) -> Any:
+        try:
+            return next_(source, info, **kwargs)
+        finally:
+            forget_memos(info.context)
 
 
 def format_validation_error(ve: serializers.ValidationError) -> str:

@@ -111,10 +111,6 @@ def _decide(
         )
     except ValidationError as exc:
         raise GraphQLError(" ".join(exc.messages)) from None
-    # Both ends of the decision changed state for this request.
-    states = getattr(info.context, "_annotation_version_states", {})
-    states.pop((decision.annotation.document_id, decision.annotation.corpus_id), None)
-    states.pop((decision.target_document_id, decision.annotation.corpus_id), None)
     return _row(decision)
 
 

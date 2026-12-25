@@ -30,7 +30,6 @@ from django.test import TestCase
 from walls.shortcuts import assign_perm
 
 from config.graphql.core.permissions import (
-    _ANON_USER_LOOKUP_FAILED,
     get_anonymous_user_id,
     resolve_is_published,
     resolve_my_permissions,
@@ -46,21 +45,10 @@ User = get_user_model()
 
 
 class _Ctx:
-    """Mutable stand-in for ``info.context``.
+    """Mutable stand-in for ``info.context``."""
 
-    ``permission_annotations`` is only set when explicitly given — omitting it
-    (the default) reproduces a fresh request context, where the resolver's own
-    lazy-init path (``_permission_annotations``) creates and attaches it.
-    """
-
-    def __init__(self, user, permission_annotations=None):
+    def __init__(self, user):
         self.user = user
-        # Declared eagerly (rather than only set on demand) so mypy sees the
-        # attribute; ``None`` is behaviourally identical to "unset" for
-        # ``get_anonymous_user_id``'s ``getattr(..., "_anon_user_id", None)``.
-        self._anon_user_id: int | None = None
-        if permission_annotations is not None:
-            self.permission_annotations = permission_annotations
 
 
 class _Info:
@@ -102,20 +90,15 @@ class GetAnonymousUserIdCoverageTestCase(TestCase):
     def setUp(self) -> None:
         self.user = User.objects.create_user(username="ganon_user", password="pw")
 
-    def test_returns_none_when_previously_cached_as_failed(self):
-        ctx = _Ctx(self.user)
-        ctx._anon_user_id = _ANON_USER_LOOKUP_FAILED
-        self.assertIsNone(get_anonymous_user_id(_Info(ctx)))
-
-    def test_broken_lookup_caches_failure_sentinel_on_mutable_context(self):
+    def test_a_request_asks_once_when_there_is_no_such_account(self):
         ctx = _Ctx(self.user)
         with mock.patch(
             "config.graphql.core.permissions.User.get_anonymous",
             side_effect=RuntimeError("no anonymous user configured"),
-        ):
-            result = get_anonymous_user_id(_Info(ctx))
-        self.assertIsNone(result)
-        self.assertEqual(ctx._anon_user_id, _ANON_USER_LOOKUP_FAILED)
+        ) as lookup:
+            for _ in range(2):
+                self.assertIsNone(get_anonymous_user_id(_Info(ctx)))
+        lookup.assert_called_once()
 
     def test_broken_lookup_on_frozen_context_does_not_raise(self):
         ctx = _FrozenCtx(self.user)
@@ -312,11 +295,7 @@ class ResolveMyPermissionsCoverageTestCase(TestCase):
         self.assertEqual(result, [])
 
     def test_outer_exception_from_broken_user_proxy_is_swallowed(self):
-        ctx = _Ctx(_BoomBoolUser())
-        # Bypass the anon-id short circuit deterministically rather than
-        # depending on guardian's anonymous-user id happening to differ.
-        ctx._anon_user_id = _ANON_USER_LOOKUP_FAILED
-        result = resolve_my_permissions(self.corpus, _Info(ctx))
+        result = resolve_my_permissions(self.corpus, _Info(_Ctx(_BoomBoolUser())))
         self.assertEqual(result, [])
 
 

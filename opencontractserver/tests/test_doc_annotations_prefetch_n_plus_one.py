@@ -30,8 +30,7 @@ regression vector:
 3. The per-document recursive CTE on ``corpuses_corpus`` does NOT scale with
    the document count (the ``CorpusType.get_node`` request cache).
 4. The django-guardian anonymous-user lookup fires at most once per request
-   (the ``info.context._anon_user_id`` cache in
-   ``AnnotatePermissionsForReadMixin``).
+   (``config.graphql.core.permissions.get_anonymous_user_id``).
 5. ``get_anonymous_user_id`` is idempotent after the first call.
 
 If any of these breaks independently, the corresponding speedup quietly
@@ -339,7 +338,7 @@ class DocTypeLabelsBadgeNPlusOneTests(BaseFixtureTestCase):
     def test_anonymous_user_lookup_is_request_cached(self) -> None:
         """``resolve_my_permissions`` hits the anonymous-user row at most once.
 
-        Without the ``info.context._anon_user_id`` cache,
+        Without the memo of ``get_anonymous_user_id``,
         ``AnnotatePermissionsForReadMixin.resolve_my_permissions`` issues one
         ``SELECT users_user WHERE username = 'AnonymousUser'`` per node in the
         connection (django-guardian's ``get_anonymous_user`` is uncached). The
@@ -377,7 +376,7 @@ class DocTypeLabelsBadgeNPlusOneTests(BaseFixtureTestCase):
             msg=(
                 f"Anonymous-user lookup fired {anon_username_lookups} times "
                 "for a single document-list request. Expected at most 1 "
-                "(cached on info.context._anon_user_id). Check "
+                "(``get_anonymous_user_id``). Check "
                 "config/graphql/core/permissions.py."
             ),
         )
@@ -507,7 +506,7 @@ class DocTypeLabelsBadgeNPlusOneTests(BaseFixtureTestCase):
             msg=(
                 "Second call to get_anonymous_user_id fired "
                 f"{len(ctx2.captured_queries)} queries — expected zero "
-                "(cached on info.context._anon_user_id)."
+                "(``request_memo``)."
             ),
         )
         # Sanity check: the first call ran at least one query (the actual

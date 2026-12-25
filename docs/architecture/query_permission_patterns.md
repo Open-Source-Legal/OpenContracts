@@ -249,11 +249,10 @@ Use `CorpusDocumentService.get_corpus_documents` or `BaseService.filter_visible(
 [The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `standard.readable` for ordinary queryset predicates. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
 
 ### Request-Level Caching
-Anything else an access check remembers for one request goes in
-`opencontractserver/shared/request_memo.py::request_memo`.
-
-`ConversationService` and other Tier-1 services cache corpus and document
-visibility subqueries per request to avoid repeated permission checks.
+What services and resolvers remember about access for one request goes in
+`opencontractserver/shared/request_memo.py::request_memo`, with the user in the key.
+Grant changes and GraphQL mutations empty it. Code that changes rights in another way,
+and checks them in the same request, calls `forget_memos`.
 
 ### Two-Tier `user_can` Caching (issue #1640)
 Authorization checks via the centralized `Manager.user_can` / `obj.user_can` /
