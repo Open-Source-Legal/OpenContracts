@@ -37,7 +37,7 @@ from django.core.files.base import ContentFile
 from rest_framework.serializers import ValidationError
 
 from config.graphql._util import strip_unset
-from config.graphql.annotation_serializers import AnnotationLabelSerializer
+from config.graphql.annotation_serializers import LabelInputSerializer
 from config.graphql.core.auth import require_authenticated
 from config.graphql.core.mutations import (
     _drf_mutation_body,
@@ -50,7 +50,6 @@ from config.graphql.core.relay import (
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
-from config.graphql.validation_utils import validate_color
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.annotations.services import LabelService
 from opencontractserver.shared.services import get_for_user_or_none
@@ -305,26 +304,26 @@ def m_delete_labelset(
     )
 
 
-def _create_label(
-    user, text: str | None = None, **optional: str | None
-) -> tuple[AnnotationLabel | None, str]:
-    """Create a label of the user's own, or say why it cannot be created.
+def validate_new_label(
+    user, **values: str | None
+) -> tuple[LabelInputSerializer | None, str]:
+    """A new label of the user's own, ready to save, or why no label can be like that.
 
-    An optional value that is empty takes the model's default. The text has to be
-    given: its default ("Text Label") would hide that it is missing.
+    A value that is empty takes the model's default, except the text.
     """
-    if not (text and text.strip()):
-        return None, "Label text is required and cannot be blank."
-    values = {"text": text, **{name: v for name, v in optional.items() if v}}
-    color_is_valid, color_error = validate_color(values.get("color"))
-    if not color_is_valid:
-        return None, color_error or ""
-    serializer = AnnotationLabelSerializer(data={**values, "creator_id": user.id})
+    given = {name: value for name, value in values.items() if value}
+    serializer = LabelInputSerializer(data={**given, "creator_id": user.id})
     try:
         serializer.is_valid(raise_exception=True)
     except ValidationError as error:
         return None, format_validation_error(error)
-    return serializer.save(), ""
+    return serializer, ""
+
+
+def _create_label(user, **values: str | None) -> tuple[AnnotationLabel | None, str]:
+    """Create a label of the user's own, or say why it cannot be created."""
+    label, error = validate_new_label(user, **values)
+    return (label.save() if label is not None else None), error
 
 
 def m_create_annotation_label(
@@ -397,7 +396,7 @@ def m_update_annotation_label(
     return _drf_mutation_body(
         payload_cls=UpdateLabelMutation,
         model=AnnotationLabel,
-        serializer=AnnotationLabelSerializer,
+        serializer=LabelInputSerializer,
         type_name="AnnotationLabelType",
         pk_fields=(),
         lookup_field="id",
@@ -502,7 +501,7 @@ def _mutate_CreateLabelForLabelsetMutation(
     try:
         obj, error = _create_label(
             info.context.user,
-            text,
+            text=text,
             description=description,
             color=color,
             icon=icon,

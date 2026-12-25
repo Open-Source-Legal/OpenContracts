@@ -13,6 +13,7 @@ from django.test import TestCase
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import LabelType, PermissionTypes
 from opencontractserver.utils.ids import to_global_id
@@ -588,3 +589,124 @@ class CreateLabelMutationTestCase(TestCase):
         with self.assertRaisesMessage(AssertionError, "permission"):
             execute_as(AnonymousUser(), self.MUTATION, text="Anyone")
         self.assertFalse(AnnotationLabel.objects.exists())
+
+
+class RefusedLabelValuesTestCase(TestCase):
+    """Every mutation that saves a label refuses the same values."""
+
+    MUTATIONS = {
+        "createAnnotationLabel": """
+            mutation ($text: String, $type: String, $color: String, $icon: String) {
+              answer: createAnnotationLabel(
+                text: $text, type: $type, color: $color, icon: $icon
+              ) { ok message }
+            }
+        """,
+        "createAnnotationLabelForLabelset": """
+            mutation ($target: String!, $text: String, $type: String, $color: String,
+                      $icon: String) {
+              answer: createAnnotationLabelForLabelset(
+                labelsetId: $target, text: $text, labelType: $type, color: $color,
+                icon: $icon
+              ) { ok message }
+            }
+        """,
+        "smartLabelSearchOrCreate": """
+            mutation ($target: String!, $text: String!, $type: String!, $color: String,
+                      $icon: String) {
+              answer: smartLabelSearchOrCreate(
+                corpusId: $target, searchTerm: $text, labelType: $type, color: $color,
+                icon: $icon, createIfNotFound: true
+              ) { ok message }
+            }
+        """,
+        "updateAnnotationLabel": """
+            mutation ($target: String!, $text: String, $type: String, $color: String,
+                      $icon: String) {
+              answer: updateAnnotationLabel(
+                id: $target, text: $text, labelType: $type, color: $color, icon: $icon
+              ) { ok message }
+            }
+        """,
+    }
+    VALID = {
+        "text": "Governing law",
+        "type": "SPAN_LABEL",
+        "color": "#ABCDEF",
+        "icon": "gavel",
+    }
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(username="author", password="x")
+        self.labelset = LabelSet.objects.create(title="Terms", creator=self.user)
+        self.corpus = Corpus.objects.create(
+            title="Matter", creator=self.user, label_set=self.labelset
+        )
+        self.label = AnnotationLabel.objects.create(
+            text="Party", label_type="TOKEN_LABEL", color="gray", creator=self.user
+        )
+        self.targets = {
+            "createAnnotationLabelForLabelset": to_global_id(
+                "LabelSetType", self.labelset.pk
+            ),
+            "smartLabelSearchOrCreate": to_global_id("CorpusType", self.corpus.pk),
+            "updateAnnotationLabel": to_global_id("AnnotationLabelType", self.label.pk),
+        }
+
+    def save(self, mutation: str, **values) -> dict:
+        variables = {**self.VALID, **values}
+        if mutation in self.targets:
+            variables["target"] = self.targets[mutation]
+        return execute_as(self.user, self.MUTATIONS[mutation], **variables)["answer"]
+
+    def labels(self) -> list[tuple]:
+        """The labels of the user. A database can also hold the default labels."""
+        return list(
+            AnnotationLabel.objects.filter(creator=self.user)
+            .order_by("pk")
+            .values_list("text", "label_type", "color", "icon")
+        )
+
+    def test_the_same_values_are_refused_and_named(self) -> None:
+        for mutation in self.MUTATIONS:
+            for reason, values in {
+                "cannot be blank": {"text": "   "},
+                "text: Ensure this field has no more than 128": {"text": "x" * 129},
+                '"BAD" is not a valid choice': {"type": "BAD"},
+                "Invalid color format 'red;}'": {"color": "red;}"},
+                "Invalid color format 'red'": {"color": "red"},
+                "icon: Ensure this field has no more than 128": {"icon": "x" * 129},
+            }.items():
+                with self.subTest(mutation=mutation, reason=reason):
+                    before = self.labels()
+                    answer = self.save(mutation, **values)
+                    self.assertFalse(answer["ok"])
+                    self.assertIn(reason, answer["message"])
+                    self.assertEqual(self.labels(), before)
+
+    def test_the_same_values_are_saved(self) -> None:
+        """Values at the limits, and spaces around the text that are removed."""
+        text = "x" * 128
+        saved = (text, "SPAN_LABEL", "#ABCDEF80", "gavel")
+        for mutation in self.MUTATIONS:
+            with self.subTest(mutation=mutation):
+                AnnotationLabel.objects.filter(creator=self.user).exclude(
+                    pk=self.label.pk
+                ).delete()
+                answer = self.save(mutation, text=f"  {text} ", color="#ABCDEF80")
+                self.assertTrue(answer["ok"], answer["message"])
+                self.assertIn(saved, self.labels())
+
+    def test_a_label_with_a_named_color_can_be_renamed(self) -> None:
+        """Parsers and imports store "gray". Only a new color has to be a hex code."""
+        answer = execute_as(
+            self.user,
+            """mutation ($id: String!) {
+              updateAnnotationLabel(id: $id, text: "Signatory") { ok message }
+            }""",
+            id=self.targets["updateAnnotationLabel"],
+        )["updateAnnotationLabel"]
+
+        self.assertTrue(answer["ok"], answer["message"])
+        self.label.refresh_from_db()
+        self.assertEqual((self.label.text, self.label.color), ("Signatory", "gray"))

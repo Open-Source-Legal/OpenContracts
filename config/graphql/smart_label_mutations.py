@@ -38,7 +38,7 @@ from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
-from config.graphql.validation_utils import validate_color
+from config.graphql.label_mutations import validate_new_label
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization.corpuses import can_extend_labels
 from opencontractserver.shared.services.base import BaseService
@@ -147,18 +147,6 @@ def _mutate_SmartLabelSearchOrCreateMutation(
     message = "Success"
     ok = True
 
-    # Validate color format (defense in depth)
-    is_valid_color, color_error = validate_color(color)
-    if not is_valid_color:
-        return payload_cls(
-            ok=False,
-            message=color_error,
-            labels=[],
-            labelset=None,
-            labelset_created=False,
-            label_created=False,
-        )
-
     try:
         # Get corpus
         corpus_pk = from_global_id(corpus_id)[1]
@@ -184,6 +172,28 @@ def _mutate_SmartLabelSearchOrCreateMutation(
                 label_created=False,
             )
 
+        new_label = None
+        if create_if_not_found:
+            new_label, label_error = validate_new_label(
+                user,
+                text=search_term,
+                label_type=label_type,
+                color=color,
+                description=description,
+                icon=icon,
+            )
+            if new_label is None:
+                return payload_cls(
+                    ok=False,
+                    message=label_error,
+                    labels=[],
+                    labelset=None,
+                    labelset_created=False,
+                    label_created=False,
+                )
+            # Without the spaces around it, as it is saved.
+            search_term = new_label.validated_data["text"]
+
         labelset = corpus.label_set
 
         # Search for existing labels with case-insensitive partial match
@@ -197,7 +207,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
         if labels:
             message = f"Found {len(labels)} matching label(s)"
 
-        elif create_if_not_found:
+        elif new_label is not None:
             if not can_extend_labels(user, corpus, request=info.context):
                 return payload_cls(
                     ok=False,
@@ -210,14 +220,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
             # Creates a set for the corpus if it has none, or only the default.
             labels = list(
                 corpus.ensure_labels_and_labelset(
-                    label_data={
-                        search_term: {
-                            "label_type": label_type,
-                            "description": description,
-                            "color": color,
-                            "icon": icon,
-                        }
-                    },
+                    label_data={search_term: new_label.validated_data},
                     creator_id=user.pk,
                     set_title=labelset_title or f"{corpus.title} Labels",
                     set_description=labelset_description
