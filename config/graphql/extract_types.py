@@ -58,10 +58,8 @@ from opencontractserver.shared.services.authorization.roles import (
 )
 from opencontractserver.shared.services.authorization.sources import (
     analysis_details,
-    cell_columns,
     datacell_details,
     extract_details,
-    fieldset_details,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -1549,7 +1547,9 @@ def _get_node_FieldsetType(info, pk):
     """Resolve a single FieldsetType through its visibility policy."""
     if pk is None:
         return None
-    return fieldset_details(info.context.user).filter(pk=pk).first()
+    return BaseService.get_or_none(
+        Fieldset, pk, info.context.user, request=info.context
+    )
 
 
 register_type(
@@ -1557,9 +1557,7 @@ register_type(
     FieldsetType,
     model=Fieldset,
     get_node=_get_node_FieldsetType,
-    get_queryset=lambda rows, info: rows.filter(
-        pk__in=fieldset_details(info.context.user)
-    ),
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -1761,11 +1759,7 @@ class DatacellType(Node):
     def column(self, info: strawberry.Info) -> ColumnType | None:
         if hasattr(self, "_column_visible"):
             return self.column if self._column_visible else None
-        return (
-            cell_columns(info.context.user)
-            .filter(pk=getattr(self, "column_id", None))
-            .first()
-        )
+        return resolve_visible_fk(self, info, "column_id", "ColumnType")
 
     document: Annotated[
         DocumentType, strawberry.lazy("config.graphql.document_types")

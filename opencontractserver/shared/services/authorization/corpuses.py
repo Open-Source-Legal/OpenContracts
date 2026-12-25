@@ -51,6 +51,24 @@ def readable_paths(user, corpus_id, *, history=False):
     return paths.filter(corpus__in=readable_rows(Corpus, user))
 
 
+def filed_documents(rows, user):
+    """Paths of any corpus. Like ``readable_paths``, the past takes document READ."""
+    from django.db.models import Q
+
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+
+    from .standard import readable_rows
+
+    covered = Q(is_current=True, is_deleted=False) & ethical_walls.scope_fence(
+        user, document="document"
+    )
+    return rows.filter(
+        covered | Q(document__in=readable_rows(Document, user)),
+        corpus__in=readable_rows(Corpus, user),
+    )
+
+
 def check_publication(corpus, *, lock=False):
     """Preflight before enqueue, then repeat under locks at the public transition."""
     from opencontractserver.documents.models import Document, DocumentPath

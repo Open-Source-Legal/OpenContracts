@@ -651,15 +651,14 @@ def package_action_trail(
     from opencontractserver.conversations.models import ChatMessage, Conversation
     from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
     from opencontractserver.documents.models import Document
-    from opencontractserver.shared.services.authorization.sources import (
-        fieldset_details,
-    )
+    from opencontractserver.extracts.models import Fieldset
 
     # Configuration and execution payloads embed linked object identifiers
     # and diagnostics. Require access to the linked resources as well.
     actions = []
     visible_actions = BaseService.filter_visible(CorpusAction, user).filter(
-        Q(fieldset__isnull=True) | Q(fieldset__in=fieldset_details(user)),
+        Q(fieldset__isnull=True)
+        | Q(fieldset__in=BaseService.filter_visible(Fieldset, user)),
         Q(analyzer__isnull=True)
         | Q(analyzer__in=BaseService.filter_visible(Analyzer, user)),
         Q(agent_config__isnull=True)

@@ -149,8 +149,8 @@ Data Model, on any importer that is not listed.
 
 **Rule.** `visible_to_user` and `user_can` hold no rules. They ask
 `opencontractserver/shared/services/authorization/policies.py`, which has one entry for
-each model with a rule of its own. Only the shared base classes may define the two
-methods.
+each model that answers for access. A model without an entry is refused. Only the shared
+base classes may define the two methods.
 
 **Why.** A list and a check that are written separately drift apart: a folder was
 listed for its creator after they lost the corpus, and an agent was offered to people

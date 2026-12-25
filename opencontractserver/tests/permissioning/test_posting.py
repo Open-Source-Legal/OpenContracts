@@ -353,8 +353,7 @@ class RaceTests(PostingCase):
                 with transaction.atomic():
                     self.thread.lock(self.owner)
                     written = pool.submit(write, way)
-                    # The first message of a process also imports the agents.
-                    wait_for_a_blocked_query(timeout=60)
+                    wait_for_a_blocked_query()
                     self.assertFalse(written.done())
                 self.assertEqual(
                     written.result(timeout=10).error, ConversationService.LOCKED

@@ -582,17 +582,14 @@ class DeleteMetadataColumnTestCase(TestCase):
         column-level one: a revert to ``require_permission(column, DELETE)``
         would fail this test.
 
-        The mutation READ-gates the column lookup through the service layer
-        (``BaseService.get_or_none``), so the user must be able to *read* the
-        column for the lookup to resolve. We therefore grant only column READ
-        (never column DELETE) plus corpus DELETE — proving the destructive
-        authorization comes from the corpus, not the column.
+        The lookup asks for READ on the column, which the corpus supplies as
+        well, so the user holds no grant on the column at all.
         """
         corpus_admin = User.objects.create_user(
             username="del-corpus-only", password="x"
         )
         set_permissions_for_obj_to_user(
-            corpus_admin, self.corpus, [PermissionTypes.DELETE]
+            corpus_admin, self.corpus, [PermissionTypes.READ, PermissionTypes.DELETE]
         )
 
         column = Column.objects.create(
@@ -602,8 +599,6 @@ class DeleteMetadataColumnTestCase(TestCase):
             is_manual_entry=True,
             creator=self.user,
         )
-        # READ so the lookup resolves; deliberately NOT DELETE.
-        set_permissions_for_obj_to_user(corpus_admin, column, [PermissionTypes.READ])
 
         client = Client(schema, context_value=TestContext(corpus_admin))
         result = client.execute(
@@ -732,8 +727,8 @@ class UpdateMetadataColumnTestCase(TestCase):
     """
 
     def test_corpus_update_without_column_update_can_update(self):
-        """Corpus UPDATE alone authorizes the write — column-level UPDATE is
-        NOT required. Discriminates the corpus-scoped gate from the old
+        """Rights on the corpus alone authorize the write — a grant on the column
+        is NOT required. Discriminates the corpus-scoped gate from the old
         column-level one: a revert to ``require_permission(column, UPDATE)``
         would fail this test.
         """
@@ -741,7 +736,7 @@ class UpdateMetadataColumnTestCase(TestCase):
             username="upd-corpus-only", password="x"
         )
         set_permissions_for_obj_to_user(
-            corpus_editor, self.corpus, [PermissionTypes.UPDATE]
+            corpus_editor, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
 
         column = Column.objects.create(
@@ -751,8 +746,6 @@ class UpdateMetadataColumnTestCase(TestCase):
             is_manual_entry=True,
             creator=self.user,
         )
-        # READ so the lookup resolves; deliberately NOT UPDATE.
-        set_permissions_for_obj_to_user(corpus_editor, column, [PermissionTypes.READ])
 
         client = Client(schema, context_value=TestContext(corpus_editor))
         result = client.execute(

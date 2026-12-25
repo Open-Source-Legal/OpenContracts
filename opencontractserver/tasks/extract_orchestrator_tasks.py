@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from opencontractserver.constants.extracts import EXTRACT_TASK_MODULE
 from opencontractserver.documents.models import DocumentAnalysisRow
-from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.extracts.models import Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.notifications.models import (
     Notification,
@@ -22,7 +22,6 @@ from opencontractserver.notifications.signals import (
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.sources import (
     extract_details,
-    fieldset_details,
 )
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import get_extract_task_by_name
@@ -164,7 +163,10 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
     if (
         not BaseService.user_has(extract, requesting_user, PermissionTypes.UPDATE)
         or not extract_details(requesting_user)
-        .filter(pk=extract.pk, fieldset__in=fieldset_details(requesting_user))
+        .filter(
+            pk=extract.pk,
+            fieldset__in=BaseService.filter_visible(Fieldset, requesting_user),
+        )
         .exists()
     ):
         logger.error(

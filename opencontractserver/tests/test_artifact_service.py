@@ -218,8 +218,8 @@ class ArtifactServiceReadAndEditTests(TestCase):
         self.assertNotEqual(art.title, "Hijack")
 
     def test_update_captions_allowed_for_superuser(self):
-        # ``_can_edit`` grants superusers an admin override on artifacts they did
-        # not create. Uses the public corpus because the corpus-as-gate READ runs
+        # The policy lets superusers change artifacts they did not create.
+        # Uses the public corpus because the corpus-as-gate READ runs
         # first and ``Corpus.visible_to_user`` does not blanket-expose private
         # corpora to superusers — so the override only applies to artifacts on
         # corpora the admin can already read.

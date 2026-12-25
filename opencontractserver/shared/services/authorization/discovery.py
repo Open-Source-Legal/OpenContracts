@@ -112,8 +112,8 @@ def agent_results(rows, user):
     ).distinct()
 
 
-def corpus_folders(rows, user):
-    """Folders are part of their corpus, whoever created them."""
+def parts_of_a_corpus(rows, user):
+    """Folders and posters are read with their corpus, whoever created them."""
     from opencontractserver.corpuses.models import Corpus
 
     from .standard import readable_rows
@@ -129,7 +129,11 @@ def visible_accounts(rows, user):
     return rows.filter(visible, is_active=True)
 
 
-def profiles(user, corpus_id, include_self, write_codenames):
+# Grants on a corpus that make two people colleagues.
+_CONTRIBUTES = ("create_corpus", "update_corpus", "remove_corpus")
+
+
+def profiles(user, corpus_id=None, include_self=True):
     """Private profiles require a shared corpus with direct contribution rights."""
     from django.contrib.auth import get_user_model
 
@@ -141,7 +145,7 @@ def profiles(user, corpus_id, include_self, write_codenames):
         return rows.filter(public)
 
     writers = CorpusUserObjectPermission.objects.filter(
-        permission__codename__in=write_codenames
+        permission__codename__in=_CONTRIBUTES
     )
 
     # As in ``readable_rows``, a subquery needs no tree columns.
@@ -164,6 +168,18 @@ def profiles(user, corpus_id, include_self, write_codenames):
         scope = contributors([corpus_id])
         rows = rows.filter(scope | own if include_self else scope)
     return rows.distinct()
+
+
+def reputations(rows, user):
+    """A score is shown with the profile, and one earned in a corpus with that corpus."""
+    from opencontractserver.corpuses.models import Corpus
+
+    from .standard import readable_rows
+
+    return rows.filter(
+        Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user)),
+        user__in=profiles(user),
+    )
 
 
 def assignments(rows, user):

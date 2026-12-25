@@ -2,7 +2,8 @@
 
 This guide states the rules that apply today. The code that decides is
 [`authorization/policies.py`](../../opencontractserver/shared/services/authorization/policies.py):
-one entry for each model with a rule of its own, in words and in code.
+one entry for each model that answers for access, in words and in code. A model without
+one is refused with an error.
 
 ## The rules in short
 
@@ -117,6 +118,9 @@ added it is recorded on its path.
 on the corpus and READ on the document itself. The trash lists only documents with READ
 of their own, and emptying it leaves the others (`corpuses/services/lifecycle.py`).
 Superusers need the same rights.
+
+**Posters** are read with their corpus, whatever their public flag says. Whoever made one
+changes it, while they can read the corpus.
 
 **Folders** have no rights of their own. READ on the corpus shows them, UPDATE creates,
 renames and moves them, and DELETE deletes them, because that can trash what is inside.
@@ -233,6 +237,11 @@ set and row that carries it
 - The traceback and import log of an analysis are for whoever ran it and for site
   administrators. A callback token works once, for the submitted documents only.
 
+**Schemas.** An extraction schema (`Fieldset`) and its columns have rights of their own,
+and the schema supplies its columns. A column changes with its schema. A metadata schema
+belongs to a corpus: whoever can read the corpus reads its fields, and UPDATE or DELETE on
+the corpus changes them, whoever created them (`sources.py::can_change_column`).
+
 **Metadata and the summary** of a document belong to the corpus and are read with it.
 Changing them takes READ on the document itself and UPDATE (or DELETE) on the corpus,
 through GraphQL and through an agent (`corpuses.py::document_record_error`). Who wrote
@@ -240,8 +249,8 @@ the earlier versions of a summary makes no difference. Each version names its au
 
 **Corpus actions.** Reading one takes rights of its own and READ on the corpus. Creating
 one takes READ and CRUD on the corpus, and for all corpuses also a superuser. Its
-creator can change it while they have READ and UPDATE on the corpus. The execution log
-can be shared row by row. Agents that corpus actions start run without anyone to approve
+creator can change it while they have READ and UPDATE on the corpus. An entry of the
+execution log has rights of its own too, and also needs READ on the corpus. Agents that corpus actions start run without anyone to approve
 their steps and are held to their corpus, see [unattended
 runs](../architecture/llms/README.md#unattended-runs).
 
@@ -278,7 +287,9 @@ Undoing an action takes the power to do the opposite, and it must be the latest 
 on that thread or message (`ConversationService.roll_back`). Having started the thread is
 not enough to bring back a message of your own that someone else removed.
 Replies are announced to participants who can read the thread at that moment. The
-moderation history of a corpus is for its owner, its moderators and superusers.
+moderation history of a corpus is for its owner, its moderators (with or without powers)
+and superusers. Who
+moderates a corpus is known to its owner and to each moderator for themselves.
 
 **Voting** takes READ, and nobody votes on their own work. Visitors can vote on public
 corpuses, once per session (`corpuses/services/votes.py`).
@@ -297,8 +308,9 @@ object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
   grant of their own to change it. Deactivated accounts are never shown.
 - The author of something is always shown, by slug. Real name, username and email are for
   the person alone.
-- A badge is visible with the profile of its holder. A badge for a corpus also takes
-  READ on that corpus.
+- An award is visible with the profile of its holder, and so is a reputation score. One
+  for a corpus also takes READ on that corpus, and so does the badge itself, even a
+  public one.
 - Notifications are for their recipient, assignments for the people involved.
 - Exports belong to their creator and can be shared. Imports cannot be shared.
 
@@ -379,6 +391,7 @@ people, and `tests/architecture/test_retrieval_scope.py` keeps rules out of the 
 | Thread | it is public, or the corpus and document it is about are |
 | Analysis | it and its corpus are public |
 | Chat, extract, research report | never |
+| Totals of the installation (`systemStats`) | always, on purpose. They count users, documents, corpuses, conversations and annotations, private ones too, for the landing page. They name nothing |
 
 ## Administrators
 
@@ -413,10 +426,10 @@ same answer for a missing object and a forbidden one. The rules are in the
 | Creator, grants, public flag | `standard.py` |
 | Documents in a corpus, publishing, replacing | `corpuses.py` |
 | Annotations, relationships between them, notes, feedback, comments | `annotations.py` |
-| Analyses, extracts, their results, metadata | `sources.py` |
+| Analyses, extracts, their results, schemas, metadata | `sources.py` |
 | Relationships between documents, citations | `links.py` |
 | Conversations, messages, moderation | `discussions.py` |
-| Profiles, agents, folders, reports, notifications | `discovery.py` |
+| Profiles, agents, folders, posters, reports, notifications | `discovery.py` |
 | Label sets: the set of a corpus, and what a public corpus shows | `labels.py` |
 | What a search may return | `retrieval.py` |
 | What can be mentioned | `mentions.py` |
@@ -435,7 +448,7 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    (`BaseOCModel` has it). That gives it creator and public flag. Grants also need the
    two tables next to the model, as in `CorpusUserObjectPermission` and
    `CorpusGroupObjectPermission`. Without them a grant has no effect.
-2. If that is not the rule, add an entry to `POLICIES`. Do not override
+2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule. Do not override
    `visible_to_user` or `user_can`; `tests/architecture/test_policy_ownership.py` fails
    if you do.
 3. Add a row to `build_rows` in `tests/permissioning/test_policies.py`. It checks that

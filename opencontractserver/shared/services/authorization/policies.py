@@ -1,9 +1,10 @@
 """Which rule decides for each model. Every list and every check starts here.
 
 ``visible`` is behind every ``visible_to_user`` and ``can`` behind every
-``user_can``, so the two cannot follow different rules. A model without an entry
-in ``POLICIES`` follows ``standard``: its creator, a grant, or the public flag
-for READ. The others show or belong to something else, which then has a say.
+``user_can``, so the two cannot follow different rules. Every model has its entry
+in ``POLICIES``, and one without is refused. Those listed as ``STANDARD`` follow
+``standard``: their creator, a grant, or the public flag for READ. The others show
+or belong to something else, which then has a say.
 
 An ethical wall overrides all of them (see ``ethical_walls``).
 """
@@ -17,7 +18,8 @@ from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import annotations, discovery, discussions, labels, links, sources
+from . import annotations, corpuses, discovery, discussions, labels, links, sources
+from .roles import is_creator, owned_rows, site_admin
 from .standard import can_access, readable, readable_tree
 
 
@@ -78,6 +80,27 @@ def _agent_change(user, agent, action, **options):
     return can_access(user, agent, action, **options)
 
 
+def _poster_change(user, poster, action, **options):
+    """Whoever made it, and site administrators, while they can read the corpus."""
+    return (is_creator(user, poster) or site_admin(user)) and _is_listed(user, poster)
+
+
+def _badge_change(user, badge, action, **options):
+    """UPDATE on its corpus is enough for anything. Global ones are administered."""
+    if badge.corpus is not None:
+        return badge.corpus.user_can(user, P.UPDATE, **options)
+    return site_admin(user)
+
+
+def _appointment(user, moderator, action, **options):
+    corpora = type(moderator.corpus).objects.filter(pk=moderator.corpus_id)
+    return owned_rows(corpora, user).exists()
+
+
+def _administered(user, row, action, **options):
+    return site_admin(user)
+
+
 def _signed_in(rows, user):
     return rows if user.is_authenticated else rows.none()
 
@@ -97,6 +120,26 @@ STANDARD = Policy(
 _INHERITED = "Takes its rights from its document and its corpus, both of them."
 
 POLICIES: dict[str, Policy] = {
+    **dict.fromkeys(
+        (
+            "analyzer.analyzer",
+            "analyzer.gremlinengine",
+            "annotations.annotationlabel",
+            # Numbers and parser output. No API shows either of them by itself.
+            "annotations.embedding",
+            "annotations.structuralannotationset",
+            # A vote is its voter's own. Everyone else sees the count only.
+            "conversations.conversationvote",
+            "conversations.messagevote",
+            "corpuses.corpusgroup",
+            "corpuses.corpusvote",
+            "documents.document",
+            "documents.ingestionsource",
+            "users.userexport",
+            "users.userimport",
+        ),
+        STANDARD,
+    ),
     "agents.agentactionresult": Policy(
         "Read by whoever can read the corpus and what the run was about.",
         discovery.agent_results,
@@ -156,6 +199,14 @@ POLICIES: dict[str, Policy] = {
         _listed_or(annotations.can_change_row),
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
     ),
+    "badges.badge": Policy(
+        "Its own rights, and READ also needs its corpus. Changing it takes UPDATE on "
+        "that corpus, or a superuser if it has none.",
+        _in_readable_corpus,
+        _listed_or(_badge_change),
+        parents=("corpus",),
+        own_rights=True,
+    ),
     "conversations.chatmessage": Policy(
         "Read by whoever can read the conversation, its author, and by grant. Its "
         "public flag does not count, and a deleted one is closed to everyone.",
@@ -174,6 +225,34 @@ POLICIES: dict[str, Policy] = {
         parents=("chat_with_corpus", "chat_with_document"),
         own_rights=True,
     ),
+    "conversations.corpusmoderator": Policy(
+        "Read by the owner of the corpus and by the moderator. The owner appoints.",
+        discussions.moderators,
+        _listed_or(_appointment),
+        parents=("corpus",),
+    ),
+    "conversations.moderationaction": Policy(
+        "Read by whoever moderates the conversation: its creator, the owner and the "
+        "moderators of what a thread is about, and superusers. Never changed.",
+        discussions.moderation_actions,
+        _listed_or(_nobody),
+        parents=("conversation",),
+    ),
+    "conversations.userreputation": Policy(
+        "Shown with the profile of the person. A score for a corpus also takes READ "
+        "on that corpus. Computed, never changed by hand.",
+        discovery.reputations,
+        _listed_or(_nobody),
+        parents=("corpus",),
+    ),
+    "corpuses.artifact": Policy(
+        "Read with its corpus, whatever its public flag says. Changed by whoever made "
+        "it and by superusers, while they can read the corpus.",
+        discovery.parts_of_a_corpus,
+        _listed_or(_poster_change),
+        parents=("corpus",),
+        own_rights=True,
+    ),
     # The corpus directory survives a failing grant lookup: it then shows less.
     "corpuses.corpus": STANDARD._replace(
         rows=lambda rows, user: rows.filter(readable_tree(rows.model, user)).distinct()
@@ -185,14 +264,26 @@ POLICIES: dict[str, Policy] = {
         parents=("corpus",),
         own_rights=True,
     ),
+    "corpuses.corpusactionexecution": Policy(
+        "Its own rights, and READ also needs the corpus.",
+        _in_readable_corpus,
+        _listed_or(can_access),
+        parents=("corpus",),
+        own_rights=True,
+    ),
     "corpuses.corpusactiontemplate": Policy(
         "A catalog for everyone who is signed in. Changed in the admin site.",
         _signed_in,
         _listed_or(_nobody),
     ),
+    "corpuses.corpuscategory": Policy(
+        "A catalog for everyone. Superusers manage it.",
+        lambda rows, user: rows,
+        _listed_or(_administered),
+    ),
     "corpuses.corpusfolder": Policy(
         "The corpus decides. A folder has no rights of its own.",
-        discovery.corpus_folders,
+        discovery.parts_of_a_corpus,
         _corpus_decides,
         parents=("corpus",),
     ),
@@ -202,11 +293,27 @@ POLICIES: dict[str, Policy] = {
         _listed_or(can_access),
         parents=("document", "analysis", "extract"),
     ),
+    "documents.documentpath": Policy(
+        "Read with its corpus. Where a document was before also needs the document. "
+        "The services that file documents ask for UPDATE on the corpus.",
+        corpuses.filed_documents,
+        _listed_or(_nobody),
+        parents=("corpus", "document"),
+    ),
     "documents.documentrelationship": Policy(
         "Takes its rights from both documents and the corpus, all of them.",
         links.document_links,
         links.can_access_document_link,
         parents=("source_document", "target_document", "corpus"),
+    ),
+    "extracts.column": Policy(
+        "Read with its schema, or, for a metadata field, with the corpus. In an "
+        "extraction schema its own rights open it as well. It changes with the schema "
+        "or the corpus. Only its author deletes a column of an extraction schema.",
+        lambda rows, user: sources.columns(rows, user).distinct(),
+        _listed_or(sources.can_change_column),
+        parents=("fieldset",),
+        own_rights=True,
     ),
     "extracts.datacell": Policy(
         "Its own rights, and READ also needs its document and its extract or "
@@ -219,6 +326,13 @@ POLICIES: dict[str, Policy] = {
     "extracts.extract": Policy(
         "Its own rights, and READ also needs its corpus. Never for visitors.",
         lambda rows, user: _signed_in(_in_readable_corpus(rows, user), user),
+        _listed_or(can_access),
+        parents=("corpus",),
+        own_rights=True,
+    ),
+    "extracts.fieldset": Policy(
+        "Its own rights, and READ on a metadata schema also needs its corpus.",
+        lambda rows, user: sources.fieldsets(rows, user).distinct(),
         _listed_or(can_access),
         parents=("corpus",),
         own_rights=True,
@@ -247,14 +361,15 @@ POLICIES: dict[str, Policy] = {
 
 
 def policy_for(model) -> Policy:
-    """The policy of a model. A model nobody wrote a rule for has none."""
+    """The policy of a model. There is no default for one that nobody decided on."""
     model = model._meta.concrete_model or model
     policy = POLICIES.get(model._meta.label_lower)
-    if policy is not None:
-        return policy
-    if not hasattr(model._default_manager, "visible_to_user"):
-        raise TypeError(f"{model._meta.label} has no access rule.")
-    return STANDARD
+    if policy is None:
+        raise TypeError(
+            f"{model._meta.label} has no access rule. Add it to POLICIES in "
+            "shared/services/authorization/policies.py."
+        )
+    return policy
 
 
 def visible(rows, user):

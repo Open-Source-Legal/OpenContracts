@@ -140,7 +140,7 @@ condition. The expected behaviour of each surface is in
 - **Work that runs without a user.** Ingestion, embedding, analysis and other
   background pipelines read documents as the system. A wall does not stop
   processing; it stops people.
-- **Votes, reputation and moderator roles.** They say nothing about its content.
+- **Votes.** They say nothing about its content.
 - **Feedback on a structural annotation.** Only superusers can leave it, and the
   annotation can be shared by copies of a file in several matters.
 - **Copies made before the wall went up.** Exports, downloaded files,

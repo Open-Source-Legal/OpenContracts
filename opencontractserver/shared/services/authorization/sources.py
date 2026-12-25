@@ -4,7 +4,8 @@ from django.db.models import Q
 
 from opencontractserver.types.enums import PermissionTypes as P
 
-from .standard import authorized, authorized_rows, readable, readable_rows
+from .roles import is_creator
+from .standard import authorized, authorized_rows, can_access, readable, readable_rows
 
 
 def visible_analyses_for(user, action=P.READ):
@@ -50,29 +51,51 @@ def apply_source_privacy_gate(qs, user):
     return qs.filter(source_visible(user))
 
 
-def fieldset_details(user, *, editable=False):
-    """A metadata schema also needs its corpus. Generic edits are for extraction schemas."""
+def fieldsets(rows, user):
+    """Extraction schemas have rights of their own. A metadata schema also needs its corpus."""
+    return source_details(rows.filter(readable(rows.model, user)), user, "corpus")
+
+
+def editable_fieldsets(user):
+    """Extraction schemas that ``user`` may change. A corpus manages its metadata schema."""
     from opencontractserver.extracts.models import Fieldset
 
-    rows = readable_rows(Fieldset, user)
-    if editable:
-        return rows.filter(authorized(Fieldset, user, P.UPDATE), corpus__isnull=True)
-    return source_details(rows, user, "corpus")
+    return readable_rows(Fieldset, user).filter(
+        authorized(Fieldset, user, P.UPDATE), corpus__isnull=True
+    )
 
 
-def cell_columns(user):
-    """An accessible fieldset supplies its columns, but a cell alone cannot."""
+def columns(rows, user):
+    """A schema supplies its columns, and a corpus its metadata fields."""
     from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.extracts.models import Column
+    from opencontractserver.extracts.models import Fieldset
 
-    return Column.objects.filter(
-        Q(fieldset__in=fieldset_details(user))
+    return rows.filter(
+        Q(fieldset__in=fieldsets(Fieldset.objects.all(), user))
         | Q(
             fieldset__corpus__in=readable_rows(Corpus, user),
             is_manual_entry=True,
         )
-        | (Q(fieldset__corpus__isnull=True) & readable(Column, user))
+        | (Q(fieldset__corpus__isnull=True) & readable(rows.model, user))
     )
+
+
+def can_change_column(user, column, action, **options):
+    """A metadata field changes with its corpus, a column of an extract with its schema.
+
+    Deleting the latter deletes its values in every extract, so that is for the
+    author, as long as they may still change the schema.
+    """
+    fieldset = column.fieldset
+    if fieldset.corpus is not None:
+        return fieldset.corpus.user_can(user, action, **options)
+    if action == P.DELETE:
+        return is_creator(user, column) and can_access(
+            user, fieldset, P.UPDATE, **options
+        )
+    if action in (P.CRUD, P.ALL) and not is_creator(user, column):
+        return False
+    return can_access(user, fieldset, action, **options)
 
 
 def extract_details(user, corpus_id=None):

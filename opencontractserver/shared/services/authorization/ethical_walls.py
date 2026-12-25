@@ -140,10 +140,6 @@ _ABOUT_A_MATTER = {
         "corpus": "chat_with_corpus",
         "document": "chat_with_document",
     },
-    "conversations.ModerationAction": {
-        "corpus": "conversation__chat_with_corpus",
-        "document": "conversation__chat_with_document",
-    },
     "corpuses.Artifact": {"corpus": "corpus"},
     "corpuses.CorpusAction": {"corpus": "corpus"},
     "corpuses.CorpusActionExecution": {"corpus": "corpus", "document": "document"},

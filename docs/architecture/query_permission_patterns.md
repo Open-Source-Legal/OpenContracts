@@ -174,11 +174,11 @@ for application code: they power `BaseService.*` and the per-app services.
 
 Neither holds a rule. Both ask the model's policy, so a list and a check cannot
 disagree. `opencontractserver/shared/services/authorization/policies.py` has one
-entry for each model with a rule of its own, in words and in code. All others
-follow `STANDARD`.
+entry for each model that answers for access, in words and in code. A model without
+one raises `TypeError`.
 
-**To add a model:** give it a manager based on `BaseVisibilityManager`. If creator,
-grants and public flag do not describe who may see it, add an entry to `POLICIES`
+**To add a model:** give it a manager based on `BaseVisibilityManager`. Add an entry to
+`POLICIES`, `STANDARD` if creator, grants and public flag describe who may see it,
 and a row to `build_rows` in `tests/permissioning/test_policies.py`, which then
 checks the list against the check for every kind of user. Do not override the two
 methods (`tests/architecture/test_policy_ownership.py`).

@@ -22,6 +22,7 @@ from opencontractserver.shared.fields import NullableJSONField
 from opencontractserver.shared.Managers import DocumentManager
 from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
+from opencontractserver.shared.QuerySets import PermissionedTreeQuerySet
 from opencontractserver.shared.slug_utils import generate_unique_slug, sanitize_slug
 from opencontractserver.shared.utils import calc_oc_file_path
 from opencontractserver.utils.logging import is_sensitive_key
@@ -905,6 +906,7 @@ class DocumentPath(TreeNode, BaseOCModel):
     )
 
     # TreeNode provides: parent (previous state), tree_depth, tree_path, tree_ordering
+    objects = PermissionedTreeQuerySet.as_manager()  # type: ignore[misc]
 
     class Meta:
         constraints = [
