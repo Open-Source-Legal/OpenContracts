@@ -51,6 +51,7 @@ from opencontractserver.types.dicts import (
     OpenContractsAnnotatedDocumentImportType,
 )
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.celery_tasks import discards_archive
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.files import is_plaintext_content
 from opencontractserver.utils.importing import (
@@ -201,6 +202,7 @@ def _publication(user: UserModel, corpus: Corpus) -> tuple[str, bool]:
 
 
 @celery_app.task()
+@discards_archive
 def process_documents_zip(
     temporary_file_handle_id: str | int,
     user_id: int,
@@ -416,9 +418,6 @@ def process_documents_zip(
             "User document limit reached during processing" in error
             for error in results["errors"]
         )
-
-        # Clean up the temporary file
-        temporary_file_handle.delete()
 
         # success=True must reflect both the user-cap state and any per-file
         # processing errors recorded above.  Previously success only tracked
@@ -668,6 +667,7 @@ def _read_sidecar(
 
 
 @celery_app.task()
+@discards_archive
 def import_zip_with_folder_structure(
     temporary_file_handle_id: str | int,
     user_id: int,
@@ -1462,9 +1462,6 @@ def import_zip_with_folder_structure(
                             f"Relationships created: {results['relationships_created']}, "
                             f"skipped: {results['relationships_skipped']}"
                         )
-
-        # Cleanup temporary file
-        temporary_file_handle.delete()
 
         # Determine success.  success=True must reflect that the documents
         # AND their annotations were imported as the caller asked.  Sidecar
