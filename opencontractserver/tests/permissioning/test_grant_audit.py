@@ -500,7 +500,7 @@ class WhoIsConnectedTests(TransactionTestCase):
         self.assertEqual(actors(self.corpus), {"owner"})
 
     def test_mcp_names_the_user_of_the_token(self):
-        from opencontractserver.mcp.server import create_mcp_asgi_app
+        from opencontractserver.mcp import server
 
         thread = Conversation.objects.create(
             title="Terms",
@@ -523,7 +523,7 @@ class WhoIsConnectedTests(TransactionTestCase):
         }
 
         async def post():
-            transport = httpx.ASGITransport(app=create_mcp_asgi_app())
+            transport = httpx.ASGITransport(app=server.create_mcp_asgi_app())
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://localhost"
             ) as client:
@@ -536,7 +536,12 @@ class WhoIsConnectedTests(TransactionTestCase):
                     },
                 )
 
-        response = asyncio.run(post())
+        # A session manager works only in the event loop that it was started in.
+        with (
+            patch.object(server, "session_manager", None),
+            patch.object(server, "lifespan_manager", server.MCPLifespanManager()),
+        ):
+            response = asyncio.run(post())
         self.assertEqual(response.status_code, 200, response.text)
         message = thread.chat_messages.first()
         self.assertIsNotNone(message, response.text)
