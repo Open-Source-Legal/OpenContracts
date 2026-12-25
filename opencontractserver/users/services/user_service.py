@@ -23,7 +23,7 @@ centralization roadmap — see
 docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
-from typing import TYPE_CHECKING, Any, ClassVar, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import Q, QuerySet
@@ -52,13 +52,6 @@ class UserService(BaseService):
     ``BaseService.filter_visible``.
     """
 
-    # Permission codenames that indicate > READ access
-    WRITE_PERMISSION_CODENAMES: ClassVar[list[str]] = [
-        "create_corpus",
-        "update_corpus",
-        "remove_corpus",
-    ]
-
     @classmethod
     def get_visible_users(
         cls,
@@ -82,9 +75,7 @@ class UserService(BaseService):
         """
         from opencontractserver.shared.services.authorization.discovery import profiles
 
-        qs = profiles(
-            requesting_user, corpus_id, include_self, cls.WRITE_PERMISSION_CODENAMES
-        )
+        qs = profiles(requesting_user, corpus_id, include_self)
 
         # Optimize query - only select needed fields for typical use cases
         qs = qs.only(

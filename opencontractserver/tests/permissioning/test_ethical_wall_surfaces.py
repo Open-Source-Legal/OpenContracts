@@ -67,7 +67,6 @@ from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
 )
 from opencontractserver.shared.services.authorization.discussions import (
-    can_read_action,
     moderation_history,
 )
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
@@ -378,7 +377,7 @@ class ModerationTests(EthicalWallCase):
             return (
                 thread.can_moderate(user, "lock"),
                 self.matter.user_can_moderate(user),
-                can_read_action(ModerationAction.objects.get(pk=action.pk), user),
+                action.user_can(user, P.READ),
                 moderation_history(ModerationAction.objects.all(), user)
                 .filter(pk=action.pk)
                 .exists(),
@@ -398,8 +397,8 @@ class ModerationTests(EthicalWallCase):
         orphan = ModerationAction.objects.create(
             action_type="lock_thread", moderator=self.owner, creator=self.owner
         )
-        self.assertTrue(can_read_action(orphan, self.admin))
-        self.assertFalse(can_read_action(orphan, self.owner))
+        self.assertTrue(orphan.user_can(self.admin, P.READ))
+        self.assertFalse(orphan.user_can(self.owner, P.READ))
 
     def test_a_screened_author_cannot_edit_a_message(self):
         message = ChatMessage.objects.create(

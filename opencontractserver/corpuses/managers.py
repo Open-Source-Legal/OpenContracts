@@ -95,13 +95,7 @@ class CorpusActionExecutionQuerySet(models.QuerySet):
 
 class CorpusActionExecutionManager(BaseVisibilityManager):
     """
-    Manager with permission-aware filtering.
-
-    Inherits visible_to_user() from BaseVisibilityManager which provides:
-    - Superusers see everything
-    - Anonymous users see only public objects
-    - Authenticated users see: public, objects they created, or objects with
-      explicit permissions
+    Rows of the execution log. Who sees them is in the policy table.
 
     The custom QuerySet methods are exposed via get_queryset() which returns
     CorpusActionExecutionQuerySet, allowing chaining like:

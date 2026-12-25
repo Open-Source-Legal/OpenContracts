@@ -57,7 +57,6 @@ from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dyna
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.constants.extracts import EXTRACT_LIST_MAX_PAGE_SIZE
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
-from opencontractserver.shared.services.authorization.sources import fieldset_details
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.celery_tasks import get_extract_task_by_name
 from opencontractserver.utils.ids import from_global_id
@@ -457,7 +456,8 @@ def _resolve_Query_compare_extracts(root, info, extract_a_id, extract_b_id):
 
     # Comparisons expose column names and changes to their configuration.
     fields = {extract_a.fieldset_id, extract_b.fieldset_id}
-    if fieldset_details(user).filter(pk__in=fields).count() != len(fields):
+    visible = BaseService.filter_visible(Fieldset, user, request=info.context)
+    if visible.filter(pk__in=fields).count() != len(fields):
         return None
     cells_a = ExtractService.get_extract_datacells(extract_a, user).filter(
         _column_visible=True

@@ -152,6 +152,49 @@ def messages(rows, user):
     return rows.filter(allowed, deleted_at__isnull=True).order_by("created")
 
 
+def moderators(rows, user):
+    """The owner of a corpus sees who moderates it. Others see their own appointment."""
+    from django.db.models import Q
+
+    if not getattr(user, "is_authenticated", False):
+        return rows.none()
+    return rows.filter(
+        Q(corpus__creator=user) | Q(user=user),
+        ethical_walls.scope_fence(user, corpus="corpus"),
+    )
+
+
+def moderation_actions(rows, user):
+    """Read by whoever moderates the conversation, for everything done in it.
+
+    Site administrators also read those whose conversation is gone.
+    """
+    from django.db.models import Q
+
+    from opencontractserver.conversations.models import (
+        ConversationTypeChoices,
+        CorpusModerator,
+    )
+
+    from .roles import site_admin
+
+    if not getattr(user, "is_authenticated", False):
+        return rows.none()
+    rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
+    if site_admin(user):
+        return rows
+    appointed = CorpusModerator.objects.filter(user=user).values("corpus_id")
+    return rows.filter(
+        Q(conversation__creator=user)
+        | Q(conversation__conversation_type=ConversationTypeChoices.THREAD)
+        & (
+            Q(conversation__chat_with_corpus__creator=user)
+            | Q(conversation__chat_with_document__creator=user)
+            | Q(conversation__chat_with_corpus__in=appointed)
+        )
+    )
+
+
 def moderation_history(rows, user):
     """The corpus history covers its threads, for every assigned moderator."""
     from django.db.models import Q
@@ -168,12 +211,3 @@ def moderation_history(rows, user):
         | Q(conversation__chat_with_corpus__moderators__user=user),
         conversation__conversation_type=ConversationTypeChoices.THREAD,
     ).distinct()
-
-
-def can_read_action(action, user):
-    """Individual actions use thread moderation rights. Orphans are admin-only."""
-    from .roles import site_admin
-
-    if action.conversation is None:
-        return site_admin(user)
-    return can_moderate(action.conversation, user)

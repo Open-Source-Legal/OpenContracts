@@ -1,12 +1,13 @@
 """One table for all access policies: does every list agree with every check?
 
-``policies.POLICIES`` holds the rule of each model that does not follow the
-standard one. The rows built here cover all of them, so a new policy without a
-row fails ``test_every_policy_has_a_row``.
+``policies.POLICIES`` holds the rule of each model that answers for access. The rows
+built here cover all of them, so a new policy without a row fails
+``test_every_policy_has_a_row``.
 """
 
 from io import StringIO
 from typing import Any, ClassVar
+from unittest.mock import patch
 
 from django.apps import apps
 from django.contrib.auth import get_user_model
@@ -19,19 +20,26 @@ from walls import barriers
 from walls.shortcuts import assign_perm
 
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
-from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.annotations.models import (
     Annotation,
+    AnnotationLabel,
     CorpusReference,
+    Embedding,
     LabelSet,
     Note,
     Relationship,
+    StructuralAnnotationSet,
 )
 from opencontractserver.badges.models import Badge
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
+    ConversationVote,
+    CorpusModerator,
+    MessageVote,
     ModerationAction,
+    UserReputation,
 )
 from opencontractserver.corpuses.models import (
     Artifact,
@@ -40,13 +48,18 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
     CorpusActionTemplate,
     CorpusActionTrigger,
+    CorpusCategory,
     CorpusFolder,
+    CorpusGroup,
+    CorpusVote,
 )
+from opencontractserver.corpuses.services.artifact_service import ArtifactService
 from opencontractserver.documents.models import (
     Document,
     DocumentAnalysisRow,
     DocumentPath,
     DocumentRelationship,
+    IngestionSource,
 )
 from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
@@ -66,13 +79,25 @@ from opencontractserver.shared.services.authorization.policies import (
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
-from opencontractserver.users.models import UserExport
+from opencontractserver.users.models import UserExport, UserImport
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
 
 ACTIONS = (P.READ, P.CREATE, P.UPDATE, P.DELETE, P.COMMENT, P.CRUD)
+
+# Open to everyone, and to everyone who is signed in.
+FOR_ALL = {"corpuses.corpuscategory"}
+CATALOG = FOR_ALL | {"corpuses.corpusactiontemplate"}
+# Rows of the table below that have nothing to do with its corpus.
+INDEPENDENT = {
+    *CATALOG,
+    *(label for label, policy in POLICIES.items() if policy is STANDARD),
+    "extracts.column",
+    "extracts.fieldset",
+    "users.user",
+} - {"documents.document"}
 
 
 def build_rows(corpus, documents, creator) -> dict[str, Any]:
@@ -112,6 +137,9 @@ def build_rows(corpus, documents, creator) -> dict[str, Any]:
     analyzer = Analyzer.objects.create(
         id=f"task.analyzer.{creator.pk}", task_name=f"tasks.{creator.pk}", **common
     )
+    message = ChatMessage.objects.create(
+        conversation=thread, msg_type="HUMAN", content="x", **common
+    )
     rows = [
         corpus,
         Analysis.objects.create(analyzer=analyzer, analyzed_corpus=corpus, **common),
@@ -134,9 +162,7 @@ def build_rows(corpus, documents, creator) -> dict[str, Any]:
         LabelSet.objects.create(title="Labels", corpus=corpus, **common),
         Note.objects.create(title="Note", document=source, corpus=corpus, **common),
         Relationship.objects.create(document=source, corpus=corpus, **common),
-        ChatMessage.objects.create(
-            conversation=thread, msg_type="HUMAN", content="x", **common
-        ),
+        message,
         CorpusActionTemplate.objects.create(
             name=f"Template {creator.pk}",
             task_instructions="x",
@@ -163,6 +189,60 @@ def build_rows(corpus, documents, creator) -> dict[str, Any]:
         ),
         UserFeedback.objects.create(commented_annotation=annotation, **common),
         ResearchReport.objects.create(corpus=corpus, prompt="x", **common),
+        fieldset,
+        column,
+        Artifact.objects.create(corpus=corpus, template="x", **common),
+        Badge.objects.create(
+            name=f"Closer {creator.pk}",
+            description="x",
+            icon="Trophy",
+            badge_type="CORPUS",
+            corpus=corpus,
+            **common,
+        ),
+        CorpusActionExecution.objects.create(
+            corpus_action=action,
+            corpus=corpus,
+            document=source,
+            action_type="fieldset",
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            queued_at=timezone.now(),
+            **common,
+        ),
+        ModerationAction.objects.create(
+            conversation=thread,
+            action_type="lock_thread",
+            moderator=creator,
+            reason="About the price",
+            **common,
+        ),
+        CorpusModerator.objects.create(
+            corpus=corpus,
+            user=User.objects.create_user(f"moderator-for-{creator.pk}"),
+            permissions=["lock_threads"],
+            **common,
+        ),
+        UserReputation.objects.create(user=creator, corpus=corpus, **common),
+        CorpusCategory.objects.create(name=f"Category {creator.pk}", **common),
+        DocumentPath.objects.get(corpus=corpus, document=source),
+        # What follows the standard rule.
+        source,
+        analyzer,
+        GremlinEngine.objects.create(url="https://example.com", **common),
+        AnnotationLabel.objects.create(text="Label", **common),
+        Embedding.objects.create(annotation=annotation, embedder_path="x", **common),
+        StructuralAnnotationSet.objects.create(
+            content_hash=f"hash-{creator.pk}", is_public=False, **common
+        ),
+        ConversationVote.objects.create(
+            conversation=thread, vote_type="upvote", **common
+        ),
+        MessageVote.objects.create(message=message, vote_type="upvote", **common),
+        CorpusVote.objects.create(corpus=corpus, vote_type="upvote", **common),
+        CorpusGroup.objects.create(title="Group", **common),
+        IngestionSource.objects.create(name=f"Source {creator.pk}", **common),
+        UserExport.objects.create(**common),
+        UserImport.objects.create(**common),
     ]
     return {row._meta.label_lower: row for row in rows}
 
@@ -241,6 +321,16 @@ class PolicyAgreementTests(PolicyCase):
     def test_every_policy_has_a_row(self):
         self.assertEqual(set(self.rows), set(POLICIES))
 
+    def test_every_model_that_answers_for_access_has_a_policy(self):
+        """Fails for a new model until somebody decides who may read it."""
+        models = {
+            model._meta.label_lower
+            for model in apps.get_models(include_auto_created=True)
+            if hasattr(model, "user_can")
+            or hasattr(model._default_manager, "visible_to_user")
+        }
+        self.assertEqual(models, set(POLICIES))
+
     def test_lists_agree_with_checks_in_a_private_corpus(self):
         self.assert_lists_agree_with_checks()
 
@@ -258,9 +348,8 @@ class PolicyAgreementTests(PolicyCase):
             "Conflict", objects=[self.corpus], parties=[self.colleague, self.owner]
         )
         self.assert_lists_agree_with_checks()
-        not_about_the_matter = {"users.user", "corpuses.corpusactiontemplate"}
-        self.assertEqual(self.readable(self.owner, self.rows), not_about_the_matter)
-        for label in set(self.rows) - not_about_the_matter:
+        self.assertEqual(self.readable(self.owner, self.rows), INDEPENDENT)
+        for label in set(self.rows) - INDEPENDENT:
             for action in ACTIONS:
                 with self.subTest(model=label, action=action):
                     self.assertFalse(can(self.owner, self.rows[label], action))
@@ -281,7 +370,7 @@ class PolicyAgreementTests(PolicyCase):
 
     def test_what_a_reader_of_the_corpus_sees(self):
         """Direct and group grants on the corpus open the same rows."""
-        inherited = {
+        inherited = CATALOG | {
             "agents.agentactionresult",
             "agents.agentconfiguration",
             "annotations.annotation",
@@ -290,9 +379,10 @@ class PolicyAgreementTests(PolicyCase):
             "annotations.relationship",
             "conversations.chatmessage",
             "conversations.conversation",
+            "corpuses.artifact",
             "corpuses.corpus",
-            "corpuses.corpusactiontemplate",
             "corpuses.corpusfolder",
+            "documents.documentpath",
             "documents.documentrelationship",
             "feedback.userfeedback",
         }
@@ -302,29 +392,33 @@ class PolicyAgreementTests(PolicyCase):
     def test_a_reader_changes_nothing(self):
         for user in (self.colleague, self.member, self.stranger, self.superuser):
             for label, row in self.rows.items():
+                administers = label in FOR_ALL and user == self.superuser
                 for action in (P.UPDATE, P.DELETE, P.CRUD):
                     with self.subTest(model=label, user=user, action=action):
-                        self.assertFalse(can(user, row, action))
+                        self.assertEqual(can(user, row, action), administers)
 
     def test_outsiders_see_only_the_catalog(self):
-        catalog = {"corpuses.corpusactiontemplate"}
-        self.assertEqual(self.readable(self.stranger, self.rows), catalog)
-        self.assertEqual(self.readable(self.superuser, self.rows), catalog)
-        self.assertEqual(self.readable(AnonymousUser(), self.rows), set())
+        self.assertEqual(self.readable(self.stranger, self.rows), CATALOG)
+        # A superuser also reads what moderators did, everywhere.
+        self.assertEqual(
+            self.readable(self.superuser, self.rows),
+            CATALOG | {"conversations.moderationaction"},
+        )
+        self.assertEqual(self.readable(AnonymousUser(), self.rows), FOR_ALL)
         self.assertEqual(self.readable(None, self.rows), set())
 
     def test_writing_a_row_does_not_keep_the_corpus_open(self):
         """What is left is the person's own writing, and nothing of the corpus."""
         self.assertEqual(
             self.readable(self.former, self.former_rows),
-            {
+            INDEPENDENT
+            | {
                 "annotations.labelset",
                 "annotations.note",
                 "conversations.chatmessage",
                 "conversations.conversation",
-                "corpuses.corpusactiontemplate",
+                "conversations.moderationaction",
                 "feedback.userfeedback",
-                "users.user",
             },
         )
 
@@ -332,7 +426,11 @@ class PolicyAgreementTests(PolicyCase):
         bare = apps.get_model("users", "Installation")
         with self.assertRaises(TypeError):
             visible(bare.objects.all(), self.owner)
-        self.assertIs(policy_for(UserExport), STANDARD)
+        # No default either, for a model that has the methods but no entry.
+        with patch.dict(POLICIES):
+            del POLICIES["users.userexport"]
+            with self.assertRaisesMessage(TypeError, "users.UserExport"):
+                can(self.owner, self.rows["users.userexport"], P.READ)
 
 
 class RemovedDocumentTests(PolicyCase):
@@ -371,9 +469,7 @@ class WallReachTests(PolicyCase):
         "annotations.Embedding": "numbers only",
         "annotations.Note": "its rule asks for the wall",
         "conversations.ConversationVote": "a vote says nothing about the matter",
-        "conversations.CorpusModerator": "a role",
         "conversations.MessageVote": "a vote says nothing about the matter",
-        "conversations.UserReputation": "a number",
         "corpuses.Corpus": "the matter itself",
         "corpuses.CorpusGroup": "its members are filtered one by one",
         "corpuses.CorpusVote": "a vote says nothing about the matter",
@@ -388,7 +484,6 @@ class WallReachTests(PolicyCase):
         super().setUpTestData()
         common = {"creator": cls.owner}
         schema = Fieldset.objects.create(name="Schema", corpus=cls.corpus, **common)
-        action = cls.rows["corpuses.corpusaction"]
         extract = Extract.objects.create(name="Run", fieldset=schema, **common)
         extract.documents.set(cls.documents)
         analysis = Analysis.objects.create(
@@ -401,31 +496,9 @@ class WallReachTests(PolicyCase):
             Column.objects.create(
                 name="Price", fieldset=schema, output_type="str", **common
             ),
-            Artifact.objects.create(corpus=cls.corpus, template="x", **common),
-            Badge.objects.create(
-                name="Closer",
-                description="x",
-                icon="Trophy",
-                badge_type="CORPUS",
-                corpus=cls.corpus,
-                **common,
-            ),
-            ModerationAction.objects.create(
-                conversation=cls.rows["conversations.conversation"],
-                action_type="lock_thread",
-                moderator=cls.owner,
-                reason="About the price",
-                **common,
-            ),
-            CorpusActionExecution.objects.create(
-                corpus_action=action,
-                corpus=cls.corpus,
-                document=cls.documents[0],
-                action_type="fieldset",
-                trigger=CorpusActionTrigger.ADD_DOCUMENT,
-                queued_at=timezone.now(),
-                **common,
-            ),
+            cls.rows["corpuses.artifact"],
+            cls.rows["badges.badge"],
+            cls.rows["corpuses.corpusactionexecution"],
         ]
 
     def assert_closed(self, user, rows, closed=True):
@@ -486,6 +559,221 @@ class WallReachTests(PolicyCase):
         self.assert_closed(self.owner, rows, closed=False)
         barriers.screen("Conflict", objects=[self.corpus], parties=[self.owner])
         self.assert_closed(self.owner, rows)
+
+
+class PartOfACorpusTests(PolicyCase):
+    """Models whose rule used to live next to the API that shows them."""
+
+    editor: ClassVar[Any]
+    schema: ClassVar[Fieldset]
+    field: ClassVar[Column]
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.editor = User.objects.create_user("policy-editor")
+        set_permissions_for_obj_to_user(cls.editor, cls.corpus, [P.READ, P.UPDATE])
+        # A former member made the metadata schema and everything else here.
+        cls.schema = Fieldset.objects.create(
+            name="Schema", corpus=cls.corpus, creator=cls.former
+        )
+        cls.field = Column.objects.create(
+            name="Governing law",
+            fieldset=cls.schema,
+            output_type="str",
+            is_manual_entry=True,
+            creator=cls.former,
+        )
+
+    def assert_allowed(self, row, action, *users):
+        for name, user in {**self.users(), "editor": self.editor}.items():
+            with self.subTest(row=row._meta.label, action=action, user=name):
+                self.assertEqual(can(user, row, action), name in users)
+                if action == P.READ:
+                    listed = type(row).objects.visible_to_user(user)
+                    self.assertEqual(listed.filter(pk=row.pk).exists(), name in users)
+
+    def test_a_metadata_field_is_read_and_changed_with_its_corpus(self):
+        readers = ("owner", "colleague", "member", "editor")
+        self.assert_allowed(self.field, P.READ, *readers)
+        self.assert_allowed(self.field, P.UPDATE, "owner", "editor")
+        self.assert_allowed(self.field, P.DELETE, "owner")
+
+        column = to_global_id("ColumnType", self.field.pk)
+        read = "query { columns { edges { node { id } } } }"
+        rename = """
+            mutation ($id: ID!, $name: String!) {
+                updateMetadataColumn(columnId: $id, name: $name) { ok }
+            }
+        """
+        for user, reads, changes in (
+            (self.former, False, False),
+            (self.colleague, True, False),
+            (self.editor, True, True),
+        ):
+            with self.subTest(user=user.username):
+                shown = execute_as(user, read)["columns"]["edges"]
+                self.assertEqual({"node": {"id": column}} in shown, reads)
+                outcome = execute_as(user, rename, id=column, name="Law")
+                self.assertEqual(outcome["updateMetadataColumn"]["ok"], changes)
+
+    def test_a_group_edits_metadata_fields_through_its_right_on_the_corpus(self):
+        team = Group.objects.get(name="Litigation")
+        assign_perm("update_corpus", team, self.corpus)
+        self.assert_allowed(self.field, P.UPDATE, "owner", "editor", "member")
+
+    def test_a_metadata_schema_closes_with_its_corpus(self):
+        self.assert_allowed(self.schema, P.READ)
+        set_permissions_for_obj_to_user(self.colleague, self.schema, [P.READ])
+        self.assert_allowed(self.schema, P.READ, "colleague")
+
+    def test_a_corpus_shows_its_metadata_fields_and_no_other_columns(self):
+        extracted = Column.objects.create(
+            name="Price", fieldset=self.schema, output_type="str", creator=self.former
+        )
+        self.assert_allowed(extracted, P.READ)
+
+    def test_a_metadata_schema_is_not_changed_as_an_extraction_schema(self):
+        rename = """
+            mutation ($id: ID!) { updateFieldset(id: $id, name: "Mine") { ok } }
+        """
+        for schema, changes in (
+            (self.rows["extracts.fieldset"], True),
+            (self.schema, False),
+        ):
+            set_permissions_for_obj_to_user(self.colleague, schema, [P.READ, P.UPDATE])
+            with self.subTest(corpus=schema.corpus_id):
+                pk = to_global_id("FieldsetType", schema.pk)
+                outcome = execute_as(self.colleague, rename, id=pk)
+                self.assertEqual(outcome["updateFieldset"]["ok"], changes)
+
+    def test_a_column_of_an_extraction_schema_is_deleted_by_its_author(self):
+        fieldset = self.rows["extracts.fieldset"]
+        column = self.rows["extracts.column"]
+        set_permissions_for_obj_to_user(self.colleague, fieldset, [P.CRUD])
+        self.assert_allowed(column, P.READ, "owner", "colleague")
+        self.assert_allowed(column, P.UPDATE, "owner", "colleague")
+        self.assert_allowed(column, P.DELETE, "owner")
+        self.assert_allowed(column, P.CRUD, "owner")
+
+    def test_who_lost_the_extraction_schema_cannot_delete_their_column(self):
+        fieldset = self.rows["extracts.fieldset"]
+        column = Column.objects.create(
+            name="Rent", fieldset=fieldset, output_type="str", creator=self.colleague
+        )
+        self.assert_allowed(column, P.DELETE)
+        set_permissions_for_obj_to_user(self.colleague, fieldset, [P.UPDATE])
+        self.assert_allowed(column, P.DELETE, "colleague")
+
+    def test_a_column_of_an_extraction_schema_can_be_shared_alone(self):
+        column = self.rows["extracts.column"]
+        set_permissions_for_obj_to_user(self.stranger, column, [P.READ])
+        self.assert_allowed(column, P.READ, "owner", "stranger")
+        self.assert_allowed(column.fieldset, P.READ, "owner")
+
+    def test_a_poster_is_read_with_its_corpus(self):
+        poster = self.former_rows["corpuses.artifact"]
+        Artifact.objects.filter(pk=poster.pk).update(is_public=True)
+        poster.refresh_from_db()
+        readers = ("owner", "colleague", "member", "editor")
+        self.assert_allowed(poster, P.READ, *readers)
+        self.assert_allowed(poster, P.UPDATE)
+        set_permissions_for_obj_to_user(self.superuser, self.corpus, [P.READ])
+        self.assert_allowed(poster, P.UPDATE, "superuser")
+        for user in (*self.users().values(), self.editor):
+            with self.subTest(user=user):
+                self.assertEqual(
+                    ArtifactService.get_by_slug(user, poster.slug) is not None,
+                    explain_access(user, poster, P.READ).allowed,
+                )
+                changed = ArtifactService.update_captions(user, poster.slug, title="x")
+                self.assertEqual(
+                    changed is not None, explain_access(user, poster, P.UPDATE).allowed
+                )
+
+    def test_an_execution_closes_with_its_corpus(self):
+        execution = self.former_rows["corpuses.corpusactionexecution"]
+        self.assert_allowed(execution, P.READ)
+        for user in (self.colleague, self.stranger):
+            set_permissions_for_obj_to_user(user, execution, [P.READ])
+        self.assert_allowed(execution, P.READ, "colleague")
+
+    def test_a_public_badge_of_a_private_corpus_stays_with_it(self):
+        badge = self.former_rows["badges.badge"]
+        Badge.objects.filter(pk=badge.pk).update(is_public=True)
+        badge.refresh_from_db()
+        readers = ("owner", "colleague", "member", "editor")
+        self.assert_allowed(badge, P.READ, *readers)
+        self.assert_allowed(badge, P.UPDATE, "owner", "editor")
+        self.assert_allowed(badge, P.DELETE, "owner", "editor")
+
+        everywhere = Badge.objects.create(
+            name="First post",
+            description="x",
+            icon="Trophy",
+            badge_type="GLOBAL",
+            is_public=True,
+            creator=self.owner,
+        )
+        self.assert_allowed(everywhere, P.READ, *self.users(), "editor")
+        self.assert_allowed(everywhere, P.UPDATE, "superuser")
+
+    def test_moderators_and_what_they_did(self):
+        appointment = CorpusModerator.objects.create(
+            corpus=self.corpus,
+            user=self.stranger,
+            permissions=["lock_threads"],
+            creator=self.owner,
+        )
+        self.assert_allowed(appointment, P.READ, "owner", "stranger")
+        self.assert_allowed(appointment, P.UPDATE, "owner")
+        # Whoever recorded an appointment has no say over it.
+        recorded = self.former_rows["conversations.corpusmoderator"]
+        self.assert_allowed(recorded, P.UPDATE, "owner")
+        action = self.former_rows["conversations.moderationaction"]
+        self.assert_allowed(action, P.READ, "owner", "former", "stranger", "superuser")
+        # Moderators without any power left keep the history, one by one as in the list.
+        CorpusModerator.objects.filter(pk=appointment.pk).update(permissions=[])
+        self.assert_allowed(action, P.READ, "owner", "former", "stranger", "superuser")
+        self.assert_allowed(action, P.UPDATE)
+        # Nobody but its owner looks into a chat, whoever moderates the corpus.
+        Conversation.objects.filter(pk=action.conversation_id).update(
+            conversation_type="chat"
+        )
+        action.refresh_from_db()
+        self.assert_allowed(action, P.READ, "former", "superuser")
+
+    def test_a_score_is_shown_with_the_profile_and_the_corpus(self):
+        score = self.rows["conversations.userreputation"]
+        self.assert_allowed(score, P.READ, "owner", "editor")
+        User.objects.filter(pk=self.owner.pk).update(is_profile_public=True)
+        readers = ("owner", "colleague", "member", "editor")
+        self.assert_allowed(score, P.READ, *readers)
+        self.assert_allowed(score, P.UPDATE)
+        overall = UserReputation.objects.create(user=self.owner, creator=self.owner)
+        self.assert_allowed(overall, P.READ, *self.users(), "editor")
+        User.objects.filter(pk=self.owner.pk).update(is_profile_public=False)
+        self.assert_allowed(overall, P.READ, "owner", "editor")
+
+    def test_the_past_of_a_file_takes_its_document_as_well(self):
+        path = self.rows["documents.documentpath"]
+        document = self.documents[0]
+        self.assert_allowed(path, P.READ, "owner", "colleague", "member", "editor")
+        for user in (self.member, self.stranger):
+            set_permissions_for_obj_to_user(user, document, [P.READ])
+        for past in (
+            {"is_deleted": True, "is_current": True},
+            {"is_deleted": False, "is_current": False},
+        ):
+            DocumentPath.objects.filter(pk=path.pk).update(**past)
+            with self.subTest(**past):
+                self.assert_allowed(path, P.READ, "owner", "member")
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_around_one_document_covers_its_path(self):
+        path = self.rows["documents.documentpath"]
+        barriers.screen("Memo", objects=[self.documents[0]], parties=[self.colleague])
+        self.assert_allowed(path, P.READ, "owner", "member", "editor")
 
 
 class FeedbackGrantTests(PolicyCase):

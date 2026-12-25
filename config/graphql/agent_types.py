@@ -729,23 +729,11 @@ class CorpusActionExecutionType(Node):
         )
 
 
-def _executions_in_readable_corpuses(queryset, info):
-    """An execution can be shared on its own, but the API also shows its corpus."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.shared.services.base import BaseService
-
-    return visible_model_queryset(queryset, info).filter(
-        corpus__in=BaseService.filter_visible(
-            Corpus, info.context.user, request=info.context
-        )
-    )
-
-
 register_type(
     "CorpusActionExecutionType",
     CorpusActionExecutionType,
     model=CorpusActionExecution,
-    get_queryset=_executions_in_readable_corpuses,
+    get_queryset=visible_model_queryset,
 )
 
 

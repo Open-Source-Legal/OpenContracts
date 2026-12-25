@@ -339,16 +339,7 @@ def _resolve_UserType_reputation_global(root, info, **kwargs):
     # The leaderboard attaches this to visible profiles only.
     if hasattr(root, "_reputation_global") and root._reputation_global is not None:
         return root._reputation_global
-    if not _can_open_profile(root, info):
-        return 0
-
-    from opencontractserver.conversations.models import UserReputation
-
-    try:
-        rep = UserReputation.objects.get(user=root, corpus__isnull=True)
-        return rep.reputation_score
-    except UserReputation.DoesNotExist:
-        return 0
+    return _score(root, info, None)
 
 
 def _resolve_UserType_reputation_for_corpus(root, info, corpus_id):
@@ -356,27 +347,23 @@ def _resolve_UserType_reputation_for_corpus(root, info, corpus_id):
 
     Port of UserType.resolve_reputation_for_corpus
     """
-    from opencontractserver.conversations.models import UserReputation
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.shared.services.authorization.standard import (
-        readable_rows,
-    )
     from opencontractserver.utils.ids import from_global_id
 
-    if not _can_open_profile(root, info):
-        return 0
-
     try:
-        _, corpus_pk = from_global_id(corpus_id)
-        corpuses = readable_rows(Corpus, info.context.user)
-        rep = UserReputation.objects.get(
-            user=root, corpus__in=corpuses.filter(pk=corpus_pk)
-        )
-        return rep.reputation_score
-    except UserReputation.DoesNotExist:
-        return 0
+        return _score(root, info, from_global_id(corpus_id)[1])
     except Exception:
         return 0
+
+
+def _score(user, info, corpus_pk) -> int:
+    """The score in one corpus, or everywhere. 0 without one the viewer may see."""
+    from opencontractserver.conversations.models import UserReputation
+    from opencontractserver.shared.services.base import BaseService
+
+    scores = BaseService.filter_visible(
+        UserReputation, info.context.user, request=info.context
+    ).filter(user=user, corpus=corpus_pk)
+    return scores.values_list("reputation_score", flat=True).first() or 0
 
 
 def _resolve_UserType_total_messages(root, info, **kwargs):

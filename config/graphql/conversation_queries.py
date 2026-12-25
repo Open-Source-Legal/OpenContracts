@@ -59,7 +59,6 @@ from opencontractserver.conversations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.discussions import (
-    can_read_action,
     moderation_history,
 )
 from opencontractserver.shared.services.base import BaseService
@@ -659,18 +658,7 @@ def _resolve_Query_moderation_action(root, info, id, **kwargs):
     user = info.context.user
     pk = from_global_id(id)[1]
 
-    try:
-        action = ModerationAction.objects.select_related(
-            "conversation",
-            "conversation__chat_with_corpus",
-            "conversation__chat_with_document",
-            "message",
-            "moderator",
-        ).get(pk=pk)
-    except ModerationAction.DoesNotExist:
-        return None
-
-    return action if can_read_action(action, user) else None
+    return BaseService.get_or_none(ModerationAction, pk, user, request=info.context)
 
 
 def q_moderation_action(

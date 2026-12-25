@@ -69,7 +69,6 @@ from opencontractserver.conversations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.users.services import UserService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -706,12 +705,10 @@ def _resolve_Query_corpus_leaderboard(root, info, corpus_id, limit=10):
         # Get top users by reputation for this corpus
         # Prefetch user badges to avoid N+1 queries
         top_reputations = (
-            UserReputation.objects.filter(
-                corpus_id=corpus_pk,
-                user__in=UserService.get_visible_users(
-                    info.context.user, request=info.context
-                ),
+            BaseService.filter_visible(
+                UserReputation, info.context.user, request=info.context
             )
+            .filter(corpus_id=corpus_pk)
             .select_related("user")
             .prefetch_related("user__badges__badge")
             .order_by("-reputation_score")[:limit]
@@ -759,12 +756,10 @@ def _resolve_Query_global_leaderboard(root, info, limit=10):
     # Get top users by global reputation (corpus__isnull=True)
     # Prefetch user badges to avoid N+1 queries when frontend requests userBadges
     top_reputations = (
-        UserReputation.objects.filter(
-            corpus__isnull=True,
-            user__in=UserService.get_visible_users(
-                info.context.user, request=info.context
-            ),
+        BaseService.filter_visible(
+            UserReputation, info.context.user, request=info.context
         )
+        .filter(corpus__isnull=True)
         .select_related("user")
         .prefetch_related("user__badges__badge")
         .order_by("-reputation_score")[:limit]
@@ -995,7 +990,9 @@ def _resolve_Query_leaderboard(
         # Get reputation scores
         from opencontractserver.conversations.models import UserReputation
 
-        rep_query = UserReputation.objects.filter(user__in=users)
+        rep_query = BaseService.filter_visible(
+            UserReputation, info.context.user, request=info.context
+        ).filter(user__in=users)
         if corpus_django_pk:
             rep_query = rep_query.filter(corpus_id=corpus_django_pk)
         else:

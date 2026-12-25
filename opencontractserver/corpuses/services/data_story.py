@@ -21,11 +21,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.extracts.models import Datacell
+from opencontractserver.extracts.models import Datacell, Fieldset
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.sources import (
     extract_details,
-    fieldset_details,
 )
 from opencontractserver.shared.services.base import BaseService
 
@@ -99,7 +98,7 @@ def get_or_create_default_profile_fieldset(creator: Any):
     Returns ``(fieldset, created)``. Safe to call on every setup — a missing
     column is added, an existing one is left untouched.
     """
-    from opencontractserver.extracts.models import Column, Fieldset
+    from opencontractserver.extracts.models import Column
 
     fieldset, created = Fieldset.objects.get_or_create(
         name=DEFAULT_PROFILE_FIELDSET_NAME,
@@ -287,7 +286,7 @@ class CorpusDataStoryService(BaseService):
         profile_extract = (
             extract_details(user, corpus_pk)
             .filter(
-                fieldset__in=fieldset_details(user),
+                fieldset__in=cls.filter_visible(Fieldset, user),
                 fieldset__name=DEFAULT_PROFILE_FIELDSET_NAME,
                 corpus_action__isnull=False,
             )

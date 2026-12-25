@@ -113,7 +113,7 @@ docker compose -f production.yml up
    - `config/graphql/views.py` - HTTP view; per-request auth (JWT/Auth0/API-key) happens in `get_context` via `AUTHENTICATION_BACKENDS` (no per-resolver auth middleware)
 
 2. **Permission System** (CRITICAL - see `docs/permissioning/consolidated_permissioning_guide.md`):
-   - **Which rule decides**: `opencontractserver/shared/services/authorization/policies.py` has one entry for each model with a rule of its own; all others follow creator, grants and public flag. `visible_to_user` and `user_can` both ask it. Change or add a rule there, never by overriding the two methods (`opencontractserver/tests/architecture/test_policy_ownership.py`), and add a row to `build_rows` in `tests/permissioning/test_policies.py`.
+   - **Which rule decides**: `opencontractserver/shared/services/authorization/policies.py` has one entry for each model that answers for access, `STANDARD` (creator, grants and public flag) included; a model without one raises `TypeError`. `visible_to_user` and `user_can` both ask it. Change or add a rule there, never by overriding the two methods (`opencontractserver/tests/architecture/test_policy_ownership.py`), and add a row to `build_rows` in `tests/permissioning/test_policies.py`.
    - **Why someone has access or not**: `python manage.py explain_access <account> <app.Model> <pk> [action]`
    - **Annotations & Relationships**: NO individual permissions - inherited from document + corpus
    - **Documents & Corpuses**: Direct object-level permissions via Django Walls (the `django-walls` package, import name `walls`; the first-party replacement for django-guardian — see `docs/permissioning/django_walls.md`)

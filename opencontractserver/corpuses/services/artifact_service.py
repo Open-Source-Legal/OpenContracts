@@ -18,6 +18,7 @@ from typing import Any
 from opencontractserver.constants.artifacts import _MIN_DATED
 from opencontractserver.corpuses.models import Artifact, Corpus
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 
 @dataclass
@@ -89,14 +90,20 @@ class ArtifactService(BaseService):
         users; a private corpus's artifact stays hidden. Returns ``None`` (the
         resolver maps that to a null field) rather than leaking existence.
         """
-        artifact = (
-            Artifact.objects.filter(slug=slug)
+        return (
+            cls.filter_visible(Artifact, user, request=request)
+            .filter(slug=slug)
             .select_related("corpus", "creator")
             .first()
         )
-        if artifact is None:
-            return None
-        if not cls._corpus_readable(user, artifact.corpus_id, request=request):
+
+    @classmethod
+    def _editable(cls, user: Any, slug: str, *, request: Any = None) -> Artifact | None:
+        """The artifact for ``slug`` iff ``user`` may change it. Hidden looks missing."""
+        artifact = cls.get_by_slug(user, slug, request=request)
+        if artifact is None or cls.require_permission(
+            artifact, user, PermissionTypes.UPDATE, request=request
+        ):
             return None
         return artifact
 
@@ -105,12 +112,11 @@ class ArtifactService(BaseService):
         cls, user: Any, corpus_id: int, *, request: Any = None
     ) -> list[Artifact]:
         """All artifacts of a corpus the caller can read (corpus-as-gate)."""
-        if not cls._corpus_readable(user, corpus_id, request=request):
-            return []
         # ``_artifact_to_type`` dereferences ``corpus`` and ``creator`` on every
         # row, so prefetch both to avoid 2N follow-up queries.
         return list(
-            Artifact.objects.filter(corpus_id=corpus_id)
+            cls.filter_visible(Artifact, user, request=request)
+            .filter(corpus_id=corpus_id)
             .select_related("corpus", "creator")
             .order_by("-created")
         )
@@ -219,17 +225,9 @@ class ArtifactService(BaseService):
         config: dict | None = None,
         request: Any = None,
     ) -> Artifact | None:
-        """Edit an artifact's captions — creator only."""
-        artifact = Artifact.objects.filter(slug=slug).first()
+        """Edit an artifact's captions."""
+        artifact = cls._editable(user, slug, request=request)
         if artifact is None:
-            return None
-        # Corpus-as-gate (mirrors get_by_slug): a known/guessed slug must not let
-        # a user mutate an artifact in a corpus they cannot read (IDOR). Checked
-        # before the creator/UPDATE gate so a private-corpus artifact is
-        # indistinguishable from a nonexistent one.
-        if not cls._corpus_readable(user, artifact.corpus_id, request=request):
-            return None
-        if not cls._can_edit(artifact, user):
             return None
         if title is not None:
             artifact.title = title
@@ -256,7 +254,7 @@ class ArtifactService(BaseService):
         *,
         request: Any = None,
     ) -> Artifact | None:
-        """Persist the rendered poster PNG for ``slug`` — creator/UPDATE only.
+        """Persist the rendered poster PNG for ``slug``, for whoever may change it.
 
         The GraphQL layer routes here rather than touching ``Artifact.objects``
         directly (service-layer invariant), so any future image handling
@@ -270,15 +268,8 @@ class ArtifactService(BaseService):
         """
         from django.core.files.base import ContentFile
 
-        artifact = Artifact.objects.filter(slug=slug).first()
+        artifact = cls._editable(user, slug, request=request)
         if artifact is None:
-            return None
-        # Corpus-as-gate (mirrors get_by_slug / update_captions): the slug alone
-        # must not let a user overwrite the poster image of an artifact in a
-        # corpus they cannot read (IDOR).
-        if not cls._corpus_readable(user, artifact.corpus_id, request=request):
-            return None
-        if not cls._can_edit(artifact, user):
             return None
         # The bytes are persisted as ``<slug>.png`` at a public media URL, so
         # reject anything that isn't actually a PNG (an SVG with embedded
@@ -294,18 +285,3 @@ class ArtifactService(BaseService):
         # the bare saved instance would force an extra SELECT (and raises
         # ``SynchronousOnlyOperation`` in an async context).
         return Artifact.objects.select_related("corpus", "creator").get(pk=artifact.pk)
-
-    @staticmethod
-    def _can_edit(artifact: Artifact, user: Any) -> bool:
-        """Whether ``user`` may mutate ``artifact`` (captions / image).
-
-        ``Artifact`` has no object-permission tables, so object-level
-        ``user_has(... UPDATE ...)`` can only ever return ``True`` for the
-        creator — the same condition checked directly here — making it dead
-        weight that also implied future object-permission grants are possible (they
-        aren't). Edit rights are the creator, plus superusers for admin
-        override.
-        """
-        return artifact.creator_id == getattr(user, "id", None) or bool(
-            getattr(user, "is_superuser", False)
-        )

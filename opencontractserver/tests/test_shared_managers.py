@@ -472,18 +472,16 @@ class PermissionManagerVisibleToUserViaNoteTest(TestCase):
 
 
 class BaseVisibilityManagerAbstractModelGuardTest(TestCase):
-    """``BaseVisibilityManager.visible_to_user`` raises ``RuntimeError`` when
-    invoked on a manager whose ``Options.model_name`` is None — the
-    Django-level invariant that signals an abstract model.  The guard is
-    explicit (not ``assert``) so it survives ``python -O``.
+    """An abstract model has no access rule, so asking for one is an error.
 
-    The check sits *outside* the broad ``except (ImportError, Exception)``
-    inside ``visible_to_user`` so that the abstract-model bug surfaces
-    instead of silently degrading into a creator/public fallback.
+    It must surface instead of silently degrading into a creator/public fallback.
     """
 
-    def test_runtime_error_guard_propagates_for_abstract_models(self) -> None:
+    def test_an_abstract_model_is_refused(self) -> None:
         from opencontractserver.annotations.models import Embedding
+        from opencontractserver.shared.services.authorization.standard import (
+            grant_table,
+        )
 
         authenticated_user = User.objects.create_user(
             username="abs_guard_user",
@@ -498,7 +496,7 @@ class BaseVisibilityManagerAbstractModelGuardTest(TestCase):
         # ``--dist loadscope``, classes run on isolated workers, so this
         # patch never overlaps with parallel ``Embedding`` queries.
         with patch.object(Embedding._meta, "model_name", None):
-            with self.assertRaisesRegex(
-                RuntimeError, "Concrete manager invoked on abstract model"
-            ):
+            with self.assertRaisesRegex(TypeError, "has no access rule"):
                 list(Embedding.objects.visible_to_user(user=authenticated_user))
+            with self.assertRaisesRegex(RuntimeError, "on abstract model"):
+                grant_table(Embedding)

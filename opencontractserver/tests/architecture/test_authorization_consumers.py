@@ -17,10 +17,7 @@ from opencontractserver.shared.architecture_audit import (
 # ``BaseService.get_or_none``, ``roles.owned_rows`` or a named policy.
 CHECKED_AFTER_LOOKUP = {
     "config/graphql/badge_mutations.py": {"UserBadge by id": 1},
-    "config/graphql/conversation_queries.py": {
-        "Corpus by id": 1,
-        "ModerationAction by id": 1,
-    },
+    "config/graphql/conversation_queries.py": {"Corpus by id": 1},
     "config/graphql/corpus_folder_mutations.py": {"CorpusFolder by id": 3},
     "config/graphql/corpus_mutations.py": {"Corpus by id": 1},
     "config/graphql/extract_mutations.py": {"Document by id": 2},

@@ -694,21 +694,24 @@ class CorpusActionExecutionPermissionsTestCase(TestCase):
 
         - The private execution created by a stranger (owner) is NOT visible.
         - The public execution IS visible.
-        - Granting the superuser READ on the private corpus does NOT by itself
-          surface the execution (visibility is creator/public/explicit-grant on
-          the execution row), but an explicit READ grant on the execution does.
+        - Neither READ on the private corpus nor READ on the execution surfaces it
+          by itself. Together they do.
         """
         # No grants → the superuser sees only the public execution.
         result = list(CorpusActionExecution.objects.visible_to_user(self.superuser))
         self.assertNotIn(self.private_exec, result)
         self.assertIn(self.public_exec, result)
 
-        # Positive case: an explicit guardian READ grant on the private
-        # execution makes it visible — exactly like any normal user would
-        # gain access via a grant.
-        set_permissions_for_obj_to_user(
-            self.superuser, self.private_exec, [PermissionTypes.READ]
-        )
+        # Positive case: grants on the private execution and on its corpus make
+        # it visible — exactly like any normal user would gain access via a grant.
+        for shared in (self.private_exec, self.private_corpus):
+            self.assertNotIn(
+                self.private_exec,
+                CorpusActionExecution.objects.visible_to_user(self.superuser),
+            )
+            set_permissions_for_obj_to_user(
+                self.superuser, shared, [PermissionTypes.READ]
+            )
         result_after_grant = list(
             CorpusActionExecution.objects.visible_to_user(self.superuser)
         )
@@ -812,6 +815,8 @@ class CorpusActionExecutionGroupVisibilityTest(TestCase):
             creator=self.owner,
         )
         assign_perm("read_corpusactionexecution", self.group, self.group_exec)
+        # An execution also takes READ on its corpus.
+        assign_perm("read_corpus", self.group, self.corpus)
 
         # Control: a private execution not shared with the group at all.
         self.unshared_exec = CorpusActionExecution.objects.create(
