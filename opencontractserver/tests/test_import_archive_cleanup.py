@@ -247,7 +247,7 @@ class ArchiveCleanupTests(TransactionTestCase):
         pk = handle.pk
         with self.assertRaises(ZeroDivisionError), transaction.atomic():
             handle.delete()
-            1 / 0
+            raise ZeroDivisionError
         handle.pk = pk
         self.assert_kept(handle)
 
