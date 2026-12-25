@@ -120,7 +120,8 @@ both times the server died is marked failed instead) and missing embeddings are
 computed. Research runs that had not begun are queued again; the periodic
 `reap_stalled_research` resumes the others. Extracts, analyses, corpus actions
 and exports are marked failed, to be started again by hand, because they may
-call a paid model. ZIP and corpus imports are not resumed: upload the file again.
+call a paid model. ZIP and corpus imports are not resumed, and their
+uploaded archives are deleted: upload the file again.
 
 A lock file keeps a second server off the same data directory
 (`lite/instance.py`). `run_lite --stop-with-stdin` stops the server when its
