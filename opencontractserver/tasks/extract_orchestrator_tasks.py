@@ -161,7 +161,7 @@ def run_extract(extract_id: Optional[str | int], user_id: str | int):
         return
 
     if (
-        not BaseService.user_has(extract, requesting_user, PermissionTypes.UPDATE)
+        BaseService.require_permission(extract, requesting_user, PermissionTypes.UPDATE)
         or not extract_details(requesting_user)
         .filter(
             pk=extract.pk,

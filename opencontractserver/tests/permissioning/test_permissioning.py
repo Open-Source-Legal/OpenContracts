@@ -899,8 +899,8 @@ class SetPermissionsIsNewTests(TestCase):
     """Tests for the ``is_new=True`` fast path on ``set_permissions_for_obj_to_user``.
 
     Freshly-created objects have no prior guardian permissions to clear,
-    so the upfront ``remove_perm`` sweep (7 DB ops per call) is dead
-    work. ``is_new=True`` lets ingest-style call sites skip it. The
+    so looking for them is dead work. ``is_new=True`` lets ingest-style call
+    sites skip it. The
     default behaviour (full replace) must remain unchanged for
     non-creation paths like sharing flows or permission updates.
     """
@@ -919,15 +919,14 @@ class SetPermissionsIsNewTests(TestCase):
         owner = User.objects.create_user(username="grant_owner")
         corpus = Corpus.objects.create(title="Shared", creator=owner)
         set_permissions_for_obj_to_user(self.user, corpus, [PermissionTypes.CRUD])
-        remove = permissioning.remove_perm
+        remove = permissioning.remove_perms
 
-        def fail_midway(name, user, instance):
-            if name == "corpuses.update_corpus":
-                raise RuntimeError("removal failed")
-            return remove(name, user, instance)
+        def fail_midway(names, user, instance):
+            remove(names, user, instance)
+            raise RuntimeError("removal failed")
 
         with (
-            patch.object(permissioning, "remove_perm", fail_midway),
+            patch.object(permissioning, "remove_perms", fail_midway),
             self.assertRaisesRegex(RuntimeError, "removal failed"),
         ):
             set_permissions_for_obj_to_user(
@@ -939,13 +938,15 @@ class SetPermissionsIsNewTests(TestCase):
 
     def test_is_new_skips_remove_perm_calls(self):
         """When called with ``is_new=True`` on a fresh object, the function
-        must NOT issue any ``remove_perm`` calls.
+        must NOT issue any ``remove_perms`` calls.
         """
         from unittest.mock import patch
 
         new_corpus = Corpus.objects.create(title="brand new", creator=self.user)
 
-        with patch("opencontractserver.utils.permissioning.remove_perm") as mock_remove:
+        with patch(
+            "opencontractserver.utils.permissioning.remove_perms"
+        ) as mock_remove:
             set_permissions_for_obj_to_user(
                 self.user, new_corpus, [PermissionTypes.ALL], is_new=True
             )
@@ -953,7 +954,7 @@ class SetPermissionsIsNewTests(TestCase):
         self.assertEqual(
             mock_remove.call_count,
             0,
-            "is_new=True must skip the remove_perm sweep entirely",
+            "is_new=True must not look for grants to remove",
         )
 
     def test_is_new_still_grants_requested_perms(self):

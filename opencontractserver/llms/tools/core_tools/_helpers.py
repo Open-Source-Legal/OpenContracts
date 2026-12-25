@@ -133,7 +133,7 @@ def label_for_new_annotations(
     """
     from opencontractserver.corpuses.services.labels import CorpusLabelService
 
-    if not BaseService.user_has(corpus, user_id, PermissionTypes.CREATE):
+    if BaseService.require_permission(corpus, user_id, PermissionTypes.CREATE):
         raise PermissionError(
             f"User {user_id} lacks CREATE permission on Corpus {corpus.pk}"
         )

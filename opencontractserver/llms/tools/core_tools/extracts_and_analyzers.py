@@ -367,7 +367,7 @@ def start_extract(
     if corpus is None:
         raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
 
-    if not BaseService.user_has(corpus, user, PermissionTypes.UPDATE):
+    if BaseService.require_permission(corpus, user, PermissionTypes.UPDATE):
         raise PermissionError(
             f"User {user_id} lacks UPDATE permission on corpus {corpus_id}."
         )
@@ -610,7 +610,7 @@ def start_analysis(
     if corpus is None:
         raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
 
-    if not BaseService.user_has(corpus, user, PermissionTypes.UPDATE):
+    if BaseService.require_permission(corpus, user, PermissionTypes.UPDATE):
         raise PermissionError(
             f"User {user_id} lacks UPDATE permission on corpus {corpus_id}."
         )

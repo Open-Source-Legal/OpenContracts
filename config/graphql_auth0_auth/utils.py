@@ -12,6 +12,7 @@ from django.utils.translation import gettext as _
 
 from config.graphql_auth0_auth.settings import auth0_settings
 from config.jwt_auth import exceptions
+from opencontractserver.shared.audit_actor import acting_as
 
 logger = logging.getLogger(__name__)
 
@@ -266,9 +267,11 @@ def get_auth0_user_from_token(remote_username):
             remote_username,
         )
         try:
-            user, created = UserModel._default_manager.get_or_create(
-                **{UserModel.USERNAME_FIELD: remote_username}
-            )
+            # Nobody is signed in while a new account gets its personal corpus.
+            with acting_as(None):
+                user, created = UserModel._default_manager.get_or_create(
+                    **{UserModel.USERNAME_FIELD: remote_username}
+                )
             logger.debug("get_auth0_user_from_token() - user created: %s", created)
             logger.debug(
                 "get_auth0_user_from_token() - user: %s, id: %s",

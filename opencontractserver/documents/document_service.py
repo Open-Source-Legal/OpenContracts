@@ -28,6 +28,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_TYPE
 from opencontractserver.pipeline.registry import get_allowed_mime_types
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -404,7 +405,9 @@ class DocumentService:
         """
         # Single centralised PERMISSION check — encapsulates superuser / creator /
         # object-permission rules and participates in the request-scoped permission cache.
-        if not document.user_can(user, PermissionTypes.PERMISSION, request=request):
+        if BaseService.require_permission(
+            document, user, PermissionTypes.PERMISSION, request=request
+        ):
             return (
                 False,
                 "Permission denied: Cannot modify permissions for this document",

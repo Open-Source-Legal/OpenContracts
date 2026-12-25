@@ -426,7 +426,7 @@ def list_document_images_with_permission(
     """
     try:
         document = Document.objects.get(pk=document_id)
-        if not BaseService.user_has(document, user, PermissionTypes.READ):
+        if BaseService.require_permission(document, user, PermissionTypes.READ):
             logger.warning(f"User {user} lacks permission for document {document_id}")
             return []
         return list_document_images(document_id, page_index)
@@ -457,7 +457,7 @@ def get_document_image_with_permission(
     """
     try:
         document = Document.objects.get(pk=document_id)
-        if not BaseService.user_has(document, user, PermissionTypes.READ):
+        if BaseService.require_permission(document, user, PermissionTypes.READ):
             logger.warning(f"User {user} lacks permission for document {document_id}")
             return None
         return get_document_image(document_id, page_index, token_index)

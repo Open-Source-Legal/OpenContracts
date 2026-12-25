@@ -16,6 +16,7 @@ from opencontractserver.constants.permissioning import (
     INSTANCE_PERMS_CACHE_ATTR,
     MODEL_PERMS_CACHE_ATTR,
 )
+from opencontractserver.shared.audit_actor import naming_the_actor
 
 _Collector = TypeVar("_Collector", bound=Callable[..., set[str]])
 
@@ -293,11 +294,12 @@ def invalidate_permission_grants(instance, user_id, *, request=None):
 def permission_grant_change(instance, user_id=None, *, groups=False, request=None):
     """Commit a caller-authorized grant change and its invalidation together.
 
+    The audit trail names the person behind the request or task as its author.
     Group edits expire permission snapshots for this database without
     enumerating members. Actor/public/creator policy stays with the caller.
     """
     using = getattr(getattr(instance, "_state", None), "db", None)
-    with transaction.atomic(using):
+    with transaction.atomic(using), naming_the_actor():
         yield
         if groups:
             invalidate_actor_grants((None,), using=using)

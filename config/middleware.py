@@ -17,6 +17,7 @@ import secrets
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
+from opencontractserver.shared.audit_actor import acting_for
 from opencontractserver.shared.request_memo import answering
 
 
@@ -35,13 +36,17 @@ def validate_csp_domain(domain):
 
 
 class CurrentRequestMiddleware:
-    """Lets access checks remember things for this request (``request_memo``)."""
+    """Tells code that nobody hands the request which one is being answered.
+
+    Access checks remember things for it (``request_memo``), and the audit trail names
+    its user as the author of a change of rights.
+    """
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        with answering(request):
+        with answering(request), acting_for(request):
             return self.get_response(request)
 
 

@@ -43,6 +43,7 @@ from config.websocket.middleware import (
     verified_token_expiry,
 )
 from opencontractserver.constants.auth import WS_AUTH_REFRESH_GRACE_SECONDS
+from opencontractserver.shared.audit_actor import acting_as
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +148,8 @@ class AuthHandshakeMixin:
                 allow_recent=message["type"] == "agent_stream_token"
             ):
                 return
-        await super().dispatch(message)  # type: ignore[misc]
+        with acting_as(self.current_user):
+            await super().dispatch(message)  # type: ignore[misc]
 
     async def ensure_authorized(self, *, allow_recent: bool = False) -> bool:
         """Fail closed on expiry, deactivation, or resource revocation."""

@@ -548,7 +548,9 @@ class CorpusDocumentService(BaseService):
         # Single centralised READ check on the source document — encapsulates
         # superuser / creator / is_public / object-permission rules and participates in
         # the request-scoped permission cache.
-        if not document.user_can(user, PermissionTypes.READ, request=request):
+        if cls.require_permission(
+            document, user, PermissionTypes.READ, request=request
+        ):
             return (
                 None,
                 "",

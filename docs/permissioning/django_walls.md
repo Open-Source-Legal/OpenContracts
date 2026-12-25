@@ -95,7 +95,7 @@ shared by both libraries.
 | `ANONYMOUS_USER_NAME` | `"Anonymous"` | Unchanged. |
 | `WALLS_ENFORCE_WALLS` | `False` (env) | Ethical walls. See [`ethical_walls.md`](ethical_walls.md). |
 | `WALLS_SUPERUSER_BYPASSES_WALLS` | `False` (env) | Whether walls bind superusers. |
-| `WALLS_AUDIT_GRANTS` | `False` (env) | Record every grant and revocation in `walls.AuditEvent`. |
+| `WALLS_AUDIT_GRANTS` | `True` (env) | Record every grant and revocation in `walls.AuditEvent`. |
 
 ## Performance
 
