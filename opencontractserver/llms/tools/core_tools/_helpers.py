@@ -57,15 +57,6 @@ def get_user_or_none(user_id: int | None):
         return None
 
 
-async def aget_user_or_none(user_id: int | None):
-    """Async :func:`get_user_or_none`, on the caller's own database connection."""
-    from django.contrib.auth import get_user_model
-
-    if user_id is None:
-        return None
-    return await get_user_model().objects.filter(pk=user_id).afirst()
-
-
 def require_user(user_id: int | None, caller: str):
     """Resolve ``user_id`` to a ``User`` or raise ``PermissionError``.
 

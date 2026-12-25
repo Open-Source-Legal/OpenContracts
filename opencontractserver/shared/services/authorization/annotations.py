@@ -4,7 +4,6 @@ from typing import NamedTuple
 
 from django.db import transaction
 from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, When
-from walls import barriers
 
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
@@ -349,7 +348,10 @@ def repairable(user, action) -> Q:
 def repairs_structure(user, row, action, *, request=None) -> bool:
     if not (row.structural and user.is_superuser):
         return False
-    if not barriers.enforced_for(user):
+    parents = (type(row)._meta.get_field(name) for name in _PARENTS)
+    if not any(
+        ethical_walls.applies(user, parent.related_model, action) for parent in parents
+    ):
         return True
     memo = request_memo(request, "structure to repair")
     place = (row.document_id, row.corpus_id, row.structural_set_id)

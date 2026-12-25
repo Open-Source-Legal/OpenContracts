@@ -9,6 +9,7 @@ from django.contrib.auth import get_user_model
 from django.db import connection, transaction
 from django.test import SimpleTestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
+from walls import barriers
 
 from config.websocket.consumers.notification_updates import (
     get_notification_channel_group,
@@ -257,6 +258,14 @@ class AgentSocketRecheckTests(TransactionTestCase):
         for query in queries:
             self.assertNotIn("RECURSIVE", query["sql"])
             self.assertRegex(query["sql"], r"^SELECT (DISTINCT )?1 AS")
+
+    def test_walls_add_one_small_query(self):
+        with self.settings(WALLS_ENFORCE_WALLS=True):
+            with CaptureQueriesContext(connection) as queries:
+                self.assertTrue(self.check(self.reader))
+            self.assertEqual(len(queries), 4)
+            barriers.screen("S", parties=[self.reader], objects=[self.corpus])
+            self.assertFalse(self.check(self.reader))
 
     def test_connecting_does_not_load_the_annotations_of_the_document(self):
         consumer = UnifiedAgentConsumer()

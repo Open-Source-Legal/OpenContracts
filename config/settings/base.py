@@ -321,9 +321,8 @@ LOGIN_URL = "account_login"
 # See https://github.com/Open-Source-Legal/Django-Walls#readme. Auto-prefetch loads a user's grants one model at a time.
 WALLS_AUTO_PREFETCH = True
 ANONYMOUS_USER_NAME = "Anonymous"
-# Ethical walls (information barriers). Off by default: when on, every
-# permission query carries the wall predicate and single-object checks cost one
-# extra query. See docs/permissioning/ethical_walls.md before enabling.
+# Ethical walls (information barriers). Off by default. What they cost when on is
+# in docs/permissioning/ethical_walls.md. Read it before enabling them.
 WALLS_ENFORCE_WALLS = env.bool("WALLS_ENFORCE_WALLS", default=False)
 # Walls bind superusers too unless this is set.
 WALLS_SUPERUSER_BYPASSES_WALLS = env.bool(
@@ -366,6 +365,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "config.middleware.CurrentRequestMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.common.BrokenLinkEmailsMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
