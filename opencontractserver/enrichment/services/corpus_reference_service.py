@@ -35,20 +35,19 @@ class CorpusReferenceService(BaseService):
         """Restrict each reference to an active source path in its own corpus.
 
         Structural sources belong to a shared set rather than a document FK.
-        EXISTS avoids duplicates when a document has more than one path.
+        EXISTS avoids duplicates when a document has more than one path. There are
+        two, because one with an OR reads every path of the corpus for each citation.
         """
         paths = DocumentPath.objects.filter(
-            Q(document_id=OuterRef("source_annotation__document_id"))
-            | Q(
-                document__structural_annotation_set_id=OuterRef(
-                    "source_annotation__structural_set_id"
-                )
-            ),
-            corpus_id=OuterRef("corpus_id"),
-            is_current=True,
-            is_deleted=False,
+            corpus_id=OuterRef("corpus_id"), is_current=True, is_deleted=False
         )
-        return queryset.filter(Exists(paths))
+        own = paths.filter(document_id=OuterRef("source_annotation__document_id"))
+        shared = paths.filter(
+            document__structural_annotation_set_id=OuterRef(
+                "source_annotation__structural_set_id"
+            )
+        )
+        return queryset.filter(Exists(own) | Exists(shared))
 
     @classmethod
     def current_target(cls, reference, user, *, request=None):
@@ -128,6 +127,17 @@ class CorpusReferenceService(BaseService):
         qs = citations_by_source(CorpusReference.objects.all(), user)
         return qs if include_historical else cls.current_sources(qs)
 
+    @staticmethod
+    def readable(rows, user):
+        """Those of ``rows`` that :meth:`for_user` would return, history included."""
+        return citations(rows, user).select_related(
+            "source_annotation",
+            "target_document",
+            "target_corpus",
+            "target_annotation",
+            "corpus",
+        )
+
     @classmethod
     def for_user(cls, user, *, include_historical=False):
         """Return only references whose exposed graph is visible to ``user``.
@@ -145,13 +155,7 @@ class CorpusReferenceService(BaseService):
         themselves should use :meth:`visible_to_user_by_source` instead so those
         references are not dropped before they can be degraded.
         """
-        qs = citations(CorpusReference.objects.all(), user).select_related(
-            "source_annotation",
-            "target_document",
-            "target_corpus",
-            "target_annotation",
-            "corpus",
-        )
+        qs = cls.readable(CorpusReference.objects.all(), user)
         return qs if include_historical else cls.current_sources(qs)
 
     @classmethod
@@ -163,16 +167,18 @@ class CorpusReferenceService(BaseService):
     @classmethod
     def for_document(cls, user, document, corpus_id, *, include_historical=False):
         """Outbound citations in this corpus plus inbound citations to this tree."""
+        rows = CorpusReference.objects.order_by().values("pk")
+        outbound = rows.filter(
+            corpus_id=corpus_id, source_annotation__document=document
+        )
+        inbound = rows.filter(
+            Q(target_corpus_id=corpus_id) | Q(corpus_id=corpus_id),
+            target_document__version_tree_id=document.version_tree_id,
+        )
+        # Two queries that each use an index, so that access is checked for these
+        # citations only.
         return cls.for_user(user, include_historical=include_historical).filter(
-            Q(corpus_id=corpus_id, source_annotation__document=document)
-            | Q(
-                target_document__version_tree_id=document.version_tree_id,
-                target_corpus_id=corpus_id,
-            )
-            | Q(
-                corpus_id=corpus_id,
-                target_document__version_tree_id=document.version_tree_id,
-            )
+            pk__in=outbound.union(inbound)
         )
 
     @classmethod

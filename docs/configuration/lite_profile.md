@@ -235,7 +235,7 @@ these:
   queries, and two modules that drive a real `run_lite` process:
   `test_server_smoke.py` uploads, searches and receives a WebSocket push;
   `test_restart.py` kills the server in the middle of its work.
-- The `Lite Profile` workflow runs those plus the main suite's search modules
-  on SQLite: `pytest --ds=config.settings.lite ...`. Tests that cannot pass
+- The `Lite Profile` workflow runs those plus the main suite's search and
+  citation tests on SQLite: `pytest --ds=config.settings.lite ...`. Tests that cannot pass
   there are listed in `tests/lite/postgres_only.py`.
 - Manual check: [`docs/test_scripts/lite_profile_smoke.md`](../test_scripts/lite_profile_smoke.md).
