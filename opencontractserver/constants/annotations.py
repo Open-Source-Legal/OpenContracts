@@ -15,6 +15,10 @@ MANUAL_ANNOTATION_SENTINEL = "~~MANUAL~~"
 # ``opencontractserver/utils/annotation_anchoring.py::_anchor_text``.
 SPAN_NO_PAGE = 0
 
+# Color of an ``AnnotationLabel`` created without one, and the stand-in for a
+# stored color that cannot be read (``utils/files.py::convert_hex_to_rgb_tuple``).
+DEFAULT_LABEL_COLOR = "#05313d"
+
 # --------------------------------------------------------------------------- #
 # Built-in annotation label names (OC_ namespace)                             #
 # --------------------------------------------------------------------------- #

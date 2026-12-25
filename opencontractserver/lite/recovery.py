@@ -23,7 +23,11 @@ from opencontractserver.constants.document_processing import (
     EMBEDDING_BATCH_SIZE,
     STUCK_DOCUMENT_SWEEP_ERROR_PREFIX,
 )
-from opencontractserver.corpuses.models import Corpus, CorpusActionExecution
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusActionExecution,
+    TemporaryFileHandle,
+)
 from opencontractserver.documents.models import (
     Document,
     DocumentProcessingStatus,
@@ -63,6 +67,7 @@ INTERRUPTED_DOCUMENT_ERROR = (
 def recover_interrupted_work() -> None:
     """Restart what can be restarted; report the rest as failed."""
     _fail_interrupted_jobs()
+    _discard_uploaded_archives()
     _resume_documents()
     _queue_waiting_research()
     _queue_missing_embeddings()
@@ -121,6 +126,16 @@ def _fail_interrupted_jobs() -> None:
     for kind, count in closed.items():
         if count:
             logger.warning("Closed %s interrupted %s", count, kind)
+
+
+def _discard_uploaded_archives() -> None:
+    """Delete the archives of ZIP and corpus imports that did not end.
+
+    Their tasks are gone and are not queued again, because part of the documents may
+    already be there.
+    """
+    for archive in TemporaryFileHandle.objects.all():
+        archive.delete()
 
 
 def _resume_documents() -> None:

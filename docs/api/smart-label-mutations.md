@@ -109,6 +109,7 @@ mutation {
 
 ### Search Logic
 - Case-insensitive partial matching
+- With `createIfNotFound`, spaces around `searchTerm` are ignored
 - Searches within existing labels in the corpus's labelset
 - Returns all matching labels
 
@@ -133,8 +134,13 @@ mutation {
 | Error | Message | Cause |
 |-------|---------|-------|
 | Permission Denied | "You don't have permission to update this corpus" | User lacks UPDATE permission |
-| Not Found | "Corpus not found" | Invalid corpus ID |
-| Invalid State | "Cannot create label: corpus has no labelset..." | Labelset required but not creatable |
+| Not Found | "Corpus not found or permission denied." | Invalid corpus ID, or no access to the corpus |
+| Invalid Value | "Mutation failed due to error: text: Ensure this field has no more than 128 characters." | `createIfNotFound` is true and no label can have these values |
+
+Every mutation that saves a label refuses the same values: a blank text, a text or icon
+of more than 128 characters, an unknown label type, and a color that is not a hex code.
+`LabelInputSerializer` (`config/graphql/annotation_serializers.py`) has the rules. Imports
+and parsers do not use it, because their labels can have named colors such as "grey".
 
 ## Best Practices
 

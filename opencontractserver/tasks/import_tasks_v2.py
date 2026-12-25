@@ -56,6 +56,7 @@ from opencontractserver.types.dicts import (
     OpenContractsRelationshipPythonType,
 )
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.celery_tasks import discards_archive
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.import_v2 import (
     import_agent_config,
@@ -376,6 +377,7 @@ def import_corpus_v2_from_bytes(
 
 
 @celery_app.task()
+@discards_archive
 def import_corpus_v2(
     temporary_file_handle_id: str | int,
     user_id: int,
