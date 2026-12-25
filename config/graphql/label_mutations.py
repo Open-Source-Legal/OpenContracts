@@ -34,6 +34,7 @@ from typing import Annotated
 import strawberry
 from django.conf import settings
 from django.core.files.base import ContentFile
+from rest_framework.serializers import ValidationError
 
 from config.graphql._util import strip_unset
 from config.graphql.annotation_serializers import AnnotationLabelSerializer
@@ -42,6 +43,7 @@ from config.graphql.core.mutations import (
     _drf_mutation_body,
     drf_deletion,
     drf_mutation,
+    format_validation_error,
 )
 from config.graphql.core.relay import (
     register_type,
@@ -303,6 +305,28 @@ def m_delete_labelset(
     )
 
 
+def _create_label(
+    user, text: str | None = None, **optional: str | None
+) -> tuple[AnnotationLabel | None, str]:
+    """Create a label of the user's own, or say why it cannot be created.
+
+    An optional value that is empty takes the model's default. The text has to be
+    given: its default ("Text Label") would hide that it is missing.
+    """
+    if not (text and text.strip()):
+        return None, "Label text is required and cannot be blank."
+    values = {"text": text, **{name: v for name, v in optional.items() if v}}
+    color_is_valid, color_error = validate_color(values.get("color"))
+    if not color_is_valid:
+        return None, color_error or ""
+    serializer = AnnotationLabelSerializer(data={**values, "creator_id": user.id})
+    try:
+        serializer.is_valid(raise_exception=True)
+    except ValidationError as error:
+        return None, format_validation_error(error)
+    return serializer.save(), ""
+
+
 def m_create_annotation_label(
     info: strawberry.Info,
     color: Annotated[str | None, strawberry.argument(name="color")] = strawberry.UNSET,
@@ -313,25 +337,26 @@ def m_create_annotation_label(
     text: Annotated[str | None, strawberry.argument(name="text")] = strawberry.UNSET,
     type: Annotated[str | None, strawberry.argument(name="type")] = strawberry.UNSET,
 ) -> CreateLabelMutation | None:
-    kwargs = strip_unset(
-        {
-            "color": color,
-            "description": description,
-            "icon": icon,
-            "text": text,
-            "type": type,
-        }
+    require_authenticated(info)
+    _write_medium_rate_gate(None, info)
+    label, error = _create_label(
+        info.context.user,
+        **strip_unset(
+            {
+                "color": color,
+                "description": description,
+                "icon": icon,
+                "text": text,
+                "label_type": type,
+            }
+        ),
     )
-    return drf_mutation(
-        payload_cls=CreateLabelMutation,
-        model=AnnotationLabel,
-        serializer=AnnotationLabelSerializer,
-        type_name="AnnotationLabelType",
-        pk_fields=(),
-        lookup_field="id",
-        root=None,
-        info=info,
-        kwargs=kwargs,
+    if label is None:
+        return CreateLabelMutation(ok=False, message=error)
+    return CreateLabelMutation(
+        ok=True,
+        message="Success",
+        obj_id=to_global_id("AnnotationLabelType", label.pk),
     )
 
 
@@ -475,45 +500,21 @@ def _mutate_CreateLabelForLabelsetMutation(
         return payload_cls(obj=None, obj_id=None, message=not_found_msg, ok=False)
 
     try:
-        # Reject blank text explicitly: Django's ``blank=False`` is
-        # form-only and ``objects.create()`` would silently apply the
-        # "Text Label" model default.
-        if not (text and text.strip()):
-            return payload_cls(
-                obj=None,
-                obj_id=None,
-                message="Label text is required and cannot be blank.",
-                ok=False,
-            )
-
-        if color == "":
-            color = None
-        is_valid_color, color_error = validate_color(color)
-        if not is_valid_color:
-            return payload_cls(obj=None, obj_id=None, message=color_error, ok=False)
-
-        logger.debug("CreateLabelForLabelsetMutation - mutate / Labelset", labelset)
-        # Drop None/"" so model field defaults apply rather than
-        # writing blank values at the DB level.
-        create_kwargs = {
-            k: v
-            for k, v in {
-                "text": text,
-                "description": description,
-                "color": color,
-                "icon": icon,
-                "label_type": label_type,
-            }.items()
-            if v is not None and v != ""
-        }
-        obj = AnnotationLabel.objects.create(creator=info.context.user, **create_kwargs)
+        obj, error = _create_label(
+            info.context.user,
+            text,
+            description=description,
+            color=color,
+            icon=icon,
+            label_type=label_type,
+        )
+        if obj is None:
+            return payload_cls(obj=None, obj_id=None, message=error, ok=False)
         obj_id = to_global_id("AnnotationLabelType", obj.id)
-        logger.debug("CreateLabelForLabelsetMutation - mutate / Created label", obj)
 
         labelset.annotation_labels.add(obj)
         ok = True
         message = "SUCCESS"
-        logger.debug("Done")
 
     except Exception as e:
         logger.exception("CreateLabelForLabelsetMutation failed")
