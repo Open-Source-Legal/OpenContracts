@@ -12,6 +12,7 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
 from opencontractserver.documents.services.actions import DocumentActionsService
+from opencontractserver.documents.services.addresses import DocumentAddressService
 from opencontractserver.documents.services.ingestion_admin import IngestionAdminService
 from opencontractserver.documents.services.relationships import (
     DocumentRelationshipService,
@@ -21,6 +22,7 @@ from opencontractserver.documents.services.versions import DocumentVersionServic
 
 __all__ = [
     "DocumentActionsService",
+    "DocumentAddressService",
     "DocumentRelationshipService",
     "DocumentSummaryService",
     "DocumentVersionService",

@@ -1817,8 +1817,8 @@ class CoreConversationManager:
         auditing which agent a turn addressed, saw nothing.
 
         Best-effort by design: a mention that cannot be resolved must never
-        cost the user their message. ``link_message_to_resources`` already
-        permission-filters every target via ``visible_to_user``.
+        cost the user their message. ``link_message_to_resources`` links only
+        what the author may read.
         """
         from opencontractserver.utils.mention_parser import (
             link_message_to_resources,

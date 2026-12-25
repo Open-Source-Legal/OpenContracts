@@ -202,6 +202,7 @@ which gives the arguments. Refused reads, and refusals inside some services, are
 | `corpuses` | `services/paths.py` (`CorpusPathService`) | `DocumentPath` disambiguation internals |
 | `documents` | `document_service.py` (`DocumentService`) | `get_document_by_id`, `create_document`, `set_document_permissions`, `check_user_upload_quota`, `validate_file_type` |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions`, `get_extracts_for_document`, `get_analysis_rows_for_document` |
+| `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone) |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission` |
 | `documents` | `services/summaries.py` (`DocumentSummaryService`) | `revise` (the one way to write a summary for a user) |
 | `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree`, `get_contributors`, `can_restore`, `restore_to_version` |

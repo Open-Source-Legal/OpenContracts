@@ -4362,6 +4362,7 @@ export const GET_THREAD_DETAIL = gql`
           slug
           title
           url
+          link
           corpus {
             slug
             title
@@ -5640,6 +5641,7 @@ export const GET_CHAT_MESSAGES = gql`
         slug
         title
         url
+        link
         corpus {
           type
           id

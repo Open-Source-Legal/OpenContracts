@@ -60,6 +60,8 @@ what the reader cannot READ:
 - An annotation needs READ on the annotation, which READ on its corpus gives. Its entry
   names its document.
 - Something hidden and something that does not exist look the same: no entry, no error.
+- A slug is unique per creator only, so the creator in the link decides which corpus or
+  document is meant. In a link through a corpus that is the creator of the corpus.
 
 Following a link to something you cannot open gives the usual "not found".
 
@@ -70,9 +72,13 @@ message names:
 
 - An agent is linked, and answers, only if the author can READ it and it is global or
   belongs to the corpus of the conversation.
-- One document, and annotations named by their database ID, are linked without a check,
-  because a link gives nobody access. Each reader sees only those they can READ.
+- The first document in the text is linked if its address opens it for the author
+  (`documents/services/addresses.py::DocumentAddressService.resolve`, which also
+  answers the frontend's document routes). Inside a corpus, READ on the corpus is
+  enough.
+- Annotations named by their database ID are linked if the author can READ them.
   Annotations picked from the menu are named by their GraphQL ID and are not linked.
+- A link gives nobody access. Each reader sees only what they can READ.
 
 Someone named as `@username` in plain text is notified if they can read the conversation
 (`opencontractserver/notifications/signals.py`). Someone picked from the menu is not
@@ -83,6 +89,8 @@ notified.
 - `opencontractserver/tests/test_mention_permissions.py`: who can mention what
 - `opencontractserver/tests/test_mentions.py`: what readers get, and that searches leak
   nothing
+- `opencontractserver/tests/permissioning/test_document_addresses.py`: which document an
+  address means, and what is linked for its author
 - `opencontractserver/tests/test_chat_message_mentioned_resources.py`: who is told the
   corpus of a document or annotation
 - `frontend/src/utils/__tests__/mentionLink.test.ts`: what the menu writes
