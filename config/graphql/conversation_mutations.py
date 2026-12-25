@@ -53,7 +53,7 @@ from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.ids import from_global_id, primary_key
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user,
 )
@@ -659,32 +659,6 @@ def m_delete_message(
     return _mutate_DeleteMessageMutation(DeleteMessageMutation, None, info, **kwargs)
 
 
-def _resolve_message_pk(message_id) -> int | None:
-    """Accept either a relay global ID or a raw primary key.
-
-    The same ``messageId`` field carries two formats depending on where the
-    message came from: history loaded over GraphQL is a relay global ID
-    (``CorpusChat.tsx`` ``messageId: msg.id``), while a message streamed over
-    the agent WebSocket is the raw integer pk (``messageId: data.message_id``).
-    Decoding blindly turns the raw form into an empty string and then a
-    ``ValueError`` deep in the ORM, which is exactly what a freshly streamed
-    answer — the most likely thing a user wants to save — would hit.
-
-    Returns ``None`` for anything unusable so the caller can answer with the
-    same "not found" it uses for invisible messages, rather than 500-ing.
-    """
-    try:
-        decoded = from_global_id(message_id)[1]
-    except Exception:
-        decoded = None
-    if decoded and str(decoded).isdigit():
-        return int(decoded)
-    raw = str(message_id or "")
-    if raw.isdigit():
-        return int(raw)
-    return None
-
-
 def _default_saved_message_title(chat_message) -> str:
     """Best-effort title from the message body's first meaningful line."""
     for raw_line in (chat_message.content or "").splitlines():
@@ -738,7 +712,9 @@ def _mutate_SaveMessageToWorkspaceMutation(
         from opencontractserver.corpuses.services import WorkspaceService
 
         user = info.context.user
-        message_pk = _resolve_message_pk(message_id)
+        # History loaded over GraphQL has relay IDs, a message streamed over the
+        # agent socket has the bare key.
+        message_pk = primary_key(message_id)
         if message_pk is None:
             return payload_cls(ok=False, message="Message not found", obj=None)
 

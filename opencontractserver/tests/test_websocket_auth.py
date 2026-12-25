@@ -21,6 +21,7 @@ from django.contrib.auth.models import AnonymousUser
 
 from config.jwt_auth.shortcuts import get_token
 from config.websocket.auth_handshake import AuthHandshakeMixin
+from config.websocket.consumers.unified_agent_conversation import ID_PARAMS
 from config.websocket.middleware import (
     WS_AUTH_SUBPROTOCOL,
     WS_CLOSE_TOKEN_EXPIRED,
@@ -411,6 +412,34 @@ class UnifiedAgentHandshakeTests(WebsocketFixtureBaseTestCase):
         self.assertIn('"USER_MISMATCH"', raw)
         # Wait for close
         await communicator.disconnect()
+
+
+@pytest.mark.serial
+class UnreadableIdTests(WebsocketFixtureBaseTestCase):
+    """An ID that cannot be read is refused, and not treated as missing."""
+
+    async def close_code(self, path):
+        communicator = WebsocketCommunicator(
+            self.application, path, subprotocols=[WS_AUTH_SUBPROTOCOL, self.token]
+        )
+        connected, code = await communicator.connect()
+        await communicator.disconnect()
+        return None if connected else code
+
+    async def test_agent_socket(self):
+        path = f"ws/agent-chat/?document_id={self.doc.id}"
+        self.assertIsNone(await self.close_code(f"{path}&corpus_id=&theme=dark"))
+        for name in ID_PARAMS:
+            for value in ("abc", "-5"):
+                with self.subTest(name=name, value=value):
+                    # The first value of a parameter counts.
+                    query = path.replace("?", f"?{name}={value}&")
+                    self.assertEqual(await self.close_code(query), 4003)
+
+    async def test_thread_socket(self):
+        for value in ("abc", "-5"):
+            path = f"ws/thread-updates/?conversation_id={value}"
+            self.assertEqual(await self.close_code(path), 4002)
 
 
 # ---------------------------------------------------------------------------
