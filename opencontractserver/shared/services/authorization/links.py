@@ -3,7 +3,7 @@
 A link gives away that both of its ends exist, so it needs access to both.
 """
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -51,67 +51,58 @@ def can_access_document_link(user, link, action, **options):
     )
 
 
-def _readable_ids(user):
-    """IDs of the readable corpuses and documents.
-
-    Loaded once, because the citation rules use each list up to four times and a
-    queryset would become a subquery at every use.
-    """
+def _readable_rows(user):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    return (
-        list(readable_rows(Corpus, user).values_list("pk", flat=True)),
-        list(readable_rows(Document, user).values_list("pk", flat=True)),
-    )
+    return readable_rows(Corpus, user), readable_rows(Document, user)
 
 
-def _citation_source(corpuses, documents):
-    """The corpus of a citation and the annotation it was found in.
+def _readable(field, rows):
+    """The row that ``field`` points at is one of ``rows``.
 
-    A structural annotation has no document, and any annotation may have no
-    corpus. NULL is never in a list, so both need a branch of their own.
+    Asked for each citation (``EXISTS``), because nearly every query is about the
+    citations of one corpus or document. A set of everything readable, whether as ids
+    or as ``IN``, costs more the larger the library is. The figures are in
+    ``docs/test_scripts/citation_access_query_cost.md``.
     """
-    from opencontractserver.documents.models import Document
+    return Q(Exists(rows.filter(pk=OuterRef(f"{field}_id"))))
 
-    structure = Document.objects.filter(
-        pk__in=documents, structural_annotation_set__isnull=False
-    ).values("structural_annotation_set_id")
-    shared = Q(source_annotation__document__isnull=True) & (
-        Q(source_annotation__structural_set__isnull=True)
-        | Q(source_annotation__structural_set__in=structure)
+
+def _missing_or_readable(field, rows):
+    return Q(**{f"{field}__isnull": True}) | _readable(field, rows)
+
+
+def _source_is_readable(corpuses, documents):
+    """A structural annotation belongs to a set of them instead of a document. It
+    takes READ on one document that uses the set."""
+    structure = documents.filter(
+        structural_annotation_set=OuterRef("source_annotation__structural_set_id")
     )
     return (
-        Q(corpus__in=corpuses)
-        & (shared | Q(source_annotation__document__in=documents))
-        & _missing_or_in("source_annotation__corpus", corpuses)
+        _readable("corpus", corpuses),
+        _missing_or_readable("source_annotation__corpus", corpuses),
+        _readable("source_annotation__document", documents) | Q(Exists(structure)),
     )
 
 
-def _citation_target(corpuses, documents):
-    """What a citation points at. A public document in a private corpus stays hidden."""
-    return (
-        _missing_or_in("target_document", documents)
-        & _missing_or_in("target_corpus", corpuses)
-        & _missing_or_in("target_annotation__document", documents)
-        & _missing_or_in("target_annotation__corpus", corpuses)
-    )
-
-
-def _missing_or_in(field, ids):
-    return Q(**{f"{field}__isnull": True}) | Q(**{f"{field}__in": ids})
+def citations_by_source(rows, user):
+    """Only the source is checked. The caller must hide targets the user cannot read."""
+    return rows.filter(*_source_is_readable(*_readable_rows(user)))
 
 
 def citations(rows, user):
     """A ``CorpusReference`` needs READ on both documents themselves.
 
     Membership in a readable corpus is not enough here, on purpose. It is the
-    one place inside a corpus that asks for more.
+    one place inside a corpus that asks for more. A public document in a private
+    corpus stays hidden.
     """
-    readable = _readable_ids(user)
-    return rows.filter(_citation_source(*readable), _citation_target(*readable))
-
-
-def citations_by_source(rows, user):
-    """Only the source is checked. The caller must hide targets the user cannot read."""
-    return rows.filter(_citation_source(*_readable_ids(user)))
+    corpuses, documents = _readable_rows(user)
+    return rows.filter(
+        *_source_is_readable(corpuses, documents),
+        _missing_or_readable("target_document", documents),
+        _missing_or_readable("target_corpus", corpuses),
+        _missing_or_readable("target_annotation__document", documents),
+        _missing_or_readable("target_annotation__corpus", corpuses),
+    )

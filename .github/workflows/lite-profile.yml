@@ -84,6 +84,7 @@ jobs:
             opencontractserver/tests/lite \
             opencontractserver/tests/test_db_portability.py \
             opencontractserver/tests/test_lite_*.py \
+            opencontractserver/tests/permissioning/test_citations.py \
             opencontractserver/tests/research \
             opencontractserver/tests/test_embedding_search.py \
             opencontractserver/tests/test_embedding_manager.py \

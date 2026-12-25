@@ -248,6 +248,17 @@ Use `CorpusDocumentService.get_corpus_documents` or `BaseService.filter_visible(
 
 [The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `standard.readable` for ordinary queryset predicates. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
 
+### Rules about the rows a row points at
+
+Ask with `Exists(readable_rows(Model, user).filter(pk=OuterRef("…_id")))`, as
+`authorization/links.py::_readable` does for citations, when queries are about a few rows
+of a large table. `field__in=readable_rows(…)` suits queries that cover much of the table.
+Do not load the readable ids and put them into the query: it grows with the library
+([measurements](../test_scripts/citation_access_query_cost.md)).
+
+A `get_queryset` hook filters the rows it is given. `filter(pk__in=<all visible rows>)`
+checks access for the whole table.
+
 ### Request-Level Caching
 What services and resolvers remember about access for one request goes in
 `opencontractserver/shared/request_memo.py::request_memo`, with the user in the key.
