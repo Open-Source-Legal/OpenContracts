@@ -42,6 +42,7 @@ from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusGroup
 from opencontractserver.corpuses.services import (
     CorpusDocumentService,
+    CorpusService,
     DocumentLifecycleService,
     FolderDocumentService,
 )
@@ -58,6 +59,9 @@ from opencontractserver.documents.models import (
 from opencontractserver.documents.services import IngestionAdminService
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.extracts.services import MetadataService
+from opencontractserver.llms.tools.core_tools.corpus_branding import (
+    _authorize_icon_regeneration,
+)
 from opencontractserver.llms.tools.core_tools.multi_corpus import (
     _documents_by_structural_set,
     _resolve_group_document,
@@ -314,6 +318,65 @@ class CorpusMembershipTests(SurfaceCase):
         self.wall.add_parties(self.owner)
         self.assertFalse(can_replace_document(self.owner, path))
         self.assertTrue(can_replace_document(self.colleague, path))
+
+
+@enforced
+class LegalHoldTests(EthicalWallCase):
+    """A hold leaves READ. What only the creator may do is a change all the same."""
+
+    def hold(self):
+        hold = barriers.hold(
+            "Litigation hold",
+            objects=[self.matter],
+            permissions=["corpuses.update_corpus"],
+        )
+        self.assertTrue(self.matter.user_can(self.owner, P.READ))
+        return hold
+
+    def test_the_creator_cannot_replace_the_article_or_the_icon(self):
+        def attempts():
+            return (
+                CorpusService.update_description(self.owner, self.matter, "# New"),
+                CorpusService.update_icon(
+                    self.owner, self.matter, image_bytes=b"png", extension="png"
+                ),
+            )
+
+        hold = self.hold()
+        for result in attempts():
+            self.assertIn("permission", result.error)
+        hold.delete()
+        for result in attempts():
+            self.assertTrue(result.ok, result.error)
+
+    def test_no_new_logo_is_made_for_the_creator(self):
+        """Refused before the image is paid for."""
+        hold = self.hold()
+        with self.assertRaisesRegex(PermissionError, "Only the corpus creator"):
+            _authorize_icon_regeneration(self.matter.pk, self.owner.pk)
+        hold.delete()
+        corpus, _user = _authorize_icon_regeneration(self.matter.pk, self.owner.pk)
+        self.assertEqual(corpus, self.matter)
+
+    def test_the_creator_cannot_have_the_vectors_replaced(self):
+        def attempt():
+            result = schema.execute_sync(
+                """mutation ($id: String!) {
+                    reEmbedCorpus(corpusId: $id, newEmbedder: "no.such.Embedder") {
+                        ok message
+                    }
+                }""",
+                variable_values={"id": to_global_id("CorpusType", self.matter.pk)},
+                context_value=SimpleNamespace(user=self.owner, META={}),
+            )
+            self.assertIsNone(result.errors)
+            assert result.data is not None
+            return result.data["reEmbedCorpus"]["message"]
+
+        hold = self.hold()
+        self.assertEqual(attempt(), "Corpus not found")
+        hold.delete()
+        self.assertIn("no.such.Embedder", attempt())
 
 
 @enforced

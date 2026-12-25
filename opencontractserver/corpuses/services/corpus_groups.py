@@ -45,7 +45,7 @@ class CorpusGroupService(BaseService):
         """Return corpus groups visible to ``user`` with the standard prefetch shape."""
         from opencontractserver.corpuses.models import CorpusGroup
 
-        return CorpusGroup.objects.visible_to_user(user).select_related(
+        return cls.filter_visible(CorpusGroup, user).select_related(
             "creator", "default_agent"
         )
 
@@ -70,7 +70,7 @@ class CorpusGroupService(BaseService):
         """
         from opencontractserver.corpuses.models import CorpusGroup
 
-        visible = CorpusGroup.objects.visible_to_user(user)
+        visible = cls.filter_visible(CorpusGroup, user)
         ref_str = str(group_ref).strip()
         if not ref_str:
             return None
@@ -96,7 +96,7 @@ class CorpusGroupService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus
 
-        return Corpus.objects.visible_to_user(user).filter(corpus_groups=group)
+        return cls.filter_visible(Corpus, user).filter(corpus_groups=group)
 
     # ------------------------------------------------------------------ #
     # Writes                                                             #
@@ -129,7 +129,7 @@ class CorpusGroupService(BaseService):
                 continue
 
         corpora = (
-            list(Corpus.objects.visible_to_user(user).filter(pk__in=numeric_pks))
+            list(cls.filter_visible(Corpus, user).filter(pk__in=numeric_pks))
             if numeric_pks
             else []
         )

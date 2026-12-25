@@ -174,3 +174,15 @@ ANALYSIS_INPUT_DATA_RESERVED_KEYS = frozenset(
         "analyzer_id",
     }
 )
+
+
+# ---------------------------------------------------------------------------
+# Tools that moderate, and what ``can_moderate`` is asked for each
+# ---------------------------------------------------------------------------
+MODERATION_TOOL_ACTIONS = {
+    "delete_message": "soft_delete_message",
+    "lock_thread": "lock",
+    "unlock_thread": "unlock",
+    "pin_thread": "pin",
+    "unpin_thread": "unpin",
+}

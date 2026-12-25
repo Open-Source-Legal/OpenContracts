@@ -296,9 +296,9 @@ class CorpusDataStoryService(BaseService):
         if profile_extract is None:
             return DataStory(total_documents=0, profiles=[])
 
-        documents = profile_extract.documents.visible_to_user(
-            user, lightweight=True
-        ).filter(pk__in=active_paths(corpus_pk).values("document_id"))
+        documents = cls.filter_visible_qs(profile_extract.documents, user).filter(
+            pk__in=active_paths(corpus_pk).values("document_id")
+        )
         cells = (
             Datacell.objects.filter(
                 extract=profile_extract,

@@ -90,13 +90,7 @@ class FolderCRUDService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus, CorpusFolder
 
-        # Get corpus and check permission
-        try:
-            corpus = Corpus.objects.get(id=corpus_id)
-        except Corpus.DoesNotExist:
-            return CorpusFolder.objects.none()
-
-        if not access.can_read_contents(user, corpus, request=request):
+        if cls.get_or_none(Corpus, corpus_id, user, request=request) is None:
             return CorpusFolder.objects.none()
 
         # Build optimized query

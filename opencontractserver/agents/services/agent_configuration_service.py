@@ -46,12 +46,11 @@ class AgentConfigurationService(BaseService):
     ) -> QuerySet:
         """Return agents visible to ``user`` with the standard prefetch shape.
 
-        ``request`` is accepted for service-layer API consistency; the
-        ``visible_to_user`` manager does not yet thread it.
+        ``request`` is accepted for service-layer API consistency.
         """
         from opencontractserver.agents.models import AgentConfiguration
 
-        return AgentConfiguration.objects.visible_to_user(user).select_related(
+        return cls.filter_visible(AgentConfiguration, user).select_related(
             "creator", "corpus"
         )
 
@@ -78,7 +77,7 @@ class AgentConfigurationService(BaseService):
         if not user or not getattr(user, "is_authenticated", False):
             return AgentConfiguration.objects.none()
 
-        qs = AgentConfiguration.objects.visible_to_user(user).filter(is_active=True)
+        qs = cls.filter_visible(AgentConfiguration, user).filter(is_active=True)
 
         if corpus_id is not None:
             qs = qs.filter(
@@ -115,7 +114,7 @@ class AgentConfigurationService(BaseService):
             return AgentConfiguration.objects.none()
 
         return (
-            AgentConfiguration.objects.visible_to_user(user)
+            cls.filter_visible(AgentConfiguration, user)
             .filter(slug__in=slugs, is_active=True)
             .select_related("corpus")
         )

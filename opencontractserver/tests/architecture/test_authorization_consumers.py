@@ -1,6 +1,6 @@
 """Prevent user-facing code from growing new access policies."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 
 import pytest
 
@@ -8,26 +8,146 @@ from opencontractserver.shared.architecture_audit import (
     GRAPHQL_DIR,
     inline_authorization,
     iter_authorization_consumers,
+    iter_jobs_and_tools,
     iter_request_modules,
     lookups_without_policy,
 )
 
+ROOT = GRAPHQL_DIR.parents[1]
+BY_CREATOR = "Corpus by creator"
+
 # Fetched by id and checked in the lines that follow, by a rule that needs the
 # row. Take an entry out when the lookup goes. Do not add one: use
 # ``BaseService.get_or_none``, ``roles.owned_rows`` or a named policy.
+_GRAPHQL = "config/graphql"
+_AGENT_SOCKET = "config/websocket/consumers/unified_agent_conversation.py"
 CHECKED_AFTER_LOOKUP = {
-    "config/graphql/badge_mutations.py": {"UserBadge by id": 1},
-    "config/graphql/conversation_queries.py": {"Corpus by id": 1},
-    "config/graphql/corpus_folder_mutations.py": {"CorpusFolder by id": 3},
-    "config/graphql/corpus_mutations.py": {"Corpus by id": 1},
-    "config/graphql/extract_mutations.py": {"Document by id": 2},
-    "config/graphql/serializers.py": {"Annotation by id": 1},
-    "config/websocket/consumers/unified_agent_conversation.py": {
-        "Conversation by id": 1,
-        "Corpus by id": 1,
-    },
-    "opencontractserver/analyzer/views.py": {"Analysis by id": 1},
-    "opencontractserver/mcp/formatters.py": {"Document by id": 1},
+    f"{_GRAPHQL}/badge_mutations.py::_mutate_RevokeBadgeMutation": ["UserBadge by id"],
+    f"{_GRAPHQL}/conversation_queries.py::_resolve_Query_moderation_metrics": [
+        "Corpus by id"
+    ],
+    f"{_GRAPHQL}/corpus_folder_mutations.py::_mutate_UpdateCorpusFolderMutation": [
+        "CorpusFolder by id"
+    ],
+    f"{_GRAPHQL}/corpus_folder_mutations.py::_mutate_MoveCorpusFolderMutation": [
+        "CorpusFolder by id"
+    ],
+    f"{_GRAPHQL}/corpus_folder_mutations.py::_mutate_DeleteCorpusFolderMutation": [
+        "CorpusFolder by id"
+    ],
+    f"{_GRAPHQL}/corpus_mutations.py::_mutate_CreateCorpusMutation": ["Corpus by id"],
+    f"{_GRAPHQL}/extract_mutations.py::_mutate_SetMetadataValue": ["Document by id"],
+    f"{_GRAPHQL}/extract_mutations.py::_mutate_DeleteMetadataValue": ["Document by id"],
+    f"{_GRAPHQL}/serializers.py::create": ["Annotation by id"],
+    f"{_AGENT_SOCKET}::_corpus_default_agent": ["Corpus by id"],
+    f"{_AGENT_SOCKET}::_async_set_conversation_title": ["Conversation by id"],
+    "opencontractserver/analyzer/views.py::post": ["Analysis by id"],
+    "opencontractserver/documents/readiness_views.py::_context": ["Document by id"],
+    "opencontractserver/mcp/formatters.py::format_search_block": ["Document by id"],
+    # The ids were checked just before: a check of each relationship, the documents
+    # left by ``filter_documents_in_scope``, the results of a search.
+    f"{_GRAPHQL}/document_relationship_mutations.py"
+    "::_mutate_DeleteDocumentRelationships": ["DocumentRelationship by id"],
+    f"{_GRAPHQL}/extract_mutations.py::_mutate_AddDocumentsToExtract": [
+        "Document by id"
+    ],
+    f"{_GRAPHQL}/search_queries.py::_resolve_Query_semantic_search": [
+        "Annotation by id"
+    ],
+    "opencontractserver/mcp/tools.py::search_corpus": ["Document by id"],
+    # The ids come from a count of the awards this person can see.
+    f"{_GRAPHQL}/social_queries.py::_resolve_Query_community_stats": ["Badge by id"]
+    * 2,
+    # Whether a task of this installation is registered, for its administrators.
+    "opencontractserver/analyzer/admin_views.py::get_available_analyzers": [
+        "Analyzer by id"
+    ],
+}
+
+# The same for tasks and agent tools that are told whom they act for.
+_TOOLS = "opencontractserver/llms/tools"
+_TASKS = "opencontractserver/tasks"
+_UTILS = "opencontractserver/utils"
+CHECKED_FOR_THE_USER = {
+    # Whoever starts an agent checks what it is about. After that
+    # ``pydantic_ai_tools.py::_check_target_permissions`` checks the ids of each call
+    # (``test_tool_target_ids.py``).
+    "opencontractserver/llms/agents/agent_factory.py::create_document_agent": [
+        "Corpus by id",
+        "Document by id",
+    ],
+    "opencontractserver/llms/agents/agent_factory.py::create_corpus_agent": [
+        "Corpus by id"
+    ],
+    f"{_TOOLS}/core_tools/annotations.py::duplicate_annotations_with_label": [
+        "Annotation by id"
+    ],
+    f"{_TOOLS}/core_tools/annotations.py::add_annotations_from_exact_strings": [
+        "Corpus by id",
+        "Document by id",
+    ],
+    f"{_TOOLS}/core_tools/document_indexing.py::create_document_index": [
+        "Corpus by id",
+        "Document by id",
+    ],
+    f"{_TOOLS}/core_tools/notes.py::get_notes_for_document_corpus": ["Document by id"],
+    f"{_TOOLS}/core_tools/notes.py::add_document_note": ["Document by id"],
+    f"{_TOOLS}/core_tools/notes.py::aadd_document_note": ["Document by id"],
+    f"{_TOOLS}/core_tools/notes.py::update_document_note": ["Note by id"],
+    f"{_TOOLS}/core_tools/notes.py::search_document_notes": ["Document by id"],
+    f"{_TOOLS}/moderation_tools.py::_moderate_thread": ["Conversation by id"],
+    f"{_TOOLS}/moderation_tools.py::delete_message": ["ChatMessage by id"],
+    f"{_TOOLS}/moderation_tools.py::add_thread_message": [
+        "AgentConfiguration by id",
+        "Conversation by id",
+    ],
+    # Checked by the lines that follow, or locked after the check.
+    f"{_TOOLS}/core_tools/caml_article.py::_apply_caml_article_edit": ["Corpus by id"],
+    f"{_TOOLS}/pydantic_ai_tools.py::_check_target_permissions": ["model by id"],
+    f"{_TASKS}/agent_tasks.py::generate_agent_response": [
+        "AgentConfiguration by id",
+        "ChatMessage by id",
+    ],
+    f"{_TASKS}/agent_tasks.py::trigger_agent_responses_for_message": [
+        "ChatMessage by id"
+    ],
+    f"{_TASKS}/agent_tasks.py::_run_agent_corpus_action_async": [
+        "Corpus by id",
+        "CorpusAction by id",
+        "Document by id",
+    ],
+    f"{_TASKS}/agent_tasks.py::_run_agent_thread_action_async": [
+        "Conversation by id",
+        "CorpusAction by id",
+    ],
+    f"{_TASKS}/doc_tasks.py::convert_document_to_pdf": ["Document by id"],
+    f"{_TASKS}/doc_tasks.py::ingest_doc": ["Document by id"],
+    f"{_TASKS}/doc_tasks.py::retry_document_processing": ["Document by id"] * 2,
+    f"{_TASKS}/extract_orchestrator_tasks.py::run_extract": ["Extract by id"],
+    f"{_TASKS}/fork_tasks.py::fork_corpus": ["Corpus by id"] * 2,
+    # Counts what someone wrote, for a badge.
+    f"{_TASKS}/badge_tasks.py::check_auto_badges": ["Corpus by id"],
+    f"{_TASKS}/badge_tasks.py::_check_badge_criteria": [
+        "Annotation by creator",
+        *["ChatMessage by creator"] * 6,
+    ],
+    # Rows that the same job has just made or read, or made for this person before.
+    f"{_TASKS}/corpus_tasks.py::process_corpus_action": ["CorpusActionExecution by id"],
+    f"{_TASKS}/import_tasks_v2.py::_import_v2_relationships": ["Annotation by id"],
+    f"{_TASKS}/import_tasks_v2.py::_import_ingestion_sources": [
+        "IngestionSource by creator"
+    ],
+    f"{_UTILS}/analyzer.py::import_annotations_from_analysis": ["Analysis by id"],
+    f"{_UTILS}/etl.py::build_label_lookups": ["AnnotationLabel by id"],
+    f"{_UTILS}/import_v2.py::import_md_description_revisions": ["Document by id"],
+    f"{_UTILS}/import_v2.py::import_structural_annotation_set": [
+        "Annotation by id",
+        "StructuralAnnotationSet by creator",
+    ],
+    f"{_UTILS}/importing.py::import_annotations": ["Annotation by id"] * 2,
+    f"{_UTILS}/importing.py::import_relationships": ["Annotation by id"] * 2,
+    # Only tests call it, and ``fork_corpus`` checks again.
+    f"{_UTILS}/corpus_forking.py::build_fork_corpus_task": ["Corpus by id"],
 }
 
 
@@ -40,11 +160,16 @@ def test_authorization_stays_in_services():
         "export_v2.py",
         "readiness_views.py",
         "unified_agent_conversation.py",
+        "corpus_documents.py",
+        "document_service.py",
     }.issubset({path.name for path in paths})
     hits = [
-        (str(path), line, name)
+        f"{where}:{line} {name}"
         for path in paths
+        for where in (path.relative_to(ROOT),)
         for line, name in inline_authorization(path.read_text(encoding="utf-8"))
+        # Role checks in services are still to move to ``roles.site_admin``.
+        if not (name == "is_superuser" and "services" in (*where.parts, where.stem))
     ]
     assert not hits, f"Use BaseService or a named domain policy instead: {hits}"
 
@@ -61,22 +186,56 @@ def test_authorization_stays_in_services():
         "Doc.objects.visible_to_user(user)",
         "if getattr(user, 'is_superuser', False): pass",
         "if row.creator_id == info.context.user.pk: pass",
+        "if message.author_id != user.id: pass",
+        "if row.creator_id == user_id: pass",
+        "if row.creator_id == self.user_id: pass",
+        "if row.creator_id == self.scope['user'].id: pass",
+        "if actor.id == row.creator.id: pass",
+        "if row.creator == actor: pass",
     ],
 )
 def test_guard_catches_bypasses(source):
     assert list(inline_authorization(source))
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "if copy.creator_id == original.creator_id: pass",
+        "if row.creator_id is None: pass",
+    ],
+)
+def test_guard_leaves_comparisons_of_rows_alone(source):
+    assert not list(inline_authorization(source))
+
+
+def _assert_only(checked, paths, **options):
+    found: Counter[tuple[str, str]] = Counter()
+    lines = defaultdict(list)
+    for path in paths:
+        where = path.relative_to(ROOT).as_posix()
+        source = path.read_text(encoding="utf-8")
+        for line, function, what in lookups_without_policy(source, **options):
+            found[f"{where}::{function}", what] += 1
+            lines[f"{where}::{function}", what].append(f"{where}:{line}")
+    known = Counter((where, what) for where, whats in checked.items() for what in whats)
+    new = [
+        f"{what} at {' or '.join(lines[where, what])}" for where, what in found - known
+    ]
+    assert not new, (
+        "Fetch the row with BaseService.get_or_none, or with roles.owned_rows if it "
+        f"stays with its author: {new}"
+    )
+    assert not known - found, f"Take these out of the list: {list(known - found)}"
+
+
 def test_requests_do_not_fetch_rows_by_creator_or_id_alone():
-    root = GRAPHQL_DIR.parents[1]
-    found = {}
-    for path in iter_request_modules():
-        hits = Counter(
-            what for _, what in lookups_without_policy(path.read_text(encoding="utf-8"))
-        )
-        if hits:
-            found[path.relative_to(root).as_posix()] = dict(hits)
-    assert found == CHECKED_AFTER_LOOKUP
+    _assert_only(CHECKED_AFTER_LOOKUP, iter_request_modules())
+
+
+def test_tasks_and_tools_do_not_fetch_rows_by_creator_or_id_alone():
+    """Services are left out: checking a row they have looked up is their work."""
+    _assert_only(CHECKED_FOR_THE_USER, iter_jobs_and_tools(), for_a_user=True)
 
 
 @pytest.mark.parametrize(
@@ -91,9 +250,62 @@ def test_requests_do_not_fetch_rows_by_creator_or_id_alone():
         ("CorpusFolder.objects.get(pk=pk, corpus=corpus)", None),
         ("MessageVote.objects.filter(message=message, creator=user)", None),
         ("rows.filter(creator=user)", None),
+        ("ChatMessage.objects.filter(author=user)", "ChatMessage by creator"),
+        ("Document.objects.get(slug=slug)", "Document by slug"),
+        ("Document.objects.get(slug=slug, creator__slug=owner)", "Document by slug"),
+        ("list(Agent.objects.filter(slug__in=slugs)[:5])", "Agent by slug"),
+        ("list(Document.objects.filter(pk__in=ids))", "Document by id"),
+        ("Document.objects.filter(pk__in=ids).order_by('pk')", "Document by id"),
+        ("Document.objects.filter(pk__in=rows.values('pk'))", None),
+        ("Document.objects.filter(pk__in=ids).filter(readable(Document, user))", None),
+        ("get_object_or_404(Document, pk=pk)", "Document by id"),
+        ("await aget_object_or_404(Document.objects.all(), pk=pk)", "Document by id"),
+        ("get_object_or_404(Document, pk=pk, creator=user)", "Document by creator"),
+        ("get_object_or_404(receipts_for_token(token), pk=pk)", None),
+        ("get_object_or_404(visible, pk=pk)", None),
+        ("Corpus.objects.select_for_update().get(pk=corpus.pk)", None),
+        # What follows the filter does not matter.
+        ("Corpus.objects.filter(pk=pk).delete()", "Corpus by id"),
+        ("Corpus.objects.filter(pk=pk).update(title=title)", "Corpus by id"),
+        ("Corpus.objects.filter(id=pk).exists()", "Corpus by id"),
+        ("Corpus.objects.filter(pk=pk).values_list('title')[0]", "Corpus by id"),
+        ("Corpus.objects.filter(pk=pk).last()", "Corpus by id"),
+        ("for row in Corpus.objects.filter(pk__in=ids): pass", "Corpus by id"),
+        ("[row.title for row in Corpus.objects.filter(pk__in=ids)]", "Corpus by id"),
+        # Nor how the ids were put together.
+        ("Corpus.objects.filter(pk__in=list(ids))", "Corpus by id"),
+        ("Corpus.objects.filter(pk__in=[decode(x)[1] for x in ids])", "Corpus by id"),
+        ("Corpus.objects.in_bulk(ids)", "Corpus by id"),
+        ("Corpus.objects.in_bulk([row.corpus_id for row in rows])", None),
+        ("Corpus.objects.filter(pk__in={row.pk for row in rows})", None),
+        ("Corpus.objects.get(id=corpus.pk)", None),
+        # Other ways to say who made it, and which model it is.
+        ("Corpus.objects.filter(Q(creator=user) | Q(is_public=True))", BY_CREATOR),
+        ("Corpus.objects.filter(creator__id=user.pk)", BY_CREATOR),
+        ("Corpus.objects.filter(parent__creator=user)", BY_CREATOR),
+        ("Corpus.objects.filter(creator=None)", None),
+        ("models.Corpus.objects.get(pk=pk)", "Corpus by id"),
+        ("sync_to_async(Corpus.objects.get)(pk=pk)", "Corpus by id"),
+        (
+            "database_sync_to_async(Corpus.objects.filter(pk=pk).first)()",
+            "Corpus by id",
+        ),
+        # A function that is handed the rows may check them.
+        ("in_scope(user, Corpus.objects.filter(pk__in=ids)).count()", None),
     ],
 )
 def test_lookup_guard(source, expected):
-    assert {what for _, what in lookups_without_policy(source)} == (
+    assert {what for *_, what in lookups_without_policy(source)} == (
         {expected} if expected else set()
     )
+
+
+def test_lookups_count_only_where_a_user_is_named():
+    lookup = "    return Corpus.objects.get(pk=pk)\n"
+    for signature, expected in (
+        ("def task(pk):\n", []),
+        ("def task(pk, user_id):\n", ["Corpus by id"]),
+        ("async def tool(pk, *, creator_id):\n", ["Corpus by id"]),
+    ):
+        hits = lookups_without_policy(signature + lookup, for_a_user=True)
+        assert [what for *_, what in hits] == expected

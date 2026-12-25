@@ -182,19 +182,13 @@ class AnalysisLifecycleService(BaseService):
         not_found_msg = "Resource not found or you do not have permission."
 
         if document_pk is not None:
-            if (
-                not Document.objects.visible_to_user(user)
-                .filter(pk=document_pk)
-                .exists()
-            ):
+            if not cls.filter_visible(Document, user).filter(pk=document_pk).exists():
                 return ServiceResult.failure(not_found_msg)
 
         if corpus_pk is not None:
             # Single fetch: reuse the row for the UPDATE permission test instead
             # of an .exists() probe followed by a second .get() for the same pk.
-            corpus_obj = (
-                Corpus.objects.visible_to_user(user).filter(pk=corpus_pk).first()
-            )
+            corpus_obj = cls.filter_visible(Corpus, user).filter(pk=corpus_pk).first()
             if corpus_obj is None:
                 return ServiceResult.failure(not_found_msg)
             if not site_admin(user) and cls.require_permission(

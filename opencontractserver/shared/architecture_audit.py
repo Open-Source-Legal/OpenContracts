@@ -19,6 +19,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from opencontractserver.constants.tools import TOOL_ACTOR_IDENTITY_PARAMS
+
 # Identifiers that consumer code MUST NOT reach into directly. They are the
 # Tier-0 authorization primitives; the public entry point for any
 # user-context caller is the service layer.
@@ -232,21 +234,50 @@ def format_violation(module_path: Path, lineno: int, name: str) -> tuple[str, st
     return short, hint
 
 
+# These read and write the grant tables for everybody else.
+GRANT_MODULES: frozenset[str] = frozenset(
+    {"permissioning.py", "permission_optimizer.py", "source_visibility.py"}
+)
+
+
 def iter_authorization_consumers():
-    """User-facing packages, REST views, socket consumers and background tasks."""
-    yield from iter_request_modules()
-    server = GRAPHQL_DIR.parents[1] / "opencontractserver"
-    for path in server.rglob("*.py"):
-        parts = path.relative_to(server).parts
-        if {"tests", "migrations", "services"}.intersection(
-            parts
-        ) or path.stem.startswith("test"):
-            continue
+    """Every module that has to ask for access, instead of deciding about it.
+
+    Left out are ``shared``, where the answer comes from, the grant tables in the
+    models, the admin site, and commands, which run for an operator.
+    """
+    yield from iter_graphql_modules()
+    root = GRAPHQL_DIR.parents[1]
+    yield from (root / "config/websocket").rglob("*.py")
+    for path in _server_modules():
+        parts = path.relative_to(root / "opencontractserver").parts
+        if (
+            parts[0] != "shared"
+            and "management" not in parts
+            and path.name not in {"models.py", "admin.py", *GRANT_MODULES}
+        ):
+            yield path
+
+
+def iter_jobs_and_tools():
+    """What works for a user in the background: tasks, agents, their tools, helpers."""
+    requests = set(iter_request_modules())
+    for path in _server_modules():
+        parts = path.relative_to(GRAPHQL_DIR.parents[1] / "opencontractserver").parts
         if (
             parts[0] in {"llms", "discovery", "tasks", "utils"}
-            or path.stem.endswith(("consumers", "tasks"))
-            or "consumers" in parts
-        ) and path.name not in GRANT_MODULES:
+            or path.stem.endswith("tasks")
+        ) and not ("services" in parts or path in requests):
+            yield path
+
+
+def _server_modules():
+    root = GRAPHQL_DIR.parents[1] / "opencontractserver"
+    for path in root.rglob("*.py"):
+        parts = path.relative_to(root).parts
+        if not {"tests", "migrations"}.intersection(parts) and not path.stem.startswith(
+            "test"
+        ):
             yield path
 
 
@@ -255,18 +286,28 @@ def iter_request_modules():
     yield from iter_graphql_modules()
     root = GRAPHQL_DIR.parents[1]
     yield from (root / "config/websocket").rglob("*.py")
-    for path in (root / "opencontractserver").rglob("*.py"):
+    for path in _server_modules():
         parts = path.relative_to(root / "opencontractserver").parts
-        if {"tests", "migrations", "services"}.intersection(parts):
+        if "services" in parts:
             continue
         if parts[0] == "mcp" or path.stem.endswith("views") or "views" in parts:
             yield path
 
 
-# These read and write the grant tables for everybody else.
-GRANT_MODULES: frozenset[str] = frozenset(
-    {"permissioning.py", "permission_optimizer.py", "source_visibility.py"}
-)
+# Who made a row. Messages, revisions and reports call that person their author.
+_AUTHORS: frozenset[str] = frozenset({"creator", "creator_id", "author", "author_id"})
+# A parameter with one of these names says who a function acts for.
+_ACTORS: frozenset[str] = TOOL_ACTOR_IDENTITY_PARAMS | {
+    "acting_user",
+    "actor",
+    "author",
+    "creator",
+    "requesting_user",
+    "user",
+    "user_obj",
+}
+_REQUESTERS: frozenset[str] = _ACTORS | {"info", "request"}
+_IDS: frozenset[str] = frozenset({"pk", "id"})
 
 
 def inline_authorization(source: str):
@@ -282,13 +323,6 @@ def inline_authorization(source: str):
             if isinstance(node, ast.ImportFrom) and node.module:
                 names.append(node.module)
         elif isinstance(node, ast.Attribute):
-            # This is a scoped, two-endpoint app service, not a manager.
-            if (
-                node.attr == "visible_to_user"
-                and isinstance(node.value, ast.Name)
-                and node.value.id == "CorpusReferenceService"
-            ):
-                continue
             names = [node.attr]
             if node.attr == "is_superuser":
                 yield node.lineno, node.attr
@@ -315,38 +349,72 @@ def inline_authorization(source: str):
                 yield node.lineno, name
 
     for node in ast.walk(tree):
-        if isinstance(node, ast.Compare) and any(
-            isinstance(value, ast.Attribute) and value.attr in {"creator", "creator_id"}
-            for value in [node.left, *node.comparators]
-        ):
+        if isinstance(node, ast.Compare):
+            sides = [node.left, *node.comparators]
+            authors = [side for side in sides if _is_the_author(side)]
             # Compare a requester with the creator, not two records' lineage.
-            if any(
-                isinstance(value, ast.Name)
-                and value.id in {"user", "request", "info", "requesting_user"}
-                for value in ast.walk(node)
+            if authors and any(
+                (_name(value) or getattr(value, "value", None)) in _REQUESTERS
+                for side in sides
+                if side not in authors
+                for value in ast.walk(side)
             ):
                 yield node.lineno, "creator comparison"
+
+
+def _is_the_author(value: ast.AST) -> bool:
+    """``row.creator``, ``row.creator_id`` or ``row.creator.id``."""
+    if isinstance(value, ast.Attribute) and value.attr in _IDS:
+        value = value.value
+    return isinstance(value, ast.Attribute) and value.attr in _AUTHORS
 
 
 # ---------------------------------------------------------------------------
 # Lookups by id
 # ---------------------------------------------------------------------------
 #
-# A request names a row by its id. Fetching that row by ``creator=user`` skips
-# grants and, worse, ethical walls. Fetching it by the id alone leaves the check
-# to whoever edits the function next.
+# A caller names a row by its id or slug. Fetching that row by ``creator=user``
+# skips grants and, worse, ethical walls. Fetching it by its name alone leaves the
+# check to whoever edits the function next.
 
 _MANAGERS: frozenset[str] = frozenset(
     {"objects", "all_objects", "_base_manager", "_default_manager"}
 )
 _FETCHES: frozenset[str] = frozenset({"get", "aget", "first", "afirst"})
-_IDS: frozenset[str] = frozenset({"pk", "id"})
-_CREATOR: frozenset[str] = frozenset({"creator", "creator_id"})
-# A vote belongs to whoever cast it, and nobody else ever acts on it. Accounts
-# have rules of their own (``users/services``).
-_EXEMPT_MODELS: frozenset[str] = frozenset(
-    {"ConversationVote", "CorpusVote", "MessageVote", "User", "vote_model"}
+_SHORTCUTS: frozenset[str] = frozenset(
+    {"get_object_or_404", "aget_object_or_404", "get_list_or_404", "aget_list_or_404"}
 )
+_BULK: frozenset[str] = frozenset({"in_bulk", "ain_bulk"})
+_COLLECTIONS: frozenset[str] = frozenset({"list", "set", "tuple", "sorted", "dict"})
+# A vote belongs to whoever cast it, and nobody else ever acts on it. A temporary
+# file belongs to the task that was queued for it. Accounts have rules of their own
+# (``users/services``).
+_EXEMPT_MODELS: frozenset[str] = frozenset(
+    {
+        "ConversationVote",
+        "CorpusVote",
+        "MessageVote",
+        "TemporaryFileHandle",
+        "User",
+        "user_model",
+        "vote_model",
+    }
+)
+
+
+class _DirectCalls(ast.NodeTransformer):
+    """``sync_to_async(f)(x)`` becomes ``f(x)``."""
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        self.generic_visit(node)
+        wrapper = node.func
+        if (
+            isinstance(wrapper, ast.Call)
+            and wrapper.args
+            and (_called(wrapper) or "").endswith("sync_to_async")
+        ):
+            node.func = wrapper.args[0]
+        return node
 
 
 def _manager_chain(node: ast.expr) -> tuple[str | None, list[ast.Call]]:
@@ -357,45 +425,150 @@ def _manager_chain(node: ast.expr) -> tuple[str | None, list[ast.Call]]:
             calls.append(node)
             node = node.func
         elif isinstance(node, ast.Attribute):
-            if node.attr in _MANAGERS and isinstance(node.value, ast.Name):
-                return node.value.id, calls
+            if node.attr in _MANAGERS:
+                return _name(node.value), calls
             node = node.value
         else:
             return None, calls
 
 
-def lookups_without_policy(source: str):
-    """Yield ``(lineno, what)`` for rows fetched by creator or by id alone.
+def _name(node: ast.AST) -> str | None:
+    """``b`` for both ``b`` and ``a.b``."""
+    return getattr(node, "attr", getattr(node, "id", None))
+
+
+def _called(call: ast.Call) -> str | None:
+    """``get`` for ``Model.objects.get()`` and for a plain ``get()``."""
+    return _name(call.func)
+
+
+def _in_hand(value: ast.AST) -> bool:
+    """Whether these ids come from rows, and not from whoever calls the function."""
+    if isinstance(value, ast.Attribute):
+        return value.attr == "pk"  # Only a row has one.
+    if isinstance(value, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        return isinstance(value.elt, ast.Attribute)
+    if isinstance(value, ast.Call):
+        if _called(value) in _COLLECTIONS and value.args:
+            return _in_hand(value.args[0])
+        return _called(value) in {"values", "values_list"}
+    return False
+
+
+def _names_rows(keyword: ast.keyword) -> bool:
+    """Whether a lookup such as ``pk=``, ``id__in=`` or ``owner__slug=`` names rows."""
+    path = (keyword.arg or "").split("__")
+    if path[-1] in {"in", "exact", "iexact"}:
+        path.pop()
+    named = path[-1:] == ["slug"] or (len(path) == 1 and path[0] in _IDS)
+    return named and not _in_hand(keyword.value)
+
+
+def _asks_for_the_author(call: ast.Call) -> bool:
+    """``creator=user``, ``extract__creator_id=pk``, or the same inside a ``Q``."""
+    conditions = [
+        inner
+        for argument in call.args
+        for inner in ast.walk(argument)
+        if isinstance(inner, ast.Call) and _called(inner) == "Q"
+    ]
+    for keyword in [word for item in (call, *conditions) for word in item.keywords]:
+        path = (keyword.arg or "").split("__")
+        while path and path[-1] in {*_IDS, "exact"}:
+            path.pop()
+        if (path and path[-1] in _AUTHORS) and not isinstance(
+            keyword.value, ast.Constant
+        ):
+            return True
+    return False
+
+
+def _functions(tree: ast.Module) -> dict[ast.AST, ast.AST]:
+    """The function or method each node is in. An inner function counts as its outer."""
+    owners: dict[ast.AST, ast.AST] = {}
+    for node in ast.walk(tree):  # Outer functions come first.
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for inner in ast.walk(node):
+                owners.setdefault(inner, node)
+    return owners
+
+
+def _acting_for_a_user(tree: ast.AST) -> set[ast.AST]:
+    """The nodes inside functions that are told whom they act for."""
+    return {
+        inner
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and _ACTORS.intersection(
+            arg.arg
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+        )
+        for inner in ast.walk(node)
+    }
+
+
+def lookups_without_policy(source: str, *, for_a_user: bool = False):
+    """Yield ``(lineno, function, what)`` for rows found by creator, id or slug alone.
 
     ``owned_rows`` serves what stays with the author, ``BaseService.get_or_none``
     the rest. A query that filters on anything else, a policy ``Q`` included, is
-    left to review.
+    left to review. So is ``pk=row.pk``, which reads or locks a row in hand again,
+    and a query that is handed to a function, which may be the one that narrows it.
+
+    ``for_a_user`` skips ids in functions that take no user. Tasks and tools hand ids
+    to each other as well, and nobody has to be asked about those.
     """
-    for node in ast.walk(ast.parse(source)):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+    tree = _DirectCalls().visit(ast.parse(source))
+    functions = _functions(tree)
+    told = _acting_for_a_user(tree) if for_a_user else set(ast.walk(tree))
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    continued = {
+        call.func.value for call in calls if isinstance(call.func, ast.Attribute)
+    }
+    handed_over = {
+        argument
+        for call in calls
+        if _called(call) not in _COLLECTIONS
+        for argument in (*call.args, *(keyword.value for keyword in call.keywords))
+    }
+    for node in calls:
+        shortcut = _called(node) in _SHORTCUTS and bool(node.args)
+        if shortcut:
+            rows = node.args[0]
+            model, chain = _manager_chain(rows)
+            # A model, not a variable that holds a queryset.
+            name = _name(rows)
+            if not chain and name and name[0].isupper():
+                model = name
+        elif isinstance(node.func, ast.Attribute):
+            model, chain = _manager_chain(node)
+        else:
             continue
-        model, calls = _manager_chain(node)
         if model is None or model in _EXEMPT_MODELS:
             continue
+        function = getattr(functions.get(node), "name", "the module")
         narrowing = [
-            call
-            for call in calls
-            if isinstance(call.func, ast.Attribute)
-            and call.func.attr in {"get", "aget", "filter"}
+            call for call in chain if _called(call) in {"get", "aget", "filter"}
         ]
-        if node in narrowing and _CREATOR.intersection(
-            keyword.arg for keyword in node.keywords
-        ):
-            yield node.lineno, f"{model} by creator"
+        if (shortcut or node in narrowing) and _asks_for_the_author(node):
+            yield node.lineno, function, f"{model} by creator"
             continue
-        fields = {keyword.arg for call in narrowing for keyword in call.keywords}
-        if (
-            node.func.attr in _FETCHES
-            and fields
-            and fields <= _IDS
-            and not any(call.args for call in narrowing)
-        ):
-            yield node.lineno, f"{model} by id"
+        if node not in told:
+            continue
+        keywords = [keyword for call in narrowing for keyword in call.keywords]
+        complete = not any(call.args for call in narrowing)
+        if shortcut:
+            keywords += node.keywords
+            complete = complete and len(node.args) == 1
+        last = node not in continued and node not in handed_over
+        fetched = shortcut or _called(node) in _FETCHES or last
+        if _called(node) in _BULK and node.args and not _in_hand(node.args[0]):
+            named = complete and not keywords
+        else:
+            named = complete and bool(keywords) and all(map(_names_rows, keywords))
+        if fetched and named:
+            by = "slug" if "slug" in "".join(k.arg or "" for k in keywords) else "id"
+            yield node.lineno, function, f"{model} by {by}"
 
 
 # ---------------------------------------------------------------------------

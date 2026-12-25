@@ -170,7 +170,7 @@ class ExtractService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        return Document.objects.visible_to_user(user).filter(
+        return cls.filter_visible(Document, user).filter(
             id__in=extract.documents.values("id")
         )
 
@@ -196,7 +196,7 @@ class ExtractService(BaseService):
         from opencontractserver.documents.models import Document
 
         if corpus is None:
-            allowed = Document.objects.visible_to_user(user)
+            allowed = cls.filter_visible(Document, user)
         else:
             allowed = CorpusDocumentService.get_corpus_documents_visible_to_user(
                 user, corpus, include_caml=True, request=request

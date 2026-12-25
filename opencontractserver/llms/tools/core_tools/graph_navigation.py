@@ -119,7 +119,7 @@ def get_document_references(
     when it crosses into another corpus (a citation legitimately points at an
     authority corpus). ``corpus_id`` is agent context, not a filter; do not
     "fix" this into a ``corpus_id`` filter or cross-corpus authority lookups
-    would silently narrow. ``CorpusReferenceService.visible_to_user`` is the
+    would silently narrow. ``CorpusReferenceService.for_user`` is the
     guard.
     """
     from opencontractserver.enrichment.services import CorpusReferenceService
@@ -171,7 +171,7 @@ def get_document_references(
 
     limit = clamp_limit(limit, C.NAV_DEFAULT_MAX_REFERENCES, C.NAV_MAX_REFERENCES)
 
-    base = CorpusReferenceService.visible_to_user(user)
+    base = CorpusReferenceService.for_user(user)
     result: dict = {
         "document_id": document_id,
         "corpus_id": corpus_id,
@@ -350,7 +350,7 @@ def find_documents_citing(
             "citing_documents": [],
         }
 
-    base = CorpusReferenceService.visible_to_user(user)
+    base = CorpusReferenceService.for_user(user)
     # canonical_key wins when both are supplied (the more specific anchor).
     # Route through candidate_keys() — the same helper find_authority_target
     # uses — so an underscore-typo'd or subsection-precise key still finds the

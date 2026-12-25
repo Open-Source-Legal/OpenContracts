@@ -400,14 +400,16 @@ def create_mention_notification(
 
     # Find users who were mentioned
     try:
-        mentioned_users = User.objects.filter(username__in=mentioned_usernames)
+        mentioned_users = User.objects.filter(username__in=mentioned_usernames).exclude(
+            pk=message.creator_id
+        )
         reader_ids = ConversationService.filter_readers(
             message.conversation, mentioned_users.values_list("pk", flat=True)
         )
 
         for user in mentioned_users:
-            # Don't notify self, or anyone the conversation is not shared with
-            if user == message.creator or user.pk not in reader_ids:
+            # Not anyone the conversation is not shared with.
+            if user.pk not in reader_ids:
                 continue
 
             try:

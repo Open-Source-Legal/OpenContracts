@@ -111,8 +111,8 @@ class AnnotationVersionReviewService(BaseService):
             return Annotation.objects.none()
         return cls.human_annotations(
             Annotation.objects.filter(
-                document__in=Document.objects.visible_to_user(user, lightweight=True),
-                corpus__in=Corpus.objects.visible_to_user(user),
+                document__in=cls.filter_visible(Document, user, lightweight=True),
+                corpus__in=cls.filter_visible(Corpus, user),
             )
         )
 

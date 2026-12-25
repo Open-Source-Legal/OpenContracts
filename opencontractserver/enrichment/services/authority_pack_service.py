@@ -45,6 +45,7 @@ from opencontractserver.enrichment.services.authority_source_hosts import (
     parse_source_hosts_declaration,
 )
 from opencontractserver.pipeline.registry import authority_pack_dirs
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.conventions import ServiceResult
 
 logger = logging.getLogger(__name__)
@@ -535,7 +536,7 @@ class AuthorityPackService:
                         .get(pk=activation.pk)
                     )
                     observed_active_id = activation.active_artifact_id
-                    if activation.creator_id != creator.pk:
+                    if not is_creator(creator, activation):
                         raise CommandError(
                             "This pack is managed by another authority administrator; use its existing owner."
                         )

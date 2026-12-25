@@ -833,7 +833,10 @@ class ReadinessTests(ReadinessFixtures, TestCase):
         self.assertIn(client.get(url).status_code, (401, 403))
         stranger = get_user_model().objects.create_user(username="readiness-stranger")
         client.force_authenticate(stranger)
-        self.assertEqual(client.get(url).status_code, 404)
+        hidden = client.get(url)
+        self.assertEqual(hidden.status_code, 404)
+        missing = client.get("/api/readiness/documents/999999999/")
+        self.assertEqual((missing.status_code, missing.data), (404, hidden.data))
         self.doc.is_public = True
         self.doc.save(update_fields=["is_public"])
         self.corpus.is_public = True

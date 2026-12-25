@@ -89,7 +89,7 @@ class DocumentVersionService(BaseService):
             return getattr(request, cache_obj_key)
 
         rows = (
-            Document.objects.visible_to_user(user)
+            cls.filter_visible(Document, user)
             .values("version_tree_id")
             .annotate(c=Count("id"))
         )

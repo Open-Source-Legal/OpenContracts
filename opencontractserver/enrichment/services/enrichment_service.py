@@ -34,6 +34,7 @@ from opencontractserver.enrichment.resolver import (
     document_identity_candidates,
 )
 from opencontractserver.enrichment.writer import EnrichmentWriter, WriteResult
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.utils.files import read_field_file_text
 from opencontractserver.utils.frontend_paths import document_in_corpus_path
@@ -64,7 +65,7 @@ class EnrichmentService:
         # Visibility-scoped fetch: invisible and nonexistent corpora raise the
         # same ``Corpus.DoesNotExist`` (no existence oracle for callers that
         # pass arbitrary PKs).
-        corpus = Corpus.objects.visible_to_user(user).get(pk=corpus_id)
+        corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
         documents = list(
             CorpusDocumentService.get_corpus_documents_visible_to_user(
                 user, corpus, include_caml=False
@@ -899,7 +900,7 @@ class EnrichmentService:
         user = User.objects.get(pk=creator_id)
         # Same visibility-scoped semantics as ``_load`` (uniform DoesNotExist
         # for invisible vs nonexistent).
-        corpus = Corpus.objects.visible_to_user(user).get(pk=corpus_id)
+        corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
         return self._link_external(user, corpus)
 
     def relink_corpora_for_keys(self, canonical_keys) -> dict:
@@ -1052,7 +1053,7 @@ class EnrichmentService:
             .values_list("document_id", "corpus_id")
         )
         audience_visible_corpus_ids = set(
-            Corpus.objects.visible_to_user(audience)
+            BaseService.filter_visible(Corpus, audience)
             .filter(id__in={cid for _doc_id, cid in path_rows})
             .values_list("id", flat=True)
         )

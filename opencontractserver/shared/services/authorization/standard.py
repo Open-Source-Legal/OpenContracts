@@ -54,6 +54,13 @@ def grant_ids(model, user, *, groups=False, action=P.READ):
     return table.objects.filter(**actor).values("content_object_id")
 
 
+def shared_beyond(row, user_id) -> bool:
+    """Whether anyone but ``user_id`` holds a grant on ``row``, of any kind."""
+    people = grant_table(type(row)).objects.filter(content_object=row)
+    groups = grant_table(type(row), groups=True).objects.filter(content_object=row)
+    return people.exclude(user_id=user_id).exists() or groups.exists()
+
+
 def _without_grants(user, action):
     public = Q(is_public=True) if action == P.READ else Q(pk__in=[])
     return (

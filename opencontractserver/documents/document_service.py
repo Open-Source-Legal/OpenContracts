@@ -308,18 +308,7 @@ class DocumentService:
         """
         from opencontractserver.documents.models import Document
 
-        try:
-            document = Document.objects.get(pk=document_id)
-        except Document.DoesNotExist:
-            return None
-
-        # Single centralised READ check — encapsulates superuser / creator /
-        # is_public / object-permission rules and participates in the request-scoped
-        # permission cache when ``request`` is supplied.
-        if document.user_can(user, PermissionTypes.READ, request=request):
-            return document
-
-        return None
+        return BaseService.get_or_none(Document, document_id, user, request=request)
 
     # =========================================================================
     # DOCUMENT PERMISSIONS
