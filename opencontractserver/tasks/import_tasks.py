@@ -201,7 +201,10 @@ def _publication(user: UserModel, corpus: Corpus) -> tuple[str, bool]:
     return error, not error and not corpus.is_public
 
 
-@celery_app.task()
+# ``bulkDocumentUploadStatus`` reads the result of this task and of
+# ``import_zip_with_folder_structure``. Celery drops the results of tasks that
+# run eagerly (``LITE_TASK_MODE=eager``) unless a task asks to keep them.
+@celery_app.task(store_eager_result=True)
 @discards_archive
 def process_documents_zip(
     temporary_file_handle_id: str | int,
@@ -666,7 +669,7 @@ def _read_sidecar(
     return json.loads(raw.decode("UTF-8"))
 
 
-@celery_app.task()
+@celery_app.task(store_eager_result=True)  # see process_documents_zip
 @discards_archive
 def import_zip_with_folder_structure(
     temporary_file_handle_id: str | int,

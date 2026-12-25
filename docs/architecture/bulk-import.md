@@ -105,13 +105,35 @@ A document's co-located `.json` sidecar (`{"annotations": [...], "doc_labels":
    Edges whose endpoints did not survive anchoring are dropped and recorded on
    the row's `report`.
 
+## Job Status
+
+The job id a caller gets back is the id of the Celery task. Both ZIP imports are
+sent under it by `opencontractserver/document_imports/services.py::_queue_import`,
+and the GraphQL query `bulkDocumentUploadStatus`
+(`config/graphql/document_queries.py`) reads the task's result by that id. Send a
+new import whose status can be polled through the same function.
+
+- The query first compares the caller with the owner cached under
+  `BULK_UPLOAD_OWNER_CACHE_PREFIX`. Anyone else, and an unknown or expired job,
+  gets the same "not found" answer.
+- A job whose worker was lost stays "still running" until Celery has delivered it
+  again, under the same id. If it is delivered again after it succeeded, the
+  first result stays: Celery does not overwrite a success.
+- Results are kept for Celery's `result_expires` (one day) after the import ends.
+  Do not set it below `BULK_UPLOAD_OWNER_CACHE_TTL_SECONDS`, or a finished import
+  turns back into a running one.
+- Eager tasks (`LITE_TASK_MODE=eager`, tests) keep a result only because both
+  tasks are declared with `store_eager_result=True`.
+
+Tests: `opencontractserver/tests/test_bulk_import_status.py`.
+
 ## Task Result Schema
 
 The Celery task returns a detailed result dict:
 
 ```python
 {
-    "job_id": "task-uuid",
+    "job_id": "task-uuid",  # also the id of the Celery task
     "completed": True,
     "success": True,
     "validation_passed": True,

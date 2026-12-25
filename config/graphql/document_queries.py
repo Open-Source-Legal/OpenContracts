@@ -80,14 +80,14 @@ def _make_bulk_upload_status(**fields) -> BulkDocumentUploadStatusType:
     ``job_id``, ``document_ids`` and ``errors`` are resolver-backed fields on
     the strawberry type (excluded from the generated ``__init__``), so they
     are attached as instance attributes after construction — the field
-    resolvers read them back via ``getattr``.
+    resolvers read them back via ``getattr``. Set all three, given or not:
+    without an instance attribute ``getattr`` finds the resolver method itself.
     """
     resolver_fields = ("job_id", "document_ids", "errors")
     init_kwargs = {k: v for k, v in fields.items() if k not in resolver_fields}
     obj = BulkDocumentUploadStatusType(**init_kwargs)
     for k in resolver_fields:
-        if k in fields:
-            setattr(obj, k, fields[k])
+        setattr(obj, k, fields.get(k))
     return obj
 
 
@@ -745,7 +745,7 @@ def _resolve_Query_bulk_document_upload_status(root, info, job_id):
                 if async_result.ready() and async_result.successful():
                     # In eager mode, even with task_store_eager_result, sometimes the result
                     # doesn't properly propagate to the backend. For tests, we'll assume completion.
-                    result = async_result.get()
+                    result = async_result.result
                     logger.info(f"Direct task result in eager mode: {result}")
                     return _bulk_upload_status_from_task_result(job_id, result)
             except Exception as e:
@@ -755,7 +755,9 @@ def _resolve_Query_bulk_document_upload_status(root, info, job_id):
         if async_result.ready():
             # Task is finished
             if async_result.successful():
-                result = async_result.get()
+                # Not ``get()``: Celery refuses it in a process that also runs a
+                # worker, as the lite profile's web server does.
+                result = async_result.result
                 # Ensure it has the right structure
                 return _bulk_upload_status_from_task_result(job_id, result)
             else:

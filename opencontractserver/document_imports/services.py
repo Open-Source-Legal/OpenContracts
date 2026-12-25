@@ -75,6 +75,8 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 if TYPE_CHECKING:
     # Annotation-only import (``from __future__ import annotations`` makes these
     # lazy) — avoids importing the worker_uploads model graph at module load.
+    from celery import Signature
+
     from opencontractserver.worker_uploads.models import CorpusAccessToken
 
 logger = logging.getLogger(__name__)
@@ -357,6 +359,27 @@ def _folder_selectors_conflict(folder_path: Any, folder_id: Any) -> bool:
     return bool(folder_path) and bool(folder_id)
 
 
+def _queue_import(task_signature: Signature, *, task_id: str | None = None) -> None:
+    """Send an import task as soon as its staged archive is committed.
+
+    Pass the job id handed to the caller as ``task_id``. The status query
+    (``bulkDocumentUploadStatus``) looks a job up as the Celery task of that id,
+    so a task sent under any other id would look unfinished forever. Celery
+    keeps the id when it delivers a task again after losing a worker.
+
+    Tasks that run eagerly (tests, ``LITE_TASK_MODE=eager``) run right here,
+    before the caller gets its answer.
+    """
+
+    def send() -> None:
+        chain(task_signature).apply_async(task_id=task_id)
+
+    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
+        send()
+    else:
+        transaction.on_commit(send)
+
+
 def import_document_for_user(
     *,
     user,
@@ -636,8 +659,6 @@ def import_documents_zip_for_user(
         logger.error(f"[IMPORT-ZIP] Failed to stage zip: {e}")
         return ZipImportResult(job_id=None, error=f"Failed to stage zip: {e}")
 
-    # Launch async task. In test/eager mode the task runs synchronously
-    # before the response is returned (matches the GraphQL mutation behaviour).
     task_signature = process_documents_zip.s(
         temporary_file.id,
         user.id,
@@ -648,10 +669,7 @@ def import_documents_zip_for_user(
         make_public,
         corpus_id,
     )
-    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        chain(task_signature).apply_async()
-    else:
-        transaction.on_commit(lambda: chain(task_signature).apply_async())
+    _queue_import(task_signature, task_id=job_id)
 
     logger.info(f"[IMPORT-ZIP] Zip job {job_id} staged for user {user.id}")
     return ZipImportResult(job_id=job_id, error=None)
@@ -784,10 +802,7 @@ def import_zip_to_corpus_for_user(
         # owner's right to publish, and a public corpus needs no flag.
         make_public and access_token is None,
     )
-    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        chain(task_signature).apply_async()
-    else:
-        transaction.on_commit(lambda: chain(task_signature).apply_async())
+    _queue_import(task_signature, task_id=job_id)
 
     logger.info(
         f"[IMPORT-ZIP-FOLDERS] Zip job {job_id} staged for user {user.id} "
@@ -909,10 +924,7 @@ def import_corpus_export_for_user(
         corpus_obj.id,
         reingest_and_remap=reingest_and_remap,
     )
-    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        chain(task_signature).apply_async()
-    else:
-        transaction.on_commit(lambda: chain(task_signature).apply_async())
+    _queue_import(task_signature)
 
     logger.info(
         "[IMPORT-CORPUS] Corpus export staged into corpus %s for user %s",
