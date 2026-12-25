@@ -8,13 +8,15 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from django.contrib.admin.sites import AdminSite
-from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.models import AnonymousUser, Group
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from walls import barriers
+from walls.shortcuts import assign_perms
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
@@ -531,6 +533,106 @@ class QueuedPublicationTests(PublicationCase):
                     self.set_public(True)
                 self.corpus.refresh_from_db()
                 self.assertFalse(self.corpus.is_public or self.corpus.backend_lock)
+
+
+class LostRightTests(PublicationCase):
+    """Time passes between the request and the work. The rights can change."""
+
+    TASK = "opencontractserver.tasks.permissioning_tasks.make_corpus_public_task.si"
+
+    def setUp(self):
+        super().setUp()
+        self.document = self.upload("Rent is 10")
+        self.labels = LabelSet.objects.create(title="Codes", creator=self.owner)
+        set_permissions_for_obj_to_user(
+            self.member, self.corpus, [P.READ, P.PERMISSION]
+        )
+
+    def publish_after(self, change, user):
+        """Queue a publication, make ``change``, and only then run the work."""
+        with patch(self.TASK) as queued:
+            self.assertTrue(self.set_public(True, user).ok)
+        change()
+        return make_corpus_public_task(**queued.call_args.kwargs)
+
+    def assert_still_private(self, outcome):
+        self.assertFalse(outcome["ok"])
+        self.corpus.refresh_from_db()
+        self.assertFalse(self.corpus.is_public or self.corpus.backend_lock)
+        self.assertEqual(self.is_public(self.document), [False])
+
+    def test_a_revoked_publisher_publishes_nothing(self):
+        analysis = Analysis.objects.create(
+            analyzer=Analyzer.objects.create(
+                id="rent", task_name="tasks.rent", creator=self.member
+            ),
+            analyzed_corpus=self.corpus,
+            creator=self.member,
+        )
+        row = DocumentAnalysisRow.objects.create(
+            analysis=analysis, document=self.document, creator=self.member
+        )
+        for left in ([], [P.READ], [P.CRUD]):
+            with self.subTest(left):
+                set_permissions_for_obj_to_user(
+                    self.member, self.corpus, [P.READ, P.PERMISSION]
+                )
+                outcome = self.publish_after(
+                    lambda: set_permissions_for_obj_to_user(
+                        self.member, self.corpus, left
+                    ),
+                    self.member,
+                )
+                self.assert_still_private(outcome)
+                self.assertIn(
+                    CorpusVisibilityService.PUBLISH_DENIED, outcome["message"]
+                )
+                self.assertEqual(self.is_public(analysis, row), [False, False])
+
+    def test_a_right_through_a_group_ends_with_the_membership(self):
+        set_permissions_for_obj_to_user(self.member, self.corpus, [])
+        group = Group.objects.create(name="Publishers")
+        assign_perms(["read_corpus", "permission_corpus"], group, self.corpus)
+        group.user_set.add(self.member)
+        self.assert_still_private(
+            self.publish_after(lambda: group.user_set.clear(), self.member)
+        )
+
+    def test_a_deactivated_or_deleted_publisher_publishes_nothing(self):
+        accounts = User.objects.filter(pk=self.member.pk)
+        for change in (lambda: accounts.update(is_active=False), accounts.delete):
+            with self.subTest(change):
+                accounts.update(is_active=True)
+                self.assert_still_private(self.publish_after(change, self.member))
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_stops_the_creator_too(self):
+        def screen():
+            barriers.screen("Conflict", [self.owner], [self.corpus])
+
+        self.assert_still_private(self.publish_after(screen, self.owner))
+
+    def test_another_label_set_is_checked_as_well(self):
+        def swap():
+            Corpus.objects.filter(pk=self.corpus.pk).update(label_set=self.labels)
+
+        outcome = self.publish_after(swap, self.member)
+        self.assert_still_private(outcome)
+        self.assertIn(CorpusVisibilityService.PRIVATE_LABELS, outcome["message"])
+
+    def test_who_kept_the_right_publishes(self):
+        for user in (self.owner, self.member):
+            with self.subTest(user.username):
+                self.assertTrue(self.publish_after(lambda: None, user)["ok"])
+                self.assertEqual(self.is_public(self.corpus, self.document), [True] * 2)
+                self.set_public(False)
+
+    def test_the_admin_action_needs_nobodys_right(self):
+        User.objects.filter(pk=self.owner.pk).update(is_active=False)
+        action = CorpusAdmin(Corpus, AdminSite())
+        with patch.object(action, "message_user"):
+            action.make_public(None, Corpus.objects.filter(pk=self.corpus.pk))
+        self.assertEqual(self.is_public(self.corpus, self.document), [True] * 2)
 
 
 class PublicUploadTests(PublicationCase):

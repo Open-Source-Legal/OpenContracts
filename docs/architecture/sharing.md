@@ -31,11 +31,13 @@ mutation or the admin action for that.
   It also opens the extracts, analyses, fieldsets and analyzers that the
   publisher made. Other members' work keeps the visibility it has. Nothing
   shows until the corpus itself opens, and a failure takes everything back.
+  The right to publish is checked again at that point. A publisher who has lost
+  it meanwhile, or whose account was deactivated, publishes nothing.
 - **The label set** is readable while a public corpus uses it. If it is private
   and was not made for this corpus, the publisher needs UPDATE on it.
 - **Publishing a public corpus again** changes nothing, so a second member can't
-  open their work that way. The admin action opens the creator's work, also in
-  a corpus that is public already.
+  open their work that way. The admin action checks nobody's rights. It opens
+  the creator's work, also in a corpus that is public already.
 - **While publication is queued** the corpus is locked. Changing its visibility
   or its settings has to wait. A lock whose job has died is released after a
   day (`tasks/corpus_tasks.py::release_abandoned_corpus_locks`).

@@ -473,9 +473,8 @@ class CorpusService(BaseService):
 
         # Dispatch at commit: the worker must see the lock, and a rolled-back
         # request must not publish anything.
-        publication = {"corpus_id": corpus.pk}
-        if user.pk != corpus.creator_id:
-            publication["publisher_id"] = user.pk
+        # It checks the publisher again, who may have lost the right by then.
+        publication = {"corpus_id": corpus.pk, "publisher_id": user.pk}
 
         def dispatch() -> None:
             try:
