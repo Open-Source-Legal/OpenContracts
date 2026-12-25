@@ -5723,14 +5723,14 @@ class MCPAuthenticatedToolsTest(TestCase):
     def test_create_thread_message_rejects_oversized_content(self):
         from django.core.exceptions import ValidationError
 
-        from opencontractserver.constants.mcp import MAX_THREAD_MESSAGE_LENGTH
+        from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
         from opencontractserver.mcp.tools import create_thread_message
 
         with self.assertRaises(ValidationError):
             create_thread_message(
                 corpus_slug=self.private_corpus.slug,
                 thread_id=self.private_thread.id,
-                content="x" * (MAX_THREAD_MESSAGE_LENGTH + 1),
+                content="x" * (MAX_MESSAGE_LENGTH + 1),
                 user=self.owner,
             )
 

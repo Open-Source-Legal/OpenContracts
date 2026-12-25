@@ -12,7 +12,7 @@ from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
-from urllib.parse import quote
+from urllib.parse import urlencode
 
 import pytest
 from channels.db import database_sync_to_async
@@ -61,26 +61,36 @@ def _final(text: str) -> FinalEvent:
 class ScriptedAgent:
     """Stands in for the LLM agent; ``script`` yields its events."""
 
-    def __init__(self, script: Callable[[str], AsyncIterator[Any]], resume=None):
+    def __init__(
+        self,
+        script: Callable[[str], AsyncIterator[Any]],
+        resume=None,
+        conversation_id: int | None = None,
+    ):
         self.stream = script
         self._resume = resume
+        self._conversation_id = conversation_id
         self.conversation_manager = SimpleNamespace(context_exhausted=False)
 
     def resume_with_approval(self, message_id, approved, **kwargs):
         return self._resume(approved)
 
     def get_conversation_id(self):
-        return None
+        return self._conversation_id
 
 
 @override_settings(USE_AUTH0=False)
 @pytest.mark.django_db(transaction=True)
 class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
-    async def _connect(self) -> WebsocketCommunicator:
-        corpus = quote(to_global_id("CorpusType", self.corpus.id))
+    async def _connect(
+        self, conversation: Conversation | None = None
+    ) -> WebsocketCommunicator:
+        query = {"corpus_id": to_global_id("CorpusType", self.corpus.id)}
+        if conversation is not None:
+            query["conversation_id"] = to_global_id("ConversationType", conversation.pk)
         socket = WebsocketCommunicator(
             self.application,
-            f"ws/agent-chat/?corpus_id={corpus}",
+            f"ws/agent-chat/?{urlencode(query)}",
             subprotocols=[WS_AUTH_SUBPROTOCOL, self.token],
         )
         self.assertTrue((await socket.connect(timeout=10))[0])
@@ -636,6 +646,36 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
                     socket_broken.set()
                     await asyncio.wait_for(stopped.wait(), 10)
                 await socket.disconnect(timeout=5)
+
+    async def test_a_thread_locked_between_two_turns_is_left_alone(self) -> None:
+        """The agent is kept between turns, so building it again is no check."""
+        asked: list[Any] = []
+
+        async def script(query):
+            asked.append(query)
+            yield _final("Rent is 10")
+
+        thread = await Conversation.objects.acreate(
+            title="Rent",
+            chat_with_corpus=self.corpus,
+            conversation_type="thread",
+            creator=self.user,
+        )
+        self._use_agent(ScriptedAgent(script, script, thread.pk))
+        socket = await self._connect(thread)
+        await socket.send_json_to({"query": "What is the rent?"})
+        await self._receive(socket, "ASYNC_FINISH")
+
+        await Conversation.objects.filter(pk=thread.pk).aupdate(is_locked=True)
+        for frame in (
+            {"query": "And the term?"},
+            {"approval_decision": True, "llm_message_id": 1},
+        ):
+            await socket.send_json_to(frame)
+            reply = await socket.receive_json_from(timeout=10)
+            self.assertEqual(reply["data"]["error"], "This thread is locked")
+        self.assertEqual(asked, ["What is the rent?"])
+        await socket.disconnect(timeout=5)
 
     async def test_blank_question_gets_a_reply(self) -> None:
         socket = await self._connect()

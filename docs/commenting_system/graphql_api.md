@@ -172,12 +172,8 @@ mutation CreateThread(
 }
 ```
 
-**Implementation** (`conversation_mutations.py:32-101`):
-1. Validates corpus exists and user has access
-2. Creates Conversation with type="thread"
-3. Creates initial ChatMessage
-4. Assigns permissions to creator
-5. Returns created thread
+Creates the thread and its first message together, or neither. The first message goes
+through `ConversationService.post_message` like every other one.
 
 **Example**:
 
@@ -220,16 +216,15 @@ mutation CreateThreadMessage(
 }
 ```
 
-**Implementation** (`conversation_mutations.py:104-168`):
-1. Validates conversation exists
-2. Checks if thread is locked
-3. Creates ChatMessage
-4. Returns created message
+**Implementation**: `ConversationService.post_message`
+(`opencontractserver/conversations/services/conversation_service.py`). Whoever is signed
+in and can read the conversation may post, unless it is locked
+([rule](../permissioning/consolidated_permissioning_guide.md)).
 
 **Errors**:
-- Thread is locked
-- User doesn't have access to corpus
-- Conversation not found
+- The conversation is locked
+- It does not exist, or the user cannot read it (the same answer)
+- The message is blank, or longer than `constants/conversations.py::MAX_MESSAGE_LENGTH`
 
 #### replyToMessage
 
@@ -260,11 +255,8 @@ mutation ReplyToMessage(
 }
 ```
 
-**Implementation** (`conversation_mutations.py:171-237`):
-1. Validates parent message exists
-2. Checks if thread is locked
-3. Creates ChatMessage with parent_message reference
-4. Returns created reply
+**Implementation**: `ConversationService.post_message` with `parent_id`. The rule and the
+errors are those of `createThreadMessage`.
 
 #### deleteConversation
 

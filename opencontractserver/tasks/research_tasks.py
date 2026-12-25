@@ -701,9 +701,14 @@ def _send_completion_notification(
 def _insert_completion_chat_message(report: ResearchReport) -> None:
     """Drop a system ``ChatMessage`` into the originating conversation.
 
-    No-op when the report wasn't kicked off from a chat. Run sync.
+    No-op when the report wasn't kicked off from a chat, or when its creator can no
+    longer write there: others may read the title of a private report. Run sync.
     """
-    if not report.conversation_id:
+    from opencontractserver.conversations.services import ConversationService
+
+    if not report.conversation_id or not ConversationService.can_post(
+        report.creator, report.conversation_id
+    ):
         return
     from opencontractserver.conversations.models import (
         ChatMessage,

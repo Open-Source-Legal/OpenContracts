@@ -53,12 +53,15 @@ export const MessageTree = React.memo(function MessageTree({
    * A user can edit/delete a message if:
    * 1. They are the message creator (have CRUD permissions), OR
    * 2. They are a moderator of the thread (corpus/document owner)
+   *
+   * Nobody edits an agent's answer: it would still look like the agent's.
    */
   const getMessagePermissions = useCallback(
     (message: MessageNode) => {
-      // Moderators can always edit/delete
+      const byPerson = message.msgType === "HUMAN";
+
       if (canModerate) {
-        return { canEdit: true, canDelete: true };
+        return { canEdit: byPerson, canDelete: true };
       }
 
       // Check if user is the message creator
@@ -82,7 +85,7 @@ export const MessageTree = React.memo(function MessageTree({
       );
 
       return {
-        canEdit: isCreator || hasCrudPermission || false,
+        canEdit: byPerson && (isCreator || hasCrudPermission || false),
         canDelete: isCreator || hasDeletePermission || false,
       };
     },

@@ -122,6 +122,16 @@ def conversations(rows, user):
     return rows.filter(allowed, fence).order_by("-created")
 
 
+def postable(rows, user):
+    """Whoever is signed in and can read a conversation writes in it, unless locked.
+
+    A queued job can write for someone whose account was deactivated meanwhile.
+    """
+    if not getattr(user, "is_active", False):
+        return rows.none()
+    return conversations(rows.filter(is_locked=False), user)
+
+
 def messages(rows, user):
     """A private chat never inherits READ from its document or corpus."""
     from django.db.models import Q

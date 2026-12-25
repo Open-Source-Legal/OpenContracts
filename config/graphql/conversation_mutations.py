@@ -52,13 +52,8 @@ from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.tasks.agent_tasks import trigger_agent_responses_for_message
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.mention_parser import (
-    link_message_to_resources,
-    parse_mentions_from_content,
-)
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user,
 )
@@ -256,53 +251,33 @@ def _mutate_CreateThreadMutation(
                         obj=None,
                     )
 
-            # Create the conversation with THREAD type
-            conversation = Conversation.objects.create(
-                title=title,
-                description=description or "",
-                conversation_type="thread",
-                chat_with_corpus=corpus,
-                chat_with_document=document,
-                creator=user,
-            )
-
-            # Set permissions for the creator
-            set_permissions_for_obj_to_user(
-                user,
-                conversation,
-                [PermissionTypes.CRUD],
-                is_new=True,
-                request=info.context,
-            )
-
-            # Create the initial message
-            chat_message = ChatMessage.objects.create(
-                conversation=conversation,
-                msg_type=MessageTypeChoices.HUMAN,
-                content=initial_message,
-                creator=user,
-            )
-
-            # Parse and link mentioned resources (documents, annotations, etc.)
-            try:
-                mentioned_ids = parse_mentions_from_content(initial_message)
-                link_result = link_message_to_resources(chat_message, mentioned_ids)
-                logger.debug(
-                    f"Thread {conversation.pk} initial message linked: {link_result}"
+            # The thread and its first message are created together, or not at all.
+            with transaction.atomic():
+                conversation = Conversation.objects.create(
+                    title=title,
+                    description=description or "",
+                    conversation_type="thread",
+                    chat_with_corpus=corpus,
+                    chat_with_document=document,
+                    creator=user,
                 )
-
-                # Trigger agent responses if any agents were mentioned
-                if link_result.get("agents_linked", 0) > 0:
-                    trigger_agent_responses_for_message.delay(
-                        message_id=chat_message.pk,
-                        user_id=user.pk,
-                    )
-                    logger.debug(
-                        f"Triggered agent responses for message {chat_message.pk}"
-                    )
-            except Exception as e:
-                # Don't fail the whole mutation if mention parsing fails
-                logger.error(f"Error parsing mentions in initial message: {e}")
+                set_permissions_for_obj_to_user(
+                    user,
+                    conversation,
+                    [PermissionTypes.CRUD],
+                    is_new=True,
+                    request=info.context,
+                )
+                _, error = ConversationService.post_message(
+                    user,
+                    initial_message,
+                    conversation_id=conversation.pk,
+                    request=info.context,
+                )
+                if error:
+                    transaction.set_rollback(True)
+            if error:
+                return payload_cls(ok=False, message=error, obj=None)
 
             ok = True
             message = "Thread created successfully"
@@ -396,64 +371,18 @@ def _mutate_CreateThreadMessageMutation(
                     message="Cannot post in this thread",
                     obj=None,
                 )
-            conversation = get_for_user_or_none(Conversation, conversation_pk, user)
-            if conversation is None:
-                return payload_cls(
-                    ok=False,
-                    message="Cannot post in this thread",
-                    obj=None,
-                )
-
-            # Check if conversation is locked (only after verifying user has access)
-            if conversation.is_locked:
-                return payload_cls(
-                    ok=False,
-                    message="This thread is locked",
-                    obj=None,
-                )
-
-            # Create the message
-            chat_message = ChatMessage.objects.create(
-                conversation=conversation,
-                msg_type=MessageTypeChoices.HUMAN,
-                content=content,
-                creator=user,
+            saved, error = ConversationService.post_message(
+                user, content, conversation_id=conversation_pk, request=info.context
             )
-
-            # Set permissions for the creator
-            set_permissions_for_obj_to_user(
-                user,
-                chat_message,
-                [PermissionTypes.CRUD],
-                is_new=True,
-                request=info.context,
-            )
-
-            # Parse and link mentioned resources (documents, annotations, etc.)
-            try:
-                mentioned_ids = parse_mentions_from_content(content)
-                link_result = link_message_to_resources(chat_message, mentioned_ids)
-                logger.debug(f"Message {chat_message.pk} linked: {link_result}")
-
-                # Trigger agent responses if any agents were mentioned
-                if link_result.get("agents_linked", 0) > 0:
-                    trigger_agent_responses_for_message.delay(
-                        message_id=chat_message.pk,
-                        user_id=user.pk,
-                    )
-                    logger.debug(
-                        f"Triggered agent responses for message {chat_message.pk}"
-                    )
-            except Exception as e:
-                # Don't fail the whole mutation if mention parsing fails
-                logger.error(f"Error parsing mentions in message: {e}")
-
+            if saved is None:
+                # Hidden and missing look the same.
+                if error == ConversationService.NOT_FOUND:
+                    error = "Cannot post in this thread"
+                return payload_cls(ok=False, message=error, obj=None)
             ok = True
             message = "Message posted successfully"
-            obj = chat_message
+            obj = saved.message
 
-        except Conversation.DoesNotExist:
-            message = "You do not have permission to post in this thread"
         except Exception as e:
             logger.error(f"Error creating message: {e}")
             message = "Failed to create message"
@@ -509,79 +438,22 @@ def _mutate_ReplyToMessageMutation(payload_cls, root, info, content, parent_mess
                     obj=None,
                 )
 
-            parent_message = get_for_user_or_none(ChatMessage, parent_pk, user)
-            if parent_message is None:
-                return payload_cls(
-                    ok=False,
-                    message="You do not have permission to reply to this message",
-                    obj=None,
-                )
-
-            conversation = parent_message.conversation
-
-            # SECURITY: Check permissions FIRST to prevent information disclosure
-            # about locked thread status via different error messages (IDOR prevention).
-            # Uses same generic message for both permission denied and locked states.
-            if BaseService.require_permission(
-                conversation, user, PermissionTypes.READ, request=info.context
-            ):
-                return payload_cls(
-                    ok=False,
-                    message="Cannot reply in this thread",
-                    obj=None,
-                )
-
-            # Check if conversation is locked (only after verifying user has access)
-            if conversation.is_locked:
-                return payload_cls(
-                    ok=False,
-                    message="This thread is locked",
-                    obj=None,
-                )
-
-            # Create the reply message
-            reply_message = ChatMessage.objects.create(
-                conversation=conversation,
-                msg_type=MessageTypeChoices.HUMAN,
-                content=content,
-                parent_message=parent_message,
-                creator=user,
+            saved, error = ConversationService.post_message(
+                user, content, parent_id=parent_pk, request=info.context
             )
-
-            # Set permissions for the creator
-            set_permissions_for_obj_to_user(
-                user,
-                reply_message,
-                [PermissionTypes.CRUD],
-                is_new=True,
-                request=info.context,
-            )
-
-            # Parse and link mentioned resources (documents, annotations, etc.)
-            try:
-                mentioned_ids = parse_mentions_from_content(content)
-                link_result = link_message_to_resources(reply_message, mentioned_ids)
-                logger.debug(f"Reply {reply_message.pk} linked: {link_result}")
-
-                # Trigger agent responses if any agents were mentioned
-                if link_result.get("agents_linked", 0) > 0:
-                    trigger_agent_responses_for_message.delay(
-                        message_id=reply_message.pk,
-                        user_id=user.pk,
-                    )
-                    logger.debug(
-                        f"Triggered agent responses for reply {reply_message.pk}"
-                    )
-            except Exception as e:
-                # Don't fail the whole mutation if mention parsing fails
-                logger.error(f"Error parsing mentions in reply: {e}")
-
+            if saved is None:
+                # Hidden and missing look the same.
+                error = {
+                    ConversationService.MESSAGE_NOT_FOUND: (
+                        "You do not have permission to reply to this message"
+                    ),
+                    ConversationService.NOT_FOUND: "Cannot reply in this thread",
+                }.get(error, error)
+                return payload_cls(ok=False, message=error, obj=None)
             ok = True
             message = "Reply posted successfully"
-            obj = reply_message
+            obj = saved.message
 
-        except ChatMessage.DoesNotExist:
-            message = "You do not have permission to reply in this thread"
         except Exception as e:
             logger.error(f"Error creating reply: {e}")
             message = "Failed to create reply"
@@ -616,7 +488,6 @@ def _mutate_UpdateMessageMutation(payload_cls, root, info, content, message_id):
     require_authenticated(info)
 
     @graphql_ratelimit(rate="30/m")
-    @transaction.atomic
     def mutate(root, info, message_id, content):
         ok = False
         obj = None
@@ -626,107 +497,21 @@ def _mutate_UpdateMessageMutation(payload_cls, root, info, content, message_id):
             user = info.context.user
             message_pk = from_global_id(message_id)[1]
 
-            # Validate content is not empty (matches frontend validation)
-            if not content or not content.strip():
-                return payload_cls(
-                    ok=False,
-                    message="Message content cannot be empty",
-                    obj=None,
-                )
-
-            # The service decides who may edit: missing, unreadable and
-            # not-yours all give the same answer. Soft-deleted messages come
-            # back so the check below can name the reason.
-            chat_message = ConversationService.get_message_for_edit(
-                user, message_pk, request=info.context
+            saved, error = ConversationService.edit_message(
+                user, message_pk, content, request=info.context
             )
-            if chat_message is None:
-                return payload_cls(
-                    ok=False,
-                    message="You do not have permission to edit this message",
-                    obj=None,
-                )
-
-            # Check if conversation is locked
-            if chat_message.conversation.is_locked:
-                return payload_cls(
-                    ok=False,
-                    message="This thread is locked",
-                    obj=None,
-                )
-
-            # Check if message is deleted
-            if chat_message.deleted_at:
-                return payload_cls(
-                    ok=False,
-                    message="Cannot edit a deleted message",
-                    obj=None,
-                )
-
-            # Parse mentions FIRST (before modifying database) to avoid race condition
-            # where parsing fails after mentions are cleared, leaving message with no mentions
-            mention_parse_success = True
-            mentioned_ids = {}
-            try:
-                mentioned_ids = parse_mentions_from_content(content)
-            except (AttributeError, KeyError, TypeError, ValueError) as e:
-                # Don't fail the whole mutation if mention parsing fails
-                # These are the expected exceptions from parsing logic
-                mention_parse_success = False
-                logger.warning(
-                    f"Error parsing mentions in updated message {chat_message.pk}: "
-                    f"{type(e).__name__}: {e}"
-                )
-
-            # Now atomically update content and clear all mention-related fields
-            chat_message.content = content
-            chat_message.source_document = None
-            chat_message.save(update_fields=["content", "source_document", "modified"])
-
-            # Clear M2M relationships (these don't require save())
-            chat_message.source_annotations.clear()
-            chat_message.mentioned_agents.clear()
-
-            # Link new mentions (only if parsing succeeded)
-            if mention_parse_success and mentioned_ids:
-                try:
-                    link_result = link_message_to_resources(chat_message, mentioned_ids)
-                    logger.debug(
-                        f"Updated message {chat_message.pk} links: {link_result}"
-                    )
-
-                    # Trigger agent responses if any agents were mentioned
-                    # NOTE: This triggers for ALL mentioned agents, including previously
-                    # mentioned ones. This means editing "@agent hello" to "@agent goodbye"
-                    # will trigger a new agent response. This is intentional to ensure
-                    # agents respond to updated context, but may result in multiple responses
-                    # if users repeatedly edit messages with the same mentions.
-                    if link_result.get("agents_linked", 0) > 0:
-                        trigger_agent_responses_for_message.delay(
-                            message_id=chat_message.pk,
-                            user_id=user.pk,
-                        )
-                        logger.debug(
-                            f"Triggered agent responses for updated message {chat_message.pk}"
-                        )
-                except (AttributeError, KeyError, TypeError, ValueError) as e:
-                    # Don't fail the whole mutation if mention linking fails
-                    # These are the expected exceptions from linking logic
-                    mention_parse_success = False
-                    logger.warning(
-                        f"Error linking mentions in updated message {chat_message.pk}: "
-                        f"{type(e).__name__}: {e}"
-                    )
-
+            if saved is None:
+                # Hidden, missing and someone else's look the same.
+                if error == ConversationService.MESSAGE_NOT_FOUND:
+                    error = "You do not have permission to edit this message"
+                return payload_cls(ok=False, message=error, obj=None)
             ok = True
-            # Provide feedback if mentions failed to parse (UX improvement)
-            if mention_parse_success:
-                message = "Message updated successfully"
-            else:
-                message = (
-                    "Message updated, but some mentions may not have been recognized"
-                )
-            obj = chat_message
+            message = (
+                "Message updated successfully"
+                if saved.mentions_linked
+                else "Message updated, but some mentions may not have been recognized"
+            )
+            obj = saved.message
 
         except Exception as e:
             logger.error(f"Error updating message: {type(e).__name__}: {e}")

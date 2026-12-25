@@ -156,14 +156,14 @@ def generate_agent_response(
         # The agent answers from the conversation and from what it is about, and
         # the reply belongs to ``user``. Access can change while the job is
         # queued, and an author can read their thread after losing its corpus.
-        if not ConversationService.filter_readers(conversation, [user.pk]) or not all(
+        if not ConversationService.can_post(user, conversation_id) or not all(
             ConversationService.user_has(subject, user, PermissionTypes.READ)
             for subject in (corpus, document)
             if subject
         ):
             logger.info(
-                f"[AgentTask] User {user_id} cannot read conversation "
-                f"{conversation_id} or its subject; no response generated"
+                f"[AgentTask] User {user_id} cannot write in conversation "
+                f"{conversation_id} or read its subject; no response generated"
             )
             return {"status": "error", "error": "Conversation not available"}
 

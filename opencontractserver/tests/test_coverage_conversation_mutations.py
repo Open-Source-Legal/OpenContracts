@@ -181,7 +181,7 @@ class CreateThreadCoverageTests(TestCase):
 
     def test_mention_parse_failure_does_not_fail_mutation(self):
         with patch(
-            "config.graphql.conversation_mutations.parse_mentions_from_content",
+            "opencontractserver.conversations.services.conversation_service.parse_mentions_from_content",
             side_effect=ValueError("boom"),
         ):
             result = _execute(
@@ -201,17 +201,18 @@ class CreateThreadCoverageTests(TestCase):
     def test_agent_mention_triggers_response(self):
         _make_global_agent(self.user)
         with patch(
-            "config.graphql.conversation_mutations.trigger_agent_responses_for_message"
+            "opencontractserver.tasks.agent_tasks.trigger_agent_responses_for_message"
         ) as mock_task:
-            result = _execute(
-                CREATE_THREAD_MUTATION,
-                self.user,
-                {
-                    "corpusId": to_global_id("CorpusType", self.corpus.id),
-                    "title": "Agent Thread",
-                    "initialMessage": _AGENT_MENTION_CONTENT,
-                },
-            )
+            with self.captureOnCommitCallbacks(execute=True):
+                result = _execute(
+                    CREATE_THREAD_MUTATION,
+                    self.user,
+                    {
+                        "corpusId": to_global_id("CorpusType", self.corpus.id),
+                        "title": "Agent Thread",
+                        "initialMessage": _AGENT_MENTION_CONTENT,
+                    },
+                )
             self.assertIsNone(result.get("errors"))
             data = result["data"]["createThread"]
             self.assertTrue(data["ok"])
@@ -284,7 +285,7 @@ class CreateThreadMessageCoverageTests(TestCase):
 
     def test_mention_parse_failure_does_not_fail_mutation(self):
         with patch(
-            "config.graphql.conversation_mutations.parse_mentions_from_content",
+            "opencontractserver.conversations.services.conversation_service.parse_mentions_from_content",
             side_effect=ValueError("boom"),
         ):
             result = _execute(
@@ -305,25 +306,26 @@ class CreateThreadMessageCoverageTests(TestCase):
     def test_agent_mention_triggers_response(self):
         _make_global_agent(self.user)
         with patch(
-            "config.graphql.conversation_mutations.trigger_agent_responses_for_message"
+            "opencontractserver.tasks.agent_tasks.trigger_agent_responses_for_message"
         ) as mock_task:
-            result = _execute(
-                CREATE_THREAD_MESSAGE_MUTATION,
-                self.user,
-                {
-                    "conversationId": to_global_id(
-                        "ConversationType", self.conversation.id
-                    ),
-                    "content": _AGENT_MENTION_CONTENT,
-                },
-            )
+            with self.captureOnCommitCallbacks(execute=True):
+                result = _execute(
+                    CREATE_THREAD_MESSAGE_MUTATION,
+                    self.user,
+                    {
+                        "conversationId": to_global_id(
+                            "ConversationType", self.conversation.id
+                        ),
+                        "content": _AGENT_MENTION_CONTENT,
+                    },
+                )
             self.assertIsNone(result.get("errors"))
             self.assertTrue(result["data"]["createThreadMessage"]["ok"])
             mock_task.delay.assert_called_once()
 
     def test_unexpected_error_returns_generic_failure(self):
         with patch(
-            "config.graphql.conversation_mutations.set_permissions_for_obj_to_user",
+            "opencontractserver.conversations.services.conversation_service.set_permissions_for_obj_to_user",
             side_effect=RuntimeError("boom"),
         ):
             result = _execute(
@@ -433,7 +435,7 @@ class ReplyToMessageCoverageTests(TestCase):
 
     def test_mention_parse_failure_does_not_fail_mutation(self):
         with patch(
-            "config.graphql.conversation_mutations.parse_mentions_from_content",
+            "opencontractserver.conversations.services.conversation_service.parse_mentions_from_content",
             side_effect=ValueError("boom"),
         ):
             result = _execute(
@@ -454,25 +456,26 @@ class ReplyToMessageCoverageTests(TestCase):
     def test_agent_mention_triggers_response(self):
         _make_global_agent(self.user)
         with patch(
-            "config.graphql.conversation_mutations.trigger_agent_responses_for_message"
+            "opencontractserver.tasks.agent_tasks.trigger_agent_responses_for_message"
         ) as mock_task:
-            result = _execute(
-                REPLY_TO_MESSAGE_MUTATION,
-                self.user,
-                {
-                    "parentMessageId": to_global_id(
-                        "MessageType", self.parent_message.id
-                    ),
-                    "content": _AGENT_MENTION_CONTENT,
-                },
-            )
+            with self.captureOnCommitCallbacks(execute=True):
+                result = _execute(
+                    REPLY_TO_MESSAGE_MUTATION,
+                    self.user,
+                    {
+                        "parentMessageId": to_global_id(
+                            "MessageType", self.parent_message.id
+                        ),
+                        "content": _AGENT_MENTION_CONTENT,
+                    },
+                )
             self.assertIsNone(result.get("errors"))
             self.assertTrue(result["data"]["replyToMessage"]["ok"])
             mock_task.delay.assert_called_once()
 
     def test_unexpected_error_returns_generic_failure(self):
         with patch(
-            "config.graphql.conversation_mutations.set_permissions_for_obj_to_user",
+            "opencontractserver.conversations.services.conversation_service.set_permissions_for_obj_to_user",
             side_effect=RuntimeError("boom"),
         ):
             result = _execute(
@@ -552,7 +555,7 @@ class UpdateMessageCoverageTests(TestCase):
             self.corpus_owner, self.message, [PermissionTypes.CRUD]
         )
         with patch(
-            "config.graphql.conversation_mutations.parse_mentions_from_content",
+            "opencontractserver.conversations.services.conversation_service.parse_mentions_from_content",
             side_effect=ValueError("boom"),
         ):
             result = _execute(
@@ -577,7 +580,7 @@ class UpdateMessageCoverageTests(TestCase):
             self.corpus_owner, self.message, [PermissionTypes.CRUD]
         )
         with patch(
-            "config.graphql.conversation_mutations.link_message_to_resources",
+            "opencontractserver.conversations.services.conversation_service.link_message_to_resources",
             side_effect=ValueError("boom"),
         ):
             result = _execute(
