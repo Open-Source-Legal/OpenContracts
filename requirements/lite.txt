@@ -26,4 +26,4 @@ filelock>=4.7.0,<5  # https://github.com/tox-dev/filelock
 fastembed>=0.10,<1  # https://github.com/qdrant/fastembed
 
 # Page rendering without Poppler (opencontractserver/lite/pdf_rendering.py).
-pypdfium2>=5.15.2,<6  # https://github.com/pypdfium2-team/pypdfium2
+pypdfium2>=5.16.0,<6  # https://github.com/pypdfium2-team/pypdfium2
