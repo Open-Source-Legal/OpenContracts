@@ -165,12 +165,12 @@ def _load_caml_document_for_user(corpus_id: int, user) -> Document:
         f"Corpus id={corpus_id} has no Readme.CAML article visible to this user."
     )
 
-    try:
-        corpus = Corpus.objects.get(pk=corpus_id)
-    except Corpus.DoesNotExist:
-        raise ValueError(not_found)
-
-    doc = CorpusDocumentService.get_corpus_caml_articles(user, corpus).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
+    doc = (
+        CorpusDocumentService.get_corpus_caml_articles(user, corpus).first()
+        if corpus is not None
+        else None
+    )
     if doc is None:
         raise ValueError(not_found)
     return doc

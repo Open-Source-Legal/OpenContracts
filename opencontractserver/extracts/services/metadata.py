@@ -78,27 +78,13 @@ class MetadataService(BaseService):
             QuerySet of Column objects ordered by display_order
         """
         from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.types.enums import PermissionTypes
 
-        try:
-            corpus = Corpus.objects.get(pk=corpus_id)
-
-            # scoped admin access, 2026-05: admins computed like a normal user
-            if not corpus.user_can(user, PermissionTypes.READ):
-                return Column.objects.none()
-
-            # Get metadata fieldset
-            if not hasattr(corpus, "metadata_schema") or not corpus.metadata_schema:
-                return Column.objects.none()
-
-            qs = corpus.metadata_schema.columns.all()
-            if manual_only:
-                qs = qs.filter(is_manual_entry=True)
-
-            return qs.order_by("display_order")
-
-        except Corpus.DoesNotExist:
+        corpus = cls.get_or_none(Corpus, corpus_id, user)
+        schema = getattr(corpus, "metadata_schema", None)
+        if schema is None:
             return Column.objects.none()
+        columns = schema.columns.order_by("display_order")
+        return columns.filter(is_manual_entry=True) if manual_only else columns
 
     @classmethod
     def get_document_metadata(
@@ -180,25 +166,16 @@ class MetadataService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.documents.models import Document
-        from opencontractserver.types.enums import PermissionTypes
 
         result: dict[int, list[Datacell]] = defaultdict(list)
 
         if not document_ids:
             return result
 
-        # Check corpus permission first (applies to all documents)
-        try:
-            corpus = Corpus.objects.get(pk=corpus_id)
-        except Corpus.DoesNotExist:
-            return result
-
-        # scoped admin access, 2026-05: admins computed like a normal user
-        if not corpus.user_can(user, PermissionTypes.READ, request=context):
-            return result
-
-        # Check if corpus has metadata schema
-        if not hasattr(corpus, "metadata_schema") or not corpus.metadata_schema:
+        # The corpus decides first, for all documents.
+        corpus = cls.get_or_none(Corpus, corpus_id, user, request=context)
+        schema = getattr(corpus, "metadata_schema", None)
+        if schema is None:
             return result
 
         # Bulk permission check using object-permission tables directly
@@ -227,7 +204,7 @@ class MetadataService(BaseService):
         # Single query for all datacells with related data
         qs = Datacell.objects.filter(
             document_id__in=readable_doc_ids,
-            column__fieldset=corpus.metadata_schema,
+            column__fieldset=schema,
         )
 
         if manual_only:

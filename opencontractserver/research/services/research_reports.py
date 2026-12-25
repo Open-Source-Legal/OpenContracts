@@ -52,6 +52,7 @@ from opencontractserver.research.constants import (
     RESEARCH_WORKSPACE_FOLDER,
 )
 from opencontractserver.research.models import ResearchReport
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus, PermissionTypes
 
@@ -1353,7 +1354,7 @@ class ResearchReportService(BaseService):
     @classmethod
     def request_cancel(cls, user: Any, report: ResearchReport) -> None:
         """Flip ``cancel_requested``. The running loop polls and exits."""
-        if report.creator_id != getattr(user, "id", None):
+        if not is_creator(user, report):
             raise PermissionError("Only the creator can cancel a research report.")
         if report.is_terminal:
             return

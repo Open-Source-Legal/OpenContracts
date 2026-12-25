@@ -72,7 +72,9 @@ class DocumentReadinessView(APIView):
         return path.corpus if path else None
 
     def _context(self, request, document_id):
-        document = get_object_or_404(Document, pk=document_id)
+        document = Document.objects.filter(pk=document_id).first()
+        if document is None:
+            raise NotFound()  # In the words ``require_access`` uses for a hidden one.
         if request.method != "GET" or "corpus" not in request.query_params:
             require_access(request, document, PermissionTypes.READ)
         corpus = self._corpus(request, document)
@@ -95,8 +97,11 @@ class DocumentReadinessView(APIView):
 
 class CorpusReadinessView(APIView):
     def get(self, request, corpus_id):
-        corpus = get_object_or_404(Corpus, pk=corpus_id)
-        require_access(request, corpus, PermissionTypes.READ)
+        corpus = BaseService.get_or_none(
+            Corpus, corpus_id, request.user, request=request
+        )
+        if corpus is None:
+            raise NotFound()
         documents = CorpusDocumentService.get_corpus_documents(
             request.user, corpus, request=request
         )

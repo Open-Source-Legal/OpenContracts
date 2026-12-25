@@ -7,9 +7,10 @@ from opencontractserver.constants.truncation import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.text import truncate
 
-from ._helpers import _apply_ndiff_patch, _db_sync_to_async
+from ._helpers import _apply_ndiff_patch, _db_sync_to_async, require_user
 
 # --------------------------------------------------------------------------- #
 # Corpus description helpers                                                  #
@@ -127,8 +128,6 @@ def update_corpus_description(
     body (no new version created). Raises ``ValueError`` on bad input
     or when the service returns a permission/lookup failure.
     """
-    from django.contrib.auth import get_user_model
-
     from opencontractserver.corpuses.services.corpus_service import (
         CorpusService,
     )
@@ -142,10 +141,11 @@ def update_corpus_description(
     if author is None and author_id is None:
         raise ValueError("Provide either author or author_id.")
 
-    try:
-        corpus = Corpus.objects.get(pk=corpus_id)
-    except Corpus.DoesNotExist as exc:
-        raise ValueError(f"Corpus with id={corpus_id} does not exist.") from exc
+    if author is None:
+        author = require_user(author_id, "update_corpus_description")
+    corpus = BaseService.get_or_none(Corpus, corpus_id, author)
+    if corpus is None:
+        raise ValueError(f"Corpus with id={corpus_id} does not exist.")
 
     if diff_text is not None:
         # Derive the "current" body from the canonical CAML read path so
@@ -153,15 +153,6 @@ def update_corpus_description(
         # would observe before writing.
         current = get_corpus_description(corpus_id)
         new_content = _apply_ndiff_patch(current, diff_text)
-
-    if author is None:
-        # Guarded above by the "both None" check, but use an explicit raise
-        # rather than ``assert`` — assertions are stripped under ``python -O``
-        # (production containers), which would silently pass ``None`` into
-        # ``get(pk=None)`` and surface as a confusing DoesNotExist.
-        if author_id is None:
-            raise ValueError("Provide either author or author_id.")
-        author = get_user_model().objects.get(pk=author_id)
 
     result = CorpusService.update_description(author, corpus, new_content or "")
 

@@ -183,9 +183,7 @@ class CorpusReferenceVisibilityTests(TestCase):
         ref = self._reference(self._mention(self.private_source_doc))
 
         assert (
-            not CorpusReferenceService.visible_to_user(self.viewer)
-            .filter(pk=ref.pk)
-            .exists()
+            not CorpusReferenceService.for_user(self.viewer).filter(pk=ref.pk).exists()
         )
 
     def test_visible_to_user_requires_visible_target_document(self):
@@ -194,9 +192,7 @@ class CorpusReferenceVisibilityTests(TestCase):
         )
 
         assert (
-            not CorpusReferenceService.visible_to_user(self.viewer)
-            .filter(pk=ref.pk)
-            .exists()
+            not CorpusReferenceService.for_user(self.viewer).filter(pk=ref.pk).exists()
         )
 
     def test_visible_to_user_requires_visible_target_corpus(self):
@@ -205,19 +201,13 @@ class CorpusReferenceVisibilityTests(TestCase):
         )
 
         assert (
-            not CorpusReferenceService.visible_to_user(self.viewer)
-            .filter(pk=ref.pk)
-            .exists()
+            not CorpusReferenceService.for_user(self.viewer).filter(pk=ref.pk).exists()
         )
 
     def test_visible_to_user_returns_reference_when_all_edges_visible(self):
         ref = self._reference(self._mention(self.visible_doc))
 
-        assert (
-            CorpusReferenceService.visible_to_user(self.viewer)
-            .filter(pk=ref.pk)
-            .exists()
-        )
+        assert CorpusReferenceService.for_user(self.viewer).filter(pk=ref.pk).exists()
 
     def test_visible_to_user_by_source_retains_hidden_target_for_ghosting(self):
         # A reference with a visible source but a hidden target document is
@@ -231,9 +221,7 @@ class CorpusReferenceVisibilityTests(TestCase):
         )
 
         assert (
-            not CorpusReferenceService.visible_to_user(self.viewer)
-            .filter(pk=ref.pk)
-            .exists()
+            not CorpusReferenceService.for_user(self.viewer).filter(pk=ref.pk).exists()
         )
         assert (
             CorpusReferenceService.visible_to_user_by_source(self.viewer)
@@ -283,11 +271,7 @@ class CorpusReferenceVisibilityTests(TestCase):
         # even though there is no private document to gate on.
         ref = self._reference(self._structural_mention())
 
-        assert (
-            CorpusReferenceService.visible_to_user(self.viewer)
-            .filter(pk=ref.pk)
-            .exists()
-        )
+        assert CorpusReferenceService.for_user(self.viewer).filter(pk=ref.pk).exists()
         assert (
             CorpusReferenceService.visible_to_user_by_source(self.viewer)
             .filter(pk=ref.pk)
@@ -297,7 +281,7 @@ class CorpusReferenceVisibilityTests(TestCase):
         self.visible_doc.is_public = False
         self.visible_doc.save(update_fields=["is_public"])
         for read in (
-            CorpusReferenceService.visible_to_user,
+            CorpusReferenceService.for_user,
             CorpusReferenceService.visible_to_user_by_source,
         ):
             for include_historical in (False, True):
@@ -327,9 +311,7 @@ class CorpusReferenceVisibilityTests(TestCase):
         )
 
         assert (
-            not CorpusReferenceService.visible_to_user(self.viewer)
-            .filter(pk=ref.pk)
-            .exists()
+            not CorpusReferenceService.for_user(self.viewer).filter(pk=ref.pk).exists()
         )
 
     def test_visible_to_user_requires_visible_source_annotation_corpus(self):
@@ -352,9 +334,7 @@ class CorpusReferenceVisibilityTests(TestCase):
         ref = self._reference(hidden_source_annotation)
 
         assert (
-            not CorpusReferenceService.visible_to_user(self.viewer)
-            .filter(pk=ref.pk)
-            .exists()
+            not CorpusReferenceService.for_user(self.viewer).filter(pk=ref.pk).exists()
         )
         assert (
             not CorpusReferenceService.visible_to_user_by_source(self.viewer)
@@ -407,18 +387,12 @@ class CorpusReferenceVisibilityTests(TestCase):
         )
 
         # No grant yet → hidden.
-        assert (
-            not CorpusReferenceService.visible_to_user(grantee)
-            .filter(pk=ref.pk)
-            .exists()
-        )
+        assert not CorpusReferenceService.for_user(grantee).filter(pk=ref.pk).exists()
 
         # Grant guardian READ on both the corpus and the source document → visible.
         set_permissions_for_obj_to_user(grantee, shared_corpus, [PermissionTypes.READ])
         set_permissions_for_obj_to_user(grantee, shared_doc, [PermissionTypes.READ])
-        assert (
-            CorpusReferenceService.visible_to_user(grantee).filter(pk=ref.pk).exists()
-        )
+        assert CorpusReferenceService.for_user(grantee).filter(pk=ref.pk).exists()
 
         # A second reference on the same granted corpus/source, but pointing
         # at a private TARGET document the grantee has no guardian grant for.
@@ -446,7 +420,7 @@ class CorpusReferenceVisibilityTests(TestCase):
             creator=self.owner,
         )
         assert (
-            not CorpusReferenceService.visible_to_user(grantee)
+            not CorpusReferenceService.for_user(grantee)
             .filter(pk=ref_with_private_target.pk)
             .exists()
         )

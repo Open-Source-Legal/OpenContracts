@@ -131,11 +131,13 @@ class UserFeedbackService(BaseService):
         from opencontractserver.feedback.models import UserFeedback
 
         try:
-            annotation = Annotation.objects.visible_to_user(user).get(pk=annotation_pk)
+            annotation = cls.filter_visible(Annotation, user).get(pk=annotation_pk)
         except Annotation.DoesNotExist:
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
-        if not annotation.user_can(user, PermissionTypes.COMMENT, request=request):
+        if cls.require_permission(
+            annotation, user, PermissionTypes.COMMENT, request=request
+        ):
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
         # A second click waits for the first one here, and then finds its row.

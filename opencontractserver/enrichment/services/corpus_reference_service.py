@@ -29,11 +29,6 @@ class CorpusReferenceService(BaseService):
             reference.target_document and not reference.target_document.is_current
         )
 
-    @classmethod
-    def for_user(cls, user, *, include_historical=False):
-        """GraphQL entry point, separate from model-manager permission primitives."""
-        return cls.visible_to_user(user, include_historical=include_historical)
-
     @staticmethod
     def current_sources(queryset):
         """Restrict each reference to an active source path in its own corpus.
@@ -66,13 +61,13 @@ class CorpusReferenceService(BaseService):
                 target_document__isnull=False,
             ).values("target_document__version_tree_id")
             documents = (
-                Document.objects.visible_to_user(user, lightweight=True)
+                BaseService.filter_visible(Document, user, lightweight=True)
                 .filter(
                     version_tree_id__in=trees,
                     is_current=True,
                     path_records__is_current=True,
                     path_records__is_deleted=False,
-                    path_records__corpus__in=Corpus.objects.visible_to_user(user),
+                    path_records__corpus__in=BaseService.filter_visible(Corpus, user),
                 )
                 .annotate(
                     _reference_corpus_id=F("path_records__corpus_id"),
@@ -128,14 +123,14 @@ class CorpusReferenceService(BaseService):
         ghosting (the governance graph re-checks both endpoints and degrades
         an invisible target to an external key node). For surfaces that expose
         the target foreign keys directly (e.g. the ``corpusReferences``
-        GraphQL query), use :meth:`visible_to_user`, which additionally hides
+        GraphQL query), use :meth:`for_user`, which additionally hides
         references whose target is invisible.
         """
         qs = citations_by_source(CorpusReference.objects.all(), user)
         return qs if include_historical else cls.current_sources(qs)
 
     @classmethod
-    def visible_to_user(cls, user, *, include_historical=False):
+    def for_user(cls, user, *, include_historical=False):
         """Return only references whose exposed graph is visible to ``user``.
 
         Corpus references are reachable from a readable corpus, but each row
@@ -162,14 +157,14 @@ class CorpusReferenceService(BaseService):
 
     @classmethod
     def for_corpus(cls, user, corpus_id: int, *, include_historical=False):
-        return cls.visible_to_user(user, include_historical=include_historical).filter(
+        return cls.for_user(user, include_historical=include_historical).filter(
             corpus_id=corpus_id
         )
 
     @classmethod
     def for_document(cls, user, document, corpus_id, *, include_historical=False):
         """Outbound citations in this corpus plus inbound citations to this tree."""
-        return cls.visible_to_user(user, include_historical=include_historical).filter(
+        return cls.for_user(user, include_historical=include_historical).filter(
             Q(corpus_id=corpus_id, source_annotation__document=document)
             | Q(
                 target_document__version_tree_id=document.version_tree_id,
@@ -230,7 +225,7 @@ class CorpusReferenceService(BaseService):
 
         # This aggregate never exposes a target FK (only canonical_key /
         # corpus_id), so it belongs on the source-only variant per the
-        # documented split above — not the strict ``visible_to_user``, which
+        # documented split above — not the strict ``for_user``, which
         # also gates on the (here-irrelevant) resolved target.
         qs = (
             cls.visible_to_user_by_source(user)

@@ -40,6 +40,7 @@ from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
 )
+from opencontractserver.shared.services.authorization.standard import shared_beyond
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.mention_parser import (
     link_message_to_resources,
@@ -119,7 +120,7 @@ class ConversationService(BaseService):
             return getattr(request, cache_key)
 
         visible_ids = set(
-            Conversation.objects.visible_to_user(user).values_list("id", flat=True)
+            cls.filter_visible(Conversation, user).values_list("id", flat=True)
         )
         if request is not None:
             setattr(request, cache_key, visible_ids)
@@ -492,30 +493,16 @@ class ConversationService(BaseService):
         """
         from opencontractserver.conversations.models import (
             Conversation,
-            ConversationGroupObjectPermission,
             ConversationTypeChoices,
-            ConversationUserObjectPermission,
         )
 
-        owned = Conversation.objects.filter(
+        chat = Conversation.objects.filter(
             pk=conversation_id,
             creator_id=user_id,
             conversation_type=ConversationTypeChoices.CHAT,
             is_public=False,
-        ).exists()
-        if not owned:
-            return False
-        shared_with_users = (
-            ConversationUserObjectPermission.objects.filter(
-                content_object_id=conversation_id
-            )
-            .exclude(user_id=user_id)
-            .exists()
-        )
-        shared_with_groups = ConversationGroupObjectPermission.objects.filter(
-            content_object_id=conversation_id
-        ).exists()
-        return not (shared_with_users or shared_with_groups)
+        ).first()
+        return chat is not None and not shared_beyond(chat, user_id)
 
     @staticmethod
     def has_messages_from_others(conversation: Any) -> bool:
@@ -554,7 +541,7 @@ class ConversationService(BaseService):
 
         user = cls._normalize_user(user)
         return (
-            Conversation.objects.visible_to_user(user)
+            cls.filter_visible(Conversation, user)
             .filter(
                 conversation_type=ConversationTypeChoices.THREAD,
                 chat_with_corpus_id=corpus_id,
@@ -586,7 +573,7 @@ class ConversationService(BaseService):
 
         user = cls._normalize_user(user)
         return (
-            Conversation.objects.visible_to_user(user)
+            cls.filter_visible(Conversation, user)
             .filter(
                 conversation_type=ConversationTypeChoices.THREAD,
                 chat_with_document_id=document_id,
@@ -617,7 +604,7 @@ class ConversationService(BaseService):
 
         user = cls._normalize_user(user)
         return (
-            Conversation.objects.visible_to_user(user)
+            cls.filter_visible(Conversation, user)
             .filter(conversation_type=ConversationTypeChoices.CHAT)
             .order_by("-created")
         )
@@ -651,9 +638,9 @@ class ConversationService(BaseService):
         # Share the visibility QuerySet so the corpus-visibility subquery is
         # only constructed once; the two .count() calls below each issue their
         # own COUNT(*) round-trip but reuse that subquery.
-        visible_corpus_conversations = Conversation.objects.visible_to_user(
-            user
-        ).filter(chat_with_corpus_id=corpus_id)
+        visible_corpus_conversations = cls.filter_visible(Conversation, user).filter(
+            chat_with_corpus_id=corpus_id
+        )
 
         thread_count = visible_corpus_conversations.filter(
             conversation_type=ConversationTypeChoices.THREAD

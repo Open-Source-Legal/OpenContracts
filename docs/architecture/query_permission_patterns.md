@@ -289,7 +289,7 @@ which condition failed.
 
 ## Enforcement
 
-CI also runs `test_authorization_consumers.py` against GraphQL, MCP, discovery, LLM tools, vector stores, REST views, socket consumers, tasks and `utils/`. It flags direct manager checks, `walls` imports, object permission tables and common inline actor checks. The explicit `CorpusReferenceService.visible_to_user` exception is a domain service that checks both endpoints. E001 remains scoped to GraphQL.
+CI also runs `test_authorization_consumers.py` against GraphQL, the sockets and all of `opencontractserver/`, services included. It flags direct manager checks, `walls` imports, object permission tables and common inline actor checks. Outside services it also flags rows fetched by their creator, id or slug alone. E001 remains scoped to GraphQL.
 
 See [`docs/development/architecture_invariants.md`](../development/architecture_invariants.md)
 for the invariant index and the pattern for adding new ones.

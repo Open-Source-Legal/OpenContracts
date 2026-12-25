@@ -16,8 +16,9 @@ All moderation actions use existing model methods which handle:
 `moderator_id` is an actor-identity parameter (`TOOL_ACTOR_IDENTITY_PARAMS` in
 `constants/tools.py`): the agent factory binds it to the factory's `user_id`
 and hides it from the LLM, so neither the model nor a caller-supplied argument
-can substitute another moderator. The model methods then enforce permission
-checks via `can_moderate()` which grants access to:
+can substitute another moderator. `_check_target_permissions`
+(`pydantic_ai_tools.py`) asks `can_moderate()` before a tool runs, and the model
+methods ask again. It grants access to:
 - Superusers
 - Thread creator
 - Corpus owner
@@ -25,9 +26,8 @@ checks via `can_moderate()` which grants access to:
 
 For automated actions triggered by corpus actions, the corpus owner (who
 configured the action) inherently has moderation rights, so passing their
-user ID as moderator_id will always succeed. If a different user ID is passed,
-the action will fail with PermissionError if they lack moderation rights.
-This is intentional fail-closed security behavior.
+user ID as moderator_id will always succeed. For anyone else a call fails with
+PermissionError, the same for a hidden thread as for one that does not exist.
 """
 
 from __future__ import annotations
@@ -210,6 +210,52 @@ async def aget_message_content(message_id: int) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 
 
+def _moderator(moderator_id: int) -> Any:
+    from django.contrib.auth import get_user_model
+
+    moderator = get_user_model().objects.filter(pk=moderator_id).first()
+    if moderator is None:
+        raise ValueError(f"User with id={moderator_id} does not exist.")
+    return moderator
+
+
+# The field an action sets, to what, and how it is reported.
+_THREAD_ACTIONS = {
+    "lock": ("is_locked", True, "locked"),
+    "unlock": ("is_locked", False, "unlocked"),
+    "pin": ("is_pinned", True, "pinned"),
+    "unpin": ("is_pinned", False, "unpinned"),
+}
+
+
+def _moderate_thread(
+    action: str, thread_id: int, reason: str, moderator_id: int
+) -> dict[str, Any]:
+    from opencontractserver.conversations.models import Conversation
+
+    field, value, done = _THREAD_ACTIONS[action]
+    thread = Conversation.objects.filter(pk=thread_id).first()
+    if thread is None:
+        raise ValueError(f"Thread with id={thread_id} does not exist.")
+    moderator = _moderator(moderator_id)
+    if getattr(thread, field) == value:
+        state = f"already {done}" if value else f"not {done.removeprefix('un')}"
+        return {
+            "success": False,
+            "thread_id": thread_id,
+            "action": action,
+            "message": f"Thread is {state}",
+        }
+    getattr(thread, action)(moderator=moderator, reason=reason)
+    logger.info(f"Thread {thread_id} {done} by agent (moderator: {moderator.username})")
+    return {
+        "success": True,
+        "thread_id": thread_id,
+        "action": done,
+        "reason": reason,
+    }
+
+
 def delete_message(
     message_id: int,
     reason: str,
@@ -228,24 +274,14 @@ def delete_message(
     Returns:
         Success status and details
     """
-    from django.contrib.auth import get_user_model
-
     from opencontractserver.conversations.models import ChatMessage
 
-    User = get_user_model()
-
-    try:
-        msg = ChatMessage.objects.get(pk=message_id)
-    except ChatMessage.DoesNotExist:
+    msg = (
+        ChatMessage.objects.select_related("conversation").filter(pk=message_id).first()
+    )
+    if msg is None:
         raise ValueError(f"Message with id={message_id} does not exist.")
-
-    try:
-        moderator = User.objects.get(pk=moderator_id)
-    except User.DoesNotExist:
-        raise ValueError(f"User with id={moderator_id} does not exist.")
-
-    # Use existing soft_delete_message method which handles permission checks
-    # and creates ModerationAction record
+    moderator = _moderator(moderator_id)
     msg.soft_delete_message(moderator=moderator, reason=reason)
 
     logger.info(
@@ -291,41 +327,7 @@ def lock_thread(
     Returns:
         Success status and details
     """
-    from django.contrib.auth import get_user_model
-
-    from opencontractserver.conversations.models import Conversation
-
-    User = get_user_model()
-
-    try:
-        thread = Conversation.objects.get(pk=thread_id)
-    except Conversation.DoesNotExist:
-        raise ValueError(f"Thread with id={thread_id} does not exist.")
-
-    try:
-        moderator = User.objects.get(pk=moderator_id)
-    except User.DoesNotExist:
-        raise ValueError(f"User with id={moderator_id} does not exist.")
-
-    if thread.is_locked:
-        return {
-            "success": False,
-            "thread_id": thread_id,
-            "action": "lock",
-            "message": "Thread is already locked",
-        }
-
-    # Use existing lock method
-    thread.lock(moderator=moderator, reason=reason)
-
-    logger.info(f"Thread {thread_id} locked by agent (moderator: {moderator.username})")
-
-    return {
-        "success": True,
-        "thread_id": thread_id,
-        "action": "locked",
-        "reason": reason,
-    }
+    return _moderate_thread("lock", thread_id, reason, moderator_id)
 
 
 async def alock_thread(
@@ -357,42 +359,7 @@ def unlock_thread(
     Returns:
         Success status and details
     """
-    from django.contrib.auth import get_user_model
-
-    from opencontractserver.conversations.models import Conversation
-
-    User = get_user_model()
-
-    try:
-        thread = Conversation.objects.get(pk=thread_id)
-    except Conversation.DoesNotExist:
-        raise ValueError(f"Thread with id={thread_id} does not exist.")
-
-    try:
-        moderator = User.objects.get(pk=moderator_id)
-    except User.DoesNotExist:
-        raise ValueError(f"User with id={moderator_id} does not exist.")
-
-    if not thread.is_locked:
-        return {
-            "success": False,
-            "thread_id": thread_id,
-            "action": "unlock",
-            "message": "Thread is not locked",
-        }
-
-    thread.unlock(moderator=moderator, reason=reason)
-
-    logger.info(
-        f"Thread {thread_id} unlocked by agent (moderator: {moderator.username})"
-    )
-
-    return {
-        "success": True,
-        "thread_id": thread_id,
-        "action": "unlocked",
-        "reason": reason,
-    }
+    return _moderate_thread("unlock", thread_id, reason, moderator_id)
 
 
 async def aunlock_thread(
@@ -515,40 +482,7 @@ def pin_thread(
     Returns:
         Success status and details
     """
-    from django.contrib.auth import get_user_model
-
-    from opencontractserver.conversations.models import Conversation
-
-    User = get_user_model()
-
-    try:
-        thread = Conversation.objects.get(pk=thread_id)
-    except Conversation.DoesNotExist:
-        raise ValueError(f"Thread with id={thread_id} does not exist.")
-
-    try:
-        moderator = User.objects.get(pk=moderator_id)
-    except User.DoesNotExist:
-        raise ValueError(f"User with id={moderator_id} does not exist.")
-
-    if thread.is_pinned:
-        return {
-            "success": False,
-            "thread_id": thread_id,
-            "action": "pin",
-            "message": "Thread is already pinned",
-        }
-
-    thread.pin(moderator=moderator, reason=reason)
-
-    logger.info(f"Thread {thread_id} pinned by agent (moderator: {moderator.username})")
-
-    return {
-        "success": True,
-        "thread_id": thread_id,
-        "action": "pinned",
-        "reason": reason,
-    }
+    return _moderate_thread("pin", thread_id, reason, moderator_id)
 
 
 async def apin_thread(
@@ -580,42 +514,7 @@ def unpin_thread(
     Returns:
         Success status and details
     """
-    from django.contrib.auth import get_user_model
-
-    from opencontractserver.conversations.models import Conversation
-
-    User = get_user_model()
-
-    try:
-        thread = Conversation.objects.get(pk=thread_id)
-    except Conversation.DoesNotExist:
-        raise ValueError(f"Thread with id={thread_id} does not exist.")
-
-    try:
-        moderator = User.objects.get(pk=moderator_id)
-    except User.DoesNotExist:
-        raise ValueError(f"User with id={moderator_id} does not exist.")
-
-    if not thread.is_pinned:
-        return {
-            "success": False,
-            "thread_id": thread_id,
-            "action": "unpin",
-            "message": "Thread is not pinned",
-        }
-
-    thread.unpin(moderator=moderator, reason=reason)
-
-    logger.info(
-        f"Thread {thread_id} unpinned by agent (moderator: {moderator.username})"
-    )
-
-    return {
-        "success": True,
-        "thread_id": thread_id,
-        "action": "unpinned",
-        "reason": reason,
-    }
+    return _moderate_thread("unpin", thread_id, reason, moderator_id)
 
 
 async def aunpin_thread(

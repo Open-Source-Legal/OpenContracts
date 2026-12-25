@@ -75,13 +75,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.documents.models import Document, DocumentPath
 
-        # Get corpus and check permission
-        try:
-            corpus = Corpus.objects.get(id=corpus_id)
-        except Corpus.DoesNotExist:
-            return Document.objects.none()
-
-        if not access.can_read_contents(user, corpus, request=request):
+        if cls.get_or_none(Corpus, corpus_id, user, request=request) is None:
             return Document.objects.none()
 
         # Build filters for DocumentPath

@@ -22,6 +22,7 @@ from opencontractserver.constants.context_guardrails import (
     DEFAULT_CONTEXT_WINDOW,
     MAX_TOOL_OUTPUT_CHARS,
 )
+from opencontractserver.constants.tools import MODERATION_TOOL_ACTIONS
 from opencontractserver.llms.context_guardrails import (
     CompactionConfig,
     truncate_tool_output,
@@ -231,9 +232,9 @@ async def _check_target_permissions(
 ) -> None:
     """Check selected targets using this invocation's actor and model rules.
 
-    Writers require target CRUD; what writes in the corpus alone and moderation
-    retain their service-owned write gates. ask_document retains its corpus/group
-    selection.
+    Writers require target CRUD, and moderators the power to moderate the thread. What
+    writes in the corpus alone keeps its service-owned write gate. ask_document retains
+    its corpus/group selection.
     Graph-navigation aliases and analysis/extract selectors also remain
     service-owned. Thread reads and posting use model READ.
 
@@ -295,13 +296,14 @@ async def _check_target_permissions(
                 )
         return ids
 
-    def require_moderator(thread_id):
-        thread = Conversation.objects.filter(pk=thread_id).first()
-        if thread is None or user is None or not thread.can_moderate(user):
-            raise PermissionError("Only a moderator can include deleted messages")
+    def require_moderator(model, pk, action=None):
+        row = model.objects.filter(pk=pk).first()
+        thread = getattr(row, "conversation", row)
+        if thread is None or user is None or not thread.can_moderate(user, action):
+            raise PermissionError("Only a moderator of the thread can do this")
 
     if parameters.get("include_deleted") and parameters.get("thread_id"):
-        await sync_to_async(require_moderator)(parameters["thread_id"])
+        await sync_to_async(require_moderator)(Conversation, parameters["thread_id"])
 
     if scope is not None:
         # The model checks below leave some tools to their services. None of
@@ -330,19 +332,13 @@ async def _check_target_permissions(
             getattr(scope, "agent_config_id", None),
         ),
     ]
-    if tool.name not in (
-        "delete_message",
-        "lock_thread",
-        "unlock_thread",
-        "pin_thread",
-        "unpin_thread",
-    ):
-        targets.extend(
-            [
-                (Conversation, ("thread_id",), None),
-                (ChatMessage, ("message_id",), None),
-            ]
-        )
+    moderation = MODERATION_TOOL_ACTIONS.get(tool.name)
+    for model, name in ((Conversation, "thread_id"), (ChatMessage, "message_id")):
+        if moderation is None:
+            targets.append((model, (name,), None))
+            continue
+        for pk in selected_ids((name,)):
+            await sync_to_async(require_moderator)(model, pk, moderation)
     # A typed reference (``entity_type`` + ``entity_id``) names its model in a
     # sibling parameter, so no fixed parameter name above can cover it.
     typed = {

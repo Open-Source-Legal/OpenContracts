@@ -55,6 +55,7 @@ from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.tasks import (
@@ -190,13 +191,8 @@ def _resolve_corpus_for_edit(user, corpus_id: Any) -> tuple[Corpus | None, str |
     exact same visibility + EDIT gate.
     """
     corpus_pk = _resolve_pk(corpus_id)
-    try:
-        corpus = Corpus.objects.visible_to_user(user).get(id=corpus_pk)
-    except (Corpus.DoesNotExist, ValueError, TypeError):
-        return None, CORPUS_NOT_FOUND_MSG
-    if BaseService.require_permission(corpus, user, PermissionTypes.EDIT):
-        return None, CORPUS_NOT_FOUND_MSG
-    return corpus, None
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.EDIT)
+    return corpus, None if corpus else CORPUS_NOT_FOUND_MSG
 
 
 def _publication_error(
@@ -1445,10 +1441,8 @@ def complete_chunked_upload(
         # do not "simplify" this to require a non-None corpus_ref.
         corpus_ref = md.get("corpus_id") or md.get("add_to_corpus_id")
         bound, _bind_err = _resolve_corpus_for_access_token(access_token, corpus_ref)
-        # ``worker_account`` is a non-null FK (so no AttributeError here) and is
-        # already ``select_related`` by WorkerTokenAuthentication (auth.py) — the
-        # ``.user_id`` read is free, no extra query.
-        if bound is None or access_token.worker_account.user_id != session.creator_id:
+        # WorkerTokenAuthentication has already loaded the account and its user.
+        if bound is None or not is_creator(access_token.worker_account.user, session):
             _mark_failed(session, "Permission denied")
             raise DocumentImportPermissionError(
                 DocumentImportPermissionError.CORPUS_FORBIDDEN, CORPUS_NOT_FOUND_MSG

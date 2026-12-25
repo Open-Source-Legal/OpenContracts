@@ -52,13 +52,13 @@ class AgentActionResultService(BaseService):
         from opencontractserver.agents.models import AgentActionResult
         from opencontractserver.corpuses.models import CorpusAction
 
-        qs = AgentActionResult.objects.visible_to_user(user)
+        qs = cls.filter_visible(AgentActionResult, user)
 
         if corpus_action_id is not None:
             # Defence-in-depth: verify the user can see the parent corpus
             # action before exposing its child results.
             if (
-                not CorpusAction.objects.visible_to_user(user)
+                not cls.filter_visible(CorpusAction, user)
                 .filter(pk=corpus_action_id)
                 .exists()
             ):

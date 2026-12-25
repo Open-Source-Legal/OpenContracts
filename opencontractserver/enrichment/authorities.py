@@ -278,7 +278,7 @@ def authority_alias_registry(user=None) -> dict[str, str]:
     else:
         ns_qs = ns_qs.filter(
             Q(is_global=True)
-            | Q(authority_corpus__in=Corpus.objects.visible_to_user(user))
+            | Q(authority_corpus__in=BaseService.filter_visible(Corpus, user))
         )
     for ns_prefix, aliases in ns_qs.values_list("prefix", "aliases"):
         for alias in aliases or []:
@@ -290,7 +290,7 @@ def authority_alias_registry(user=None) -> dict[str, str]:
     qs = (
         Document.objects.none()
         if user is None
-        else Document.objects.visible_to_user(user)
+        else BaseService.filter_visible(Document, user)
     )
     rows = qs.filter(custom_meta__has_key="authority_aliases").values_list(
         "custom_meta", flat=True
@@ -322,7 +322,7 @@ def _preferred_authority_document(user, key: str, **meta: str) -> Document | Non
         prefix=key.split(":", 1)[0], authority_corpus__isnull=False
     ).values("authority_corpus")
     return (
-        Document.objects.visible_to_user(user)
+        BaseService.filter_visible(Document, user)
         .filter(
             **{f"custom_meta__{name}": value for name, value in meta.items()},
             # Version-ups create a new Document row; only the current

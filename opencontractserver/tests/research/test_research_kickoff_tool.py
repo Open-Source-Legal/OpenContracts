@@ -7,8 +7,16 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase
 
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    MessageTypeChoices,
+)
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.llms.tools.research_tools import astart_deep_research
+from opencontractserver.llms.tools.research_tools import (
+    _load_conversation_context,
+    astart_deep_research,
+)
 from opencontractserver.research.models import ResearchReport
 
 User = get_user_model()
@@ -135,3 +143,16 @@ class AstartDeepResearchTestCase(TransactionTestCase):
             )
         self.assertIn("Could not start", second)
         self.assertEqual(ResearchReport.objects.count(), 1)
+
+    def test_a_conversation_the_user_cannot_read_is_not_linked(self):
+        other = User.objects.create_user(username="bob", password="x")
+        hidden = Conversation.objects.create(title="Bob's chat", creator=other)
+        self.assertEqual(_load_conversation_context(hidden.pk, self.user), (None, None))
+        own = Conversation.objects.create(title="Alice's chat", creator=self.user)
+        message = ChatMessage.objects.create(
+            conversation=own,
+            creator=self.user,
+            content="Research this",
+            msg_type=MessageTypeChoices.HUMAN,
+        )
+        self.assertEqual(_load_conversation_context(own.pk, self.user), (own, message))
