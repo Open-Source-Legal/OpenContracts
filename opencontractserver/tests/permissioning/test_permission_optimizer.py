@@ -436,7 +436,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
             self.corpus.user_can(reader, PermissionTypes.READ, request=request)
         )
         observed = []
-        remove = permissioning.remove_perm
+        remove = permissioning.remove_perms
 
         def remove_and_observe(*args, **kwargs):
             result = remove(*args, **kwargs)
@@ -447,7 +447,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
             )
             return result
 
-        with patch.object(permissioning, "remove_perm", remove_and_observe):
+        with patch.object(permissioning, "remove_perms", remove_and_observe):
             set_permissions_for_obj_to_user(reader, self.corpus, [], request=request)
         self.assertTrue(observed)
         self.assertFalse(any(observed))

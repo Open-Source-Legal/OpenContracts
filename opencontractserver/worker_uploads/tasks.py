@@ -15,6 +15,7 @@ import json
 import logging
 import re
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -44,6 +45,7 @@ from opencontractserver.documents.models import (
     DocumentProcessingStatus,
 )
 from opencontractserver.extracts.services.metadata import MetadataService
+from opencontractserver.shared.audit_actor import acting_as, acting_for
 from opencontractserver.types import dicts
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
@@ -278,9 +280,19 @@ def _require_staged_worker_token(
     return token
 
 
-@transaction.atomic
 def _process_single_upload(
     upload_id: UUID, processing_token: UUID | None = None
+) -> bool:
+    """Process one upload in the name of the account of its worker."""
+    worker = SimpleNamespace(user=None)
+    # Around the transaction: the tasks that wait for its end are the worker's too.
+    with acting_for(worker):
+        return _import_upload(upload_id, processing_token, worker)
+
+
+@transaction.atomic
+def _import_upload(
+    upload_id: UUID, processing_token: UUID | None, worker: SimpleNamespace
 ) -> bool:
     """
     Process one WorkerDocumentUpload: create Document, annotations,
@@ -303,7 +315,8 @@ def _process_single_upload(
         processing_token is not None and upload.processing_token != processing_token
     ):
         return False
-    _require_staged_worker_token(upload.corpus_access_token, upload.corpus_id)
+    token = _require_staged_worker_token(upload.corpus_access_token, upload.corpus_id)
+    worker.user = token.worker_account.user
 
     if upload.ingestion_run_id:
         from opencontractserver.worker_uploads.run_models import IngestionRun
@@ -868,15 +881,16 @@ def process_pending_section_batches(self: Any) -> dict[str, int]:
             sections, aliases = parse_section_spec(
                 batch.payload, label=f"batch {batch.id}"
             )
-            result = bootstrap_authority_corpus(
-                creator_id=creator.id,
-                corpus_title=batch.corpus.title,
-                corpus_id=batch.corpus_id,
-                sections=sections,
-                aliases=aliases,
-                relink=True,
-                relink_async=True,
-            )
+            with acting_as(token.worker_account.user):
+                result = bootstrap_authority_corpus(
+                    creator_id=creator.id,
+                    corpus_title=batch.corpus.title,
+                    corpus_id=batch.corpus_id,
+                    sections=sections,
+                    aliases=aliases,
+                    relink=True,
+                    relink_async=True,
+                )
             # Record the bootstrap outcome BEFORE the equivalence loop. By
             # this point real Document rows have been created/versioned, so a
             # later equivalence failure must not erase the evidence of that:

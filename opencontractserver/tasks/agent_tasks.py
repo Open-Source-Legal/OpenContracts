@@ -156,8 +156,8 @@ def generate_agent_response(
         # The agent answers from the conversation and from what it is about, and
         # the reply belongs to ``user``. Access can change while the job is
         # queued, and an author can read their thread after losing its corpus.
-        if not ConversationService.can_post(user, conversation_id) or not all(
-            ConversationService.user_has(subject, user, PermissionTypes.READ)
+        if not ConversationService.can_post(user, conversation_id) or any(
+            ConversationService.require_permission(subject, user, PermissionTypes.READ)
             for subject in (corpus, document)
             if subject
         ):

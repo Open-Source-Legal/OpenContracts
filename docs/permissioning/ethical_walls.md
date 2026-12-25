@@ -184,16 +184,32 @@ With enforcement **on**:
 
 ## Audit trail
 
-Every wall change is recorded in `walls.AuditEvent` (admin: **Walls → Audit
-events**, read-only): who made it, when, which wall, which user or group,
-which object. Events stay readable after the wall, user or group they mention
-is deleted.
+`walls.AuditEvent` (admin: **Walls → Audit events**, read-only) records who changed
+access, when, for which user or group, and on which object:
 
-Changes made in the admin are attributed to the signed-in administrator. In
-code, wrap the change in `walls.audit.actor(user)`.
+- every change of a wall, its parties and its objects;
+- every permission that is granted or revoked. Saving the same grants again records
+  nothing. A new version of a document records the grants it takes over. Grants that go
+  because their object or holder is deleted are not recorded, and neither are those that
+  `remove_unread_grants` deletes, which never counted.
 
-Setting `WALLS_AUDIT_GRANTS=true` also records every permission grant and
-revocation. It is off by default because it adds an insert per grant.
+Entries stay readable after the wall, user or group they mention is deleted.
+
+The person comes from the way in: the user of the request (session or token), of the
+socket, or of the MCP call. A Celery task acts for whoever queued it
+(`shared/audit_actor.py`), and a worker upload for the account of the worker. The entry
+names nobody if the system acts by itself: scheduled tasks, management commands and the
+personal corpus of a new account. In a script, wrap the change in
+`with walls.audit.actor(user):`.
+
+Creating an object grants its creator rights, so a large import or extract adds several
+rows for each document or cell. Nothing deletes old entries. Set
+`WALLS_AUDIT_GRANTS=false` to record changes of walls only.
+
+A **refused** change is not in this table. Code that refuses one asks
+`BaseService.require_permission`, which writes a line
+`Access denied: user=… action=… object=…` to the application log, with IDs only. Looking
+up something that the user cannot see is "not found", and that is not logged.
 
 ## Settings
 
@@ -201,4 +217,4 @@ revocation. It is off by default because it adds an insert per grant.
 | --- | --- | --- |
 | `WALLS_ENFORCE_WALLS` | `false` | Apply walls. |
 | `WALLS_SUPERUSER_BYPASSES_WALLS` | `false` | Exempt superusers. |
-| `WALLS_AUDIT_GRANTS` | `false` | Also audit grants and revocations. |
+| `WALLS_AUDIT_GRANTS` | `true` | Also audit grants and revocations. |

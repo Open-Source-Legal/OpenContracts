@@ -122,7 +122,7 @@ def create_or_update_text_document(
     # Route corpus visibility + write-permission through the shared service
     # layer (CLAUDE.md rule 7 — no inline Tier-0 ``visible_to_user`` /
     # ``user_can`` in LLM tools). ``get_or_none`` returns the corpus only
-    # when the user has READ; ``user_has`` then gates the UPDATE check that
+    # when the user has READ; ``require_permission`` then gates the UPDATE check that
     # produces the distinct ``PermissionError`` branch the tests pin.
     corpus = BaseService.get_or_none(Corpus, corpus_id, user)
     if corpus is None:
@@ -130,7 +130,7 @@ def create_or_update_text_document(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         )
 
-    if not BaseService.user_has(corpus, user, PermissionTypes.UPDATE):
+    if BaseService.require_permission(corpus, user, PermissionTypes.UPDATE):
         raise PermissionError(
             "Permission denied: you do not have write access to this corpus."
         )

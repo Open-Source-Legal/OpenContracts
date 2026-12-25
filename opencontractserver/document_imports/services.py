@@ -55,6 +55,7 @@ from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.tasks import (
     import_corpus,
@@ -193,7 +194,7 @@ def _resolve_corpus_for_edit(user, corpus_id: Any) -> tuple[Corpus | None, str |
         corpus = Corpus.objects.visible_to_user(user).get(id=corpus_pk)
     except (Corpus.DoesNotExist, ValueError, TypeError):
         return None, CORPUS_NOT_FOUND_MSG
-    if not corpus.user_can(user, PermissionTypes.EDIT):
+    if BaseService.require_permission(corpus, user, PermissionTypes.EDIT):
         return None, CORPUS_NOT_FOUND_MSG
     return corpus, None
 
@@ -848,7 +849,9 @@ def import_corpus_export_for_user(
     corpus_obj: Corpus | None = None
     if corpus_id is not None:
         corpus_obj, corpus_error = _resolve_corpus_for_edit(user, corpus_id)
-        if corpus_obj is None or not corpus_obj.user_can(user, PermissionTypes.CREATE):
+        if corpus_obj is None or BaseService.require_permission(
+            corpus_obj, user, PermissionTypes.CREATE
+        ):
             return CorpusImportResult(
                 corpus=None, error=corpus_error or CORPUS_NOT_FOUND_MSG
             )
@@ -1649,7 +1652,6 @@ def list_chunked_sessions_for_admin(
         ADMIN_INGESTION_DEFAULT_PAGE_SIZE,
         ADMIN_INGESTION_MAX_PAGE_SIZE,
     )
-    from opencontractserver.shared.services.base import BaseService
 
     if not getattr(user, "is_superuser", False):
         return ServiceResult.failure("Superuser privileges required.")

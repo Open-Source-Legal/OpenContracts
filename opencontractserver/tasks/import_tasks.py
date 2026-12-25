@@ -855,7 +855,7 @@ def import_zip_with_folder_structure(
             # Check the actual archive before any folders or labels are created.
             if (
                 manifest.annotation_sidecars or manifest.relationship_file
-            ) and not BaseService.user_has(
+            ) and BaseService.require_permission(
                 corpus_obj, user_obj, PermissionTypes.CREATE
             ):
                 results["completed"] = True

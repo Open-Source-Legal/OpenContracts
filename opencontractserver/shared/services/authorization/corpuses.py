@@ -158,7 +158,10 @@ def can_read_contents(user, corpus, *, request=None):
 
 def can_change_contents(user, corpus, *, request=None):
     """Add, move, rename or restore a folder or file."""
-    return corpus.user_can(user, PermissionTypes.UPDATE, request=request)
+    allowed = corpus.user_can(user, PermissionTypes.UPDATE, request=request)
+    if not allowed:
+        log_denial(user, corpus, PermissionTypes.UPDATE)
+    return allowed
 
 
 def document_record_error(user, corpus_id, document_id, action, *, request=None):

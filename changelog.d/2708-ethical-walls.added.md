@@ -25,8 +25,7 @@
     corpus's trash (`documents/versioning.py::permanently_delete_document`),
     whatever the corpus allows.
   - Settings (environment): `WALLS_ENFORCE_WALLS` (default `false`),
-    `WALLS_SUPERUSER_BYPASSES_WALLS` (default `false`), `WALLS_AUDIT_GRANTS`
-    (default `false`). With enforcement off no permission query changes and
+    `WALLS_SUPERUSER_BYPASSES_WALLS` (default `false`), `WALLS_AUDIT_GRANTS`. With enforcement off no permission query changes and
     none is added.
   - Tests: `test_ethical_walls.py` and `test_ethical_wall_surfaces.py` in
     `opencontractserver/tests/permissioning/`; the library's own tests live in

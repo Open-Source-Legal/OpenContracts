@@ -23,7 +23,7 @@ from opencontractserver.worker_uploads.views import IsValidWorkerToken
 
 
 def require_access(request, obj, permission):
-    if not BaseService.user_has(obj, request.user, permission, request=request):
+    if BaseService.require_permission(obj, request.user, permission, request=request):
         raise NotFound()
 
 

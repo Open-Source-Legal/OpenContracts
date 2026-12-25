@@ -328,9 +328,9 @@ WALLS_ENFORCE_WALLS = env.bool("WALLS_ENFORCE_WALLS", default=False)
 WALLS_SUPERUSER_BYPASSES_WALLS = env.bool(
     "WALLS_SUPERUSER_BYPASSES_WALLS", default=False
 )
-# Record object-permission grants/revocations in walls.AuditEvent (one extra
-# INSERT per grant). Wall changes are always recorded.
-WALLS_AUDIT_GRANTS = env.bool("WALLS_AUDIT_GRANTS", default=False)
+# Record who granted or revoked which rights in walls.AuditEvent (one extra INSERT
+# for each change). Wall changes are always recorded.
+WALLS_AUDIT_GRANTS = env.bool("WALLS_AUDIT_GRANTS", default=True)
 
 # PASSWORDS
 # ------------------------------------------------------------------------------

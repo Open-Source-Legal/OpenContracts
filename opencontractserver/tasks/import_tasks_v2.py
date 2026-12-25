@@ -1248,7 +1248,7 @@ def _import_corpus(
                 doc_data=cast("dict[str, Any]", doc_data),
                 targeted_import=seed_corpus_id is not None,
             )
-            if identity_target_path is not None and not BaseService.user_has(
+            if identity_target_path is not None and BaseService.require_permission(
                 identity_target_path.document, user_obj, PermissionTypes.UPDATE
             ):
                 raise PermissionError("Document not found or permission denied.")

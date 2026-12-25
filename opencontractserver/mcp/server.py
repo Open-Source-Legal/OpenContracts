@@ -87,6 +87,7 @@ from opencontractserver.constants.mcp import (
     MCP_SCOPED_INSTRUCTIONS,
 )
 from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.shared.audit_actor import acting_as
 
 from .memory import get_corpus_memory, get_my_corpus_notes, instructions_with_memory
 from .resources import (
@@ -2323,7 +2324,8 @@ def create_mcp_asgi_app() -> ASGIApp:
 
             _user_token = _mcp_user.set(user_for_request)
             try:
-                await _handle_mcp_request(scope, receive, send)
+                with acting_as(user_for_request):
+                    await _handle_mcp_request(scope, receive, send)
             finally:
                 _mcp_user.reset(_user_token)
         finally:

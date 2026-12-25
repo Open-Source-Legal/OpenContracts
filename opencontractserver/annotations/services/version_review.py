@@ -429,7 +429,7 @@ class AnnotationVersionReviewService(BaseService):
             raise PermissionDenied("Annotation is unavailable.")
         document, corpus = cls._scope(user, target_document_id, annotation.corpus_id)
         for obj in (document, corpus):
-            if not cls.user_has(obj, user, PermissionTypes.UPDATE):
+            if cls.require_permission(obj, user, PermissionTypes.UPDATE):
                 raise PermissionDenied(
                     "Review requires update permission on the document and corpus."
                 )

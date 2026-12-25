@@ -197,8 +197,8 @@ class AnalysisLifecycleService(BaseService):
             )
             if corpus_obj is None:
                 return ServiceResult.failure(not_found_msg)
-            if not site_admin(user) and not corpus_obj.user_can(
-                user, PermissionTypes.UPDATE, request=request
+            if not site_admin(user) and cls.require_permission(
+                corpus_obj, user, PermissionTypes.UPDATE, request=request
             ):
                 return ServiceResult.failure(not_found_msg)
             if (
@@ -268,7 +268,9 @@ class AnalysisLifecycleService(BaseService):
                 "Specified object is locked by another user. Cannot be deleted."
             )
 
-        if not analysis.user_can(user, PermissionTypes.DELETE, request=request):
+        if cls.require_permission(
+            analysis, user, PermissionTypes.DELETE, request=request
+        ):
             return ServiceResult.failure(cls._DELETE_NOT_FOUND_MSG)
 
         delete_analysis_and_annotations_task.si(analysis_pk=analysis_pk).apply_async()

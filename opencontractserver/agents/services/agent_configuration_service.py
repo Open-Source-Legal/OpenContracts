@@ -180,7 +180,9 @@ class AgentConfigurationService(BaseService):
                     "corpus_id is required for CORPUS scope agents."
                 )
             # Defence in depth: re-check CRUD on the corpus.
-            if not corpus.user_can(user, PermissionTypes.CRUD, request=request):
+            if cls.require_permission(
+                corpus, user, PermissionTypes.CRUD, request=request
+            ):
                 return ServiceResult.failure("Corpus not found")
         else:  # GLOBAL
             # Superuser gate first — surfacing the canonical "must be

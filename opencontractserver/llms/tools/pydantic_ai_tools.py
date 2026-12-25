@@ -264,7 +264,8 @@ async def _check_target_permissions(
         if (len(rows) if rows is not None else visible.count()) != len(ids):
             raise PermissionError(f"READ denied for selected {model.__name__} target")
         if rows and any(
-            not BaseService.user_has(row, user, PermissionTypes.CRUD) for row in rows
+            BaseService.require_permission(row, user, PermissionTypes.CRUD)
+            for row in rows
         ):
             raise PermissionError(f"WRITE denied for selected {model.__name__} target")
 
