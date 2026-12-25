@@ -94,7 +94,7 @@
     "unified": "^11.0.5",
     "use-debounce": "^10.1.1",
     "uuid": "^14.0.3",
-    "vite": "^8.3.7",
+    "vite": "^8.4.5",
     "vite-plugin-svgr": "^4.3.0",
     "vite-tsconfig-paths": "^6.1.1",
     "web-vitals": "^6.2.3"
@@ -153,7 +153,7 @@
     "react-router": "^7.18.7",
     "rollup": "^4.59.0",
     "immutable": ">=5.1.8",
-    "vite": "^8.3.7",
+    "vite": "^8.4.5",
     "uuid": "^11.1.1"
   },
   "devDependencies": {
