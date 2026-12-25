@@ -451,7 +451,8 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    (`BaseOCModel` has it). That gives it creator and public flag. Grants also need the
    two tables next to the model, as in `CorpusUserObjectPermission` and
    `CorpusGroupObjectPermission`. Without them a grant has no effect.
-2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule. Do not override
+2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule, and
+   `grants=False` if grants on the row itself give nothing. Do not override
    `visible_to_user` or `user_can`; `tests/architecture/test_policy_ownership.py` fails
    if you do.
 3. Add a row to `build_rows` in `tests/permissioning/test_policies.py`. It checks that
@@ -465,6 +466,9 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
 Write grants with `utils/permissioning.py::set_permissions_for_obj_to_user`. It
 **replaces** the grants of that user on that object, in one transaction, and discards
 what has been remembered. The admin forms and changes to group membership do the same.
+For a model whose rule reads no grants, such as an annotation or a label, it writes
+nothing (`policies.py::takes_grants`). `python manage.py remove_unread_grants` deletes
+what earlier versions wrote there.
 Make direct writes to the grant tables inside
 `shared/grant_cache.py::permission_grant_change`, with `groups=True` for a group grant.
 After changing the creator or the public flag of a loaded row, load it again before you

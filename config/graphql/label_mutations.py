@@ -510,15 +510,6 @@ def _mutate_CreateLabelForLabelsetMutation(
         obj_id = to_global_id("AnnotationLabelType", obj.id)
         logger.debug("CreateLabelForLabelsetMutation - mutate / Created label", obj)
 
-        set_permissions_for_obj_to_user(
-            info.context.user,
-            obj,
-            [PermissionTypes.CRUD],
-            is_new=True,
-            request=info.context,
-        )
-        logger.debug("CreateLabelForLabelsetMutation - permissioned for creating user")
-
         labelset.annotation_labels.add(obj)
         ok = True
         message = "SUCCESS"

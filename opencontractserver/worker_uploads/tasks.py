@@ -454,13 +454,12 @@ def _process_single_upload(
         for doc_label_name in metadata.get("doc_labels", []):
             label_obj = doc_label_lookup.get(doc_label_name)
             if label_obj:
-                annot = Annotation.objects.create(
+                Annotation.objects.create(
                     annotation_label=label_obj,
                     document=corpus_doc,
                     corpus=corpus,
                     creator_id=user.id,
                 )
-                set_permissions_for_obj_to_user(user, annot, [PermissionTypes.ALL])
 
         # 5. Import text annotations.
         # When the worker shipped pre-computed embeddings it OWNS the embedding

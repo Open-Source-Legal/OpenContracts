@@ -51,7 +51,9 @@ def set_permissions_for_obj_to_user(
     **REPLACE** current permissions with specified permissions. Pass empty list to permissions to completely
     de-provision a user's permissions.
 
-    Public READ, creator access and grants through groups are independent.
+    Public READ, creator access and grants through groups are independent. Nothing is
+    written for a model whose rule reads no grants (``policies.takes_grants``), such as
+    an annotation or a label.
 
     Args:
         is_new: When True, skip the upfront ``remove_perm`` sweep — safe and
@@ -60,8 +62,8 @@ def set_permissions_for_obj_to_user(
             of False preserves the full
             replace semantics for sharing flows / permission downgrades that
             depend on prior perms being cleared (e.g. CRUD → READ-only).
-            Ingest paths (``import_annotations``, ``corpus.add_document``,
-            label-creation, etc.) should pass ``is_new=True``.
+            Whatever creates the row (``corpus.add_document``, a new corpus or
+            extract) should pass ``is_new=True``.
         request: Also invalidate entries on the supplied request. Shared revisions
             expire other held instance/request snapshots for this object and user
             in this process, even without a request. Both tiers discard reads
@@ -72,6 +74,11 @@ def set_permissions_for_obj_to_user(
     prefetch attributes, and creator/public fields retain explicit invalidation
     duties: ``grant_cache.permission_grant_change``, or load the row again.
     """
+
+    from opencontractserver.shared.services.authorization.policies import takes_grants
+
+    if not takes_grants(type(instance)):
+        return
 
     # Provides some flexibility to use ids where passing object is not practical
     if isinstance(user_val, str) or isinstance(user_val, int):

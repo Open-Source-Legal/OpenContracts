@@ -93,7 +93,6 @@ from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.etl import build_document_export, pawls_bbox_to_funsd_box
 from opencontractserver.utils.files import split_pdf_into_images
 from opencontractserver.utils.importing import import_annotations, import_relationships
-from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.utils.text import truncate
 
 logger = get_task_logger(__name__)
@@ -1948,15 +1947,12 @@ def _remap_one_pending_row(
         for name in doc_label_names:
             label_obj = doc_label_lookup.get(name)
             if label_obj:
-                annot_obj = Annotation.objects.create(
+                Annotation.objects.create(
                     annotation_label=label_obj,
                     annotation_type=DOC_TYPE_LABEL,
                     document=doc,
                     corpus=corpus,
                     creator_id=user_id,
-                )
-                set_permissions_for_obj_to_user(
-                    user_id, annot_obj, [PermissionTypes.ALL], is_new=True
                 )
                 doc_labels_created += 1
             else:

@@ -396,7 +396,7 @@ OpenContracts uses [Django Walls](../../permissioning/django_walls.md) for objec
 |-------|------------------|
 | Document | Direct object permissions |
 | Corpus | Direct object permissions |
-| DocumentRelationship | Direct object permissions |
+| DocumentRelationship | Inherits from both documents + corpus |
 | Annotation | Inherits from document + corpus |
 | Relationship (annotation) | Inherits from document + corpus |
 

@@ -21,7 +21,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import annotations, corpuses, discovery, discussions, labels, links, sources
 from .roles import is_creator, owned_rows, site_admin
-from .standard import can_access, readable, readable_tree
+from .standard import can_access, grant_table, readable, readable_tree
 
 
 class Policy(NamedTuple):
@@ -38,6 +38,8 @@ class Policy(NamedTuple):
     parents: tuple[str, ...] = ()
     # Whether creator, public flag and grants of the row itself count.
     own_rights: bool = False
+    # Whether a grant on the row itself gives anything. See ``takes_grants``.
+    grants: bool = True
 
 
 def _standard_rows(rows, user):
@@ -168,6 +170,7 @@ POLICIES: dict[str, Policy] = {
         annotations.browse_annotations,
         _listed_or(annotations.can_change_row),
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
+        grants=False,
     ),
     "annotations.corpusreference": Policy(
         "Needs READ on the corpus and on both documents themselves. Written by "
@@ -175,6 +178,7 @@ POLICIES: dict[str, Policy] = {
         links.citations,
         _listed_or(_nobody),
         parents=("corpus", "source_annotation", "target_document", "target_corpus"),
+        grants=False,
     ),
     "annotations.labelset": Policy(
         "Its own rights. One that was made for a corpus, and is in use there, also "
@@ -192,6 +196,7 @@ POLICIES: dict[str, Policy] = {
         annotations.can_access_note,
         parents=("document", "corpus"),
         own_rights=True,
+        grants=False,
     ),
     "annotations.relationship": Policy(
         f"{_INHERITED} One made by a private analysis or extract also needs "
@@ -199,6 +204,7 @@ POLICIES: dict[str, Policy] = {
         annotations.browse_relationships,
         _listed_or(annotations.can_change_row),
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
+        grants=False,
     ),
     "badges.badge": Policy(
         "Its own rights, and READ also needs its corpus. Changing it takes UPDATE on "
@@ -231,6 +237,7 @@ POLICIES: dict[str, Policy] = {
         discussions.moderators,
         _listed_or(_appointment),
         parents=("corpus",),
+        grants=False,
     ),
     "conversations.moderationaction": Policy(
         "Read by whoever moderates the conversation: its creator, the owner and the "
@@ -238,6 +245,7 @@ POLICIES: dict[str, Policy] = {
         discussions.moderation_actions,
         _listed_or(_nobody),
         parents=("conversation",),
+        grants=False,
     ),
     "conversations.userreputation": Policy(
         "Shown with the profile of the person. A score for a corpus also takes READ "
@@ -245,6 +253,7 @@ POLICIES: dict[str, Policy] = {
         discovery.reputations,
         _listed_or(_nobody),
         parents=("corpus",),
+        grants=False,
     ),
     "corpuses.artifact": Policy(
         "Read with its corpus, whatever its public flag says. Changed by whoever made "
@@ -276,17 +285,20 @@ POLICIES: dict[str, Policy] = {
         "A catalog for everyone who is signed in. Changed in the admin site.",
         _signed_in,
         _listed_or(_nobody),
+        grants=False,
     ),
     "corpuses.corpuscategory": Policy(
         "A catalog for everyone. Superusers manage it.",
         lambda rows, user: rows,
         _listed_or(_administered),
+        grants=False,
     ),
     "corpuses.corpusfolder": Policy(
         "The corpus decides. A folder has no rights of its own.",
         discovery.parts_of_a_corpus,
         _corpus_decides,
         parents=("corpus",),
+        grants=False,
     ),
     "documents.documentanalysisrow": Policy(
         "READ needs its document and the analysis or extract it came from.",
@@ -300,12 +312,14 @@ POLICIES: dict[str, Policy] = {
         corpuses.filed_documents,
         _listed_or(_nobody),
         parents=("corpus", "document"),
+        grants=False,
     ),
     "documents.documentrelationship": Policy(
         "Takes its rights from both documents and the corpus, all of them.",
         links.document_links,
         links.can_access_document_link,
         parents=("source_document", "target_document", "corpus"),
+        grants=False,
     ),
     "extracts.column": Policy(
         "Read with its schema, or, for a metadata field, with the corpus. In an "
@@ -352,11 +366,13 @@ POLICIES: dict[str, Policy] = {
         discovery.personal_reports,
         _listed_or(_whoever_reads_it),
         parents=("corpus",),
+        grants=False,
     ),
     "users.user": Policy(
         "Active accounts: one's own, and public profiles.",
         discovery.visible_accounts,
         _listed_or(_nobody),
+        grants=False,
     ),
 }
 
@@ -371,6 +387,14 @@ def policy_for(model) -> Policy:
             "shared/services/authorization/policies.py."
         )
     return policy
+
+
+def takes_grants(model) -> bool:
+    """Whether a grant on a row of ``model`` gives anything.
+
+    The rule must count grants, and the model needs the tables that hold them.
+    """
+    return policy_for(model).grants and grant_table(model) is not None
 
 
 @deciding()

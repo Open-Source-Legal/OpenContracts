@@ -118,7 +118,7 @@ class NoteEmbeddingInline(admin.TabularInline):
 
 
 @admin.register(Annotation)
-class AnnotationAdmin(GuardedModelAdmin):
+class AnnotationAdmin(admin.ModelAdmin):
     list_display = [
         "id",
         "page",
@@ -168,7 +168,7 @@ class AnnotationAdmin(GuardedModelAdmin):
 
 
 @admin.register(Relationship)
-class RelationshipAdmin(GuardedModelAdmin):
+class RelationshipAdmin(admin.ModelAdmin):
     list_display = ["id", "relationship_label"]
     raw_id_fields = (
         "relationship_label",
@@ -182,7 +182,7 @@ class RelationshipAdmin(GuardedModelAdmin):
 
 
 @admin.register(AnnotationLabel)
-class AnnotationLabelAdmin(GuardedModelAdmin):
+class AnnotationLabelAdmin(admin.ModelAdmin):
     list_display = ["id", "color", "icon", "text"]
 
 
@@ -193,7 +193,7 @@ class LabelSetAdmin(GuardedModelAdmin):
 
 
 @admin.register(Note)
-class NoteAdmin(GuardedModelAdmin):
+class NoteAdmin(admin.ModelAdmin):
     """Admin interface for Note model"""
 
     list_display = [
@@ -228,7 +228,7 @@ class NoteAdmin(GuardedModelAdmin):
 
 
 @admin.register(Embedding)
-class EmbeddingAdmin(GuardedModelAdmin):
+class EmbeddingAdmin(admin.ModelAdmin):
     """Admin interface for Embedding model"""
 
     list_display = [

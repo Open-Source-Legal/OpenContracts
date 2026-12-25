@@ -1523,7 +1523,6 @@ def _import_v2_relationships(
             )
             rel.source_annotations.set(source_ids)
             rel.target_annotations.set(target_ids)
-            set_permissions_for_obj_to_user(user_obj, rel, [PermissionTypes.ALL])
 
 
 def _import_ingestion_sources(

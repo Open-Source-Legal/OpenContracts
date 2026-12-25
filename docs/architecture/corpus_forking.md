@@ -145,11 +145,11 @@ After a successful fork, `set_permissions_for_obj_to_user(user, obj, [Permission
 
 - `Corpus` (set by the caller, not the task)
 - `Fieldset`, `Column` (set by the task when metadata is included)
-- `CorpusFolder`
 - `Document` (the corpus-isolated copy)
-- `Annotation`
 - `Datacell` (manual metadata)
-- `Relationship`
+
+Folders, annotations and relationships take their rights from the corpus and the document,
+so they get no grants (`shared/services/authorization/policies.py::takes_grants`).
 
 **Notable omissions:** `LabelSet` and individual `AnnotationLabel` rows do **not** receive object permissions. Whether this matters in practice depends on the labelset/label visibility model the rest of the app relies on — but it is a real divergence from "the user owns everything they just forked".
 
@@ -209,12 +209,6 @@ These are the spots most likely to surprise a reader of the code:
   `None` rather than kept or having the annotation skipped. Compare with the
   V2 import path, which logs a warning and **skips** the annotation. This is a
   drift between the two ID-remap pipelines.
-- **Per-annotation object permissions on the fork path.** `fork_corpus` runs
-  `set_permissions_for_obj_to_user(user_id, annotation, [CRUD])` for every new
-  annotation. The V2 import path's `import_annotations` deliberately skips
-  this — annotation visibility is computed from doc + corpus, not from
-  permission rows. The fork path's per-row writes are dead work; locked-in
-  visibility tests live in `test_import_utils.py`. Consider unifying.
 - **`structural_set_map` comment is misleading.** Its comment says
   "duplicated structural_annotation_sets" but the values are the *originals*
   from the source corpus — `add_document` shares them by default. No

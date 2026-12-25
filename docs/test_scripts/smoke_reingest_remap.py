@@ -93,7 +93,6 @@ for i in (1, 2):
         json={"start": start, "end": start + len(RAW), "text": RAW},
         creator=user,
     )
-    set_permissions_for_obj_to_user(user, ann, [PermissionTypes.ALL])
     anns.append(ann)
 
 rel = Relationship.objects.create(
@@ -105,7 +104,6 @@ rel = Relationship.objects.create(
 )
 rel.source_annotations.set([anns[0]])
 rel.target_annotations.set([anns[1]])
-set_permissions_for_obj_to_user(user, rel, [PermissionTypes.ALL])
 print(f"source corpus {src.id}: 2 docs, 1 relationship")
 
 # Export.
