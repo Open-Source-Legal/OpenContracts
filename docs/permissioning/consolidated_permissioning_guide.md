@@ -407,6 +407,10 @@ like everyone else: as creator, by grant, or because they are public. In additio
 - manage the installation: pipeline settings, badges, categories, global agents, public
   analyses, worker uploads, automation credentials and assignments.
 
+Code that decides about access asks `shared/services/authorization/roles.py::site_admin`
+and does not read `is_superuser` itself. The frontend still shows the admin pages by
+`me.isSuperuser`, so another way to hold the role needs a field there too.
+
 **The ingestion lists show them the title, owner and email address of every document**,
 import and bulk upload (`documents/services/ingestion_admin.py`). For a matter that a
 wall keeps them from, the row and its status stay, and its names and error text are left

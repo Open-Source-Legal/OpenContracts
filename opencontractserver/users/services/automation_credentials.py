@@ -19,7 +19,10 @@ from opencontractserver.constants.users import (
     AUTOMATION_CREDENTIAL_MAX_PAGE_SIZE,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.shared.services.authorization.roles import (
+    owned_rows,
+    site_admin,
+)
 from opencontractserver.users.models import AutomationCredential
 from opencontractserver.utils.ids import from_global_id
 
@@ -105,7 +108,7 @@ def management_scopes(actor):
     return [
         scope.value
         for scope in Scope
-        if actor.is_superuser or scope in SELF_SERVICE_SCOPES
+        if site_admin(actor) or scope in SELF_SERVICE_SCOPES
     ]
 
 
@@ -115,14 +118,14 @@ def _management_corpuses(actor):
 
 def _managed_credentials(actor):
     queryset = AutomationCredential.objects.select_related("user")
-    return queryset if actor.is_superuser else queryset.filter(user_id=actor.pk)
+    return queryset if site_admin(actor) else queryset.filter(user_id=actor.pk)
 
 
 def _require_issuance(actor, *, user_id, scopes, corpus_ids):
     """Interactive callers may only obtain secrets for their own account."""
     if user_id != actor.pk:
         raise PermissionDenied(DENIED)
-    if actor.is_superuser:
+    if site_admin(actor):
         return
     if set(scopes) - SELF_SERVICE_SCOPES or not corpus_ids:
         raise PermissionDenied(DENIED)
@@ -304,7 +307,7 @@ def revoke(credential_id, *, actor=None):
     if actor is not None:
         actor = require_management(actor, lock=True)
     queryset = AutomationCredential.objects.select_for_update()
-    if actor is not None and not actor.is_superuser:
+    if actor is not None and not site_admin(actor):
         queryset = queryset.filter(user_id=actor.pk)
     credential = queryset.get(pk=credential_id)
     if credential.revoked_at is None:

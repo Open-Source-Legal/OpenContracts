@@ -9,8 +9,10 @@ from opencontractserver.shared.architecture_audit import (
     inline_authorization,
     iter_authorization_consumers,
     iter_jobs_and_tools,
+    iter_production_modules,
     iter_request_modules,
     lookups_without_policy,
+    superuser_checks,
 )
 
 ROOT = GRAPHQL_DIR.parents[1]
@@ -168,10 +170,54 @@ def test_authorization_stays_in_services():
         for path in paths
         for where in (path.relative_to(ROOT),)
         for line, name in inline_authorization(path.read_text(encoding="utf-8"))
-        # Role checks in services are still to move to ``roles.site_admin``.
-        if not (name == "is_superuser" and "services" in (*where.parts, where.stem))
     ]
     assert not hits, f"Use BaseService or a named domain policy instead: {hits}"
+
+
+# These read the flag itself: they define the role, hand it out, or pick an account to
+# own what an installation starts with. Nothing here decides who may do something.
+READS_THE_FLAG = {
+    "opencontractserver/shared/services/authorization/roles.py",
+    # Django's own permissions depend on the flag.
+    "opencontractserver/shared/grant_cache.py",
+    "config/graphql_auth0_auth/utils.py",
+    "opencontractserver/users/checks.py",
+    "opencontractserver/worker_uploads/models.py",
+    "opencontractserver/analyzer/utils.py",
+    "opencontractserver/annotations/label_set_seeds.py",
+    "opencontractserver/corpuses/management/commands/ingest_corpus.py",
+    "opencontractserver/corpuses/template_seeds.py",
+    "opencontractserver/lite/seeds.py",
+}
+
+
+def test_one_module_says_who_administers_the_installation():
+    lines = {
+        f"{path.relative_to(ROOT).as_posix()}": superuser_checks(
+            path.read_text(encoding="utf-8")
+        )
+        for path in iter_production_modules()
+    }
+    found = {where: list(hits) for where, hits in lines.items()}
+    readers = {where for where, hits in found.items() if hits}
+    new = [f"{where}:{found[where]}" for where in sorted(readers - READS_THE_FLAG)]
+    assert not new, f"Ask roles.site_admin instead of reading is_superuser: {new}"
+    assert readers == READS_THE_FLAG, "Take these out of READS_THE_FLAG"
+
+
+@pytest.mark.parametrize(
+    "source, expected",
+    [
+        ("if user.is_superuser: pass", [1]),
+        ("getattr(user, 'is_superuser', False)", [1]),
+        ("User.objects.filter(is_superuser=True)", [1]),
+        ("Q(creator__is_superuser=True)", [1]),
+        ("site_admin(user)", []),
+        ("list_display = ['is_superuser']", []),
+    ],
+)
+def test_guard_sees_who_reads_the_flag(source, expected):
+    assert list(superuser_checks(source)) == expected
 
 
 @pytest.mark.parametrize(
@@ -184,7 +230,6 @@ def test_authorization_stays_in_services():
         "from app.models import CorpusUserObjectPermission as Table",
         "await sync_to_async(row.user_can)(user, action)",
         "Doc.objects.visible_to_user(user)",
-        "if getattr(user, 'is_superuser', False): pass",
         "if row.creator_id == info.context.user.pk: pass",
         "if message.author_id != user.id: pass",
         "if row.creator_id == user_id: pass",

@@ -24,6 +24,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.worker_uploads.models import WorkerAccount
 from opencontractserver.worker_uploads.services import (
     CorpusAccessTokenService,
@@ -166,15 +167,12 @@ class Command(BaseCommand):
                 named = User.objects.get(username=username)
             except User.DoesNotExist:
                 raise CommandError(f"User '{username}' not found.")
-            if not named.is_superuser:
+            if not site_admin(named):
                 raise CommandError(f"User '{username}' is not a superuser.")
             return named
 
-        user = (
-            User.objects.filter(is_superuser=True, is_active=True)
-            .order_by("id")
-            .first()
-        )
+        active = User.objects.filter(is_active=True).order_by("id").iterator()
+        user = next(filter(site_admin, active), None)
         if user is None:
             raise CommandError(
                 "No active superuser found. Create one with "

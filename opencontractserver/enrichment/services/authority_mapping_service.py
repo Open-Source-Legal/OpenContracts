@@ -43,16 +43,10 @@ class MappingResult:
 class AuthorityKeyEquivalenceService(BaseService):
     """Superuser CRUD + read for runtime authority key-equivalence overrides."""
 
-    @staticmethod
-    def is_superuser(user) -> bool:
-        # Thin delegate to the single authority-admin gate (kept for the existing
-        # internal callers below); widen the role in ``authority_permissions``.
-        return is_authority_admin(user)
-
     @classmethod
     def visible(cls, user) -> QuerySet:
         """Superuser-only queryset (empty otherwise) — backs the GraphQL node gate."""
-        if not cls.is_superuser(user):
+        if not is_authority_admin(user):
             return AuthorityKeyEquivalence.objects.none()
         return AuthorityKeyEquivalence.objects.all()
 
@@ -64,7 +58,7 @@ class AuthorityKeyEquivalenceService(BaseService):
         full source breakdown for the current search. Empty for non-superusers.
         Returns ``{"total_count": int, "by_source": [{"source", "count"}, ...]}``.
         """
-        if not cls.is_superuser(user):
+        if not is_authority_admin(user):
             return {"total_count": 0, "by_source": []}
         qs = AuthorityKeyEquivalence.objects.all()
         if search:
@@ -82,7 +76,7 @@ class AuthorityKeyEquivalenceService(BaseService):
     def create(
         cls, user, *, from_key: str, to_key: str, note: str | None = None
     ) -> MappingResult:
-        if not cls.is_superuser(user):
+        if not is_authority_admin(user):
             return MappingResult(False, DENIED)
         from_key = (from_key or "").strip()
         to_key = (to_key or "").strip()
@@ -116,7 +110,7 @@ class AuthorityKeyEquivalenceService(BaseService):
         to_key: str | None = None,
         note: str | None = None,
     ) -> MappingResult:
-        if not cls.is_superuser(user):
+        if not is_authority_admin(user):
             return MappingResult(False, DENIED)
         obj = AuthorityKeyEquivalence.objects.filter(pk=pk).first()
         if obj is None:
@@ -150,7 +144,7 @@ class AuthorityKeyEquivalenceService(BaseService):
 
     @classmethod
     def delete(cls, user, *, pk) -> MappingResult:
-        if not cls.is_superuser(user):
+        if not is_authority_admin(user):
             return MappingResult(False, DENIED)
         obj = AuthorityKeyEquivalence.objects.filter(pk=pk).first()
         if obj is None:

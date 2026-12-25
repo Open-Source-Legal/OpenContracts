@@ -8,10 +8,11 @@ import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from asgiref.sync import async_to_sync
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.models import AnonymousUser, Group
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 
 from config.ratelimit.decorators import (
     MCP_TOOL_RATE_MAP,
@@ -474,6 +475,31 @@ class CheckWsRateLimitTestCase(TestCase):
         # user2 should still be fine
         result2 = asyncio.run(check_ws_rate_limit(consumer2, "WS_CONNECT"))
         self.assertFalse(result2)
+
+
+@override_settings(RATELIMIT_DISABLE=False)
+class SocketAdminRoleTests(TransactionTestCase):
+    """``check_ws_rate_limit`` closes stale connections, so no ``TestCase``."""
+
+    @patch("config.ratelimit.engine.time")
+    def test_the_admin_role_may_come_from_the_database(self, mock_time):
+        """Sockets ask for the role from the event loop, where a query fails."""
+        mock_time.time.return_value = 1000000.0
+        cache.clear()
+        user = User.objects.create_user(username="group-admin", is_usage_capped=False)
+        user.groups.add(Group.objects.create(name="site admins"))
+        consumer = MagicMock(send=AsyncMock())
+        consumer.scope = {"headers": [], "client": ("10.0.0.9", 1), "user": user}
+        limited = async_to_sync(check_ws_rate_limit)
+
+        def in_group(user):
+            return user.groups.filter(name="site admins").exists()
+
+        for _ in range(20):  # Twice the base rate of WS_CONNECT.
+            self.assertFalse(limited(consumer, "WS_CONNECT"))
+        self.assertTrue(limited(consumer, "WS_CONNECT"))
+        with patch("config.ratelimit.rates.site_admin", in_group):
+            self.assertFalse(limited(consumer, "WS_CONNECT"))
 
 
 # =============================================================================

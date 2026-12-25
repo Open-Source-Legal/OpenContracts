@@ -21,6 +21,9 @@ from django.test import TestCase
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.worker_uploads.management.commands.mint_worker_token import (
+    Command as MintCommand,
+)
 from opencontractserver.worker_uploads.models import WorkerAccount
 
 User = get_user_model()
@@ -88,6 +91,15 @@ class MintWorkerTokenCommandTests(TestCase):
             corpus=self.corpus.id, worker_name="rig-named", as_user="mint_root"
         )
         self.assertIn("OC_WORKER_TOKEN=", out)
+
+    def test_whoever_holds_the_admin_role_can_act(self):
+        """Also if the role is ever held in another way than ``is_superuser``."""
+        User.objects.filter(is_superuser=True).update(is_superuser=False)
+        named = User.objects.create_user(username="role_holder")
+        for name in (None, named.username):
+            with mock.patch(f"{_CMD}.site_admin", lambda user: user == named):
+                acting = MintCommand()._resolve_superuser(name)
+            self.assertEqual(acting, named)
 
     def test_as_user_unknown_username_errors(self):
         with self.assertRaisesMessage(CommandError, "not found"):

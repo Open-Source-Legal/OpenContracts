@@ -126,6 +126,36 @@ class MutationReferencePermissions(TestCase):
             self.assertIsNone(import_document_to_corpus.run(**queued))
             labels.assert_not_called()
 
+    def test_only_readable_documents_are_added_to_a_corpus_one_can_edit(self):
+        mine = Document.objects.create(title="Mine", creator=self.editor)
+        hidden = Document.objects.create(title="Hidden", creator=self.owner)
+        ids = [to_global_id("DocumentType", d.pk) for d in (mine, hidden)]
+
+        def add():
+            return self.execute(
+                """mutation($corpus: String!, $documents: [String]!) {
+                    linkDocumentsToCorpus(corpusId:$corpus, documentIds:$documents) { ok message }
+                }""",
+                corpus=self.c,
+                documents=ids,
+            )["linkDocumentsToCorpus"]
+
+        def titles():
+            paths = DocumentPath.objects.filter(corpus=self.corpus, is_deleted=False)
+            return sorted(paths.values_list("document__title", flat=True))
+
+        before = titles()
+        for rights in ([], [P.READ]):
+            grant(self.editor, self.corpus, rights)
+            self.assertFalse(add()["ok"])
+        self.assertEqual(titles(), before)
+
+        grant(self.editor, self.corpus, [P.READ, P.UPDATE])
+        self.assertEqual(
+            add(), {"ok": True, "message": "Successfully added 1 document(s)"}
+        )
+        self.assertEqual(titles(), sorted([*before, "Mine"]))
+
     def test_import_cannot_extend_someone_elses_label_set(self):
         grant(self.editor, self.corpus, [P.READ, P.CREATE, P.UPDATE])
         with patch(

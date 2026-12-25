@@ -1,6 +1,7 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
 from . import ethical_walls
+from .roles import site_admin
 
 # Lookups to the matter a conversation is about, from it and from its messages.
 _ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
@@ -48,7 +49,7 @@ def _moderates_context(conversation, user, action: str | None) -> bool:
         ModeratorPermissionChoices as Power,
     )
 
-    if user.is_superuser:
+    if site_admin(user):
         return True
     if conversation.conversation_type != ConversationTypeChoices.THREAD:
         # Owning the corpus or document a chat is about gives no say over it.
@@ -176,8 +177,6 @@ def moderation_actions(rows, user):
         CorpusModerator,
     )
 
-    from .roles import site_admin
-
     if not getattr(user, "is_authenticated", False):
         return rows.none()
     rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
@@ -200,8 +199,6 @@ def moderation_history(rows, user):
     from django.db.models import Q
 
     from opencontractserver.conversations.models import ConversationTypeChoices
-
-    from .roles import site_admin
 
     rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
     if site_admin(user):

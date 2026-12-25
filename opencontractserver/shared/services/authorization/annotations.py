@@ -13,6 +13,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 from . import ethical_walls
 from .actions import INHERITED, allows
 from .corpuses import active_paths, covered_by_row_corpus, covered_paths
+from .roles import is_creator, site_admin
 
 # Lookups from an annotation, relationship or note to what it belongs to.
 _PARENTS = {"corpus": "corpus", "document": "document"}
@@ -333,7 +334,7 @@ def repairable(user, action) -> Q:
     """
     from opencontractserver.documents.models import Document
 
-    if not getattr(user, "is_superuser", False):
+    if not site_admin(user):
         return Q(pk__in=[])
     walled = ethical_walls.walled_rows(Document, user, action).filter(
         structural_annotation_set__isnull=False
@@ -346,7 +347,7 @@ def repairable(user, action) -> Q:
 
 
 def repairs_structure(user, row, action, *, request=None) -> bool:
-    if not (row.structural and user.is_superuser):
+    if not (row.structural and site_admin(user)):
         return False
     parents = (type(row)._meta.get_field(name) for name in _PARENTS)
     if not any(
@@ -561,8 +562,6 @@ def can_access_note(
     user, note, action, *, include_group_permissions=True, request=None
 ):
     from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
-
-    from .roles import is_creator
 
     user = resolve_user_for_user_can(user)
     if user is None:
