@@ -63,8 +63,9 @@ The mutation and utility paths must stay in sync on what they collect — see
    g. Relationships (remaps source/target annotation IDs via
       annotation_map; only created when BOTH sides have surviving
       mappings)
-7. On success: unlock corpus (backend_lock=False), return corpus.id.
-8. On any exception inside the transaction: roll back, set error=True,
+7. The copied conversations are made private.
+8. On success: unlock corpus (backend_lock=False), return corpus.id.
+9. On any exception inside the transaction: roll back, set error=True,
    unlock, return None.
 ```
 
@@ -235,15 +236,12 @@ These are the spots most likely to surprise a reader of the code:
 These are deliberate consequences of "fork = V2 export+import" rather than
 oddities; they're called out so reviewers don't mistake them for bugs.
 
-- **All source-corpus conversations are inherited regardless of creator.**
-  `fork_corpus` calls `build_corpus_v2_zip` with `user_for_visibility=None`,
-  meaning every conversation row attached to the source (corpus-level and
-  document-level) flows through the export and is reattached to the forked
-  corpus. The forking user therefore inherits other users' chat history. This
-  is the historical fork contract ("fork = full copy of the source state")
-  and the parity test depends on it. If a future requirement demands
-  conversation privacy, the right knob is to plumb the forking user through
-  `user_for_visibility=`, not to special-case the conversation packager.
+- **A fork copies the conversations that the forking user can read.**
+  `fork_corpus` exports with `user_for_visibility` set to that user, who becomes
+  the creator of every copy, whoever wrote the original.
+- **Copied conversations start private, like the fork.** A public conversation
+  can be read without access to its corpus, so keeping the flag would show it to
+  everyone. Threads open with the corpus when the owner of the fork publishes it.
 - **Storage blobs written by the export/import roundtrip are GC'd on commit.**
   The post-import blob-sharing step rewires `pdf_file`, `pawls_parse_file`,
   `txt_extract_file`, `icon`, and `md_summary_file` on each forked document

@@ -1,0 +1,1 @@
+- **Conversations copied into a fork start private.** A fork is private, but a public thread or chat kept its flag when it was copied, so everyone could read the copy. The copies are now private, and threads open with the corpus when the owner of the fork publishes it (`opencontractserver/tasks/fork_tasks.py::fork_corpus`). Forks made earlier keep the flag.
