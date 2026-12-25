@@ -266,6 +266,12 @@ conversation or, for a thread, its corpus or document. Moderators cannot edit me
 document, and a `CorpusModerator` with the power for that action (`lock_threads`,
 `pin_threads`, `delete_threads`, `delete_messages`). UPDATE on the corpus is not enough.
 Moderating is not a way to read: a moderator without READ gets the outcome only.
+Whoever deletes someone else's thread or message leaves a `ModerationAction`, whichever
+mutation or tool they use, and its author is notified. An author who takes back their own
+with `deleteConversation` or `deleteMessage` leaves none (`ConversationService.delete`).
+Undoing an action takes the power to do the opposite, and it must be the latest of its kind
+on that thread or message (`ConversationService.roll_back`). Having started the thread is
+not enough to bring back a message of your own that someone else removed.
 Replies are announced to participants who can read the thread at that moment. The
 moderation history of a corpus is for its owner, its moderators and superusers.
 

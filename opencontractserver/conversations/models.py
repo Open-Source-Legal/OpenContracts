@@ -3,7 +3,8 @@ from typing import Literal
 import django
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
+from django.utils import timezone
 from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.annotations.models import Annotation
@@ -434,25 +435,19 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        from django.utils import timezone
-
         if not self.can_moderate(moderator, "lock"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to lock this conversation"
             )
 
-        self.is_locked = True
-        self.locked_at = timezone.now()
-        self.locked_by = moderator
-        self.save(update_fields=["is_locked", "locked_at", "locked_by"])
-
-        # Create moderation action log
-        return ModerationAction.objects.create(
-            conversation=self,
-            action_type=ModerationActionType.LOCK_THREAD.value,
-            moderator=moderator,
-            reason=reason,
-            creator=moderator,
+        return record_moderation(
+            self,
+            moderator,
+            ModerationActionType.LOCK_THREAD,
+            reason,
+            is_locked=True,
+            locked_at=timezone.now(),
+            locked_by=moderator,
         )
 
     def unlock(self, moderator, reason: str = "") -> "ModerationAction":
@@ -468,18 +463,14 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
                 f"User {moderator.username} does not have permission to unlock this conversation"
             )
 
-        self.is_locked = False
-        self.locked_at = None
-        self.locked_by = None
-        self.save(update_fields=["is_locked", "locked_at", "locked_by"])
-
-        # Create moderation action log - use .value for GraphQL enum compatibility
-        return ModerationAction.objects.create(
-            conversation=self,
-            action_type=ModerationActionType.UNLOCK_THREAD.value,
-            moderator=moderator,
-            reason=reason,
-            creator=moderator,
+        return record_moderation(
+            self,
+            moderator,
+            ModerationActionType.UNLOCK_THREAD,
+            reason,
+            is_locked=False,
+            locked_at=None,
+            locked_by=None,
         )
 
     def pin(self, moderator, reason: str = "") -> "ModerationAction":
@@ -490,25 +481,19 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        from django.utils import timezone
-
         if not self.can_moderate(moderator, "pin"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to pin this conversation"
             )
 
-        self.is_pinned = True
-        self.pinned_at = timezone.now()
-        self.pinned_by = moderator
-        self.save(update_fields=["is_pinned", "pinned_at", "pinned_by"])
-
-        # Create moderation action log
-        return ModerationAction.objects.create(
-            conversation=self,
-            action_type=ModerationActionType.PIN_THREAD.value,
-            moderator=moderator,
-            reason=reason,
-            creator=moderator,
+        return record_moderation(
+            self,
+            moderator,
+            ModerationActionType.PIN_THREAD,
+            reason,
+            is_pinned=True,
+            pinned_at=timezone.now(),
+            pinned_by=moderator,
         )
 
     def unpin(self, moderator, reason: str = "") -> "ModerationAction":
@@ -524,18 +509,14 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
                 f"User {moderator.username} does not have permission to unpin this conversation"
             )
 
-        self.is_pinned = False
-        self.pinned_at = None
-        self.pinned_by = None
-        self.save(update_fields=["is_pinned", "pinned_at", "pinned_by"])
-
-        # Create moderation action log
-        return ModerationAction.objects.create(
-            conversation=self,
-            action_type=ModerationActionType.UNPIN_THREAD.value,
-            moderator=moderator,
-            reason=reason,
-            creator=moderator,
+        return record_moderation(
+            self,
+            moderator,
+            ModerationActionType.UNPIN_THREAD,
+            reason,
+            is_pinned=False,
+            pinned_at=None,
+            pinned_by=None,
         )
 
     def soft_delete_thread(self, moderator, reason: str = "") -> "ModerationAction":
@@ -546,23 +527,17 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        from django.utils import timezone
-
         if not self.can_moderate(moderator, "soft_delete_thread"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to delete this conversation"
             )
 
-        self.deleted_at = timezone.now()
-        self.save(update_fields=["deleted_at"])
-
-        # Create moderation action log
-        return ModerationAction.objects.create(
-            conversation=self,
-            action_type=ModerationActionType.DELETE_THREAD.value,
-            moderator=moderator,
-            reason=reason,
-            creator=moderator,
+        return record_moderation(
+            self,
+            moderator,
+            ModerationActionType.DELETE_THREAD,
+            reason,
+            deleted_at=timezone.now(),
         )
 
     def restore_thread(self, moderator, reason: str = "") -> "ModerationAction":
@@ -578,16 +553,12 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
                 f"User {moderator.username} does not have permission to restore this conversation"
             )
 
-        self.deleted_at = None
-        self.save(update_fields=["deleted_at"])
-
-        # Create moderation action log
-        return ModerationAction.objects.create(
-            conversation=self,
-            action_type=ModerationActionType.RESTORE_THREAD.value,
-            moderator=moderator,
-            reason=reason,
-            creator=moderator,
+        return record_moderation(
+            self,
+            moderator,
+            ModerationActionType.RESTORE_THREAD,
+            reason,
+            deleted_at=None,
         )
 
     def __str__(self) -> str:
@@ -733,24 +704,17 @@ class ChatMessage(BaseOCModel, HasEmbeddingMixin):
         Returns:
             ModerationAction: The created moderation action record.
         """
-        from django.utils import timezone
-
         if not self.conversation.can_moderate(moderator, "soft_delete_message"):
             raise PermissionError(
                 f"User {moderator.username} does not have permission to delete this message"
             )
 
-        self.deleted_at = timezone.now()
-        self.save(update_fields=["deleted_at"])
-
-        # Create moderation action log
-        return ModerationAction.objects.create(
-            message=self,
-            conversation=self.conversation,
-            action_type=ModerationActionType.DELETE_MESSAGE.value,
-            moderator=moderator,
-            reason=reason,
-            creator=moderator,
+        return record_moderation(
+            self,
+            moderator,
+            ModerationActionType.DELETE_MESSAGE,
+            reason,
+            deleted_at=timezone.now(),
         )
 
     def restore_message(self, moderator, reason: str = "") -> "ModerationAction":
@@ -766,17 +730,12 @@ class ChatMessage(BaseOCModel, HasEmbeddingMixin):
                 f"User {moderator.username} does not have permission to restore this message"
             )
 
-        self.deleted_at = None
-        self.save(update_fields=["deleted_at"])
-
-        # Create moderation action log
-        return ModerationAction.objects.create(
-            message=self,
-            conversation=self.conversation,
-            action_type=ModerationActionType.RESTORE_MESSAGE.value,
-            moderator=moderator,
-            reason=reason,
-            creator=moderator,
+        return record_moderation(
+            self,
+            moderator,
+            ModerationActionType.RESTORE_MESSAGE,
+            reason,
+            deleted_at=None,
         )
 
     def __str__(self) -> str:
@@ -1208,6 +1167,36 @@ class ModerationAction(BaseOCModel):
             target = "unknown target"
         moderator_name = self.moderator.username if self.moderator else "Unknown"
         return f"{self.action_type} on {target} by {moderator_name}"
+
+
+def record_moderation(
+    target: "Conversation | ChatMessage",
+    moderator,
+    action_type: ModerationActionType,
+    reason: str = "",
+    **changes,
+) -> ModerationAction:
+    """Change a thread or a message and log it: both, or neither.
+
+    Whether ``moderator`` may do so is for the caller to check.
+    """
+    message: ChatMessage | None = None
+    if isinstance(target, ChatMessage):
+        message, conversation = target, target.conversation
+    else:
+        conversation = target
+    with transaction.atomic():
+        for field, value in changes.items():
+            setattr(target, field, value)
+        target.save(update_fields=list(changes))
+        return ModerationAction.objects.create(
+            conversation=conversation,
+            message=message,
+            action_type=action_type.value,
+            moderator=moderator,
+            reason=reason,
+            creator=moderator,
+        )
 
 
 class ModerationActionUserObjectPermission(UserObjectPermissionBase):

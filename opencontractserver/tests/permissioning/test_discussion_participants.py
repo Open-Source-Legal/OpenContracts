@@ -3,8 +3,11 @@
 from unittest.mock import AsyncMock, patch
 
 from django.contrib.auth.models import AnonymousUser
-from django.test import TestCase
+from django.db import connection, transaction
+from django.db.models import QuerySet
+from django.test import TestCase, override_settings
 from django.utils import timezone
+from walls import barriers
 
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.conversations.models import (
@@ -17,6 +20,7 @@ from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import FinalEvent
+from opencontractserver.mcp.tools import list_threads
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.authorization.discussions import (
     moderation_history,
@@ -40,6 +44,16 @@ MODERATE = """
         %s(conversationId: $id) { ok message obj { title isLocked } }
     }
 """
+DELETE = {
+    "deleteConversation": """
+        mutation ($id: String!) {
+            deleteConversation(conversationId: $id) { ok message }
+        }
+    """,
+    "deleteMessage": """
+        mutation ($id: ID!) { deleteMessage(messageId: $id) { ok message } }
+    """,
+}
 MODERATION_OVERVIEW = """
     query ($corpus: ID!) {
         moderationActions(corpusId: $corpus) { edges { node { actionType } } }
@@ -362,6 +376,222 @@ class ThreadAccessTests(DiscussionCase):
                 Conversation.objects.get(pk=self.thread.pk), everyone
             ),
             {self.owner.pk, self.member.pk, outsider.pk},
+        )
+
+
+class DeletionTests(DiscussionCase):
+    """Taking back one's own work is no moderation. Removing someone else's is."""
+
+    def setUp(self):
+        super().setUp()
+        self.moderator = User.objects.create_user(username="moderator")
+        grant(self.moderator, self.corpus, [P.READ])
+        CorpusModerator.objects.create(
+            corpus=self.corpus,
+            user=self.moderator,
+            permissions=["delete_threads", "delete_messages"],
+            creator=self.owner,
+        )
+        self.thread = self.discussion(self.member, "thread")
+        self.post = self.say(self.thread, self.member)
+
+    def delete(self, user, row):
+        name, kind = (
+            ("deleteConversation", "ConversationType")
+            if isinstance(row, Conversation)
+            else ("deleteMessage", "MessageType")
+        )
+        outcome = execute_as(user, DELETE[name], id=to_global_id(kind, row.pk))[name]
+        row.refresh_from_db(from_queryset=type(row).all_objects)
+        self.assertEqual(outcome["ok"], row.deleted_at is not None)
+        return outcome["ok"]
+
+    def recorded(self):
+        """Who is on record for what, oldest first, and who was told."""
+        actions = ModerationAction.objects.order_by("pk")
+        told = Notification.objects.filter(
+            notification_type__in=["MESSAGE_DELETED", "THREAD_DELETED"]
+        )
+        return (
+            list(actions.values_list("moderator__username", "action_type")),
+            set(told.values_list("recipient__username", flat=True)),
+        )
+
+    def test_a_moderator_is_on_record(self):
+        for user in (self.owner, self.moderator):
+            with self.subTest(user.username):
+                ModerationAction.objects.all().delete()
+                thread = self.discussion(self.member, "thread")
+                self.assertTrue(self.delete(user, self.say(thread, self.member)))
+                self.assertTrue(self.delete(user, thread))
+                self.assertEqual(
+                    self.recorded(),
+                    (
+                        [
+                            (user.username, "delete_message"),
+                            (user.username, "delete_thread"),
+                        ],
+                        {"member"},
+                    ),
+                )
+
+    def test_whoever_started_the_thread_moderates_the_replies(self):
+        reply = self.say(self.thread, self.owner)
+        self.assertTrue(self.delete(self.member, reply))
+        self.assertEqual(
+            self.recorded(), ([("member", "delete_message")], {"corpus-owner"})
+        )
+
+    def test_authors_leave_no_record(self):
+        own = self.say(self.thread, self.owner)  # also moderates the thread
+        for user, row in (
+            (self.owner, own),
+            (self.member, self.post),
+            (self.member, self.thread),
+        ):
+            self.assertTrue(self.delete(user, row))
+        self.assertEqual(self.recorded(), ([], set()))
+
+    def test_neither_reading_nor_another_power_is_enough(self):
+        CorpusModerator.objects.update(permissions=["lock_threads"])
+        reader = User.objects.create_user(username="reader")
+        grant(reader, self.corpus, [P.READ])
+        outsider = User.objects.create_user(username="outsider")
+        for user in (reader, outsider, self.moderator):
+            for row in (self.thread, self.post):
+                with self.subTest(user=user.username, row=row):
+                    self.assertFalse(self.delete(user, row))
+        self.assertEqual(self.recorded(), ([], set()))
+
+    def test_a_grant_to_delete_is_no_way_around_the_record(self):
+        CorpusModerator.objects.all().delete()
+        for row in (self.post, self.thread):
+            grant(self.moderator, row, [P.READ, P.DELETE])
+            self.assertTrue(self.delete(self.moderator, row))
+        self.assertEqual(
+            self.recorded(),
+            (
+                [("moderator", "delete_message"), ("moderator", "delete_thread")],
+                {"member"},
+            ),
+        )
+
+    def test_nothing_is_removed_without_its_record(self):
+        for row in (self.post, self.thread):
+            with (
+                self.subTest(row=row),
+                patch.object(
+                    ModerationAction.objects, "create", side_effect=RuntimeError
+                ),
+            ):
+                self.assertFalse(self.delete(self.moderator, row))
+
+    def test_a_notification_that_fails_undoes_nothing(self):
+        insert = QuerySet._insert  # type: ignore[attr-defined]
+        failed: list[str] = []
+
+        def refuse_notifications(queryset, objs, *args, **kwargs):
+            if queryset.model is Notification:
+                failed.extend(row.notification_type for row in objs)
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT no_such_column")
+            return insert(queryset, objs, *args, **kwargs)
+
+        earlier = self.say(self.thread, self.moderator)
+        with patch.object(QuerySet, "_insert", refuse_notifications):
+            with transaction.atomic():
+                reply = ChatMessage.objects.create(
+                    conversation=self.thread,
+                    msg_type="HUMAN",
+                    content="@member See the exhibit",
+                    parent_message=self.post,
+                    creator=self.owner,
+                )
+            self.assertTrue(ChatMessage.objects.filter(pk=reply.pk).exists())
+            self.assertTrue(self.delete(self.owner, earlier))
+        self.assertEqual(self.recorded(), ([("corpus-owner", "delete_message")], set()))
+        self.assertEqual(
+            set(failed), {"REPLY", "THREAD_REPLY", "MENTION", "MESSAGE_DELETED"}
+        )
+
+    def test_only_the_first_of_two_deletions_counts(self):
+        """The other one starts while the row is still there."""
+        for row in (self.post, self.thread):
+            find = ConversationService.get_or_none
+
+            def removed_meanwhile(model, *args, **kwargs):
+                found = find(model, *args, **kwargs)
+                assert found is not None
+                model.objects.filter(pk=found.pk).update(deleted_at=timezone.now())
+                return found
+
+            with (
+                self.subTest(row=row),
+                patch.object(ConversationService, "get_or_none", removed_meanwhile),
+            ):
+                result = ConversationService.delete(self.owner, type(row), row.pk)
+                self.assertEqual(result.error, ConversationService.NOT_FOUND)
+        self.assertEqual(self.recorded(), ([], set()))
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_nobody_deletes_behind_a_wall(self):
+        users = [self.owner, self.moderator, self.member]
+        barriers.screen("Conflict", users, [self.corpus])
+        for user in users:
+            for row in (self.post, self.thread):
+                with self.subTest(user=user.username, row=row):
+                    self.assertFalse(self.delete(user, row))
+
+    def roll_back(self, user, action):
+        """Whether ``user`` could, and whether the post is there afterwards."""
+        outcome = execute_as(
+            user,
+            """mutation ($id: ID!) {
+                rollbackModerationAction(actionId: $id) { ok message }
+            }""",
+            id=to_global_id("ModerationActionType", action.pk),
+        )["rollbackModerationAction"]
+        there = ChatMessage.objects.filter(pk=self.post.pk).exists()
+        return outcome["ok"], there
+
+    def test_the_record_can_be_rolled_back(self):
+        self.assertTrue(self.delete(self.moderator, self.post))
+        action = ModerationAction.objects.get()
+        self.assertEqual(self.roll_back(self.moderator, action), (True, True))
+
+    def test_an_old_record_does_not_bring_back_what_was_removed_since(self):
+        self.assertTrue(self.delete(self.moderator, self.post))
+        action = ModerationAction.objects.get()
+        self.assertEqual(self.roll_back(self.moderator, action), (True, True))
+        self.assertEqual(self.roll_back(self.moderator, action), (False, True))
+        self.assertTrue(self.delete(self.member, self.post))
+        self.assertEqual(self.roll_back(self.moderator, action), (False, False))
+        self.assertEqual(ModerationAction.objects.count(), 2)
+
+    def test_starting_a_thread_does_not_undo_a_removal_from_it(self):
+        """The member started the thread, so they can moderate it."""
+        self.assertTrue(self.delete(self.moderator, self.post))
+        action = ModerationAction.objects.get()
+        self.assertEqual(self.roll_back(self.member, action), (False, False))
+        self.assertEqual(self.roll_back(self.owner, action), (True, True))
+        # They still decide about the posts of others.
+        self.post = self.say(self.thread, self.moderator)
+        self.assertTrue(self.delete(self.owner, self.post))
+        action = ModerationAction.objects.latest("pk")
+        self.assertEqual(self.roll_back(self.member, action), (True, True))
+        # The owner of the corpus stands above its moderators.
+        self.post = self.say(self.thread, self.owner)
+        self.assertTrue(self.delete(self.moderator, self.post))
+        action = ModerationAction.objects.latest("pk")
+        self.assertEqual(self.roll_back(self.owner, action), (True, True))
+
+    def test_mcp_counts_the_messages_that_are_left(self):
+        self.say(self.thread, self.member, "Gone", deleted_at=timezone.now())
+        empty = self.discussion(self.member, "thread")
+        listed = list_threads(self.corpus.slug, user=self.member)["threads"]
+        self.assertEqual(
+            {thread["id"]: thread["message_count"] for thread in listed},
+            {str(self.thread.pk): 1, str(empty.pk): 0},
         )
 
 

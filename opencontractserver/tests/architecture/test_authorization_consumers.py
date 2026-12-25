@@ -24,7 +24,6 @@ CHECKED_AFTER_LOOKUP = {
     "config/graphql/corpus_folder_mutations.py": {"CorpusFolder by id": 3},
     "config/graphql/corpus_mutations.py": {"Corpus by id": 1},
     "config/graphql/extract_mutations.py": {"Document by id": 2},
-    "config/graphql/moderation_mutations.py": {"ModerationAction by id": 1},
     "config/graphql/serializers.py": {"Annotation by id": 1},
     "config/websocket/consumers/unified_agent_conversation.py": {
         "Conversation by id": 1,

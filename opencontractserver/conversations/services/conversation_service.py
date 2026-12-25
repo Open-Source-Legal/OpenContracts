@@ -21,15 +21,22 @@ from collections.abc import Iterable
 from typing import Any, Optional
 
 from django.contrib.auth.models import AnonymousUser
+from django.db import transaction
 from django.db.models import QuerySet
+from django.utils import timezone
 
 from opencontractserver.shared.services import BaseService, ServiceResult
+from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.discussions import (
+    can_undo,
     conversations,
     readers,
     walled_off,
 )
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    site_admin,
+)
 from opencontractserver.types.enums import PermissionTypes
 
 
@@ -43,6 +50,19 @@ class ConversationService(BaseService):
     """
 
     NOT_FOUND = "Conversation not found"
+    ACTION_NOT_FOUND = (
+        "Moderation action not found, or you do not have permission to roll it back"
+    )
+    ACTION_SUPERSEDED = "This action was already rolled back, or repeated since"
+
+    # Kinds of ``ModerationAction`` that can be rolled back: the kind that records
+    # it, and the method that does it.
+    _INVERSE = {
+        "delete_message": ("restore_message", "restore_message"),
+        "delete_thread": ("restore_thread", "restore_thread"),
+        "lock_thread": ("unlock_thread", "unlock"),
+        "pin_thread": ("unpin_thread", "unpin"),
+    }
 
     # Request attribute prefix for the cached visible-conversation-id set.
     _VISIBLE_CONVERSATION_IDS_CACHE_KEY = "_conversation_visible_ids"
@@ -188,15 +208,109 @@ class ConversationService(BaseService):
             if action == "restore_thread"
             else Conversation.objects
         )
-        conversation = rows.filter(pk=conversation_id).first()
-        if conversation is None or not conversation.can_moderate(user, action):
-            return ServiceResult.failure(cls.NOT_FOUND)
-        # Asked of ``all_objects`` so a removed or restored thread still counts.
-        readable = conversations(
-            Conversation.all_objects.filter(pk=conversation.pk), user
-        ).exists()
-        getattr(conversation, action)(user, reason or "")
+        with transaction.atomic():
+            conversation = rows.select_for_update().filter(pk=conversation_id).first()
+            if conversation is None or not conversation.can_moderate(user, action):
+                return ServiceResult.failure(cls.NOT_FOUND)
+            # Asked of ``all_objects`` so a removed or restored thread still counts.
+            readable = conversations(
+                Conversation.all_objects.filter(pk=conversation.pk), user
+            ).exists()
+            getattr(conversation, action)(user, reason or "")
         return ServiceResult.success(conversation if readable else None)
+
+    @classmethod
+    def delete(
+        cls, user: Any, model: Any, pk: Any, *, request: Optional[Any] = None
+    ) -> "ServiceResult[Any]":
+        """Remove a ``Conversation`` or a ``ChatMessage``. The row itself stays.
+
+        It takes READ, and DELETE on the row or the power to moderate the
+        conversation. Removing the work of someone else is recorded, and its
+        author is told. An author who takes back their own is not moderating.
+        """
+        from opencontractserver.conversations.models import (
+            Conversation,
+            ModerationActionType,
+            record_moderation,
+        )
+
+        with transaction.atomic():
+            row = cls.get_or_none(model, pk, user, request=request)
+            # Of two people who delete it at once, the second finds it gone.
+            row = row and model.objects.select_for_update().filter(pk=row.pk).first()
+            if row is None:
+                return ServiceResult.failure(cls.NOT_FOUND)
+            if isinstance(row, Conversation):
+                conversation, method = row, "soft_delete_thread"
+                action_type = ModerationActionType.DELETE_THREAD
+            else:
+                conversation, method = row.conversation, "soft_delete_message"
+                action_type = ModerationActionType.DELETE_MESSAGE
+            if not (
+                cls.user_has(row, user, PermissionTypes.DELETE, request=request)
+                or conversation.can_moderate(user, method)
+            ):
+                log_denial(user, row, PermissionTypes.DELETE)
+                return ServiceResult.failure(cls.NOT_FOUND)
+            if is_creator(user, row):
+                row.deleted_at = timezone.now()
+                row.save(update_fields=["deleted_at"])
+            else:
+                record_moderation(row, user, action_type, deleted_at=timezone.now())
+        cls.log_action("Deleted", row, user)
+        return ServiceResult.success(row)
+
+    @classmethod
+    def roll_back(
+        cls, user: Any, action_id: Any, reason: str | None = ""
+    ) -> "ServiceResult[Any]":
+        """Take back the ``ModerationAction`` with this ID by running its inverse.
+
+        The result carries the action that records it. Only the last word on a
+        thread or message can be taken back: an older record must not bring back
+        what was removed again since.
+        """
+        from opencontractserver.conversations.models import (
+            ChatMessage,
+            ModerationAction,
+        )
+
+        action = (
+            ModerationAction.objects.select_related(
+                "conversation", "message__conversation"
+            )
+            .filter(pk=action_id)
+            .first()
+        )
+        # Someone who does not moderate the thread learns nothing about it.
+        if action is None:
+            return ServiceResult.failure(cls.ACTION_NOT_FOUND)
+        about = action.message or action.conversation
+        thread = about.conversation if isinstance(about, ChatMessage) else about
+        if about is None or not thread.can_moderate(user):
+            return ServiceResult.failure(cls.ACTION_NOT_FOUND)
+        if action.action_type not in cls._INVERSE:
+            return ServiceResult.failure(
+                f"Action type '{action.action_type}' cannot be rolled back"
+            )
+        inverse, method = cls._INVERSE[action.action_type]
+        if not can_undo(action, thread, user, method):
+            return ServiceResult.failure(
+                "You don't have permission to rollback this action"
+            )
+        with transaction.atomic():
+            target = type(about).all_objects.select_for_update().get(pk=about.pk)
+            field = "conversation" if about is thread else "message"
+            if ModerationAction.objects.filter(
+                **{field: target},
+                action_type__in=(action.action_type, inverse),
+                pk__gt=action.pk,
+            ).exists():
+                return ServiceResult.failure(cls.ACTION_SUPERSEDED)
+            return ServiceResult.success(
+                getattr(target, method)(user, reason or "Rollback")
+            )
 
     @staticmethod
     def is_private_chat_of(conversation_id: int, user_id: int) -> bool:
