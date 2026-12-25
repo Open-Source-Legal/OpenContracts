@@ -29,6 +29,7 @@ from django.test.utils import CaptureQueriesContext
 from config.graphql.document_types import _resolve_DocumentType_version_count
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.services import DocumentVersionService
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -235,8 +236,8 @@ class ResolveVersionCountIntegrationTestCase(TestCase):
         # Pre-populate the service's cache with only an unrelated tree so
         # the lookup for self.docs[0].version_tree_id misses and falls back
         # to the default of 1.
-        cache_key = f"_doc_version_counts_by_tree_{self.owner.id}"
-        setattr(info.context, cache_key, {uuid.uuid4(): 99})
+        memo = request_memo(info.context, "readable versions by document")
+        memo[self.owner.pk] = {uuid.uuid4(): 99}
 
         result = _resolve_DocumentType_version_count(self.docs[0], info)
         self.assertEqual(result, 1)

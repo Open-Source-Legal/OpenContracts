@@ -30,6 +30,7 @@ from opencontractserver.annotations.models import (
 from opencontractserver.constants.annotations import UNSPACED_SCRIPT_RANGES
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
@@ -254,8 +255,8 @@ class AnnotationVersionReviewService(BaseService):
         """
         if not annotation.document_id or not annotation.corpus_id:
             return None
-        key = (annotation.document_id, annotation.corpus_id)
-        cache = getattr(request, "_annotation_version_states", {})
+        key = (user.pk, annotation.document_id, annotation.corpus_id)
+        cache = request_memo(request, "review states of annotations")
         if key not in cache:
             human = cls._human_visible(user).filter(
                 document_id=annotation.document_id, corpus_id=annotation.corpus_id
@@ -273,8 +274,6 @@ class AnnotationVersionReviewService(BaseService):
                     )
                 ),
             }
-            if request is not None:
-                request._annotation_version_states = cache
         return cache[key].get(annotation.pk)
 
     @staticmethod

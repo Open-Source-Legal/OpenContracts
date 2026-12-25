@@ -21,6 +21,7 @@ from uuid import UUID
 from django.db import transaction
 from django.db.models import Count, Exists, OuterRef
 
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization.corpuses import (
     active_paths,
@@ -46,8 +47,6 @@ RESTORED_FIELDS = (
 
 class DocumentVersionService(BaseService):
     """Permission-aware access to the versions of a document."""
-
-    _VERSION_COUNTS_CACHE_KEY = "_doc_version_counts_by_tree"
 
     @classmethod
     def get_version_counts_by_tree(
@@ -84,20 +83,16 @@ class DocumentVersionService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        cache_obj_key = f"{cls._VERSION_COUNTS_CACHE_KEY}_{getattr(user, 'id', None)}"
-        if request is not None and hasattr(request, cache_obj_key):
-            return getattr(request, cache_obj_key)
-
-        rows = (
-            cls.filter_visible(Document, user)
-            .values("version_tree_id")
-            .annotate(c=Count("id"))
-        )
-        result: dict[UUID, int] = {r["version_tree_id"]: r["c"] for r in rows}
-
-        if request is not None:
-            setattr(request, cache_obj_key, result)
-        return result
+        memo = request_memo(request, "readable versions by document")
+        key = getattr(user, "pk", None)
+        if key not in memo:
+            rows = (
+                cls.filter_visible(Document, user)
+                .values("version_tree_id")
+                .annotate(c=Count("id"))
+            )
+            memo[key] = {r["version_tree_id"]: r["c"] for r in rows}
+        return memo[key]
 
     @staticmethod
     def introducing_paths():

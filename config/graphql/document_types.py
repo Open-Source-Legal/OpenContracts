@@ -99,11 +99,8 @@ def _current_path_for_corpus(document, info, corpus_pk):
     ``self``; a helper method on the ObjectType would not be reachable via
     ``self`` from inside a resolver.
     """
-    cache = getattr(info.context, "_current_doc_path_cache", None)
-    if cache is None:
-        cache = {}
-        info.context._current_doc_path_cache = cache
-    key = (document.id, str(corpus_pk))
+    cache = request_memo(info.context, "current paths of documents")
+    key = (info.context.user.pk, document.id, str(corpus_pk))
     if key not in cache:
         cache[key] = (
             readable_paths(info.context.user, corpus_pk)
@@ -735,12 +732,8 @@ def _resolve_DocumentType_corpus_versions(root, info, corpus_id):
     if not type_name or type_name != "CorpusType":
         return []
 
-    # Request-level cache keyed on (version_tree_id, corpus_pk).
-    cache_key = (root.version_tree_id, corpus_pk)
-    cache = getattr(info.context, "_corpus_versions_cache", None)
-    if cache is None:
-        cache = {}
-        info.context._corpus_versions_cache = cache
+    cache_key = (info.context.user.pk, root.version_tree_id, corpus_pk)
+    cache = request_memo(info.context, "versions in a corpus")
     if cache_key in cache:
         return cache[cache_key]
 

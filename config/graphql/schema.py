@@ -87,6 +87,7 @@ from config.graphql import worker_mutations as _worker_mutations
 from config.graphql import worker_queries as _worker_queries
 from config.graphql import worker_types as _worker_types
 from config.graphql.automation import AutomationScopeExtension
+from config.graphql.core.mutations import ForgetAccess
 from config.graphql.security import DepthLimitValidationRule, DisableIntrospection
 
 _query_ns: dict[str, Any] = {}
@@ -146,6 +147,8 @@ _mutation_ns.update(_smart_label_mutations.MUTATION_FIELDS)
 _mutation_ns.update(_user_mutations.MUTATION_FIELDS)
 _mutation_ns.update(_voting_mutations.MUTATION_FIELDS)
 _mutation_ns.update(_worker_mutations.MUTATION_FIELDS)
+for _field in _mutation_ns.values():
+    _field.extensions.append(ForgetAccess())
 Query = strawberry.type(type("Query", (), dict(_query_ns)), name="Query")
 Mutation = strawberry.type(type("Mutation", (), dict(_mutation_ns)), name="Mutation")
 # Every strawberry-defined type (query/mutation field return types, input

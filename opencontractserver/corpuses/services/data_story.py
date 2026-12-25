@@ -22,6 +22,7 @@ from typing import Any
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.extracts.models import Datacell, Fieldset
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.sources import (
     extract_details,
@@ -248,19 +249,9 @@ class CorpusDataStoryService(BaseService):
         ``corpusArtifactTemplates`` in one round trip, and both resolve through
         this build (the latter via ``ArtifactService.templates_for_corpus``).
         The full datacell aggregation is expensive, so memoize it on the request
-        keyed by ``(corpus, user)`` to run it once per request. Non-GraphQL
-        callers (``request is None``) and context objects that reject attribute
-        assignment fall through to an uncached build.
+        keyed by ``(corpus, user)`` to run it once per request.
         """
-        if request is None:
-            return cls._build_uncached(user, corpus_pk, request=request)
-        cache = getattr(request, "_corpus_data_story_cache", None)
-        if cache is None:
-            cache = {}
-            try:
-                request._corpus_data_story_cache = cache
-            except Exception:
-                return cls._build_uncached(user, corpus_pk, request=request)
+        cache = request_memo(request, "data stories")
         key = (corpus_pk, getattr(user, "id", None))
         if key not in cache:
             cache[key] = cls._build_uncached(user, corpus_pk, request=request)

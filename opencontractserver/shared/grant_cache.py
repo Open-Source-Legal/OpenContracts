@@ -17,6 +17,7 @@ from opencontractserver.constants.permissioning import (
     MODEL_PERMS_CACHE_ATTR,
 )
 from opencontractserver.shared.audit_actor import naming_the_actor
+from opencontractserver.shared.request_memo import forget_memos
 
 _Collector = TypeVar("_Collector", bound=Callable[..., set[str]])
 
@@ -85,6 +86,7 @@ def invalidate_actor_grants(user_ids, *, using):
     connection = transaction.get_connection(using)
     for user_id in user_ids:
         _revision((connection.alias, user_id)).invalidate(connection)
+    forget_memos()
 
 
 class _TransactionRead:
@@ -284,6 +286,7 @@ def invalidate_permission_grants(instance, user_id, *, request=None):
     elif cache is not None:
         for key in [key for key in cache if key[0] == user_id]:
             cache.pop(key, None)
+    forget_memos(request)
     if request is not None:
         from opencontractserver.utils.permission_optimizer import get_request_optimizer
 
@@ -303,5 +306,6 @@ def permission_grant_change(instance, user_id=None, *, groups=False, request=Non
         yield
         if groups:
             invalidate_actor_grants((None,), using=using)
+            forget_memos(request)
         else:
             invalidate_permission_grants(instance, user_id, request=request)

@@ -27,9 +27,9 @@ import django.db.models
 import strawberry
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Manager, QuerySet
-from graphql import OperationType
 
 from config.graphql.core.pages import answer_for_page, as_page, is_listed
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.utils.ids import (
     cursor_to_offset,
     from_global_id,
@@ -108,8 +108,8 @@ def register_type(
       ``get_queryset`` keeps, so the targets of a whole page may be looked up
       through ``get_queryset``. A type without a ``get_node`` has no other rule
       and is always looked up that way.
-    - ``cache_fk=True`` keeps the targets for the rest of the request, for a
-      type that rows of many separate pages point to. ``get_node`` lookups
+    - ``cache_fk=True`` keeps the targets until the request ends or changes rights, for
+      a type that rows of many separate pages point to. ``get_node`` lookups
       never read this cache: a permission may change between two of them.
     """
     _TYPE_REGISTRY[type_name] = TypeRegistryEntry(
@@ -675,10 +675,8 @@ def _visible_fk_targets(entry: TypeRegistryEntry, info: Any, pks: set) -> dict:
     """Map ``pks`` to the visible rows of the type, and to None for the others."""
     assert entry.model is not None
     known: dict[Any, Any] = {}
-    # A mutation may change what a later payload of the same request shows.
-    operation = getattr(getattr(info, "operation", None), "operation", None)
-    if entry.cache_fk and operation is not OperationType.MUTATION:
-        cache = info.context.__dict__.setdefault("_visible_fk_targets", {})
+    if entry.cache_fk:
+        cache = request_memo(info.context, "visible targets by type")
         viewer = getattr(info.context.user, "pk", None)
         known = cache.setdefault((entry.type_name, viewer), known)
     missing = pks - known.keys()

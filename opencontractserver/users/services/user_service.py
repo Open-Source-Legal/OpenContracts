@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import Q, QuerySet
 
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
 
 if TYPE_CHECKING:
@@ -112,9 +113,7 @@ class UserService(BaseService):
             True if target_user is visible to requesting_user, False otherwise
         """
         # Users are named on almost every row, so one request asks this often.
-        answers = (
-            {} if request is None else vars(request).setdefault("_user_visibility", {})
-        )
+        answers = request_memo(request, "visible users")
         key = (getattr(requesting_user, "pk", None), target_user_id)
         if key not in answers:
             answers[key] = (

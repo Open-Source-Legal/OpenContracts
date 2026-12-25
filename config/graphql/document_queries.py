@@ -67,6 +67,7 @@ from opencontractserver.documents.models import (
     IngestionSource,
 )
 from opencontractserver.documents.services import DocumentRelationshipService
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id, to_global_id
 
@@ -272,11 +273,6 @@ def _resolve_Query_document(root, info, **kwargs):
     if not document_id:
         return None
 
-    cache = getattr(info.context, "_resolver_cache", None)
-    if cache is None:
-        cache = {}
-        info.context._resolver_cache = cache
-
     corpus_gid = kwargs.get("corpus_id")
     if corpus_gid is not None:
         from opencontractserver.shared.services.authorization.corpuses import (
@@ -297,9 +293,10 @@ def _resolve_Query_document(root, info, **kwargs):
         except (ValueError, TypeError, OverflowError):
             return None
 
-    doc_cache = cache.setdefault("document", {})
-    if document_id in doc_cache:
-        return doc_cache[document_id]
+    memo = request_memo(info.context, "documents asked for")
+    key = (info.context.user.pk, document_id)
+    if key in memo:
+        return memo[key]
 
     _, pk = from_global_id(document_id)
     # IDOR-safe single-doc fetch via service layer — returns None for
@@ -310,7 +307,7 @@ def _resolve_Query_document(root, info, **kwargs):
         Document, pk, info.context.user, request=info.context
     )
 
-    doc_cache[document_id] = document
+    memo[key] = document
     return document
 
 
