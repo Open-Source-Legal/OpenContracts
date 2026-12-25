@@ -245,9 +245,9 @@ class ArchiveCleanupTests(TransactionTestCase):
     def test_a_deletion_that_is_rolled_back_keeps_the_file(self):
         handle = self.stage(b"content")
         pk = handle.pk
-        with self.assertRaises(ZeroDivisionError), transaction.atomic():
+        with transaction.atomic():
             handle.delete()
-            raise ZeroDivisionError
+            transaction.set_rollback(True)
         handle.pk = pk
         self.assert_kept(handle)
 
