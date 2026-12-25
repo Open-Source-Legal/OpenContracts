@@ -13,10 +13,12 @@ PUBLICATION_BLOCKED = (
 
 
 def active_paths(corpus_id):
+    """``corpus_id`` is one ID or a set of them."""
     from opencontractserver.documents.models import DocumentPath
 
+    lookup = "corpus_id__in" if isinstance(corpus_id, set) else "corpus_id"
     return DocumentPath.objects.filter(
-        corpus_id=corpus_id, is_current=True, is_deleted=False
+        **{lookup: corpus_id}, is_current=True, is_deleted=False
     )
 
 

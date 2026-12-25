@@ -166,19 +166,21 @@ describe("the way a mention leads", () => {
     slug: "lease",
     title: "Lease",
     url: inCorpus,
+    link: "/d/associate/lease",
   };
   const annotation: MentionedResourceType = {
     id: "7",
     type: "annotation",
     title: "Clause",
     url: annotated,
+    link: annotated,
     document: { id: "1", slug: "lease", title: "Lease", url: inCorpus },
   };
   const follow = (href: string, resources: MentionedResourceType[]) =>
     mentionDestination(href, findMentionedResource(href, resources));
 
   it("goes through the corpus that the server names to this reader", () => {
-    const resources = [annotation, document];
+    const resources = [annotation, document, { ...document, link: inCorpus }];
     expect(follow("/d/associate/lease", resources)).toBe(inCorpus);
     expect(follow(inCorpus, resources)).toBe(inCorpus);
     expect(follow(annotated, resources)).toBe(
@@ -186,10 +188,35 @@ describe("the way a mention leads", () => {
     );
   });
 
+  it("keeps the version and the thread that the link names", () => {
+    for (const rest of ["?v=2", "?thread=5&message=9", "?ann=1,2", "#page-3"]) {
+      const href = `/d/associate/lease${rest}`;
+      expect(follow(href, [{ ...document, link: href }])).toBe(inCorpus + rest);
+    }
+  });
+
+  it("keeps two documents with the same slug apart", () => {
+    const other: MentionedResourceType = {
+      ...document,
+      id: "2",
+      url: "/d/client/deals/lease",
+      link: "/d/client/lease",
+    };
+    for (const resources of [
+      [document, other],
+      [other, document],
+    ]) {
+      expect(follow("/d/associate/lease", resources)).toBe(inCorpus);
+      expect(follow("/d/client/lease", resources)).toBe(other.url);
+    }
+    // This reader may not open the other one.
+    expect(follow("/d/client/lease", [document])).toBe("/d/client/lease");
+  });
+
   it("follows the link as written when the server names nothing", () => {
     const others: MentionedResourceType[] = [
-      { ...document, slug: "other", url: "/d/partner/acme-v-beta/other" },
-      { ...document, type: "corpus", url: "/c/partner/lease" },
+      { ...document, link: "/d/partner/acme-v-beta/other" },
+      { ...document, type: "corpus", link: "/c/partner/lease" },
     ];
     for (const href of [
       "/d/associate/lease",

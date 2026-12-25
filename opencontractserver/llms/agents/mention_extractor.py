@@ -61,6 +61,9 @@ class ExtractedMention:
     slug: str | None = None
     id: int | None = None
     corpus_slug: str | None = None
+    # The creator in the URL of a corpus or document: of the corpus, if the URL
+    # names one. A slug is unique per creator only. Text patterns leave it out.
+    owner_slug: str | None = None
     url: str = ""
     label: str = ""
 
@@ -117,7 +120,9 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
 
     # /c/{creator-slug}/{corpus-slug} (corpus)
     if len(parts) == 3 and parts[0] == "c":
-        return ExtractedMention(type="corpus", slug=parts[2], url=url, label=label)
+        return ExtractedMention(
+            type="corpus", slug=parts[2], owner_slug=parts[1], url=url, label=label
+        )
 
     # /d/.../doc?ann=... (annotation)
     if parts and parts[0] == "d" and parsed.query:
@@ -133,7 +138,9 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
 
     # /d/{creator-slug}/{doc-slug}  (standalone doc)
     if len(parts) == 3 and parts[0] == "d":
-        return ExtractedMention(type="document", slug=parts[2], url=url, label=label)
+        return ExtractedMention(
+            type="document", slug=parts[2], owner_slug=parts[1], url=url, label=label
+        )
 
     # /d/{creator-slug}/{corpus-slug}/{doc-slug}  (doc-in-corpus)
     if len(parts) == 4 and parts[0] == "d":
@@ -141,6 +148,7 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
             type="document",
             slug=parts[3],
             corpus_slug=parts[2],
+            owner_slug=parts[1],
             url=url,
             label=label,
         )

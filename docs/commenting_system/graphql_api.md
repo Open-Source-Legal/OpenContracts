@@ -1004,7 +1004,7 @@ mentioned = parse_mentions_from_content(markdown)
 # Returns:
 # {
 #     'users': set(),
-#     'documents': {'contract-1'},
+#     'documents': [DocumentAddress('john', 'contract-1')],
 #     'annotations': set(),
 #     'corpuses': set(),
 #     'agents': {'default-document-agent'}
@@ -1036,7 +1036,7 @@ result = link_message_to_resources(chat_message, mentioned_ids)
 # }
 ```
 
-**Security**: The `link_message_to_resources()` function enforces server-side permission checks using `visible_to_user()` to ensure users can only mention agents they have access to.
+**Security**: `link_message_to_resources()` looks everything up as the author of the message, and links only what they may read ([rules](../permissioning/mention_permissioning_spec.md#what-posting-a-message-does)).
 
 ### MessageType Updates
 

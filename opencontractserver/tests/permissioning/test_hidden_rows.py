@@ -55,7 +55,10 @@ from opencontractserver.tests.permissioning.test_ethical_walls import (
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import UserImport
 from opencontractserver.utils.ids import to_global_id
-from opencontractserver.utils.mention_parser import link_message_to_resources
+from opencontractserver.utils.mention_parser import (
+    DocumentAddress,
+    link_message_to_resources,
+)
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 MISSING = 10_000_000
@@ -98,8 +101,8 @@ class NamedRowTests(EthicalWallCase):
         )
 
     # -- mentions ---------------------------------------------------------------
-    def test_a_message_links_to_what_its_reader_may_open(self):
-        """Its text can name any id. The author does not have to see the row."""
+    def test_a_message_links_to_what_its_author_and_its_reader_may_open(self):
+        """Its text can name any id and any address."""
         public = Corpus.objects.create(title="Open", creator=self.owner, is_public=True)
         thread = Conversation.objects.create(
             title="Rent",
@@ -107,19 +110,19 @@ class NamedRowTests(EthicalWallCase):
             conversation_type="thread",
             creator=self.stranger,
         )
-        message = ChatMessage.objects.create(
-            conversation=thread, msg_type="HUMAN", content="x", creator=self.stranger
-        )
-        linked = link_message_to_resources(
-            message,
-            {
-                "documents": {str(self.document.slug)},
-                "annotations": {str(self.annotation.pk)},
-            },
-        )
-        self.assertEqual(
-            (linked["documents_linked"], linked["annotations_linked"]), (1, 1)
-        )
+        address = DocumentAddress(str(self.owner.slug), str(self.document.slug))
+        for author, count in ((self.stranger, 0), (self.owner, 1)):
+            message = ChatMessage.objects.create(
+                conversation=thread, msg_type="HUMAN", content="x", creator=author
+            )
+            counts = link_message_to_resources(
+                message,
+                {"documents": [address], "annotations": {str(self.annotation.pk)}},
+            )
+            self.assertEqual(
+                (counts["documents_linked"], counts["annotations_linked"]),
+                (count, count),
+            )
         query = """
             query ($id: ID!) {
                 conversation(id: $id) {
@@ -136,27 +139,19 @@ class NamedRowTests(EthicalWallCase):
             )["conversation"]["allMessages"]
             for user in (self.owner, self.stranger)
         }
-        self.assertEqual(
-            shown[self.owner],
-            [
-                {
-                    "sourceDocument": {"title": self.document.title},
-                    "sourceAnnotations": {
-                        "totalCount": 1,
-                        "edges": [{"node": {"rawText": "indemnify"}}],
-                    },
-                }
-            ],
-        )
-        self.assertEqual(
-            shown[self.stranger],
-            [
-                {
-                    "sourceDocument": None,
-                    "sourceAnnotations": {"totalCount": 0, "edges": []},
-                }
-            ],
-        )
+        nothing = {
+            "sourceDocument": None,
+            "sourceAnnotations": {"totalCount": 0, "edges": []},
+        }
+        linked = {
+            "sourceDocument": {"title": self.document.title},
+            "sourceAnnotations": {
+                "totalCount": 1,
+                "edges": [{"node": {"rawText": "indemnify"}}],
+            },
+        }
+        self.assertEqual(shown[self.owner], [nothing, linked])
+        self.assertEqual(shown[self.stranger], [nothing, nothing])
 
     # -- folders ----------------------------------------------------------------
     def test_a_folder_of_another_corpus_is_not_found(self):

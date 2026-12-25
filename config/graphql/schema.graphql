@@ -2578,6 +2578,9 @@ type MentionedResourceType {
   """Frontend URL path to navigate to the resource"""
   url: String!
 
+  """The path as the message has it (null for a parent resource)"""
+  link: String
+
   """Parent corpus context (for documents within a corpus)"""
   corpus: MentionedResourceType
 

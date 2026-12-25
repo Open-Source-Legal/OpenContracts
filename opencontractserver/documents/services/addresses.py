@@ -1,0 +1,112 @@
+"""Documents by the slugs in their URL."""
+
+from collections.abc import Iterable
+from typing import Any, Optional
+
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.corpuses import covered_paths
+
+
+class DocumentAddressService(BaseService):
+    """What ``/d/{owner}/{document}`` and ``/d/{owner}/{corpus}/{document}`` open."""
+
+    @classmethod
+    def resolve(
+        cls,
+        user: Any,
+        owner_slug: str,
+        document_slug: str,
+        corpus_slug: Optional[str] = None,
+        version_number: Optional[int] = None,
+        *,
+        request: Optional[Any] = None,
+    ) -> Optional[Document]:
+        """The document at this address, if ``user`` may read it there.
+
+        A slug is unique per creator only, so a document is never looked up by its
+        slug alone. ``owner_slug`` names the creator of the document, or of the
+        corpus if there is one: anyone who may write to a corpus can add documents
+        to it. If two of them share a slug there, the older one is meant.
+
+        ``version_number`` opens an earlier version, which takes READ on that
+        version itself. The slug may belong to any version of the document.
+        """
+        if corpus_slug is None:
+            return (
+                cls.filter_visible(Document, user, request=request)
+                .filter(creator__slug=owner_slug, slug=document_slug)
+                .first()
+            )
+        corpus = (
+            cls.filter_visible(Corpus, user, request=request)
+            .filter(creator__slug=owner_slug, slug=corpus_slug)
+            .first()
+        )
+        if corpus is None:
+            return None
+
+        if version_number is None:
+            address = (corpus.pk, document_slug)
+            return cls.opened_by(user, [address]).get(address)
+
+        paths = DocumentPath.objects.filter(corpus=corpus, is_deleted=False)
+        readable = cls.filter_visible(Document, user, request=request)
+        named = (
+            readable.filter(slug=document_slug, pk__in=paths.values("document_id"))
+            .order_by("pk")
+            .first()
+        )
+        if named is None:
+            return None
+        version = (
+            paths.filter(
+                document__in=readable.filter(
+                    version_tree_id=named.version_tree_id
+                ).only("pk"),
+                version_number=version_number,
+            )
+            .select_related("document")
+            .first()
+        )
+        return version.document if version else None
+
+    @classmethod
+    def opened_by(
+        cls, user: Any, addresses: Iterable[tuple[int, str]]
+    ) -> dict[tuple[int, str], Document]:
+        """What each ``(corpus ID, slug)`` opens. ``user`` must have READ on the corpus."""
+        corpus_ids, slugs = map(set, zip(*addresses, strict=True))
+        rows = covered_paths(user, corpus_ids).filter(document__slug__in=slugs)
+        return {
+            (row.corpus_id, str(row.document.slug)): row.document
+            for row in rows.select_related("document").order_by("-document_id")
+        }
+
+    @classmethod
+    def corpuses_leading_to(
+        cls, user: Any, documents: Iterable[Document]
+    ) -> dict[int, Corpus]:
+        """By document ID, a corpus that ``user`` may read and that leads to it.
+
+        Left out are documents whose slug means another document in that corpus.
+        """
+        slugs = {document.pk: str(document.slug) for document in documents}
+        rows = DocumentPath.objects.filter(
+            document_id__in=slugs,
+            corpus__in=cls.filter_visible(Corpus, user),
+            is_current=True,
+            is_deleted=False,
+        )
+        found: dict[int, Corpus] = {}
+        for row in rows.select_related("corpus__creator").order_by("pk"):
+            found.setdefault(row.document_id, row.corpus)
+        if not found:
+            return {}
+        opened = cls.opened_by(user, [(c.pk, slugs[pk]) for pk, c in found.items()])
+        return {
+            pk: corpus
+            for pk, corpus in found.items()
+            if (document := opened.get((corpus.pk, slugs[pk]))) and document.pk == pk
+        }

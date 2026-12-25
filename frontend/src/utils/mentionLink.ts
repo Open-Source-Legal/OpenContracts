@@ -82,13 +82,7 @@ export function findMentionedResource(
   href: string,
   resources: MentionedResourceType[]
 ): MentionedResourceType | undefined {
-  const exact = resources.find((resource) => resource.url === href);
-  if (exact || !href.startsWith("/d/") || href.includes("?")) return exact;
-  // The server names the corpus of a document, which the link can leave out.
-  const slug = href.split("/").pop();
-  return resources.find(
-    (resource) => resource.type === "document" && resource.slug === slug
-  );
+  return resources.find((resource) => resource.link === href);
 }
 
 /** Where a mention leads this reader: through the corpus, if they may read it. */
@@ -96,11 +90,11 @@ export function mentionDestination(
   href: string,
   resource?: MentionedResourceType
 ): string {
-  if (resource?.type === "document") return resource.url;
-  if (resource?.type === "annotation" && resource.document?.url) {
-    return resource.document.url + href.slice(href.indexOf("?"));
-  }
-  return href;
+  const document =
+    resource?.type === "annotation" ? resource.document : resource;
+  if (!document?.url || !href.startsWith("/d/")) return href;
+  // The query names a version, an annotation or a thread.
+  return document.url + href.slice(href.split(/[?#]/)[0].length);
 }
 
 function documentAddress(document: AddressPart, corpus?: AddressPart): string {

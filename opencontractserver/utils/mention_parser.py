@@ -13,6 +13,7 @@ Part of Issue #623 - @ Mentions Feature (Extended)
 
 import logging
 import re
+from typing import Any, NamedTuple, Optional
 from urllib.parse import parse_qs, urlparse
 
 from django.contrib.auth import get_user_model
@@ -25,7 +26,15 @@ logger = logging.getLogger(__name__)
 User = get_user_model()
 
 
-def parse_mentions_from_content(markdown_content: str) -> dict[str, set[str]]:
+class DocumentAddress(NamedTuple):
+    """The slugs in a document's URL. The owner is that of the corpus, if there is one."""
+
+    owner_slug: str
+    document_slug: str
+    corpus_slug: Optional[str] = None
+
+
+def parse_mentions_from_content(markdown_content: str) -> dict[str, Any]:
     """
     Parse Markdown content for mention links in [text](url) format.
 
@@ -42,10 +51,11 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, set[str]]:
         markdown_content: Markdown string from TipTap editor containing mentions
 
     Returns:
-        Dictionary with sets of slugs/IDs for each resource type:
+        Dictionary with the slugs/IDs for each resource type. Documents are in the
+        order of the text, because only the first one is linked:
         {
             'users': {slug1, slug2, ...},
-            'documents': {slug1, slug2, ...},
+            'documents': [DocumentAddress, ...],
             'annotations': {id1, id2, ...},
             'corpuses': {slug1, slug2, ...},
             'agents': {slug1, slug2, ...}
@@ -54,11 +64,11 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, set[str]]:
     Example:
         >>> md = '[@john](/users/john-doe) mentioned [@corpus:my-corpus](/c/john-doe/my-corpus)'
         >>> parse_mentions_from_content(md)
-        {'users': {'john-doe'}, 'documents': set(), 'annotations': set(), 'corpuses': {'my-corpus'}, 'agents': set()}
+        {'users': {'john-doe'}, 'documents': [], 'annotations': set(), 'corpuses': {'my-corpus'}, 'agents': set()}
     """
-    mentioned: dict[str, set[str]] = {
+    mentioned: dict[str, Any] = {
         "users": set(),
-        "documents": set(),
+        "documents": [],
         "annotations": set(),
         "corpuses": set(),
         "agents": set(),
@@ -102,16 +112,15 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, set[str]]:
             else:
                 # Document: /d/{userIdent}/{corpusIdent}/{docIdent} or /d/{userIdent}/{docIdent}
                 parts = path.split("/")
-                if len(parts) >= 5:
-                    # With corpus: /d/{userIdent}/{corpusIdent}/{docIdent}
-                    doc_slug = parts[4]
-                    mentioned["documents"].add(doc_slug)
-                    logger.debug(f"Found document mention: {doc_slug}")
-                elif len(parts) >= 4:
-                    # Without corpus: /d/{userIdent}/{docIdent}
-                    doc_slug = parts[3]
-                    mentioned["documents"].add(doc_slug)
-                    logger.debug(f"Found document mention: {doc_slug}")
+                if len(parts) < 4:
+                    continue
+                address = (
+                    DocumentAddress(parts[2], parts[4], corpus_slug=parts[3])
+                    if len(parts) >= 5
+                    else DocumentAddress(parts[2], parts[3])
+                )
+                mentioned["documents"].append(address)
+                logger.debug(f"Found document mention: {address}")
 
         # Global Agent: /agents/{agentSlug}
         elif path.startswith("/agents/"):
@@ -120,6 +129,8 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, set[str]]:
                 agent_slug = parts[2]
                 mentioned["agents"].add(agent_slug)
                 logger.debug(f"Found global agent mention: {agent_slug}")
+
+    mentioned["documents"] = list(dict.fromkeys(mentioned["documents"]))
 
     # Also check for corpus-scoped agents in corpus URLs
     # Pattern: /c/{userIdent}/{corpusIdent}/agents/{agentSlug}
@@ -149,7 +160,7 @@ def parse_mentions_from_content(markdown_content: str) -> dict[str, set[str]]:
 
 @transaction.atomic
 def link_message_to_resources(
-    chat_message, mentioned_ids: dict[str, set[str]]
+    chat_message, mentioned_ids: dict[str, Any]
 ) -> dict[str, int]:
     """
     Populate ChatMessage relationship fields based on parsed mentions.
@@ -160,7 +171,8 @@ def link_message_to_resources(
     Args:
         chat_message: ChatMessage instance to link resources to
         mentioned_ids: Dictionary from parse_mentions_from_content()
-                      Contains slugs for documents/corpuses/agents, IDs for annotations
+                      Contains addresses for documents, slugs for corpuses/agents,
+                      IDs for annotations
 
     Returns:
         Dictionary with counts of successfully linked resources:
@@ -173,15 +185,18 @@ def link_message_to_resources(
         }
 
     Note:
+        - The text of a message can name anything, so everything is looked up as the
+          author of the message. What they may not read is not linked.
         - Only the FIRST mentioned document is set as source_document (FK field)
-        - Documents and corpuses are looked up by slug (from URL paths)
         - ALL mentioned annotations are linked via ManyToMany (by ID from query params)
         - ALL mentioned agents are linked via ManyToMany (by slug from URL paths)
         - Users and corpuses are counted but not currently linked
           (could be used for notifications/analytics in future)
     """
     from opencontractserver.annotations.models import Annotation
-    from opencontractserver.documents.models import Document
+    from opencontractserver.documents.services import DocumentAddressService
+
+    author = chat_message.creator
 
     result = {
         "documents_linked": 0,
@@ -193,31 +208,28 @@ def link_message_to_resources(
 
     # Link document (ForeignKey - choose first if multiple mentioned)
     if mentioned_ids.get("documents"):
-        # Extract first document slug from set
-        doc_slug = list(mentioned_ids["documents"])[0]
+        address = mentioned_ids["documents"][0]
 
         try:
-            # Lookup by slug (extracted from URL path)
-            document = Document.objects.get(slug=doc_slug)
-            chat_message.source_document = document
-            chat_message.save(update_fields=["source_document"])
-            result["documents_linked"] = 1
-            logger.debug(f"Linked message {chat_message.pk} to document {document.pk}")
-        except Document.DoesNotExist:
-            logger.warning(
-                f"Document with slug '{doc_slug}' not found or not accessible"
-            )
+            document = DocumentAddressService.resolve(author, *address)
+            if document is None:
+                logger.warning(f"Document {address} not found or not accessible")
+            else:
+                chat_message.source_document = document
+                chat_message.save(update_fields=["source_document"])
+                result["documents_linked"] = 1
+                logger.debug(
+                    f"Linked message {chat_message.pk} to document {document.pk}"
+                )
         except Exception as e:  # pragma: no cover
-            logger.error(f"Error linking document '{doc_slug}' to message: {e}")
+            logger.error(f"Error linking document {address} to message: {e}")
 
     # Link annotations (ManyToMany - link all mentioned)
     if mentioned_ids.get("annotations"):
         try:
-            # The text of a message can name any id. A link shows nothing by
-            # itself: whoever reads the message sees only the ones they may read.
-            existing_annotations = Annotation.objects.filter(
-                pk__in=mentioned_ids["annotations"]
-            )
+            existing_annotations = BaseService.filter_visible(
+                Annotation, author
+            ).filter(pk__in=mentioned_ids["annotations"])
 
             # Use .set() to replace any existing annotations
             chat_message.source_annotations.set(existing_annotations)
@@ -242,10 +254,7 @@ def link_message_to_resources(
             # Get conversation's corpus for scoped agent lookup
             corpus = getattr(chat_message.conversation, "chat_with_corpus", None)
 
-            # SECURITY: Only link agents that the user has permission to access
-            # (Frontend autocomplete already filters, but we must not trust clients)
-            user = chat_message.creator
-            base_qs = BaseService.filter_visible(AgentConfiguration, user)
+            base_qs = BaseService.filter_visible(AgentConfiguration, author)
 
             # Find agents by slug - global OR matching corpus (within visible set)
             if corpus:
