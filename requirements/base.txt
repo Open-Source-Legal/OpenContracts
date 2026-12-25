@@ -87,7 +87,7 @@ doc-chipper[pdf,thumbnails,text]==0.4.1
 contract-data-model==0.1.1
 spacy
 # preshed 3.0.14 breaks spaCy model loading during fresh CI image builds.
-preshed==3.0.15
+preshed==3.0.16
 pdfplumber>=0.11.11  # https://github.com/jsvine/pdfplumber - PDF token extraction
 shapely>=2.2.0  # https://github.com/shapely/shapely - spatial operations for bbox intersection
 
