@@ -144,7 +144,7 @@ class ChatOwnershipTests(DiscussionCase):
 
     def test_only_the_participant_edits_a_chat_message(self):
         with patch(
-            "config.graphql.conversation_mutations"
+            "opencontractserver.tasks.agent_tasks"
             ".trigger_agent_responses_for_message.delay"
         ) as trigger:
             with self.captureOnCommitCallbacks(execute=True):
@@ -210,12 +210,13 @@ class ThreadAccessTests(DiscussionCase):
         self.assertTrue(self.edit(self.member, self.post)["ok"])
         grant(self.member, self.corpus, [])
         with patch(
-            "config.graphql.conversation_mutations"
+            "opencontractserver.tasks.agent_tasks"
             ".trigger_agent_responses_for_message.delay"
         ) as trigger:
-            refused = self.edit(
-                self.member, self.post, f"[@h](/agents/{self.agent.slug}) recap"
-            )
+            with self.captureOnCommitCallbacks(execute=True):
+                refused = self.edit(
+                    self.member, self.post, f"[@h](/agents/{self.agent.slug}) recap"
+                )
         self.assertFalse(refused["ok"])
         trigger.assert_not_called()
         self.post.refresh_from_db()

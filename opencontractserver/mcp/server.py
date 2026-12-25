@@ -79,8 +79,8 @@ from config.jwt_auth.exceptions import JSONWebTokenError, JSONWebTokenExpired
 from config.jwt_utils import get_user_from_jwt_token
 from config.ratelimit.decorators import MCPRateLimitError, check_mcp_rate_limit
 from config.ratelimit.keys import get_client_ip_from_scope
+from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
 from opencontractserver.constants.mcp import (
-    MAX_THREAD_MESSAGE_LENGTH,
     MCP_GLOBAL_INSTRUCTIONS,
     MCP_MEMORY_UNREADABLE_NOTICE,
     MCP_RESOURCE_MIME_TYPE,
@@ -1322,7 +1322,7 @@ def get_tool_definitions() -> list[Tool]:
                     "content": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": MAX_THREAD_MESSAGE_LENGTH,
+                        "maxLength": MAX_MESSAGE_LENGTH,
                     },
                     "parent_message_id": {"type": "integer"},
                 },
@@ -1596,7 +1596,7 @@ def get_scoped_tool_definitions(corpus_address: str) -> list[Tool]:
                     "content": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": MAX_THREAD_MESSAGE_LENGTH,
+                        "maxLength": MAX_MESSAGE_LENGTH,
                     },
                     "parent_message_id": {"type": "integer"},
                 },

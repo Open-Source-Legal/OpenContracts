@@ -50,6 +50,7 @@ from opencontractserver.constants.websocket import (
     AGENT_TURN_DISCONNECT_GRACE_SECONDS,
 )
 from opencontractserver.conversations.models import MessageType
+from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.llms import agents
@@ -579,9 +580,27 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             if behind_other_frames and not await self.ensure_authorized():
                 return
             try:
-                await turn()
+                if await self._may_write():
+                    await turn()
+                else:
+                    await self._send_safe(
+                        msg_type="SYNC_CONTENT",
+                        data={"error": ConversationService.LOCKED},
+                    )
             except Exception as e:
                 await self._report_frame_error(e)
+
+    async def _may_write(self) -> bool:
+        """Whether the user can still write in the conversation of this socket.
+
+        The agent is kept between turns, and a thread can be locked meanwhile.
+        Without an account or a conversation, nothing is saved in one.
+        """
+        if not self.user_id or not self.conversation_id:
+            return True
+        return await database_sync_to_async(ConversationService.can_post)(
+            self.scope["user"], self.conversation_id
+        )
 
     async def _answer_query(self, payload: dict[str, Any]) -> None:
         """Answer one user query, rebuilding the agent when the turn needs it."""

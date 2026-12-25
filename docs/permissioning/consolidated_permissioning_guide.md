@@ -255,13 +255,17 @@ runs](../architecture/llms/README.md#unattended-runs).
 | Read | creator, grants; the public flag opens it to everyone signed in | also whoever can read the corpus **and** the document itself, as far as it is about them |
 | Write in it | whoever is signed in and can read it, unless it is locked | the same |
 
-Sharing a chat therefore lets people write in it. Owning the corpus does not open other
-people's chats. A message can be read with its conversation, by its author, and by a
+Sharing a chat therefore lets people write in it. `discussions.py::postable` is that rule.
+GraphQL and MCP write through `ConversationService.post_message` and `edit_message`, which
+also hold the length limit, link mentions and call mentioned agents. An agent writes for
+the user who called it, and only where that user could at the start of the turn. Owning the
+corpus does not open other people's chats. A message can be read with its conversation, by its author, and by a
 grant on it. Whoever can read a message may save a copy to their own workspace. Starting a
 thread takes READ on what it is about.
 
 Editing a message takes READ on the conversation, and CRUD on the message or owning the
-conversation or, for a thread, its corpus or document. Moderators cannot edit messages.
+conversation or, for a thread, its corpus or document. Moderators cannot edit messages, and
+nobody edits the answer of an agent.
 
 **Moderating a thread** is for superusers, its creator, the owner of its corpus or
 document, and a `CorpusModerator` with the power for that action (`lock_threads`,

@@ -428,20 +428,30 @@ def add_thread_message(
     Returns:
         Created message details
     """
+    from django.contrib.auth import get_user_model
+
     from opencontractserver.agents.models import AgentConfiguration
     from opencontractserver.conversations.models import (
         ChatMessage,
         Conversation,
         MessageTypeChoices,
     )
+    from opencontractserver.conversations.services import ConversationService
 
     try:
         thread = Conversation.objects.get(pk=thread_id)
     except Conversation.DoesNotExist:
         raise ValueError(f"Thread with id={thread_id} does not exist.")
 
-    if thread.is_locked:
-        raise ValueError(f"Thread {thread_id} is locked and cannot accept new messages")
+    # The agent writes for ``creator_id``, so it can post where they can.
+    creator = get_user_model().objects.filter(pk=creator_id).first()
+    if not ConversationService.can_post(creator, thread.pk):
+        raise ValueError(
+            f"Thread {thread_id} is locked, or user {creator_id} cannot post in it"
+        )
+    error = ConversationService.content_error(content)
+    if error:
+        raise ValueError(error)
 
     try:
         agent_config = AgentConfiguration.objects.get(pk=agent_config_id)

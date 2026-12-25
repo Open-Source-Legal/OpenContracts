@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, Callable, Literal
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import Count, Q
 
-from opencontractserver.constants.mcp import MAX_THREAD_MESSAGE_LENGTH
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.slug_utils import parse_corpus_address
 from opencontractserver.types.enums import PermissionTypes
@@ -685,19 +684,14 @@ def create_thread_message(
 ) -> dict:
     """Create a message in an existing thread (authenticated users only).
 
-    Permission model: write access intentionally piggybacks on read
-    visibility — any user who can ``visible_to_user`` the corpus and thread
-    may post into it. This mirrors the existing GraphQL ``ChatMessage``
-    contract: thread visibility (public corpus / public thread / shared
-    thread / owner) implies the right to contribute. Callers that need
-    stricter gating (e.g. read-only spectators) should use a private
-    corpus / thread or a separate role layer; this tool deliberately does
-    not introduce a write-only permission check.
+    ``ConversationService.post_message`` decides who may post, as for GraphQL:
+    whoever can read the thread, unless it is locked. Here they must also be able
+    to read the corpus that the call names.
 
     Raises:
         PermissionDenied: caller is anonymous.
         ValidationError: content is blank or exceeds
-            ``MAX_THREAD_MESSAGE_LENGTH``.
+            ``MAX_MESSAGE_LENGTH``.
         Conversation.DoesNotExist / Corpus.DoesNotExist / ChatMessage.DoesNotExist:
             the corpus, thread, or parent is not visible to the caller.
         Corpus.MultipleObjectsReturned: ``creator_slug`` was left out and the caller can
@@ -709,32 +703,12 @@ def create_thread_message(
         ChatMessage,
         Conversation,
         ConversationTypeChoices,
-        MessageTypeChoices,
     )
+    from opencontractserver.conversations.services import ConversationService
     from opencontractserver.corpuses.services import CorpusService
-    from opencontractserver.tasks.agent_tasks import trigger_agent_responses_for_message
-    from opencontractserver.utils.mention_parser import (
-        link_message_to_resources,
-        parse_mentions_from_content,
-    )
-    from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
     if user is None or isinstance(user, AnonymousUser):
         raise PermissionDenied("Authentication required for write tools")
-
-    # Validate and persist on the *stripped* value so the validation
-    # boundary and the stored row agree. Previously a "   hello   " input
-    # passed the strip-only emptiness check but was saved with the original
-    # leading/trailing whitespace, which created subtle UI drift and a hard
-    # diff between what the tool validated and what other readers later saw.
-    normalized = content.strip() if content else ""
-    if not normalized:
-        raise ValidationError("Message content must not be empty")
-    if len(normalized) > MAX_THREAD_MESSAGE_LENGTH:
-        raise ValidationError(
-            f"Message content exceeds maximum length of "
-            f"{MAX_THREAD_MESSAGE_LENGTH} characters"
-        )
 
     corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
     thread = BaseService.filter_visible(Conversation, user).get(
@@ -742,42 +716,16 @@ def create_thread_message(
         conversation_type=ConversationTypeChoices.THREAD,
         chat_with_corpus=corpus,
     )
-    if thread.is_locked:
-        raise PermissionDenied("This thread is locked")
-
-    parent = None
-    if parent_message_id is not None:
-        # visible_to_user + ``conversation=thread`` together protect against
-        # IDOR: a parent id from another (even visible) thread, or a parent
-        # the caller cannot see, surfaces as ChatMessage.DoesNotExist rather
-        # than being silently accepted.
-        parent = BaseService.filter_visible(ChatMessage, user).get(
-            id=parent_message_id, conversation=thread
-        )
-
-    message = ChatMessage.objects.create(
-        conversation=thread,
-        msg_type=MessageTypeChoices.HUMAN,
-        content=normalized,
-        creator=user,
-        parent_message=parent,
+    saved, error = ConversationService.post_message(
+        user, content, conversation_id=thread.pk, parent_id=parent_message_id
     )
-    set_permissions_for_obj_to_user(user, message, [PermissionTypes.CRUD])
-
-    try:
-        mentioned_ids = parse_mentions_from_content(normalized)
-        link_result = link_message_to_resources(message, mentioned_ids)
-        if link_result.get("agents_linked", 0) > 0:
-            trigger_agent_responses_for_message.delay(
-                message_id=message.pk,
-                user_id=user.pk,
-            )
-    except Exception as e:
-        # Fire-and-forget: the message row is already saved, so a broker
-        # hiccup or mention-parser hiccup must not fail the write. Log at
-        # ``warning`` rather than ``error`` so a temporarily-unavailable
-        # broker doesn't pollute error dashboards on every send.
-        logger.warning("Error parsing mentions in MCP message: %s", e)
+    if saved is None:
+        if error == ConversationService.LOCKED:
+            raise PermissionDenied(error)
+        if error == ConversationService.MESSAGE_NOT_FOUND:
+            raise ChatMessage.DoesNotExist(error)
+        raise ValidationError(error)
+    message = saved.message
 
     return {
         "id": str(message.id),

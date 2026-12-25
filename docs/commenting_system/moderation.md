@@ -412,7 +412,8 @@ mutation {
 
 **Effect**:
 - `is_locked` set to `True`
-- New messages blocked (checked in `createThreadMessage` mutation)
+- New messages and edits are refused, also from agents and open chat sockets
+  (`shared/services/authorization/discussions.py::postable`)
 - Existing messages remain visible
 - Can be unlocked later
 
