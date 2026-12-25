@@ -32,6 +32,7 @@ from opencontractserver.constants.zip_import import (
     get_zip_max_single_file_size_bytes,
 )
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
+from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import (
     Document,
@@ -188,6 +189,17 @@ def import_document_to_corpus(
         return None
 
 
+def _publication(user: UserModel, corpus: Corpus) -> tuple[str, bool]:
+    """Why ``user`` may not import public documents now, and the flag to give them.
+
+    The archive waited in a queue since the request was checked. A public corpus
+    publishes its documents itself, so they need no flag, and get none that would
+    outlast the corpus being closed while the import runs.
+    """
+    error = CorpusVisibilityService.publish_error(user, corpus)
+    return error, not error and not corpus.is_public
+
+
 @celery_app.task()
 def process_documents_zip(
     temporary_file_handle_id: str | int,
@@ -241,6 +253,12 @@ def process_documents_zip(
         corpus_obj = None
         if corpus_id is not None:
             corpus_obj = import_destinations(user_obj).get(id=corpus_id)
+            if make_public:
+                error, make_public = _publication(user_obj, corpus_obj)
+                if error:
+                    results["completed"] = True
+                    results["errors"].append(error)
+                    return results
 
         # Calculate user doc limit if capped
         if user_obj.is_usage_capped:
@@ -786,6 +804,12 @@ def import_zip_with_folder_structure(
         )
         user_obj = User.objects.get(id=user_id, is_active=True)
         corpus_obj = import_destinations(user_obj).get(id=corpus_id)
+        if make_public:
+            error, make_public = _publication(user_obj, corpus_obj)
+            if error:
+                results["completed"] = True
+                results["errors"].append(error)
+                return results
 
         # Get target folder if specified
         target_folder = None

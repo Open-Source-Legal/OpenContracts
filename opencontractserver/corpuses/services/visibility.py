@@ -155,12 +155,11 @@ class CorpusVisibilityService(BaseService):
         publisher = users.filter(pk=publisher_id, is_active=True).first()
         if publisher is None:
             raise PermissionDenied(cls.PUBLISH_DENIED)
-        error = cls.require_permission(
-            corpus,
-            publisher,
-            PermissionTypes.PERMISSION,
-            error_message=cls.PUBLISH_DENIED,
-        ) or cls.label_set_error(publisher, corpus, corpus.label_set)
+        # The request took READ as well, and a wall or a grant can end it alone.
+        for right in (PermissionTypes.READ, PermissionTypes.PERMISSION):
+            if cls.require_permission(corpus, publisher, right):
+                raise PermissionDenied(cls.PUBLISH_DENIED)
+        error = cls.label_set_error(publisher, corpus, corpus.label_set)
         if error:
             raise PermissionDenied(error)
 

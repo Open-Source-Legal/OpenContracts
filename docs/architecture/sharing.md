@@ -31,8 +31,9 @@ mutation or the admin action for that.
   It also opens the extracts, analyses, fieldsets and analyzers that the
   publisher made. Other members' work keeps the visibility it has. Nothing
   shows until the corpus itself opens, and a failure takes everything back.
-  The right to publish is checked again at that point. A publisher who has lost
-  it meanwhile, or whose account was deactivated, publishes nothing.
+  The rights to read and to publish are checked again at that point. A publisher
+  who has lost one meanwhile, or whose account was deactivated, publishes nothing.
+  Archives of public documents are checked again in the same way.
 - **The label set** is readable while a public corpus uses it. If it is private
   and was not made for this corpus, the publisher needs UPDATE on it.
 - **Publishing a public corpus again** changes nothing, so a second member can't

@@ -777,7 +777,9 @@ def import_zip_to_corpus_for_user(
         title_prefix,
         description,
         custom_meta,
-        make_public,
+        # The task acts as the owner of the corpus. A token does not carry the
+        # owner's right to publish, and a public corpus needs no flag.
+        make_public and access_token is None,
     )
     if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
         chain(task_signature).apply_async()

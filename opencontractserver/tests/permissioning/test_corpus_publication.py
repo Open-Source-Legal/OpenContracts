@@ -572,7 +572,7 @@ class LostRightTests(PublicationCase):
         row = DocumentAnalysisRow.objects.create(
             analysis=analysis, document=self.document, creator=self.member
         )
-        for left in ([], [P.READ], [P.CRUD]):
+        for left in ([], [P.READ], [P.CRUD], [P.PERMISSION]):
             with self.subTest(left):
                 set_permissions_for_obj_to_user(
                     self.member, self.corpus, [P.READ, P.PERMISSION]
@@ -609,6 +609,18 @@ class LostRightTests(PublicationCase):
     def test_a_wall_stops_the_creator_too(self):
         def screen():
             barriers.screen("Conflict", [self.owner], [self.corpus])
+
+        self.assert_still_private(self.publish_after(screen, self.owner))
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_around_reading_is_enough(self):
+        def screen():
+            barriers.screen(
+                "Conflict",
+                [self.owner],
+                [self.corpus],
+                permissions=["corpuses.read_corpus"],
+            )
 
         self.assert_still_private(self.publish_after(screen, self.owner))
 
@@ -717,6 +729,77 @@ class PublicUploadTests(PublicationCase):
             self.assertEqual((result.job_id, result.error), (None, denied))
         for result in (bulk(self.owner), tree(self.owner)):
             self.assertIsNone(result.error)
+
+    def import_after(self, change, start, **options):
+        """Queue an archive of one public document, make ``change``, then run it."""
+        archive = BytesIO()
+        with ZipFile(archive, "w") as files:
+            files.writestr("lease.txt", "Rent is 10")
+        self.member.is_usage_capped = False
+        self.member.save()
+        with patch("opencontractserver.document_imports.services.chain") as queued:
+            started = start(
+                user=self.member,
+                zip_source=archive.getvalue(),
+                make_public=True,
+                **options,
+            )
+        self.assertIsNone(started.error)
+        change()
+        return queued.call_args.args[0].apply().get()
+
+    def test_queued_archives_are_checked_again(self):
+        def revoke():
+            set_permissions_for_obj_to_user(self.member, self.corpus, [P.CRUD])
+
+        for start, name in (
+            (import_documents_zip_for_user, "add_to_corpus_id"),
+            (import_zip_to_corpus_for_user, "corpus_id"),
+        ):
+            target = {name: self.corpus.pk}
+            with self.subTest(start.__name__):
+                set_permissions_for_obj_to_user(
+                    self.member, self.corpus, [P.CRUD, P.PERMISSION]
+                )
+                for change in (revoke, lambda: self.set_public(False)):
+                    # The second one is queued for a public corpus with CRUD alone.
+                    outcome = self.import_after(change, start, **target)
+                    self.assertEqual(
+                        outcome["errors"], [CorpusVisibilityService.PUBLISH_DENIED]
+                    )
+                    self.assertFalse(self.corpus.has_documents())
+                    self.set_public(True)
+                self.set_public(False)
+                set_permissions_for_obj_to_user(
+                    self.member, self.corpus, [P.CRUD, P.PERMISSION]
+                )
+                outcome = self.import_after(lambda: None, start, **target)
+                self.assertEqual(outcome["errors"], [])
+                self.assertEqual(self.uploads(outcome), [True])
+                Corpus.objects.get(pk=self.corpus.pk).remove_document(
+                    document=Document.objects.get(pk=outcome["document_ids"][0]),
+                    user=self.owner,
+                )
+
+    def test_a_worker_archive_is_private_once_the_corpus_is(self):
+        worker = WorkerAccount.create_with_user(name="Scanner", creator=self.owner)
+        token, _ = CorpusAccessToken.create_token(
+            worker_account=worker, corpus=self.corpus
+        )
+        for close, expected in ((False, [True]), (True, [False])):
+            with self.subTest(close=close):
+                self.set_public(True)
+                outcome = self.import_after(
+                    lambda: self.set_public(not close),
+                    import_zip_to_corpus_for_user,
+                    corpus_id=self.corpus.pk,
+                    access_token=CorpusAccessToken.objects.get(pk=token.pk),
+                    title_prefix=str(close),
+                )
+                self.assertEqual(self.uploads(outcome), expected)
+
+    def uploads(self, outcome):
+        return self.is_public(*Document.objects.filter(pk__in=outcome["document_ids"]))
 
 
 class ReconcileCommandTests(PublicationCase):
