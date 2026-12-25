@@ -70,9 +70,10 @@ async def _check_user_permissions(
     *,
     require_write: bool = False,
     writes_corpus: bool = False,
+    corpus_right: PermissionTypes | None = None,
 ) -> "User | None":
     """
-    Validate current context READ and, for writer tools, its CRUD capability.
+    Validate current context READ and, for writer tools, the right to write.
 
     This is a defense-in-depth check that runs BEFORE any tool execution to
     ensure an agent cannot escalate beyond the calling user's permissions.
@@ -91,11 +92,13 @@ async def _check_user_permissions(
 
     Args:
         ctx: The RunContext containing PydanticAIDependencies with user/resource IDs
-        require_write: Require the same CRUD capability used by factory filtering.
-        writes_corpus: The tool also writes in the corpus, not only the document.
+        require_write: Require the same right that factory filtering asks for.
+        writes_corpus: The tool writes in the corpus, not only the document.
+        corpus_right: For a tool that writes in the corpus alone, what it takes
+            there (``CoreTool.corpus_right``).
 
     Raises:
-        PermissionError: If current READ or the requested CRUD capability is missing
+        PermissionError: If current READ or the right to write is missing
     """
     from asgiref.sync import sync_to_async
 
@@ -191,26 +194,29 @@ async def _check_user_permissions(
             )
 
     if require_write:
-        # Use the same CRUD capability as factory filtering, with current grants.
+        # Use the same rights as factory filtering, with current grants.
         # Approval confirms this call; it does not authorize it.
-        model = Document if document_id is not None else Corpus
-        resource_id = document_id if document_id is not None else corpus_id
-        resource = await sync_to_async(BaseService.get_or_none)(
-            model, resource_id, user, PermissionTypes.CRUD
-        )
-        if resource is None:
-            raise PermissionError(
-                f"User {user_id} lacks WRITE permission on {model.__name__} {resource_id}"
+        needed: list[tuple[Any, int | None, PermissionTypes]] = []
+        if corpus_right is not None:
+            needed.append((Corpus, corpus_id, corpus_right))
+        else:
+            needed.append(
+                (Document, document_id, PermissionTypes.CRUD)
+                if document_id is not None
+                else (Corpus, corpus_id, PermissionTypes.CRUD)
             )
-        # A document agent also carries its corpus. What it adds there takes
-        # both permissions, the same as writing through any other surface.
-        if writes_corpus and document_id is not None and corpus_id is not None:
-            corpus = await sync_to_async(BaseService.get_or_none)(
-                Corpus, corpus_id, user, PermissionTypes.UPDATE
+            # A document agent also carries its corpus. What it adds there takes
+            # both permissions, the same as writing through any other surface.
+            if writes_corpus and document_id is not None and corpus_id is not None:
+                needed.append((Corpus, corpus_id, PermissionTypes.UPDATE))
+        for model, resource_id, permission in needed:
+            resource = await sync_to_async(BaseService.get_or_none)(
+                model, resource_id, user, permission
             )
-            if corpus is None:
+            if resource is None:
                 raise PermissionError(
-                    f"User {user_id} lacks WRITE permission on Corpus {corpus_id}"
+                    f"User {user_id} lacks WRITE permission on "
+                    f"{model.__name__} {resource_id}"
                 )
 
     return user
@@ -225,8 +231,9 @@ async def _check_target_permissions(
 ) -> None:
     """Check selected targets using this invocation's actor and model rules.
 
-    Writers require target CRUD; file management and moderation retain their
-    service-owned write gates. ask_document retains its corpus/group selection.
+    Writers require target CRUD; what writes in the corpus alone and moderation
+    retain their service-owned write gates. ask_document retains its corpus/group
+    selection.
     Graph-navigation aliases and analysis/extract selectors also remain
     service-owned. Thread reads and posting use model READ.
 
@@ -241,13 +248,7 @@ async def _check_target_permissions(
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    # These change a corpus path, not document content. Their service owns
-    # the corpus UPDATE/DELETE rule; do not require document CRUD as well.
-    require_write = tool.requires_write_permission and tool.name not in (
-        "move_document",
-        "rename_document",
-        "delete_document",
-    )
+    require_write = tool.writes_document
 
     def require_targets(model, ids):
         visible = BaseService.filter_visible(model, user).filter(pk__in=ids)
@@ -815,6 +816,7 @@ class PydanticAIToolWrapper:
                         ctx,
                         require_write=True,
                         writes_corpus=self.core_tool.writes_corpus,
+                        corpus_right=self.core_tool.corpus_right,
                     )
                 else:
                     user = await _check_user_permissions(ctx)

@@ -62,15 +62,11 @@ Document summaries are **corpus-scoped**, meaning:
 
 Permission rules:
 
-- **Creating a new summary**: User must have update permission on the corpus OR it must be a public corpus
-- **Editing existing summary**: Only the original author can edit their summary versions
+- **Creating or editing a summary**: UPDATE on the corpus and READ on the document itself
 - **Viewing summaries**: Anyone with corpus access can view all summaries
 
-This model allows collaborative annotation while preserving authorship:
-
-- In public corpuses, anyone can contribute their own summary
-- Each author maintains control over their own contributions
-- Corpus maintainers can curate which summaries to feature
+Every edit adds a version that names its author, so earlier versions stay readable. The
+rule is in `docs/permissioning/consolidated_permissioning_guide.md`.
 
 ### Features
 
@@ -79,7 +75,7 @@ This model allows collaborative annotation while preserving authorship:
 - **Version badges** showing current version number
 - **3D perspective** stack view for multiple versions
 - **Miniaturized markdown** in preview cards
-- **Permission-based** editing (requires update_document permission)
+- **Version history**: every edit adds a version, if the server accepts it (see above)
 
 ### Usage
 

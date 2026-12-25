@@ -16,11 +16,13 @@ from opencontractserver.documents.services.ingestion_admin import IngestionAdmin
 from opencontractserver.documents.services.relationships import (
     DocumentRelationshipService,
 )
+from opencontractserver.documents.services.summaries import DocumentSummaryService
 from opencontractserver.documents.services.versions import DocumentVersionService
 
 __all__ = [
     "DocumentActionsService",
     "DocumentRelationshipService",
+    "DocumentSummaryService",
     "DocumentVersionService",
     "IngestionAdminService",
 ]
