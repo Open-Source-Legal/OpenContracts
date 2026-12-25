@@ -28,6 +28,7 @@ from pgvector.django import HnswIndex
 # separate models.
 from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
+from opencontractserver.constants.annotations import DEFAULT_LABEL_COLOR
 from opencontractserver.constants.search import HNSW_EF_CONSTRUCTION, HNSW_M
 from opencontractserver.enrichment import constants as enrichment_constants
 from opencontractserver.shared.db_portability import ArrayField, VectorField
@@ -161,7 +162,7 @@ class AnnotationLabel(BaseOCModel):
     read_only = django.db.models.BooleanField(default=False)
 
     color = django.db.models.CharField(
-        max_length=12, blank=False, null=False, default="#05313d"
+        max_length=12, blank=False, null=False, default=DEFAULT_LABEL_COLOR
     )
     description = django.db.models.TextField(null=False, default="")
     icon = django.db.models.CharField(
