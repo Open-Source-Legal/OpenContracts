@@ -31,7 +31,7 @@ from config.websocket.middleware import WS_CLOSE_RATE_LIMITED
 from config.websocket.utils.auth_helpers import check_auth_and_close_if_failed
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.conversations.services import ConversationService
-from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.ids import primary_key
 
 logger = logging.getLogger(__name__)
 
@@ -101,19 +101,13 @@ class ThreadUpdatesConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             await self.close(code=4002)
             return
 
-        # Decode GraphQL ID
-        try:
-            _, pk_str = from_global_id(raw_conversation_id)
-            self.conversation_id = int(pk_str)
-        except Exception:
-            try:
-                self.conversation_id = int(raw_conversation_id)
-            except ValueError:
-                logger.warning(
-                    f"[ThreadUpdates {self.consumer_id}] Invalid conversation_id: {raw_conversation_id}"
-                )
-                await self.close(code=4002)
-                return
+        self.conversation_id = primary_key(raw_conversation_id)
+        if self.conversation_id is None:
+            logger.warning(
+                f"[ThreadUpdates {self.consumer_id}] Invalid conversation_id: {raw_conversation_id}"
+            )
+            await self.close(code=4002)
+            return
 
         # Validate access to conversation
         has_access = await self._check_conversation_access(

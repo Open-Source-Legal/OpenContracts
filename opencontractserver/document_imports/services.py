@@ -150,11 +150,14 @@ def _resolve_pk(global_or_pk_id: Any) -> str | None:
     Note that ``from_global_id`` is permissive: a non-base64 input like
     ``"1"`` does not raise — it returns ``ResolvedGlobalId(type='', id='')``.
     We treat any empty/blank decode result as a signal that the caller
-    sent a raw PK and fall back to the original string.
+    sent a raw PK and fall back to the original string. Digits are never
+    decoded, because some numbers decode into other text (``37063616``).
     """
     if global_or_pk_id is None:
         return None
     raw = str(global_or_pk_id)
+    if raw.isdecimal():
+        return raw
     try:
         type_name, pk = from_global_id(raw)
     except Exception:

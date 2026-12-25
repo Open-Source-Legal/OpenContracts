@@ -48,7 +48,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.standard import readable_rows
-from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.ids import primary_key
 
 logger = logging.getLogger(__name__)
 
@@ -56,11 +56,6 @@ logger = logging.getLogger(__name__)
 def _published(model):
     """Rows a signed-out reader can see. A preview never shows more than that."""
     return readable_rows(model, AnonymousUser())
-
-
-def _primary_key(value):
-    """Accept a relay global ID or a bare primary key."""
-    return from_global_id(value)[1] or value
 
 
 @graphql_ratelimit(key="ip", rate="60/m", group="og_metadata")
@@ -242,7 +237,7 @@ def _resolve_Query_og_thread_metadata(root, info, user_slug, corpus_slug, thread
                 )
             )
             .select_related("creator")
-            .get(pk=_primary_key(thread_id))
+            .get(pk=primary_key(thread_id))
         )
 
         return OGThreadMetadataType(
@@ -286,7 +281,7 @@ def _resolve_Query_og_extract_metadata(root, info, extract_id):
         # for the flag. The corpus and fieldset are named in the preview too,
         # and each has to be public on its own.
         extract = Extract.objects.select_related("corpus", "creator").get(
-            pk=_primary_key(extract_id),
+            pk=primary_key(extract_id),
             is_public=True,
             corpus__in=_published(Corpus),
         )

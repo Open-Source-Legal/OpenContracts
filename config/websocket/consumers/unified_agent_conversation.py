@@ -41,7 +41,11 @@ from django.conf import settings
 from config.ratelimit.decorators import check_ws_rate_limit
 from config.websocket.auth_handshake import AuthHandshakeMixin
 from config.websocket.database_threads import run_on_database_thread
-from config.websocket.middleware import WS_CLOSE_RATE_LIMITED, WS_CLOSE_UNAUTHENTICATED
+from config.websocket.middleware import (
+    WS_CLOSE_PERMISSION_DENIED,
+    WS_CLOSE_RATE_LIMITED,
+    WS_CLOSE_UNAUTHENTICATED,
+)
 from config.websocket.utils.auth_helpers import check_auth_and_close_if_failed
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.constants.context_guardrails import WS_ERROR_CONTEXT_EXHAUSTED
@@ -76,9 +80,18 @@ from opencontractserver.llms.tools.delegation_tools import (
 from opencontractserver.llms.types import AgentFramework
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.utils.ids import from_global_id
+from opencontractserver.utils.ids import primary_key
 
 logger = logging.getLogger(__name__)
+
+# The query parameters that hold an ID.
+ID_PARAMS = (
+    "corpus_id",
+    "document_id",
+    "agent_id",
+    "conversation_id",
+    "load_from_conversation_id",
+)
 
 
 class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
@@ -164,7 +177,9 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
                 return
 
             # 1. Parse query parameters
-            await self._parse_query_params()
+            if not await self._parse_query_params():
+                await self.close(code=WS_CLOSE_PERMISSION_DENIED)
+                return
 
             # 2. Validate we have at least some context
             if not self.corpus_id and not self.document_id:
@@ -301,31 +316,22 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
     #  Query param parsing
     # -------------------------------------------------------------------------
 
-    async def _parse_query_params(self) -> None:
-        """Extract and decode IDs from query string parameters."""
+    async def _parse_query_params(self) -> bool:
+        """Read the IDs in the query string, and say whether all of them are IDs.
+
+        One that cannot be read must not count as missing. The session would cover
+        something else than the client asked for.
+        """
         query_string = self.scope.get("query_string", b"").decode("utf-8")
         params = urllib.parse.parse_qs(query_string)
 
-        # Helper to extract and decode GraphQL global ID
-        def decode_id(param_name: str) -> int | None:
-            raw = params.get(param_name, [None])[0]
-            if not raw:
-                return None
-            try:
-                # Try GraphQL global ID first
-                _, pk = from_global_id(raw)
-                return int(pk)
-            except Exception:
-                # Fall back to raw integer
-                try:
-                    return int(raw)
-                except ValueError:
-                    return None
-
-        self.corpus_id = decode_id("corpus_id")
-        self.document_id = decode_id("document_id")
-        self.agent_config_id = decode_id("agent_id")
-        self.conversation_id = decode_id("conversation_id") or decode_id(
+        ids = {
+            name: primary_key(params[name][0]) for name in ID_PARAMS if name in params
+        }
+        self.corpus_id = ids.get("corpus_id")
+        self.document_id = ids.get("document_id")
+        self.agent_config_id = ids.get("agent_id")
+        self.conversation_id = ids.get("conversation_id") or ids.get(
             "load_from_conversation_id"
         )
 
@@ -334,6 +340,7 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             f"corpus_id={self.corpus_id}, document_id={self.document_id}, "
             f"agent_id={self.agent_config_id}, conversation_id={self.conversation_id}"
         )
+        return None not in ids.values()
 
     # -------------------------------------------------------------------------
     #  Agent configuration resolution

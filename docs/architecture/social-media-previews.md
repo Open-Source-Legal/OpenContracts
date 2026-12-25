@@ -7,7 +7,7 @@ This document describes how to implement rich social media previews (Open Graph 
 This architecture is **already implemented** in this repository:
 
 - **Cloudflare Worker**: `cloudflare-og-worker/` (entry: `cloudflare-og-worker/src/index.ts`)
-- **Public (no-auth) GraphQL fields**: `config/graphql/queries.py` + `config/graphql/og_metadata_types.py`
+- **Public (no-auth) GraphQL fields**: `config/graphql/og_metadata_queries.py` + `config/graphql/og_metadata_types.py`
 
 Important note for dev tooling:
 
@@ -90,7 +90,7 @@ Deploy a Cloudflare Worker at the edge that:
 | Pattern | Entity Type | Example |
 |---------|-------------|---------|
 | `/c/{userSlug}/{corpusSlug}` | Corpus | `/c/john/legal-contracts` |
-| `/c/{userSlug}/{corpusSlug}/discussions/{threadId}` | Thread | `/c/john/legal-contracts/discussions/abc123` |
+| `/c/{userSlug}/{corpusSlug}/discussions/{threadId}` | Thread | `/c/john/legal-contracts/discussions/Q29udmVyc2F0aW9uVHlwZToxMjM=` |
 | `/d/{userSlug}/{documentSlug}` | Document (standalone) | `/d/jane/my-document` |
 | `/d/{userSlug}/{corpusSlug}/{documentSlug}` | Document (in corpus) | `/d/john/legal-contracts/2024-deal` |
 | `/e/{userSlug}/{extractId}` | Extract | `/e/john/RXh0cmFjdFR5cGU6MTIz` |
@@ -744,7 +744,7 @@ export interface OGMetadata {
 In this repository, the backend OG metadata fields and types are already implemented:
 
 - `config/graphql/og_metadata_types.py`
-- `config/graphql/queries.py` (look for the “OG METADATA RESOLVERS (PUBLIC - NO AUTH)” section)
+- `config/graphql/og_metadata_queries.py`
 
 If you update/extend these fields, remember to regenerate the checked-in `schema.graphql` if your workflow depends on it:
 
@@ -756,7 +756,7 @@ docker compose -f local.yml run django python manage.py graphql_schema --schema 
 
 The OG metadata queries are implemented in the backend:
 - **Types**: [`config/graphql/og_metadata_types.py`](../../config/graphql/og_metadata_types.py)
-- **Resolvers**: [`config/graphql/queries.py`](../../config/graphql/queries.py) (search for "OG METADATA RESOLVERS")
+- **Resolvers**: [`config/graphql/og_metadata_queries.py`](../../config/graphql/og_metadata_queries.py)
 
 Key characteristics:
 1. Only return data for public entities (`is_public=True`)

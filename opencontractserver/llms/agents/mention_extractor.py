@@ -10,13 +10,13 @@ Grammar matches docs/architecture/rich_mentions.md.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import re
 import sys
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import parse_qs, urlparse
+
+from opencontractserver.utils.ids import primary_key
 
 # Runtime guard: ``_LEGACY_CORPUS_RE`` below uses a possessive quantifier
 # (``++``), which Python's ``re`` module only learned to compile in 3.11.
@@ -68,24 +68,6 @@ class ExtractedMention:
     label: str = ""
 
 
-def _decode_annotation_id(raw: str) -> int | None:
-    """Decode either a plain int or a base64 Relay global id."""
-    try:
-        decoded = base64.b64decode(raw, validate=True).decode("utf-8")
-        parts = decoded.split(":")
-        if len(parts) == 2:
-            return int(parts[1])
-    except (ValueError, binascii.Error, UnicodeDecodeError):
-        # Not a valid base64-encoded Relay global id — fall through to the
-        # plain-integer path below.  Both forms are legitimate inputs from
-        # the frontend, so a decode failure here is expected, not an error.
-        pass
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
-
-
 def _classify_url(url: str, label: str) -> ExtractedMention | None:
     """Map a path URL to an ExtractedMention. Returns None if not a known shape."""
     parsed = urlparse(url)
@@ -130,7 +112,7 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
         ann_values = query.get("ann") or []
         ann_raw = ann_values[0] if ann_values else ""
         if ann_raw:
-            ann_id = _decode_annotation_id(ann_raw)
+            ann_id = primary_key(ann_raw)
             if ann_id is not None:
                 return ExtractedMention(
                     type="annotation", id=ann_id, url=url, label=label
