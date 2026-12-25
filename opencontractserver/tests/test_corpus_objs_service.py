@@ -206,14 +206,14 @@ class TestPermission_SuperuserComputedLikeNormalUser(TestCase):
     def test_superuser_can_write_with_explicit_grant(self):
         """Granting the superuser UPDATE lets it write — like a normal user."""
         set_permissions_for_obj_to_user(
-            self.superuser, self.corpus, [PermissionTypes.UPDATE]
+            self.superuser, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
         self.assertTrue(self.corpus.user_can(self.superuser, PermissionTypes.UPDATE))
 
     def test_superuser_can_delete_with_explicit_grant(self):
         """Granting the superuser DELETE lets it delete — like a normal user."""
         set_permissions_for_obj_to_user(
-            self.superuser, self.corpus, [PermissionTypes.DELETE]
+            self.superuser, self.corpus, [PermissionTypes.READ, PermissionTypes.DELETE]
         )
         self.assertTrue(self.corpus.user_can(self.superuser, PermissionTypes.DELETE))
 
@@ -307,7 +307,7 @@ class TestPermission_ExplicitPermissionsViaGuardian(TestCase):
     def test_explicit_update_permission_grants_write_access(self):
         """User with explicit UPDATE permission can write to the corpus."""
         set_permissions_for_obj_to_user(
-            self.editor, self.corpus, [PermissionTypes.UPDATE]
+            self.editor, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
 
         self.assertTrue(self.corpus.user_can(self.editor, PermissionTypes.UPDATE))
@@ -315,7 +315,7 @@ class TestPermission_ExplicitPermissionsViaGuardian(TestCase):
     def test_explicit_delete_permission_grants_delete_access(self):
         """User with explicit DELETE permission can delete from the corpus."""
         set_permissions_for_obj_to_user(
-            self.deleter, self.corpus, [PermissionTypes.DELETE]
+            self.deleter, self.corpus, [PermissionTypes.READ, PermissionTypes.DELETE]
         )
 
         self.assertTrue(self.corpus.user_can(self.deleter, PermissionTypes.DELETE))

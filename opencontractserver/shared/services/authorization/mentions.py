@@ -1,22 +1,24 @@
 """Mention discovery requires contribution rights on private resources."""
 
 from django.db.models import Q
-from walls.shortcuts import get_objects_for_user
+
+from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
-from .standard import readable_rows
+from .standard import grant_ids, readable, readable_rows
 
 
 def _writable(user, model):
-    app, name = model._meta.app_label, model._meta.model_name
-    return get_objects_for_user(
-        user,
-        [f"{app}.{verb}_{name}" for verb in ("create", "update", "remove")],
-        klass=model,
-        any_perm=True,
-        accept_global_perms=False,
-        with_superuser=False,
-    )
+    """What ``user`` can read, and was also granted the right to work on."""
+    granted = Q()
+    for action in (P.CREATE, P.UPDATE, P.DELETE):
+        ids = [
+            Q(pk__in=grant_ids(model, user, groups=groups, action=action))
+            for groups in (False, True)
+        ]
+        granted |= (ids[0] | ids[1]) & ethical_walls.fence(model, user, action)
+    return without_tree_walk(model.objects.filter(readable(model, user) & granted))
 
 
 def mentionable_corpuses(user):

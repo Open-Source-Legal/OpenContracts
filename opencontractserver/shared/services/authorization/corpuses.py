@@ -233,9 +233,7 @@ def can_extend_labels(user, corpus, *, request=None):
     """Adding to the label set edits the set. A corpus that has yet to get one is edited."""
     label_set = corpus.label_set
     target = corpus if label_set is None or label_set.is_default else label_set
-    return target.user_can(
-        user, PermissionTypes.READ, request=request
-    ) and target.user_can(user, PermissionTypes.UPDATE, request=request)
+    return target.user_can(user, PermissionTypes.UPDATE, request=request)
 
 
 def can_ensure_label(user, corpus, text, kind, *, request=None):
@@ -267,13 +265,11 @@ def import_destinations(user, *, annotated=False):
     """A document upload edits the corpus. Importing annotations also needs CREATE."""
     from opencontractserver.corpuses.models import Corpus
 
-    from .standard import authorized, readable
+    from .standard import authorized
 
     if not user.is_authenticated or not user.is_active:
         return Corpus.objects.none()
-    rows = Corpus.objects.filter(
-        readable(Corpus, user), authorized(Corpus, user, PermissionTypes.UPDATE)
-    )
+    rows = Corpus.objects.filter(authorized(Corpus, user, PermissionTypes.UPDATE))
     if annotated:
         rows = rows.filter(authorized(Corpus, user, PermissionTypes.CREATE))
     return rows

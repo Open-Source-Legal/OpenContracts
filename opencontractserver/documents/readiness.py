@@ -308,10 +308,9 @@ def repair_authorized(document, corpus, user, token=None):
             and receipts_for_token(token).filter(result_document=document).exists()
         )
     return all(
-        BaseService.user_has(obj, user, permission)
+        BaseService.user_has(obj, user, PermissionTypes.UPDATE)
         for obj in (document, corpus)
         if obj is not None
-        for permission in (PermissionTypes.READ, PermissionTypes.UPDATE)
     )
 
 

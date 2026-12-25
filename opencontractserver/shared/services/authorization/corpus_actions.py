@@ -24,7 +24,6 @@ def can_manage(user, corpus, *, request=None):
         user
         and user.is_active
         and corpus
-        and corpus.user_can(user, P.READ, request=request)
         and corpus.user_can(user, P.UPDATE, request=request)
     )
 

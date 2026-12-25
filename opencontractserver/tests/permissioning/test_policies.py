@@ -311,10 +311,11 @@ class PolicyCase(TestCase):
                 for name, user in self.users().items():
                     with self.subTest(model=label, creator=row, user=name):
                         everything = type(row)._default_manager.all()
-                        self.assertEqual(
-                            visible(everything, user).filter(pk=row.pk).exists(),
-                            can(user, row, P.READ),
-                        )
+                        listed = visible(everything, user).filter(pk=row.pk).exists()
+                        self.assertEqual(listed, can(user, row, P.READ))
+                        if not listed:
+                            for action in ACTIONS:
+                                self.assertFalse(can(user, row, action), action)
 
 
 class PolicyAgreementTests(PolicyCase):
@@ -662,7 +663,7 @@ class PartOfACorpusTests(PolicyCase):
             name="Rent", fieldset=fieldset, output_type="str", creator=self.colleague
         )
         self.assert_allowed(column, P.DELETE)
-        set_permissions_for_obj_to_user(self.colleague, fieldset, [P.UPDATE])
+        set_permissions_for_obj_to_user(self.colleague, fieldset, [P.READ, P.UPDATE])
         self.assert_allowed(column, P.DELETE, "colleague")
 
     def test_a_column_of_an_extraction_schema_can_be_shared_alone(self):

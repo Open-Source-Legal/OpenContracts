@@ -16,7 +16,10 @@ one is refused with an error.
    [READ on the document itself](#read-on-the-document-itself).
 3. **Writing takes the right on everything involved.** For an annotation that is the
    document and the corpus. Reading a document through its corpus never gives a right
-   to change it.
+   to change it. **Nobody changes what they cannot read**: whoever loses the corpus can
+   no longer change or delete what they made in it, and a grant without READ does
+   nothing. People keep their own notes, chats and feedback on what they lost, and can
+   still change those.
 4. **Some results are private to the analysis or extract that made them.** See
    [Private results](#private-results).
 5. **Structure found by a parser is read-only**, except for superusers.
@@ -398,7 +401,7 @@ people, and `tests/architecture/test_retrieval_scope.py` keeps rules out of the 
 In the app a superuser opens corpuses, documents, conversations, extracts and profiles
 like everyone else: as creator, by grant, or because they are public. In addition they
 
-- change structural annotations and relationships,
+- change structural annotations and relationships that they can read,
 - moderate every conversation and edit messages in it, private chats included,
 - run analyzers on any corpus they can read, and change any poster in it,
 - manage the installation: pipeline settings, badges, categories, global agents, public
@@ -410,7 +413,7 @@ wall keeps them from, the row and its status stay, and its names and error text 
 out.
 
 To inspect or repair someone's data, use the Django admin site, which applies no rules.
-To purge a document in the app, first grant yourself DELETE on its corpus.
+To purge a document in the app, first grant yourself READ and DELETE on its corpus.
 
 ## Where to change a permission
 

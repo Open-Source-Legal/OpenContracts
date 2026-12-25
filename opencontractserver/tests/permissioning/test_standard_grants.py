@@ -39,7 +39,9 @@ class StandardGrantsTests(TestCase):
         self.assertFalse(self.matches(self.reader, groups=False))
         self.assertFalse(self.matches(self.reader, P.UPDATE))
         set_permissions_for_obj_to_user(self.reader, self.corpus, [P.UPDATE])
-        self.assertTrue(self.matches(self.reader, P.UPDATE, groups=False))
+        self.assertTrue(self.matches(self.reader, P.UPDATE))
+        # Without the group nothing is left that gives READ.
+        self.assertFalse(self.matches(self.reader, P.UPDATE, groups=False))
         self.assertFalse(self.matches(self.reader, groups=False))
         self.assertTrue(self.matches(self.owner, P.UPDATE))
 
@@ -138,6 +140,7 @@ class ConcurrentGrantReplacementTests(TransactionTestCase):
                 with transaction.atomic():
                     with connection.cursor() as cursor:
                         cursor.execute("SET LOCAL lock_timeout = '500ms'")
+                    # No right in common with the first: only the lock makes it wait.
                     set_permissions_for_obj_to_user(reader, corpus, [P.UPDATE])
             finally:
                 connection.close()
@@ -146,13 +149,13 @@ class ConcurrentGrantReplacementTests(TransactionTestCase):
         # sweep misses it and both requests' grants survive the two commits.
         with ThreadPoolExecutor(max_workers=1) as executor:
             with transaction.atomic():
-                set_permissions_for_obj_to_user(reader, corpus, [P.READ])
+                set_permissions_for_obj_to_user(reader, corpus, [P.DELETE])
                 second = executor.submit(replace_with_update)
                 with self.assertRaises(OperationalError) as error:
                     second.result(timeout=10)
                 self.assertIn("lock timeout", str(error.exception))
             executor.submit(replace_with_update).result(timeout=10)
 
-        fresh = Corpus.objects.get(pk=corpus.pk)
-        self.assertFalse(fresh.user_can(reader, P.READ))
-        self.assertTrue(fresh.user_can(reader, P.UPDATE))
+        held = corpus.corpususerobjectpermission_set.filter(user=reader)
+        names = held.values_list("permission__codename", flat=True)
+        self.assertEqual(list(names), ["update_corpus"])

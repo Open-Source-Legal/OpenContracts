@@ -78,16 +78,22 @@ def walled(user: Any, instance: Model, permission: P, *, request: Any = None) ->
     return memo[key]
 
 
-def walled_rows(model: type[Model], user: Any) -> QuerySet:
-    """The rows of ``model`` that a wall keeps ``user`` from reading."""
+def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
+    """The rows of ``model`` that a wall keeps ``user`` from reading.
+
+    With another ``action`` also those where a wall takes that one away.
+    """
     if not barriers.enforced_for(user):
         return model._base_manager.none()
-    blocked = barriers.blocked_any_q(user, model, _codenames(model, P.READ))
+    names = {*_codenames(model, P.READ), *_codenames(model, action)}
+    blocked = barriers.blocked_any_q(user, model, names)
     return without_tree_walk(model._base_manager.filter(blocked))
 
 
 def scope_fence(
     user: Any,
+    action: P = P.READ,
+    /,
     *,
     corpus: str | None = None,
     document: str | None = None,
@@ -97,7 +103,8 @@ def scope_fence(
 
     Each argument is the lookup from the row being filtered to that parent. Use
     this where a rule lets a user see a row without asking whether they may still
-    read the matter it belongs to. Empty when walls do not apply.
+    read the matter it belongs to, or whether a legal hold forbids to change it.
+    Empty when walls do not apply.
     """
     outside = Q()
     if not barriers.enforced_for(user):
@@ -109,7 +116,8 @@ def scope_fence(
     parents = ((corpus, Corpus), (document, Document), (label_set, LabelSet))
     for lookup, model in parents:
         if lookup is not None:
-            outside &= ~Q(**{f"{lookup}__in": walled_rows(model, user).values("pk")})
+            walled = walled_rows(model, user, action)
+            outside &= ~Q(**{f"{lookup}__in": walled.values("pk")})
     return outside
 
 

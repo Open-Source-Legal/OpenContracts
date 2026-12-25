@@ -59,13 +59,11 @@ class RelationshipService(BaseService):
 
         # Use unified permission check from AnnotationService.
         # Pass context so the result is cached for the rest of the request.
-        can_read, can_create, can_update, can_delete, can_comment = (
-            AnnotationService._compute_effective_permissions(
-                user, document_id, corpus_id, context=context
-            )
+        rights = AnnotationService._compute_effective_permissions(
+            user, document_id, corpus_id, context=context
         )
 
-        if not can_read:
+        if not rights.read:
             return Relationship.objects.none()
 
         # Fetch document via the request cache (same instance as the annotation
@@ -140,7 +138,7 @@ class RelationshipService(BaseService):
             .prefetch_related(*endpoints)
             .annotate(
                 **project_rights(
-                    user, can_read, can_create, can_update, can_delete, can_comment
+                    user, *rights, live=document.is_current or not corpus_id
                 )
             )
             .distinct()

@@ -348,9 +348,12 @@ class ConversationService(BaseService):
             site_admin(user) or cls.can_read(user, conversation, request=request)
         ):
             return None
-        if cls.user_has(
-            message, user, PermissionTypes.CRUD, request=request
-        ) or conversation.can_moderate(user, "edit_message"):
+        # Nobody reads a deleted message, so its author is recognized here.
+        if (
+            is_creator(user, message)
+            or cls.user_has(message, user, PermissionTypes.CRUD, request=request)
+            or conversation.can_moderate(user, "edit_message")
+        ):
             return message
         return None
 
