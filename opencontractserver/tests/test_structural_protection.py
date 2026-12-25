@@ -84,6 +84,11 @@ class StructuralProtectionTestCase(TestCase):
         # Grant owner FULL permissions on document and corpus
         set_permissions_for_obj_to_user(self.owner, self.doc, [PermissionTypes.CRUD])
         set_permissions_for_obj_to_user(self.owner, self.corpus, [PermissionTypes.CRUD])
+        # A superuser repairs structure, in what they can read.
+        for source in (self.doc, self.corpus):
+            set_permissions_for_obj_to_user(
+                self.superuser, source, [PermissionTypes.READ]
+            )
 
     def test_owner_can_read_structural_annotation(self):
         """Owner with full permissions can READ structural annotations."""

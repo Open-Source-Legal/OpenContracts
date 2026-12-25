@@ -84,13 +84,11 @@ class AnnotationService(BaseService):
         from opencontractserver.annotations.models import Annotation
 
         # Compute effective permissions once (cached on context if available)
-        can_read, can_create, can_update, can_delete, can_comment = (
-            cls._compute_effective_permissions(
-                user, document_id, corpus_id, context=context
-            )
+        rights = cls._compute_effective_permissions(
+            user, document_id, corpus_id, context=context
         )
         # No read permission = no annotations
-        if not can_read:
+        if not rights.read:
             return Annotation.objects.none()
 
         # Check the document's path into this corpus (version awareness).
@@ -156,7 +154,11 @@ class AnnotationService(BaseService):
             .prefetch_related(UserFeedbackService.prefetch_visible(user))
             .annotate(
                 **project_rights(
-                    user, can_read, can_create, can_update, can_delete, can_comment
+                    user,
+                    *rights,
+                    live=check_current_version
+                    or not corpus_id
+                    or cls._is_filed_in(document_id, corpus_id, current=True),
                 )
             )
         )

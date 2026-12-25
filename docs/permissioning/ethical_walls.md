@@ -170,7 +170,8 @@ With enforcement **on**:
 - Django takes longer to build those queries: up to about 100 ms for each
   listing of documents or annotations, even with no walls defined. Measure this
   on your own install during the rollout.
-- A single-object check costs one extra indexed query. When the caller passes
+- A single-object check costs one extra indexed query, or two for anything but READ,
+  because nobody changes what they cannot read. When the caller passes
   its request (GraphQL resolvers do), the answer is remembered per object and
   permission for that request.
 

@@ -125,7 +125,9 @@ class CorpusAuthorizationInvariantsTestCase(TestCase):
             self.shared_reader, self.private_corpus, [PermissionTypes.READ]
         )
         set_permissions_for_obj_to_user(
-            self.shared_editor, self.private_corpus, [PermissionTypes.UPDATE]
+            self.shared_editor,
+            self.private_corpus,
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
         )
 
     def _assert_read_equivalence(self, user, corpus):
@@ -407,6 +409,7 @@ class CorpusAuthorizationInvariantsTestCase(TestCase):
             scoped_user,
             self.private_corpus,
             [
+                PermissionTypes.READ,
                 PermissionTypes.COMMENT,
                 PermissionTypes.PUBLISH,
                 PermissionTypes.PERMISSION,
@@ -1178,7 +1181,14 @@ class RelationshipAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestC
                     f"non-superuser {getattr(user, 'username', 'anon')} got {perm} "
                     f"on structural relationship — leak!",
                 )
-        # Superuser still passes.
+        # Superusers may, where they can read it.
+        self.assertFalse(
+            self.structural_rel.user_can(self._superuser, PermissionTypes.UPDATE)
+        )
+        for parent in (self.corpus, self.document):
+            set_permissions_for_obj_to_user(
+                self._superuser, parent, [PermissionTypes.READ]
+            )
         self.assertTrue(
             self.structural_rel.user_can(self._superuser, PermissionTypes.UPDATE)
         )
@@ -1581,6 +1591,13 @@ class AnnotationAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCas
                     f"non-superuser {getattr(user, 'username', 'anon')} got {perm} "
                     f"on structural annotation — leak!",
                 )
+        self.assertFalse(
+            self.structural_ann.user_can(self._superuser, PermissionTypes.UPDATE)
+        )
+        for parent in (self.corpus, self.document):
+            set_permissions_for_obj_to_user(
+                self._superuser, parent, [PermissionTypes.READ]
+            )
         self.assertTrue(
             self.structural_ann.user_can(self._superuser, PermissionTypes.UPDATE)
         )

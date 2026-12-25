@@ -21,6 +21,7 @@ from walls.shortcuts import assign_perm
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 # Configure logging to see debug messages
 logging.basicConfig(level=logging.DEBUG)
@@ -720,9 +721,8 @@ class StructuralAnnotationOptimizerTests(TestCase):
         self.assertTrue(can_read)
         self.assertFalse(any([can_create, can_update, can_delete, can_comment]))
 
-        # Structural-write break-glass: a superuser CAN write a structural
-        # annotation even on a private doc it otherwise cannot read for write,
-        # via ``Annotation.objects.user_can``. A non-superuser cannot.
+        # Structural-write break-glass: a superuser who can READ the document may
+        # write its structural annotations. READ gives a non-superuser nothing more.
         from opencontractserver.types.enums import PermissionTypes
 
         label = AnnotationLabel.objects.create(text="StructLabel", creator=self.owner)
@@ -733,15 +733,15 @@ class StructuralAnnotationOptimizerTests(TestCase):
             structural=True,
             is_public=False,
         )
-        # Superuser retains structural-write break-glass.
-        self.assertTrue(
-            Annotation.objects.user_can(
-                self.superuser, structural_anno, PermissionTypes.UPDATE
+
+        def may_write(user) -> bool:
+            row = Annotation.objects.get(pk=structural_anno.pk)
+            return Annotation.objects.user_can(user, row, PermissionTypes.UPDATE)
+
+        self.assertFalse(may_write(self.superuser))
+        for user in (self.superuser, self.outsider):
+            set_permissions_for_obj_to_user(
+                user, self.private_doc, [PermissionTypes.READ]
             )
-        )
-        # A non-superuser (the outsider) cannot write a structural annotation.
-        self.assertFalse(
-            Annotation.objects.user_can(
-                self.outsider, structural_anno, PermissionTypes.UPDATE
-            )
-        )
+        self.assertTrue(may_write(self.superuser))
+        self.assertFalse(may_write(self.outsider))

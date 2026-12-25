@@ -273,6 +273,24 @@ class MessageTests(TestCase, PostingCase):
         answer.refresh_from_db()
         self.assertEqual(answer.content, "Rent is 12")
 
+    def test_the_author_of_a_deleted_message_is_told_so(self):
+        """Also in a thread of someone else. To others it does not exist."""
+        mine = ChatMessage.objects.create(
+            conversation=self.thread,
+            msg_type="HUMAN",
+            content="Rent is 11",
+            creator=self.member,
+            deleted_at=timezone.now(),
+        )
+        message = to_global_id("MessageType", mine.pk)
+        answers = {
+            user: execute_as(user, EDIT, id=message, text="Rent is 13")["updateMessage"]
+            for user in (self.member, self.outsider)
+        }
+        self.assertFalse(any(answer["ok"] for answer in answers.values()))
+        self.assertIn("deleted", answers[self.member]["message"])
+        self.assertNotIn("deleted", answers[self.outsider]["message"])
+
     def test_nobody_edits_in_a_locked_or_deleted_thread(self):
         admin = User.objects.create_superuser(username="post-admin")
         message = to_global_id("MessageType", self.first.pk)

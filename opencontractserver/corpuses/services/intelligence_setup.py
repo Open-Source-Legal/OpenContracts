@@ -542,9 +542,8 @@ class CorpusIntelligenceSetupService(BaseService):
                     is_new=True,
                 )
 
-            elif not all(
-                cls.user_has(extract, user, permission, request=request)
-                for permission in (PermissionTypes.READ, PermissionTypes.UPDATE)
+            elif not cls.user_has(
+                extract, user, PermissionTypes.UPDATE, request=request
             ):
                 return
 

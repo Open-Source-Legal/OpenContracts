@@ -45,7 +45,9 @@ def label_sets(user, action):
     if action in FOLLOWS_CORPUS:
         corpuses = authorized_rows(Corpus, user, action)
         through_corpus = Q(corpus__in=corpuses, corpus__label_set=F("pk"))
-        allowed |= through_corpus & fence(LabelSet, user, action)
+        for needed in dict.fromkeys((action, PermissionTypes.READ)):
+            through_corpus &= fence(LabelSet, user, needed)
+        allowed |= through_corpus
     return allowed
 
 
@@ -59,7 +61,10 @@ def can_access_label_set(user, label_set, action, **options):
         action in FOLLOWS_CORPUS
         and label_set.corpus is not None
         and label_set.corpus.label_set_id == label_set.pk
-        and not walled(user, label_set, action, request=options.get("request"))
+        and not any(
+            walled(user, label_set, needed, request=options.get("request"))
+            for needed in (action, PermissionTypes.READ)
+        )
         and label_set.corpus.user_can(user, action, **options)
     )
 

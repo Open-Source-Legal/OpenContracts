@@ -154,6 +154,7 @@ class ResolveMyPermissionsCoverageTestCase(TestCase):
 
     def test_unprojected_annotation_uses_live_parent_permissions(self):
         doc = Document.objects.create(creator=self.owner, title="Shared document")
+        doc, _, _ = self.corpus.add_document(document=doc, user=self.owner)
         row = Annotation.objects.create(
             document=doc, corpus=self.corpus, creator=self.owner
         )

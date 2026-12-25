@@ -264,7 +264,13 @@ class RelationshipMutationPermissionTestCase(TestCase):
             structural=True,
         )
 
-        # Superuser can write the structural relationship even with no grants.
+        # Nobody changes what they cannot read, superusers included.
+        self.assertFalse(structural_rel.user_can(superuser, PermissionTypes.UPDATE))
+        self.assertFalse(structural_rel.user_can(superuser, PermissionTypes.DELETE))
+
+        # READ is all they need. For anyone else it would not be enough.
+        for source in (self.doc, self.corpus):
+            set_permissions_for_obj_to_user(superuser, source, [PermissionTypes.READ])
         self.assertTrue(structural_rel.user_can(superuser, PermissionTypes.UPDATE))
         self.assertTrue(structural_rel.user_can(superuser, PermissionTypes.DELETE))
 

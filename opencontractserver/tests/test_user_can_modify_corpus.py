@@ -46,7 +46,7 @@ class UserCanModifyCorpusTests(TestCase):
 
         # Grant ``editor`` explicit guardian UPDATE on the corpus.
         set_permissions_for_obj_to_user(
-            self.editor, self.corpus, [PermissionTypes.UPDATE]
+            self.editor, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
 
         # Grant a group UPDATE on the corpus, and put group_member in it.
@@ -54,6 +54,7 @@ class UserCanModifyCorpusTests(TestCase):
         # test to internal grant code paths.
         self.update_group = Group.objects.create(name="corpus-editors")
         self.group_member.groups.add(self.update_group)
+        assign_perm("read_corpus", self.update_group, self.corpus)
         assign_perm("update_corpus", self.update_group, self.corpus)
 
     def test_superuser_computed_like_normal_user(self) -> None:
@@ -74,7 +75,7 @@ class UserCanModifyCorpusTests(TestCase):
 
         # Explicit guardian UPDATE grant → can modify, like any normal user.
         set_permissions_for_obj_to_user(
-            self.superuser, self.corpus, [PermissionTypes.UPDATE]
+            self.superuser, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
         self.assertTrue(self.corpus.user_can(self.superuser, PermissionTypes.UPDATE))
 

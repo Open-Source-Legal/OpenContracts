@@ -1067,7 +1067,7 @@ class MutationInvalidationTestCase(TestCase):
         set_permissions_for_obj_to_user(
             self.target,
             self.corpus,
-            [PermissionTypes.UPDATE],
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
             request=request,
         )
 
@@ -1087,7 +1087,7 @@ class MutationInvalidationTestCase(TestCase):
 
         # Grant without a request — Tier 2 not touched, Tier 1 scrubbed.
         set_permissions_for_obj_to_user(
-            self.target, self.corpus, [PermissionTypes.UPDATE]
+            self.target, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
 
         # Re-check reflects the new state for the target user even on the

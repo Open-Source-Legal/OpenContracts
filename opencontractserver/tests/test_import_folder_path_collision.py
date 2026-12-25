@@ -264,7 +264,7 @@ class TestImportOverDocumentsTheUserCannotUpdate(FolderImportTestBase):
     def test_editable_document_is_still_versioned_by_a_collaborator(self):
         shared, _, _ = self._import(b"AAA", self.folder_a)
         set_permissions_for_obj_to_user(
-            self.collaborator, shared, [PermissionTypes.UPDATE]
+            self.collaborator, shared, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
 
         second, status, _ = self._import(b"BBB", self.folder_a, user=self.collaborator)

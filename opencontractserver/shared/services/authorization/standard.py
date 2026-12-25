@@ -66,6 +66,7 @@ def _without_grants(user, action):
 def authorized(model, user, action, *, include_groups=True):
     """Match creator or explicit grants for one action. Only READ can be public.
 
+    Nobody changes what they cannot read, so any other action takes READ as well.
     A public corpus also shows its label set (see ``labels``).
     An ethical wall overrides all of them (see ``ethical_walls.fence``).
     """
@@ -78,6 +79,8 @@ def authorized(model, user, action, *, include_groups=True):
         shown = shown_by_public_corpus(model, user)
         if shown is not None:
             allowed |= shown
+    else:
+        allowed &= readable(model, user, include_groups=include_groups)
     return allowed & ethical_walls.fence(model, user, action)
 
 
@@ -119,8 +122,9 @@ def can_access(
     if user is None:
         return False
     # A wall beats the public flag, authorship and every grant.
-    if ethical_walls.walled(user, instance, permission, request=request):
-        return False
+    for needed in dict.fromkeys((permission, P.READ)):
+        if ethical_walls.walled(user, instance, needed, request=request):
+            return False
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:
         return True
@@ -131,10 +135,8 @@ def can_access(
         and getattr(instance, "creator_id", None) == user.id
     ):
         return True
-    if permission in (P.READ, P.CRUD, P.ALL) and not public:
-        public = is_shown_by_public_corpus(user, instance)
-        if permission == P.READ and public:
-            return True
+    if permission == P.READ and is_shown_by_public_corpus(user, instance):
+        return True
     if not signed_in:
         return False
 
@@ -149,9 +151,10 @@ def can_access(
             user, instance, include_group_permissions=include_group_permissions
         )
     granted = from_codenames(names, instance._meta.model_name)
-    if public:
-        granted.add(P.READ)
-    return allows(granted, permission)
+    readable = public or P.READ in granted
+    if permission == P.READ or not allows(granted | {P.READ}, permission):
+        return permission == P.READ and readable
+    return readable or is_shown_by_public_corpus(user, instance)
 
 
 def is_locked_by_other(user, instance):

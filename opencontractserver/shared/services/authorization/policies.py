@@ -30,7 +30,8 @@ class Policy(NamedTuple):
     rule: str
     # (rows, user) -> the rows the user may read.
     rows: Callable[..., Any]
-    # (user, row, action, **options) -> whether the user may do it.
+    # (user, row, action, **options) -> whether the user may do it. Any other action
+    # than READ also takes READ. ``can`` below asks for that.
     can: Callable[..., bool]
     # Fields that lead to what the row belongs to, for explanations.
     parents: tuple[str, ...] = ()
@@ -63,7 +64,7 @@ def _nobody(user, row, action, **options):
 
 
 def _whoever_reads_it(user, row, action, **options):
-    return _is_listed(user, row)
+    return True
 
 
 def _corpus_decides(user, row, action, **options):
@@ -81,8 +82,7 @@ def _agent_change(user, agent, action, **options):
 
 
 def _poster_change(user, poster, action, **options):
-    """Whoever made it, and site administrators, while they can read the corpus."""
-    return (is_creator(user, poster) or site_admin(user)) and _is_listed(user, poster)
+    return is_creator(user, poster) or site_admin(user)
 
 
 def _badge_change(user, badge, action, **options):
@@ -349,7 +349,7 @@ POLICIES: dict[str, Policy] = {
     "research.researchreport": Policy(
         "Its creator alone, for as long as they can read everything it quotes.",
         discovery.personal_reports,
-        _whoever_reads_it,
+        _listed_or(_whoever_reads_it),
         parents=("corpus",),
     ),
     "users.user": Policy(
@@ -381,14 +381,25 @@ def visible(rows, user):
 
 
 def can(user, row, action, *, include_group_permissions=True, request=None) -> bool:
-    """Whether ``user`` may do ``action`` to ``row``. An unknown user may do nothing."""
+    """Whether ``user`` may do ``action`` to ``row``. An unknown user may do nothing.
+
+    Nobody changes what they cannot read. A policy says who may change a row, and
+    the row may have closed since, with its corpus or its document.
+    """
+    policy = policy_for(type(row))
     actor = resolve_user_for_user_can(user)
     if actor is None:
         return False
-    return policy_for(type(row)).can(
-        actor,
-        row,
-        action,
-        include_group_permissions=include_group_permissions,
-        request=request,
+    wanted = [action]
+    if action != P.READ and policy.can is not can_access:  # That one asks for READ.
+        wanted.append(P.READ)
+    return all(
+        policy.can(
+            actor,
+            row,
+            needed,
+            include_group_permissions=include_group_permissions,
+            request=request,
+        )
+        for needed in wanted
     )

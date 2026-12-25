@@ -5,7 +5,7 @@ from django.db.models import Q
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .roles import is_creator
-from .standard import authorized, authorized_rows, can_access, readable, readable_rows
+from .standard import authorized_rows, can_access, readable, readable_rows
 
 
 def visible_analyses_for(user, action=P.READ):
@@ -60,9 +60,7 @@ def editable_fieldsets(user):
     """Extraction schemas that ``user`` may change. A corpus manages its metadata schema."""
     from opencontractserver.extracts.models import Fieldset
 
-    return readable_rows(Fieldset, user).filter(
-        authorized(Fieldset, user, P.UPDATE), corpus__isnull=True
-    )
+    return authorized_rows(Fieldset, user, P.UPDATE).filter(corpus__isnull=True)
 
 
 def columns(rows, user):

@@ -485,15 +485,13 @@ def create_relationships_from_parsed(
     from opencontractserver.shared.services.authorization.annotations import (
         creation_paths,
     )
-    from opencontractserver.shared.services.authorization.standard import authorized
+    from opencontractserver.shared.services.authorization.standard import (
+        authorized_rows,
+    )
 
     endpoint_ids = set(
         creation_paths(user, corpus.pk)
-        .filter(
-            document__in=Document.objects.filter(
-                authorized(Document, user, PermissionTypes.CREATE)
-            )
-        )
+        .filter(document__in=authorized_rows(Document, user, PermissionTypes.CREATE))
         .values_list("document_id", flat=True)
     )
 

@@ -341,7 +341,6 @@ class DocumentService:
         from opencontractserver.shared.db_utils import without_tree_walk
         from opencontractserver.shared.services.authorization.standard import (
             authorized,
-            readable,
         )
 
         asked = {int(pk) for pk in document_ids}
@@ -358,7 +357,6 @@ class DocumentService:
             rows = Document.objects.filter(
                 ~Exists(DocumentPath.objects.filter(document_id=OuterRef("pk"))),
                 Q(user_lock__isnull=True) | Q(user_lock_id=user.pk),
-                readable(Document, user),
                 authorized(Document, user, PermissionTypes.DELETE),
                 pk__in=asked | made_from.keys(),
             )

@@ -209,6 +209,25 @@ class LabelChangeTests(TestCase):
         many = execute_as(self.owner, DELETE_MANY, ids=[None])
         self.assertFalse(many["deleteMultipleAnnotationLabels"]["ok"])
 
+    def test_a_right_to_change_without_reading_opens_no_label(self):
+        """Neither on the corpus whose rows carry the label nor on the document."""
+        other = Corpus.objects.create(title="Hidden", creator=self.owner)
+        document = other.add_document(
+            document=Document.objects.create(title="Hidden", creator=self.owner),
+            user=self.owner,
+        )[0]
+        for change, right in ((self.rename, P.UPDATE), (self.delete, P.DELETE)):
+            for held in ([right], [P.READ, right]):
+                label = AnnotationLabel.objects.create(text="L", creator=self.uploader)
+                row = self.annotate(label, self.owner, corpus=other, document=document)
+                for parent in (other, document):
+                    grant(self.uploader, parent, held)
+                with self.subTest(change=change.__name__, held=held):
+                    ok = P.READ in held
+                    self.assertEqual(change(self.uploader, label)["ok"], ok)
+                    if not ok:
+                        self.assertKept(label, row)
+
     def test_bulk_delete_is_all_or_nothing(self):
         free = AnnotationLabel.objects.create(text="Free", creator=self.uploader)
         result = LabelService.delete_labels(self.uploader, [free.pk, self.label.pk])
