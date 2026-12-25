@@ -271,6 +271,11 @@ def iter_jobs_and_tools():
             yield path
 
 
+def iter_production_modules():
+    yield from (GRAPHQL_DIR.parent).rglob("*.py")
+    yield from _server_modules()
+
+
 def _server_modules():
     root = GRAPHQL_DIR.parents[1] / "opencontractserver"
     for path in root.rglob("*.py"):
@@ -311,7 +316,7 @@ _IDS: frozenset[str] = frozenset({"pk", "id"})
 
 
 def inline_authorization(source: str):
-    """Find direct permission APIs, grant tables, and inline role checks.
+    """Find direct permission APIs, grant tables, and comparisons with the creator.
 
     Inspect references, including callbacks supplied to sync_to_async. Creator
     presence checks and data filters are not necessarily authorization.
@@ -324,8 +329,6 @@ def inline_authorization(source: str):
                 names.append(node.module)
         elif isinstance(node, ast.Attribute):
             names = [node.attr]
-            if node.attr == "is_superuser":
-                yield node.lineno, node.attr
         elif isinstance(node, ast.Name):
             names = [node.id]
         elif (
@@ -336,7 +339,7 @@ def inline_authorization(source: str):
             names = []
             if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
                 name = node.args[1].value
-                if name == "is_superuser" or name in FORBIDDEN_NAMES:
+                if name in FORBIDDEN_NAMES:
                     yield node.lineno, name
         else:
             continue
@@ -360,6 +363,21 @@ def inline_authorization(source: str):
                 for value in ast.walk(side)
             ):
                 yield node.lineno, "creator comparison"
+
+
+def superuser_checks(source: str):
+    """Yield the lines that read ``is_superuser``, on a user or in a query."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute):
+            names = [node.attr]
+        elif isinstance(node, ast.Call):
+            names = [(keyword.arg or "").split("__")[-1] for keyword in node.keywords]
+            if _called(node) == "getattr":
+                names += [str(getattr(value, "value", "")) for value in node.args[1:2]]
+        else:
+            continue
+        if "is_superuser" in names:
+            yield node.lineno
 
 
 def _is_the_author(value: ast.AST) -> bool:

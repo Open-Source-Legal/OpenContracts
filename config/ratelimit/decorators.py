@@ -17,6 +17,7 @@ import time
 from collections.abc import MutableMapping
 from typing import Any, Callable
 
+from channels.db import database_sync_to_async
 from django.conf import settings
 from django.http import HttpResponse
 from graphql import GraphQLError
@@ -308,7 +309,7 @@ async def check_ws_rate_limit(
             f"Unknown rate limit category {operation_type!r}. "
             f"Valid categories: {', '.join(sorted(valid))}"
         )
-    rate = get_tier_adjusted_rate(user, base_rate)
+    rate = await database_sync_to_async(get_tier_adjusted_rate)(user, base_rate)
 
     grp = f"ws:{group_suffix or operation_type}"
 

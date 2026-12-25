@@ -221,6 +221,14 @@ in review:
   `opencontractserver/tests/permissioning/test_tool_target_ids.py` lists the parameters
   it does not know.
 
+### One function says who administers the installation (tests only)
+
+Code that decides about access asks
+`opencontractserver/shared/services/authorization/roles.py::site_admin`. It does not read
+`is_superuser`, on a user or in a query, so that the role can later be held in another way.
+`READS_THE_FLAG` in `opencontractserver/tests/architecture/test_authorization_consumers.py`
+lists the modules that hand out the role or pick an account for seeds.
+
 ### Also enforced (tests only)
 
 Each of these files in `opencontractserver/tests/architecture/` explains its rule:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 
@@ -56,8 +57,7 @@ class WorkerAccountService(BaseService):
 
         qs = WorkerAccount.objects.select_related("creator").order_by("-created")
 
-        is_superuser = bool(getattr(user, "is_superuser", False))
-        if not is_superuser:
+        if not site_admin(user):
             qs = qs.filter(is_active=True)
         else:
             if is_active is not None:
@@ -93,7 +93,7 @@ class WorkerAccountService(BaseService):
         """
         from opencontractserver.worker_uploads.models import WorkerAccount
 
-        if not getattr(user, "is_superuser", False):
+        if not site_admin(user):
             return ServiceResult.failure(cls._SUPERUSER_ONLY_MSG)
 
         try:
@@ -129,7 +129,7 @@ class WorkerAccountService(BaseService):
         """
         from opencontractserver.worker_uploads.models import WorkerAccount
 
-        if not getattr(user, "is_superuser", False):
+        if not site_admin(user):
             return ServiceResult.failure(cls._SUPERUSER_ONLY_MSG)
 
         try:

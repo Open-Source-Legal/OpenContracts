@@ -55,7 +55,10 @@ from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
-from opencontractserver.shared.services.authorization.roles import is_creator
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    site_admin,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.tasks import (
@@ -1647,7 +1650,7 @@ def list_chunked_sessions_for_admin(
         ADMIN_INGESTION_MAX_PAGE_SIZE,
     )
 
-    if not getattr(user, "is_superuser", False):
+    if not site_admin(user):
         return ServiceResult.failure("Superuser privileges required.")
 
     qs = (

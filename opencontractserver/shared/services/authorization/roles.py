@@ -4,7 +4,12 @@ from .ethical_walls import fence
 
 
 def site_admin(user) -> bool:
-    """Global settings, workers, categories and badges. Never a data READ bypass."""
+    """Whether ``user`` runs this installation. Never a data READ bypass.
+
+    Covers global settings and automation, workers, categories and badges,
+    moderation, and the repair of what a parser got wrong. The one place that says
+    who holds the role, so a query cannot ask for it: fetch the rows and ask here.
+    """
     return bool(getattr(user, "is_superuser", False))
 
 

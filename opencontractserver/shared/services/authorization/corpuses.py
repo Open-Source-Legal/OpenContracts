@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from opencontractserver.types.enums import PermissionTypes
 
 from . import _MALFORMED_KEY, ethical_walls, log_denial
+from .roles import site_admin
 
 PUBLICATION_BLOCKED = (
     "Cannot publish this corpus. Remove or copy documents shared with another "
@@ -316,7 +317,7 @@ def can_view_moderators(user, corpus):
     return bool(
         getattr(user, "is_authenticated", False)
         and (
-            user.is_superuser
+            site_admin(user)
             or corpus.creator_id == user.pk
             or corpus.moderators.filter(user=user).exists()
         )
