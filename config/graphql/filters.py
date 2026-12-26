@@ -79,9 +79,8 @@ class AnalyzerFilter(django_filters.FilterSet):
             int(from_global_id(value)[1])
             for value in list(filter(lambda raw_id: len(raw_id) > 0, value.split(",")))
         ]
-        return queryset.filter(
-            analysis__in=_visible(self, Analysis).filter(pk__in=analysis_pks)
-        )
+        analyses = _visible(self, Analysis).filter(pk__in=analysis_pks)
+        return queryset.filter(pk__in=analyses.values("analyzer_id"))
 
     def filter_by_host_gremlin_engine(
         self, queryset: QuerySet, name: str, value: Any

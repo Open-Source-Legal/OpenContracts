@@ -128,6 +128,51 @@ class MyPermissionsTests(BulkCheckCase):
                 self.assertFalse([r for r in rights["1"] if r.startswith("update")])
                 self.assertTrue([r for r in rights["2"] if r.startswith("update")])
 
+    def test_nor_does_a_list_without_pages(self):
+        for number in range(1, self.PAGE):
+            Note.objects.create(
+                title=f"More {number}",
+                document=self.documents[1],
+                corpus=self.corpus,
+                creator=self.owner,
+            )
+
+        def ask(query, **variables):
+            for _ in range(2):
+                user = User.objects.get(pk=self.owner.pk)
+                with CaptureQueriesContext(connection) as queries:
+                    data = execute_as(user, query, **variables)
+            (found,) = data.values()
+            rows = found["allNotes"] if "allNotes" in found else found
+            return [row["myPermissions"] for row in rows], len(queries)
+
+        found = """
+          query ($limit: Int) {
+            %s(textSearch: "%s", limit: $limit) { myPermissions }
+          }
+        """
+        notes = """
+          query ($id: ID!, $corpus: ID!) {
+            document(id: $id, corpusId: $corpus) { allNotes { myPermissions } }
+          }
+        """
+        corpus = to_global_id("CorpusType", self.corpus.pk)
+        short, long = (
+            {"id": to_global_id("DocumentType", d.pk), "corpus": corpus}
+            for d in self.documents[:2]
+        )
+        for query, one, all_of_them in (
+            (found % ("discoverDocuments", "D"), {"limit": 1}, {"limit": 25}),
+            (found % ("discoverAnnotations", "A"), {"limit": 1}, {"limit": 25}),
+            (notes, short, long),
+        ):
+            with self.subTest(query=query.split()[4]):
+                few, small = ask(query, **one)
+                many, large = ask(query, **all_of_them)
+                self.assertEqual((len(few), len(many)), (1, self.PAGE))
+                self.assertEqual(few, many[:1])
+                self.assertLessEqual(large, small)
+
     def test_each_row_has_the_rights_of_its_own_document(self):
         nodes, _ = self.ask(ANNOTATIONS, self.editor, self.PAGE)
         rights = {node["rawText"]: set(node["myPermissions"]) for node in nodes}

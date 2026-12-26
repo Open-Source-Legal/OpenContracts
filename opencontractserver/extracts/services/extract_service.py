@@ -166,8 +166,10 @@ class ExtractService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        return cls.filter_visible(Document, user).filter(
-            id__in=extract.documents.values("id")
+        return (
+            cls.filter_visible(Document, user)
+            .filter(id__in=extract.documents.values("id"))
+            .order_by("pk")
         )
 
     @classmethod

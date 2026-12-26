@@ -6,6 +6,7 @@
 from django.contrib.auth.models import AnonymousUser
 
 from config.graphql.core.relay import resolve_connection_from_iterable
+from opencontractserver.analyzer.models import Analysis
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.conversations.models import (
     Conversation,
@@ -19,8 +20,10 @@ from opencontractserver.shared.services.authorization.discussions import (
 )
 from opencontractserver.shared.services.authorization.policies import POLICIES, visible
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning import test_policies
 from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
 
 
 def multiplying_joins(rows) -> list[str]:
@@ -46,6 +49,25 @@ class ListsWithoutDuplicatesTests(test_policies.PolicyCase):
     def test_the_guard_notices_such_a_join(self):
         shared = Conversation.objects.filter(chat_messages__creator=self.owner)
         self.assertEqual(multiplying_joins(shared), ["conversations_chatmessage"])
+
+    def test_an_analyzer_that_ran_several_times_is_found_once(self):
+        first = self.rows["analyzer.analysis"]
+        runs = [first] + [
+            Analysis.objects.create(
+                analyzer=first.analyzer,
+                analyzed_corpus=self.corpus,
+                creator=self.owner,
+            )
+            for _ in range(2)
+        ]
+        query = """
+            query ($runs: String) {
+                analyzers(usedInAnalysisIds: $runs) { totalCount edges { node { id } } }
+            }
+        """
+        ids = ",".join(to_global_id("AnalysisType", run.pk) for run in runs)
+        found = execute_as(self.owner, query, runs=ids)["analyzers"]
+        self.assertEqual((found["totalCount"], len(found["edges"])), (1, 1))
 
     def test_moderation_history_with_several_moderators(self):
         thread = Conversation.objects.create(

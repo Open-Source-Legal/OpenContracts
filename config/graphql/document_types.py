@@ -41,6 +41,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
+from config.graphql.core.pages import as_page
 from config.graphql.core.relay import (
     Node,
     make_connection_types,
@@ -447,16 +448,10 @@ def _resolve_DocumentType_all_notes(root, info, corpus_id: str | None = None):
     # Start with a base queryset of all Notes the user can see (service layer).
     base_qs = BaseService.filter_visible(Note, user)
 
-    if corpus_id is None:
-        corpus_pk = None
-        return base_qs.filter(document=root)
-
-    else:
-        corpus_pk = from_global_id(corpus_id)[1]
-        # Then intersect with this Document's related notes, filtering by the given corpus_id
-        # This ensures we only query notes that are both visible to the user and belong to
-        # this specific Document (through the related manager self.notes).
-        return base_qs.filter(document=root, corpus_id=corpus_pk)
+    notes = base_qs.filter(document=root)
+    if corpus_id is not None:
+        notes = notes.filter(corpus_id=from_global_id(corpus_id)[1])
+    return as_page(notes)
 
 
 def _resolve_DocumentType_current_summary_version(root, info, corpus_id):

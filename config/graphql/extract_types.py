@@ -37,7 +37,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
-from config.graphql.core.pages import answer_for_page
+from config.graphql.core.pages import answer_for_page, as_page
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
@@ -589,7 +589,7 @@ def _resolve_ExtractType_full_document_list(root, info):
     # Bulk visibility filter (no per-document N+1); superusers are computed
     # like a normal user (scoped admin access, 2026-05) — no all-documents
     # branch. Routed through the service per CLAUDE.md rule 7.
-    return list(ExtractService.get_visible_documents(root, info.context.user))
+    return as_page(ExtractService.get_visible_documents(root, info.context.user))
 
 
 def _resolve_ExtractType_document_count(root, info):
