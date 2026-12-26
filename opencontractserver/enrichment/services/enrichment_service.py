@@ -997,8 +997,8 @@ class EnrichmentService:
         authority — issue surfaced on the S-1 demo). So resolution is scoped to
         the corpus's *audience floor*: anonymous for a public corpus (only
         public authorities may link), the corpus creator otherwise. It is never
-        whoever runs the pass: the stored link names the authority corpus, and
-        everyone who can read the citing corpus sees it.
+        whoever runs the pass. Another reader who cannot open the authority does
+        not get its address (``CorpusReferenceService.open_links``).
 
         The pass is bidirectional:
 
@@ -1034,9 +1034,9 @@ class EnrichmentService:
             key = ref.canonical_key
             if key and key not in target_cache:
                 target_cache[key] = find_authority_target(key, audience)
-        # A target can be filed in several corpuses, so the link points into one
-        # that the audience can open (#1996). A target that only hidden corpuses
-        # hold stays unresolved, because the link would name one of them.
+        # The link points into a corpus that the audience can open (#1996). A target
+        # that only hidden corpuses hold stays unresolved, because the link would
+        # name one of them.
         corpus_by_target = DocumentAddressService.corpuses_leading_to(
             audience, [t for t in target_cache.values() if t is not None]
         )

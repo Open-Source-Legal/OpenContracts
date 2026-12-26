@@ -737,7 +737,10 @@ class PublicContextTests(TransactionTestCase):
             trigger="add_document",
             task_instructions="Describe the document",
             agent_config=agent_with(
-                self.user, "update_document_description", "get_document_description"
+                self.user,
+                "update_document_description",
+                "duplicate_annotations",
+                "get_document_description",
             ),
         )
         seen: dict = {}

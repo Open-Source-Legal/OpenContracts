@@ -29,6 +29,7 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
     RunScope,
     claim_agent_job,
     runnable_tools,
+    tools_needing_approval,
 )
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.text_stream import PacedText
@@ -615,13 +616,10 @@ def _unattended_tools(
     On a ``public`` document or corpus nothing runs that needs approval. The agent
     leaves such tools out as well: here, so that its instructions don't offer them.
     """
-    from opencontractserver.llms.tools.tool_registry import TOOLS_REQUIRING_APPROVAL
-
-    refused = TOOLS_REQUIRING_APPROVAL if public else frozenset()
+    runnable = runnable_tools(action, names)
+    refused = tools_needing_approval(runnable) if public else set()
     usable = [
-        name
-        for name in runnable_tools(action, names)
-        if scope.allows_tool(name) and name not in refused
+        name for name in runnable if scope.allows_tool(name) and name not in refused
     ]
     left_out = sorted(set(names) - set(usable))
     if left_out:

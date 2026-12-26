@@ -113,6 +113,13 @@ const oddballJob: EnrichmentAnalysisRow = {
   },
 };
 
+/** The viewer cannot read the analyzer, so its name is withheld. */
+const privateAnalyzerJob: EnrichmentAnalysisRow = {
+  ...queuedJob,
+  id: "QW5hbHlzaXNUeXBlOjEx",
+  analyzer: null,
+};
+
 /** Long crawl: 10:00:00 → 10:02:07 = 127s → "2m 7s" (multi-minute format). */
 const longCrawl: EnrichmentAnalysisRow = {
   id: "QW5hbHlzaXNUeXBlOjEw",
@@ -225,6 +232,19 @@ test.describe("EnrichmentJobList", () => {
     // crawl completed in 12s.
     await expect(list).toContainText("12s");
 
+    await component.unmount();
+  });
+
+  test("labels a job whose analyzer the viewer cannot read", async ({
+    mount,
+    page,
+  }) => {
+    const component = await mount(
+      <EnrichmentJobListWrapper jobs={[privateAnalyzerJob]} />
+    );
+    await expect(
+      page.locator('[data-testid="enrichment-job-row"]')
+    ).toContainText("Private analyzer", { timeout: 10000 });
     await component.unmount();
   });
 

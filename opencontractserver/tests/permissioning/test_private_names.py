@@ -6,6 +6,7 @@ from unittest.mock import patch
 from django.apps import apps
 from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
@@ -27,6 +28,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment import constants as enrichment
+from opencontractserver.enrichment.services import CorpusReferenceService
 from opencontractserver.enrichment.services.enrichment_service import EnrichmentService
 from opencontractserver.llms.tools.core_tools import create_markdown_link
 from opencontractserver.llms.tools.moderation_tools import (
@@ -254,6 +256,65 @@ class PrivateCorpusNameTests(NamesTestCase):
         self.assertIsNone(reference.target_corpus_id)
         self.assertIsNone(reference.source_annotation.link_url)
 
+    def test_a_stored_link_is_shown_to_those_who_can_open_it(self):
+        """It is stored for the owner. Not every reader can open the authority."""
+        grant(self.colleague, self.corpus, [P.READ])
+        mention = self.cite().source_annotation
+        plain = Annotation.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            creator=self.owner,
+            link_url="/d/typed/by-hand",
+            page=1,
+        )
+        authority = self.authority(self.owner)
+        EnrichmentService().link_external_references(
+            corpus_id=self.corpus.pk, creator_id=self.owner.pk
+        )
+        mention.refresh_from_db()
+        self.assertIn(authority.slug, mention.link_url)
+
+        query = """
+            query ($corpus: ID!) {
+                corpus(id: $corpus) {
+                    documents { edges { node {
+                        allAnnotations(corpusId: $corpus) { id linkUrl }
+                    } } }
+                }
+            }
+        """
+
+        def shown(user):
+            with CaptureQueriesContext(connection) as queries:
+                data = execute_as(user, query, corpus=self.gid(self.corpus))
+            asked = [q for q in queries if "corpusreference" in q["sql"]]
+            self.assertEqual(len(asked), 1, "one query for all links of a document")
+            (document,) = data["corpus"]["documents"]["edges"]
+            rows = document["node"]["allAnnotations"]
+            return {row["id"]: row["linkUrl"] for row in rows}
+
+        def exported(user):
+            annotations = Annotation.objects.filter(document=self.document)
+            return CorpusReferenceService.open_links(annotations, user)
+
+        everything = {mention.pk: mention.link_url, plain.pk: plain.link_url}
+        for user, step, links in (
+            (self.owner, "wrote it", everything),
+            (self.colleague, "reads the citing corpus", {plain.pk: plain.link_url}),
+            (self.colleague, "reads the authority too", everything),
+        ):
+            if step == "reads the authority too":
+                grant(self.colleague, authority, [P.READ])
+            with self.subTest(step, user=user.slug):
+                self.assertEqual(exported(user), links)
+                self.assertEqual(
+                    shown(user),
+                    {
+                        to_global_id("AnnotationType", pk): links.get(pk)
+                        for pk in everything
+                    },
+                )
+
     def test_a_finished_analysis_names_only_a_corpus_its_creator_can_read(self):
         analysis = Analysis.objects.create(
             analyzer=Analyzer.objects.create(
@@ -314,9 +375,9 @@ class PrivateCorpusNameTests(NamesTestCase):
                     execute_as(
                         self.colleague, save, id=to_global_id("MessageType", message.pk)
                     )
-                    if saved.called:
-                        content = saved.call_args.kwargs["content"]
-                        self.assertEqual("Matter" in content, readable)
+                    saved.assert_called_once()
+                    content = saved.call_args.kwargs["content"]
+                    self.assertEqual("Matter" in content, readable)
                 saved.reset_mock()
                 grant(self.colleague, self.corpus, [])
 

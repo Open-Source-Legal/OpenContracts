@@ -16,6 +16,7 @@ import { LoadingState, ErrorMessage } from "../../widgets/feedback";
 import {
   formatDateTime,
   formatElapsedSeconds,
+  PRIVATE_ANALYZER_NAME,
 } from "../../../utils/formatters";
 
 // ---------------------------------------------------------------------------
@@ -262,7 +263,7 @@ export const EnrichmentJobList: React.FC<EnrichmentJobListProps> = ({
                 <Table.Body>
                   {sorted.map((job) => {
                     const taskName = job.analyzer?.taskName ?? "";
-                    const label = jobLabel(taskName);
+                    const label = jobLabel(taskName) || PRIVATE_ANALYZER_NAME;
                     const elapsed = elapsedLabel(
                       job.analysisStarted,
                       job.analysisCompleted
