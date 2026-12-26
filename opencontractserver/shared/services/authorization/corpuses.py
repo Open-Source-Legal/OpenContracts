@@ -144,17 +144,25 @@ def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
     )
 
 
+def _allowed(user, row, action, request, attempt=True):
+    """A check that leaves a record of a refusal, as lookups do.
+
+    ``attempt=False`` only asks, for instance to show or hide a button.
+    """
+    allowed = row.user_can(user, action, request=request)
+    if attempt and not allowed:
+        log_denial(user, row, action)
+    return allowed
+
+
 def can_read_contents(user, corpus, *, request=None):
     """List or view folders, files and their history."""
-    return corpus.user_can(user, PermissionTypes.READ, request=request)
+    return _allowed(user, corpus, PermissionTypes.READ, request)
 
 
 def can_change_contents(user, corpus, *, request=None):
     """Add, move, rename or restore a folder or file."""
-    allowed = corpus.user_can(user, PermissionTypes.UPDATE, request=request)
-    if not allowed:
-        log_denial(user, corpus, PermissionTypes.UPDATE)
-    return allowed
+    return _allowed(user, corpus, PermissionTypes.UPDATE, request)
 
 
 def document_record_error(user, corpus_id, document_id, action, *, request=None):
@@ -178,13 +186,12 @@ def document_record_error(user, corpus_id, document_id, action, *, request=None)
     if not found:
         return "Document not found or not accessible"
     corpus = Corpus.objects.get(pk=corpus_id)
-    if not corpus.user_can(user, action, request=request):
-        log_denial(user, corpus, action)
+    if not _allowed(user, corpus, action, request):
         return f"You don't have {action.value} permission on this corpus"
     return ""
 
 
-def can_replace_document(user, path, *, request=None):
+def can_replace_document(user, path, *, request=None, attempt=True):
     """Put a new version at ``path``: by upload, or by restoring an earlier one.
 
     Changing the corpus is checked separately, by ``can_change_contents``. The
@@ -193,11 +200,13 @@ def can_replace_document(user, path, *, request=None):
     An ethical wall stops both.
     """
     document, update = path.document, PermissionTypes.UPDATE
-    return document.user_can(user, update, request=request) or (
+    if (
         user.is_authenticated
         and version_tree_owner_id(document) == user.pk
         and not ethical_walls.walled(user, document, update, request=request)
-    )
+    ):
+        return True
+    return _allowed(user, document, update, request, attempt)
 
 
 def version_tree_owner_id(document):
@@ -225,11 +234,11 @@ def has_labels_of_its_own(corpus):
     return label_set.corpus_id == corpus.pk and not others.exists()
 
 
-def can_extend_labels(user, corpus, *, request=None):
+def can_extend_labels(user, corpus, *, request=None, attempt=True):
     """Adding to the label set edits the set. A corpus that has yet to get one is edited."""
     label_set = corpus.label_set
     target = corpus if label_set is None or label_set.is_default else label_set
-    return target.user_can(user, PermissionTypes.UPDATE, request=request)
+    return _allowed(user, target, PermissionTypes.UPDATE, request, attempt)
 
 
 def can_ensure_label(user, corpus, text, kind, *, request=None):
@@ -301,7 +310,7 @@ def annotated_import_target(user, corpus_id, data):
 
 def can_delete_contents(user, corpus, *, request=None):
     """Delete folders or files, including permanent deletion and emptying trash."""
-    return corpus.user_can(user, PermissionTypes.DELETE, request=request)
+    return _allowed(user, corpus, PermissionTypes.DELETE, request)
 
 
 def can_view_moderators(user, corpus):
