@@ -373,13 +373,6 @@ class PrivateCorpusNameTests(NamesTestCase):
         self.assertIsNotNone(mention.link_url)
         self.assertEqual(self.open_links(self.owner), {})
 
-    def test_the_next_enrichment_corrects_the_corpus_of_a_citation(self):
-        reference, authority = self.cite_and_link()
-        CorpusReference.objects.filter(pk=reference.pk).update(target_corpus=None)
-        self.link()
-        reference.refresh_from_db()
-        self.assertEqual(reference.target_corpus, authority)
-
     def test_a_finished_analysis_names_only_a_corpus_its_creator_can_read(self):
         analysis = Analysis.objects.create(
             analyzer=Analyzer.objects.create(

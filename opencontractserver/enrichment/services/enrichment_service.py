@@ -1054,7 +1054,6 @@ class EnrichmentService:
                 if (
                     ref.target_document is None
                     or ref.target_document.version_tree_id != target.version_tree_id
-                    or ref.target_corpus_id != target_corpus.pk
                     or ref.resolution_status != C.STATUS_RESOLVED
                 ):
                     ref.target_document = target
