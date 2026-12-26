@@ -118,7 +118,7 @@ docker compose -f production.yml up
    - **Annotations & Relationships**: NO individual permissions - inherited from document + corpus
    - **Documents & Corpuses**: Direct object-level permissions via Django Walls (the `django-walls` package, import name `walls`; the first-party replacement for django-guardian — see `docs/permissioning/django_walls.md`)
    - **Analyses & Extracts**: Hybrid model (own permissions + corpus permissions + document filtering)
-   - **Reading inside a corpus**: corpus READ covers every current, non-deleted document in that corpus and the annotations on it — `READ = corpus READ AND (live member OR document READ)`. Outside a corpus (standalone views, direct links) a document needs its own grant. The guide is canonical on this.
+   - **Reading inside a corpus**: corpus READ covers every current, non-deleted document in that corpus (`DocumentPath.objects.live()` / `shared/QuerySets.py::is_live`; never spell the two flags out) and the annotations on it — `READ = corpus READ AND (live member OR document READ)`. Outside a corpus (standalone views, direct links) a document needs its own grant. The guide is canonical on this.
    - **Writing**: `MIN(document_permission, corpus_permission)`. Reading a document through its corpus never supplies a write grant.
    - **Structural items are ALWAYS read-only** except for superusers
    - **Ethical walls** (`docs/permissioning/ethical_walls.md`) take access away and override every rule above — creator, public flag, grants. Off unless `WALLS_ENFORCE_WALLS` is set. They are applied inside `standard.authorized` / `standard.can_access`; a rule that lets someone in for another reason must apply the wall itself or it will leak walled matters. Where corpus READ stands in for document READ, start from `shared/services/authorization/corpuses.py::covered_paths` (never `active_paths`); for "the user wrote it" / "moderates it" rules add `ethical_walls.py::scope_fence`. Models that are about a matter but keep rights of their own are listed in `ethical_walls.py::_ABOUT_A_MATTER`.
@@ -127,7 +127,7 @@ docker compose -f production.yml up
 
 3. **Permission-annotation fields** (`myPermissions`, `isPublished`, `objectSharedWith`):
    - Resolved by `config/graphql/core/permissions.py` (port of the graphene-era `AnnotatePermissionsForReadMixin`); most GraphQL types expose them
-   - Requires model to have object-permission tables (`{model}userobjectpermission_set`)
+   - `myPermissions` says what the viewer may do, whatever it rests on (`BaseService.rights`); sharing and publishing appear only on models with grant tables (`policies.py::takes_grants`)
    - What access checks remember for a request lives in `opencontractserver/shared/request_memo.py` (`tests/architecture/test_request_memos.py`). Keep the user in the key. `forget_memos` empties it when rights change. Only object grants are kept elsewhere: `utils/permission_optimizer.py` notices their changes itself
    - Notifications use simple ownership model and DON'T expose these fields
 

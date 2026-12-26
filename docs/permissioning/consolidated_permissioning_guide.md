@@ -62,10 +62,11 @@ logged, and neither are refusals inside some services, so a missing line proves 
 | PUBLISH | `publish_…` | Stored, but nothing checks it |
 | CRUD, ALL | | All of CREATE, READ, UPDATE, DELETE; or all actions |
 
-GraphQL returns the stored names in `myPermissions`. The frontend turns them into
-`CAN_…` values (`frontend/src/utils/transform.tsx::getPermissions`). For most objects
-the field lists stored grants and the public flag, without what follows from a corpus.
-Use it to show or hide a control, never to decide access.
+GraphQL returns these names in `myPermissions`: what the viewer may do, whatever it
+rests on, worked out once for a whole page
+(`config/graphql/core/permissions.py::resolve_my_permissions`). The frontend turns them
+into `CAN_…` values (`frontend/src/utils/transform.tsx::getPermissions`). Use them to
+show or hide a control, never to decide access.
 
 ## Documents and corpuses
 
