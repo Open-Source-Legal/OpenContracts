@@ -1284,7 +1284,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             corpus=self, is_current=True, is_deleted=False
         ).values_list("document_id", flat=True)
 
-        qs = Document.objects.filter(id__in=active_doc_ids).distinct()
+        qs = Document.objects.filter(id__in=active_doc_ids)
         if not include_caml:
             qs = qs.exclude(file_type=MARKDOWN_MIME_TYPE)
         return qs

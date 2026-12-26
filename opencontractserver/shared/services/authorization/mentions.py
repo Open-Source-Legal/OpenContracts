@@ -27,7 +27,7 @@ def mentionable_corpuses(user):
     if user.is_anonymous:
         return Corpus.objects.none()
     allowed = Q(creator=user) | Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
-    return Corpus.objects.filter(allowed, ethical_walls.fence(Corpus, user)).distinct()
+    return Corpus.objects.filter(allowed, ethical_walls.fence(Corpus, user))
 
 
 def mentionable_documents(user):
@@ -55,4 +55,4 @@ def mentionable_documents(user):
         allowed,
         ethical_walls.fence(Document, user),
         memory_for_corpus__isnull=True,
-    ).distinct()
+    )

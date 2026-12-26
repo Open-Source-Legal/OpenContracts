@@ -165,6 +165,12 @@ def moderators(rows, user):
     )
 
 
+def _appointed_to(user):
+    from opencontractserver.conversations.models import CorpusModerator
+
+    return CorpusModerator.objects.filter(user=user).values("corpus_id")
+
+
 def moderation_actions(rows, user):
     """Read by whoever moderates the conversation, for everything done in it.
 
@@ -172,24 +178,20 @@ def moderation_actions(rows, user):
     """
     from django.db.models import Q
 
-    from opencontractserver.conversations.models import (
-        ConversationTypeChoices,
-        CorpusModerator,
-    )
+    from opencontractserver.conversations.models import ConversationTypeChoices
 
     if not getattr(user, "is_authenticated", False):
         return rows.none()
     rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
     if site_admin(user):
         return rows
-    appointed = CorpusModerator.objects.filter(user=user).values("corpus_id")
     return rows.filter(
         Q(conversation__creator=user)
         | Q(conversation__conversation_type=ConversationTypeChoices.THREAD)
         & (
             Q(conversation__chat_with_corpus__creator=user)
             | Q(conversation__chat_with_document__creator=user)
-            | Q(conversation__chat_with_corpus__in=appointed)
+            | Q(conversation__chat_with_corpus__in=_appointed_to(user))
         )
     )
 
@@ -205,6 +207,6 @@ def moderation_history(rows, user):
         return rows
     return rows.filter(
         Q(conversation__chat_with_corpus__creator=user)
-        | Q(conversation__chat_with_corpus__moderators__user=user),
+        | Q(conversation__chat_with_corpus__in=_appointed_to(user)),
         conversation__conversation_type=ConversationTypeChoices.THREAD,
-    ).distinct()
+    )

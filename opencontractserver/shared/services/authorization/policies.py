@@ -7,6 +7,10 @@ in ``POLICIES``, and one without is refused. Those listed as ``STANDARD`` follow
 or belong to something else, which then has a say.
 
 An ethical wall overrides all of them (see ``ethical_walls``).
+
+A rule returns every row once: it looks other tables up with subqueries and never
+joins a relation to many rows. So it needs no ``distinct()``, which would sort all
+rows that the user can read before the first page.
 """
 
 from collections.abc import Callable
@@ -43,7 +47,7 @@ class Policy(NamedTuple):
 
 
 def _standard_rows(rows, user):
-    return rows.filter(readable(rows.model, user)).distinct()
+    return rows.filter(readable(rows.model, user))
 
 
 def _is_listed(user, row) -> bool:
@@ -184,7 +188,7 @@ POLICIES: dict[str, Policy] = {
         "Its own rights. One that was made for a corpus, and is in use there, also "
         "follows that corpus for READ and UPDATE. A public corpus shows its label "
         "set to everyone.",
-        lambda rows, user: rows.filter(labels.label_sets(user, P.READ)).distinct(),
+        lambda rows, user: rows.filter(labels.label_sets(user, P.READ)),
         labels.can_access_label_set,
         parents=("corpus",),
         own_rights=True,
@@ -192,7 +196,7 @@ POLICIES: dict[str, Policy] = {
     "annotations.note": Policy(
         f"{_INHERITED} Its author keeps every right to it. Grants on the note "
         "itself do not count.",
-        lambda rows, user: rows.filter(annotations.readable_notes(user)).distinct(),
+        lambda rows, user: rows.filter(annotations.readable_notes(user)),
         annotations.can_access_note,
         parents=("document", "corpus"),
         own_rights=True,
@@ -265,7 +269,7 @@ POLICIES: dict[str, Policy] = {
     ),
     # The corpus directory survives a failing grant lookup: it then shows less.
     "corpuses.corpus": STANDARD._replace(
-        rows=lambda rows, user: rows.filter(readable_tree(rows.model, user)).distinct()
+        rows=lambda rows, user: rows.filter(readable_tree(rows.model, user))
     ),
     "corpuses.corpusaction": Policy(
         "Its own rights, and READ also needs the corpus.",
@@ -325,7 +329,7 @@ POLICIES: dict[str, Policy] = {
         "Read with its schema, or, for a metadata field, with the corpus. In an "
         "extraction schema its own rights open it as well. It changes with the schema "
         "or the corpus. Only its author deletes a column of an extraction schema.",
-        lambda rows, user: sources.columns(rows, user).distinct(),
+        sources.columns,
         _listed_or(sources.can_change_column),
         parents=("fieldset",),
         own_rights=True,
@@ -347,16 +351,14 @@ POLICIES: dict[str, Policy] = {
     ),
     "extracts.fieldset": Policy(
         "Its own rights, and READ on a metadata schema also needs its corpus.",
-        lambda rows, user: sources.fieldsets(rows, user).distinct(),
+        sources.fieldsets,
         _listed_or(can_access),
         parents=("corpus",),
         own_rights=True,
     ),
     "feedback.userfeedback": Policy(
         "Its own rights, and whoever can read the annotation can read it.",
-        lambda rows, user: rows.filter(
-            annotations.readable_feedback(rows.model, user)
-        ).distinct(),
+        lambda rows, user: rows.filter(annotations.readable_feedback(rows.model, user)),
         _listed_or(can_access),
         parents=("commented_annotation",),
         own_rights=True,

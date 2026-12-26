@@ -72,7 +72,7 @@ def active_agents(rows, user):
     visible = Q(scope="GLOBAL")
     if getattr(user, "is_authenticated", False):
         visible |= Q(scope="CORPUS", corpus__in=readable_rows(Corpus, user))
-    return rows.filter(visible, is_active=True).distinct()
+    return rows.filter(visible, is_active=True)
 
 
 def agent_results(rows, user):
@@ -109,7 +109,7 @@ def agent_results(rows, user):
         | Q(document__in=readable_rows(Document, user)),
         about_thread,
         corpus_action__corpus__in=readable_rows(Corpus, user),
-    ).distinct()
+    )
 
 
 def parts_of_a_corpus(rows, user):
@@ -167,7 +167,7 @@ def profiles(user, corpus_id=None, include_self=True):
     if corpus_id:
         scope = contributors([corpus_id])
         rows = rows.filter(scope | own if include_self else scope)
-    return rows.distinct()
+    return rows
 
 
 def reputations(rows, user):

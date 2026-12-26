@@ -892,7 +892,11 @@ class UserCanPrefetchFastPathTest(TestCase):
         permission-id-to-name map plus a third for group perms).
         """
         # Materialize the queryset (includes the prefetches).
-        docs = list(Document.objects.visible_to_user(self.viewer, lightweight=True))
+        docs = list(
+            Document.objects.visible_to_user(self.viewer, lightweight=True).order_by(
+                "pk"
+            )
+        )
         self.assertEqual(len(docs), 5)
 
         # ZERO queries for READ checks across all rows: every lookup is
@@ -942,7 +946,11 @@ class UserCanPrefetchFastPathTest(TestCase):
             get_users_permissions_for_obj,
         )
 
-        docs = list(Document.objects.visible_to_user(self.viewer, lightweight=True))
+        docs = list(
+            Document.objects.visible_to_user(self.viewer, lightweight=True).order_by(
+                "pk"
+            )
+        )
         # Reach into the suffixed attribute name to pin the partial-prefetch
         # contract: this is the lowest-cost way to exercise "user perms cached,
         # group perms not" without inventing a separate manager. Coupled to

@@ -439,6 +439,15 @@ def is_loaded(queryset: QuerySet) -> bool:
     return queryset._result_cache is not None
 
 
+def _lacks_order(iterable: Any) -> bool:
+    return (
+        isinstance(iterable, QuerySet)
+        and not iterable.ordered
+        and not is_loaded(iterable)
+        and not iterable.query.is_sliced
+    )
+
+
 def resolve_connection_from_iterable(
     iterable: Any,
     args: dict[str, Any],
@@ -502,6 +511,10 @@ def resolve_connection_from_iterable(
         if last < 0:
             raise ValueError("Argument 'last' must be a non-negative integer.")
         start_offset = max(start_offset, end_offset - last)
+
+    if _lacks_order(iterable):
+        # Pages of an unordered query can repeat or skip rows.
+        iterable = iterable.order_by("pk")
 
     window = iterable[slice_start:][
         start_offset - slice_start : end_offset - slice_start
