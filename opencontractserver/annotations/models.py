@@ -1933,7 +1933,7 @@ class NoteRevision(django.db.models.Model):
 
     created = django.db.models.DateTimeField(default=timezone.now, db_index=True)
 
-    objects = PermissionManager()  # type: ignore[misc]
+    objects = PermissionManager()
 
     class Meta:
         unique_together = ("note", "version")
@@ -2206,7 +2206,7 @@ class AuthorityNamespace(django.db.models.Model):
     created = django.db.models.DateTimeField(auto_now_add=True)
     modified = django.db.models.DateTimeField(auto_now=True)
 
-    objects = PermissionManager()  # type: ignore[misc]
+    objects = PermissionManager()
 
     class Meta:
         indexes = [
@@ -2301,7 +2301,7 @@ class AuthorityFrontier(django.db.models.Model):
     created = django.db.models.DateTimeField(auto_now_add=True)
     modified = django.db.models.DateTimeField(auto_now=True)
 
-    objects = PermissionManager()  # type: ignore[misc]
+    objects = PermissionManager()
 
     class Meta:
         indexes = [
@@ -2369,7 +2369,7 @@ class AuthorityKeyEquivalence(django.db.models.Model):
     created = django.db.models.DateTimeField(auto_now_add=True)
     modified = django.db.models.DateTimeField(auto_now=True)
 
-    objects = PermissionManager()  # type: ignore[misc]
+    objects = PermissionManager()
 
     class Meta:
         constraints = [

@@ -313,6 +313,7 @@ class WhatIsRecordedTests(GrantAuditCase):
             user=self.owner,
         )
         folder, _ = FolderCRUDService.create_folder(self.owner, self.corpus, "Drafts")
+        assert folder is not None
         partner, corpus = self.partner, self.corpus
         set_permissions_for_obj_to_user(partner, corpus, [P.READ, P.UPDATE])
         set_permissions_for_obj_to_user(partner, document, [P.READ])

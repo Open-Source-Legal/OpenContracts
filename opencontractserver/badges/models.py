@@ -214,7 +214,7 @@ class UserBadge(models.Model):
         help_text="For corpus-specific badges, the context in which it was awarded",
     )
 
-    objects = PermissionManager()  # type: ignore[misc]
+    objects = PermissionManager()
 
     class Meta:
         ordering = ["-awarded_at"]

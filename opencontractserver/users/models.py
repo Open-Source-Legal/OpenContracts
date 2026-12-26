@@ -499,7 +499,7 @@ class Assignment(django.db.models.Model):
     )
     modified = django.db.models.DateTimeField(default=timezone.now, blank=True)
 
-    objects = PermissionManager()  # type: ignore[misc]
+    objects = PermissionManager()
 
     class Meta:
         permissions = (

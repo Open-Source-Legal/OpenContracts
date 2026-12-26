@@ -1064,7 +1064,7 @@ class DocumentSummaryRevision(django.db.models.Model):
     checksum_full = django.db.models.CharField(max_length=64, blank=True)
     created = django.db.models.DateTimeField(default=timezone.now, db_index=True)
 
-    objects = PermissionManager()  # type: ignore[misc]
+    objects = PermissionManager()
 
     class Meta:
         unique_together = ("document", "corpus", "version")

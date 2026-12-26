@@ -150,7 +150,7 @@ class Notification(models.Model):
         help_text="Additional context data for the notification (e.g., vote type, badge info)",
     )
 
-    objects = PermissionManager()  # type: ignore[misc]
+    objects = PermissionManager()
 
     class Meta:
         ordering = ["-created_at"]
