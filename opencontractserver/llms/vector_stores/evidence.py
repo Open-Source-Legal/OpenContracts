@@ -73,10 +73,8 @@ def structural_copies(
     if corpora:
         bound = {set_id for set_id, corpus_id in keys if corpus_id is not None}
         paths = (
-            DocumentPath.objects.filter(
+            DocumentPath.objects.live(
                 corpus_id__in=corpora,
-                is_deleted=False,
-                is_current=True,
                 document__in=documents.filter(structural_annotation_set_id__in=bound),
             )
             .order_by("document__slug", "document_id", "pk")

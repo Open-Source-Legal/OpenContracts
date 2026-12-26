@@ -44,6 +44,7 @@ from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.services.corpus_reference_service import (
     CorpusReferenceService,
 )
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services.base import BaseService
 
 Endpoint = tuple[str, Any]  # ("doc", pk) | ("key", canonical_key)
@@ -101,9 +102,8 @@ class GovernanceGraphService:
         authority_source_rows = list(
             BaseService.filter_visible(Document, user, request=request)
             .filter(
+                is_live("path_records__"),
                 path_records__corpus_id=corpus_pk,
-                path_records__is_current=True,
-                path_records__is_deleted=False,
                 custom_meta__canonical_key__isnull=False,
             )
             .values_list("id", "custom_meta")
@@ -141,9 +141,8 @@ class GovernanceGraphService:
         visible_target_rows = list(
             BaseService.filter_visible(Document, user, request=request)
             .filter(
+                is_live("path_records__"),
                 custom_meta__canonical_key__in=authority_target_keys,
-                path_records__is_current=True,
-                path_records__is_deleted=False,
             )
             .values_list("id", "custom_meta")
             .distinct()
@@ -158,10 +157,8 @@ class GovernanceGraphService:
 
         target_path_corpora: dict[int, set[int]] = defaultdict(set)
         if target_key_by_document:
-            for target_document_id, target_corpus_id in DocumentPath.objects.filter(
-                document_id__in=target_key_by_document,
-                is_current=True,
-                is_deleted=False,
+            for target_document_id, target_corpus_id in DocumentPath.objects.live(
+                document_id__in=target_key_by_document
             ).values_list("document_id", "corpus_id"):
                 target_path_corpora[target_document_id].add(target_corpus_id)
 

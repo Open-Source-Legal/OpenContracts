@@ -589,9 +589,9 @@ class CorpusService(BaseService):
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.documents.models import DocumentPath
 
-        document_ids = DocumentPath.objects.filter(
-            corpus=corpus, is_current=True, is_deleted=False
-        ).values_list("document_id", flat=True)
+        document_ids = DocumentPath.objects.live(corpus=corpus).values_list(
+            "document_id", flat=True
+        )
         return Annotation.objects.filter(
             Q(document_id__in=document_ids)
             | Q(structural=True, structural_set__documents__in=document_ids)

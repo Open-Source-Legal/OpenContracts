@@ -90,11 +90,8 @@ class DocumentAddressService(BaseService):
         Left out are documents whose slug means another document in that corpus.
         """
         slugs = {document.pk: str(document.slug) for document in documents}
-        rows = DocumentPath.objects.filter(
-            document_id__in=slugs,
-            corpus__in=cls.filter_visible(Corpus, user),
-            is_current=True,
-            is_deleted=False,
+        rows = DocumentPath.objects.live(
+            document_id__in=slugs, corpus__in=cls.filter_visible(Corpus, user)
         )
         found: dict[int, Corpus] = {}
         for row in rows.select_related("corpus__creator").order_by("pk"):

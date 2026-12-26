@@ -179,11 +179,8 @@ class BaseParser(PipelineComponentBase, ABC):
 
             # Check if document is ALREADY in this corpus via DocumentPath
             # (e.g., created by import_content in process_documents_zip)
-            existing_path = DocumentPath.objects.filter(
-                document=document,
-                corpus=corpus_obj,
-                is_current=True,
-                is_deleted=False,
+            existing_path = DocumentPath.objects.live(
+                document=document, corpus=corpus_obj
             ).first()
 
             if existing_path:

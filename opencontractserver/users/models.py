@@ -794,10 +794,7 @@ class SystemStats(django.db.models.Model):
         return {
             "user_count": get_user_model().objects.filter(is_active=True).count(),
             "document_count": (
-                DocumentPath.objects.filter(is_deleted=False, is_current=True)
-                .values("document_id")
-                .distinct()
-                .count()
+                DocumentPath.objects.live().values("document_id").distinct().count()
             ),
             "corpus_count": Corpus.objects.count(),
             "annotation_count": Annotation.objects.filter(structural=False).count(),

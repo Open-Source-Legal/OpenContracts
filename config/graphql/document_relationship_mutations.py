@@ -209,11 +209,8 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
             from opencontractserver.documents.models import DocumentPath
 
             docs_in_corpus = set(
-                DocumentPath.objects.filter(
-                    corpus_id=corpus_pk,
-                    document_id__in=[source_doc_pk, target_doc_pk],
-                    is_current=True,
-                    is_deleted=False,
+                DocumentPath.objects.live(
+                    corpus_id=corpus_pk, document_id__in=[source_doc_pk, target_doc_pk]
                 ).values_list("document_id", flat=True)
             )
 

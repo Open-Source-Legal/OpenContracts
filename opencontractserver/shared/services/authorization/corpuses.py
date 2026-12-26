@@ -2,6 +2,7 @@
 
 from django.core.exceptions import ValidationError
 
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.types.enums import PermissionTypes
 
 from . import _MALFORMED_KEY, ethical_walls, log_denial
@@ -18,9 +19,7 @@ def active_paths(corpus_id):
     from opencontractserver.documents.models import DocumentPath
 
     lookup = "corpus_id__in" if isinstance(corpus_id, set) else "corpus_id"
-    return DocumentPath.objects.filter(
-        **{lookup: corpus_id}, is_current=True, is_deleted=False
-    )
+    return DocumentPath.objects.live(**{lookup: corpus_id})
 
 
 def covered_paths(user, corpus_id):
@@ -61,9 +60,7 @@ def filed_documents(rows, user):
 
     from .standard import readable_rows
 
-    covered = Q(is_current=True, is_deleted=False) & ethical_walls.scope_fence(
-        user, document="document"
-    )
+    covered = is_live() & ethical_walls.scope_fence(user, document="document")
     return rows.filter(
         covered | Q(document__in=readable_rows(Document, user)),
         corpus__in=readable_rows(Corpus, user),
@@ -85,12 +82,7 @@ def check_publication(corpus, *, lock=False):
             .values_list("pk", flat=True)
         )
     if (
-        DocumentPath.objects.filter(
-            document_id__in=ids,
-            corpus__is_public=False,
-            is_current=True,
-            is_deleted=False,
-        )
+        DocumentPath.objects.live(document_id__in=ids, corpus__is_public=False)
         .exclude(corpus_id=corpus.pk)
         .exclude(corpus__creator_id=corpus.creator_id)
         .exists()

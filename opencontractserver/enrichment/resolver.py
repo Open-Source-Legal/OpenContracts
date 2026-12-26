@@ -53,11 +53,8 @@ def document_identity_candidates(documents, corpus=None) -> dict[int, list[str]]
         from opencontractserver.documents.models import DocumentPath
 
         for doc_id, path, external_id in (
-            DocumentPath.objects.filter(
-                corpus=corpus,
-                document_id__in=[doc.id for doc in documents],
-                is_current=True,
-                is_deleted=False,
+            DocumentPath.objects.live(
+                corpus=corpus, document_id__in=[doc.id for doc in documents]
             )
             .order_by("document_id", "path")
             .values_list("document_id", "path", "external_id")

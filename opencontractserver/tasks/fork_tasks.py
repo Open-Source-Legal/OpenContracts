@@ -255,8 +255,8 @@ def fork_corpus(
             # original document it was forked from.  This mirrors the
             # provenance that ``corpus.add_document`` used to set on the
             # in-process fork path.
-            source_paths = DocumentPath.objects.filter(
-                corpus_id=source_pk, is_current=True, is_deleted=False
+            source_paths = DocumentPath.objects.live(
+                corpus_id=source_pk
             ).select_related("document")
             source_by_hash: dict[str, Document] = {
                 p.document.pdf_file_hash: p.document
@@ -298,9 +298,9 @@ def fork_corpus(
             # must not be deleted.
             orphaned_blob_paths: list[str] = []
 
-            for dp in DocumentPath.objects.filter(
-                corpus=new_corpus, is_current=True, is_deleted=False
-            ).select_related("document"):
+            for dp in DocumentPath.objects.live(corpus=new_corpus).select_related(
+                "document"
+            ):
                 doc = dp.document
                 doc_updates: list[str] = []
 

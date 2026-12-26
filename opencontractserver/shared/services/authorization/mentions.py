@@ -37,7 +37,7 @@ def mentionable_documents(user):
     if user.is_anonymous:
         return Document.objects.none()
 
-    paths = DocumentPath.objects.filter(is_current=True, is_deleted=False)
+    paths = DocumentPath.objects.live()
 
     def in_corpuses(corpuses):
         return Q(pk__in=paths.filter(corpus__in=corpuses).values("document_id"))

@@ -217,12 +217,7 @@ class FolderDocumentService(BaseService):
         with transaction.atomic():
             current = (
                 DocumentPath.objects.select_for_update(of=("self",))
-                .filter(
-                    document=document,
-                    corpus=corpus,
-                    is_current=True,
-                    is_deleted=False,
-                )
+                .live(document=document, corpus=corpus)
                 .first()
             )
 
@@ -377,12 +372,7 @@ class FolderDocumentService(BaseService):
             current = (
                 DocumentPath.objects.select_for_update(of=("self",))
                 .select_related("folder")
-                .filter(
-                    document=document,
-                    corpus=corpus,
-                    is_current=True,
-                    is_deleted=False,
-                )
+                .live(document=document, corpus=corpus)
                 .first()
             )
 
@@ -691,12 +681,7 @@ class FolderDocumentService(BaseService):
         # ``-created`` makes the choice deterministic (newest active path wins).
         path = (
             DocumentPath.objects.select_related("folder")
-            .filter(
-                document=document,
-                corpus=corpus,
-                is_current=True,
-                is_deleted=False,
-            )
+            .live(document=document, corpus=corpus)
             .order_by("-created")
             .first()
         )

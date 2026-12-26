@@ -3071,11 +3071,8 @@ def _get_queryset_DocumentPathType(queryset, info):
         Document, info.context.user, request=info.context
     ).values("id")
 
-    return queryset.filter(
-        corpus_id__in=visible_corpus_ids,
-        document_id__in=visible_document_ids,
-        is_current=True,
-        is_deleted=False,
+    return queryset.live(
+        corpus_id__in=visible_corpus_ids, document_id__in=visible_document_ids
     )
 
 

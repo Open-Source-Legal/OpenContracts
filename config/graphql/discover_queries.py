@@ -457,10 +457,8 @@ def _resolve_Query_discover_corpuses(
         .order_by()
         .values_list("id", flat=True)[: fetch_k * DISCOVER_CORPUS_CONTENT_OVERSAMPLE]
     )
-    corpus_ids_from_docs = DocumentPath.objects.filter(
-        document_id__in=list(matching_doc_ids),
-        is_current=True,
-        is_deleted=False,
+    corpus_ids_from_docs = DocumentPath.objects.live(
+        document_id__in=list(matching_doc_ids)
     ).values_list("corpus_id", flat=True)
     corpus_ids_from_annots = (
         BaseService.filter_visible(Annotation, user, request=info.context)

@@ -790,11 +790,8 @@ class DocumentFilter(django_filters.FilterSet):
         # Scope the path lookup to ``folder.corpus_id`` so the subquery is
         # self-contained and not implicitly reliant on ``in_corpus`` having
         # already filtered the queryset.
-        doc_ids = DocumentPath.objects.filter(
-            folder__in=folder.get_descendant_folders(),
-            corpus_id=folder.corpus_id,
-            is_current=True,
-            is_deleted=False,
+        doc_ids = DocumentPath.objects.live(
+            folder__in=folder.get_descendant_folders(), corpus_id=folder.corpus_id
         ).values_list("document_id", flat=True)
         return queryset.filter(id__in=doc_ids)
 

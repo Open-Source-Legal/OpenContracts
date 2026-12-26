@@ -622,10 +622,8 @@ def build_existing_corpus_path_map(
         return {}
 
     path_map: dict[str, Document] = {}
-    for doc_path in DocumentPath.objects.filter(
+    for doc_path in DocumentPath.objects.live(
         corpus=corpus,
-        is_current=True,
-        is_deleted=False,
         document_id__in=accessible_doc_ids,
     ).select_related("document"):
         path_map[doc_path.path] = doc_path.document

@@ -22,7 +22,7 @@ from opencontractserver.shared.fields import NullableJSONField
 from opencontractserver.shared.Managers import DocumentManager
 from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
-from opencontractserver.shared.QuerySets import PermissionedTreeQuerySet
+from opencontractserver.shared.QuerySets import DocumentPathQuerySet
 from opencontractserver.shared.slug_utils import generate_unique_slug, sanitize_slug
 from opencontractserver.shared.utils import calc_oc_file_path
 from opencontractserver.utils.logging import is_sensitive_key
@@ -697,11 +697,9 @@ class DocumentRelationship(BaseOCModel):
 
         # Both documents must be in the corpus via DocumentPath
         if self.source_document_id and self.target_document_id and self.corpus_id:
-            docs_in_corpus = DocumentPath.objects.filter(
+            docs_in_corpus = DocumentPath.objects.live(
                 corpus_id=self.corpus_id,
                 document_id__in=[self.source_document_id, self.target_document_id],
-                is_current=True,
-                is_deleted=False,
             ).count()
 
             if docs_in_corpus != 2:
@@ -906,7 +904,7 @@ class DocumentPath(TreeNode, BaseOCModel):
     )
 
     # TreeNode provides: parent (previous state), tree_depth, tree_path, tree_ordering
-    objects = PermissionedTreeQuerySet.as_manager()  # type: ignore[misc]
+    objects = DocumentPathQuerySet.as_manager()  # type: ignore[misc]
 
     class Meta:
         constraints = [

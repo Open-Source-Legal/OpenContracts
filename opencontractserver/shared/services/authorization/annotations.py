@@ -7,6 +7,7 @@ from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, Whe
 
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.request_memo import deciding, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -502,9 +503,8 @@ def attached_corpus_annotations(user, corpus_id):
             document__in=readable_rows(Document, user),
         ),
         source_visible(user),
+        is_live("document__path_records__"),
         document__path_records__corpus_id=corpus_id,
-        document__path_records__is_current=True,
-        document__path_records__is_deleted=False,
     )
 
 

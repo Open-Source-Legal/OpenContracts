@@ -88,11 +88,7 @@ def _corpus_count_subqueries(user=None) -> tuple[Any, Any]:
     from opencontractserver.documents.models import DocumentPath
 
     document_count_sq = (
-        DocumentPath.objects.filter(
-            corpus_id=OuterRef("id"),
-            is_current=True,
-            is_deleted=False,
-        )
+        DocumentPath.objects.live(corpus_id=OuterRef("id"))
         # Shared with ``Corpus.document_count()`` so the list and detail views
         # cannot disagree about the same number.
         .exclude(CAML_ARTICLE_DOCUMENT_PATH_Q)
