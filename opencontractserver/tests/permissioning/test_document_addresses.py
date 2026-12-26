@@ -235,15 +235,37 @@ class SharedSlugTests(TestCase):
         )
         self.assertIsNone(self.linked_by(self.alice, "/d/bob/lease"))
 
+    def test_a_reader_of_the_corpus_opens_the_version_that_is_filed_now(self):
+        """Links from citations name the version. An earlier one takes READ on it."""
+        document = self.documents[self.bob]
+        Document.objects.filter(pk=document.pk).update(is_public=False)
+        Corpus.objects.filter(pk=self.corpuses[self.bob].pk).update(is_public=False)
+        set_permissions_for_obj_to_user(self.alice, self.corpuses[self.bob], [P.READ])
+
+        def opened(user, version):
+            return DocumentAddressService.resolve(
+                user, "bob", "lease", "deals", version
+            )
+
+        self.assertEqual(opened(self.alice, 1), document)
+        self.assertIsNone(opened(self.alice, 2))
+        self.assertIsNone(opened(self.reader, 1))
+        document.path_records.update(is_current=False)
+        self.assertIsNone(opened(self.alice, 1))
+        set_permissions_for_obj_to_user(self.alice, document, [P.READ])
+        self.assertEqual(opened(self.alice, 1), document)
+
     @override_settings(WALLS_ENFORCE_WALLS=True)
     def test_a_wall_hides_the_document_at_every_address(self):
         document = self.documents[self.alice]
         barriers.screen("Conflict", [self.bob], [document])
         for user, expected in ((self.alice, document), (self.bob, None)):
-            for corpus in (None, "deals"):
-                with self.subTest(user=user.slug, corpus=corpus):
+            for corpus, version in ((None, None), ("deals", None), ("deals", 1)):
+                with self.subTest(user=user.slug, corpus=corpus, version=version):
                     self.assertEqual(
-                        DocumentAddressService.resolve(user, "alice", "lease", corpus),
+                        DocumentAddressService.resolve(
+                            user, "alice", "lease", corpus, version
+                        ),
                         expected,
                     )
 

@@ -18,6 +18,7 @@ from collections import Counter
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
@@ -1077,18 +1078,20 @@ class EnrichmentService:
 
         # One query instead of O(N) row-by-row saves (corpora carry
         # hundreds-to-thousands of law references at demo scale).
-        if promoted or demoted:
-            CorpusReference.objects.bulk_update(
-                promoted + demoted,
-                [
-                    "target_document",
-                    "target_corpus",
-                    "target_annotation",
-                    "resolution_status",
-                    "modified",
-                ],
-            )
-        restamped = self._restamp_mention_links(corpus)
+        # Together with the links: who may see a link is decided by its citation.
+        with transaction.atomic():
+            if promoted or demoted:
+                CorpusReference.objects.bulk_update(
+                    promoted + demoted,
+                    [
+                        "target_document",
+                        "target_corpus",
+                        "target_annotation",
+                        "resolution_status",
+                        "modified",
+                    ],
+                )
+            restamped = self._restamp_mention_links(corpus)
         return {
             "corpus_id": corpus.id,
             "law_references_linked": len(promoted),

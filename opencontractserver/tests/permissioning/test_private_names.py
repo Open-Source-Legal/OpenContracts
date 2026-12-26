@@ -26,7 +26,7 @@ from opencontractserver.conversations.models import (
     CorpusModerator,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.enrichment import constants as enrichment
 from opencontractserver.enrichment.services import CorpusReferenceService
 from opencontractserver.enrichment.services.enrichment_service import EnrichmentService
@@ -256,10 +256,27 @@ class PrivateCorpusNameTests(NamesTestCase):
         self.assertIsNone(reference.target_corpus_id)
         self.assertIsNone(reference.source_annotation.link_url)
 
+    def cite_and_link(self):
+        """The citation, and the corpus of the law that it leads the owner to."""
+        reference = self.cite()
+        authority = self.authority(self.owner)
+        self.link()
+        reference = CorpusReference.objects.get(pk=reference.pk)
+        self.assertIn(authority.slug, reference.source_annotation.link_url or "")
+        return reference, authority
+
+    def link(self):
+        EnrichmentService().link_external_references(
+            corpus_id=self.corpus.pk, creator_id=self.owner.pk
+        )
+
+    def open_links(self, user):
+        annotations = Annotation.objects.filter(document=self.document)
+        return CorpusReferenceService.open_links(annotations, user)
+
     def test_a_stored_link_is_shown_to_those_who_can_open_it(self):
         """It is stored for the owner. Not every reader can open the authority."""
         grant(self.colleague, self.corpus, [P.READ])
-        mention = self.cite().source_annotation
         plain = Annotation.objects.create(
             document=self.document,
             corpus=self.corpus,
@@ -267,12 +284,8 @@ class PrivateCorpusNameTests(NamesTestCase):
             link_url="/d/typed/by-hand",
             page=1,
         )
-        authority = self.authority(self.owner)
-        EnrichmentService().link_external_references(
-            corpus_id=self.corpus.pk, creator_id=self.owner.pk
-        )
-        mention.refresh_from_db()
-        self.assertIn(authority.slug, mention.link_url)
+        reference, authority = self.cite_and_link()
+        mention = reference.source_annotation
 
         query = """
             query ($corpus: ID!) {
@@ -293,10 +306,6 @@ class PrivateCorpusNameTests(NamesTestCase):
             rows = document["node"]["allAnnotations"]
             return {row["id"]: row["linkUrl"] for row in rows}
 
-        def exported(user):
-            annotations = Annotation.objects.filter(document=self.document)
-            return CorpusReferenceService.open_links(annotations, user)
-
         everything = {mention.pk: mention.link_url, plain.pk: plain.link_url}
         for user, step, links in (
             (self.owner, "wrote it", everything),
@@ -306,7 +315,7 @@ class PrivateCorpusNameTests(NamesTestCase):
             if step == "reads the authority too":
                 grant(self.colleague, authority, [P.READ])
             with self.subTest(step, user=user.slug):
-                self.assertEqual(exported(user), links)
+                self.assertEqual(self.open_links(user), links)
                 self.assertEqual(
                     shown(user),
                     {
@@ -314,6 +323,46 @@ class PrivateCorpusNameTests(NamesTestCase):
                         for pk in everything
                     },
                 )
+
+    def test_a_link_to_an_older_version_takes_read_on_that_version(self):
+        reference, authority = self.cite_and_link()
+        for corpus in (self.corpus, authority):
+            grant(self.colleague, corpus, [P.READ])
+        mention = reference.source_annotation
+        self.assertIn(mention.pk, self.open_links(self.colleague))
+
+        old = reference.target_document
+        old.path_records.update(is_current=False)
+        self.assertNotIn(mention.pk, self.open_links(self.colleague))
+        grant(self.colleague, old, [P.READ])
+        self.assertIn(mention.pk, self.open_links(self.colleague))
+
+    def test_an_outside_link_does_not_depend_on_the_rows_beside_it(self):
+        grant(self.colleague, self.corpus, [P.READ])
+        reference, _ = self.cite_and_link()
+        replaced = self.cite().source_annotation
+        self.link()
+        elsewhere = "https://example.com/dgcl"
+        Annotation.objects.filter(pk=replaced.pk).update(link_url=elsewhere)
+        self.assertEqual(self.open_links(self.colleague), {replaced.pk: elsewhere})
+
+    def test_a_citation_and_its_link_change_together(self):
+        """Without its target, nothing would tell that the link must stay hidden."""
+        reference, authority = self.cite_and_link()
+        DocumentPath.objects.filter(corpus=authority).update(is_deleted=True)
+        with (
+            patch.object(
+                EnrichmentService, "_restamp_mention_links", side_effect=RuntimeError
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            self.link()
+        reference.refresh_from_db()
+        self.assertIsNotNone(reference.target_document_id)
+        self.link()
+        reference = CorpusReference.objects.get(pk=reference.pk)
+        self.assertIsNone(reference.target_document_id)
+        self.assertIsNone(reference.source_annotation.link_url)
 
     def test_a_finished_analysis_names_only_a_corpus_its_creator_can_read(self):
         analysis = Analysis.objects.create(

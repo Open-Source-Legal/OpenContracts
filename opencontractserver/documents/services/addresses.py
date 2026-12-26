@@ -6,7 +6,10 @@ from typing import Any, Optional
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.corpuses import covered_paths
+from opencontractserver.shared.services.authorization.corpuses import (
+    covered_paths,
+    filed_documents,
+)
 
 
 class DocumentAddressService(BaseService):
@@ -30,7 +33,7 @@ class DocumentAddressService(BaseService):
         corpus if there is one: anyone who may write to a corpus can add documents
         to it. If two of them share a slug there, the older one is meant.
 
-        ``version_number`` opens an earlier version, which takes READ on that
+        ``version_number`` can name an earlier version, which takes READ on that
         version itself. The slug may belong to any version of the document.
         """
         if corpus_slug is None:
@@ -51,25 +54,16 @@ class DocumentAddressService(BaseService):
             address = (corpus.pk, document_slug)
             return cls.opened_by(user, [address]).get(address)
 
-        paths = DocumentPath.objects.filter(corpus=corpus, is_deleted=False)
-        readable = cls.filter_visible(Document, user, request=request)
+        paths = filed_documents(
+            DocumentPath.objects.filter(corpus=corpus, is_deleted=False), user
+        ).select_related("document")
         named = (
-            readable.filter(slug=document_slug, pk__in=paths.values("document_id"))
-            .order_by("pk")
-            .first()
+            paths.filter(document__slug=document_slug).order_by("document_id").first()
         )
-        if named is None:
-            return None
-        version = (
-            paths.filter(
-                document__in=readable.filter(
-                    version_tree_id=named.version_tree_id
-                ).only("pk"),
-                version_number=version_number,
-            )
-            .select_related("document")
-            .first()
-        )
+        version = named and paths.filter(
+            document__version_tree_id=named.document.version_tree_id,
+            version_number=version_number,
+        ).first()
         return version.document if version else None
 
     @classmethod

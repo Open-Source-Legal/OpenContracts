@@ -116,12 +116,12 @@ class CorpusReferenceService(BaseService):
         readers (``EnrichmentService._restamp_mention_links``), and not all of them can
         open it. Loaded by document, because a viewer asks for one annotation at a time.
         """
-        linked = [a for a in annotations if a.link_url]
+        links = {a.pk: a.link_url for a in annotations if a.link_url}
+        # The addresses of documents are relative. A link to elsewhere hides nothing.
+        internal = [a for a in annotations if (a.link_url or "").startswith("/")]
         hidden = request_memo(request, "links to hidden documents")
         unknown = {
-            a.document_id
-            for a in linked
-            if a.link_url.startswith("/") and (user.pk, a.document_id) not in hidden
+            a.document_id for a in internal if (user.pk, a.document_id) not in hidden
         }
         if unknown:
             hidden.update(((user.pk, document), set()) for document in unknown)
@@ -135,11 +135,10 @@ class CorpusReferenceService(BaseService):
                 "source_annotation__document_id", "source_annotation_id"
             ):
                 hidden[user.pk, document].add(pk)
-        return {
-            a.pk: a.link_url
-            for a in linked
-            if a.pk not in hidden.get((user.pk, a.document_id), ())
-        }
+        for a in internal:
+            if a.pk in hidden[user.pk, a.document_id]:
+                del links[a.pk]
+        return links
 
     @classmethod
     def visible_to_user_by_source(cls, user, *, include_historical=False):

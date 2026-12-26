@@ -8,7 +8,7 @@ from django.db.models.functions import Coalesce
 
 from opencontractserver.types.enums import PermissionTypes as P
 
-from .corpuses import covered_by_row_corpus, covered_paths
+from .corpuses import covered_by_row_corpus, filed_documents
 from .standard import authorized_rows, readable_rows
 
 
@@ -113,14 +113,17 @@ def citations_of_hidden_targets(rows, user):
     """The citations whose target ``user`` cannot open. Its address must stay hidden.
 
     It opens in the corpus that holds it, which is the citing one if no other is set.
-    A citation may be of an older version than the one that is filed there now.
+    The address names the cited version, so READ on a newer one is not enough.
     """
-    corpuses, _ = _readable_rows(user)
-    filed = covered_paths(user, OuterRef("_home")).filter(
-        document__version_tree_id=OuterRef("target_document__version_tree_id")
+    from opencontractserver.documents.models import DocumentPath
+
+    filed = DocumentPath.objects.filter(
+        corpus_id=OuterRef("_home"),
+        document_id=OuterRef("target_document_id"),
+        is_deleted=False,
     )
     return (
         rows.filter(target_document__isnull=False)
         .annotate(_home=Coalesce("target_corpus_id", "corpus_id"))
-        .exclude(Exists(corpuses.filter(pk=OuterRef("_home"))), Exists(filed))
+        .exclude(Exists(filed_documents(filed, user)))
     )
