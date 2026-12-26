@@ -2026,7 +2026,7 @@ export interface GetCorpusAnalysesOutputs {
         analysisCompleted?: string | null;
         errorMessage?: string | null;
         resultMessage?: string | null;
-        analyzer: { id: string; taskName: string };
+        analyzer?: { id: string; taskName: string } | null;
       };
     }[];
   };

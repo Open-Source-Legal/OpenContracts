@@ -1,0 +1,1 @@
+- **Address a document link by the owner of the corpus.** The agent tool `create_markdown_link` (`opencontractserver/llms/tools/core_tools/links.py`) put the author of the document first in the path, so the link did not open if somebody else owned the corpus.

@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from opencontractserver.analyzer.models import Analysis
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
@@ -16,6 +17,7 @@ from opencontractserver.notifications.models import (
 from opencontractserver.notifications.signals import (
     broadcast_notification_via_websocket,
 )
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.analyzer_tasks import import_analysis
 from opencontractserver.types.dicts import OpenContractsGeneratedCorpusPythonType
 from opencontractserver.types.enums import JobStatus
@@ -36,6 +38,10 @@ def _create_analysis_notification(analysis: Analysis, success: bool) -> None:
     """
     try:
         if analysis.creator:
+            # The creator may have lost the corpus since the analysis started.
+            corpus = BaseService.get_or_none(
+                Corpus, analysis.analyzed_corpus_id, analysis.creator
+            )
             notification = Notification.objects.create(
                 recipient=analysis.creator,
                 notification_type=(
@@ -48,11 +54,7 @@ def _create_analysis_notification(analysis: Analysis, success: bool) -> None:
                     "analyzer_name": (
                         analysis.analyzer.id if analysis.analyzer else None
                     ),
-                    "corpus_name": (
-                        analysis.analyzed_corpus.title
-                        if analysis.analyzed_corpus
-                        else None
-                    ),
+                    "corpus_name": corpus.title if corpus else None,
                     "status": "completed" if success else "failed",
                 },
             )

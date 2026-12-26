@@ -1,10 +1,22 @@
 """Tools for generating markdown deep-links to OpenContracts entities."""
 
 from opencontractserver.constants.truncation import MAX_LINK_TITLE_LENGTH
+from opencontractserver.shared.services.base import BaseService
+from opencontractserver.utils.frontend_paths import document_in_corpus_path
 from opencontractserver.utils.text import truncate
 
+from ._helpers import _db_sync_to_async, get_user_or_none
 
-def _require_creator_slug(entity, entity_label: str, entity_id: int) -> str:
+
+def _require_slug(entity, entity_label: str) -> str:
+    if not entity.slug:
+        raise ValueError(
+            f"{entity_label} {entity.pk} has no slug and cannot generate a link."
+        )
+    return entity.slug
+
+
+def _require_creator_slug(entity, entity_label: str) -> str:
     """Pull ``entity.creator.slug`` or raise with a precise diagnostic.
 
     The two failure modes — no creator at all vs. a creator without a
@@ -14,18 +26,39 @@ def _require_creator_slug(entity, entity_label: str, entity_id: int) -> str:
     """
     if not entity.creator:
         raise ValueError(
-            f"{entity_label} {entity_id} has no creator and cannot generate a link."
+            f"{entity_label} {entity.pk} has no creator and cannot generate a link."
         )
     if not entity.creator.slug:
         raise ValueError(
-            f"{entity_label} {entity_id} creator has no slug and cannot generate a link."
+            f"{entity_label} {entity.pk} creator has no slug and cannot generate a link."
         )
     return entity.creator.slug
+
+
+def _corpus_url(corpus) -> str:
+    return f"/c/{_require_creator_slug(corpus, 'Corpus')}/{_require_slug(corpus, 'Corpus')}"
+
+
+def _document_url(document, user) -> str:
+    """Where ``user`` opens ``document``: in a corpus they can read, or on its own."""
+    from opencontractserver.documents.services import DocumentAddressService
+
+    slug = _require_slug(document, "Document")
+    corpus = DocumentAddressService.corpuses_leading_to(user, [document]).get(
+        document.pk
+    )
+    in_corpus = corpus and document_in_corpus_path(
+        corpus_creator_slug=corpus.creator.slug,
+        corpus_slug=corpus.slug,
+        document_slug=slug,
+    )
+    return in_corpus or f"/d/{_require_creator_slug(document, 'Document')}/{slug}"
 
 
 def create_markdown_link(
     entity_type: str,
     entity_id: int,
+    user_id: int | None = None,
 ) -> str:
     """
     Create a markdown link for a given entity (annotation, corpus, document, or conversation/thread).
@@ -37,6 +70,8 @@ def create_markdown_link(
     Args:
         entity_type: Type of entity - one of: "annotation", "corpus", "document", "conversation"
         entity_id: The primary key (ID) of the entity
+        user_id: Who the link is for. Without one, only public entities can be
+            linked. The link never names a corpus that this user cannot read.
 
     Returns:
         A markdown-formatted link string: [Entity Title](URL)
@@ -48,296 +83,68 @@ def create_markdown_link(
             - Conversation: [Discussion about X](/c/john/corpus/discussions/thread-123)
 
     Raises:
-        ValueError: If entity_type is invalid, entity doesn't exist, or required slugs are missing
-
-    Note:
-        - Documents can be standalone or belong to a corpus (link includes corpus if available)
-        - Annotations always include their parent document context in the link
-        - Conversations/threads must be associated with a corpus for proper URL generation
-        - All URLs use slugs for human-readable links (e.g., /c/john/my-corpus)
+        ValueError: If entity_type is invalid, the entity doesn't exist or is hidden
+            from the user, or required slugs are missing
     """
     from opencontractserver.annotations.models import Annotation
     from opencontractserver.conversations.models import Conversation
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    # Validate entity_type
-    valid_types = {"annotation", "corpus", "document", "conversation"}
-    if entity_type not in valid_types:
+    models = {
+        "annotation": Annotation,
+        "corpus": Corpus,
+        "document": Document,
+        "conversation": Conversation,
+    }
+    if entity_type not in models:
         raise ValueError(
-            f"Invalid entity_type '{entity_type}'. Must be one of: {valid_types}"
+            f"Invalid entity_type '{entity_type}'. Must be one of: {set(models)}"
         )
 
-    try:
-        if entity_type == "annotation":
-            # Annotation link: /d/{userSlug}/{corpusSlug}/{docSlug}?ann={annotationId}
-            # or /d/{userSlug}/{docSlug}?ann={annotationId} for standalone docs
-            annotation = Annotation.objects.select_related(
-                "document", "document__creator", "corpus", "corpus__creator"
-            ).get(pk=entity_id)
+    user = get_user_or_none(user_id)
+    entity = BaseService.get_or_none(models[entity_type], entity_id, user)
+    if entity is None:
+        raise ValueError(
+            f"{entity_type.capitalize()} with id={entity_id} does not exist."
+        )
 
-            if not annotation.document:
-                raise ValueError(
-                    f"Annotation {entity_id} has no associated document and cannot be linked."
-                )
-
-            doc = annotation.document
-            corpus = annotation.corpus
-
-            # Get user slug from document creator
-            user_slug = _require_creator_slug(doc, "Document", doc.id)
-
-            # Build document path
-            if corpus and corpus.slug:
-                # Document within corpus: /d/{userSlug}/{corpusSlug}/{docSlug}?ann={annotationId}
-                if not doc.slug:
-                    raise ValueError(
-                        f"Document {doc.id} has no slug and cannot generate a link."
-                    )
-                url = f"/d/{user_slug}/{corpus.slug}/{doc.slug}?ann={entity_id}"
-            else:
-                # Standalone document: /d/{userSlug}/{docSlug}?ann={annotationId}
-                if not doc.slug:
-                    raise ValueError(
-                        f"Document {doc.id} has no slug and cannot generate a link."
-                    )
-                url = f"/d/{user_slug}/{doc.slug}?ann={entity_id}"
-
-            # Create title from annotation's raw_text or generic label
-            title = (
-                annotation.raw_text
-                if annotation.raw_text
-                else f"Annotation {entity_id}"
+    if entity_type == "annotation":
+        if not entity.document:
+            raise ValueError(
+                f"Annotation {entity_id} has no associated document and cannot be linked."
             )
-            title = truncate(title, MAX_LINK_TITLE_LENGTH, suffix="...")
-
-            return f"[{title}]({url})"
-
-        elif entity_type == "corpus":
-            # Corpus link: /c/{userSlug}/{corpusSlug}
-            corpus = Corpus.objects.select_related("creator").get(pk=entity_id)
-
-            user_slug = _require_creator_slug(corpus, "Corpus", entity_id)
-            if not corpus.slug:
-                raise ValueError(
-                    f"Corpus {entity_id} has no slug and cannot generate a link."
-                )
-            url = f"/c/{user_slug}/{corpus.slug}"
-            title = corpus.title if corpus.title else f"Corpus {entity_id}"
-
-            return f"[{title}]({url})"
-
-        elif entity_type == "document":
-            # Document link: /d/{userSlug}/{corpusSlug}/{docSlug} (if in corpus)
-            # or /d/{userSlug}/{docSlug} (standalone)
-            doc = Document.objects.select_related("creator").get(pk=entity_id)
-
-            user_slug = _require_creator_slug(doc, "Document", entity_id)
-            if not doc.slug:
-                raise ValueError(
-                    f"Document {entity_id} has no slug and cannot generate a link."
-                )
-
-            # Check if document belongs to a corpus (via annotations)
-            # Documents don't have direct corpus FK, but annotations do
-            corpus = None
-            first_annotation = (
-                Annotation.objects.filter(document=doc)
-                .exclude(corpus__isnull=True)
-                .select_related("corpus")
-                .first()
+        title = truncate(
+            entity.raw_text or f"Annotation {entity_id}",
+            MAX_LINK_TITLE_LENGTH,
+            suffix="...",
+        )
+        url = f"{_document_url(entity.document, user)}?ann={entity_id}"
+    elif entity_type == "corpus":
+        title = entity.title or f"Corpus {entity_id}"
+        url = _corpus_url(entity)
+    elif entity_type == "document":
+        title = entity.title or f"Document {entity_id}"
+        url = _document_url(entity, user)
+    else:
+        corpus = BaseService.get_or_none(Corpus, entity.chat_with_corpus_id, user)
+        if corpus is None:
+            raise ValueError(
+                f"Conversation {entity_id} has no associated corpus and cannot generate a discussion link. "
+                "Only corpus-scoped conversations can be linked."
             )
-            if first_annotation and first_annotation.corpus:
-                corpus = first_annotation.corpus
+        title = entity.title or f"Discussion {entity_id}"
+        url = f"{_corpus_url(corpus)}/discussions/{entity_id}"
 
-            if corpus and corpus.slug:
-                url = f"/d/{user_slug}/{corpus.slug}/{doc.slug}"
-            else:
-                url = f"/d/{user_slug}/{doc.slug}"
-
-            title = doc.title if doc.title else f"Document {entity_id}"
-
-            return f"[{title}]({url})"
-
-        elif entity_type == "conversation":
-            # Conversation/thread link: /c/{userSlug}/{corpusSlug}/discussions/{conversationId}
-            conversation = Conversation.objects.select_related(
-                "chat_with_corpus", "chat_with_corpus__creator"
-            ).get(pk=entity_id)
-
-            # Conversations require a corpus context for URL generation
-            if not conversation.chat_with_corpus:
-                raise ValueError(
-                    f"Conversation {entity_id} has no associated corpus and cannot generate a discussion link. "
-                    "Only corpus-scoped conversations can be linked."
-                )
-
-            corpus = conversation.chat_with_corpus
-            user_slug = _require_creator_slug(corpus, "Corpus", corpus.id)
-            if not corpus.slug:
-                raise ValueError(
-                    f"Corpus {corpus.id} has no slug and cannot generate a link."
-                )
-            url = f"/c/{user_slug}/{corpus.slug}/discussions/{entity_id}"
-            title = (
-                conversation.title if conversation.title else f"Discussion {entity_id}"
-            )
-
-            return f"[{title}]({url})"
-
-    except Annotation.DoesNotExist:
-        raise ValueError(f"Annotation with id={entity_id} does not exist.")
-    except Corpus.DoesNotExist:
-        raise ValueError(f"Corpus with id={entity_id} does not exist.")
-    except Document.DoesNotExist:
-        raise ValueError(f"Document with id={entity_id} does not exist.")
-    except Conversation.DoesNotExist:
-        raise ValueError(f"Conversation with id={entity_id} does not exist.")
-
-    raise ValueError(f"Unhandled entity_type: {entity_type!r}")
+    return f"[{title}]({url})"
 
 
 async def acreate_markdown_link(
     entity_type: str,
     entity_id: int,
+    user_id: int | None = None,
 ) -> str:
-    """
-    Async version: Create a markdown link for a given entity.
-
-    See :func:`create_markdown_link` for detailed documentation.
-
-    Args:
-        entity_type: Type of entity - one of: "annotation", "corpus", "document", "conversation"
-        entity_id: The primary key (ID) of the entity
-
-    Returns:
-        A markdown-formatted link string: [Entity Title](URL)
-
-    Raises:
-        ValueError: If entity_type is invalid, entity doesn't exist, or required slugs are missing
-    """
-    from opencontractserver.annotations.models import Annotation
-    from opencontractserver.conversations.models import Conversation
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
-    # Validate entity_type
-    valid_types = {"annotation", "corpus", "document", "conversation"}
-    if entity_type not in valid_types:
-        raise ValueError(
-            f"Invalid entity_type '{entity_type}'. Must be one of: {valid_types}"
-        )
-
-    try:
-        if entity_type == "annotation":
-            annotation = await Annotation.objects.select_related(
-                "document", "document__creator", "corpus", "corpus__creator"
-            ).aget(pk=entity_id)
-
-            if not annotation.document:
-                raise ValueError(
-                    f"Annotation {entity_id} has no associated document and cannot be linked."
-                )
-
-            doc = annotation.document
-            corpus = annotation.corpus
-
-            user_slug = _require_creator_slug(doc, "Document", doc.id)
-
-            if corpus and corpus.slug:
-                if not doc.slug:
-                    raise ValueError(
-                        f"Document {doc.id} has no slug and cannot generate a link."
-                    )
-                url = f"/d/{user_slug}/{corpus.slug}/{doc.slug}?ann={entity_id}"
-            else:
-                if not doc.slug:
-                    raise ValueError(
-                        f"Document {doc.id} has no slug and cannot generate a link."
-                    )
-                url = f"/d/{user_slug}/{doc.slug}?ann={entity_id}"
-
-            title = (
-                annotation.raw_text
-                if annotation.raw_text
-                else f"Annotation {entity_id}"
-            )
-            title = truncate(title, MAX_LINK_TITLE_LENGTH, suffix="...")
-
-            return f"[{title}]({url})"
-
-        elif entity_type == "corpus":
-            corpus = await Corpus.objects.select_related("creator").aget(pk=entity_id)
-
-            user_slug = _require_creator_slug(corpus, "Corpus", entity_id)
-            if not corpus.slug:
-                raise ValueError(
-                    f"Corpus {entity_id} has no slug and cannot generate a link."
-                )
-            url = f"/c/{user_slug}/{corpus.slug}"
-            title = corpus.title if corpus.title else f"Corpus {entity_id}"
-
-            return f"[{title}]({url})"
-
-        elif entity_type == "document":
-            doc = await Document.objects.select_related("creator").aget(pk=entity_id)
-
-            user_slug = _require_creator_slug(doc, "Document", entity_id)
-            if not doc.slug:
-                raise ValueError(
-                    f"Document {entity_id} has no slug and cannot generate a link."
-                )
-
-            corpus = None
-            first_annotation = await (
-                Annotation.objects.filter(document=doc)
-                .exclude(corpus__isnull=True)
-                .select_related("corpus")
-                .afirst()
-            )
-            if first_annotation and first_annotation.corpus:
-                corpus = first_annotation.corpus
-
-            if corpus and corpus.slug:
-                url = f"/d/{user_slug}/{corpus.slug}/{doc.slug}"
-            else:
-                url = f"/d/{user_slug}/{doc.slug}"
-
-            title = doc.title if doc.title else f"Document {entity_id}"
-
-            return f"[{title}]({url})"
-
-        elif entity_type == "conversation":
-            conversation = await Conversation.objects.select_related(
-                "chat_with_corpus", "chat_with_corpus__creator"
-            ).aget(pk=entity_id)
-
-            if not conversation.chat_with_corpus:
-                raise ValueError(
-                    f"Conversation {entity_id} has no associated corpus and cannot generate a discussion link. "
-                    "Only corpus-scoped conversations can be linked."
-                )
-
-            corpus = conversation.chat_with_corpus
-            user_slug = _require_creator_slug(corpus, "Corpus", corpus.id)
-            if not corpus.slug:
-                raise ValueError(
-                    f"Corpus {corpus.id} has no slug and cannot generate a link."
-                )
-            url = f"/c/{user_slug}/{corpus.slug}/discussions/{entity_id}"
-            title = (
-                conversation.title if conversation.title else f"Discussion {entity_id}"
-            )
-
-            return f"[{title}]({url})"
-
-    except Annotation.DoesNotExist:
-        raise ValueError(f"Annotation with id={entity_id} does not exist.")
-    except Corpus.DoesNotExist:
-        raise ValueError(f"Corpus with id={entity_id} does not exist.")
-    except Document.DoesNotExist:
-        raise ValueError(f"Document with id={entity_id} does not exist.")
-    except Conversation.DoesNotExist:
-        raise ValueError(f"Conversation with id={entity_id} does not exist.")
-
-    raise ValueError(f"Unhandled entity_type: {entity_type!r}")
+    """Async version of :func:`create_markdown_link`."""
+    return await _db_sync_to_async(create_markdown_link)(
+        entity_type, entity_id, user_id
+    )

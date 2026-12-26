@@ -1,0 +1,464 @@
+"""What a name gives away: login names, private corpuses and analyzers, hidden rows."""
+
+from importlib import import_module
+from unittest.mock import patch
+
+from django.apps import apps
+from django.db import connection
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.analyzer.views import _create_analysis_notification
+from opencontractserver.annotations.models import (
+    TOKEN_LABEL,
+    Annotation,
+    AnnotationLabel,
+    CorpusReference,
+    LabelSet,
+)
+from opencontractserver.badges.models import Badge, UserBadge
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    ConversationTypeChoices,
+    CorpusModerator,
+)
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
+from opencontractserver.enrichment import constants as enrichment
+from opencontractserver.enrichment.services.enrichment_service import EnrichmentService
+from opencontractserver.llms.tools.core_tools import create_markdown_link
+from opencontractserver.llms.tools.moderation_tools import (
+    get_message_content,
+    get_thread_context,
+    get_thread_messages,
+)
+from opencontractserver.notifications.models import (
+    Notification,
+    NotificationTypeChoices,
+)
+from opencontractserver.tests.helpers import execute_as
+from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import (
+    set_permissions_for_obj_to_user as grant,
+)
+
+LOGIN = "google-oauth2|owner@example.com"
+
+
+class NamesTestCase(TestCase):
+    """``owner`` has a corpus with one document. ``colleague`` starts without access."""
+
+    owner: User
+    colleague: User
+    corpus: Corpus
+    document: Document
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(LOGIN, slug="owner")
+        cls.colleague = User.objects.create_user("colleague", slug="colleague")
+        cls.corpus = cls.make_corpus("Matter", cls.owner)
+        cls.document = cls.file(cls.corpus, "Lease", cls.owner)
+
+    @staticmethod
+    def make_corpus(title, creator):
+        corpus = Corpus.objects.create(title=title, creator=creator)
+        grant(creator, corpus, [P.CRUD])
+        return corpus
+
+    @staticmethod
+    def file(corpus, title, creator, **fields):
+        source = Document.objects.create(title=title, creator=creator, **fields)
+        return corpus.add_document(document=source, user=creator)[0]
+
+    def gid(self, row):
+        return to_global_id(f"{type(row).__name__}Type", row.pk)
+
+
+class LoginNameTests(NamesTestCase):
+    """A username can be an email address or the subject of a sign-in provider."""
+
+    def setUp(self):
+        self.thread = Conversation.objects.create(
+            title="Rent",
+            chat_with_corpus=self.corpus,
+            conversation_type=ConversationTypeChoices.THREAD,
+            creator=self.colleague,
+        )
+
+    def test_a_notification_names_the_actor_by_slug(self):
+        with (
+            patch(
+                "opencontractserver.notifications.signals.async_to_sync"
+            ) as async_to_sync,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            self.thread.lock(self.owner, reason="Settled")
+
+        payload = async_to_sync.return_value.call_args.args[1]
+        self.assertEqual(
+            payload["actor"], {"id": str(self.owner.pk), "slug": self.owner.slug}
+        )
+        self.assertNotIn(LOGIN, str(payload))
+        shown = execute_as(
+            self.colleague, "{ notifications { edges { node { data } } } }"
+        )
+        self.assertIn("Settled", str(shown))
+        self.assertNotIn(LOGIN, str(shown))
+
+    def test_the_migration_cleans_stored_notifications(self):
+        def notify(**data):
+            return Notification.objects.create(
+                recipient=self.colleague,
+                notification_type=NotificationTypeChoices.THREAD_LOCKED,
+                data=data,
+            )
+
+        old = notify(reason="Settled", moderator_username=LOGIN)
+        other = notify(reason="Paid")
+        migration = import_module(
+            "opencontractserver.notifications.migrations.0009_drop_moderator_username"
+        )
+        with connection.schema_editor(atomic=False) as editor:
+            migration.drop_moderator_username(apps, editor)
+
+        old.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(old.data, {"reason": "Settled"})
+        self.assertEqual(other.data, {"reason": "Paid"})
+
+    def test_agents_read_slugs(self):
+        message = ChatMessage.objects.create(
+            conversation=self.thread, content="Agreed", creator=self.owner
+        )
+        self.thread.lock(self.owner)
+        self.thread.pin(self.owner)
+
+        context = get_thread_context(self.thread.pk)
+        self.assertEqual(context["creator_username"], self.colleague.slug)
+        self.assertEqual(context["locked_by_username"], self.owner.slug)
+        self.assertEqual(context["pinned_by_username"], self.owner.slug)
+        for shown in (
+            get_message_content(message.pk),
+            get_thread_messages(self.thread.pk)[0],
+        ):
+            self.assertEqual(shown["creator_username"], self.owner.slug)
+
+
+class PrivateCorpusNameTests(NamesTestCase):
+    def test_a_link_leaves_out_a_corpus_the_reader_cannot_open(self):
+        annotation = Annotation.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            creator=self.owner,
+            raw_text="Rent is due",
+            page=1,
+        )
+        inside = f"/d/owner/{self.corpus.slug}/{self.document.slug}"
+        alone = f"/d/owner/{self.document.slug}"
+        for user, url in ((self.owner, inside), (self.colleague, alone)):
+            grant(self.colleague, self.document, [P.READ])
+            with self.subTest(user=user.slug):
+                self.assertEqual(
+                    create_markdown_link("document", self.document.pk, user.pk),
+                    f"[Lease]({url})",
+                )
+        self.assertEqual(
+            create_markdown_link("annotation", annotation.pk, self.owner.pk),
+            f"[Rent is due]({inside}?ann={annotation.pk})",
+        )
+
+    def test_a_link_uses_the_address_of_the_corpus(self):
+        """Its owner comes first in the path, whoever wrote the document."""
+        document = self.file(self.corpus, "Memo", self.colleague)
+        grant(self.owner, document, [P.READ])
+        self.assertEqual(
+            create_markdown_link("document", document.pk, self.owner.pk),
+            f"[Memo](/d/owner/{self.corpus.slug}/{document.slug})",
+        )
+
+    def test_a_hidden_row_and_a_missing_one_cannot_be_linked(self):
+        thread = Conversation.objects.create(
+            title="Rent", chat_with_corpus=self.corpus, creator=self.owner
+        )
+        for kind, row in (
+            ("corpus", self.corpus),
+            ("document", self.document),
+            ("conversation", thread),
+        ):
+            for user_id in (self.colleague.pk, None):
+                with self.subTest(kind=kind, user_id=user_id):
+                    with self.assertRaisesMessage(ValueError, "does not exist"):
+                        create_markdown_link(kind, row.pk, user_id)
+
+    def cite(self):
+        """A citation in the owner's corpus of a law that nobody has linked yet."""
+        mention = Annotation.objects.create(
+            document=self.document,
+            corpus=self.corpus,
+            creator=self.owner,
+            raw_text="8 Del. C. § 122",
+            page=1,
+        )
+        return CorpusReference.objects.create(
+            corpus=self.corpus,
+            reference_type=enrichment.REF_LAW,
+            source_annotation=mention,
+            canonical_key="dgcl:122",
+            resolution_status=enrichment.STATUS_EXTERNAL,
+            creator=self.owner,
+        )
+
+    def authority(self, creator, **fields):
+        corpus = self.make_corpus(f"Authority of {creator.slug}", creator)
+        self.file(
+            corpus,
+            "Section 122",
+            creator,
+            custom_meta={"canonical_key": "dgcl:122"},
+            **fields,
+        )
+        return corpus
+
+    def test_a_citation_is_linked_for_the_owner_of_the_corpus(self):
+        """Not for whoever runs the enrichment."""
+        grant(self.colleague, self.corpus, [P.CRUD])
+        reference = self.cite()
+        for creator, status in (
+            (self.colleague, enrichment.STATUS_EXTERNAL),
+            (self.owner, enrichment.STATUS_RESOLVED),
+        ):
+            authority = self.authority(creator)
+            with self.subTest(authority=creator.slug):
+                EnrichmentService().link_external_references(
+                    corpus_id=self.corpus.pk, creator_id=self.colleague.pk
+                )
+                reference = CorpusReference.objects.get(pk=reference.pk)
+                self.assertEqual(reference.resolution_status, status)
+                url = reference.source_annotation.link_url
+                self.assertEqual(authority.slug in (url or ""), creator == self.owner)
+
+    def test_a_public_text_in_a_private_corpus_is_not_linked(self):
+        """The link would name the corpus."""
+        reference = self.cite()
+        hidden = self.authority(self.colleague)
+        Document.objects.filter(path_records__corpus=hidden).update(is_public=True)
+        EnrichmentService().link_external_references(
+            corpus_id=self.corpus.pk, creator_id=self.owner.pk
+        )
+        reference = CorpusReference.objects.get(pk=reference.pk)
+        self.assertIsNone(reference.target_corpus_id)
+        self.assertIsNone(reference.source_annotation.link_url)
+
+    def test_a_finished_analysis_names_only_a_corpus_its_creator_can_read(self):
+        analysis = Analysis.objects.create(
+            analyzer=Analyzer.objects.create(
+                id="task.clauses", task_name="tasks.clauses", creator=self.owner
+            ),
+            analyzed_corpus=self.corpus,
+            creator=self.colleague,
+        )
+        for name in (None, "Matter"):
+            with self.subTest(name=name):
+                _create_analysis_notification(analysis, True)
+                notice = Notification.objects.filter(recipient=self.colleague)
+                self.assertEqual(notice.latest("pk").data["corpus_name"], name)
+            grant(self.colleague, self.corpus, [P.READ])
+
+    def test_a_badge_of_a_corpus_is_announced_to_its_readers(self):
+        def notices():
+            return Notification.objects.filter(
+                recipient=self.colleague, notification_type="BADGE"
+            ).count()
+
+        for number, announced in ((1, False), (2, True)):
+            badge = Badge.objects.create(
+                name=f"Closed deal {number}",
+                description="Project Falcon",
+                icon="Award",
+                badge_type="CORPUS",
+                corpus=self.corpus,
+                creator=self.owner,
+            )
+            before = notices()
+            UserBadge.objects.create(
+                user=self.colleague,
+                badge=badge,
+                corpus=self.corpus,
+                awarded_by=self.owner,
+            )
+            with self.subTest(announced=announced):
+                self.assertEqual(notices() - before, int(announced))
+            grant(self.colleague, self.corpus, [P.READ])
+
+    def test_a_saved_message_names_only_what_its_reader_can_open(self):
+        grant(self.colleague, self.corpus, [P.READ])
+        thread = Conversation.objects.create(
+            title="Exit terms", chat_with_corpus=self.corpus, creator=self.colleague
+        )
+        message = ChatMessage.objects.create(
+            conversation=thread, content="Sell in May", creator=self.colleague
+        )
+        save = """
+            mutation ($id: ID!) { saveMessageToWorkspace(messageId: $id) { ok message } }
+        """
+        with patch(
+            "opencontractserver.corpuses.services.WorkspaceService.save_markdown"
+        ) as saved:
+            for readable in (True, False):
+                with self.subTest(readable=readable):
+                    execute_as(
+                        self.colleague, save, id=to_global_id("MessageType", message.pk)
+                    )
+                    if saved.called:
+                        content = saved.call_args.kwargs["content"]
+                        self.assertEqual("Matter" in content, readable)
+                saved.reset_mock()
+                grant(self.colleague, self.corpus, [])
+
+
+class PrivateAnalyzerTests(NamesTestCase):
+    def test_a_shared_analysis_does_not_share_its_analyzer(self):
+        analyzer = Analyzer.objects.create(
+            id="task.secret",
+            task_name="tasks.secret",
+            description="House prompt",
+            manifest={"prompt": "Look for leverage"},
+            input_schema={"type": "object"},
+            creator=self.owner,
+        )
+        analysis = Analysis.objects.create(
+            analyzer=analyzer, analyzed_corpus=self.corpus, creator=self.owner
+        )
+        grant(self.colleague, self.corpus, [P.READ])
+        grant(self.colleague, analysis, [P.READ])
+        query = """
+            query ($id: ID!) {
+                analysis(id: $id) {
+                    id
+                    analyzer { analyzerId description manifest inputSchema taskName }
+                }
+            }
+        """
+
+        def seen_by(user):
+            return execute_as(user, query, id=self.gid(analysis))["analysis"]
+
+        self.assertIsNone(seen_by(self.colleague)["analyzer"])
+        self.assertEqual(seen_by(self.owner)["analyzer"]["taskName"], "tasks.secret")
+        grant(self.colleague, analyzer, [P.READ])
+        self.assertEqual(
+            seen_by(self.colleague)["analyzer"], seen_by(self.owner)["analyzer"]
+        )
+
+    def test_the_labels_of_a_private_set_are_for_those_who_annotate(self):
+        labels = LabelSet.objects.create(title="House labels", creator=self.owner)
+        labels.annotation_labels.add(
+            AnnotationLabel.objects.create(
+                text="Leverage", label_type=TOKEN_LABEL, creator=self.owner
+            )
+        )
+        self.corpus.label_set = labels
+        self.corpus.save()
+        query = """
+            mutation ($id: String!) {
+                smartLabelList(corpusId: $id) { ok hasLabelset labels { text } }
+            }
+        """
+        for rights, shown in (([P.READ], []), ([P.READ, P.CREATE], ["Leverage"])):
+            grant(self.colleague, self.corpus, rights)
+            with self.subTest(rights=rights):
+                result = execute_as(self.colleague, query, id=self.gid(self.corpus))
+                result = result["smartLabelList"]
+                self.assertTrue(result["ok"])
+                self.assertEqual([row["text"] for row in result["labels"]], shown)
+
+
+class ExistenceTests(NamesTestCase):
+    """A hidden row gets the same answer as one that does not exist."""
+
+    MISSING = 999_999_999
+
+    def moderate(self, mutation, user_pk, permissions=""):
+        query = f"""
+            mutation ($corpus: String!, $user: String!) {{
+                {mutation}(corpusId: $corpus, userId: $user {permissions}) {{ ok message }}
+            }}
+        """
+        result = execute_as(
+            self.owner,
+            query,
+            corpus=self.gid(self.corpus),
+            user=to_global_id("UserType", user_pk),
+        )
+        return result[mutation]
+
+    def test_moderators_are_chosen_among_the_people_one_can_see(self):
+        permissions = 'permissions: ["lock_threads"]'
+        missing = self.moderate("addModerator", self.MISSING, permissions)
+        self.assertFalse(missing["ok"])
+        for flags in ({"is_profile_public": False}, {"is_active": False}):
+            person = User.objects.create_user(
+                f"hidden-{len(flags)}-{next(iter(flags))}"
+            )
+            User.objects.filter(pk=person.pk).update(**flags)
+            with self.subTest(flags=flags):
+                self.assertEqual(
+                    self.moderate("addModerator", person.pk, permissions), missing
+                )
+                for mutation, extra in (
+                    ("updateModeratorPermissions", permissions),
+                    ("removeModerator", ""),
+                ):
+                    self.assertEqual(
+                        self.moderate(mutation, person.pk, extra),
+                        self.moderate(mutation, self.MISSING, extra),
+                    )
+        self.assertFalse(CorpusModerator.objects.exists())
+        self.assertTrue(
+            self.moderate("addModerator", self.colleague.pk, permissions)["ok"]
+        )
+
+    def test_a_moderator_who_hides_or_leaves_can_still_be_removed(self):
+        CorpusModerator.objects.create(
+            corpus=self.corpus, user=self.colleague, creator=self.owner
+        )
+        User.objects.filter(pk=self.colleague.pk).update(
+            is_profile_public=False, is_active=False
+        )
+        self.assertTrue(self.moderate("removeModerator", self.colleague.pk)["ok"])
+        self.assertFalse(CorpusModerator.objects.exists())
+
+    def test_the_mention_search_does_not_tell_where_a_document_is_filed(self):
+        grant(self.colleague, self.document, [P.CRUD])
+        query = """
+            query ($corpus: ID) {
+                searchDocumentsForMention(textSearch: "Lease", corpusId: $corpus) {
+                    edges { node { title } }
+                }
+            }
+        """
+
+        def found():
+            rows = execute_as(self.colleague, query, corpus=self.gid(self.corpus))
+            return len(rows["searchDocumentsForMention"]["edges"])
+
+        self.assertEqual(found(), 0)
+        grant(self.colleague, self.corpus, [P.READ])
+        self.assertEqual(found(), 1)
+
+    def test_readiness_answers_alike_for_a_hidden_document(self):
+        client = APIClient()
+        client.force_login(self.colleague)
+        for corpus in ("", "?corpus=abc", f"?corpus={self.corpus.pk}"):
+            with self.subTest(corpus=corpus):
+                hidden, missing = (
+                    client.get(f"/api/readiness/documents/{pk}/{corpus}")
+                    for pk in (self.document.pk, self.MISSING)
+                )
+                self.assertEqual(hidden.status_code, missing.status_code)
+                self.assertEqual(hidden.json(), missing.json())

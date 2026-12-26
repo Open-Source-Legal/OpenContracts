@@ -261,13 +261,14 @@ export const EnrichmentJobList: React.FC<EnrichmentJobListProps> = ({
                 </Table.Head>
                 <Table.Body>
                   {sorted.map((job) => {
-                    const label = jobLabel(job.analyzer.taskName);
+                    const taskName = job.analyzer?.taskName ?? "";
+                    const label = jobLabel(taskName);
                     const elapsed = elapsedLabel(
                       job.analysisStarted,
                       job.analysisCompleted
                     );
                     const summary = parseResultSummary(
-                      job.analyzer.taskName,
+                      taskName,
                       job.resultMessage
                     );
                     const isFailed =

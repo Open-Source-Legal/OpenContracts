@@ -419,7 +419,7 @@ export interface EnrichmentAnalysisRow {
   analysisCompleted?: string | null;
   errorMessage?: string | null;
   resultMessage?: string | null;
-  analyzer: { id: string; taskName: string };
+  analyzer?: { id: string; taskName: string } | null;
 }
 
 export interface RunCorpusEnrichmentOutputs {

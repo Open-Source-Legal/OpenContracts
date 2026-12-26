@@ -243,7 +243,7 @@ class NotificationUpdatesConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
         - created_at: ISO timestamp
         - is_read: Boolean read status
         - data: Additional notification context (badge info, etc.)
-        - actor: User who triggered the notification (optional)
+        - actor: ID and slug of the user who triggered the notification (optional)
         - message_id: Related message ID (optional)
         - conversation_id: Related conversation ID (optional)
         """

@@ -135,10 +135,10 @@ Changing one takes the same right on all three
 ([`links.py`](../../opencontractserver/shared/services/authorization/links.py)). Their
 author has no more rights than anyone else.
 
-**Only the creator** can appoint moderators, save a new version of the description
-article of a corpus or have a logo made for it, embed it again, manage ingestion
-sources, change a corpus action or delete a column of an extract, whatever has been
-granted. Upload tokens are for the creator and superusers. All of this stops at a wall
+**Only the creator** can appoint moderators (from the profiles they can see), save a new
+version of the description article of a corpus or have a logo made for it, embed it again,
+manage ingestion sources, change a corpus action or delete a column of an extract,
+whatever has been granted. Upload tokens are for the creator and superusers. All of this stops at a wall
 (`roles.py::owned_rows`). The short description and the icon of a corpus are not
 reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
 corpus page saves `Readme.CAML` as a document, so the rules for uploads apply to it.
@@ -238,6 +238,7 @@ set and row that carries it
   On a document outside a corpus, READ is enough, and the results are private.
 - The enrichment tier that calls a language model takes a superuser
   (`enrichment/services/authority_permissions.py::may_use_llm_tier`).
+- An analysis shows its analyzer to people who can read that too.
 - Correcting, approving or rejecting a cell takes UPDATE on the extract and READ on the
   document itself (`ExtractService.editable_datacells`).
 - The traceback and import log of an analysis are for whoever ran it and for site
@@ -313,11 +314,13 @@ object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
   the private profiles of those they work with: both own the same corpus or have a
   grant of their own to change it. Deactivated accounts are never shown.
 - The author of something is always shown, by slug. Real name, username and email are for
-  the person alone.
+  the person alone. That goes for notifications and for what agents read as well: outside
+  GraphQL, use `User.public_handle`.
 - An award is visible with the profile of its holder, and so is a reputation score. One
   for a corpus also takes READ on that corpus, and so does the badge itself, even a
   public one.
-- Notifications are for their recipient, assignments for the people involved.
+- Notifications are for their recipient, assignments for the people involved. A
+  notification names a corpus only if its recipient can read that corpus.
 - Exports belong to their creator and can be shared. Imports cannot be shared.
 
 ## Research reports

@@ -2040,7 +2040,10 @@ class AnalysisType(Node):
     creator: Annotated[UserType, strawberry.lazy("config.graphql.user_types")] = (
         strawberry.field(name="creator", default=None)
     )
-    analyzer: AnalyzerType = strawberry.field(name="analyzer", default=None)
+
+    @strawberry.field(name="analyzer")
+    def analyzer(self, info: strawberry.Info) -> AnalyzerType | None:
+        return resolve_visible_fk(self, info, "analyzer_id", "AnalyzerType")
 
     @strawberry.field(name="receivedCallbackFile")
     def received_callback_file(self, info: strawberry.Info) -> str | None:

@@ -10,6 +10,8 @@ import {
   stripMarkdown,
   humanizeLabel,
   formatElapsedSeconds,
+  formatAnalyzerName,
+  PRIVATE_ANALYZER_NAME,
 } from "../formatters";
 import { EXTRACT_GRID_CELL_TRUNCATE_LENGTH } from "../../assets/configurations/constants";
 
@@ -300,6 +302,20 @@ describe("formatters", () => {
     it("floors fractional input to whole seconds", () => {
       expect(formatElapsedSeconds(47.9)).toBe("47s");
       expect(formatElapsedSeconds(127.5)).toBe("2m 7s");
+    });
+  });
+
+  describe("formatAnalyzerName", () => {
+    it("prefers the description over the ID", () => {
+      expect(formatAnalyzerName({ id: "a", description: "Clauses" })).toBe(
+        "Clauses"
+      );
+      expect(formatAnalyzerName({ id: "a", description: "" })).toBe("a");
+    });
+
+    it("says so if the viewer cannot see the analyzer", () => {
+      expect(formatAnalyzerName(null)).toBe(PRIVATE_ANALYZER_NAME);
+      expect(formatAnalyzerName(undefined)).toBe(PRIVATE_ANALYZER_NAME);
     });
   });
 });

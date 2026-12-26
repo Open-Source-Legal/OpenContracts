@@ -18,6 +18,7 @@ import {
 import { AnalysisType, CorpusType } from "../../../types/graphql-api";
 import useWindowDimensions from "../../hooks/WindowDimensionHook";
 import { MOBILE_VIEW_BREAKPOINT } from "../../../assets/configurations/constants";
+import { PRIVATE_ANALYZER_NAME } from "../../../utils/formatters";
 import { updateAnnotationSelectionParams } from "../../../utils/navigationUtils";
 
 interface FilterToAnalysesSelectorProps {
@@ -111,7 +112,9 @@ export const FilterToAnalysesSelector = ({
   if (analyses_response?.analyses?.edges) {
     analysis_options = analyses_response?.analyses?.edges.map((edge) => ({
       value: edge.node.id,
-      label: `${edge.node.id}: ${edge.node.analyzer.analyzerId}`,
+      label: `${edge.node.id}: ${
+        edge.node.analyzer?.analyzerId ?? PRIVATE_ANALYZER_NAME
+      }`,
     }));
   }
 

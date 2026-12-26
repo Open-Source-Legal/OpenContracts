@@ -6,6 +6,9 @@ These tools allow agents to:
 2. Take moderation actions (lock/pin/delete with proper audit logging)
 3. Post agent messages to threads
 
+People are named by their public handle (``User.public_handle``) under the
+``*_username`` keys. Login names are private.
+
 All moderation actions use existing model methods which handle:
 - Permission checking (can_moderate)
 - Audit logging (ModerationAction creation)
@@ -77,14 +80,18 @@ def get_thread_context(thread_id: int) -> dict[str, Any]:
         "title": thread.title,
         "description": thread.description or "",
         "creator_id": thread.creator_id,
-        "creator_username": thread.creator.username if thread.creator else None,
+        "creator_username": thread.creator.public_handle if thread.creator else None,
         "created_at": thread.created_at.isoformat(),
         "is_locked": thread.is_locked,
         "locked_at": thread.locked_at.isoformat() if thread.locked_at else None,
-        "locked_by_username": thread.locked_by.username if thread.locked_by else None,
+        "locked_by_username": (
+            thread.locked_by.public_handle if thread.locked_by else None
+        ),
         "is_pinned": thread.is_pinned,
         "pinned_at": thread.pinned_at.isoformat() if thread.pinned_at else None,
-        "pinned_by_username": thread.pinned_by.username if thread.pinned_by else None,
+        "pinned_by_username": (
+            thread.pinned_by.public_handle if thread.pinned_by else None
+        ),
         "corpus_id": thread.chat_with_corpus_id,
         "corpus_title": (
             thread.chat_with_corpus.title if thread.chat_with_corpus else None
@@ -139,7 +146,7 @@ def get_thread_messages(
             "content": msg.content,
             "msg_type": msg.msg_type,
             "creator_id": msg.creator_id,
-            "creator_username": msg.creator.username if msg.creator else None,
+            "creator_username": msg.creator.public_handle if msg.creator else None,
             "created_at": msg.created_at.isoformat(),
             "is_deleted": msg.deleted_at is not None,
             "upvote_count": msg.upvote_count,
@@ -187,7 +194,7 @@ def get_message_content(message_id: int) -> dict[str, Any]:
         "content": msg.content,
         "msg_type": msg.msg_type,
         "creator_id": msg.creator_id,
-        "creator_username": msg.creator.username if msg.creator else None,
+        "creator_username": msg.creator.public_handle if msg.creator else None,
         "thread_id": msg.conversation_id,
         "thread_title": msg.conversation.title,
         "created_at": msg.created_at.isoformat(),

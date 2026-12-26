@@ -1160,7 +1160,8 @@ export type AnalysisType = Node & {
   modified: Scalars["DateTime"];
   isPublic: Scalars["Boolean"];
   creator: UserType;
-  analyzer: AnalyzerType;
+  /** Null if the viewer cannot read the analyzer itself. */
+  analyzer?: Maybe<AnalyzerType>;
   callbackToken: Scalars["UUID"];
   receivedCallbackFile?: Maybe<Scalars["String"]>;
   analyzedCorpus: CorpusType;
