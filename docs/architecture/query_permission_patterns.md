@@ -191,7 +191,7 @@ which gives the arguments. Refused reads, and refusals inside some services, are
 | `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_id`/`by_slug`, `is_document_in_corpus`, doc add/remove |
 | `corpuses` | `services/corpus_groups.py` (`CorpusGroupService`) | `list_visible_groups`, `get_group_by_id`/`get_group_by_ref` (IDOR-safe, pk or slug), `get_group_corpora_visible_to_user` (call-time member-corpus gate for `search_across_corpora`), group CRUD |
 | `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, `get_folder_tree`, folder CRUD |
-| `corpuses` | `services/folder_documents.py` (`FolderDocumentService`) | `get_folder_documents`, `move_document_to_folder`, `get_document_folder` |
+| `corpuses` | `services/folder_documents.py` (`FolderDocumentService`) | `move_document_to_folder`, `get_document_folder` |
 | `corpuses` | `services/lifecycle.py` (`DocumentLifecycleService`) | `get_deleted_documents`, `soft_delete_document`, `restore_document`, `permanently_delete_document`, `empty_trash` |
 | `corpuses` | `services/paths.py` (`CorpusPathService`) | `DocumentPath` disambiguation internals |
 | `documents` | `document_service.py` (`DocumentService`) | `get_document_by_id`, `create_document`, `set_document_permissions`, `check_user_upload_quota`, `validate_file_type` |
@@ -207,7 +207,7 @@ which gives the arguments. Refused reads, and refusals inside some services, are
 | `analyzer` | `services/analysis_lifecycle_service.py` (`AnalysisLifecycleService`) | `make_public`, `start_document_analysis`, `delete_analysis` |
 | `extracts` | `services/extract_service.py` (`ExtractService`) | `check_extract_permission`, `get_visible_extracts`, `get_extract_datacells` |
 | `extracts` | `services/metadata.py` (`MetadataService`) | `get_corpus_metadata_columns`, `get_document_metadata`, `get_documents_metadata_batch`, `check_metadata_mutation_permission` |
-| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_threads_for_document`, `get_chats_for_user`, `check_conversation_visibility`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate` |
+| `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate` |
 | `users` | `services/user_service.py` (`UserService`) | `get_visible_users`, `check_user_visibility`, `get_users_for_mention` |
 | `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility`, `get_badges_for_user` |
 | `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, agent CRUD |

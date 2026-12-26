@@ -575,7 +575,7 @@ Run manually: `pre-commit run --all-files`
 ## Common Pitfalls
 
 1. **Frontend tests hanging**: Always use `--reporter=list` flag
-2. **Permission N+1 queries**: Use `.visible_to_user()` NOT individual permission checks. For **Conversation list queries** in GraphQL resolvers, use `ConversationService` from `opencontractserver.conversations.services` - it provides request-level caching to avoid repeated corpus/document visibility subqueries. For annotation/relationship source privacy, looping `user_can` over rows dereferences `created_by_analysis` / `created_by_extract`; use list/queryset surfaces or `select_related("created_by_analysis", "created_by_extract")`.
+2. **Permission N+1 queries**: Use `.visible_to_user()` NOT individual permission checks. To check a write on many rows use `BaseService.allowed` / `rights` / `get_all_or_none`, which do not query per row. For annotation/relationship source privacy, looping `user_can` over rows dereferences `created_by_analysis` / `created_by_extract`; use list/queryset surfaces or `select_related("created_by_analysis", "created_by_extract")`.
 3. **Missing GraphQL mocks**: Check variables match exactly (null vs undefined matters), add duplicates for refetches
 4. **Notification duplication in tests**: Moderation methods auto-create ModerationAction records
 5. **Structural annotation editing**: Always read-only except for superusers

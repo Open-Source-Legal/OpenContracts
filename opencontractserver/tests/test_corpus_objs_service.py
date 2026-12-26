@@ -2166,15 +2166,6 @@ class TestVersioning_DeletedDocumentsQueryable(_CorpusObjsServiceFolderTestBase)
         for path in deleted:
             self.assertTrue(path.is_deleted)
 
-    def test_get_folder_documents_excludes_deleted_by_default(self):
-        """get_folder_documents() should exclude deleted documents by default."""
-        docs = FolderDocumentService.get_folder_documents(
-            user=self.owner, corpus_id=self.corpus.id, folder_id=None
-        )
-
-        self.assertEqual(docs.count(), 1)
-        self.assertEqual(docs.first(), self.active_doc)
-
 
 # =============================================================================
 # 6. CORPUS ISOLATION SCENARIOS

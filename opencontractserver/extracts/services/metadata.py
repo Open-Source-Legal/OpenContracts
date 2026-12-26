@@ -35,34 +35,6 @@ class MetadataService(BaseService):
         return parent_rights(user, document_id, corpus_id)[:4]
 
     @classmethod
-    def _get_readable_document_ids_bulk(
-        cls, user, document_ids: list[int], documents_queryset
-    ) -> set[int]:
-        """
-        Bulk check which documents the user can read.
-
-        This method avoids O(n) individual permission checks by querying
-        object-permission tables directly.
-
-        Returns: Set of document IDs the user has read access to
-        """
-        from django.contrib.auth.models import Permission
-
-        from opencontractserver.shared.services.authorization.standard import readable
-
-        if not Permission.objects.filter(
-            content_type__app_label="documents",
-            content_type__model="document",
-            codename="read_document",
-        ).first():
-            return set()
-        return set(
-            documents_queryset.filter(
-                readable(documents_queryset.model, user), pk__in=document_ids
-            ).values_list("id", flat=True)
-        )
-
-    @classmethod
     def get_corpus_metadata_columns(
         cls, user, corpus_id: int, manual_only: bool = True
     ) -> QuerySet:
@@ -178,10 +150,11 @@ class MetadataService(BaseService):
         if schema is None:
             return result
 
-        # Bulk permission check using object-permission tables directly
-        # This avoids O(n) individual permission checks for large document lists
-        readable_doc_ids = cls._get_readable_document_ids_bulk(
-            user, document_ids, Document.objects.filter(pk__in=document_ids)
+        # Documents one may read on their own, then those read through the corpus.
+        readable_doc_ids = set(
+            cls.filter_visible(Document, user)
+            .filter(pk__in=document_ids)
+            .values_list("pk", flat=True)
         )
 
         from opencontractserver.shared.services.authorization.corpuses import (

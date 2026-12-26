@@ -10,7 +10,6 @@ from django.test.utils import CaptureQueriesContext
 from config.graphql.document_queries import _resolve_Query_document
 from config.graphql.document_types import _current_path_for_corpus
 from opencontractserver.conversations.models import Conversation
-from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.request_memo import (
@@ -49,9 +48,12 @@ class RequestMemoTests(TestCase):
         self.request = SimpleNamespace(user=self.colleague)
 
     def reads_chat(self, user=None):
-        return ConversationService.check_conversation_visibility(
-            user or self.colleague, self.chat.pk, request=self.request
-        )
+        """What code that remembers an answer for the request does."""
+        user = user or self.colleague
+        answers = request_memo(self.request, "who reads the chat")
+        if user.pk not in answers:
+            answers[user.pk] = Conversation.objects.user_can(user, self.chat, P.READ)
+        return answers[user.pk]
 
     def test_one_query_for_a_request(self):
         for ask in (

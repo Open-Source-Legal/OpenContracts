@@ -248,15 +248,7 @@ class TestFolderDocumentServiceStandalone(TestCase):
         assert current_folder is not None
         self.assertEqual(current_folder.id, self.folder.id)
 
-        docs_in_folder = FolderDocumentService.get_folder_documents(
-            user=self.owner, corpus_id=self.corpus.id, folder_id=self.folder.id
-        )
-        self.assertIn(self.document.id, {d.id for d in docs_in_folder})
-
-        count = FolderDocumentService.get_folder_document_count(
-            user=self.owner, folder=self.folder
-        )
-        self.assertEqual(count, 1)
+        self.assertEqual(self.folder.get_document_count(), 1)
 
 
 class TestCorpusDocumentServiceStandalone(TestCase):
