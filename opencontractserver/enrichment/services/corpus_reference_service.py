@@ -127,7 +127,8 @@ class CorpusReferenceService(BaseService):
             hidden.update(((user.pk, document), set()) for document in unknown)
             citations = citations_of_hidden_targets(
                 CorpusReference.objects.filter(
-                    source_annotation__document_id__in=unknown
+                    source_annotation__document_id__in=unknown,
+                    reference_type__in=C.LINKED_REFERENCE_TYPES,
                 ),
                 user,
             )

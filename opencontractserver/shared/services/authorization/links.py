@@ -112,7 +112,8 @@ def citations(rows, user):
 def citations_of_hidden_targets(rows, user):
     """The citations whose target ``user`` cannot open. Its address must stay hidden.
 
-    It opens in the corpus that holds it, which is the citing one if no other is set.
+    That includes a citation without a target: the address is of one that is gone.
+    A target opens in the corpus that holds it, which is the citing one if no other is set.
     The address names the cited version, so READ on a newer one is not enough.
     """
     from opencontractserver.documents.models import DocumentPath
@@ -122,8 +123,6 @@ def citations_of_hidden_targets(rows, user):
         document_id=OuterRef("target_document_id"),
         is_deleted=False,
     )
-    return (
-        rows.filter(target_document__isnull=False)
-        .annotate(_home=Coalesce("target_corpus_id", "corpus_id"))
-        .exclude(Exists(filed_documents(filed, user)))
+    return rows.annotate(_home=Coalesce("target_corpus_id", "corpus_id")).exclude(
+        Exists(filed_documents(filed, user))
     )

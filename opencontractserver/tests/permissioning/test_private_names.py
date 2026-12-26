@@ -364,6 +364,22 @@ class PrivateCorpusNameTests(NamesTestCase):
         self.assertIsNone(reference.target_document_id)
         self.assertIsNone(reference.source_annotation.link_url)
 
+    def test_a_link_to_a_deleted_document_is_not_shown(self):
+        """The citation loses its target at once, its link with the next enrichment."""
+        reference, authority = self.cite_and_link()
+        DocumentPath.objects.filter(corpus=authority).delete()
+        Document.objects.filter(pk=reference.target_document_id).delete()
+        mention = Annotation.objects.get(pk=reference.source_annotation_id)
+        self.assertIsNotNone(mention.link_url)
+        self.assertEqual(self.open_links(self.owner), {})
+
+    def test_the_next_enrichment_corrects_the_corpus_of_a_citation(self):
+        reference, authority = self.cite_and_link()
+        CorpusReference.objects.filter(pk=reference.pk).update(target_corpus=None)
+        self.link()
+        reference.refresh_from_db()
+        self.assertEqual(reference.target_corpus, authority)
+
     def test_a_finished_analysis_names_only_a_corpus_its_creator_can_read(self):
         analysis = Analysis.objects.create(
             analyzer=Analyzer.objects.create(
