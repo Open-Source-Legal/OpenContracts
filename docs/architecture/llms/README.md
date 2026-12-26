@@ -1655,7 +1655,7 @@ if not document.user_can(user, "READ"):
 
 **Location**: [`opencontractserver/llms/agents/agent_factory.py`](../../../opencontractserver/llms/agents/agent_factory.py)
 
-`_usable_tools()` leaves out the configured tools that this person cannot use. Tools with `requires_write_permission=True` need `CRUD` on the agent's document (or on its corpus, if it has no document). Those that change only a document's entry in a corpus need the right in `constants/tools.py::CORPUS_ENTRY_RIGHTS` on the corpus instead. Tools with `requires_corpus=True` are left out when `corpus=None`, and tools with `requires_approval=True` when the corpus or document is public.
+`_usable_tools()` leaves out the configured tools that this person cannot use. Tools with `requires_write_permission=True` need `CRUD` on the agent's document (or on its corpus, if it has no document). Those that change only a document's entry in a corpus need the right in `constants/tools.py::CORPUS_ENTRY_RIGHTS` on the corpus instead. Tools with `requires_corpus=True` are left out when `corpus=None`, and tools with `requires_approval=True` when the corpus or document is public. That does not cover the tools every agent brings. In a chat a person approves each call. An unattended run skips approval, so `pydantic_ai_agents.py::_tools_in_scope` leaves them out there too.
 
 **Purpose**: Prevent the agent from even seeing tools it shouldn't be allowed to use, reducing attack surface.
 

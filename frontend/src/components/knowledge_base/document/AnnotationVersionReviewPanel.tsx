@@ -23,7 +23,9 @@ import { usePdfAnnotations } from "../../annotator/hooks/AnnotationHooks";
 import {
   convertToServerAnnotation,
   convertToDocTypeAnnotation,
+  getPermissions,
 } from "../../../utils/transform";
+import { PermissionTypes } from "../../types";
 import { LabelType } from "../../../types/graphql-api";
 import { selectedDocumentAtom } from "../../annotator/context/DocumentAtom";
 
@@ -164,6 +166,13 @@ export function AnnotationVersionReviewPanel({
           true
         )
     );
+  // Dropping a carried annotation deletes it. One without a successor is only
+  // marked as dropped.
+  const mayDrop = ({ successor }: AnnotationReviewRow) =>
+    !successor ||
+    getPermissions(successor.myPermissions).includes(
+      PermissionTypes.CAN_REMOVE
+    );
   const decide = async (row: AnnotationReviewRow, approve: boolean) => {
     setMessage("");
     try {
@@ -276,7 +285,12 @@ export function AnnotationVersionReviewPanel({
                     </button>
                     <button
                       type="button"
-                      disabled={readOnly || busy}
+                      disabled={readOnly || busy || !mayDrop(row)}
+                      title={
+                        readOnly || mayDrop(row)
+                          ? undefined
+                          : "Dropping deletes the carried annotation. That takes delete permission on this document and corpus."
+                      }
                       onClick={() => void decide(row, false)}
                     >
                       Drop

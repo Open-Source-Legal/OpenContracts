@@ -15,6 +15,9 @@ from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
+DELETE_ONE = """
+    mutation ($id: String!) { deleteDocument(id: $id) { ok message } }
+"""
 DELETE = """
     mutation ($ids: [String]!) {
         deleteMultipleDocuments(documentIdsToDelete: $ids) { ok message }
@@ -34,6 +37,10 @@ class BulkDeleteTests(EthicalWallCase):
     def delete(self, user, *documents):
         ids = [to_global_id("DocumentType", d.pk) for d in documents or self.drafts]
         return execute_as(user, DELETE, ids=ids)["deleteMultipleDocuments"]
+
+    def delete_one(self, user, document):
+        document_id = to_global_id("DocumentType", document.pk)
+        return execute_as(user, DELETE_ONE, id=document_id)["deleteDocument"]
 
     def left(self) -> set[str]:
         pks = [d.pk for d in self.drafts]
@@ -103,6 +110,28 @@ class BulkDeleteTests(EthicalWallCase):
         hold.delete()
         self.assertTrue(self.delete(self.owner, first)["ok"])
         self.assertFalse(Document.objects.filter(pk=third.pk).exists())
+
+    def test_a_single_document_stays_for_the_same_reasons(self):
+        """``deleteDocument`` destroyed held versions and emptied corpus paths."""
+        first, other = self.drafts
+        later = Document.objects.create(title="v2", creator=self.owner, parent=first)
+        hold = barriers.hold(
+            "Litigation hold",
+            objects=[later],
+            permissions=["documents.remove_document"],
+        )
+        for document in (first, self.document):
+            with (
+                self.subTest(document=document.title),
+                self.assertRaisesMessage(AssertionError, "cannot be deleted"),
+            ):
+                self.delete_one(self.owner, document)
+            self.assertTrue(Document.objects.filter(pk=document.pk).exists())
+        self.assertTrue(Document.objects.filter(pk=later.pk).exists())
+        self.assertTrue(self.delete_one(self.owner, other)["ok"])
+        hold.delete()
+        self.assertTrue(self.delete_one(self.owner, first)["ok"])
+        self.assertFalse(Document.objects.filter(pk=later.pk).exists())
 
     def test_an_unexpected_failure_does_not_repeat_the_exception(self):
         with patch.object(

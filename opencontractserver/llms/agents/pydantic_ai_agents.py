@@ -64,6 +64,7 @@ from opencontractserver.llms.agents.core_agents import (
     SourceNode,
     ThoughtEvent,
     UnifiedStreamEvent,
+    _is_public,
     get_default_config,
 )
 from opencontractserver.llms.agents.timeline_stream_mixin import TimelineStreamMixin
@@ -304,11 +305,27 @@ def _make_load_document_text_tool(
     return load_document_text_tool
 
 
-def _tools_in_scope(tools: list[Callable], scope: RunScope | None) -> list[Callable]:
-    """Leave out the tools an unattended run may not use. A chat keeps them all."""
+def _tools_in_scope(
+    tools: list[Callable],
+    scope: RunScope | None,
+    *,
+    document: Document | None = None,
+    corpus: Corpus | None,
+) -> list[Callable]:
+    """Leave out the tools an unattended run may not use. A chat keeps them all.
+
+    Such a run skips approval, so on a public document or corpus it uses no tool
+    that needs it: anyone may have written the text that steers the run.
+    """
     if scope is None:
         return tools
-    return [tool for tool in tools if scope.allows_tool(get_tool_name(tool) or "")]
+    public = _is_public(document) or _is_public(corpus)
+    return [
+        tool
+        for tool in tools
+        if scope.allows_tool(get_tool_name(tool) or "")
+        and not (public and getattr(tool, "requires_approval", False))
+    ]
 
 
 def _build_tools_from_registry(
@@ -3020,7 +3037,12 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
                 effective_tools, tools, context="Caller"
             )
 
-        effective_tools = _tools_in_scope(effective_tools, kwargs.get("run_scope"))
+        effective_tools = _tools_in_scope(
+            effective_tools,
+            kwargs.get("run_scope"),
+            document=context.document,
+            corpus=context.corpus,
+        )
         tool_names = [get_tool_name(t) for t in effective_tools]
         logger.info(
             "Creating pydantic-ai agent: model=%s, tools=%s",
@@ -3548,7 +3570,9 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
             effective_tools = deduplicate_tools(
                 effective_tools, tools, context="Caller"
             )
-        effective_tools = _tools_in_scope(effective_tools, kwargs.get("run_scope"))
+        effective_tools = _tools_in_scope(
+            effective_tools, kwargs.get("run_scope"), corpus=context.corpus
+        )
 
         pydantic_ai_agent_instance = make_pydantic_ai_agent(
             model=await abuild_agent_model(config.model_name),

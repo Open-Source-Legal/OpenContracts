@@ -85,7 +85,7 @@ def can_use_label(user, corpus, label_pk):
     from .standard import readable
 
     allowed = readable(AnnotationLabel, user)
-    if corpus.label_set_id is not None:
+    if corpus is not None and corpus.label_set_id is not None:
         allowed |= Q(included_in_labelset=corpus.label_set_id)
     try:
         return AnnotationLabel.objects.filter(allowed, pk=label_pk).exists()

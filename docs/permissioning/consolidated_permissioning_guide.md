@@ -127,6 +127,8 @@ changes it, while they can read the corpus.
 
 **Folders** have no rights of their own. READ on the corpus shows them, UPDATE creates,
 renames and moves them, and DELETE deletes them, because that can trash what is inside.
+Moving documents between folders takes UPDATE on the corpus, and covers the documents that
+the person can read there.
 
 **Relationships between documents** need READ on the corpus and on both documents.
 Changing one takes the same right on all three
@@ -213,8 +215,9 @@ and UPDATE on the corpus give the same on the set
 ([`labels.py`](../../opencontractserver/shared/services/authorization/labels.py)). The set
 of an imported or forked corpus does so too. Rights on the set itself count as well. Any
 other private set needs a grant of its own, also from people who can read a corpus that
-uses it. Labels that are later added to or removed from the default set don't change the
-sets that started from it. A label itself is shared, so a new name or color shows
+uses it. Whoever may annotate in a corpus can use the labels of its set without such a
+grant (`annotations.py::can_use_label`). Labels that are later added to or removed from
+the default set don't change the sets that started from it. A label itself is shared, so a new name or color shows
 everywhere.
 
 Renaming or deleting a label is for its creator, and only if they may change every label
@@ -341,10 +344,13 @@ document, annotation and note they name. What the agent of a document adds to th
 also takes UPDATE there. Writing a summary and moving, renaming or trashing a document
 change the corpus alone. Those tools take READ on the document and, on the corpus, what
 `constants/tools.py::CORPUS_ENTRY_RIGHTS` names: DELETE to trash, UPDATE for the rest. They
-then follow the rules for [changing a corpus](#changing-a-corpus). Tools that need approval are left out for
-everyone when the corpus or document is public. In a tool, permission errors stop the
-run; other errors go back to the model as text. Tools check rights with
+then follow the rules for [changing a corpus](#changing-a-corpus). In a tool, permission
+errors stop the run; other errors go back to the model as text. Tools check rights with
 `BaseService.user_has` or `get_or_none`, inside `database_sync_to_async`.
+
+Tools that need approval, on a public corpus or document: an unattended run gets none of
+them (`pydantic_ai_agents.py::_tools_in_scope`). A chat keeps those that every agent
+brings, and a person approves each call, but gets none that an agent configuration adds.
 
 **Agent configurations.** Active global agents are for everyone. A corpus agent is for
 whoever can read the corpus, and changing it takes CRUD there.

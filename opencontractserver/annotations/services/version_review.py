@@ -31,6 +31,7 @@ from opencontractserver.constants.annotations import UNSPACED_SCRIPT_RANGES
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
@@ -44,6 +45,7 @@ from opencontractserver.utils.span_projection import (
 
 Decision = AnnotationVersionDecision.Decision
 PENDING = (Decision.AUTO, Decision.STALE)
+NOT_AWAITING_REVIEW = "This annotation is not awaiting review on the current version."
 _UNSPACED_SCRIPT_RE = re.compile(f"[{UNSPACED_SCRIPT_RANGES}]")
 
 
@@ -427,6 +429,9 @@ class AnnotationVersionReviewService(BaseService):
         if annotation is None:
             raise PermissionDenied("Annotation is unavailable.")
         document, corpus = cls._scope(user, target_document_id, annotation.corpus_id)
+        # The trash and earlier versions can be read, but nobody changes them.
+        if not active_paths(corpus.pk).filter(document=document).exists():
+            raise ValidationError(NOT_AWAITING_REVIEW)
         for obj in (document, corpus):
             if cls.require_permission(obj, user, PermissionTypes.UPDATE):
                 raise PermissionDenied(
@@ -445,9 +450,7 @@ class AnnotationVersionReviewService(BaseService):
             .first()
         )
         if decision is None or not document.is_current:
-            raise ValidationError(
-                "This annotation is not awaiting review on the current version."
-            )
+            raise ValidationError(NOT_AWAITING_REVIEW)
         return decision, corpus
 
     @classmethod
@@ -573,9 +576,17 @@ class AnnotationVersionReviewService(BaseService):
     @classmethod
     @transaction.atomic
     def drop(cls, user, annotation_id, target_document_id):
-        """Reject a carried annotation, removing any successor and edges it leaves empty."""
+        """Reject a carried annotation, removing any successor and edges it leaves empty.
+
+        The successor is an annotation like any other, so deleting it takes DELETE.
+        """
         decision, _ = cls._lock_review(user, annotation_id, target_document_id)
         if successor := decision.successor:
+            if cls.require_permission(successor, user, PermissionTypes.DELETE):
+                raise PermissionDenied(
+                    "Dropping an annotation that was carried over deletes it. That "
+                    "requires delete permission on the document and corpus."
+                )
             touching = list(
                 Relationship.objects.filter(
                     Q(source_annotations=successor) | Q(target_annotations=successor)
