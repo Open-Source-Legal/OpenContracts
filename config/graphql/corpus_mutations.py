@@ -61,7 +61,6 @@ from opencontractserver.corpuses.services.branding import (
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.versioning import calculate_content_version
 from opencontractserver.extracts.models import Fieldset
-from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization import (
     corpus_actions as action_access,
 )
@@ -414,10 +413,10 @@ def _mutate_StartCorpusFork(
                 new_corpus=None,
             )
 
-        # IDOR protection: ``get_for_user_or_none`` filters through
+        # IDOR protection: ``get_or_none`` filters through
         # ``visible_to_user``, which already enforces READ — missing
         # pk and no-READ collapse to the same ``None`` return.
-        corpus = get_for_user_or_none(Corpus, corpus_pk, info.context.user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
         if corpus is None:
             return payload_cls(
                 ok=False,
@@ -522,7 +521,7 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
 
     # IDOR protection: same response for missing pk, hidden pk, and
     # a caller who may not do this.
-    corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
     if corpus is None or not CorpusService.creator_may_change(user, corpus):
         return payload_cls(ok=False, message="Corpus not found")
 
@@ -624,7 +623,7 @@ def _mutate_SetCorpusVisibility(payload_cls, root, info, corpus_id, is_public):
 
         # IDOR protection: same response whether the global ID is malformed,
         # the corpus doesn't exist, the caller can't READ it, or the caller
-        # can READ but lacks PERMISSION. ``get_for_user_or_none`` enforces the
+        # can READ but lacks PERMISSION. ``get_or_none`` enforces the
         # READ gate; ``CorpusService.set_visibility`` adds the PERMISSION check.
         not_found_msg = "Corpus not found or you don't have permission"
 
@@ -633,7 +632,7 @@ def _mutate_SetCorpusVisibility(payload_cls, root, info, corpus_id, is_public):
         except Exception:
             return payload_cls(ok=False, message=not_found_msg)
 
-        corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return payload_cls(ok=False, message=not_found_msg)
 
@@ -807,7 +806,7 @@ def _mutate_UpdateCorpusMutation(payload_cls, root, info, **kwargs):
             except Exception:
                 corpus_pk = None
             corpus = (
-                get_for_user_or_none(Corpus, corpus_pk, info.context.user)
+                BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
                 if corpus_pk is not None
                 else None
             )
@@ -918,11 +917,11 @@ def _mutate_UpdateCorpusDescription(payload_cls, root, info, corpus_id, new_cont
         # Unified message prevents IDOR enumeration of corpora the caller cannot edit
         not_found_msg = "Corpus not found or you do not have permission to update it."
 
-        # ``get_for_user_or_none`` enforces the READ gate;
+        # ``get_or_none`` enforces the READ gate;
         # ``CorpusService.update_description`` lets only the creator write
         # the article, so its history has a single author, and returns the
         # same unified IDOR-safe message.
-        corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return payload_cls(ok=False, message=not_found_msg, obj=None, version=None)
 
@@ -1005,7 +1004,7 @@ def _mutate_DeleteCorpusMutation(payload_cls, root, info, id):
     def mutate(root, info, id):
         # Unified IDOR-safe envelope: same response whether the corpus
         # doesn't exist, the caller can't see it, or they can see it but
-        # lack DELETE permission.  ``get_for_user_or_none`` enforces the READ
+        # lack DELETE permission.  ``get_or_none`` enforces the READ
         # gate; ``CorpusService.delete_corpus`` runs the personal-corpus,
         # user-lock, and DELETE-permission checks. Returning ``ok=False``
         # (rather than raising ``Corpus.DoesNotExist``) keeps the response
@@ -1018,7 +1017,7 @@ def _mutate_DeleteCorpusMutation(payload_cls, root, info, id):
         except Exception:
             return payload_cls(ok=False, message=not_found_msg)
 
-        obj = get_for_user_or_none(Corpus, corpus_pk, info.context.user)
+        obj = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
         if obj is None:
             return payload_cls(ok=False, message=not_found_msg)
 
@@ -1070,7 +1069,7 @@ def _mutate_AddDocumentsToCorpus(payload_cls, root, info, corpus_id, document_id
         return payload_cls(message="One or more document ids are invalid", ok=False)
     try:
         user = info.context.user
-        corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return payload_cls(message=not_found_msg, ok=False)
 
@@ -1145,7 +1144,7 @@ def _mutate_RemoveDocumentsFromCorpus(
         return payload_cls(message="One or more document ids are invalid", ok=False)
     try:
         user = info.context.user
-        corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return payload_cls(message=not_found_msg, ok=False)
 
@@ -1236,7 +1235,7 @@ def _mutate_CreateCorpusAction(
         # Get corpus with visibility filter to prevent IDOR. ``None``
         # short-circuits to the same unified message as a no-CRUD result
         # so missing / hidden / no-permission look identical to the caller.
-        corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or BaseService.require_permission(
             corpus, user, PermissionTypes.CRUD, request=info.context
         ):
@@ -2146,7 +2145,7 @@ def _mutate_AddTemplateToCorpus(
 
         # Get corpus with visibility filter to prevent IDOR. ``None``
         # collapses missing / hidden / no-CRUD into the same response.
-        corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or BaseService.require_permission(
             corpus, user, PermissionTypes.CRUD, request=info.context
         ):
@@ -2286,7 +2285,7 @@ def _mutate_ToggleCorpusMemory(payload_cls, root, info, corpus_id, enabled):
         except Exception:
             return payload_cls(ok=False, message=not_found_msg, corpus=None)
 
-        corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or BaseService.require_permission(
             corpus, user, PermissionTypes.CRUD, request=info.context
         ):

@@ -650,7 +650,7 @@ class TestAnalysisLifecycleServiceBehavioral(TestCase):
         """Initial visibility lookup must thread ``request`` into the Tier-2 cache.
 
         Regression for PR #1770 follow-up: the lookup half of the two-step
-        check used the bare ``get_for_user_or_none`` helper which has no
+        check used a bare lookup helper which has no
         ``request=`` kwarg, silently bypassing the request-scoped cache.
         It now routes through ``cls.get_or_none`` (``BaseService``) so the
         ``request`` is forwarded — the subsequent ``user_can`` call reuses
@@ -658,10 +658,9 @@ class TestAnalysisLifecycleServiceBehavioral(TestCase):
         """
         from types import SimpleNamespace
 
-        # ``BaseService.get_or_none`` imports ``get_for_user_or_none`` at
-        # module load time, so the patch target is the ``base`` module's
-        # local reference, not the ``conventions`` source — patching the
-        # source would leave ``BaseService`` calling the unwrapped function.
+        # ``base`` imports ``lookup`` at module load time, so the patch target
+        # is its local reference, not the ``authorization`` source — patching
+        # the source would leave ``BaseService`` calling the unwrapped function.
         from opencontractserver.shared.services import base as base_module
 
         mock_si.return_value.apply_async.return_value = None
@@ -669,8 +668,8 @@ class TestAnalysisLifecycleServiceBehavioral(TestCase):
 
         with patch.object(
             base_module,
-            "get_for_user_or_none",
-            wraps=base_module.get_for_user_or_none,
+            "lookup",
+            wraps=base_module.lookup,
         ) as wrapped_lookup:
             result = AnalysisLifecycleService.delete_analysis(
                 self.superuser, self.analysis.id, request=request

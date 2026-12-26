@@ -30,9 +30,9 @@ from typing import Any
 from opencontractserver.shared.services.authorization import (
     is_readable,
     log_denial,
+    lookup,
     lookup_all,
 )
-from opencontractserver.shared.services.conventions import get_for_user_or_none
 
 logger = logging.getLogger(__name__)
 
@@ -49,13 +49,12 @@ class BaseService:
         *,
         request: Any = None,
     ) -> Any | None:
-        """IDOR-safe single-object lookup.
+        """The row, if it exists and ``user`` has ``permission`` (READ) on it.
 
-        Thin delegate to ``conventions.get_for_user_or_none`` — see that
-        function for the full contract. ``permission`` defaults to
-        ``PermissionTypes.READ`` when omitted.
+        ``None`` otherwise, for a malformed ``pk`` too: a caller cannot tell a row
+        that is missing from one that is forbidden, and must not try to.
         """
-        return get_for_user_or_none(model, pk, user, permission, request=request)
+        return lookup(model.objects, pk, user, permission, request=request)
 
     @staticmethod
     def get_all_or_none(model: Any, pks: Any, user: Any, permission: Any) -> Any | None:
@@ -198,8 +197,7 @@ class BaseService:
         ``error_message`` overrides the default denial string; it is
         ignored when the check passes.
 
-        The model's manager MUST implement ``user_can`` (see
-        ``conventions.get_for_user_or_none`` for the same contract).
+        The model's manager must implement ``user_can``.
 
         **Truthiness inversion.** The return value is **falsy on grant,
         truthy on denial** — the inverse of the legacy

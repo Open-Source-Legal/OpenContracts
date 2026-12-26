@@ -1,0 +1,1 @@
+- **One way to look up a row for a user.** `utils/permissioning.py::get_for_user_or_none` and `shared/services/conventions.py::get_for_user_or_none` were the same lookup as `BaseService.get_or_none` and are gone. Import `BaseService` instead.

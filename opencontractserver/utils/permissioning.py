@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
 import django
 from django.contrib.auth import get_user_model
@@ -36,12 +36,6 @@ if TYPE_CHECKING:
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
-
-# Generic bound to ``django.db.models.Model`` so ``get_for_user_or_none`` returns
-# the concrete model type back to callers (e.g. ``Extract | None`` rather than
-# the abstract ``Model | None``). Without this, mypy can't see ``.name`` /
-# ``.fieldset`` etc. on the helper's return value.
-_T_Model = TypeVar("_T_Model", bound=django.db.models.Model)
 
 
 def set_permissions_for_obj_to_user(
@@ -192,14 +186,3 @@ def get_users_permissions_for_obj(
     if user.id is not None and getattr(instance, "creator_id", None) == user.id:
         return {f"{verb}_{name}" for verb in ("create", "read", "update", "remove")}
     return public
-
-
-def get_for_user_or_none(
-    model_cls: type[_T_Model],
-    pk: Any,
-    user: UserModel | AnonymousUser | None,
-) -> _T_Model | None:
-    """Compatibility entry point for callers using the model's default manager."""
-    from opencontractserver.shared.services.authorization import lookup
-
-    return lookup(model_cls._default_manager, pk, user)
