@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from django.db.models import Exists, F, OuterRef, Q
 
-from opencontractserver.annotations.models import CorpusReference
+from opencontractserver.annotations.models import Annotation, CorpusReference
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.enrichment import constants as C
@@ -116,29 +116,47 @@ class CorpusReferenceService(BaseService):
         readers (``EnrichmentService._restamp_mention_links``), and not all of them can
         open it. Loaded by document, because a viewer asks for one annotation at a time.
         """
-        links = {a.pk: a.link_url for a in annotations if a.link_url}
-        # The addresses of documents are relative. A link to elsewhere hides nothing.
-        internal = [a for a in annotations if (a.link_url or "").startswith("/")]
-        hidden = request_memo(request, "links to hidden documents")
+        links = {}
+        internal = []
+        for row in annotations:
+            if (row.link_url or "").startswith("/"):
+                internal.append(row)
+            elif row.link_url:
+                links[row.pk] = row.link_url
+
+        # Read the URL and check its targets in the same statement. Enrichment
+        # may have replaced both since the caller loaded the annotation.
+        cache = request_memo(request, "open annotation links")
+        allowed = cache.setdefault(getattr(user, "pk", None), {})
+        # Each annotation belongs to exactly one document or structural set.
         unknown = {
-            a.document_id for a in internal if (user.pk, a.document_id) not in hidden
-        }
+            (a.document_id, a.structural_set_id) for a in internal
+        } - allowed.keys()
         if unknown:
-            hidden.update(((user.pk, document), set()) for document in unknown)
-            citations = citations_of_hidden_targets(
+            scope = Q(document_id__in={doc for doc, _ in unknown}) | Q(
+                structural_set_id__in={structure for _, structure in unknown}
+            )
+            hidden = citations_of_hidden_targets(
                 CorpusReference.objects.filter(
-                    source_annotation__document_id__in=unknown,
+                    source_annotation_id=OuterRef("pk"),
                     reference_type__in=C.LINKED_REFERENCE_TYPES,
                 ),
                 user,
             )
-            for document, pk in citations.values_list(
-                "source_annotation__document_id", "source_annotation_id"
+            rows = Annotation.objects.filter(
+                scope, ~Exists(hidden), link_url__startswith="/"
+            )
+            allowed.update((parent, {}) for parent in unknown)
+            for doc, structure, pk, url in rows.values_list(
+                "document_id", "structural_set_id", "pk", "link_url"
             ):
-                hidden[user.pk, document].add(pk)
-        for a in internal:
-            if a.pk in hidden[user.pk, a.document_id]:
-                del links[a.pk]
+                allowed[doc, structure][pk] = url
+        for row in internal:
+            if (
+                allowed[row.document_id, row.structural_set_id].get(row.pk)
+                == row.link_url
+            ):
+                links[row.pk] = row.link_url
         return links
 
     @classmethod

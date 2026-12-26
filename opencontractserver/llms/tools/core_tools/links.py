@@ -39,14 +39,9 @@ def _corpus_url(corpus) -> str:
     return f"/c/{_require_creator_slug(corpus, 'Corpus')}/{_require_slug(corpus, 'Corpus')}"
 
 
-def _document_url(document, user) -> str:
-    """Where ``user`` opens ``document``: in a corpus they can read, or on its own."""
-    from opencontractserver.documents.services import DocumentAddressService
-
+def _document_url(document, corpus) -> str:
+    """The address in the selected readable corpus, or the standalone address."""
     slug = _require_slug(document, "Document")
-    corpus = DocumentAddressService.corpuses_leading_to(user, [document]).get(
-        document.pk
-    )
     in_corpus = corpus and document_in_corpus_path(
         corpus_creator_slug=corpus.creator.slug,
         corpus_slug=corpus.slug,
@@ -90,6 +85,7 @@ def create_markdown_link(
     from opencontractserver.conversations.models import Conversation
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
+    from opencontractserver.documents.services import DocumentAddressService
 
     models = {
         "annotation": Annotation,
@@ -119,13 +115,25 @@ def create_markdown_link(
             MAX_LINK_TITLE_LENGTH,
             suffix="...",
         )
-        url = f"{_document_url(entity.document, user)}?ann={entity_id}"
+        # Annotation READ includes its own corpus. A different filing of the
+        # document (or any filing for a standalone annotation) loses that scope.
+        if entity.corpus_id is not None:
+            address = (entity.corpus_id, str(entity.document.slug))
+            opened = DocumentAddressService.opened_by(user, [address])
+            if opened.get(address) != entity.document:
+                raise ValueError(
+                    f"Annotation {entity_id} cannot be linked in its corpus."
+                )
+        url = f"{_document_url(entity.document, entity.corpus)}?ann={entity_id}"
     elif entity_type == "corpus":
         title = entity.title or f"Corpus {entity_id}"
         url = _corpus_url(entity)
     elif entity_type == "document":
         title = entity.title or f"Document {entity_id}"
-        url = _document_url(entity, user)
+        corpus = DocumentAddressService.corpuses_leading_to(user, [entity]).get(
+            entity.pk
+        )
+        url = _document_url(entity, corpus)
     else:
         corpus = BaseService.get_or_none(Corpus, entity.chat_with_corpus_id, user)
         if corpus is None:

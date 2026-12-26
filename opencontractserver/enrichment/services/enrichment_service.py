@@ -35,6 +35,7 @@ from opencontractserver.enrichment.resolver import (
     document_identity_candidates,
 )
 from opencontractserver.enrichment.writer import EnrichmentWriter, WriteResult
+from opencontractserver.shared.services.authorization.links import citations
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.utils.files import read_field_file_text
@@ -847,7 +848,7 @@ class EnrichmentService:
             # Analysis COMPLETED before it ran left a permanent COMPLETED
             # provenance row with law_references_linked=0 whenever _link_external
             # failed (#1996).
-            link = self._link_external(corpus)
+            link = self._link_external(corpus, report_to=user)
         except Exception:
             analysis.status = JobStatus.FAILED.value
             analysis.save(update_fields=["status"])
@@ -902,7 +903,7 @@ class EnrichmentService:
         # Same visibility-scoped semantics as ``_load`` (uniform DoesNotExist
         # for invisible vs nonexistent).
         corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
-        return self._link_external(corpus)
+        return self._link_external(corpus, report_to=user)
 
     def relink_corpora_for_keys(self, canonical_keys) -> dict:
         """Reactive re-link: converge filing corpora after an authority lands.
@@ -990,7 +991,7 @@ class EnrichmentService:
                 summary["corpora_relinked"] += 1
         return summary
 
-    def _link_external(self, corpus) -> dict:
+    def _link_external(self, corpus, *, report_to) -> dict:
         """Reconcile this corpus's law-reference links against its audience.
 
         A link must be navigable by EVERYONE who can read the citing corpus, or
@@ -999,7 +1000,8 @@ class EnrichmentService:
         the corpus's *audience floor*: anonymous for a public corpus (only
         public authorities may link), the corpus creator otherwise. It is never
         whoever runs the pass. Another reader who cannot open the authority does
-        not get its address (``CorpusReferenceService.open_links``).
+        not get its address (``CorpusReferenceService.open_links``). Only changes
+        to citations readable by ``report_to`` contribute to the returned counts.
 
         The pass is bidirectional:
 
@@ -1076,10 +1078,19 @@ class EnrichmentService:
                 ref.modified = now
                 demoted.append(ref)
 
+        def reportable(reference_ids):
+            rows = CorpusReference.objects.filter(
+                pk__in=reference_ids, target_document_id__isnull=False
+            )
+            return set(citations(rows, report_to).values_list("pk", flat=True))
+
         # One query instead of O(N) row-by-row saves (corpora carry
         # hundreds-to-thousands of law references at demo scale).
         # Together with the links: who may see a link is decided by its citation.
         with transaction.atomic():
+            # Check demotions while their old targets are still attached. After
+            # the write a cleared citation no longer records whose link it was.
+            removed = reportable([ref.pk for ref in demoted])
             if promoted or demoted:
                 CorpusReference.objects.bulk_update(
                     promoted + demoted,
@@ -1092,14 +1103,16 @@ class EnrichmentService:
                     ],
                 )
             restamped = self._restamp_mention_links(corpus)
+            linked = {ref.pk for ref in promoted}
+            visible = reportable(linked | restamped)
         return {
             "corpus_id": corpus.id,
-            "law_references_linked": len(promoted),
-            "links_demoted": len(demoted),
-            "links_restamped": restamped,
+            "law_references_linked": len(linked & visible),
+            "links_demoted": len(removed),
+            "links_restamped": len(restamped & (visible | removed)),
         }
 
-    def _restamp_mention_links(self, corpus) -> int:
+    def _restamp_mention_links(self, corpus) -> set[int]:
         """Mirror each law/document mention's ``link_url`` onto its ref's state.
 
         The canonical slug path is the only shape the frontend router serves
@@ -1109,7 +1122,8 @@ class EnrichmentService:
         rendering as a clickable link instead of pointing at a 404. LAW refs
         link into ``target_corpus``; DOCUMENT refs target a sibling document of
         the source corpus (``target_corpus`` is null). Only mentions whose
-        stored link differs are written back.
+        stored link differs are written back. Return the responsible reference
+        ID for each changed mention so the caller can filter the count.
         """
         from django.db.models import Q
 
@@ -1145,7 +1159,7 @@ class EnrichmentService:
             ).values_list("document_id", "corpus_id", "version_number")
         }
         now = timezone.now()
-        changed: dict[int, Annotation] = {}
+        changed: dict[int, CorpusReference] = {}
         for ref in refs:
             mention = ref.source_annotation
             if mention is None:
@@ -1169,7 +1183,10 @@ class EnrichmentService:
                 mention.link_url = link_url
                 # bulk_update bypasses auto_now — stamp ``modified`` explicitly.
                 mention.modified = now
-                changed[mention.pk] = mention
+                changed[mention.pk] = ref
         if changed:
-            Annotation.objects.bulk_update(changed.values(), ["link_url", "modified"])
-        return len(changed)
+            Annotation.objects.bulk_update(
+                [ref.source_annotation for ref in changed.values()],
+                ["link_url", "modified"],
+            )
+        return {ref.pk for ref in changed.values()}

@@ -1,13 +1,15 @@
 """What a name gives away: login names, private corpuses and analyzers, hidden rows."""
 
 from importlib import import_module
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.apps import apps
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
+from walls import barriers
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.analyzer.views import _create_analysis_notification
@@ -17,6 +19,7 @@ from opencontractserver.annotations.models import (
     AnnotationLabel,
     CorpusReference,
     LabelSet,
+    StructuralAnnotationSet,
 )
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.conversations.models import (
@@ -174,6 +177,32 @@ class PrivateCorpusNameTests(NamesTestCase):
             f"[Rent is due]({inside}?ann={annotation.pk})",
         )
 
+    def test_a_standalone_structural_annotation_keeps_its_scope(self):
+        annotation = Annotation.objects.create(
+            document=self.document,
+            structural=True,
+            creator=self.owner,
+            raw_text="Heading",
+        )
+        self.assertEqual(
+            create_markdown_link("annotation", annotation.pk, self.owner.pk),
+            f"[Heading](/d/owner/{self.document.slug}?ann={annotation.pk})",
+        )
+
+    def test_an_annotation_link_cannot_name_another_document_with_the_same_slug(self):
+        other = self.file(self.corpus, "Another lease", self.colleague)
+        Document.objects.filter(pk=other.pk).update(slug=self.document.slug)
+        annotation = Annotation.objects.create(
+            document=other, corpus=self.corpus, creator=self.owner, raw_text="Lease"
+        )
+        with self.assertRaisesMessage(ValueError, "cannot be linked in its corpus"):
+            create_markdown_link("annotation", annotation.pk, self.owner.pk)
+
+    def test_a_document_with_an_empty_slug_cannot_be_linked(self):
+        Document.objects.filter(pk=self.document.pk).update(slug="")
+        with self.assertRaisesMessage(ValueError, "has no slug"):
+            create_markdown_link("document", self.document.pk, self.owner.pk)
+
     def test_a_link_uses_the_address_of_the_corpus(self):
         """Its owner comes first in the path, whoever wrote the document."""
         document = self.file(self.corpus, "Memo", self.colleague)
@@ -236,9 +265,11 @@ class PrivateCorpusNameTests(NamesTestCase):
         ):
             authority = self.authority(creator)
             with self.subTest(authority=creator.slug):
-                EnrichmentService().link_external_references(
+                result = EnrichmentService().link_external_references(
                     corpus_id=self.corpus.pk, creator_id=self.colleague.pk
                 )
+                self.assertEqual(result["law_references_linked"], 0)
+                self.assertEqual(result["links_restamped"], 0)
                 reference = CorpusReference.objects.get(pk=reference.pk)
                 self.assertEqual(reference.resolution_status, status)
                 url = reference.source_annotation.link_url
@@ -323,6 +354,68 @@ class PrivateCorpusNameTests(NamesTestCase):
                         for pk in everything
                     },
                 )
+
+    def test_relinking_does_not_authorize_an_old_address(self):
+        grant(self.colleague, self.corpus, [P.READ])
+        reference, private = self.cite_and_link()
+        stale = reference.source_annotation
+        # Enrichment replaces a private authority after the page loaded the mention.
+        DocumentPath.objects.filter(corpus=private).update(is_deleted=True)
+        replacement = self.authority(self.colleague)
+        grant(self.owner, replacement, [P.READ])
+        target = Document.objects.get(path_records__corpus=replacement)
+        grant(self.owner, target, [P.READ])
+        self.link()
+        current = Annotation.objects.get(pk=stale.pk)
+        self.assertIn(replacement.slug, current.link_url)
+
+        request = SimpleNamespace()
+        for mention in (stale, current, stale):
+            links = CorpusReferenceService.open_links(
+                [mention], self.colleague, request=request
+            )
+            self.assertNotIn(stale.link_url, links.values())
+            if mention is current:
+                self.assertEqual(links, {current.pk: current.link_url})
+
+    def test_shared_structural_links_are_checked_together_for_each_reader(self):
+        grant(self.colleague, self.corpus, [P.READ])
+        reference, _ = self.cite_and_link()
+        structure = StructuralAnnotationSet.objects.create(content_hash="a" * 64)
+        self.document.structural_annotation_set = structure
+        self.document.save(update_fields=["structural_annotation_set"])
+        mention = reference.source_annotation
+        Annotation.objects.filter(pk=mention.pk).update(
+            document=None, corpus=None, structural=True, structural_set=structure
+        )
+        mention.refresh_from_db()
+        plain = Annotation.objects.create(
+            structural=True,
+            structural_set=structure,
+            creator=self.owner,
+            link_url="/d/typed/by-hand",
+        )
+        # Shared annotations have no single document to use for a deep link.
+        with self.assertRaisesMessage(ValueError, "has no associated document"):
+            create_markdown_link("annotation", plain.pk, self.owner.pk)
+        request = SimpleNamespace()
+        with self.assertNumQueries(1):
+            self.assertEqual(
+                CorpusReferenceService.open_links(
+                    [plain], self.colleague, request=request
+                ),
+                {plain.pk: plain.link_url},
+            )
+            self.assertEqual(
+                CorpusReferenceService.open_links(
+                    [mention], self.colleague, request=request
+                ),
+                {},
+            )
+        self.assertEqual(
+            CorpusReferenceService.open_links([mention], self.owner, request=request),
+            {mention.pk: mention.link_url},
+        )
 
     def test_a_link_to_an_older_version_takes_read_on_that_version(self):
         reference, authority = self.cite_and_link()
@@ -474,12 +567,53 @@ class PrivateAnalyzerTests(NamesTestCase):
             seen_by(self.colleague)["analyzer"], seen_by(self.owner)["analyzer"]
         )
 
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_readers_of_a_label_set_see_its_unscreened_labels(self):
+        labels = LabelSet.objects.create(title="Matter labels", creator=self.owner)
+        visible, screened = (
+            AnnotationLabel.objects.create(
+                text=text, label_type=TOKEN_LABEL, creator=self.owner
+            )
+            for text in ("Visible", "Screened")
+        )
+        labels.annotation_labels.add(visible, screened)
+        self.corpus.label_set = labels
+        self.corpus.save()
+        barriers.screen("Conflict", [self.colleague], [screened])
+        grant(self.colleague, self.corpus, [P.READ])
+        query = """
+            mutation ($id: String!) {
+                smartLabelList(corpusId: $id) { ok labels { text } }
+            }
+        """
+
+        def check():
+            result = execute_as(self.colleague, query, id=self.gid(self.corpus))
+            self.assertEqual(
+                result["smartLabelList"], {"ok": True, "labels": [{"text": "Visible"}]}
+            )
+
+        grant(self.colleague, labels, [P.READ])
+        check()
+        grant(self.colleague, labels, [])
+        labels.corpus = self.corpus
+        labels.save()
+        check()
+        grant(self.colleague, self.corpus, [P.READ, P.CREATE])
+        check()
+
     def test_the_labels_of_a_private_set_are_for_those_who_annotate(self):
         labels = LabelSet.objects.create(title="House labels", creator=self.owner)
         labels.annotation_labels.add(
             AnnotationLabel.objects.create(
+                text="Public",
+                label_type=TOKEN_LABEL,
+                creator=self.owner,
+                is_public=True,
+            ),
+            AnnotationLabel.objects.create(
                 text="Leverage", label_type=TOKEN_LABEL, creator=self.owner
-            )
+            ),
         )
         self.corpus.label_set = labels
         self.corpus.save()
@@ -488,13 +622,16 @@ class PrivateAnalyzerTests(NamesTestCase):
                 smartLabelList(corpusId: $id) { ok hasLabelset labels { text } }
             }
         """
-        for rights, shown in (([P.READ], []), ([P.READ, P.CREATE], ["Leverage"])):
+        for rights, shown in (
+            ([P.READ], ["Public"]),
+            ([P.READ, P.CREATE], ["Public", "Leverage"]),
+        ):
             grant(self.colleague, self.corpus, rights)
             with self.subTest(rights=rights):
                 result = execute_as(self.colleague, query, id=self.gid(self.corpus))
                 result = result["smartLabelList"]
                 self.assertTrue(result["ok"])
-                self.assertEqual([row["text"] for row in result["labels"]], shown)
+                self.assertCountEqual([row["text"] for row in result["labels"]], shown)
 
 
 class ExistenceTests(NamesTestCase):

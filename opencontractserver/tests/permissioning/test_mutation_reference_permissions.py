@@ -5,7 +5,8 @@ import zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from walls import barriers
 
 from config.graphql.schema import schema
 from opencontractserver.analyzer.models import Analysis, Analyzer
@@ -273,6 +274,18 @@ class MutationReferencePermissions(TestCase):
         # A label that has left the set stays on the rows that carry it.
         self.labels.annotation_labels.remove(other)
         self.assertTrue(update(other.pk, "Fourth")["ok"])
+
+        # Membership cannot override a screen on the label or its supplying set.
+        with override_settings(WALLS_ENFORCE_WALLS=True):
+            barriers.screen("Blocked label", [self.editor], [used])
+            self.assertEqual(update(used.pk, "Fifth"), update(999_999, "Fifth"))
+            self.labels.annotation_labels.add(unrelated)
+            barriers.screen("Blocked set", [self.editor], [self.labels])
+            self.assertEqual(update(unrelated.pk, "Sixth"), update(999_999, "Sixth"))
+            row.refresh_from_db()
+            self.assertEqual(
+                (row.annotation_label, row.long_description), (other, "Fourth")
+            )
 
     def test_public_extract_membership_needs_update(self):
         self.extract.documents.add(self.other)
