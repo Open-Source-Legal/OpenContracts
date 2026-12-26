@@ -9,14 +9,15 @@
     makes those foreign keys cascade. It also moves the owner grants that
     `corpuses.0028` left in the generic table to `CorpusUserObjectPermission`, so
     owners of older corpuses see `permission_corpus` in `myPermissions`. Only
-    the current owner's grant moves; nobody gains access.
-  - Migration notes: runs with the normal `migrate`, also on installs that
-    already use Walls. It does nothing without guardian tables. It briefly
+    the current owner's grant moves. If `remove_unread_grants` already removed
+    the Walls copy, the migration can recover it from the original guardian table.
+  - The normal `migrate` runs the repair on the selected database, including
+    installs that already use Walls. Updating guardian's foreign keys briefly
     locks the users table.
-  - Rolling back to a guardian release now starts with
-    `python manage.py migrate walls zero`, which restores guardian's foreign
-    keys. Without it the `walls_*` tables block the old release's deletes in the
-    same way. See `docs/permissioning/django_walls.md`.
+  - Keep the Walls tables when rolling back to an earlier Walls release.
+    **Only for a rollback to guardian**, `python manage.py migrate walls zero`
+    restores guardian's foreign keys and deletes all ethical walls and the
+    Walls audit trail. See `docs/permissioning/django_walls.md` before proceeding.
   - Tests: `opencontractserver/tests/permissioning/test_guardian_upgrade.py`;
     manual run from a real guardian release in
     `docs/test_scripts/guardian-to-walls-upgrade.md`.

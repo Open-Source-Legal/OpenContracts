@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from django.contrib.auth.models import Group, Permission
 from django.core.management import call_command
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, connections, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.test import TestCase
 from walls.models import GroupObjectPermission, UserObjectPermission
@@ -132,6 +132,11 @@ class GuardianUpgradeTests(GuardianUpgradeTestCase):
         self.assertNotIn("errors", result)
         return result["data"]["corpus"]["myPermissions"]
 
+    def corpus_grants(self, *corpuses):
+        return CorpusUserObjectPermission.objects.filter(
+            content_object__in=corpuses
+        ).values_list("content_object_id", "user_id", "permission__codename")
+
     def delete_and_check(self, instance):
         """Delete as a request would, then undo it."""
         with transaction.atomic():
@@ -165,6 +170,42 @@ class GuardianUpgradeTests(GuardianUpgradeTestCase):
         self.assertNotIn("permission_corpus", self.my_permissions(self.owner))
         self.upgrade()
         self.assertIn("permission_corpus", self.my_permissions(self.owner))
+
+    def test_owner_grant_survives_cleanup_before_upgrade(self):
+        other = Corpus.objects.create(title="Other", creator=self.owner)
+        guardian_grant(self.owner, "read_corpus", other.pk)
+        self.run_migrations(COPY)
+        self.assertTrue(UserObjectPermission.objects.filter(user=self.owner).exists())
+        call_command("remove_unread_grants", stdout=StringIO())
+        self.assertFalse(UserObjectPermission.objects.exists())
+
+        self.run_migrations(FINISH)
+
+        self.assertCountEqual(
+            self.corpus_grants(self.corpus, other),
+            [(self.corpus.pk, self.owner.pk, "permission_corpus")],
+        )
+        self.assertFalse(UserObjectPermission.objects.exists())
+
+    def test_partial_cleanup_recovers_grants_from_both_tables(self):
+        self.run_migrations(COPY)
+        UserObjectPermission.objects.filter(user=self.owner).delete()
+        other = Corpus.objects.create(title="Other", creator=self.owner)
+        UserObjectPermission.objects.create(
+            content_object=other,
+            user=self.owner,
+            permission=Permission.objects.get(codename="permission_corpus"),
+        )
+
+        self.run_migrations(FINISH)
+
+        self.assertCountEqual(
+            self.corpus_grants(self.corpus, other),
+            [
+                (self.corpus.pk, self.owner.pk, "permission_corpus"),
+                (other.pk, self.owner.pk, "permission_corpus"),
+            ],
+        )
 
     def test_nobody_gains_access(self):
         self.upgrade()
@@ -225,6 +266,48 @@ class GuardianUpgradeTests(GuardianUpgradeTestCase):
 
 class WithoutGuardianTests(GuardianUpgradeTestCase):
     """A new install, or one whose operator already dropped the tables."""
+
+    def test_grant_queries_use_the_schema_editors_database(self):
+        # Uncommitted rows on this connection are invisible to the default one.
+        alias = "guardian_upgrade"
+        selected = connection.copy(alias=alias)
+        connections[alias] = selected
+        self.addCleanup(connections.__delitem__, alias)
+        self.addCleanup(selected.close)
+
+        # Use historical models so setup doesn't run application signals.
+        apps = self.loader.project_state().apps
+
+        def rows(model):
+            return apps.get_model(model).objects.using(alias)
+
+        with transaction.atomic(using=alias):
+            owner = rows("users.User").create(username="upgrade_owner")
+            corpus = rows("corpuses.Corpus").create(title="Leases", creator_id=owner.pk)
+            permission = rows("auth.Permission").get(codename="permission_corpus")
+            generic = rows("walls.UserObjectPermission")
+            generic.create(
+                user_id=owner.pk,
+                permission_id=permission.pk,
+                content_type_id=permission.content_type_id,
+                object_pk=str(corpus.pk),
+            )
+
+            state = self.loader.project_state(FINISH, at_end=False)
+            with (
+                self.assertNumQueries(0, using="default"),
+                selected.schema_editor() as editor,
+            ):
+                self.loader.graph.nodes[FINISH].apply(state, editor)
+
+            grant = rows("corpuses.CorpusUserObjectPermission").get(
+                content_object_id=corpus.pk
+            )
+            self.assertEqual(
+                (grant.user_id, grant.permission_id), (owner.pk, permission.pk)
+            )
+            self.assertFalse(generic.filter(user_id=owner.pk).exists())
+            transaction.set_rollback(True, using=alias)
 
     def test_nothing_changes(self):
         owner = User.objects.create_user(username="corpus_owner")

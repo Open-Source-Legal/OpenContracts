@@ -11,7 +11,8 @@ leaves two things to put right. Both steps do nothing on a new database.
    ``CorpusUserObjectPermission``. Only the *current* owner's grant is moved:
    ownership already allows everything, so nobody gains access here. The rest
    (deleted corpuses, former owners) never had an effect and are removed from
-   the Walls copy; guardian's table still has them.
+   the Walls copy. Check guardian's originals too, since an earlier Walls
+   release may already have deleted the copy with ``remove_unread_grants``.
 
 2. **Foreign keys that block deletes.** Django cascades in Python, and only
    through installed models. With guardian gone, its tables still reference
@@ -27,35 +28,55 @@ from django.db import migrations
 
 from opencontractserver.shared.db_portability import POSTGRESQL
 
-GUARDIAN_TABLES = ("guardian_userobjectpermission", "guardian_groupobjectpermission")
+GUARDIAN_USER_TABLE = "guardian_userobjectpermission"
+GUARDIAN_TABLES = (GUARDIAN_USER_TABLE, "guardian_groupobjectpermission")
 
 
 def move_owner_grants(apps, schema_editor):
+    connection = schema_editor.connection
+    alias = connection.alias
+    Permission = apps.get_model("auth", "Permission")
     Corpus = apps.get_model("corpuses", "Corpus")
     CorpusGrant = apps.get_model("corpuses", "CorpusUserObjectPermission")
     GenericGrant = apps.get_model("walls", "UserObjectPermission")
 
-    misfiled = GenericGrant.objects.filter(
-        permission__codename="permission_corpus",
-        content_type__app_label="corpuses",
-        content_type__model="corpus",
-    )
-    held = {
-        (object_pk, user_id): permission_id
-        for object_pk, user_id, permission_id in misfiled.values_list(
-            "object_pk", "user_id", "permission_id"
+    permission = (
+        Permission.objects.using(alias)
+        .filter(
+            codename="permission_corpus",
+            content_type__app_label="corpuses",
+            content_type__model="corpus",
         )
-    }
+        .first()
+    )
+    if permission is None:
+        # On a fresh database Django creates permissions after migrations.
+        return
+
+    misfiled = GenericGrant.objects.using(alias).filter(
+        permission_id=permission.pk, content_type_id=permission.content_type_id
+    )
+    held = set(misfiled.values_list("object_pk", "user_id").iterator())
+    # Cleanup can stop between batches. Either table may have grants the other
+    # lacks, and guardian's originals must remain available for rollback.
+    with connection.cursor() as cursor:
+        if GUARDIAN_USER_TABLE in connection.introspection.table_names(cursor):
+            cursor.execute(
+                f"SELECT object_pk, user_id FROM {GUARDIAN_USER_TABLE} "
+                "WHERE permission_id = %s AND content_type_id = %s",
+                [permission.pk, permission.content_type_id],
+            )
+            held.update(cursor)
     if not held:
         return
 
-    owners = Corpus.objects.values_list("pk", "creator_id")
-    CorpusGrant.objects.bulk_create(
+    owners = Corpus.objects.using(alias).values_list("pk", "creator_id")
+    CorpusGrant.objects.using(alias).bulk_create(
         (
             CorpusGrant(
                 content_object_id=pk,
                 user_id=creator_id,
-                permission_id=held[str(pk), creator_id],
+                permission_id=permission.pk,
             )
             for pk, creator_id in owners.iterator(chunk_size=500)
             if (str(pk), creator_id) in held
