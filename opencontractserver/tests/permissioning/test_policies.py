@@ -24,14 +24,18 @@ from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.annotations.models import (
     Annotation,
     AnnotationLabel,
+    AuthorityFrontier,
+    AuthorityKeyEquivalence,
+    AuthorityNamespace,
     CorpusReference,
     Embedding,
     LabelSet,
     Note,
+    NoteRevision,
     Relationship,
     StructuralAnnotationSet,
 )
-from opencontractserver.badges.models import Badge
+from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -59,11 +63,13 @@ from opencontractserver.documents.models import (
     DocumentAnalysisRow,
     DocumentPath,
     DocumentRelationship,
+    DocumentSummaryRevision,
     IngestionSource,
 )
 from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.feedback.models import UserFeedback
+from opencontractserver.notifications.models import Notification
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.services.authorization.actions import CRUD, VERBS, allows
@@ -83,7 +89,7 @@ from opencontractserver.shared.services.authorization.policies import (
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
-from opencontractserver.users.models import UserExport, UserImport
+from opencontractserver.users.models import Assignment, UserExport, UserImport
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -94,12 +100,20 @@ ACTIONS = (P.READ, P.CREATE, P.UPDATE, P.DELETE, P.COMMENT, P.CRUD)
 # Open to everyone, and to everyone who is signed in.
 FOR_ALL = {"corpuses.corpuscategory"}
 CATALOG = FOR_ALL | {"corpuses.corpusactiontemplate"}
+# Run by superusers, and closed to everyone else.
+REGISTRY = {
+    "annotations.authorityfrontier",
+    "annotations.authoritykeyequivalence",
+    "annotations.authoritynamespace",
+}
 # Rows of the table below that have nothing to do with its corpus.
 INDEPENDENT = {
     *CATALOG,
     *(label for label, policy in POLICIES.items() if policy is STANDARD),
     "extracts.column",
     "extracts.fieldset",
+    "notifications.notification",
+    "users.assignment",
     "users.user",
 } - {"documents.document"}
 
@@ -144,6 +158,15 @@ def build_rows(corpus, documents, creator) -> dict[str, Any]:
     message = ChatMessage.objects.create(
         conversation=thread, msg_type="HUMAN", content="x", **common
     )
+    note = Note.objects.create(title="Note", document=source, corpus=corpus, **common)
+    badge = Badge.objects.create(
+        name=f"Closer {creator.pk}",
+        description="x",
+        icon="Trophy",
+        badge_type="CORPUS",
+        corpus=corpus,
+        **common,
+    )
     rows = [
         corpus,
         Analysis.objects.create(analyzer=analyzer, analyzed_corpus=corpus, **common),
@@ -164,7 +187,8 @@ def build_rows(corpus, documents, creator) -> dict[str, Any]:
             **common,
         ),
         LabelSet.objects.create(title="Labels", corpus=corpus, **common),
-        Note.objects.create(title="Note", document=source, corpus=corpus, **common),
+        note,
+        NoteRevision.objects.create(note=note, author=creator, version=100),
         Relationship.objects.create(document=source, corpus=corpus, **common),
         message,
         CorpusActionTemplate.objects.create(
@@ -196,13 +220,21 @@ def build_rows(corpus, documents, creator) -> dict[str, Any]:
         fieldset,
         column,
         Artifact.objects.create(corpus=corpus, template="x", **common),
-        Badge.objects.create(
-            name=f"Closer {creator.pk}",
-            description="x",
-            icon="Trophy",
-            badge_type="CORPUS",
-            corpus=corpus,
-            **common,
+        badge,
+        UserBadge.objects.create(user=creator, badge=badge, corpus=corpus),
+        DocumentSummaryRevision.objects.create(
+            document=source, corpus=corpus, author=creator, version=creator.pk
+        ),
+        Notification.objects.create(
+            recipient=creator, notification_type="REPLY", conversation=thread
+        ),
+        Assignment.objects.create(
+            assignor=creator, assignee=creator, document=source, corpus=corpus
+        ),
+        AuthorityNamespace.objects.create(prefix=f"policy-{creator.pk}"),
+        AuthorityFrontier.objects.create(canonical_key=f"policy-{creator.pk}:1"),
+        AuthorityKeyEquivalence.objects.create(
+            from_key=f"policy-{creator.pk}:1", to_key=f"policy-{creator.pk}:2"
         ),
         CorpusActionExecution.objects.create(
             corpus_action=action,
@@ -416,6 +448,7 @@ class PolicyAgreementTests(PolicyCase):
             "annotations.annotation",
             "annotations.labelset",
             "annotations.note",
+            "annotations.noterevision",
             "annotations.relationship",
             "conversations.chatmessage",
             "conversations.conversation",
@@ -424,6 +457,7 @@ class PolicyAgreementTests(PolicyCase):
             "corpuses.corpusfolder",
             "documents.documentpath",
             "documents.documentrelationship",
+            "documents.documentsummaryrevision",
             "feedback.userfeedback",
         }
         self.assertEqual(self.readable(self.colleague, self.rows), inherited)
@@ -432,7 +466,7 @@ class PolicyAgreementTests(PolicyCase):
     def test_a_reader_changes_nothing(self):
         for user in (self.colleague, self.member, self.stranger, self.superuser):
             for label, row in self.rows.items():
-                administers = label in FOR_ALL and user == self.superuser
+                administers = label in FOR_ALL | REGISTRY and user == self.superuser
                 for action in (P.UPDATE, P.DELETE, P.CRUD):
                     with self.subTest(model=label, user=user, action=action):
                         self.assertEqual(can(user, row, action), administers)
@@ -442,7 +476,7 @@ class PolicyAgreementTests(PolicyCase):
         # A superuser also reads what moderators did, everywhere.
         self.assertEqual(
             self.readable(self.superuser, self.rows),
-            CATALOG | {"conversations.moderationaction"},
+            CATALOG | REGISTRY | {"conversations.moderationaction", "users.assignment"},
         )
         self.assertEqual(self.readable(AnonymousUser(), self.rows), FOR_ALL)
         self.assertEqual(self.readable(None, self.rows), set())
@@ -455,6 +489,7 @@ class PolicyAgreementTests(PolicyCase):
             | {
                 "annotations.labelset",
                 "annotations.note",
+                "annotations.noterevision",
                 "conversations.chatmessage",
                 "conversations.conversation",
                 "conversations.moderationaction",

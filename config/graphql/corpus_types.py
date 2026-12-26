@@ -46,6 +46,7 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.filters import AnnotationFilter
@@ -1831,17 +1832,11 @@ class CorpusGroupType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_queryset_CorpusGroupType(queryset, info):
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
-
-
 register_type(
     "CorpusGroupType",
     CorpusGroupType,
     model=CorpusGroup,
-    get_queryset=_get_queryset_CorpusGroupType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2193,21 +2188,11 @@ class CorpusFolderType(Node):
         return _resolve_CorpusFolderType_descendant_document_count(self, info, **kwargs)
 
 
-def _get_queryset_CorpusFolderType(queryset, info):
-    """Filter folders to only those the user can see (via corpus permissions)."""
-    # Chain ``visible_to_user`` on the incoming queryset/manager so the
-    # filter is a single ``WHERE`` expression tree (no ``pk__in``
-    # subquery over the full table).
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
-
-
 register_type(
     "CorpusFolderType",
     CorpusFolderType,
     model=CorpusFolder,
-    get_queryset=_get_queryset_CorpusFolderType,
+    get_queryset=visible_model_queryset,
 )
 
 

@@ -594,6 +594,12 @@ def readable_notes(user, *, include_groups=True):
     return allowed
 
 
+def note_revisions(rows, user):
+    from opencontractserver.annotations.models import Note
+
+    return rows.filter(note__in=Note.objects.filter(readable_notes(user)))
+
+
 def can_access_note(
     user, note, action, *, include_group_permissions=True, request=None
 ):

@@ -75,9 +75,6 @@ from opencontractserver.annotations.models import (
 from opencontractserver.enrichment.services.authority_mapping_service import (
     MANUAL as MANUAL_SOURCE,
 )
-from opencontractserver.enrichment.services.authority_permissions import (
-    is_authority_admin,
-)
 from opencontractserver.shared.services.authorization.labels import rights_on_labels
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.tree_traversal import TreeTraversalService
@@ -1417,20 +1414,10 @@ class AnnotationLabelType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_AnnotationLabelType(info, pk):
-    """Resolve a single AnnotationLabelType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        AnnotationLabel, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "AnnotationLabelType",
     AnnotationLabelType,
     model=AnnotationLabel,
-    get_node=_get_node_AnnotationLabelType,
     get_queryset=visible_model_queryset,
 )
 
@@ -1669,20 +1656,10 @@ class LabelSetType(Node):
         return _resolve_LabelSetType_all_annotation_labels(self, info, **kwargs)
 
 
-def _get_node_LabelSetType(info, pk):
-    """Resolve a single LabelSetType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        LabelSet, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "LabelSetType",
     LabelSetType,
     model=LabelSet,
-    get_node=_get_node_LabelSetType,
     get_queryset=visible_model_queryset,
     batch_fk=True,
 )
@@ -2063,20 +2040,10 @@ class RelationshipType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_RelationshipType(info, pk):
-    """Resolve a single RelationshipType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        Relationship, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "RelationshipType",
     RelationshipType,
     model=Relationship,
-    get_node=_get_node_RelationshipType,
     get_queryset=visible_model_queryset,
 )
 
@@ -2440,17 +2407,7 @@ class NoteType(Node):
         return _resolve_NoteType_content_preview(self, info, **kwargs)
 
 
-def _get_queryset_NoteType(queryset, info):
-    # Route visibility through the service layer (BaseService) so this
-    # type field resolver does not touch Tier-0 directly. Uses
-    # ``filter_visible_qs`` so the visibility filter chains on the
-    # incoming queryset/manager in a single SQL pass.
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
-
-
-register_type("NoteType", NoteType, model=Note, get_queryset=_get_queryset_NoteType)
+register_type("NoteType", NoteType, model=Note, get_queryset=visible_model_queryset)
 
 
 NoteTypeConnection = make_connection_types(
@@ -2488,15 +2445,11 @@ class NoteRevisionType(Node):
     created: datetime.datetime = strawberry.field(name="created", default=None)
 
 
-def _get_queryset_NoteRevisionType(queryset, info):
-    return queryset.filter(note__in=BaseService.filter_visible(Note, info.context.user))
-
-
 register_type(
     "NoteRevisionType",
     NoteRevisionType,
     model=NoteRevision,
-    get_queryset=_get_queryset_NoteRevisionType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2648,10 +2601,11 @@ class AuthorityNamespaceNode(Node):
 
 
 def _get_queryset_AuthorityNamespaceNode(queryset: QuerySet, info: Any) -> QuerySet:
-    user = getattr(info.context, "user", None)
-    if not is_authority_admin(user):
-        return queryset.none()
-    return queryset.select_related("authority_corpus", "created_by").order_by("prefix")
+    return (
+        visible_model_queryset(queryset, info)
+        .select_related("authority_corpus", "created_by")
+        .order_by("prefix")
+    )
 
 
 register_type(
@@ -2788,13 +2742,12 @@ class AuthorityFrontierNode(Node):
 
 
 def _get_queryset_AuthorityFrontierNode(queryset: QuerySet, info: Any) -> QuerySet:
-    user = getattr(info.context, "user", None)
-    if not is_authority_admin(user):
-        return queryset.none()
     # Backlog-first by default (most-cited wanted authorities lead); the
     # ``-mention_count, discovery_state`` index backs this ordering.
-    return queryset.select_related("ingested_document").order_by(
-        "-mention_count", "discovery_state"
+    return (
+        visible_model_queryset(queryset, info)
+        .select_related("ingested_document")
+        .order_by("-mention_count", "discovery_state")
     )
 
 
@@ -2875,10 +2828,11 @@ class AuthorityKeyEquivalenceNode(Node):
 def _get_queryset_AuthorityKeyEquivalenceNode(
     queryset: QuerySet, info: Any
 ) -> QuerySet:
-    user = getattr(info.context, "user", None)
-    if not is_authority_admin(user):
-        return queryset.none()
-    return queryset.select_related("created_by").order_by("-modified")
+    return (
+        visible_model_queryset(queryset, info)
+        .select_related("created_by")
+        .order_by("-modified")
+    )
 
 
 register_type(

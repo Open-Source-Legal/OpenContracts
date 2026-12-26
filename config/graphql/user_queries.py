@@ -41,7 +41,6 @@ from config.graphql.core.relay import (
     resolve_django_connection,
 )
 from config.graphql.filters import AssignmentFilter, ExportFilter
-from opencontractserver.shared.services.authorization.discovery import assignments
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.users.models import Assignment, UserExport, UserImport
 
@@ -270,7 +269,7 @@ def _resolve_Query_assignments(root, info, **kwargs):
     warnings.warn("Assignment feature is deprecated and not in use", DeprecationWarning)
 
     user = info.context.user
-    return assignments(Assignment.objects.all(), user)
+    return BaseService.filter_visible(Assignment, user, request=info.context)
 
 
 def q_assignments(

@@ -233,7 +233,7 @@ def _resolve_DocumentType_summary_revisions(root, info, corpus_id):
     rows = DocumentSummaryRevision.objects.filter(
         document_id=root.pk, corpus_id=corpus_pk
     )
-    return _get_queryset_DocumentSummaryRevisionType(rows, info).order_by("version")
+    return visible_model_queryset(rows, info).order_by("version")
 
 
 def _resolve_DocumentType_doc_annotations(root, info, **kwargs):
@@ -2800,17 +2800,11 @@ class DocumentAnalysisRowType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_queryset_DocumentAnalysisRowType(queryset, info):
-    from opencontractserver.shared.services.authorization.sources import analysis_rows
-
-    return analysis_rows(queryset, info.context.user)
-
-
 register_type(
     "DocumentAnalysisRowType",
     DocumentAnalysisRowType,
     model=DocumentAnalysisRow,
-    get_queryset=_get_queryset_DocumentAnalysisRowType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -3189,21 +3183,11 @@ class DocumentSummaryRevisionType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_queryset_DocumentSummaryRevisionType(queryset, info):
-    from opencontractserver.corpuses.models import Corpus
-
-    user = info.context.user
-    return queryset.filter(
-        document__in=BaseService.filter_visible(Document, user, lightweight=True),
-        corpus__in=BaseService.filter_visible(Corpus, user),
-    )
-
-
 register_type(
     "DocumentSummaryRevisionType",
     DocumentSummaryRevisionType,
     model=DocumentSummaryRevision,
-    get_queryset=_get_queryset_DocumentSummaryRevisionType,
+    get_queryset=visible_model_queryset,
 )
 
 

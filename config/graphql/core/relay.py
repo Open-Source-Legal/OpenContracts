@@ -159,17 +159,10 @@ def type_name_for_instance(instance: Any) -> str | None:
 
 
 def visible_model_queryset(queryset: QuerySet, info: Any) -> QuerySet:
-    """Intersect a connection with the model manager's READ scope.
+    """The rows of a connection that the model's policy shows to the viewer."""
+    from opencontractserver.shared.services.authorization.policies import visible
 
-    Some models only implement visibility on the manager. Preserve the incoming
-    relation, ordering and annotations even when that manager starts a new query.
-    """
-    from opencontractserver.shared.services.base import BaseService
-
-    visible = BaseService.filter_visible(
-        queryset.model, info.context.user, request=info.context
-    )
-    return queryset.filter(pk__in=visible.values("pk"))
+    return visible(queryset, info.context.user)
 
 
 def apply_type_get_queryset(type_name: str, queryset: Any, info: Any) -> Any:

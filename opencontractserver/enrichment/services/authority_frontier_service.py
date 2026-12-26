@@ -571,9 +571,7 @@ class AuthorityFrontierService(BaseService):
     @classmethod
     def _get_admin_row(cls, user, pk) -> AuthorityFrontier | None:
         """Fetch a frontier row for an authority-admin (else None — opaque)."""
-        if not is_authority_admin(user):
-            return None
-        return AuthorityFrontier.objects.filter(pk=pk).first()
+        return cls.get_or_none(AuthorityFrontier, pk, user)
 
     @staticmethod
     def _reject_if_in_progress(row) -> FrontierActionResult | None:

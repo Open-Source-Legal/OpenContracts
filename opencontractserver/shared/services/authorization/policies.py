@@ -117,6 +117,14 @@ def _administered(user, row, action, **options):
     return site_admin(user)
 
 
+def _authority_registry(rows, user):
+    from opencontractserver.enrichment.services.authority_permissions import (
+        is_authority_admin,
+    )
+
+    return rows if is_authority_admin(user) else rows.none()
+
+
 def _signed_in(rows, user):
     return rows if user.is_authenticated else rows.none()
 
@@ -219,6 +227,26 @@ POLICIES: dict[str, Policy] = {
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
         grants=False,
     ),
+    "annotations.noterevision": Policy(
+        "Read with its note. Written once, when the note is saved.",
+        annotations.note_revisions,
+        _listed_or(_nobody),
+        parents=("note",),
+        grants=False,
+    ),
+    **dict.fromkeys(
+        (
+            "annotations.authorityfrontier",
+            "annotations.authoritykeyequivalence",
+            "annotations.authoritynamespace",
+        ),
+        Policy(
+            "Part of the registry of authorities: for authority administrators.",
+            _authority_registry,
+            _listed_or(_whoever_reads_it),
+            grants=False,
+        ),
+    ),
     "badges.badge": Policy(
         "Its own rights, and READ also needs its corpus. Changing it takes UPDATE on "
         "that corpus, or a superuser if it has none.",
@@ -226,6 +254,15 @@ POLICIES: dict[str, Policy] = {
         _listed_or(_badge_change),
         parents=("corpus",),
         own_rights=True,
+    ),
+    "badges.userbadge": Policy(
+        "Shown with the profile of the person. An award for a corpus, or of a badge "
+        "of a corpus, also takes READ on that corpus. Awarded and revoked by whoever "
+        "runs the badge.",
+        discovery.awards,
+        _listed_or(_nobody),
+        parents=("user", "badge", "corpus"),
+        grants=False,
     ),
     "conversations.chatmessage": Policy(
         "Read by whoever can read the conversation, its author, and by grant. Its "
@@ -334,6 +371,14 @@ POLICIES: dict[str, Policy] = {
         parents=("source_document", "target_document", "corpus"),
         grants=False,
     ),
+    "documents.documentsummaryrevision": Policy(
+        "Read with its document and its corpus, as the summary is. Written once, when "
+        "the summary is saved.",
+        lambda rows, user: rows.filter(annotations.readable_parents(user)),
+        _listed_or(_nobody),
+        parents=("document", "corpus"),
+        grants=False,
+    ),
     "extracts.column": Policy(
         "Read with its schema, or, for a metadata field, with the corpus. In an "
         "extraction schema its own rights open it as well. It changes with the schema "
@@ -372,11 +417,25 @@ POLICIES: dict[str, Policy] = {
         parents=("commented_annotation",),
         own_rights=True,
     ),
+    "notifications.notification": Policy(
+        "Its recipient alone.",
+        discovery.for_recipient,
+        _listed_or(_whoever_reads_it),
+        parents=("recipient",),
+        grants=False,
+    ),
     "research.researchreport": Policy(
         "Its creator alone, for as long as they can read everything it quotes.",
         discovery.personal_reports,
         _listed_or(_whoever_reads_it),
         parents=("corpus",),
+        grants=False,
+    ),
+    "users.assignment": Policy(
+        "Both sides of the assignment, and superusers. No longer in use.",
+        discovery.assignments,
+        _listed_or(_nobody),
+        parents=("assignor", "assignee"),
         grants=False,
     ),
     "users.user": Policy(

@@ -19,7 +19,7 @@ from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 from opencontractserver.shared.db_portability import VectorField
 from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
-from opencontractserver.shared.Managers import DocumentManager
+from opencontractserver.shared.Managers import DocumentManager, PermissionManager
 from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.QuerySets import DocumentPathQuerySet
@@ -1063,6 +1063,8 @@ class DocumentSummaryRevision(django.db.models.Model):
     checksum_base = django.db.models.CharField(max_length=64, blank=True)
     checksum_full = django.db.models.CharField(max_length=64, blank=True)
     created = django.db.models.DateTimeField(default=timezone.now, db_index=True)
+
+    objects = PermissionManager()  # type: ignore[misc]
 
     class Meta:
         unique_together = ("document", "corpus", "version")

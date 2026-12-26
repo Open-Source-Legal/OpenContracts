@@ -445,7 +445,7 @@ same answer for a missing object and a forbidden one. The rules are in the
 | Analyses, extracts, their results, schemas, metadata | `sources.py` |
 | Relationships between documents, citations | `links.py` |
 | Conversations, messages, moderation | `discussions.py` |
-| Profiles, agents, folders, posters, reports, notifications | `discovery.py` |
+| Profiles, awards, agents, folders, posters, reports, notifications | `discovery.py` |
 | Label sets: the set of a corpus, and what a public corpus shows | `labels.py` |
 | What a search may return | `retrieval.py` |
 | What can be mentioned | `mentions.py` |

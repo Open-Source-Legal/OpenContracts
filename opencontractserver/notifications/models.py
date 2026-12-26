@@ -11,6 +11,7 @@ from django.db import models
 
 from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
+from opencontractserver.shared.Managers import PermissionManager
 
 User = get_user_model()
 
@@ -148,6 +149,8 @@ class Notification(models.Model):
         null=True,
         help_text="Additional context data for the notification (e.g., vote type, badge info)",
     )
+
+    objects = PermissionManager()  # type: ignore[misc]
 
     class Meta:
         ordering = ["-created_at"]

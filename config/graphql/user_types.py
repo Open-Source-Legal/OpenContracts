@@ -54,7 +54,6 @@ from opencontractserver.constants.auth import (  # noqa: E402
 from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
 from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.notifications.models import Notification
-from opencontractserver.shared.services.authorization.discovery import assignments
 from opencontractserver.shared.services.base import BaseService  # noqa: E402
 from opencontractserver.users.models import Assignment, User, UserExport, UserImport
 
@@ -4750,25 +4749,11 @@ class AssignmentType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_AssignmentType(info, pk):
-    """Resolve a single AssignmentType through its visibility policy."""
-
-    user = getattr(info.context, "user", None)
-    if user is None or not getattr(user, "is_authenticated", False):
-        return None
-    try:
-        pk_int = int(pk)
-    except (TypeError, ValueError):
-        return None
-    return assignments(Assignment.objects.all(), user).filter(pk=pk_int).first()
-
-
 register_type(
     "AssignmentType",
     AssignmentType,
     model=Assignment,
-    get_node=_get_node_AssignmentType,
-    get_queryset=lambda rows, info: assignments(rows, info.context.user),
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -4914,20 +4899,10 @@ class UserExportType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_UserExportType(info, pk):
-    """Resolve a single UserExportType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        UserExport, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "UserExportType",
     UserExportType,
     model=UserExport,
-    get_node=_get_node_UserExportType,
     get_queryset=visible_model_queryset,
 )
 
@@ -4981,20 +4956,10 @@ class UserImportType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_UserImportType(info, pk):
-    """Resolve a single UserImportType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        UserImport, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "UserImportType",
     UserImportType,
     model=UserImport,
-    get_node=_get_node_UserImportType,
     get_queryset=visible_model_queryset,
 )
 

@@ -971,19 +971,6 @@ class ConversationType(Node):
         return _viewer_vote(self, info, ConversationVote, "conversation")
 
 
-def _get_queryset_ConversationType(queryset, info):
-    """PORT: config.graphql.conversation_types.ConversationType.get_queryset
-
-    Port of ConversationType.get_queryset
-    """
-    # Chain ``visible_to_user`` on the incoming queryset/manager so the
-    # filter is a single ``WHERE`` expression tree (no ``pk__in``
-    # subquery over the full table).
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
-
-
 def _get_node_ConversationType(info, pk):
     """PORT: config.graphql.conversation_types.ConversationType.get_node
 
@@ -1008,7 +995,7 @@ register_type(
     "ConversationType",
     ConversationType,
     model=Conversation,
-    get_queryset=_get_queryset_ConversationType,
+    get_queryset=visible_model_queryset,
     get_node=_get_node_ConversationType,
     batch_fk=True,
 )

@@ -60,7 +60,6 @@ from opencontractserver.shared.services.authorization.roles import (
 )
 from opencontractserver.shared.services.authorization.sources import (
     analysis_details,
-    datacell_details,
     extract_details,
 )
 from opencontractserver.shared.services.base import BaseService
@@ -447,20 +446,10 @@ class AnalyzerType(Node):
         return _resolve_AnalyzerType_full_label_list(self, info, **kwargs)
 
 
-def _get_node_AnalyzerType(info, pk):
-    """Resolve a single AnalyzerType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        Analyzer, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "AnalyzerType",
     AnalyzerType,
     model=Analyzer,
-    get_node=_get_node_AnalyzerType,
     get_queryset=visible_model_queryset,
 )
 
@@ -553,17 +542,10 @@ class GremlinEngineType_WRITE(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_GremlinEngineType_WRITE(info, pk):
-    return BaseService.get_or_none(
-        GremlinEngine, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "GremlinEngineType_WRITE",
     GremlinEngineType_WRITE,
     model=GremlinEngine,
-    get_node=_get_node_GremlinEngineType_WRITE,
     get_queryset=visible_model_queryset,
 )
 
@@ -1535,20 +1517,10 @@ class FieldsetType(Node):
         return _resolve_FieldsetType_column_count(self, info, **kwargs)
 
 
-def _get_node_FieldsetType(info, pk):
-    """Resolve a single FieldsetType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        Fieldset, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "FieldsetType",
     FieldsetType,
     model=Fieldset,
-    get_node=_get_node_FieldsetType,
     get_queryset=visible_model_queryset,
 )
 
@@ -1690,18 +1662,10 @@ class ColumnType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_ColumnType(info, pk):
-    """Resolve a single ColumnType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(Column, pk, info.context.user, request=info.context)
-
-
 register_type(
     "ColumnType",
     ColumnType,
     model=Column,
-    get_node=_get_node_ColumnType,
     get_queryset=visible_model_queryset,
 )
 
@@ -1967,23 +1931,11 @@ class DatacellType(Node):
         return _resolve_DatacellType_full_source_list(self, info, **kwargs)
 
 
-def _get_node_DatacellType(info, pk):
-    """Resolve a single DatacellType through its visibility policy."""
-    if pk is None:
-        return None
-    return (
-        datacell_details(Datacell.objects.all(), info.context.user)
-        .filter(pk=pk)
-        .first()
-    )
-
-
 register_type(
     "DatacellType",
     DatacellType,
     model=Datacell,
-    get_node=_get_node_DatacellType,
-    get_queryset=lambda rows, info: datacell_details(rows, info.context.user),
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2820,20 +2772,10 @@ class GremlinEngineType_READ(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_GremlinEngineType_READ(info, pk):
-    """Resolve a single GremlinEngineType_READ through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        GremlinEngine, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "GremlinEngineType_READ",
     GremlinEngineType_READ,
     model=GremlinEngine,
-    get_node=_get_node_GremlinEngineType_READ,
     get_queryset=visible_model_queryset,
 )
 

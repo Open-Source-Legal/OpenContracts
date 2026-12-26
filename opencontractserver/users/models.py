@@ -25,6 +25,7 @@ from opencontractserver.constants.users import (
 from opencontractserver.shared.db_utils import table_has_column
 from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
+from opencontractserver.shared.Managers import PermissionManager
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.slug_utils import (
     generate_unique_slug,
@@ -497,6 +498,8 @@ class Assignment(django.db.models.Model):
         "Creation Date and Time", default=timezone.now
     )
     modified = django.db.models.DateTimeField(default=timezone.now, blank=True)
+
+    objects = PermissionManager()  # type: ignore[misc]
 
     class Meta:
         permissions = (

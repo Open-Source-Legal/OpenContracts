@@ -182,6 +182,17 @@ def reputations(rows, user):
     )
 
 
+def awards(rows, user):
+    """Shown like a score, and a badge that belongs to a corpus with that corpus too."""
+    from opencontractserver.corpuses.models import Corpus
+
+    from .standard import readable_rows
+
+    return reputations(rows, user).filter(
+        Q(badge__corpus__isnull=True) | Q(badge__corpus__in=readable_rows(Corpus, user))
+    )
+
+
 def assignments(rows, user):
     """The legacy assignment directory includes both sides of each assignment."""
     from .roles import site_admin
