@@ -27,6 +27,7 @@ from opencontractserver.constants.discovery import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.ethical_walls import scope_fence
 from opencontractserver.shared.slug_utils import format_corpus_address
@@ -96,10 +97,7 @@ def _get_public_corpus_queryset():
         .annotate(
             active_document_count=Count(
                 "document_paths",
-                filter=Q(
-                    document_paths__is_current=True,
-                    document_paths__is_deleted=False,
-                ),
+                filter=is_live("document_paths__"),
                 distinct=True,
             )
         )
@@ -733,11 +731,9 @@ def sitemap_xml(request: HttpRequest) -> HttpResponse:
     public_corpus_ids = [c.id for c in public_corpuses]
     if public_corpus_ids:
         doc_paths = (
-            DocumentPath.objects.filter(
+            DocumentPath.objects.live(
                 scope_fence(AnonymousUser(), document="document"),
                 corpus_id__in=public_corpus_ids,
-                is_current=True,
-                is_deleted=False,
             )
             .select_related("document", "corpus")
             .order_by("-document__modified")[:1000]
@@ -1110,11 +1106,10 @@ def _search_global(query: str, limit: int, user) -> JsonResponse:
         # GraphQL list views need), which makes deferring those FK columns
         # raise FieldError.
         matching_docs = list(
-            BaseService.filter_visible(Document, user, lightweight=True)
+            BaseService.filter_visible(Document, user)
             .filter(
+                is_live("path_records__"),
                 path_records__corpus_id__in=public_corpus_ids,
-                path_records__is_current=True,
-                path_records__is_deleted=False,
             )
             .filter(Q(title__icontains=query) | Q(description__icontains=query))
             .distinct()

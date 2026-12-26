@@ -487,13 +487,14 @@ def create_relationships_from_parsed(
     from opencontractserver.shared.services.authorization.annotations import (
         creation_paths,
     )
-    from opencontractserver.shared.services.authorization.standard import (
-        authorized_rows,
-    )
 
     endpoint_ids = set(
         creation_paths(user, corpus.pk)
-        .filter(document__in=authorized_rows(Document, user, PermissionTypes.CREATE))
+        .filter(
+            document__in=BaseService.allowed(
+                Document.objects.all(), user, PermissionTypes.CREATE
+            )
+        )
         .values_list("document_id", flat=True)
     )
 
@@ -621,10 +622,8 @@ def build_existing_corpus_path_map(
         return {}
 
     path_map: dict[str, Document] = {}
-    for doc_path in DocumentPath.objects.filter(
+    for doc_path in DocumentPath.objects.live(
         corpus=corpus,
-        is_current=True,
-        is_deleted=False,
         document_id__in=accessible_doc_ids,
     ).select_related("document"):
         path_map[doc_path.path] = doc_path.document

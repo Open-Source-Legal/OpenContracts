@@ -96,7 +96,7 @@ class AnalysisService(BaseService):
 
         # An analysis can reference annotations rooted in another private
         # source. Require both source visibility and independent document READ.
-        documents = cls.filter_visible(Document, user, lightweight=True)
+        documents = cls.filter_visible(Document, user)
         if document_id is not None:
             documents = documents.filter(pk=document_id)
         else:

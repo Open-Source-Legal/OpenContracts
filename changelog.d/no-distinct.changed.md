@@ -1,0 +1,1 @@
+- **Access rules return each row once without `DISTINCT`** (`authorization/policies.py`), which made PostgreSQL sort every row a user can read before the first page. Connections without an order are now paged by primary key (`config/graphql/core/relay.py`), so that pages neither repeat nor skip rows.

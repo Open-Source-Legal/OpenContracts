@@ -42,7 +42,6 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
-from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization.annotations import can_use_label
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -155,10 +154,10 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
                     message="annotation_label_id is required for RELATIONSHIP type",
                 )
 
-            # Fetch corpus + check CREATE permission. ``get_for_user_or_none``
+            # Fetch corpus + check CREATE permission. ``get_or_none``
             # collapses missing-pk and inaccessible-pk into the same response
             # per the Phase D IDOR contract.
-            corpus = get_for_user_or_none(Corpus, corpus_pk, info.context.user)
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
             if corpus is None or BaseService.require_permission(
                 corpus,
                 info.context.user,
@@ -172,7 +171,7 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
                 )
 
             # Source document — same unified pattern.
-            source_doc = get_for_user_or_none(
+            source_doc = BaseService.get_or_none(
                 Document, source_doc_pk, info.context.user
             )
             if source_doc is None or BaseService.require_permission(
@@ -188,7 +187,7 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
                 )
 
             # Target document — same unified pattern.
-            target_doc = get_for_user_or_none(
+            target_doc = BaseService.get_or_none(
                 Document, target_doc_pk, info.context.user
             )
             if target_doc is None or BaseService.require_permission(
@@ -209,11 +208,8 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
             from opencontractserver.documents.models import DocumentPath
 
             docs_in_corpus = set(
-                DocumentPath.objects.filter(
-                    corpus_id=corpus_pk,
-                    document_id__in=[source_doc_pk, target_doc_pk],
-                    is_current=True,
-                    is_deleted=False,
+                DocumentPath.objects.live(
+                    corpus_id=corpus_pk, document_id__in=[source_doc_pk, target_doc_pk]
                 ).values_list("document_id", flat=True)
             )
 
@@ -424,7 +420,9 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
                 else:
                     corpus_pk = from_global_id(corpus_id)[1]
                     # IDOR-safe: same message for not found or no permission.
-                    corpus = get_for_user_or_none(Corpus, corpus_pk, info.context.user)
+                    corpus = BaseService.get_or_none(
+                        Corpus, corpus_pk, info.context.user
+                    )
                     if corpus is None or BaseService.require_permission(
                         corpus,
                         info.context.user,

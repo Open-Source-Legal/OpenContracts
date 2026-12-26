@@ -26,12 +26,14 @@ def expand_grants(permissions):
     return requested
 
 
+def components(action, *, all_actions=ALL):
+    """The single actions that a check for ``action`` asks for, all of them."""
+    bundles = {P.ALL: all_actions, P.CRUD: CRUD, P.EDIT: frozenset({P.UPDATE})}
+    return bundles.get(action, frozenset({action}))
+
+
 def allows(granted, action, *, all_actions=ALL):
-    if action == P.ALL:
-        return all_actions <= granted
-    if action == P.CRUD:
-        return CRUD <= granted
-    return (P.UPDATE if action == P.EDIT else action) in granted
+    return components(action, all_actions=all_actions) <= granted
 
 
 def from_codenames(codenames, model_name):

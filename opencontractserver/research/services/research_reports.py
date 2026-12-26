@@ -247,7 +247,7 @@ class ResearchReportService(BaseService):
         """
         bounded = max(1, min(int(limit), 25))
         qs = (
-            cls.filter_visible(ResearchReport, user, request=request)
+            cls.filter_visible(ResearchReport, user)
             .filter(corpus=corpus)
             .order_by("-created")
         )
@@ -398,11 +398,9 @@ class ResearchReportService(BaseService):
 
         report.refresh_from_db(fields=ResearchReport.SOURCE_RECORD_OF.values())
         cited = Annotation.objects.filter(pk__in=list(annotation_ids))
-        in_scope = DocumentPath.objects.filter(
+        in_scope = DocumentPath.objects.live(
             scope_fence(report.creator, document="document"),
             corpus_id__in={report.corpus_id, *report.searched_corpus_ids},
-            is_current=True,
-            is_deleted=False,
             document__structural_annotation_set__in=cited.values("structural_set_id"),
         )
         generated = cited.filter(structural=False).exclude(creator=report.creator)

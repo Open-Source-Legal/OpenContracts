@@ -237,6 +237,8 @@ Each of these files in `opencontractserver/tests/architecture/` explains its rul
 - `test_first_party_pins.py`: first-party packages are pinned to one release.
 - `test_frontend_graphql_documents.py`: every GraphQL query of the frontend is valid.
 - `test_graphql_dependencies.py`: the old GraphQL libraries do not come back.
+- `test_live_paths.py`: which documents are in a corpus now is defined once, in
+  `opencontractserver/shared/QuerySets.py::is_live`.
 - `test_permission_docs.py`: links and code pointers in the permission docs lead somewhere.
 - `test_request_memos.py`: what access checks remember for a request is kept in
   `opencontractserver/shared/request_memo.py`, and every GraphQL mutation forgets it.

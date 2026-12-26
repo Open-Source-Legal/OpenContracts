@@ -12,7 +12,11 @@ from django.apps import apps
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
+from opencontractserver.shared.request_memo import current_scope
+from opencontractserver.shared.user_can_mixin import (
+    is_deactivated,
+    resolve_user_for_user_can,
+)
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
@@ -75,8 +79,11 @@ def authorized(model, user, action, *, include_groups=True):
 
     Nobody changes what they cannot read, so any other action takes READ as well.
     A public corpus also shows its label set (see ``labels``).
-    An ethical wall overrides all of them (see ``ethical_walls.fence``).
+    An ethical wall overrides all of them (see ``ethical_walls.fence``), and a
+    deactivated account has none.
     """
+    if is_deactivated(user):
+        return Q(pk__in=[])
     allowed = _own_rights(model, user, action, include_groups)
     if action != P.READ:
         allowed &= _own_rights(model, user, P.READ, include_groups)
@@ -129,10 +136,10 @@ def can_access(
     request: Any = None,
 ) -> bool:
     """Evaluate a loaded object without losing the query-free creator and public paths."""
-    from opencontractserver.utils.permissioning import get_users_permissions_for_obj
+    from opencontractserver.utils.permission_optimizer import get_request_optimizer
 
     user = resolve_user_for_user_can(user_val)
-    if user is None:
+    if user is None or is_deactivated(user):
         return False
     # A wall beats the public flag, authorship and every grant.
     if ethical_walls.walled(user, instance, permission, request=request):
@@ -152,16 +159,9 @@ def can_access(
     if not signed_in:
         return False
 
-    if request is None:
-        names = get_users_permissions_for_obj(
-            user, instance, include_group_permissions=include_group_permissions
-        )
-    else:
-        from opencontractserver.utils.permission_optimizer import get_request_optimizer
-
-        names = get_request_optimizer(request).get_granted(
-            user, instance, include_group_permissions=include_group_permissions
-        )
+    names = get_request_optimizer(request or current_scope()).get_granted(
+        user, instance, include_group_permissions=include_group_permissions
+    )
     granted = from_codenames(names, instance._meta.model_name)
     readable = public or P.READ in granted
     if permission == P.READ or not allows(granted | {P.READ}, permission):

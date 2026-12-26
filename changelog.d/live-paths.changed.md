@@ -1,0 +1,1 @@
+- **"This document is in the corpus now" is defined once.** `DocumentPath.objects.live(...)` and, for lookups from another model, `is_live(...)` in `opencontractserver/shared/QuerySets.py` replace 75 copies of `is_current=True, is_deleted=False` in 45 files. `opencontractserver/tests/architecture/test_live_paths.py` keeps new ones out.

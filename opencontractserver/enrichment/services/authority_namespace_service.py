@@ -107,9 +107,7 @@ class AuthorityNamespaceService(BaseService):
     @classmethod
     def visible(cls, user) -> QuerySet:
         """Superuser-only queryset (empty otherwise) — backs the node gate."""
-        if not is_authority_admin(user):
-            return AuthorityNamespace.objects.none()
-        return AuthorityNamespace.objects.all()
+        return cls.filter_visible(AuthorityNamespace, user)
 
     @classmethod
     def stats(cls, user, *, search: str | None = None) -> dict:

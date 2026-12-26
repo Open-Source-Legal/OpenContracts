@@ -13,6 +13,7 @@ from opencontractserver.annotations.models import CorpusReference
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.enrichment import constants as C
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.links import (
     citations,
@@ -39,9 +40,7 @@ class CorpusReferenceService(BaseService):
         EXISTS avoids duplicates when a document has more than one path. There are
         two, because one with an OR reads every path of the corpus for each citation.
         """
-        paths = DocumentPath.objects.filter(
-            corpus_id=OuterRef("corpus_id"), is_current=True, is_deleted=False
-        )
+        paths = DocumentPath.objects.live(corpus_id=OuterRef("corpus_id"))
         own = paths.filter(document_id=OuterRef("source_annotation__document_id"))
         shared = paths.filter(
             document__structural_annotation_set_id=OuterRef(
@@ -63,12 +62,11 @@ class CorpusReferenceService(BaseService):
                 target_document__isnull=False,
             ).values("target_document__version_tree_id")
             documents = (
-                BaseService.filter_visible(Document, user, lightweight=True)
+                BaseService.filter_visible(Document, user)
                 .filter(
+                    is_live("path_records__"),
                     version_tree_id__in=trees,
                     is_current=True,
-                    path_records__is_current=True,
-                    path_records__is_deleted=False,
                     path_records__corpus__in=BaseService.filter_visible(Corpus, user),
                 )
                 .annotate(

@@ -71,11 +71,7 @@ class ArtifactService(BaseService):
     def _corpus_readable(
         cls, user: Any, corpus_id: int, *, request: Any = None
     ) -> bool:
-        return (
-            BaseService.filter_visible(Corpus, user, request=request)
-            .filter(id=corpus_id)
-            .exists()
-        )
+        return BaseService.filter_visible(Corpus, user).filter(id=corpus_id).exists()
 
     # ------------------------------------------------------------------
     # Reads
@@ -91,7 +87,7 @@ class ArtifactService(BaseService):
         resolver maps that to a null field) rather than leaking existence.
         """
         return (
-            cls.filter_visible(Artifact, user, request=request)
+            cls.filter_visible(Artifact, user)
             .filter(slug=slug)
             .select_related("corpus", "creator")
             .first()
@@ -115,7 +111,7 @@ class ArtifactService(BaseService):
         # ``_artifact_to_type`` dereferences ``corpus`` and ``creator`` on every
         # row, so prefetch both to avoid 2N follow-up queries.
         return list(
-            cls.filter_visible(Artifact, user, request=request)
+            cls.filter_visible(Artifact, user)
             .filter(corpus_id=corpus_id)
             .select_related("corpus", "creator")
             .order_by("-created")

@@ -59,6 +59,12 @@ def _execute(user, query, variables=None):
     )
 
 
+def _every_right(model):
+    """What ``myPermissions`` lists for someone who may do everything."""
+    verbs = "comment create permission publish read remove update".split()
+    return [f"{verb}_{model}" for verb in verbs]
+
+
 class CorpusActionSubConnectionsTestCase(TestCase):
     """``CorpusActionType.executions/createdAnnotations/analyses/extracts/
     agentResults`` — connection resolvers with graphene-parity filter-arg
@@ -194,8 +200,8 @@ class CorpusActionSubConnectionsTestCase(TestCase):
         self.assertEqual(node["extracts"]["totalCount"], 1)
         self.assertEqual(node["agentResults"]["totalCount"], 1)
 
-        # Creator-owned, never explicitly shared: deterministic empty/False.
-        self.assertEqual(node["myPermissions"], [])
+        # Creator-owned, never explicitly shared.
+        self.assertEqual(node["myPermissions"], _every_right("corpusaction"))
         self.assertIs(node["isPublished"], False)
         self.assertEqual(node["objectSharedWith"], [])
 
@@ -343,8 +349,8 @@ class CorpusActionExecutionFieldResolverTestCase(TestCase):
         self.assertEqual(node["durationSeconds"], 42.0)
         self.assertEqual(node["waitTimeSeconds"], 5.0)
 
-        # Creator-owned, never explicitly shared: deterministic empty/False.
-        self.assertEqual(node["myPermissions"], [])
+        # Creator-owned, never explicitly shared.
+        self.assertEqual(node["myPermissions"], _every_right("corpusactionexecution"))
         self.assertIs(node["isPublished"], False)
         self.assertEqual(node["objectSharedWith"], [])
 
@@ -450,8 +456,8 @@ class AgentConfigurationFieldResolverTestCase(TestCase):
         self.assertEqual(
             node["corpus"]["id"], to_global_id("CorpusType", self.corpus.id)
         )
-        # Creator-owned, never explicitly shared: deterministic empty/False.
-        self.assertEqual(node["myPermissions"], [])
+        # Creator-owned, never explicitly shared.
+        self.assertEqual(node["myPermissions"], _every_right("agentconfiguration"))
         self.assertIs(node["isPublished"], False)
         self.assertEqual(node["objectSharedWith"], [])
 
@@ -603,8 +609,8 @@ class AgentActionResultFieldResolverTestCase(TestCase):
         self.assertEqual(json.loads(node["executionMetadata"]), {"tokens": 10})
         self.assertEqual(node["durationSeconds"], 17.0)
 
-        # Creator-owned, never explicitly shared: deterministic empty/False.
-        self.assertEqual(node["myPermissions"], [])
+        # Creator-owned, never explicitly shared.
+        self.assertEqual(node["myPermissions"], _every_right("agentactionresult"))
         self.assertIs(node["isPublished"], False)
         self.assertEqual(node["objectSharedWith"], [])
 

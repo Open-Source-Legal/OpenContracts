@@ -385,7 +385,7 @@ def _mutate_SmartLabelListMutation(
         # BaseService bool helper instead of touching Tier-0 directly).
         can_create_labels = BaseService.user_has(
             corpus, user, PermissionTypes.UPDATE, request=info.context
-        ) and can_extend_labels(user, corpus, request=info.context)
+        ) and can_extend_labels(user, corpus, request=info.context, attempt=False)
 
         # Check labelset
         if corpus.label_set:

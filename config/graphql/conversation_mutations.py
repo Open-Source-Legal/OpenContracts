@@ -49,7 +49,6 @@ from opencontractserver.conversations.models import (
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -208,7 +207,7 @@ def _mutate_CreateThreadMutation(
                 )
 
             # Resolve corpus / document if provided. Both go through
-            # ``get_for_user_or_none`` so missing pk and inaccessible pk
+            # ``get_or_none`` so missing pk and inaccessible pk
             # converge on the same response per the Phase D IDOR contract.
             # ``from_global_id`` can raise a bare ``Exception`` (via
             # ``binascii.Error``) on malformed base64 — catch it so a bad
@@ -223,7 +222,7 @@ def _mutate_CreateThreadMutation(
                         message="You do not have permission to create threads in this corpus",
                         obj=None,
                     )
-                corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+                corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
                 if corpus is None:
                     return payload_cls(
                         ok=False,
@@ -240,7 +239,7 @@ def _mutate_CreateThreadMutation(
                         message="You do not have permission to create threads for this document",
                         obj=None,
                     )
-                document = get_for_user_or_none(Document, document_pk, user)
+                document = BaseService.get_or_none(Document, document_pk, user)
                 if document is None or (
                     corpus is not None
                     and not active_paths(corpus.pk).filter(document=document).exists()
@@ -728,7 +727,7 @@ def _mutate_SaveMessageToWorkspaceMutation(
         # message and a nonexistent one must be indistinguishable.
         try:
             chat_message = (
-                BaseService.filter_visible(ChatMessage, user, request=info.context)
+                BaseService.filter_visible(ChatMessage, user)
                 .select_related("conversation")
                 .get(pk=message_pk)
             )

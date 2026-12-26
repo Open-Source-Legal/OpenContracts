@@ -1,0 +1,273 @@
+"""Rights are worked out for a whole page or batch, with the answers of one check."""
+
+from django.contrib.auth.models import AnonymousUser
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from walls import barriers
+
+from opencontractserver.annotations.models import Annotation, Note, Relationship
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+    DocumentRelationship,
+)
+from opencontractserver.extracts.models import Extract, Fieldset
+from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tests.helpers import execute_as
+from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.users.models import User
+from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+
+ANNOTATIONS = """
+  query ($corpus: ID!, $first: Int) {
+    annotations(corpusId: $corpus, first: $first) {
+      edges { node { rawText myPermissions } }
+    }
+  }
+"""
+NOTES = """
+  query ($corpus: ID!, $first: Int) {
+    corpus(id: $corpus) {
+      notes(first: $first) { edges { node { title myPermissions } } }
+    }
+  }
+"""
+CORPUSES = """
+  query ($first: Int) {
+    corpuses(first: $first) { edges { node { title myPermissions } } }
+  }
+"""
+EXTRACTS = """
+  query ($first: Int) {
+    extracts(first: $first) { edges { node { name documentCount } } }
+  }
+"""
+REMOVE = """
+  mutation ($ids: [String]) { removeRelationships(relationshipIds: $ids) { ok } }
+"""
+
+
+class BulkCheckCase(TestCase):
+    """A corpus with one annotation, note and relationship in each of its documents."""
+
+    PAGE = 6
+
+    owner: User
+    colleague: User
+    editor: User
+    corpus: Corpus
+    documents: list[Document]
+
+    @classmethod
+    def setUpTestData(cls):
+        for name in ("owner", "colleague", "editor"):
+            setattr(cls, name, User.objects.create_user(f"bulk-{name}"))
+        cls.corpus = Corpus.objects.create(title="Matter", creator=cls.owner)
+        set_permissions_for_obj_to_user(cls.colleague, cls.corpus, [P.READ])
+        set_permissions_for_obj_to_user(cls.editor, cls.corpus, [P.CRUD])
+        cls.documents = []
+        for number in range(cls.PAGE):
+            document = Document.objects.create(title=f"D{number}", creator=cls.owner)
+            DocumentPath.objects.create(
+                document=document,
+                corpus=cls.corpus,
+                creator=cls.owner,
+                path=f"/{number}",
+                version_number=1,
+            )
+            about = {"document": document, "corpus": cls.corpus, "creator": cls.owner}
+            Annotation.objects.create(raw_text=f"A{number}", **about)
+            Note.objects.create(title=f"N{number}", content="text", **about)
+            Relationship.objects.create(**about)
+            cls.documents.append(document)
+        for document in cls.documents[:-1]:
+            set_permissions_for_obj_to_user(cls.editor, document, [P.CRUD])
+
+    def ask(self, query, user, first, **variables):
+        """The nodes of a page, and how many queries it takes on warm caches."""
+        for _ in range(2):
+            with CaptureQueriesContext(connection) as queries:
+                data = execute_as(
+                    User.objects.get(pk=user.pk),
+                    query,
+                    first=first,
+                    corpus=to_global_id("CorpusType", self.corpus.pk),
+                    **variables,
+                )
+        (page,) = data.values()
+        page = page.get("notes", page)
+        return [edge["node"] for edge in page["edges"]], len(queries)
+
+
+class MyPermissionsTests(BulkCheckCase):
+    def test_a_longer_page_takes_no_more_queries(self):
+        for query in (ANNOTATIONS, NOTES):
+            for user in (self.owner, self.colleague, self.editor):
+                with self.subTest(query=query.split()[6], user=user.username):
+                    few, small = self.ask(query, user, 2)
+                    many, large = self.ask(query, user, self.PAGE)
+                    self.assertEqual((len(few), len(many)), (2, self.PAGE))
+                    self.assertLessEqual(large, small)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_nor_does_it_behind_walls(self):
+        walled, held = self.documents[0], self.documents[1]
+        barriers.screen("Memo", objects=[walled], parties=[self.editor])
+        frozen = ["documents.update_document", "documents.remove_document"]
+        barriers.hold("Hold", objects=[held], permissions=frozen)
+        for query, prefix in ((ANNOTATIONS, "rawText"), (NOTES, "title")):
+            _, small = self.ask(query, self.editor, 2)
+            nodes, large = self.ask(query, self.editor, self.PAGE)
+            with self.subTest(prefix):
+                self.assertLessEqual(large, small)
+                rights = {node[prefix][1:]: node["myPermissions"] for node in nodes}
+                self.assertNotIn("0", rights)
+                self.assertFalse([r for r in rights["1"] if r.startswith("update")])
+                self.assertTrue([r for r in rights["2"] if r.startswith("update")])
+
+    def test_nor_does_a_list_without_pages(self):
+        for number in range(1, self.PAGE):
+            Note.objects.create(
+                title=f"More {number}",
+                document=self.documents[1],
+                corpus=self.corpus,
+                creator=self.owner,
+            )
+
+        def ask(query, **variables):
+            for _ in range(2):
+                user = User.objects.get(pk=self.owner.pk)
+                with CaptureQueriesContext(connection) as queries:
+                    data = execute_as(user, query, **variables)
+            (found,) = data.values()
+            rows = found["allNotes"] if "allNotes" in found else found
+            return [row["myPermissions"] for row in rows], len(queries)
+
+        found = """
+          query ($limit: Int) {
+            %s(textSearch: "%s", limit: $limit) { myPermissions }
+          }
+        """
+        notes = """
+          query ($id: ID!, $corpus: ID!) {
+            document(id: $id, corpusId: $corpus) { allNotes { myPermissions } }
+          }
+        """
+        corpus = to_global_id("CorpusType", self.corpus.pk)
+        short, long = (
+            {"id": to_global_id("DocumentType", d.pk), "corpus": corpus}
+            for d in self.documents[:2]
+        )
+        for query, one, all_of_them in (
+            (found % ("discoverDocuments", "D"), {"limit": 1}, {"limit": 25}),
+            (found % ("discoverAnnotations", "A"), {"limit": 1}, {"limit": 25}),
+            (notes, short, long),
+        ):
+            with self.subTest(query=query.split()[4]):
+                few, small = ask(query, **one)
+                many, large = ask(query, **all_of_them)
+                self.assertEqual((len(few), len(many)), (1, self.PAGE))
+                self.assertEqual(few, many[:1])
+                self.assertLessEqual(large, small)
+
+    def test_each_row_has_the_rights_of_its_own_document(self):
+        nodes, _ = self.ask(ANNOTATIONS, self.editor, self.PAGE)
+        rights = {node["rawText"]: set(node["myPermissions"]) for node in nodes}
+        change = {"update_annotation", "remove_annotation"}
+        self.assertLessEqual(change, rights["A0"])
+        # The editor of the corpus was not given the last document itself.
+        self.assertEqual(rights[f"A{self.PAGE - 1}"], {"read_annotation"})
+        nodes, _ = self.ask(ANNOTATIONS, self.colleague, self.PAGE)
+        self.assertEqual(
+            {tuple(node["myPermissions"]) for node in nodes}, {("read_annotation",)}
+        )
+
+    def test_an_author_without_stored_grants_is_told_their_rights(self):
+        """Authorship is a right of its own. It used to be left out of the answer."""
+        nodes, _ = self.ask(CORPUSES, self.owner, 10)
+        (rights,) = (n["myPermissions"] for n in nodes if n["title"] == "Matter")
+        self.assertLessEqual(
+            {"read_corpus", "update_corpus", "remove_corpus", "permission_corpus"},
+            set(rights),
+        )
+        nodes, _ = self.ask(CORPUSES, self.colleague, 10)
+        (rights,) = (n["myPermissions"] for n in nodes if n["title"] == "Matter")
+        self.assertEqual(rights, ["read_corpus"])
+
+
+class ExtractDocumentCountTests(BulkCheckCase):
+    def test_it_counts_what_the_viewer_can_read(self):
+        fieldset = Fieldset.objects.create(name="Fields", creator=self.owner)
+        for number in range(4):
+            extract = Extract.objects.create(
+                name=f"E{number}",
+                corpus=self.corpus,
+                fieldset=fieldset,
+                creator=self.owner,
+            )
+            extract.documents.set(self.documents[number:])
+            set_permissions_for_obj_to_user(self.editor, extract, [P.READ])
+        for user, unreadable in ((self.owner, 0), (self.editor, 1)):
+            _, small = self.ask(EXTRACTS, user, 2)
+            nodes, large = self.ask(EXTRACTS, user, 4)
+            self.assertEqual(
+                {node["name"]: node["documentCount"] for node in nodes},
+                {f"E{n}": self.PAGE - n - unreadable for n in range(4)},
+            )
+            self.assertLessEqual(large, small)
+
+
+class BatchTests(BulkCheckCase):
+    def remove(self, user, rows):
+        ids = [to_global_id("RelationshipType", row.pk) for row in rows]
+        return execute_as(user, REMOVE, ids=ids)["removeRelationships"]["ok"]
+
+    def test_a_batch_with_a_forbidden_row_deletes_nothing(self):
+        rows = list(Relationship.objects.order_by("document__title"))
+        # The last one is in the document that the editor was not given.
+        with self.assertLogs(
+            "opencontractserver.shared.services.authorization", "INFO"
+        ) as logs:
+            self.assertFalse(self.remove(self.editor, rows))
+        (denial,) = logs.output
+        self.assertIn(f"object=annotations.Relationship:{rows[-1].pk}", denial)
+        self.assertEqual(Relationship.objects.count(), self.PAGE)
+
+        self.assertTrue(self.remove(self.editor, rows[:-1]))
+        self.assertEqual(Relationship.objects.get(), rows[-1])
+        self.assertFalse(self.remove(self.colleague, rows[-1:]))
+
+    def test_a_missing_or_malformed_id_refuses_the_batch(self):
+        pks = [document.pk for document in self.documents]
+
+        def found(ids, user=self.owner, action=P.UPDATE):
+            return BaseService.get_all_or_none(Document, ids, user, action)
+
+        self.assertEqual(set(found(pks)), set(self.documents))
+        self.assertEqual(set(found([str(pk) for pk in pks])), set(self.documents))
+        self.assertEqual(list(found([])), [])
+        for ids in ([*pks, 0], [*pks, "x"], [*pks, None]):
+            self.assertIsNone(found(ids))
+        self.assertIsNone(found(pks, self.colleague, P.READ))
+        self.assertIsNone(found(pks, AnonymousUser()))
+
+    def test_rows_that_nobody_may_change_are_never_allowed(self):
+        link = DocumentRelationship.objects.create(
+            source_document=self.documents[0],
+            target_document=self.documents[-1],
+            corpus=self.corpus,
+            creator=self.editor,
+            relationship_type="NOTES",
+        )
+        links = DocumentRelationship.objects.filter(pk=link.pk)
+        paths = DocumentPath.objects.filter(corpus=self.corpus)
+        # Its author cannot change the document at one end of the link.
+        self.assertFalse(BaseService.allowed(links, self.editor, P.UPDATE).exists())
+        self.assertTrue(BaseService.allowed(links, self.owner, P.UPDATE).exists())
+        self.assertFalse(BaseService.allowed(paths, self.owner, P.UPDATE).exists())
+        self.assertEqual(
+            BaseService.allowed(paths, self.owner, P.READ).count(), self.PAGE
+        )

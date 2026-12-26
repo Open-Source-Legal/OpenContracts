@@ -650,9 +650,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         """Check whether this corpus has any active documents (via DocumentPath)."""
         from opencontractserver.documents.models import DocumentPath
 
-        return DocumentPath.objects.filter(
-            corpus=self, is_current=True, is_deleted=False
-        ).exists()
+        return DocumentPath.objects.live(corpus=self).exists()
 
     def user_can_moderate(self, user: UserModel | AnonymousUser | None) -> bool:
         """View the moderator directory. Actions require a specific power."""
@@ -1164,9 +1162,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         with transaction.atomic():
             if path:
                 # Delete specific path
-                active_path = DocumentPath.objects.filter(
-                    corpus=self, path=path, is_current=True, is_deleted=False
-                ).first()
+                active_path = DocumentPath.objects.live(corpus=self, path=path).first()
 
                 if active_path:
                     # Mark current as not current
@@ -1198,9 +1194,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                 # ``if not document and not path`` guard above ensures
                 # ``document`` is set whenever ``path`` is falsy.
                 assert document is not None
-                active_paths = DocumentPath.objects.filter(
-                    corpus=self, document=document, is_current=True, is_deleted=False
-                )
+                active_paths = DocumentPath.objects.live(corpus=self, document=document)
 
                 for path_record in active_paths:
                     # Mark current as not current
@@ -1280,11 +1274,11 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         """
         from opencontractserver.documents.models import Document, DocumentPath
 
-        active_doc_ids = DocumentPath.objects.filter(
-            corpus=self, is_current=True, is_deleted=False
-        ).values_list("document_id", flat=True)
+        active_doc_ids = DocumentPath.objects.live(corpus=self).values_list(
+            "document_id", flat=True
+        )
 
-        qs = Document.objects.filter(id__in=active_doc_ids).distinct()
+        qs = Document.objects.filter(id__in=active_doc_ids)
         if not include_caml:
             qs = qs.exclude(file_type=MARKDOWN_MIME_TYPE)
         return qs
@@ -1333,7 +1327,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         from opencontractserver.documents.models import DocumentPath
 
         return (
-            DocumentPath.objects.filter(corpus=self, is_current=True, is_deleted=False)
+            DocumentPath.objects.live(corpus=self)
             .exclude(CAML_ARTICLE_DOCUMENT_PATH_Q)
             .values("document_id")
             .distinct()
@@ -2085,9 +2079,7 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
         """
         from opencontractserver.documents.models import DocumentPath
 
-        return DocumentPath.objects.filter(
-            folder=self, is_current=True, is_deleted=False
-        ).count()
+        return DocumentPath.objects.live(folder=self).count()
 
     def get_descendant_document_count(self) -> int:
         """
@@ -2099,9 +2091,7 @@ class CorpusFolder(InstanceUserCanMixin, TreeNode):
 
         descendant_folders = self.get_descendant_folders()
 
-        return DocumentPath.objects.filter(
-            folder__in=descendant_folders, is_current=True, is_deleted=False
-        ).count()
+        return DocumentPath.objects.live(folder__in=descendant_folders).count()
 
     def __str__(self) -> str:
         return f"{self.corpus.title}/{self.get_path()}"

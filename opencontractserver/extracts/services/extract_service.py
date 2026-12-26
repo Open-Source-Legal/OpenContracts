@@ -6,7 +6,6 @@ from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.sources import extract_details
-from opencontractserver.shared.services.authorization.standard import authorized
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -28,9 +27,7 @@ class ExtractService(BaseService):
         """Extracts the user can read and UPDATE."""
         from opencontractserver.extracts.models import Extract
 
-        return extract_details(user).filter(
-            authorized(Extract, user, PermissionTypes.UPDATE)
-        )
+        return BaseService.allowed(Extract.objects.all(), user, PermissionTypes.UPDATE)
 
     @classmethod
     def editable_datacells(cls, user) -> QuerySet:
@@ -44,7 +41,7 @@ class ExtractService(BaseService):
 
         return Datacell.objects.filter(
             extract__in=cls._editable(user),
-            document__in=cls.filter_visible(Document, user, lightweight=True),
+            document__in=cls.filter_visible(Document, user),
         )
 
     @classmethod
@@ -109,8 +106,7 @@ class ExtractService(BaseService):
                 )
             )
             .select_related("fieldset", "corpus", "creator", "corpus_action")
-            .prefetch_related("documents", "fieldset__columns")
-            .distinct()
+            .prefetch_related("fieldset__columns")
         )
 
         return qs
@@ -125,7 +121,7 @@ class ExtractService(BaseService):
         from opencontractserver.documents.models import Document
         from opencontractserver.extracts.models import Column, Datacell
 
-        documents = cls.filter_visible(Document, user, lightweight=True)
+        documents = cls.filter_visible(Document, user)
         if document_id is not None:
             documents = documents.filter(pk=document_id)
         else:
@@ -170,8 +166,10 @@ class ExtractService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        return cls.filter_visible(Document, user).filter(
-            id__in=extract.documents.values("id")
+        return (
+            cls.filter_visible(Document, user)
+            .filter(id__in=extract.documents.values("id"))
+            .order_by("pk")
         )
 
     @classmethod

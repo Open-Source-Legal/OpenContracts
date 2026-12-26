@@ -36,6 +36,7 @@ from django.db.models import Q, QuerySet
 from django.db.models.functions import Left
 
 from config.graphql._util import strip_unset
+from config.graphql.core.pages import as_page
 from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
 from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.constants.annotations import SEMANTIC_SEARCH_MAX_RESULTS
@@ -250,15 +251,9 @@ def _order_by_ids(qs: QuerySet, ids: list[Any]) -> list[Any]:
     visible queryset (already carrying ``select_related`` / ``annotate``) and
     must NOT pre-filter by ``ids`` themselves, to avoid a redundant double
     ``id__in`` clause.
-
-    Builds the id->object map by iterating ``filter(id__in=...)`` rather than
-    ``QuerySet.in_bulk`` because several ``visible_to_user`` querysets apply
-    ``.distinct()`` (Note/Document/Conversation; Annotation's was de-joined in
-    #1906) and ``in_bulk`` refuses to run on a distinct queryset. Iterating is
-    equally correct for the non-distinct (de-joined) case.
     """
     by_id = {obj.pk: obj for obj in qs.filter(id__in=ids)}
-    return [by_id[i] for i in ids if i in by_id]
+    return as_page(by_id[i] for i in ids if i in by_id)
 
 
 def _clamp_limit(limit: int | None) -> int:
@@ -279,7 +274,7 @@ def _resolve_Query_discover_annotations(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Annotation, user, request=info.context)
+    visible = BaseService.filter_visible(Annotation, user)
     # Substring (label + raw_text) catches prefixes/fragments; search_vector
     # adds stemmed full-text matching. See resolve_search_annotations_for_mention.
     text_q = (
@@ -338,12 +333,7 @@ def _resolve_Query_discover_documents(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    # ``lightweight``: a result card shows the title, description and creator.
-    # The default queryset would also load every annotation, note, relationship
-    # and analysis row of each candidate document.
-    visible = BaseService.filter_visible(
-        Document, user, request=info.context, lightweight=True
-    )
+    visible = BaseService.filter_visible(Document, user)
     text_q = Q(title__icontains=text) | Q(description__icontains=text)
     text_ids = _text_ids(visible, text_q, "modified", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
@@ -382,7 +372,7 @@ def _resolve_Query_discover_notes(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Note, user, request=info.context)
+    visible = BaseService.filter_visible(Note, user)
     # Note now has a trigger-maintained search_vector (migration 0076), so
     # full-text (stemmed) matching joins the substring fallback.
     text_q = (
@@ -428,7 +418,7 @@ def _resolve_Query_discover_corpuses(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Corpus, user, request=info.context)
+    visible = BaseService.filter_visible(Corpus, user)
 
     # NOTE: this resolver is intentionally heavier than the others (≈4–5
     # queries vs 2). A corpus is discoverable not just by its own
@@ -452,18 +442,16 @@ def _resolve_Query_discover_corpuses(
     # the ``DISTINCT`` ``values_list`` so PostgreSQL doesn't reject an
     # ORDER BY column that isn't in the (distinct) select list.
     matching_doc_ids = (
-        BaseService.filter_visible(Document, user, request=info.context)
+        BaseService.filter_visible(Document, user)
         .filter(Q(title__icontains=text) | Q(description__icontains=text))
         .order_by()
         .values_list("id", flat=True)[: fetch_k * DISCOVER_CORPUS_CONTENT_OVERSAMPLE]
     )
-    corpus_ids_from_docs = DocumentPath.objects.filter(
-        document_id__in=list(matching_doc_ids),
-        is_current=True,
-        is_deleted=False,
+    corpus_ids_from_docs = DocumentPath.objects.live(
+        document_id__in=list(matching_doc_ids)
     ).values_list("corpus_id", flat=True)
     corpus_ids_from_annots = (
-        BaseService.filter_visible(Annotation, user, request=info.context)
+        BaseService.filter_visible(Annotation, user)
         .filter(
             Q(raw_text__icontains=text)
             | full_text_q(text, text_fields=ANNOTATION_TEXT_FIELDS)
@@ -513,9 +501,7 @@ def _resolve_Query_discover_discussions(
     user = info.context.user
 
     # Discover "Discussions" == collaborative THREADs (never personal CHATs).
-    visible = BaseService.filter_visible(
-        Conversation, user, request=info.context
-    ).filter(
+    visible = BaseService.filter_visible(Conversation, user).filter(
         conversation_type=ConversationTypeChoices.THREAD,
         deleted_at__isnull=True,
     )

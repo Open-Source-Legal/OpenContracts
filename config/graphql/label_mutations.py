@@ -52,7 +52,6 @@ from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.annotations.services import LabelService
-from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
@@ -487,7 +486,7 @@ def _mutate_CreateLabelForLabelsetMutation(
     # Phase D rule (#1658): READ is a precondition for UPDATE — the
     # IDOR-safe lookup helper enforces it; the explicit UPDATE check
     # below layers the write permission on top via the service layer.
-    labelset = get_for_user_or_none(LabelSet, labelset_pk, info.context.user)
+    labelset = BaseService.get_or_none(LabelSet, labelset_pk, info.context.user)
     if labelset is None or BaseService.require_permission(
         labelset, info.context.user, PermissionTypes.UPDATE, request=info.context
     ):
@@ -586,7 +585,7 @@ def _mutate_RemoveLabelsFromLabelsetMutation(
 
     user = info.context.user
     # Phase D rule (#1658): READ is a precondition for UPDATE.
-    labelset = get_for_user_or_none(LabelSet, labelset_pk, user)
+    labelset = BaseService.get_or_none(LabelSet, labelset_pk, user)
     if labelset is None or BaseService.require_permission(
         labelset, user, PermissionTypes.UPDATE, request=info.context
     ):

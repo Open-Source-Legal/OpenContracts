@@ -16,6 +16,7 @@ from django.db.models import (
 from opencontractserver.constants.annotations import (
     ANNOTATION_TEXT_SEARCH_DEFAULT_LIMIT,
 )
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotations import (
     corpus_for_request,
@@ -194,7 +195,7 @@ class AnnotationService(BaseService):
             path_query = path_query.filter(version_number=version)
         else:
             # Default to current, non-deleted
-            path_query = path_query.filter(is_current=True, is_deleted=False)
+            path_query = path_query.live()
 
         try:
             document_path = path_query.get()
@@ -468,9 +469,7 @@ class AnnotationService(BaseService):
         """
         from opencontractserver.documents.models import Document, DocumentPath
 
-        documents = cls.filter_visible(
-            Document, user, corpus_id=corpus_id, lightweight=True
-        )
+        documents = cls.filter_visible(Document, user, corpus_id=corpus_id)
         if document_id is not None:
             if corpus_id is not None:
                 # An explicit document can also be independently readable.
@@ -487,9 +486,7 @@ class AnnotationService(BaseService):
         if corpus_id is not None:
             viewed_corpus = Value(corpus_id)
         else:
-            paths = DocumentPath.objects.filter(
-                document_id=OuterRef("pk"), is_current=True, is_deleted=False
-            )
+            paths = DocumentPath.objects.live(document_id=OuterRef("pk"))
             viewed_corpus = Subquery(paths.order_by("pk").values("corpus_id")[:1])
         return Prefetch(
             "structural_set__documents",
@@ -627,7 +624,7 @@ class AnnotationService(BaseService):
         from opencontractserver.documents.models import Document
 
         return (
-            cls.filter_visible(Document, user, corpus_id=corpus_id, lightweight=True)
+            cls.filter_visible(Document, user, corpus_id=corpus_id)
             .filter(pk=document_id)
             .select_related("creator")
             .first()
@@ -672,9 +669,8 @@ class AnnotationService(BaseService):
             return None
 
         documents = Document.objects.filter(
+            is_live("path_records__"),
             structural_annotation_set_id=structural_set_id,
             path_records__corpus_id=corpus_id,
-            path_records__is_current=True,
-            path_records__is_deleted=False,
         )
         return cls.filter_visible_qs(documents, user).order_by("slug").first()

@@ -41,6 +41,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
+from config.graphql.core.pages import as_page
 from config.graphql.core.relay import (
     Node,
     make_connection_types,
@@ -50,7 +51,7 @@ from config.graphql.core.relay import (
     visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
-from config.graphql.custom_resolvers import resolve_doc_annotations_optimized
+from config.graphql.custom_resolvers import resolve_doc_annotations
 from config.graphql.filters import AnnotationFilter
 from config.graphql.optimized_file_resolvers import (
     resolve_icon_optimized,
@@ -148,9 +149,7 @@ def _assert_user_can_read(document, info, *, corpus_id=None):
         return user
     if (
         corpus_id is not None
-        and BaseService.filter_visible(
-            Document, user, corpus_id=corpus_id, lightweight=True
-        )
+        and BaseService.filter_visible(Document, user, corpus_id=corpus_id)
         .filter(pk=document.pk)
         .exists()
     ):
@@ -163,11 +162,7 @@ def _assert_user_can_read(document, info, *, corpus_id=None):
         raise GraphQLError(
             "Permission denied: Authentication required to access private documents"
         )
-    if (
-        BaseService.filter_visible(Document, user, request=info.context)
-        .filter(id=document.id)
-        .exists()
-    ):
+    if BaseService.filter_visible(Document, user).filter(id=document.id).exists():
         return user
     raise GraphQLError("Permission denied: You do not have access to this document")
 
@@ -179,7 +174,7 @@ def _docpath_visible_corpus_ids(info) -> Any:
     user = info.context.user
     memo = request_memo(info.context, "ids of readable corpuses")
     if user.id not in memo:
-        rows = BaseService.filter_visible(Corpus, user, request=info.context)
+        rows = BaseService.filter_visible(Corpus, user)
         memo[user.id] = set(rows.values_list("id", flat=True))
     return memo[user.id]
 
@@ -233,12 +228,11 @@ def _resolve_DocumentType_summary_revisions(root, info, corpus_id):
     rows = DocumentSummaryRevision.objects.filter(
         document_id=root.pk, corpus_id=corpus_pk
     )
-    return _get_queryset_DocumentSummaryRevisionType(rows, info).order_by("version")
+    return visible_model_queryset(rows, info).order_by("version")
 
 
 def _resolve_DocumentType_doc_annotations(root, info, **kwargs):
-    """Port of DocumentType.resolve_doc_annotations (custom_resolvers)."""
-    return resolve_doc_annotations_optimized(root, info, **kwargs)
+    return resolve_doc_annotations(root, info, **kwargs)
 
 
 def _resolve_DocumentType_doc_type_labels(root, info):
@@ -247,13 +241,10 @@ def _resolve_DocumentType_doc_type_labels(root, info):
     annotations = getattr(root, "_prefetched_doc_annotations", None)
     if annotations is None:
         annotations = (
-            BaseService.filter_visible(
-                Annotation, info.context.user, request=info.context
-            )
+            BaseService.filter_visible(Annotation, info.context.user)
             .filter(document_id=root.pk, annotation_label__label_type=DOC_TYPE_LABEL)
             .select_related("annotation_label")
         )
-    # The full document prefetch also contains span and token annotations.
     return _dedupe_doc_type_labels(annotations)
 
 
@@ -455,18 +446,12 @@ def _resolve_DocumentType_all_notes(root, info, corpus_id: str | None = None):
     user = info.context.user
 
     # Start with a base queryset of all Notes the user can see (service layer).
-    base_qs = BaseService.filter_visible(Note, user, request=info.context)
+    base_qs = BaseService.filter_visible(Note, user)
 
-    if corpus_id is None:
-        corpus_pk = None
-        return base_qs.filter(document=root)
-
-    else:
-        corpus_pk = from_global_id(corpus_id)[1]
-        # Then intersect with this Document's related notes, filtering by the given corpus_id
-        # This ensures we only query notes that are both visible to the user and belong to
-        # this specific Document (through the related manager self.notes).
-        return base_qs.filter(document=root, corpus_id=corpus_pk)
+    notes = base_qs.filter(document=root)
+    if corpus_id is not None:
+        notes = notes.filter(corpus_id=from_global_id(corpus_id)[1])
+    return as_page(notes)
 
 
 def _resolve_DocumentType_current_summary_version(root, info, corpus_id):
@@ -477,7 +462,7 @@ def _resolve_DocumentType_current_summary_version(root, info, corpus_id):
     _, corpus_pk = from_global_id(corpus_id)
     # Verify user can access the corpus before returning version data.
     if (
-        not BaseService.filter_visible(Corpus, info.context.user, request=info.context)
+        not BaseService.filter_visible(Corpus, info.context.user)
         .filter(pk=corpus_pk)
         .exists()
     ):
@@ -526,7 +511,7 @@ def _resolve_DocumentType_has_version_history(root, info):
     if projected is not None:
         return projected
     return (
-        BaseService.filter_visible(Document, info.context.user, lightweight=True)
+        BaseService.filter_visible(Document, info.context.user)
         .filter(pk=root.parent_id)
         .exists()
     )
@@ -597,7 +582,7 @@ def _resolve_DocumentType_version_history(root, info):
     # (the two used to disagree). ``select_related("creator")`` avoids an
     # N+1 on ``created_by`` below.
     versions = list(
-        BaseService.filter_visible(Document, info.context.user, request=info.context)
+        BaseService.filter_visible(Document, info.context.user)
         .filter(version_tree_id=root.version_tree_id)
         .select_related("creator")
         .order_by("created")
@@ -2591,9 +2576,7 @@ def _get_queryset_DocumentType(queryset, info):
     # Chain the queryset's own ``visible_to_user`` through the service
     # layer so the visibility filter stays a single ``WHERE`` expression
     # tree (no correlated ``pk__in`` subquery over the full table).
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible_qs(queryset, info.context.user)
 
 
 register_type(
@@ -2800,17 +2783,11 @@ class DocumentAnalysisRowType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_queryset_DocumentAnalysisRowType(queryset, info):
-    from opencontractserver.shared.services.authorization.sources import analysis_rows
-
-    return analysis_rows(queryset, info.context.user)
-
-
 register_type(
     "DocumentAnalysisRowType",
     DocumentAnalysisRowType,
     model=DocumentAnalysisRow,
-    get_queryset=_get_queryset_DocumentAnalysisRowType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -3068,14 +3045,11 @@ def _get_queryset_DocumentPathType(queryset, info):
 
     visible_corpus_ids = _docpath_visible_corpus_ids(info)
     visible_document_ids = BaseService.filter_visible(
-        Document, info.context.user, request=info.context
+        Document, info.context.user
     ).values("id")
 
-    return queryset.filter(
-        corpus_id__in=visible_corpus_ids,
-        document_id__in=visible_document_ids,
-        is_current=True,
-        is_deleted=False,
+    return queryset.live(
+        corpus_id__in=visible_corpus_ids, document_id__in=visible_document_ids
     )
 
 
@@ -3192,21 +3166,11 @@ class DocumentSummaryRevisionType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_queryset_DocumentSummaryRevisionType(queryset, info):
-    from opencontractserver.corpuses.models import Corpus
-
-    user = info.context.user
-    return queryset.filter(
-        document__in=BaseService.filter_visible(Document, user, lightweight=True),
-        corpus__in=BaseService.filter_visible(Corpus, user),
-    )
-
-
 register_type(
     "DocumentSummaryRevisionType",
     DocumentSummaryRevisionType,
     model=DocumentSummaryRevision,
-    get_queryset=_get_queryset_DocumentSummaryRevisionType,
+    get_queryset=visible_model_queryset,
 )
 
 

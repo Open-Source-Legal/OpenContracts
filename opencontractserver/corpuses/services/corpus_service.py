@@ -56,10 +56,9 @@ logger = logging.getLogger(__name__)
 class CorpusService(BaseService):
     """Corpus-row CRUD and corpus-level permission operations.
 
-    Read access to corpora stays on the Tier-0 manager
-    (``Corpus.objects.visible_to_user`` / ``get_for_user_or_none``); this
-    service owns the *write* surface of the corpus row, and the one lookup by
-    slug, because a corpus slug alone does not identify a corpus.
+    Corpora are read through ``BaseService``. This service owns the *write*
+    surface of the corpus row, and the one lookup by slug, because a corpus slug
+    alone does not identify a corpus.
     """
 
     BUSY = "This corpus is still being processed. Try again when it has finished."
@@ -589,9 +588,9 @@ class CorpusService(BaseService):
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.documents.models import DocumentPath
 
-        document_ids = DocumentPath.objects.filter(
-            corpus=corpus, is_current=True, is_deleted=False
-        ).values_list("document_id", flat=True)
+        document_ids = DocumentPath.objects.live(corpus=corpus).values_list(
+            "document_id", flat=True
+        )
         return Annotation.objects.filter(
             Q(document_id__in=document_ids)
             | Q(structural=True, structural_set__documents__in=document_ids)

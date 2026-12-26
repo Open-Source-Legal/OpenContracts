@@ -42,6 +42,7 @@ from opencontractserver.shared.Managers import (
     AnnotationManager,
     EmbeddingManager,
     NoteManager,
+    PermissionManager,
 )
 from opencontractserver.shared.mixins import HasEmbeddingMixin
 from opencontractserver.shared.Models import BaseOCModel
@@ -1932,6 +1933,8 @@ class NoteRevision(django.db.models.Model):
 
     created = django.db.models.DateTimeField(default=timezone.now, db_index=True)
 
+    objects = PermissionManager()
+
     class Meta:
         unique_together = ("note", "version")
         ordering = ("note_id", "version")
@@ -2203,6 +2206,8 @@ class AuthorityNamespace(django.db.models.Model):
     created = django.db.models.DateTimeField(auto_now_add=True)
     modified = django.db.models.DateTimeField(auto_now=True)
 
+    objects = PermissionManager()
+
     class Meta:
         indexes = [
             django.db.models.Index(fields=["jurisdiction", "authority_type"]),
@@ -2296,6 +2301,8 @@ class AuthorityFrontier(django.db.models.Model):
     created = django.db.models.DateTimeField(auto_now_add=True)
     modified = django.db.models.DateTimeField(auto_now=True)
 
+    objects = PermissionManager()
+
     class Meta:
         indexes = [
             django.db.models.Index(fields=["-mention_count", "discovery_state"]),
@@ -2361,6 +2368,8 @@ class AuthorityKeyEquivalence(django.db.models.Model):
     )
     created = django.db.models.DateTimeField(auto_now_add=True)
     modified = django.db.models.DateTimeField(auto_now=True)
+
+    objects = PermissionManager()
 
     class Meta:
         constraints = [

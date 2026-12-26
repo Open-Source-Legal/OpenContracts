@@ -30,8 +30,9 @@ from typing import Any
 from opencontractserver.shared.services.authorization import (
     is_readable,
     log_denial,
+    lookup,
+    lookup_all,
 )
-from opencontractserver.shared.services.conventions import get_for_user_or_none
 
 logger = logging.getLogger(__name__)
 
@@ -48,13 +49,18 @@ class BaseService:
         *,
         request: Any = None,
     ) -> Any | None:
-        """IDOR-safe single-object lookup.
+        """The row, if it exists and ``user`` has ``permission`` (READ) on it.
 
-        Thin delegate to ``conventions.get_for_user_or_none`` — see that
-        function for the full contract. ``permission`` defaults to
-        ``PermissionTypes.READ`` when omitted.
+        ``None`` otherwise, for a malformed ``pk`` too: a caller cannot tell a row
+        that is missing from one that is forbidden, and must not try to.
         """
-        return get_for_user_or_none(model, pk, user, permission, request=request)
+        return lookup(model.objects, pk, user, permission, request=request)
+
+    @staticmethod
+    def get_all_or_none(model: Any, pks: Any, user: Any, permission: Any) -> Any | None:
+        """A queryset of the rows with ``pks``, or ``None`` if one of them is missing
+        or does not allow ``permission``. For batches that must not stop half-way."""
+        return lookup_all(model.objects, pks, user, permission)
 
     @staticmethod
     def is_readable(model: Any, pk: Any, user: Any) -> bool:
@@ -62,97 +68,46 @@ class BaseService:
         return is_readable(model.objects, pk, user)
 
     @staticmethod
-    def filter_visible(
-        model: Any,
-        user: Any,
-        *,
-        request: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        """Return ``model`` rows visible to ``user`` (permission-filtered).
+    def filter_visible(model: Any, user: Any, **kwargs: Any) -> Any:
+        """The rows of ``model`` that ``user`` may read.
 
-        Delegates to the model's ``visible_to_user`` manager method, which
-        encodes the per-model READ visibility rules.
-
-        ``request`` is accepted for API consistency with ``get_or_none`` /
-        ``require_permission`` (every public service method takes an optional
-        ``request`` so the request-scoped permission cache can be threaded).
-        It is not yet forwarded — the ``visible_to_user`` manager API does not
-        currently accept it — and will be threaded in once that API supports
-        it.
-
-        Extra ``**kwargs`` are passed straight through to the manager's
-        ``visible_to_user`` call. This supports per-model performance knobs
-        (e.g. ``Document.objects.visible_to_user(user, lightweight=True)``)
-        without leaking the Tier-0 attribute name into ``config/graphql/``.
+        ``kwargs`` go to the manager's ``visible_to_user``. They choose what to load
+        along with documents (``shared/Managers.py::DocumentManager``).
         """
         return model.objects.visible_to_user(user, **kwargs)
 
     @staticmethod
-    def filter_visible_qs(
-        queryset: Any,
-        user: Any,
-        *,
-        request: Any = None,
-        **kwargs: Any,
-    ) -> Any:
-        """Intersect ``queryset`` with ``user``'s visible rows in one SQL pass.
+    def filter_visible_qs(queryset: Any, user: Any, **kwargs: Any) -> Any:
+        """The rows of ``queryset``, or of a related manager, that ``user`` may read.
 
-        Use this in ``DjangoObjectType.get_queryset`` overrides and field
-        resolvers that start from an existing queryset or
-        ``RelatedManager``. ``filter_visible`` re-fetches the model's full
-        visible set and intersects via ``pk__in=<subquery>``; this helper
-        chains the queryset's own ``visible_to_user`` instead, keeping the
-        whole filter as a single ``WHERE`` expression tree (no correlated
-        subquery over the full model table).
-
-        Fail-closed on input: a queryset/manager whose *queryset* lacks
-        ``visible_to_user`` raises ``TypeError`` rather than passing the
-        rows through unfiltered. Models built on ``PermissionManager`` /
-        ``PermissionedTreeQuerySet`` (and the per-app managers that wrap a
-        ``visible_to_user``-aware QuerySet) hit the chained-filter path.
-        Models that keep the bare ``BaseVisibilityManager`` (``UserExport``,
-        ``UserImport``, ``CorpusAction``, ...) do NOT — their manager has the
-        method but its plain ``QuerySet`` does not — so their related
-        managers must go through ``filter_visible(Model, ...).filter(
-        pk__in=...)`` instead. Anything else is a wiring bug, and a
-        permission gate must surface that loudly instead of leaking every
-        row.
-
-        ``request`` is accepted for API parity with ``filter_visible`` (see
-        that method for the threading rationale — same caveat applies).
+        The filter is added to the query, so nothing looks up all visible rows of
+        the model first. Something other than a queryset of a model with an access
+        rule is a mistake in the caller and raises ``TypeError``: returning it as it
+        is would show rows that nobody checked. Models whose manager offers
+        ``visible_to_user`` but whose querysets do not (``BaseVisibilityManager``)
+        go through ``filter_visible(Model, user).filter(pk__in=...)``.
         """
-        # ``.all()`` normalises a RelatedManager to a QuerySet while
-        # preserving the parent FK filter; on an already-resolved
-        # QuerySet it returns a cheap clone. The guard runs on the
-        # normalised queryset, not the manager: a ``BaseVisibilityManager``
-        # related manager has ``visible_to_user`` itself but hands back a
-        # plain ``QuerySet`` that does not, and checking the manager would
-        # let that case through to an ``AttributeError`` instead of the
-        # documented fail-closed ``TypeError``.
-        normalised = getattr(queryset, "all", None)
-        resolved = normalised() if callable(normalised) else queryset
-        if not hasattr(resolved, "visible_to_user"):
-            # SECURITY (fail-closed): this fires for an input that is not a
-            # permissioned QuerySet (a plain list, a prefetched cache, a
-            # custom proxy, or a bare ``BaseVisibilityManager`` model's
-            # related manager). Returning the input unchanged here would
-            # silently emit unfiltered rows — a latent IDOR — so we raise
-            # instead. Audit the caller: pass a ``visible_to_user``-aware
-            # queryset/manager, or use ``filter_visible(Model, ...)``.
+        rows = queryset.all() if callable(getattr(queryset, "all", None)) else queryset
+        if not hasattr(rows, "visible_to_user"):
             raise TypeError(
                 "filter_visible_qs received an object without a "
-                f"`visible_to_user` method ({type(queryset).__name__!r}); "
-                "refusing to return unfiltered rows. Pass a permissioned "
-                "QuerySet/manager, or use BaseService.filter_visible(Model, "
-                "user, ...)."
+                f"`visible_to_user` method: {type(queryset).__name__}"
             )
-        # ``request`` is intentionally NOT forwarded to
-        # ``visible_to_user``: the Tier-2 permission cache attached to
-        # ``request`` is keyed by (user, instance, perm) for single-object
-        # checks (``user_has`` / ``require_permission``), not queryset
-        # filters. Same silent-drop semantics as ``filter_visible`` above.
-        return resolved.visible_to_user(user, **kwargs)
+        return rows.visible_to_user(user, **kwargs)
+
+    @staticmethod
+    def allowed(rows: Any, user: Any, permission: Any) -> Any:
+        """The ``rows`` that ``user`` holds ``permission`` on: ``user_has`` for many."""
+        from opencontractserver.shared.services.authorization.policies import allowed
+
+        return allowed(rows, user, permission)
+
+    @staticmethod
+    def rights(rows: Any, user: Any) -> dict[Any, set[Any]]:
+        """Everything ``user`` may do with each of the loaded ``rows``, by ID."""
+        from opencontractserver.shared.services.authorization.policies import rights
+
+        return rights(rows, user)
 
     @staticmethod
     def filter_retrievable(
@@ -242,8 +197,7 @@ class BaseService:
         ``error_message`` overrides the default denial string; it is
         ignored when the check passes.
 
-        The model's manager MUST implement ``user_can`` (see
-        ``conventions.get_for_user_or_none`` for the same contract).
+        The model's manager must implement ``user_can``.
 
         **Truthiness inversion.** The return value is **falsy on grant,
         truthy on denial** — the inverse of the legacy

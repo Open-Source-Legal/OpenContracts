@@ -46,7 +46,7 @@ def _processing_user(document: Document) -> User:
     from opencontractserver.shared.services import BaseService
 
     user = DocumentVersionService.get_contributor(document)
-    if user.is_active and BaseService.user_has(document, user, PermissionTypes.READ):
+    if BaseService.user_has(document, user, PermissionTypes.READ):
         return user
     return document.creator
 

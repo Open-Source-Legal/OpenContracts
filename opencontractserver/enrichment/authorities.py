@@ -35,6 +35,7 @@ from opencontractserver.enrichment.authority_sources import (
     AuthoritySourceRecord,
     SourceRelationship,
 )
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.types.enums import PermissionTypes
@@ -324,11 +325,10 @@ def _preferred_authority_document(user, key: str, **meta: str) -> Document | Non
     return (
         BaseService.filter_visible(Document, user)
         .filter(
-            **{f"custom_meta__{name}": value for name, value in meta.items()},
             # Version-ups create a new Document row; only the current
             # (non-superseded) version has a live path record.
-            path_records__is_current=True,
-            path_records__is_deleted=False,
+            is_live("path_records__"),
+            **{f"custom_meta__{name}": value for name, value in meta.items()},
         )
         .order_by(
             Case(
@@ -1010,11 +1010,7 @@ class AuthorityCorpusBootstrapper:
             "updated": 0,
         }
         seen_document_ids: set[int] = set()
-        paths = DocumentPath.objects.filter(
-            corpus=corpus,
-            is_current=True,
-            is_deleted=False,
-        ).select_related("document")
+        paths = DocumentPath.objects.live(corpus=corpus).select_related("document")
 
         for path in paths:
             summary["current_paths"] += 1

@@ -1,0 +1,1 @@
+- **Permission checks find the current request themselves.** `authorization/standard.py::can_access` remembers grants for the HTTP request being answered (`request_memo.py::current_scope`) even if the caller does not pass `request=`. `BaseService.filter_visible` and `filter_visible_qs` no longer take that argument, which did nothing.

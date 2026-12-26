@@ -444,25 +444,10 @@ class ResearchReportType(Node):
         )
 
 
-def _get_node_ResearchReportType(info, pk):
-    """PORT: config.graphql.research_types.ResearchReportType.get_node
-
-    Port of ResearchReportType.get_node
-    """
-    # Permission-checked node resolution.
-    from opencontractserver.shared.services.base import BaseService
-
-    obj = BaseService.get_or_none(
-        ResearchReport, int(pk), info.context.user, request=info.context
-    )
-    return obj
-
-
 register_type(
     "ResearchReportType",
     ResearchReportType,
     model=ResearchReport,
-    get_node=_get_node_ResearchReportType,
     get_queryset=visible_model_queryset,
 )
 

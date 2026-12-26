@@ -139,7 +139,7 @@ def list_documents(
         qs = qs.filter(Q(title__icontains=search) | Q(description__icontains=search))
 
     total_count = qs.count()
-    documents = list(qs[offset : offset + limit])
+    documents = list(qs.order_by("pk")[offset : offset + limit])
 
     return {
         "total_count": total_count,

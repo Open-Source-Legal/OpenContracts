@@ -217,6 +217,21 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
         return super().with_tree_fields(tree_fields)
 
 
+def is_live(path: str = "") -> models.Q:
+    """The document is in the corpus now: its current version, and not in the trash.
+
+    ``path`` leads from the rows to their ``DocumentPath``, as in ``path_records__``.
+    It says nothing about who may read the document (``authorization/corpuses.py``).
+    """
+    return models.Q(**{f"{path}is_current": True, f"{path}is_deleted": False})
+
+
+class DocumentPathQuerySet(PermissionedTreeQuerySet):
+    def live(self, *args: Any, **kwargs: Any) -> "DocumentPathQuerySet":
+        """``filter`` among the paths that are live. See ``is_live``."""
+        return self.filter(is_live(), *args, **kwargs)
+
+
 class PermissionQuerySet(models.QuerySet):
     def visible_to_user(self, user: Any = None) -> "PermissionQuerySet":
         """The rows ``user`` may read, by the model's access policy."""

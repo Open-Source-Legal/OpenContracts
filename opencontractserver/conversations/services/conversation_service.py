@@ -1,20 +1,7 @@
-"""Conversation service — permission-aware conversation visibility queries.
+"""Conversations: who reads and writes in them, and how they are moderated.
 
-``ConversationService`` provides classmethod helpers with request-level
-caching to efficiently check conversation visibility and retrieve threads
-for corpus/document contexts.
-
-It implements the bifurcated permission model:
-- CHAT type: Restrictive (creator + explicit permissions + public)
-- THREAD type: Context-based (inherits visibility from corpus/document)
-
-Migrated from ``conversations/query_optimizer.py`` as Phase 4 of the
-service-layer centralization roadmap. The previous instance-based
-``ConversationQueryOptimizer`` / ``get_request_optimizer(request)`` style
-is retired in favour of the standard ``BaseService`` convention: every
-public method is a classmethod taking an optional ``request`` kwarg,
-threaded into the request-scoped cache. See
-docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
+Who sees a conversation is decided in ``authorization/discussions.py``: a CHAT is for
+its creator and those it is shared with, a THREAD follows its corpus and document.
 """
 
 import logging
@@ -27,7 +14,6 @@ from django.db.models import QuerySet
 from django.utils import timezone
 
 from opencontractserver.constants.conversations import MAX_MESSAGE_LENGTH
-from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService, ServiceResult
 from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.discussions import (
@@ -63,13 +49,7 @@ class SavedMessage(NamedTuple):
 
 
 class ConversationService(BaseService):
-    """Permission-aware conversation visibility queries.
-
-    Caching is request-scoped: pass ``request`` (``info.context`` in GraphQL
-    resolvers) so repeated visibility checks within one request share the
-    visible-conversation-id set. When ``request`` is ``None`` (Celery /
-    internal callers) each call recomputes — there is no cross-request state.
-    """
+    """Reading, writing and moderating conversations."""
 
     NOT_FOUND = "Conversation not found"
     MESSAGE_NOT_FOUND = "Message not found"
@@ -94,54 +74,6 @@ class ConversationService(BaseService):
     def _normalize_user(user: Optional[Any]) -> Any:
         """Return ``user`` unchanged, or an ``AnonymousUser`` when ``None``."""
         return user if user is not None else AnonymousUser()
-
-    @classmethod
-    def _get_visible_conversation_ids(
-        cls, user: Any, *, request: Optional[Any] = None
-    ) -> set:
-        """
-        Get the set of conversation IDs visible to ``user``.
-
-        When ``request`` is provided the set is cached on the request,
-        keyed by user, so repeated visibility checks share the subquery.
-
-        Returns:
-            Set of conversation IDs the user can see.
-        """
-        from opencontractserver.conversations.models import Conversation
-
-        # scoped admin access, 2026-05: admins computed like a normal user (no superuser short-circuit).
-        memo = request_memo(request, "ids of readable conversations")
-        key = getattr(user, "pk", None)
-        if key not in memo:
-            rows = cls.filter_visible(Conversation, user)
-            memo[key] = set(rows.values_list("pk", flat=True))
-        return memo[key]
-
-    @classmethod
-    def check_conversation_visibility(
-        cls, user: Optional[Any], conversation_id: int, *, request: Optional[Any] = None
-    ) -> bool:
-        """
-        Check if user can see a specific conversation (IDOR-safe).
-
-        This method is safe to use in mutation resolvers where you need
-        to verify access without revealing whether the object exists.
-
-        Args:
-            user: The user to check visibility for. None is treated as anonymous.
-            conversation_id: The ID of the conversation to check.
-            request: Optional request object for request-level caching.
-
-        Returns:
-            True if user can see the conversation, False otherwise.
-            Returns False for both non-existent and inaccessible conversations.
-        """
-        user = cls._normalize_user(user)
-        # scoped admin access, 2026-05: admins computed like a normal user (no superuser short-circuit).
-        return conversation_id in cls._get_visible_conversation_ids(
-            user, request=request
-        )
 
     # --- participation and moderation ---------------------------------------
 
@@ -542,75 +474,11 @@ class ConversationService(BaseService):
         )
 
     @classmethod
-    def get_threads_for_document(
-        cls, user: Optional[Any], document_id: int, *, request: Optional[Any] = None
-    ) -> QuerySet:
-        """
-        Get all visible THREAD conversations for a document.
-
-        Args:
-            user: The user to filter visibility for. None is treated as anonymous.
-            document_id: The document ID to get threads for.
-            request: Accepted for service-layer API consistency; the visibility
-                subquery here is not request-cached.
-
-        Returns:
-            QuerySet of Conversation objects (THREAD type only) visible
-            to the user and linked to the specified document.
-        """
-        from opencontractserver.conversations.models import (
-            Conversation,
-            ConversationTypeChoices,
-        )
-
-        user = cls._normalize_user(user)
-        return (
-            cls.filter_visible(Conversation, user)
-            .filter(
-                conversation_type=ConversationTypeChoices.THREAD,
-                chat_with_document_id=document_id,
-            )
-            .order_by("-is_pinned", "-created")
-        )
-
-    @classmethod
-    def get_chats_for_user(
-        cls, user: Optional[Any], *, request: Optional[Any] = None
-    ) -> QuerySet:
-        """
-        Get all CHAT conversations created by or shared with the user.
-
-        Args:
-            user: The user to filter visibility for. None is treated as anonymous.
-            request: Accepted for service-layer API consistency; the visibility
-                subquery here is not request-cached.
-
-        Returns:
-            QuerySet of Conversation objects (CHAT type only) visible
-            to the user.
-        """
-        from opencontractserver.conversations.models import (
-            Conversation,
-            ConversationTypeChoices,
-        )
-
-        user = cls._normalize_user(user)
-        return (
-            cls.filter_visible(Conversation, user)
-            .filter(conversation_type=ConversationTypeChoices.CHAT)
-            .order_by("-created")
-        )
-
-    @classmethod
     def get_corpus_conversation_counts(
         cls, user: Optional[Any], corpus_id: int, *, request: Optional[Any] = None
     ) -> tuple[int, int]:
         """
         Get thread and chat counts for a corpus in a single visibility check.
-
-        This is more efficient than calling get_threads_for_corpus() and
-        get_chats_for_user() separately, as it only executes the visibility
-        subqueries once.
 
         Args:
             user: The user to filter visibility for. None is treated as anonymous.

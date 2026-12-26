@@ -46,8 +46,10 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
     resolve_visible_fk,
+    visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
+from config.graphql.custom_resolvers import requests_doc_type_labels
 from config.graphql.filters import AnnotationFilter
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.corpuses.models import (
@@ -151,9 +153,7 @@ def _resolve_CorpusType_engagement_metrics(root, info):
 
 def _resolve_CorpusType_folders(root, info):
     """Get all folders in this corpus with service-layer visibility filtering."""
-    return BaseService.filter_visible_qs(
-        root.folders, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible_qs(root.folders, info.context.user)
 
 
 def _resolve_CorpusType_annotations(root, info, **kwargs):
@@ -204,7 +204,12 @@ def _resolve_CorpusType_documents(root, info, **kwargs):
     """Include all active documents (including CAML) in a readable corpus."""
     from opencontractserver.documents.models import Document
 
-    return BaseService.filter_visible(Document, info.context.user, corpus_id=root.pk)
+    return BaseService.filter_visible(
+        Document,
+        info.context.user,
+        corpus_id=root.pk,
+        with_doc_label_annotations=requests_doc_type_labels(info._raw_info),
+    )
 
 
 def _resolve_CorpusType_applied_analyzer_ids(root, info):
@@ -1703,7 +1708,7 @@ def _get_queryset_CorpusType(queryset, info):
     # subquery over the full table).
     request = info.context
     user = getattr(request, "user", None)
-    visible_qs = BaseService.filter_visible_qs(queryset, user, request=request)
+    visible_qs = BaseService.filter_visible_qs(queryset, user)
     # Prefetch the Readme.CAML FK so mdDescription / readmeCamlDocument
     # resolve in O(1) per row. See spec §4.5.
     from opencontractserver.corpuses.services.corpus_documents import (
@@ -1831,17 +1836,11 @@ class CorpusGroupType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_queryset_CorpusGroupType(queryset, info):
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
-
-
 register_type(
     "CorpusGroupType",
     CorpusGroupType,
     model=CorpusGroup,
-    get_queryset=_get_queryset_CorpusGroupType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -1871,9 +1870,7 @@ def _resolve_CorpusCategoryType_corpus_count(root, info):
         return root._corpus_count
     # Fallback to dynamic count (used when accessed individually)
     user = info.context.user
-    visible_corpus_ids = BaseService.filter_visible(
-        Corpus, user, request=info.context
-    ).values("pk")
+    visible_corpus_ids = BaseService.filter_visible(Corpus, user).values("pk")
     return root.corpuses.filter(pk__in=visible_corpus_ids).count()
 
 
@@ -1967,9 +1964,7 @@ def _resolve_CorpusFolderType_parent(root, info):
 
 def _resolve_CorpusFolderType_children(root, info):
     """Get immediate child folders (service-layer visibility)."""
-    return BaseService.filter_visible_qs(
-        root.children, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible_qs(root.children, info.context.user)
 
 
 def _resolve_CorpusFolderType_my_permissions(root, info):
@@ -2193,21 +2188,11 @@ class CorpusFolderType(Node):
         return _resolve_CorpusFolderType_descendant_document_count(self, info, **kwargs)
 
 
-def _get_queryset_CorpusFolderType(queryset, info):
-    """Filter folders to only those the user can see (via corpus permissions)."""
-    # Chain ``visible_to_user`` on the incoming queryset/manager so the
-    # filter is a single ``WHERE`` expression tree (no ``pk__in``
-    # subquery over the full table).
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
-
-
 register_type(
     "CorpusFolderType",
     CorpusFolderType,
     model=CorpusFolder,
-    get_queryset=_get_queryset_CorpusFolderType,
+    get_queryset=visible_model_queryset,
 )
 
 

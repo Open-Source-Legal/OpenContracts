@@ -62,9 +62,7 @@ def collect_corpus_objects(
     # Documents: active docs via DocumentPath (distinct guards against
     # multiple active paths pointing to the same document)
     document_ids = list(
-        DocumentPath.objects.filter(
-            corpus_id=corpus_pk, is_current=True, is_deleted=False
-        )
+        DocumentPath.objects.live(corpus_id=corpus_pk)
         .values_list("document_id", flat=True)
         .distinct()
     )

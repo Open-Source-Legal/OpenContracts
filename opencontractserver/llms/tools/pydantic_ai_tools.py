@@ -252,23 +252,14 @@ async def _check_target_permissions(
     require_write = tool.writes_document
 
     def require_targets(model, ids):
-        visible = BaseService.filter_visible(model, user).filter(pk__in=ids)
-        rows = None
+        need = [("READ", PermissionTypes.READ)]
         if require_write and model in (Document, Corpus, Annotation, Note):
-            if model in (Annotation, Note):
-                visible = visible.select_related("document", "corpus")
-            if model is Annotation:
-                visible = visible.select_related(
-                    "created_by_analysis", "created_by_extract"
+            need.append(("WRITE", PermissionTypes.CRUD))
+        for name, action in need:
+            if BaseService.get_all_or_none(model, ids, user, action) is None:
+                raise PermissionError(
+                    f"{name} denied for selected {model.__name__} target"
                 )
-            rows = list(visible)
-        if (len(rows) if rows is not None else visible.count()) != len(ids):
-            raise PermissionError(f"READ denied for selected {model.__name__} target")
-        if rows and any(
-            BaseService.require_permission(row, user, PermissionTypes.CRUD)
-            for row in rows
-        ):
-            raise PermissionError(f"WRITE denied for selected {model.__name__} target")
 
     scope = getattr(ctx.deps, "run_scope", None)
     if scope is not None:

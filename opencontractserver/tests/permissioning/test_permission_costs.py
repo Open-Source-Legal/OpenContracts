@@ -105,7 +105,10 @@ class PermissionCostTests(TestCase):
                 "{ corpuses { edges { node { creator { slug myPermissions } } } } }",
             )
             shown = [edge["node"]["creator"] for edge in data["corpuses"]["edges"]]
-            self.assertIn({"slug": self.owner.slug, "myPermissions": []}, shown)
+            # The profile is public, so it can be read, and that is all.
+            self.assertIn(
+                {"slug": self.owner.slug, "myPermissions": ["read_user"]}, shown
+            )
 
     def test_a_locked_row_is_for_whoever_holds_the_lock(self):
         self.assertFalse(is_locked_by_other(self.member, self.corpus))

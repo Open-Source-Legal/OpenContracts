@@ -249,11 +249,9 @@ def refresh_description_cache_for_corpus(corpus_id: int) -> None:
         # "Readme.CAML" that points at a non-markdown document is not a
         # canonical CAML doc and must not drive the description cache.
         head_path = (
-            DocumentPath.objects.filter(
+            DocumentPath.objects.live(
                 corpus_id=corpus_id,
                 path=CAML_ARTICLE_TITLE,
-                is_current=True,
-                is_deleted=False,
                 document__file_type=MARKDOWN_MIME_TYPE,
             )
             .select_related("document")
