@@ -1055,9 +1055,10 @@ class ConversationMutationsTestCase(TestCase):
 
         # Mock the Celery task to verify it was called
         with patch(
-            "config.graphql.conversation_mutations.trigger_agent_responses_for_message"
+            "opencontractserver.tasks.agent_tasks.trigger_agent_responses_for_message"
         ) as mock_task:
-            result = self._execute_with_user(mutation, self.user, variables)
+            with self.captureOnCommitCallbacks(execute=True):
+                result = self._execute_with_user(mutation, self.user, variables)
 
             self.assertIsNone(result.get("errors"))
             data = result["data"]["updateMessage"]

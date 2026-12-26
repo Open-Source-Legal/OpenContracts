@@ -16,6 +16,8 @@ from opencontractserver.constants.permissioning import (
     INSTANCE_PERMS_CACHE_ATTR,
     MODEL_PERMS_CACHE_ATTR,
 )
+from opencontractserver.shared.audit_actor import naming_the_actor
+from opencontractserver.shared.request_memo import forget_memos
 
 _Collector = TypeVar("_Collector", bound=Callable[..., set[str]])
 
@@ -84,6 +86,7 @@ def invalidate_actor_grants(user_ids, *, using):
     connection = transaction.get_connection(using)
     for user_id in user_ids:
         _revision((connection.alias, user_id)).invalidate(connection)
+    forget_memos()
 
 
 class _TransactionRead:
@@ -283,6 +286,7 @@ def invalidate_permission_grants(instance, user_id, *, request=None):
     elif cache is not None:
         for key in [key for key in cache if key[0] == user_id]:
             cache.pop(key, None)
+    forget_memos(request)
     if request is not None:
         from opencontractserver.utils.permission_optimizer import get_request_optimizer
 
@@ -293,13 +297,15 @@ def invalidate_permission_grants(instance, user_id, *, request=None):
 def permission_grant_change(instance, user_id=None, *, groups=False, request=None):
     """Commit a caller-authorized grant change and its invalidation together.
 
+    The audit trail names the person behind the request or task as its author.
     Group edits expire permission snapshots for this database without
     enumerating members. Actor/public/creator policy stays with the caller.
     """
     using = getattr(getattr(instance, "_state", None), "db", None)
-    with transaction.atomic(using):
+    with transaction.atomic(using), naming_the_actor():
         yield
         if groups:
             invalidate_actor_grants((None,), using=using)
+            forget_memos(request)
         else:
             invalidate_permission_grants(instance, user_id, request=request)

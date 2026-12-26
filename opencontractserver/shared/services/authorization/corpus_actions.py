@@ -24,7 +24,6 @@ def can_manage(user, corpus, *, request=None):
         user
         and user.is_active
         and corpus
-        and corpus.user_can(user, P.READ, request=request)
         and corpus.user_can(user, P.UPDATE, request=request)
     )
 
@@ -191,8 +190,7 @@ def triggered_actions(corpus_id, trigger):
     from opencontractserver.corpuses.models import CorpusAction, CorpusActionTrigger
 
     rows = CorpusAction.objects.filter(
-        Q(run_on_all_corpuses=False, corpus_id=corpus_id)
-        | Q(run_on_all_corpuses=True, creator__is_superuser=True),
+        Q(run_on_all_corpuses=False, corpus_id=corpus_id) | Q(run_on_all_corpuses=True),
         disabled=False,
         creator__is_active=True,
     )

@@ -19,6 +19,8 @@ caller cannot probe for IDs.
 
 from django.db.models import Exists, OuterRef, Q
 
+from opencontractserver.shared.request_memo import deciding
+
 from . import ethical_walls
 from .corpuses import covered_paths, documents_in_corpus
 from .sources import source_visible
@@ -54,6 +56,7 @@ def source_documents(user, *, corpus_id=None, document_id=None, history=False):
     return documents
 
 
+@deciding()
 def retrievable(model, user, *, corpus_id=None, document_id=None, history=False):
     """Annotation or Relationship rows a search may rank for ``user``.
 

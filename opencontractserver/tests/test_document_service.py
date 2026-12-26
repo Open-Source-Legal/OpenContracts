@@ -486,7 +486,7 @@ class TestDocumentService_SetDocumentPermissions(TestCase):
         # Give deputy the PERMISSION codename — they should be able to
         # grant READ to target even though they aren't the creator.
         set_permissions_for_obj_to_user(
-            self.deputy, self.doc, [PermissionTypes.PERMISSION]
+            self.deputy, self.doc, [PermissionTypes.READ, PermissionTypes.PERMISSION]
         )
 
     def test_owner_can_grant_read_to_target(self):

@@ -15,6 +15,7 @@ Tests cover:
 """
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.test import RequestFactory, TestCase
 
 from config.graphql.schema import schema
@@ -27,6 +28,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Extract, Fieldset
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.utils.ids import to_global_id
 
 User = get_user_model()
@@ -832,3 +834,52 @@ class OGMetadataEmptyDescriptionTestCase(TestCase):
         self.assertIsNone(result.get("errors"))
         data = result["data"]["ogDocumentMetadata"]
         self.assertEqual(data["description"], "")
+
+
+class OGBareIdTestCase(TestCase):
+    """A link may carry a bare primary key, and some of those are valid base64 too."""
+
+    query = """
+        query ($user: String!, $corpus: String!, $id: String!) {
+            ogThreadMetadata(userSlug: $user, corpusSlug: $corpus, threadId: $id) {
+                title
+            }
+            ogExtractMetadata(extractId: $id) { name }
+        }
+    """
+
+    def preview(self, corpus, id_):
+        return execute_as(
+            AnonymousUser(),
+            self.query,
+            user=corpus.creator.slug,
+            corpus=corpus.slug,
+            id=id_,
+        )
+
+    def test_a_number_that_is_valid_base64(self):
+        user = User.objects.create_user(username="og_bare_id_user")
+        public = {"creator": user, "is_public": True}
+        corpus = Corpus.objects.create(title="Deals", **public)
+        Conversation.objects.create(
+            pk=2504,
+            title="Closing",
+            conversation_type=ConversationTypeChoices.THREAD,
+            chat_with_corpus=corpus,
+            **public,
+        )
+        fieldset = Fieldset.objects.create(name="Fields", description="", **public)
+        Extract.objects.create(
+            pk=2504, name="Terms", corpus=corpus, fieldset=fieldset, **public
+        )
+        self.assertEqual(
+            self.preview(corpus, "2504"),
+            {
+                "ogThreadMetadata": {"title": "Closing"},
+                "ogExtractMetadata": {"name": "Terms"},
+            },
+        )
+        self.assertEqual(
+            self.preview(corpus, "no such thing"),
+            {"ogThreadMetadata": None, "ogExtractMetadata": None},
+        )

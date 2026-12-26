@@ -3,7 +3,7 @@
 from typing import NamedTuple
 
 from django.db import transaction
-from django.db.models import BooleanField, Case, Q, Value, When
+from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, When
 
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
@@ -13,6 +13,7 @@ from opencontractserver.types.enums import PermissionTypes as P
 from . import ethical_walls
 from .actions import INHERITED, allows
 from .corpuses import active_paths, covered_by_row_corpus, covered_paths
+from .roles import is_creator, site_admin
 
 # Lookups from an annotation, relationship or note to what it belongs to.
 _PARENTS = {"corpus": "corpus", "document": "document"}
@@ -67,15 +68,13 @@ def creation_paths(user, corpus_pk):
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document, DocumentPath
 
-    from .standard import authorized, readable, readable_rows
+    from .standard import authorized_rows, readable_rows
 
     if not getattr(user, "is_authenticated", False):
         return DocumentPath.objects.none()
     return active_paths(corpus_pk).filter(
         document__in=readable_rows(Document, user),
-        corpus__in=Corpus.objects.filter(
-            readable(Corpus, user), authorized(Corpus, user, P.CREATE)
-        ),
+        corpus__in=authorized_rows(Corpus, user, P.CREATE),
     )
 
 
@@ -103,8 +102,6 @@ def label_reaches_beyond(user, label, action):
     corpus that copy is in. Deleting a label deletes the row, so it takes the
     same rights as deleting that row.
     """
-    from django.db.models import Exists, OuterRef
-
     from opencontractserver.annotations.models import (
         Annotation,
         LabelSet,
@@ -252,29 +249,35 @@ def parent_rights(
     return rights
 
 
-def project_rights(user, read, create, update, delete, comment):
-    """Legacy GraphQL flags on document-scoped annotation and relationship rows."""
+def project_rights(user, read, create, update, delete, comment, *, live=True):
+    """Legacy GraphQL flags on document-scoped annotation and relationship rows.
+
+    They say what ``policies.can`` does, except CREATE, which is about the document
+    and not about the row. A document that is no longer ``live`` in the corpus shows
+    its past, which nobody changes.
+    """
 
     from .sources import source_visible
 
     def write_flag(action, parents_allow):
+        if not live:
+            return Value(False)
         # The same row can be readable but locked by its analysis or extract.
         # Compute the flags with subqueries, without issuing a check per row.
         allowed = source_visible(user, action) if parents_allow else Value(False)
         return Case(
-            When(
-                structural=True, then=Value(bool(getattr(user, "is_superuser", False)))
-            ),
+            When(repairable(user, action), then=Value(True)),
+            When(structural=True, then=Value(False)),
             default=allowed,
             output_field=BooleanField(),
         )
 
     return dict(
         _can_read=Value(read),
-        _can_create=Value(create),
+        _can_create=Value(create and live),
         _can_update=write_flag(P.UPDATE, update),
         _can_delete=write_flag(P.DELETE, delete),
-        _can_comment=Value(comment),
+        _can_comment=write_flag(P.COMMENT, comment),
     )
 
 
@@ -284,22 +287,80 @@ def row_rights(row, user, context):
     This includes mutation payloads. Walls grants on an annotation do not
     confer write permission on its parents.
     """
-    if row.document_id is None:
-        # Shared structure was authorized through a scoped document listing.
-        if not row.structural:
-            return Rights()
-        admin = bool(getattr(user, "is_superuser", False))
-        return Rights(read=True, update=admin, delete=admin)
-    parents = parent_rights(user, row.document_id, row.corpus_id, context)
-    if row.structural:
-        admin = bool(getattr(user, "is_superuser", False))
-        return parents._replace(update=admin, delete=admin)
-    if row.created_by_analysis_id or row.created_by_extract_id:
-        return parents._replace(
-            update=parents.update and row.user_can(user, P.UPDATE, request=context),
-            delete=parents.delete and row.user_can(user, P.DELETE, request=context),
-        )
+    if row.document_id is None and not row.structural:
+        return Rights()
+    # Shared structure was authorized through a scoped document listing.
+    parents = (
+        Rights(read=True)
+        if row.document_id is None
+        else parent_rights(user, row.document_id, row.corpus_id, context)
+    )
+    if not (parents.read and _shows_now(row, context)):
+        return Rights(read=parents.read)
+    if row.structural or row.created_by_analysis_id or row.created_by_extract_id:
+        changes = {
+            verb: can_change_row(user, row, action, request=context)
+            for verb, action in _ROW_ACTIONS.items()
+            if row.structural or getattr(parents, verb)
+        }
+        return parents._replace(**changes)
     return parents
+
+
+# The actions whose answer depends on the row, and not on its parents alone.
+_ROW_ACTIONS = {"update": P.UPDATE, "delete": P.DELETE, "comment": P.COMMENT}
+
+
+def _shows_now(row, context) -> bool:
+    """Whether the corpus of ``row`` still holds this version of its document.
+
+    For flags only, so the request may remember it. A check asks again.
+    """
+    if row.document_id is None or row.corpus_id is None:
+        return True
+    memo = request_memo(context, "documents shown now")
+    key = (row.document_id, row.corpus_id)
+    if key not in memo:
+        paths = active_paths(row.corpus_id).filter(document_id=row.document_id)
+        memo[key] = paths.exists()
+    return memo[key]
+
+
+def repairable(user, action) -> Q:
+    """The parser output that ``user`` may correct: all of it for superusers.
+
+    It shows in every copy of its document, so a wall around one of them stops the
+    correction. A legal hold does the same.
+    """
+    from opencontractserver.documents.models import Document
+
+    if not site_admin(user):
+        return Q(pk__in=[])
+    walled = ethical_walls.walled_rows(Document, user, action).filter(
+        structural_annotation_set__isnull=False
+    )
+    return (
+        Q(structural=True)
+        & ethical_walls.scope_fence(user, action, **_PARENTS)
+        & ~Q(structural_set__in=walled.values("structural_annotation_set"))
+    )
+
+
+def repairs_structure(user, row, action, *, request=None) -> bool:
+    if not (row.structural and site_admin(user)):
+        return False
+    parents = (type(row)._meta.get_field(name) for name in _PARENTS)
+    if not any(
+        ethical_walls.applies(user, parent.related_model, action) for parent in parents
+    ):
+        return True
+    memo = request_memo(request, "structure to repair")
+    place = (row.document_id, row.corpus_id, row.structural_set_id)
+    key = (user.pk, *place, action.value)
+    if key not in memo:
+        rows = type(row)._base_manager.filter(repairable(user, action), pk=row.pk)
+        memo[key] = rows.exists()
+    return memo[key]
 
 
 def can_change_row(user, row, action, *, include_group_permissions=True, request=None):
@@ -310,7 +371,7 @@ def can_change_row(user, row, action, *, include_group_permissions=True, request
     if not user.is_authenticated:
         return False
     if row.structural:
-        return bool(user.is_superuser)
+        return repairs_structure(user, row, action, request=request)
     if row.creator_id != user.pk or action in (P.PUBLISH, P.PERMISSION):
         for field in ("created_by_analysis", "created_by_extract"):
             if getattr(row, field + "_id") is None:
@@ -411,10 +472,20 @@ def attached_corpus_annotations(user, corpus_id):
     )
 
 
+def shared_structure(user):
+    """Parser output that all copies of a document share, where one can be read."""
+    from opencontractserver.documents.models import Document
+
+    from .standard import readable_rows
+
+    copies = readable_rows(Document, user).filter(
+        structural_annotation_set_id=OuterRef("structural_set_id")
+    )
+    return Q(document__isnull=True, structural=True) & Exists(copies)
+
+
 def browse_annotations(rows, user):
     """Global browse uses correlated EXISTS to keep one result per row without DISTINCT."""
-    from django.db.models import Exists, OuterRef
-
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
@@ -424,33 +495,34 @@ def browse_annotations(rows, user):
 
     documents = readable_rows(Document, user)
     direct = Q(Exists(documents.filter(pk=OuterRef("document_id"))))
-    shared_structure = Q(document__isnull=True, structural=True) & Exists(
-        documents.filter(structural_annotation_set_id=OuterRef("structural_set_id"))
-    )
+    shared = shared_structure(user)
     corpus = Q(corpus__isnull=True) | Exists(
         readable_rows(Corpus, user).filter(pk=OuterRef("corpus_id"))
     )
     allowed = without_deleted_documents(rows).filter(corpus)
     if not getattr(user, "is_authenticated", False):
-        return allowed.filter(direct | shared_structure, structural=True)
+        return allowed.filter(direct | shared, structural=True)
     return allowed.filter(
-        direct | shared_structure | covered_by_row_corpus(user), source_visible(user)
+        direct | shared | covered_by_row_corpus(user), source_visible(user)
     )
 
 
 def browse_relationships(rows, user):
+    from opencontractserver.corpuses.models import Corpus
+
     from .corpuses import without_deleted_documents
     from .sources import source_visible
+    from .standard import readable_rows
 
+    corpus = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
     return without_deleted_documents(rows).filter(
-        readable_parents(user), source_visible(user)
+        readable_parents(user) | (shared_structure(user) & corpus),
+        source_visible(user),
     )
 
 
 def readable_feedback(model, user):
     """Its own rights, or READ on the annotation. Keep that lookup correlated."""
-    from django.db.models import Exists, OuterRef
-
     from opencontractserver.annotations.models import Annotation
 
     from .standard import readable
@@ -491,11 +563,11 @@ def can_access_note(
 ):
     from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 
-    from .roles import is_creator
-
     user = resolve_user_for_user_can(user)
     if user is None:
         return False
+    if user.is_authenticated and is_creator(user, note):
+        return not ethical_walls.scope_walled(user, note, **_PARENTS)
     if action == P.READ:
         return (
             type(note)
@@ -507,8 +579,6 @@ def can_access_note(
         )
     if not user.is_authenticated:
         return False
-    if is_creator(user, note):
-        return not ethical_walls.scope_walled(user, note, **_PARENTS)
     # Note writes deliberately do not inherit the corpus open-comment option.
     if note.document_id is None:
         return False

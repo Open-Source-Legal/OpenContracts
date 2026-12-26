@@ -174,11 +174,11 @@ for application code: they power `BaseService.*` and the per-app services.
 
 Neither holds a rule. Both ask the model's policy, so a list and a check cannot
 disagree. `opencontractserver/shared/services/authorization/policies.py` has one
-entry for each model with a rule of its own, in words and in code. All others
-follow `STANDARD`.
+entry for each model that answers for access, in words and in code. A model without
+one raises `TypeError`.
 
-**To add a model:** give it a manager based on `BaseVisibilityManager`. If creator,
-grants and public flag do not describe who may see it, add an entry to `POLICIES`
+**To add a model:** give it a manager based on `BaseVisibilityManager`. Add an entry to
+`POLICIES`, `STANDARD` if creator, grants and public flag describe who may see it,
 and a row to `build_rows` in `tests/permissioning/test_policies.py`, which then
 checks the list against the check for every kind of user. Do not override the two
 methods (`tests/architecture/test_policy_ownership.py`).
@@ -202,7 +202,9 @@ which gives the arguments. Refused reads, and refusals inside some services, are
 | `corpuses` | `services/paths.py` (`CorpusPathService`) | `DocumentPath` disambiguation internals |
 | `documents` | `document_service.py` (`DocumentService`) | `get_document_by_id`, `create_document`, `set_document_permissions`, `check_user_upload_quota`, `validate_file_type` |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions`, `get_extracts_for_document`, `get_analysis_rows_for_document` |
+| `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone) |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission` |
+| `documents` | `services/summaries.py` (`DocumentSummaryService`) | `revise` (the one way to write a summary for a user) |
 | `documents` | `services/versions.py` (`DocumentVersionService`) | `get_version_counts_by_tree`, `get_contributors`, `can_restore`, `restore_to_version` |
 | `annotations` | `services/annotation_service.py` (`AnnotationService`) | `get_document_annotations`, `get_corpus_annotations`, `get_extract_annotation_summary` |
 | `annotations` | `services/relationship_service.py` (`RelationshipService`) | `get_document_relationships`, `get_relationship_summary` |
@@ -246,12 +248,22 @@ Use `CorpusDocumentService.get_corpus_documents` or `BaseService.filter_visible(
 
 [The shared authorization package](../permissioning/consolidated_permissioning_guide.md#where-to-change-a-permission) owns the policy. Use `parent_rights` for inherited permissions, `source_visible` for private results and `standard.readable` for ordinary queryset predicates. Keep the creator, group, action and public checks out of transports. Write gates and private-source checks are independent of inherited READ.
 
-### Request-Level Caching
-Anything else an access check remembers for one request goes in
-`opencontractserver/shared/request_memo.py::request_memo`.
+### Rules about the rows a row points at
 
-`ConversationService` and other Tier-1 services cache corpus and document
-visibility subqueries per request to avoid repeated permission checks.
+Ask with `Exists(readable_rows(Model, user).filter(pk=OuterRef("…_id")))`, as
+`authorization/links.py::_readable` does for citations, when queries are about a few rows
+of a large table. `field__in=readable_rows(…)` suits queries that cover much of the table.
+Do not load the readable ids and put them into the query: it grows with the library
+([measurements](../test_scripts/citation_access_query_cost.md)).
+
+A `get_queryset` hook filters the rows it is given. `filter(pk__in=<all visible rows>)`
+checks access for the whole table.
+
+### Request-Level Caching
+What services and resolvers remember about access for one request goes in
+`opencontractserver/shared/request_memo.py::request_memo`, with the user in the key.
+Grant changes and GraphQL mutations empty it. Code that changes rights in another way,
+and checks them in the same request, calls `forget_memos`.
 
 ### Two-Tier `user_can` Caching (issue #1640)
 Authorization checks via the centralized `Manager.user_can` / `obj.user_can` /
@@ -287,7 +299,7 @@ which condition failed.
 
 ## Enforcement
 
-CI also runs `test_authorization_consumers.py` against GraphQL, MCP, discovery, LLM tools, vector stores, REST views, socket consumers, tasks and `utils/`. It flags direct manager checks, `walls` imports, object permission tables and common inline actor checks. The explicit `CorpusReferenceService.visible_to_user` exception is a domain service that checks both endpoints. E001 remains scoped to GraphQL.
+CI also runs `test_authorization_consumers.py` against GraphQL, the sockets and all of `opencontractserver/`, services included. It flags direct manager checks, `walls` imports, object permission tables and common inline actor checks. Outside services it also flags rows fetched by their creator, id or slug alone. E001 remains scoped to GraphQL.
 
 See [`docs/development/architecture_invariants.md`](../development/architecture_invariants.md)
 for the invariant index and the pattern for adding new ones.

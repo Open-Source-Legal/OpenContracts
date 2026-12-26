@@ -10,7 +10,6 @@ from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from graphql import OperationType
 from walls import barriers
 from walls.shortcuts import assign_perm
 
@@ -42,6 +41,7 @@ from opencontractserver.shared.prefetch_attrs import (
     load_permission_prefetches,
     permission_prefetch,
 )
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
@@ -507,10 +507,8 @@ class ForeignKeyTests(TestCase):
         cls.owner = User.objects.create_user(username="owner", password="x")
         cls.corpus = Corpus.objects.create(title="Private", creator=cls.owner)
 
-    def corpus_of(self, row, context, operation=OperationType.QUERY):
-        info = SimpleNamespace(
-            context=context, operation=SimpleNamespace(operation=operation)
-        )
+    def corpus_of(self, row, context):
+        info = SimpleNamespace(context=context)
         return resolve_visible_fk(row, info, "corpus_id", "CorpusType")
 
     def test_viewers_do_not_share_what_a_request_remembers(self):
@@ -522,16 +520,16 @@ class ForeignKeyTests(TestCase):
             context.user = viewer
             self.assertEqual(self.corpus_of(row, context), expected)
 
-    def test_a_later_payload_of_a_mutation_shows_the_new_state(self):
+    def test_a_request_that_takes_a_right_away_shows_it(self):
         reader = User.objects.create_user(username="reader", password="x")
         assign_perm("read_corpus", reader, self.corpus)
         context = SimpleNamespace(user=reader)
         row = Annotation(corpus_id=self.corpus.pk)
-        operation = OperationType.MUTATION
 
-        self.assertEqual(self.corpus_of(row, context, operation), self.corpus)
-        set_permissions_for_obj_to_user(reader, self.corpus, [])
-        self.assertIsNone(self.corpus_of(row, context, operation))
+        with answering(context):
+            self.assertEqual(self.corpus_of(row, context), self.corpus)
+            set_permissions_for_obj_to_user(reader, self.corpus, [])
+            self.assertIsNone(self.corpus_of(row, context))
 
     def test_an_id_that_was_assigned_as_text_finds_its_row(self):
         rows = [Annotation(pk=1, corpus_id=str(self.corpus.pk)), Annotation(pk=2)]

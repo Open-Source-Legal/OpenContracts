@@ -78,27 +78,13 @@ class MetadataService(BaseService):
             QuerySet of Column objects ordered by display_order
         """
         from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.types.enums import PermissionTypes
 
-        try:
-            corpus = Corpus.objects.get(pk=corpus_id)
-
-            # scoped admin access, 2026-05: admins computed like a normal user
-            if not corpus.user_can(user, PermissionTypes.READ):
-                return Column.objects.none()
-
-            # Get metadata fieldset
-            if not hasattr(corpus, "metadata_schema") or not corpus.metadata_schema:
-                return Column.objects.none()
-
-            qs = corpus.metadata_schema.columns.all()
-            if manual_only:
-                qs = qs.filter(is_manual_entry=True)
-
-            return qs.order_by("display_order")
-
-        except Corpus.DoesNotExist:
+        corpus = cls.get_or_none(Corpus, corpus_id, user)
+        schema = getattr(corpus, "metadata_schema", None)
+        if schema is None:
             return Column.objects.none()
+        columns = schema.columns.order_by("display_order")
+        return columns.filter(is_manual_entry=True) if manual_only else columns
 
     @classmethod
     def get_document_metadata(
@@ -180,25 +166,16 @@ class MetadataService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.documents.models import Document
-        from opencontractserver.types.enums import PermissionTypes
 
         result: dict[int, list[Datacell]] = defaultdict(list)
 
         if not document_ids:
             return result
 
-        # Check corpus permission first (applies to all documents)
-        try:
-            corpus = Corpus.objects.get(pk=corpus_id)
-        except Corpus.DoesNotExist:
-            return result
-
-        # scoped admin access, 2026-05: admins computed like a normal user
-        if not corpus.user_can(user, PermissionTypes.READ, request=context):
-            return result
-
-        # Check if corpus has metadata schema
-        if not hasattr(corpus, "metadata_schema") or not corpus.metadata_schema:
+        # The corpus decides first, for all documents.
+        corpus = cls.get_or_none(Corpus, corpus_id, user, request=context)
+        schema = getattr(corpus, "metadata_schema", None)
+        if schema is None:
             return result
 
         # Bulk permission check using object-permission tables directly
@@ -227,7 +204,7 @@ class MetadataService(BaseService):
         # Single query for all datacells with related data
         qs = Datacell.objects.filter(
             document_id__in=readable_doc_ids,
-            column__fieldset=corpus.metadata_schema,
+            column__fieldset=schema,
         )
 
         if manual_only:
@@ -330,74 +307,20 @@ class MetadataService(BaseService):
         corpus_id: int,
         permission_type: str = "UPDATE",
     ) -> tuple[bool, str]:
+        """Whether ``user`` may set or delete a document's metadata, and if not why.
+
+        ``permission_type`` is "UPDATE" or "DELETE". The rule is
+        ``corpuses.py::document_record_error``.
         """
-        Check if user has permission to mutate metadata on a document.
-
-        Permission model for metadata (different from annotations):
-        - Metadata is a CORPUS-LEVEL feature (columns defined at corpus level)
-        - Requires: Corpus UPDATE/DELETE permission + Document READ permission
-        - This allows corpus owners/editors to manage metadata for any document
-          they can see in their corpus, without needing explicit document permissions
-
-        This differs from the annotation model (MIN of doc + corpus) because:
-        - Metadata schemas are owned by the corpus, not the document
-        - Corpus editors should be able to fill in metadata without explicit
-          document UPDATE permissions (which aren't always assigned for
-          corpus-scoped documents for performance reasons)
-
-        Args:
-            user: The requesting user
-            document_id: The document ID (local, not global)
-            corpus_id: The corpus ID (local, not global)
-            permission_type: "UPDATE" or "DELETE" (default: "UPDATE")
-
-        Returns:
-            Tuple of (has_permission: bool, error_message: str)
-            If has_permission is True, error_message will be empty.
-        """
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document
+        from opencontractserver.shared.services.authorization.corpuses import (
+            document_record_error,
+        )
         from opencontractserver.types.enums import PermissionTypes
 
-        # Anonymous users cannot mutate
-        if user.is_anonymous:
-            return False, "Authentication required"
-
-        # scoped admin access, 2026-05: admins computed like a normal user
-
-        # Check corpus exists first (needed for document visibility check)
-        try:
-            corpus = Corpus.objects.get(id=corpus_id)
-        except Corpus.DoesNotExist:
-            return False, "Document not found or not accessible"
-
-        from opencontractserver.shared.services.authorization.corpuses import (
-            documents_in_corpus,
+        error = document_record_error(
+            user, corpus_id, document_id, PermissionTypes(permission_type)
         )
-
-        if (
-            not documents_in_corpus(
-                Document.objects.visible_to_user(user, lightweight=True),
-                user,
-                corpus.pk,
-            )
-            .filter(pk=document_id)
-            .exists()
-        ):
-            return False, "Document not found or not accessible"
-
-        # Check corpus permission (UPDATE or DELETE based on operation).
-        # For corpus, we use the per-object user_can() check because corpus
-        # permissions are always explicit (not inherited from a parent context).
-        corpus_perm_type = (
-            PermissionTypes.DELETE
-            if permission_type == "DELETE"
-            else PermissionTypes.UPDATE
-        )
-        if not corpus.user_can(user, corpus_perm_type):
-            return False, f"You don't have {permission_type} permission on this corpus"
-
-        return True, ""
+        return not error, error
 
     @classmethod
     def validate_metadata_column(

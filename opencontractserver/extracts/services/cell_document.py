@@ -39,6 +39,7 @@ from opencontractserver.llms.vector_stores.core_vector_stores import (
     VectorSearchQuery,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_document_plain_text
 
@@ -48,7 +49,7 @@ logger = logging.getLogger(__name__)
 def authorized_corpus(cell: Datacell) -> Corpus | None:
     """Resolve the extract's scope before opening storage or loading annotations."""
     user = cell.creator
-    if not cell.document.user_can(user, PermissionTypes.READ):
+    if BaseService.require_permission(cell.document, user, PermissionTypes.READ):
         raise PermissionDenied("Document is unavailable for extraction.")
 
     # A surviving (not soft-deleted) path in a corpus the creator can read.
@@ -57,7 +58,7 @@ def authorized_corpus(cell: Datacell) -> Corpus | None:
     paths = DocumentPath.objects.filter(
         document_id=cell.document_id,
         is_deleted=False,
-        corpus__in=Corpus.objects.visible_to_user(user),
+        corpus__in=BaseService.filter_visible(Corpus, user),
     )
     corpus_id = cell.extract.corpus_id if cell.extract is not None else None
     if corpus_id is not None:

@@ -16,7 +16,6 @@ from opencontractserver.annotations.compact_json import iter_page_annotations
 from opencontractserver.annotations.models import Annotation
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services import BaseService
-from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.pawls_images import (
     get_image_as_base64,
@@ -424,14 +423,10 @@ def list_document_images_with_permission(
     Returns:
         List of ImageReference objects if permitted, empty list otherwise.
     """
-    try:
-        document = Document.objects.get(pk=document_id)
-        if not BaseService.user_has(document, user, PermissionTypes.READ):
-            logger.warning(f"User {user} lacks permission for document {document_id}")
-            return []
-        return list_document_images(document_id, page_index)
-    except Document.DoesNotExist:
-        return []  # Same response for missing or unauthorized (IDOR protection)
+    # Same response for missing or unauthorized (IDOR protection)
+    if BaseService.get_or_none(Document, document_id, user) is None:
+        return []
+    return list_document_images(document_id, page_index)
 
 
 def get_document_image_with_permission(
@@ -455,14 +450,10 @@ def get_document_image_with_permission(
     Returns:
         ImageData if permitted and found, None otherwise.
     """
-    try:
-        document = Document.objects.get(pk=document_id)
-        if not BaseService.user_has(document, user, PermissionTypes.READ):
-            logger.warning(f"User {user} lacks permission for document {document_id}")
-            return None
-        return get_document_image(document_id, page_index, token_index)
-    except Document.DoesNotExist:
-        return None  # Same response for missing or unauthorized (IDOR protection)
+    # Same response for missing or unauthorized (IDOR protection)
+    if BaseService.get_or_none(Document, document_id, user) is None:
+        return None
+    return get_document_image(document_id, page_index, token_index)
 
 
 def get_annotation_images_with_permission(

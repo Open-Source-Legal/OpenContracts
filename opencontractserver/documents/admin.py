@@ -79,7 +79,7 @@ class DocumentAnalysisRowAdmin(GuardedModelAdmin):
 
 
 @admin.register(DocumentRelationship)
-class DocumentRelationshipAdmin(GuardedModelAdmin):
+class DocumentRelationshipAdmin(admin.ModelAdmin):
     """Admin interface for DocumentRelationship model"""
 
     list_display = [

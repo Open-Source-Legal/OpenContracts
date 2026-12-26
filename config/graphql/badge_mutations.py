@@ -47,9 +47,6 @@ from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
-from opencontractserver.utils.permissioning import (
-    set_permissions_for_obj_to_user,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -223,11 +220,6 @@ def _mutate_CreateBadgeMutation(
                 is_public=True,  # Badges are generally public
             )
 
-            # Set permissions
-            set_permissions_for_obj_to_user(
-                user, badge, [PermissionTypes.CRUD], is_new=True, request=info.context
-            )
-
             return CreateBadgeMutation(
                 ok=True,
                 message="Badge created successfully",
@@ -359,20 +351,9 @@ def _mutate_UpdateBadgeMutation(
                     badge=None,
                 )
 
-            # Permission check: For corpus badges, check corpus permissions
-            # For global badges, must be superuser
-            if badge.corpus:
-                # Corpus badge - check if creator or has UPDATE permission
-                if BaseService.require_permission(
-                    badge.corpus, user, PermissionTypes.UPDATE, request=info.context
-                ):
-                    return UpdateBadgeMutation(
-                        ok=False,
-                        message="Badge not found",
-                        badge=None,
-                    )
-            elif not site_admin(user):
-                # Global badge - must be superuser
+            if BaseService.require_permission(
+                badge, user, PermissionTypes.UPDATE, request=info.context
+            ):
                 return UpdateBadgeMutation(
                     ok=False,
                     message="Badge not found",
@@ -520,19 +501,9 @@ def _mutate_DeleteBadgeMutation(payload_cls, root, info, badge_id):
                     message="Badge not found",
                 )
 
-            # Permission check: For corpus badges, check corpus permissions
-            # For global badges, must be superuser
-            if badge.corpus:
-                # Corpus badge - check if creator or has UPDATE permission
-                if BaseService.require_permission(
-                    badge.corpus, user, PermissionTypes.UPDATE, request=info.context
-                ):
-                    return DeleteBadgeMutation(
-                        ok=False,
-                        message="Badge not found",
-                    )
-            elif not site_admin(user):
-                # Global badge - must be superuser
+            if BaseService.require_permission(
+                badge, user, PermissionTypes.DELETE, request=info.context
+            ):
                 return DeleteBadgeMutation(
                     ok=False,
                     message="Badge not found",

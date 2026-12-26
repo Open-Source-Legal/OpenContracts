@@ -54,6 +54,13 @@ def grant_ids(model, user, *, groups=False, action=P.READ):
     return table.objects.filter(**actor).values("content_object_id")
 
 
+def shared_beyond(row, user_id) -> bool:
+    """Whether anyone but ``user_id`` holds a grant on ``row``, of any kind."""
+    people = grant_table(type(row)).objects.filter(content_object=row)
+    groups = grant_table(type(row), groups=True).objects.filter(content_object=row)
+    return people.exclude(user_id=user_id).exists() or groups.exists()
+
+
 def _without_grants(user, action):
     public = Q(is_public=True) if action == P.READ else Q(pk__in=[])
     return (
@@ -66,9 +73,18 @@ def _without_grants(user, action):
 def authorized(model, user, action, *, include_groups=True):
     """Match creator or explicit grants for one action. Only READ can be public.
 
+    Nobody changes what they cannot read, so any other action takes READ as well.
     A public corpus also shows its label set (see ``labels``).
     An ethical wall overrides all of them (see ``ethical_walls.fence``).
     """
+    allowed = _own_rights(model, user, action, include_groups)
+    if action != P.READ:
+        allowed &= _own_rights(model, user, P.READ, include_groups)
+    return allowed & ethical_walls.fence(model, user, action)
+
+
+def _own_rights(model, user, action, include_groups):
+    """What ``authorized`` says about one action, before walls."""
     allowed = _without_grants(user, action)
     if user is not None and not user.is_anonymous:
         allowed |= Q(pk__in=grant_ids(model, user, action=action))
@@ -78,7 +94,7 @@ def authorized(model, user, action, *, include_groups=True):
         shown = shown_by_public_corpus(model, user)
         if shown is not None:
             allowed |= shown
-    return allowed & ethical_walls.fence(model, user, action)
+    return allowed
 
 
 def readable_tree(model, user):
@@ -131,10 +147,8 @@ def can_access(
         and getattr(instance, "creator_id", None) == user.id
     ):
         return True
-    if permission in (P.READ, P.CRUD, P.ALL) and not public:
-        public = is_shown_by_public_corpus(user, instance)
-        if permission == P.READ and public:
-            return True
+    if permission == P.READ and is_shown_by_public_corpus(user, instance):
+        return True
     if not signed_in:
         return False
 
@@ -149,9 +163,10 @@ def can_access(
             user, instance, include_group_permissions=include_group_permissions
         )
     granted = from_codenames(names, instance._meta.model_name)
-    if public:
-        granted.add(P.READ)
-    return allows(granted, permission)
+    readable = public or P.READ in granted
+    if permission == P.READ or not allows(granted | {P.READ}, permission):
+        return permission == P.READ and readable
+    return readable or is_shown_by_public_corpus(user, instance)
 
 
 def is_locked_by_other(user, instance):
@@ -164,6 +179,12 @@ def is_published(instance):
     """Legacy publication is a grant to the configured default group."""
     from django.conf import settings
     from walls.shortcuts import get_groups_with_perms
+
+    from .policies import POLICIES
+
+    policy = POLICIES.get(instance._meta.label_lower)
+    if policy is not None and not policy.grants:
+        return False
 
     # Walls returns a queryset when attach_perms is false.
     groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))

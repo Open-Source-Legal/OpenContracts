@@ -471,11 +471,13 @@ class TestToolTargetRead(TransactionTestCase):
                     Document.objects.get(pk=self.doc.pk).description, previous
                 )
 
-    def test_bound_document_summary_retains_document_write_and_corpus_read(self):
+    def test_bound_document_summary_takes_corpus_update_and_document_read(self):
         writer = User.objects.create_user(username="bound-summary-writer")
         document, _, _ = self.corpus.add_document(document=self.doc, user=self.user)
-        set_permissions_for_obj_to_user(writer, document, [PermissionTypes.CRUD])
-        set_permissions_for_obj_to_user(writer, self.corpus, [PermissionTypes.READ])
+        set_permissions_for_obj_to_user(writer, document, [PermissionTypes.READ])
+        set_permissions_for_obj_to_user(
+            writer, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
+        )
         tool, ctx = self._target_tool(
             "update_document_summary", writer, self.corpus, document=document
         )
@@ -484,9 +486,12 @@ class TestToolTargetRead(TransactionTestCase):
         revision = document.summary_revisions.get(pk=result["revision_id"])
         self.assertEqual(revision.snapshot, "Updated summary")
         self.assertEqual(revision.author_id, writer.pk)
-        set_permissions_for_obj_to_user(writer, self.corpus, [])
-        with self.assertRaisesRegex(PermissionError, "READ"):
-            async_to_sync(tool)(ctx, new_content="Denied")
+        # Writing to the document itself is not what a summary takes.
+        set_permissions_for_obj_to_user(writer, document, [PermissionTypes.CRUD])
+        for left, missing in (([PermissionTypes.READ], "WRITE"), ([], "READ")):
+            set_permissions_for_obj_to_user(writer, self.corpus, left)
+            with self.assertRaisesRegex(PermissionError, missing):
+                async_to_sync(tool)(ctx, new_content="Denied")
         self.assertEqual(document.summary_revisions.count(), 1)
 
     def test_ask_document_preserves_service_owned_corpus_selection(self):

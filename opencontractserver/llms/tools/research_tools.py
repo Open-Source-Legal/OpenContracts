@@ -23,6 +23,8 @@ from opencontractserver.research.services.research_reports import (
     ConcurrentResearchInProgress,
     ResearchReportService,
 )
+from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus
 
 logger = logging.getLogger(__name__)
@@ -81,7 +83,7 @@ async def astart_deep_research(
     if conversation_id is not None:
         conversation, originating_message = await sync_to_async(
             _load_conversation_context
-        )(conversation_id, user_id)
+        )(conversation_id, user)
 
     try:
         report = await sync_to_async(ResearchReportService.start)(
@@ -138,11 +140,10 @@ def _load_user_and_corpus(user_id: int, corpus_id: int):
     from django.contrib.auth import get_user_model
 
     user = get_user_model().objects.filter(pk=user_id).first()
-    corpus = Corpus.objects.filter(pk=corpus_id).first()
-    return user, corpus
+    return user, BaseService.get_or_none(Corpus, corpus_id, user)
 
 
-def _load_conversation_context(conversation_id: int, user_id: int):
+def _load_conversation_context(conversation_id: int, user):
     """Resolve the conversation + the most recent HUMAN message by the user.
 
     Returns ``(conversation, message)`` tuples — either may be ``None``.
@@ -154,19 +155,13 @@ def _load_conversation_context(conversation_id: int, user_id: int):
         MessageTypeChoices,
     )
 
-    conversation = Conversation.objects.filter(pk=conversation_id).first()
+    conversation = BaseService.get_or_none(Conversation, conversation_id, user)
     if conversation is None:
         return None, None
-    message = (
-        ChatMessage.objects.filter(
-            conversation_id=conversation_id,
-            creator_id=user_id,
-            msg_type=MessageTypeChoices.HUMAN,
-        )
-        .order_by("-created")
-        .first()
+    written = ChatMessage.objects.filter(
+        conversation=conversation, msg_type=MessageTypeChoices.HUMAN
     )
-    return conversation, message
+    return conversation, owned_rows(written, user).order_by("-created").first()
 
 
 async def acheck_deep_research_status(

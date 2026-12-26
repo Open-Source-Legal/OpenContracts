@@ -8,18 +8,33 @@ mentions, search, GraphQL), and the ``WALLS_ENFORCE_WALLS`` switch that keeps
 all of it dormant by default.
 """
 
+from contextlib import suppress
+from datetime import timedelta
 from typing import Any, ClassVar
+from unittest.mock import patch
 
+from asgiref.sync import async_to_sync
+from celery import shared_task
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser, Group
+from django.core.exceptions import EmptyResultSet
 from django.db import connection
 from django.db.models import Q
 from django.test import RequestFactory, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from walls import barriers
 from walls.models import AuditEvent, Wall
 
-from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
+from config.graphql.views import GraphQLView
+from opencontractserver.analyzer.models import Analysis
+from opencontractserver.annotations.models import (
+    Annotation,
+    AnnotationLabel,
+    Note,
+    Relationship,
+)
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -29,11 +44,17 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
+from opencontractserver.extracts.models import Datacell, Extract
+from opencontractserver.llms.tools.core_tools.notes import (
+    aget_notes_for_document_corpus,
+    asearch_document_notes,
+)
 from opencontractserver.llms.vector_stores.core_conversation_vector_stores import (
     CoreChatMessageVectorStore,
     VectorSearchQuery,
 )
 from opencontractserver.pipeline.utils import get_default_embedder_path
+from opencontractserver.shared.request_memo import answering, current_scope
 from opencontractserver.shared.services.authorization import ethical_walls
 from opencontractserver.shared.services.authorization.annotations import document_rows
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
@@ -605,7 +626,7 @@ class EnforcementSwitchTests(EthicalWallCase):
                         self.conflicted, self.matter, P.READ, request=request
                     )
                 ),
-                1,
+                2,  # Which walls concern this person, and is the matter behind one?
             )
             with self.assertNumQueries(0):
                 self.assertTrue(
@@ -619,6 +640,190 @@ class EnforcementSwitchTests(EthicalWallCase):
                     self.conflicted, self.matter, P.READ, request=object()
                 )
             )
+
+    def test_nothing_changes_for_people_whom_no_wall_concerns(self):
+        """One short lookup, and the queries are those of an install without walls."""
+        team = Group.objects.create(name="deal team")
+        self.owner.groups.add(team)
+        ended = timezone.now() - timedelta(days=1)
+        both = [self.matter, self.document]
+        barriers.restrict("Deal", parties=[team], objects=both)
+        barriers.screen("Over", parties=[self.owner], objects=both, expires_at=ended)
+        barriers.hold("Hold", objects=both, permissions=["corpuses.update_corpus"])
+        models: list[Any] = [Corpus, Document, Annotation, Relationship, Note]
+        models += [Conversation, ChatMessage, Extract, Analysis, Datacell]
+
+        def queries(user) -> dict[str, str]:
+            found = {}
+            for model in models:
+                with suppress(EmptyResultSet):  # Nothing of the kind is public.
+                    rows = model.objects.visible_to_user(user)
+                    found[model.__name__] = str(rows.query)
+            return found
+
+        plain = queries(self.owner)
+        with enforced:
+            self.assertEqual(queries(self.owner), plain)
+            # The hold concerns everyone, but only for what it names.
+            self.assertFalse(self.matter.user_can(self.owner, P.UPDATE))
+            self.assertTrue(self.matter.user_can(self.owner, P.READ))
+            self.assertTrue(self.document.user_can(self.owner, P.UPDATE))
+            # Someone outside the team is stopped, and so is a visitor.
+            for user in (self.colleague, AnonymousUser()):
+                for name, sql in queries(user).items():
+                    self.assertIn("walls_", sql, name)
+
+    def test_what_can_be_mentioned_is_looked_up_without_walls_too(self):
+        def queries(user) -> list[str]:
+            with answering(RequestFactory().get("/")):
+                lists = (mentionable_corpuses(user), mentionable_documents(user))
+                return [str(rows.query) for rows in lists]
+
+        plain = queries(self.colleague)
+        self.assertNotIn("walls_", "".join(plain))
+        with enforced:
+            self.assertEqual(queries(self.colleague), plain)
+            hold = ["corpuses.update_corpus", "documents.update_document"]
+            barriers.hold("Hold", objects=[self.matter], permissions=hold)
+            for sql in queries(self.colleague):
+                self.assertIn("walls_", sql)
+
+    def test_a_wall_is_noticed_at_once_outside_a_request(self):
+        """A socket or a task keeps the same account for a long time."""
+        with enforced:
+            self.assertTrue(self.matter.user_can(self.colleague, P.READ))
+            wall = barriers.screen(
+                "New", parties=[self.colleague], objects=[self.matter]
+            )
+            self.assert_reach(self.colleague, self.matter, False)
+            wall.remove_parties(self.colleague)
+            self.assert_reach(self.colleague, self.matter, True)
+
+    def test_a_check_outside_a_request_asks_once(self):
+        """A socket or a task hands over no request."""
+
+        def lookups(user, check) -> int:
+            with enforced, CaptureQueriesContext(connection) as captured:
+                check(user)
+            return sum('FROM "walls_wall"' in q["sql"][:200] for q in captured)
+
+        barriers.screen("S", parties=[self.conflicted], objects=[self.other_matter])
+        for user in (self.colleague, self.conflicted):
+            for name, check in {
+                "one row": lambda user: self.annotation.user_can(user, P.UPDATE),
+                "a list": lambda user: list(Annotation.objects.visible_to_user(user)),
+                "a search": lambda user: list(
+                    BaseService.filter_retrievable(Annotation, user)
+                ),
+            }.items():
+                with self.subTest(name, user=user.username):
+                    self.assertEqual(lookups(user, check), 1)
+
+    def test_an_event_loop_builds_the_condition_without_asking(self):
+        """No query may run there. The one that is built asks when it runs."""
+
+        async def titles(user):
+            rows = Corpus.objects.visible_to_user(user)
+            self.assertIn("walls_", str(rows.query))
+            return {corpus.title async for corpus in rows}
+
+        barriers.screen("S", parties=[self.conflicted], objects=[self.matter])
+        with enforced:
+            self.assertIn(self.matter.title, async_to_sync(titles)(self.colleague))
+            seen = async_to_sync(titles)(self.conflicted)
+        self.assertNotIn(self.matter.title, seen)
+        self.assertIn(self.other_matter.title, seen)
+
+    def test_agent_tools_read_notes_behind_no_wall(self):
+        """They build their query inside the event loop of the agent."""
+        for corpus, document in (
+            (self.matter, self.document),
+            (self.other_matter, self.other_document),
+        ):
+            Note.objects.create(
+                title="Rent", creator=self.owner, corpus=corpus, document=document
+            )
+        barriers.screen("S", parties=[self.conflicted], objects=[self.matter])
+        for user, document, found in (
+            (self.colleague, self.document, 1),
+            (self.conflicted, self.document, 0),
+            (self.conflicted, self.other_document, 1),
+        ):
+            with enforced, self.subTest(user=user.username, document=document.title):
+                listed = async_to_sync(aget_notes_for_document_corpus)(
+                    document.pk, user_id=user.pk
+                )
+                searched = async_to_sync(asearch_document_notes)(
+                    document.pk, "Rent", user_id=user.pk
+                )
+                self.assertEqual((len(listed), len(searched)), (found, found))
+
+    def test_an_eager_task_notices_a_wall_the_request_does_not_know(self):
+        """The task runs inside the request where Celery has no worker."""
+        matter = self.other_matter
+
+        @shared_task(name="tests.reads_the_matter")
+        def reads(user_id) -> bool:
+            return matter.user_can(User.objects.get(pk=user_id), P.READ)
+
+        with enforced, answering(RequestFactory().get("/")):
+            before = current_scope()
+            self.assertTrue(matter.user_can(self.conflicted, P.READ))
+            barriers.screen("S", parties=[self.conflicted], objects=[matter])
+            self.assertFalse(reads.apply(args=[self.conflicted.pk]).get())
+            self.assertIs(current_scope(), before)
+
+    def test_a_visitor_and_nobody_are_two_people(self):
+        """A screen can name visitors, by the account that stands for them."""
+        visitor = User.objects.get(username=settings.ANONYMOUS_USER_NAME)
+        Corpus.objects.filter(pk=self.matter.pk).update(is_public=True)
+        matter = Corpus.objects.get(pk=self.matter.pk)
+        barriers.screen("S", parties=[visitor], objects=[matter])
+        for order in ((None, AnonymousUser()), (AnonymousUser(), None)):
+            request = RequestFactory().get("/")
+            with enforced:
+                answers = {
+                    user: ethical_walls.walled(user, matter, P.READ, request=request)
+                    for user in order
+                }
+            self.assertEqual(answers, {None: False, order[order[0] is None]: True})
+
+    def test_a_request_looks_up_the_walls_of_a_person_once(self):
+        self.client.force_login(self.conflicted)
+        query = "{ corpuses { edges { node { title } } } documents { totalCount } }"
+
+        def titles() -> list[str]:
+            answer = self.client.post(
+                "/graphql/", {"query": query}, content_type="application/json"
+            ).json()
+            self.assertNotIn("errors", answer)
+            return [e["node"]["title"] for e in answer["data"]["corpuses"]["edges"]]
+
+        with enforced:
+            titles()  # The first request of a process also fills other caches.
+            with CaptureQueriesContext(connection) as captured:
+                self.assertNotIn(self.matter.title, titles())
+            lookups = [q for q in captured if 'FROM "walls_wall"' in q["sql"][:200]]
+            self.assertEqual(len(lookups), 1)
+            self.assertIsNone(current_scope())
+            # Nothing is left of it in the next one.
+            Wall.objects.update(is_active=False)
+            self.assertIn(self.matter.title, titles())
+
+    def test_the_request_is_known_under_asgi(self):
+        """There the middleware and the view can run in different threads."""
+        seen = []
+
+        def look(view, request, *args, **kwargs):
+            seen.append(current_scope() is request)
+            return dispatch(view, request, *args, **kwargs)
+
+        dispatch = GraphQLView.dispatch
+        with patch.object(GraphQLView, "dispatch", look):
+            async_to_sync(self.async_client.post)(
+                "/graphql/", {"query": "{ me { id } }"}, content_type="application/json"
+            )
+        self.assertEqual(seen, [True])
 
     def test_unsaved_rows_are_never_walled(self):
         with enforced:

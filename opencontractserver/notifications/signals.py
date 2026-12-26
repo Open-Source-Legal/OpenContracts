@@ -119,6 +119,17 @@ def _send_to_recipient(notification: Notification) -> None:
         )
 
 
+def _notify(**fields: Any) -> None:
+    """Save one notification and broadcast it.
+
+    The handlers log a failure and go on. That takes a savepoint: a database error
+    would otherwise undo the change that the notification is about, unnoticed.
+    """
+    with transaction.atomic():
+        notification = Notification.objects.create(**fields)
+    broadcast_notification_via_websocket(notification)
+
+
 _ANALYSIS_STATUS_NOTIFICATION: dict[str, NotificationTypeChoices] = {
     JobStatus.RUNNING.value: NotificationTypeChoices.ANALYSIS_RUNNING,
     JobStatus.COMPLETED.value: NotificationTypeChoices.ANALYSIS_COMPLETE,
@@ -265,7 +276,7 @@ def create_reply_notification(
             message.conversation, [parent_creator.pk]
         ):
             try:
-                notification = Notification.objects.create(
+                _notify(
                     recipient=parent_creator,
                     notification_type=NotificationTypeChoices.REPLY,
                     message=message,
@@ -280,8 +291,6 @@ def create_reply_notification(
                     f"Created REPLY notification for {parent_creator.username} "
                     f"from {message.creator.username}"
                 )
-                # Broadcast via WebSocket for real-time delivery (Issue #637)
-                broadcast_notification_via_websocket(notification)
             except Exception as e:
                 logger.error(
                     f"Failed to create REPLY notification: {type(e).__name__}: {e}",
@@ -332,9 +341,10 @@ def create_reply_notification(
             # Use bulk_create to avoid N+1 query problem
             if notifications_to_create:
                 try:
-                    created_notifications = Notification.objects.bulk_create(
-                        notifications_to_create
-                    )
+                    with transaction.atomic():
+                        created_notifications = Notification.objects.bulk_create(
+                            notifications_to_create
+                        )
                     logger.debug(
                         f"Created {len(created_notifications)} THREAD_REPLY "
                         f"notifications for thread {message.conversation.id}"
@@ -390,18 +400,20 @@ def create_mention_notification(
 
     # Find users who were mentioned
     try:
-        mentioned_users = User.objects.filter(username__in=mentioned_usernames)
+        mentioned_users = User.objects.filter(username__in=mentioned_usernames).exclude(
+            pk=message.creator_id
+        )
         reader_ids = ConversationService.filter_readers(
             message.conversation, mentioned_users.values_list("pk", flat=True)
         )
 
         for user in mentioned_users:
-            # Don't notify self, or anyone the conversation is not shared with
-            if user == message.creator or user.pk not in reader_ids:
+            # Not anyone the conversation is not shared with.
+            if user.pk not in reader_ids:
                 continue
 
             try:
-                notification = Notification.objects.create(
+                _notify(
                     recipient=user,
                     notification_type=NotificationTypeChoices.MENTION,
                     message=message,
@@ -415,8 +427,6 @@ def create_mention_notification(
                     f"Created MENTION notification for {user.username} "
                     f"in message {message.id}"
                 )
-                # Broadcast via WebSocket for real-time delivery (Issue #637)
-                broadcast_notification_via_websocket(notification)
             except Exception as e:
                 logger.error(
                     f"Failed to create MENTION notification for {user.username}: "
@@ -450,7 +460,7 @@ def create_badge_notification(
         return
 
     try:
-        notification = Notification.objects.create(
+        _notify(
             recipient=user_badge.user,
             notification_type=NotificationTypeChoices.BADGE,
             actor=user_badge.awarded_by,  # May be None for auto-awards
@@ -467,8 +477,6 @@ def create_badge_notification(
             f"Created BADGE notification for {user_badge.user.username}: "
             f"{user_badge.badge.name}"
         )
-        # Broadcast via WebSocket for real-time delivery (Issue #637)
-        broadcast_notification_via_websocket(notification)
     except Exception as e:
         logger.error(
             f"Failed to create BADGE notification: {type(e).__name__}: {e}",
@@ -543,7 +551,7 @@ def create_moderation_notification(
         return
 
     try:
-        notification = Notification.objects.create(
+        _notify(
             recipient=recipient,
             notification_type=notification_type,
             message=action.message,
@@ -559,8 +567,6 @@ def create_moderation_notification(
             f"Created {notification_type} notification for {recipient.username} "
             f"by {action.moderator.username}"
         )
-        # Broadcast via WebSocket for real-time delivery (Issue #637)
-        broadcast_notification_via_websocket(notification)
     except Exception as e:
         logger.error(
             f"Failed to create moderation notification: {type(e).__name__}: {e}",

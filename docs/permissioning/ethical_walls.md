@@ -140,7 +140,7 @@ condition. The expected behaviour of each surface is in
 - **Work that runs without a user.** Ingestion, embedding, analysis and other
   background pipelines read documents as the system. A wall does not stop
   processing; it stops people.
-- **Votes, reputation and moderator roles.** They say nothing about its content.
+- **Votes.** They say nothing about its content.
 - **Feedback on a structural annotation.** Only superusers can leave it, and the
   annotation can be shared by copies of a file in several matters.
 - **Copies made before the wall went up.** Exports, downloaded files,
@@ -164,28 +164,52 @@ With enforcement **off**: none.
 
 With enforcement **on**:
 
-- List queries carry extra `NOT IN` subqueries, one for each place where
-  corpus or document access is decided. Annotation listings have the most. With no
-  walls defined they are empty.
-- Django takes longer to build those queries: up to about 100 ms for each
-  listing of documents or annotations, even with no walls defined. Measure this
-  on your own install during the rollout.
-- A single-object check costs one extra indexed query. When the caller passes
-  its request (GraphQL resolvers do), the answer is remembered per object and
-  permission for that request.
+- One short query finds out which permissions the walls take from this person
+  (`shared/services/authorization/ethical_walls.py::_taken_away`). An HTTP request asks
+  once and remembers the answer. Sockets, MCP and Celery tasks ask once for every list
+  and every check, so a new wall takes effect while they run.
+- **People no wall concerns** pay nothing else: their queries are the ones of an
+  install without walls. A screen concerns the people listed on it. A restricted
+  wall concerns everybody who is *not* listed, so the first one brings the cost
+  below to nearly everyone. A wall limited to some permissions (a legal hold)
+  leaves reading as it was.
+- **People a wall concerns** get extra `NOT IN` subqueries, one for each place where
+  corpus or document access is decided. Listings of annotations and messages have
+  the most: Django needs around 100 ms to build such a query, and the database scans
+  for longer. Measure this on your own install during the rollout. Queries that are
+  built inside an event loop, as agent tools do, carry the subqueries for everyone.
+- A single-object check costs them one more indexed query for each permission it needs,
+  on the row and on the parents its rule looks at (an annotation's document and
+  corpus). A request remembers most of these answers.
 
 ## Audit trail
 
-Every wall change is recorded in `walls.AuditEvent` (admin: **Walls → Audit
-events**, read-only): who made it, when, which wall, which user or group,
-which object. Events stay readable after the wall, user or group they mention
-is deleted.
+`walls.AuditEvent` (admin: **Walls → Audit events**, read-only) records who changed
+access, when, for which user or group, and on which object:
 
-Changes made in the admin are attributed to the signed-in administrator. In
-code, wrap the change in `walls.audit.actor(user)`.
+- every change of a wall, its parties and its objects;
+- every permission that is granted or revoked. Saving the same grants again records
+  nothing. A new version of a document records the grants it takes over. Grants that go
+  because their object or holder is deleted are not recorded, and neither are those that
+  `remove_unread_grants` deletes, which never counted.
 
-Setting `WALLS_AUDIT_GRANTS=true` also records every permission grant and
-revocation. It is off by default because it adds an insert per grant.
+Entries stay readable after the wall, user or group they mention is deleted.
+
+The person comes from the way in: the user of the request (session or token), of the
+socket, or of the MCP call. A Celery task acts for whoever queued it
+(`shared/audit_actor.py`), and a worker upload for the account of the worker. The entry
+names nobody if the system acts by itself: scheduled tasks, management commands and the
+personal corpus of a new account. In a script, wrap the change in
+`with walls.audit.actor(user):`.
+
+Creating an object grants its creator rights, so a large import or extract adds several
+rows for each document or cell. Nothing deletes old entries. Set
+`WALLS_AUDIT_GRANTS=false` to record changes of walls only.
+
+A **refused** change is not in this table. Code that refuses one asks
+`BaseService.require_permission`, which writes a line
+`Access denied: user=… action=… object=…` to the application log, with IDs only. Looking
+up something that the user cannot see is "not found", and that is not logged.
 
 ## Settings
 
@@ -193,4 +217,4 @@ revocation. It is off by default because it adds an insert per grant.
 | --- | --- | --- |
 | `WALLS_ENFORCE_WALLS` | `false` | Apply walls. |
 | `WALLS_SUPERUSER_BYPASSES_WALLS` | `false` | Exempt superusers. |
-| `WALLS_AUDIT_GRANTS` | `false` | Also audit grants and revocations. |
+| `WALLS_AUDIT_GRANTS` | `true` | Also audit grants and revocations. |

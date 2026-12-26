@@ -160,7 +160,9 @@ class TestCorpusServiceSetVisibility(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 result = CorpusService.set_visibility(self.creator, self.corpus, True)
         self.assertTrue(result.ok)
-        mock_task.si.assert_called_once_with(corpus_id=self.corpus.pk)
+        mock_task.si.assert_called_once_with(
+            corpus_id=self.corpus.pk, publisher_id=self.creator.pk
+        )
 
     def test_make_public_task_not_dispatched_on_rollback(self):
         """The cascade must not fire when the enclosing transaction aborts.

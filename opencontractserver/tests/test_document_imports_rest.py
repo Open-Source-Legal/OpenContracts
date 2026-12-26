@@ -615,6 +615,12 @@ class ServiceHelperUnitTests(TestCase):
         # and the helper should fall back to the raw string.
         self.assertEqual(_resolve_pk("42"), "42")
 
+    def test_resolve_pk_leaves_numbers_alone_that_decode_into_text(self):
+        from opencontractserver.document_imports.services import _resolve_pk
+
+        for number in ("37063616", "25062504"):
+            self.assertEqual(_resolve_pk(number), number)
+
     def test_resolve_pk_global_id_decodes_to_pk(self):
         from opencontractserver.document_imports.services import _resolve_pk
 

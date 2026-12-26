@@ -437,7 +437,7 @@ class GeographicAnnotationService(BaseService):
         # would otherwise return an empty queryset.
         _validate_label_types(label_types)
 
-        qs = Annotation.objects.visible_to_user(user)
+        qs = cls.filter_visible(Annotation, user)
         return _aggregate_pins(qs, label_types=label_types, bbox=bbox)
 
 

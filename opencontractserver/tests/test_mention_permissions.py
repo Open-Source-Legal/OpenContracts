@@ -13,6 +13,10 @@ from django.test import TestCase
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization.mentions import (
+    mentionable_corpuses,
+    mentionable_documents,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -49,7 +53,9 @@ class CorpusMentionPermissionTestCase(TestCase):
 
         # Give contributor write permission on private corpus
         set_permissions_for_obj_to_user(
-            self.contributor, self.private_corpus, [PermissionTypes.UPDATE]
+            self.contributor,
+            self.private_corpus,
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
         )
 
         # Give viewer only read permission on private corpus
@@ -217,7 +223,9 @@ class CorpusMentionPermissionTestCase(TestCase):
         self.assertNotIn(self.private_corpus.id, corpus_ids)
         self.assertIn(self.public_corpus.id, corpus_ids)
         set_permissions_for_obj_to_user(
-            superuser, self.private_corpus, [PermissionTypes.UPDATE]
+            superuser,
+            self.private_corpus,
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
         )
         self.assertIn(
             self.private_corpus,
@@ -230,7 +238,9 @@ class CorpusMentionPermissionTestCase(TestCase):
             username="creator_user", password="test"
         )
         set_permissions_for_obj_to_user(
-            creator_user, self.private_corpus, [PermissionTypes.CREATE]
+            creator_user,
+            self.private_corpus,
+            [PermissionTypes.READ, PermissionTypes.CREATE],
         )
 
         from config.graphql import search_queries as _mention_search
@@ -254,13 +264,37 @@ class CorpusMentionPermissionTestCase(TestCase):
             "User with CREATE permission should be able to mention",
         )
 
+    def test_a_write_grant_without_read_offers_nothing(self):
+        """The list shows titles, so it is a way to read."""
+        user = User.objects.create_user(username="blind_editor")
+        writes = [
+            PermissionTypes.CREATE,
+            PermissionTypes.UPDATE,
+            PermissionTypes.DELETE,
+        ]
+        document = Document.objects.create(title="Private", creator=self.owner)
+        for row, offered in (
+            (self.private_corpus, mentionable_corpuses),
+            (document, mentionable_documents),
+        ):
+            set_permissions_for_obj_to_user(user, row, writes)
+            self.assertNotIn(row, offered(user))
+            set_permissions_for_obj_to_user(user, row, [PermissionTypes.READ])
+            self.assertNotIn(row, offered(user))
+            set_permissions_for_obj_to_user(
+                user, row, [PermissionTypes.READ, PermissionTypes.UPDATE]
+            )
+            self.assertIn(row, offered(user))
+
     def test_delete_permission_allows_mention(self):
         """DELETE permission is sufficient to mention (write permission)."""
         deleter_user = User.objects.create_user(
             username="deleter_user", password="test"
         )
         set_permissions_for_obj_to_user(
-            deleter_user, self.private_corpus, [PermissionTypes.DELETE]
+            deleter_user,
+            self.private_corpus,
+            [PermissionTypes.READ, PermissionTypes.DELETE],
         )
 
         from config.graphql import search_queries as _mention_search
@@ -361,14 +395,16 @@ class DocumentMentionPermissionTestCase(TestCase):
 
         # Give corpus_contributor write permission on private corpus
         set_permissions_for_obj_to_user(
-            self.corpus_contributor, self.private_corpus, [PermissionTypes.UPDATE]
+            self.corpus_contributor,
+            self.private_corpus,
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
         )
 
         # Give doc_contributor write permission on private_doc_in_private_corpus
         set_permissions_for_obj_to_user(
             self.doc_contributor,
             self.private_doc_in_private_corpus,
-            [PermissionTypes.UPDATE],
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
         )
 
         # Give viewer read permission on private corpus and private doc
@@ -588,7 +624,9 @@ class DocumentMentionPermissionTestCase(TestCase):
         self.assertNotIn(self.standalone_private_doc.id, doc_ids)
         self.assertIn(self.standalone_public_doc.id, doc_ids)
         set_permissions_for_obj_to_user(
-            superuser, self.private_corpus, [PermissionTypes.UPDATE]
+            superuser,
+            self.private_corpus,
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
         )
         granted = query._resolve_Query_search_documents_for_mention(None, MockInfo())
         self.assertIn(self.private_doc_in_private_corpus, granted)

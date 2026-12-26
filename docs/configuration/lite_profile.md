@@ -120,7 +120,8 @@ both times the server died is marked failed instead) and missing embeddings are
 computed. Research runs that had not begun are queued again; the periodic
 `reap_stalled_research` resumes the others. Extracts, analyses, corpus actions
 and exports are marked failed, to be started again by hand, because they may
-call a paid model. ZIP and corpus imports are not resumed: upload the file again.
+call a paid model. ZIP and corpus imports are not resumed, and their
+uploaded archives are deleted: upload the file again.
 
 A lock file keeps a second server off the same data directory
 (`lite/instance.py`). `run_lite --stop-with-stdin` stops the server when its
@@ -235,7 +236,7 @@ these:
   queries, and two modules that drive a real `run_lite` process:
   `test_server_smoke.py` uploads, searches and receives a WebSocket push;
   `test_restart.py` kills the server in the middle of its work.
-- The `Lite Profile` workflow runs those plus the main suite's search modules
-  on SQLite: `pytest --ds=config.settings.lite ...`. Tests that cannot pass
+- The `Lite Profile` workflow runs those plus the main suite's search and
+  citation tests on SQLite: `pytest --ds=config.settings.lite ...`. Tests that cannot pass
   there are listed in `tests/lite/postgres_only.py`.
 - Manual check: [`docs/test_scripts/lite_profile_smoke.md`](../test_scripts/lite_profile_smoke.md).

@@ -251,7 +251,7 @@ class CorpusDocumentService(BaseService):
             include_caml=include_caml,
         ).values_list("pk", flat=True)
 
-        return Document.objects.visible_to_user(user).filter(pk__in=corpus_doc_ids)
+        return cls.filter_visible(Document, user).filter(pk__in=corpus_doc_ids)
 
     @classmethod
     def get_corpus_document_by_slug(
@@ -548,7 +548,9 @@ class CorpusDocumentService(BaseService):
         # Single centralised READ check on the source document — encapsulates
         # superuser / creator / is_public / object-permission rules and participates in
         # the request-scoped permission cache.
-        if not document.user_can(user, PermissionTypes.READ, request=request):
+        if cls.require_permission(
+            document, user, PermissionTypes.READ, request=request
+        ):
             return (
                 None,
                 "",
@@ -625,9 +627,7 @@ class CorpusDocumentService(BaseService):
         # singular ``add_document_to_corpus`` runs per-doc, but in one
         # ``Q(creator=user) | Q(is_public=True) | Q(id__in=permitted_ids)``
         # filter. Closes the N+1 the previous per-doc shim loop introduced.
-        documents = list(
-            Document.objects.visible_to_user(user).filter(pk__in=document_ids)
-        )
+        documents = list(cls.filter_visible(Document, user).filter(pk__in=document_ids))
 
         added_count = 0
         added_ids = []

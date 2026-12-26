@@ -32,6 +32,7 @@ from opencontractserver.constants.zip_import import (
     get_zip_max_single_file_size_bytes,
 )
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
+from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import (
     Document,
@@ -50,6 +51,7 @@ from opencontractserver.types.dicts import (
     OpenContractsAnnotatedDocumentImportType,
 )
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.celery_tasks import discards_archive
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.files import is_plaintext_content
 from opencontractserver.utils.importing import (
@@ -188,7 +190,22 @@ def import_document_to_corpus(
         return None
 
 
-@celery_app.task()
+def _publication(user: UserModel, corpus: Corpus) -> tuple[str, bool]:
+    """Why ``user`` may not import public documents now, and the flag to give them.
+
+    The archive waited in a queue since the request was checked. A public corpus
+    publishes its documents itself, so they need no flag, and get none that would
+    outlast the corpus being closed while the import runs.
+    """
+    error = CorpusVisibilityService.publish_error(user, corpus)
+    return error, not error and not corpus.is_public
+
+
+# ``bulkDocumentUploadStatus`` reads the result of this task and of
+# ``import_zip_with_folder_structure``. Celery drops the results of tasks that
+# run eagerly (``LITE_TASK_MODE=eager``) unless a task asks to keep them.
+@celery_app.task(store_eager_result=True)
+@discards_archive
 def process_documents_zip(
     temporary_file_handle_id: str | int,
     user_id: int,
@@ -241,6 +258,12 @@ def process_documents_zip(
         corpus_obj = None
         if corpus_id is not None:
             corpus_obj = import_destinations(user_obj).get(id=corpus_id)
+            if make_public:
+                error, make_public = _publication(user_obj, corpus_obj)
+                if error:
+                    results["completed"] = True
+                    results["errors"].append(error)
+                    return results
 
         # Calculate user doc limit if capped
         if user_obj.is_usage_capped:
@@ -399,9 +422,6 @@ def process_documents_zip(
             for error in results["errors"]
         )
 
-        # Clean up the temporary file
-        temporary_file_handle.delete()
-
         # success=True must reflect both the user-cap state and any per-file
         # processing errors recorded above.  Previously success only tracked
         # the user cap, so callers got success=True even when individual files
@@ -467,15 +487,13 @@ def create_relationships_from_parsed(
     from opencontractserver.shared.services.authorization.annotations import (
         creation_paths,
     )
-    from opencontractserver.shared.services.authorization.standard import authorized
+    from opencontractserver.shared.services.authorization.standard import (
+        authorized_rows,
+    )
 
     endpoint_ids = set(
         creation_paths(user, corpus.pk)
-        .filter(
-            document__in=Document.objects.filter(
-                authorized(Document, user, PermissionTypes.CREATE)
-            )
-        )
+        .filter(document__in=authorized_rows(Document, user, PermissionTypes.CREATE))
         .values_list("document_id", flat=True)
     )
 
@@ -651,7 +669,8 @@ def _read_sidecar(
     return json.loads(raw.decode("UTF-8"))
 
 
-@celery_app.task()
+@celery_app.task(store_eager_result=True)  # see process_documents_zip
+@discards_archive
 def import_zip_with_folder_structure(
     temporary_file_handle_id: str | int,
     user_id: int,
@@ -786,6 +805,12 @@ def import_zip_with_folder_structure(
         )
         user_obj = User.objects.get(id=user_id, is_active=True)
         corpus_obj = import_destinations(user_obj).get(id=corpus_id)
+        if make_public:
+            error, make_public = _publication(user_obj, corpus_obj)
+            if error:
+                results["completed"] = True
+                results["errors"].append(error)
+                return results
 
         # Get target folder if specified
         target_folder = None
@@ -833,7 +858,7 @@ def import_zip_with_folder_structure(
             # Check the actual archive before any folders or labels are created.
             if (
                 manifest.annotation_sidecars or manifest.relationship_file
-            ) and not BaseService.user_has(
+            ) and BaseService.require_permission(
                 corpus_obj, user_obj, PermissionTypes.CREATE
             ):
                 results["completed"] = True
@@ -1440,9 +1465,6 @@ def import_zip_with_folder_structure(
                             f"Relationships created: {results['relationships_created']}, "
                             f"skipped: {results['relationships_skipped']}"
                         )
-
-        # Cleanup temporary file
-        temporary_file_handle.delete()
 
         # Determine success.  success=True must reflect that the documents
         # AND their annotations were imported as the caller asked.  Sidecar

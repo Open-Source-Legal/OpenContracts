@@ -2225,9 +2225,7 @@ def _get_queryset_CorpusReferenceType(queryset, info):
     from opencontractserver.enrichment.services import CorpusReferenceService
 
     # Connections decide current/history scope; every traversal enforces visibility.
-    return CorpusReferenceService.for_user(
-        info.context.user, include_historical=True
-    ).filter(pk__in=queryset.values("pk"))
+    return CorpusReferenceService.readable(queryset, info.context.user)
 
 
 register_type(

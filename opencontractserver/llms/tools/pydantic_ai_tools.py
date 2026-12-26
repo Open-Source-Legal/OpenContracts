@@ -22,6 +22,7 @@ from opencontractserver.constants.context_guardrails import (
     DEFAULT_CONTEXT_WINDOW,
     MAX_TOOL_OUTPUT_CHARS,
 )
+from opencontractserver.constants.tools import MODERATION_TOOL_ACTIONS
 from opencontractserver.llms.context_guardrails import (
     CompactionConfig,
     truncate_tool_output,
@@ -70,9 +71,10 @@ async def _check_user_permissions(
     *,
     require_write: bool = False,
     writes_corpus: bool = False,
+    corpus_right: PermissionTypes | None = None,
 ) -> "User | None":
     """
-    Validate current context READ and, for writer tools, its CRUD capability.
+    Validate current context READ and, for writer tools, the right to write.
 
     This is a defense-in-depth check that runs BEFORE any tool execution to
     ensure an agent cannot escalate beyond the calling user's permissions.
@@ -91,11 +93,13 @@ async def _check_user_permissions(
 
     Args:
         ctx: The RunContext containing PydanticAIDependencies with user/resource IDs
-        require_write: Require the same CRUD capability used by factory filtering.
-        writes_corpus: The tool also writes in the corpus, not only the document.
+        require_write: Require the same right that factory filtering asks for.
+        writes_corpus: The tool writes in the corpus, not only the document.
+        corpus_right: For a tool that writes in the corpus alone, what it takes
+            there (``CoreTool.corpus_right``).
 
     Raises:
-        PermissionError: If current READ or the requested CRUD capability is missing
+        PermissionError: If current READ or the right to write is missing
     """
     from asgiref.sync import sync_to_async
 
@@ -191,26 +195,29 @@ async def _check_user_permissions(
             )
 
     if require_write:
-        # Use the same CRUD capability as factory filtering, with current grants.
+        # Use the same rights as factory filtering, with current grants.
         # Approval confirms this call; it does not authorize it.
-        model = Document if document_id is not None else Corpus
-        resource_id = document_id if document_id is not None else corpus_id
-        resource = await sync_to_async(BaseService.get_or_none)(
-            model, resource_id, user, PermissionTypes.CRUD
-        )
-        if resource is None:
-            raise PermissionError(
-                f"User {user_id} lacks WRITE permission on {model.__name__} {resource_id}"
+        needed: list[tuple[Any, int | None, PermissionTypes]] = []
+        if corpus_right is not None:
+            needed.append((Corpus, corpus_id, corpus_right))
+        else:
+            needed.append(
+                (Document, document_id, PermissionTypes.CRUD)
+                if document_id is not None
+                else (Corpus, corpus_id, PermissionTypes.CRUD)
             )
-        # A document agent also carries its corpus. What it adds there takes
-        # both permissions, the same as writing through any other surface.
-        if writes_corpus and document_id is not None and corpus_id is not None:
-            corpus = await sync_to_async(BaseService.get_or_none)(
-                Corpus, corpus_id, user, PermissionTypes.UPDATE
+            # A document agent also carries its corpus. What it adds there takes
+            # both permissions, the same as writing through any other surface.
+            if writes_corpus and document_id is not None and corpus_id is not None:
+                needed.append((Corpus, corpus_id, PermissionTypes.UPDATE))
+        for model, resource_id, permission in needed:
+            resource = await sync_to_async(BaseService.get_or_none)(
+                model, resource_id, user, permission
             )
-            if corpus is None:
+            if resource is None:
                 raise PermissionError(
-                    f"User {user_id} lacks WRITE permission on Corpus {corpus_id}"
+                    f"User {user_id} lacks WRITE permission on "
+                    f"{model.__name__} {resource_id}"
                 )
 
     return user
@@ -225,8 +232,9 @@ async def _check_target_permissions(
 ) -> None:
     """Check selected targets using this invocation's actor and model rules.
 
-    Writers require target CRUD; file management and moderation retain their
-    service-owned write gates. ask_document retains its corpus/group selection.
+    Writers require target CRUD, and moderators the power to moderate the thread. What
+    writes in the corpus alone keeps its service-owned write gate. ask_document retains
+    its corpus/group selection.
     Graph-navigation aliases and analysis/extract selectors also remain
     service-owned. Thread reads and posting use model READ.
 
@@ -241,13 +249,7 @@ async def _check_target_permissions(
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    # These change a corpus path, not document content. Their service owns
-    # the corpus UPDATE/DELETE rule; do not require document CRUD as well.
-    require_write = tool.requires_write_permission and tool.name not in (
-        "move_document",
-        "rename_document",
-        "delete_document",
-    )
+    require_write = tool.writes_document
 
     def require_targets(model, ids):
         visible = BaseService.filter_visible(model, user).filter(pk__in=ids)
@@ -263,7 +265,8 @@ async def _check_target_permissions(
         if (len(rows) if rows is not None else visible.count()) != len(ids):
             raise PermissionError(f"READ denied for selected {model.__name__} target")
         if rows and any(
-            not BaseService.user_has(row, user, PermissionTypes.CRUD) for row in rows
+            BaseService.require_permission(row, user, PermissionTypes.CRUD)
+            for row in rows
         ):
             raise PermissionError(f"WRITE denied for selected {model.__name__} target")
 
@@ -293,13 +296,14 @@ async def _check_target_permissions(
                 )
         return ids
 
-    def require_moderator(thread_id):
-        thread = Conversation.objects.filter(pk=thread_id).first()
-        if thread is None or user is None or not thread.can_moderate(user):
-            raise PermissionError("Only a moderator can include deleted messages")
+    def require_moderator(model, pk, action=None):
+        row = model.objects.filter(pk=pk).first()
+        thread = getattr(row, "conversation", row)
+        if thread is None or user is None or not thread.can_moderate(user, action):
+            raise PermissionError("Only a moderator of the thread can do this")
 
     if parameters.get("include_deleted") and parameters.get("thread_id"):
-        await sync_to_async(require_moderator)(parameters["thread_id"])
+        await sync_to_async(require_moderator)(Conversation, parameters["thread_id"])
 
     if scope is not None:
         # The model checks below leave some tools to their services. None of
@@ -328,19 +332,13 @@ async def _check_target_permissions(
             getattr(scope, "agent_config_id", None),
         ),
     ]
-    if tool.name not in (
-        "delete_message",
-        "lock_thread",
-        "unlock_thread",
-        "pin_thread",
-        "unpin_thread",
-    ):
-        targets.extend(
-            [
-                (Conversation, ("thread_id",), None),
-                (ChatMessage, ("message_id",), None),
-            ]
-        )
+    moderation = MODERATION_TOOL_ACTIONS.get(tool.name)
+    for model, name in ((Conversation, "thread_id"), (ChatMessage, "message_id")):
+        if moderation is None:
+            targets.append((model, (name,), None))
+            continue
+        for pk in selected_ids((name,)):
+            await sync_to_async(require_moderator)(model, pk, moderation)
     # A typed reference (``entity_type`` + ``entity_id``) names its model in a
     # sibling parameter, so no fixed parameter name above can cover it.
     typed = {
@@ -815,6 +813,7 @@ class PydanticAIToolWrapper:
                         ctx,
                         require_write=True,
                         writes_corpus=self.core_tool.writes_corpus,
+                        corpus_right=self.core_tool.corpus_right,
                     )
                 else:
                     user = await _check_user_permissions(ctx)

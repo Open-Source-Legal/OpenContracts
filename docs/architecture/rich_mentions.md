@@ -8,7 +8,7 @@ For the composer mechanics specifically (TipTap configuration, the picker UI, th
 
 The composer naturally has full metadata for whatever the user picked from the suggestion popup — annotation raw text, label, document title, corpus context. The renderer, reading a stored message, has only the markdown the composer emitted. Trying to stuff metadata into the markdown itself (custom node attributes, JSON blobs in the link text) breaks markdown portability, leaks stale data, and bypasses permissions when a message is read by someone other than its author.
 
-The architecture instead treats markdown as the canonical wire format and re-derives metadata at render time, on the server, with the requesting user's permissions applied. The renderer never trusts the link text — it asks the resolver for a structured `mentionedResources` list keyed by URL, and merges that back in.
+The architecture instead treats markdown as the canonical wire format and re-derives metadata at render time, on the server, with the requesting user's permissions applied. The renderer never trusts the link text — it asks the resolver for a structured `mentionedResources` list, keyed by the link in the message, and merges that back in.
 
 This means the same stored message can render *more* metadata to a privileged reader and *less* to an anonymous one, automatically, without ever rewriting the message body.
 
@@ -41,7 +41,7 @@ The `MessageType.mentioned_resources` GraphQL field returns a list of `Mentioned
 
 1. Scans the message content for the supported text patterns and the markdown link grammar above.
 2. For each match, looks up the resource through its `Model.objects.visible_to_user(user)` manager. This is the single permission gate — invisible resources are silently skipped, never returned with empty fields, never raise errors.
-3. Builds a `MentionedResourceType` carrying `type`, `id`, `slug`, `title`, `url` (the original URL, so the frontend can match it), and type-specific extras: `corpus` parent for documents, `document` parent and `raw_text` and `annotation_label` for annotations.
+3. Builds a `MentionedResourceType` carrying `type`, `id`, `slug`, `title`, `link` (the path as the message has it, so the frontend can match it), `url` (where it leads this reader), and type-specific extras: `corpus` parent for documents, `document` parent and `raw_text` and `annotation_label` for annotations.
 4. Returns the list. Order follows pattern-scan order, which is stable for any given message.
 
 The resolver runs per-request, so an annotation that becomes invisible to a user (re-permissioned, soft-deleted, etc.) just stops appearing in their `mentionedResources` — the chip falls back to a plain styled link without the rich tooltip.

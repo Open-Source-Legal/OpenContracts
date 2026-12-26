@@ -172,12 +172,8 @@ mutation CreateThread(
 }
 ```
 
-**Implementation** (`conversation_mutations.py:32-101`):
-1. Validates corpus exists and user has access
-2. Creates Conversation with type="thread"
-3. Creates initial ChatMessage
-4. Assigns permissions to creator
-5. Returns created thread
+Creates the thread and its first message together, or neither. The first message goes
+through `ConversationService.post_message` like every other one.
 
 **Example**:
 
@@ -220,16 +216,15 @@ mutation CreateThreadMessage(
 }
 ```
 
-**Implementation** (`conversation_mutations.py:104-168`):
-1. Validates conversation exists
-2. Checks if thread is locked
-3. Creates ChatMessage
-4. Returns created message
+**Implementation**: `ConversationService.post_message`
+(`opencontractserver/conversations/services/conversation_service.py`). Whoever is signed
+in and can read the conversation may post, unless it is locked
+([rule](../permissioning/consolidated_permissioning_guide.md)).
 
 **Errors**:
-- Thread is locked
-- User doesn't have access to corpus
-- Conversation not found
+- The conversation is locked
+- It does not exist, or the user cannot read it (the same answer)
+- The message is blank, or longer than `constants/conversations.py::MAX_MESSAGE_LENGTH`
 
 #### replyToMessage
 
@@ -260,11 +255,8 @@ mutation ReplyToMessage(
 }
 ```
 
-**Implementation** (`conversation_mutations.py:171-237`):
-1. Validates parent message exists
-2. Checks if thread is locked
-3. Creates ChatMessage with parent_message reference
-4. Returns created reply
+**Implementation**: `ConversationService.post_message` with `parent_id`. The rule and the
+errors are those of `createThreadMessage`.
 
 #### deleteConversation
 
@@ -281,11 +273,12 @@ mutation DeleteConversation($conversationId: ID!) {
 }
 ```
 
-**Implementation** (`conversation_mutations.py:240-287`):
-1. Validates conversation exists
-2. Checks user is creator OR has moderation permission
+**Implementation** (`ConversationService.delete`):
+1. Looks the conversation up. It takes READ
+2. Checks DELETE on the row OR the moderation power
 3. Sets `deleted_at`
-4. Writes no ModerationAction record. `deleteThread` does
+4. If a moderator deletes someone else's thread, writes a ModerationAction, which
+   notifies the author. Use `deleteThread` to give a reason
 
 **Permissions**:
 - Conversation creator can always delete
@@ -307,11 +300,8 @@ mutation DeleteMessage($messageId: ID!) {
 }
 ```
 
-**Implementation** (`conversation_mutations.py:290-338`):
-1. Validates message exists
-2. Checks user is creator OR has moderation permission
-3. Sets `deleted_at`
-4. Writes no ModerationAction record
+**Implementation** (`ConversationService.delete`): as for `deleteConversation`.
+A moderator who deletes someone else's message leaves a ModerationAction.
 
 ### Voting Mutations
 
@@ -1006,7 +996,7 @@ mentioned = parse_mentions_from_content(markdown)
 # Returns:
 # {
 #     'users': set(),
-#     'documents': {'contract-1'},
+#     'documents': [DocumentAddress('john', 'contract-1')],
 #     'annotations': set(),
 #     'corpuses': set(),
 #     'agents': {'default-document-agent'}
@@ -1038,7 +1028,7 @@ result = link_message_to_resources(chat_message, mentioned_ids)
 # }
 ```
 
-**Security**: The `link_message_to_resources()` function enforces server-side permission checks using `visible_to_user()` to ensure users can only mention agents they have access to.
+**Security**: `link_message_to_resources()` looks everything up as the author of the message, and links only what they may read ([rules](../permissioning/mention_permissioning_spec.md#what-posting-a-message-does)).
 
 ### MessageType Updates
 

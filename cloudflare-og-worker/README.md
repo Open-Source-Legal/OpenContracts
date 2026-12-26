@@ -96,7 +96,7 @@ src/
 | Pattern | Entity | Example |
 |---------|--------|---------|
 | `/c/{user}/{corpus}` | Corpus | `/c/john/legal-contracts` |
-| `/c/{user}/{corpus}/discussions/{threadId}` | Thread | `/c/john/contracts/discussions/abc123` |
+| `/c/{user}/{corpus}/discussions/{threadId}` | Thread | `/c/john/contracts/discussions/Q29udmVyc2F0aW9uVHlwZToxMjM=` |
 | `/d/{user}/{document}` | Document | `/d/jane/my-document` |
 | `/d/{user}/{corpus}/{document}` | Document in Corpus | `/d/john/contracts/2024-deal` |
 | `/e/{user}/{extractId}` | Extract | `/e/john/RXh0cmFjdFR5cGU6MTIz` |
@@ -143,7 +143,7 @@ The worker requires these GraphQL queries on the backend:
 - `ogThreadMetadata(userSlug, corpusSlug, threadId)`
 - `ogExtractMetadata(extractId)`
 
-These are implemented in `config/graphql/queries.py` and only return data for public entities (`is_public=True`).
+These are implemented in `config/graphql/og_metadata_queries.py` and only return data for public entities (`is_public=True`).
 
 ## Caching
 

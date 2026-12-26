@@ -46,6 +46,7 @@ class CorpusAdmin(GuardedModelAdmin):
         selected = [corpus.pk for corpus in queryset]
         started = [pk for pk in selected if CorpusService.claim_lock(pk)]
         for pk in started:
+            # No publisher: the admin site applies no rules.
             make_corpus_public_task.si(corpus_id=pk).apply_async()
         message = f"Started making {len(started)} corpus(es) public."
         if skipped := len(selected) - len(started):

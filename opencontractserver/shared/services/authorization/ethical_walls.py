@@ -3,7 +3,9 @@
 A wall (``walls.models.Wall``) takes access away and overrides every other
 rule here: creator, public flag, direct grant, group grant. Nothing in this
 module does anything unless ``WALLS_ENFORCE_WALLS`` is on; with it off no
-query changes and no query is added.
+query changes and no query is added. With it on, one short query finds out what
+walls take away from the user (:func:`_taken_away`). Where that is nothing, the
+queries stay as they are too.
 
 ``standard.authorized`` and ``standard.can_access`` call in here, so every
 visibility rule built on them inherits walls. Two kinds of rule need more:
@@ -19,6 +21,7 @@ See ``docs/permissioning/ethical_walls.md``.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from django.apps import apps
@@ -26,22 +29,63 @@ from django.db.models import Model, Q, QuerySet
 from walls import barriers
 
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import ALL, CRUD, VERBS
 
 
-def _codenames(model: type[Model], permission: P) -> list[str]:
-    """Permission codenames a check for ``permission`` depends on."""
-    if permission == P.ALL:
-        actions = sorted(ALL, key=lambda action: action.value)
-    elif permission == P.CRUD:
-        actions = sorted(CRUD, key=lambda action: action.value)
-    else:
-        actions = [P.UPDATE if permission == P.EDIT else permission]
+def _codenames(model: type[Model], action: P) -> frozenset[str]:
+    """The permissions ``action`` takes. Nobody changes what they cannot read."""
+    bundles = {P.ALL: ALL, P.CRUD: CRUD, P.EDIT: {P.UPDATE}}
+    actions = {P.READ, *bundles.get(action, {action})}
     name = model._meta.model_name
-    return [f"{VERBS[action]}_{name}" for action in actions if action in VERBS]
+    return frozenset(f"{VERBS[needed]}_{name}" for needed in actions if needed in VERBS)
+
+
+def _taken_away(user: Any, request: Any = None) -> frozenset[str | None] | None:
+    """Codenames of the permissions that some wall takes from ``user`` somewhere.
+
+    ``None`` in the set stands for a wall that takes all of them. A screen counts for
+    the people on it, a restricted wall for everyone who is not.
+
+    The answer is worth a query only where it is remembered, for a request or for one
+    decision (``request_memo``). Without either, or inside an event loop, where a query
+    fails, nobody asks. The result is then ``None``: any wall may count.
+    """
+    if not barriers.enforced_for(user):
+        return frozenset()
+    scope = request or current_scope()
+    memo = request_memo(scope, "ethical walls of a user")
+    key = _person(user)
+    if key not in memo:
+        if scope is None or _in_event_loop():
+            return None
+        walls = barriers.applicable_walls(user).order_by()
+        names = walls.values_list("permissions__codename", flat=True)
+        memo[key] = frozenset(names.distinct())
+    return memo[key]
+
+
+def _person(user: Any) -> tuple[bool, Any]:
+    """A visitor can be on a screen, under the "Anonymous" account. Nobody cannot."""
+    return user is None, getattr(user, "pk", None)
+
+
+def _in_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
+def applies(user: Any, model: type[Model], action: P = P.READ) -> bool:
+    """Whether a wall may keep ``user`` from doing this to some ``model`` row."""
+    taken = _taken_away(user)
+    if not taken:
+        return taken is None
+    return not taken.isdisjoint({None, *_codenames(model, action)})
 
 
 def fence(model: type[Model], user: Any, action: P = P.READ) -> Q:
@@ -49,7 +93,7 @@ def fence(model: type[Model], user: Any, action: P = P.READ) -> Q:
 
     Empty when walls do not apply, and an empty ``Q`` leaves a query as it is.
     """
-    if not barriers.enforced_for(user):
+    if not applies(user, model, action):
         return Q()
     return ~barriers.blocked_any_q(user, model, _codenames(model, action))
 
@@ -57,37 +101,39 @@ def fence(model: type[Model], user: Any, action: P = P.READ) -> Q:
 def walled(user: Any, instance: Model, permission: P, *, request: Any = None) -> bool:
     """Whether a wall stands between ``user`` and ``instance`` for ``permission``.
 
-    Costs one query when walls are enforced, none otherwise. The answer is
-    remembered on ``request`` when one is supplied.
+    A request remembers the answer. Permissions that no wall names share one: what the
+    walls say that take everything.
     """
-    if instance.pk is None or not barriers.enforced_for(user):
-        return False
-    key = (
-        getattr(user, "pk", None),
-        instance._meta.label_lower,
-        instance.pk,
-        permission.value,
-    )
-    memo = request_memo(request, "ethical walls")
-    if key in memo:
-        return memo[key]
     model = type(instance)
-    blocked = barriers.blocked_any_q(user, model, _codenames(model, permission))
-    row = without_tree_walk(model._base_manager.filter(pk=instance.pk))
-    memo[key] = row.filter(blocked).exists()
+    taken = _taken_away(user, request)
+    if instance.pk is None or taken == frozenset():
+        return False
+    names = _codenames(model, permission)
+    if taken is not None:
+        names &= taken
+        if not names and None not in taken:
+            return False
+    memo = request_memo(request or current_scope(), "ethical walls")
+    key = (_person(user), model._meta.label_lower, instance.pk, names)
+    if key not in memo:
+        blocked = barriers.blocked_any_q(user, model, names)
+        row = without_tree_walk(model._base_manager.filter(pk=instance.pk))
+        memo[key] = row.filter(blocked).exists()
     return memo[key]
 
 
-def walled_rows(model: type[Model], user: Any) -> QuerySet:
-    """The rows of ``model`` that a wall keeps ``user`` from reading."""
-    if not barriers.enforced_for(user):
+def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
+    """The rows of ``model`` that a wall keeps ``user`` from reading, or changing."""
+    if not applies(user, model, action):
         return model._base_manager.none()
-    blocked = barriers.blocked_any_q(user, model, _codenames(model, P.READ))
+    blocked = barriers.blocked_any_q(user, model, _codenames(model, action))
     return without_tree_walk(model._base_manager.filter(blocked))
 
 
 def scope_fence(
     user: Any,
+    action: P = P.READ,
+    /,
     *,
     corpus: str | None = None,
     document: str | None = None,
@@ -97,32 +143,31 @@ def scope_fence(
 
     Each argument is the lookup from the row being filtered to that parent. Use
     this where a rule lets a user see a row without asking whether they may still
-    read the matter it belongs to. Empty when walls do not apply.
+    read the matter it belongs to, or whether a legal hold forbids to change it.
+    Empty when walls do not apply.
     """
     outside = Q()
-    if not barriers.enforced_for(user):
-        return outside
     from opencontractserver.annotations.models import LabelSet
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
     parents = ((corpus, Corpus), (document, Document), (label_set, LabelSet))
     for lookup, model in parents:
-        if lookup is not None:
-            outside &= ~Q(**{f"{lookup}__in": walled_rows(model, user).values("pk")})
+        if lookup is not None and applies(user, model, action):
+            walled = walled_rows(model, user, action)
+            outside &= ~Q(**{f"{lookup}__in": walled.values("pk")})
     return outside
 
 
 def scope_walled(user: Any, row: Model, **lookups: str) -> bool:
     """Whether the corpus or document ``row`` belongs to is walled off.
 
-    The single-object form of :func:`scope_fence`, with the same lookups. Costs
-    one query when walls are enforced, none otherwise.
+    The single-object form of :func:`scope_fence`, with the same lookups.
     """
-    if not barriers.enforced_for(user):
+    outside = scope_fence(user, **lookups)
+    if not outside:
         return False
-    rows = type(row)._base_manager.filter(pk=row.pk)
-    return not rows.filter(scope_fence(user, **lookups)).exists()
+    return not type(row)._base_manager.filter(outside, pk=row.pk).exists()
 
 
 # Rows that keep rights of their own (their creator, grants, a public flag) though
@@ -139,10 +184,6 @@ _ABOUT_A_MATTER = {
     "conversations.Conversation": {
         "corpus": "chat_with_corpus",
         "document": "chat_with_document",
-    },
-    "conversations.ModerationAction": {
-        "corpus": "conversation__chat_with_corpus",
-        "document": "conversation__chat_with_document",
     },
     "corpuses.Artifact": {"corpus": "corpus"},
     "corpuses.CorpusAction": {"corpus": "corpus"},

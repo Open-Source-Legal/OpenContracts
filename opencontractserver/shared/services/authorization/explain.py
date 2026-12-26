@@ -60,7 +60,7 @@ def _walls(user, row, action) -> list[str]:
     """The walls in the way. Only for administrators: a wall is itself a secret."""
     names = {
         wall.name
-        for needed in _needed(action)
+        for needed in {*_needed(action), P.READ}
         if needed in VERBS
         for wall in barriers.walls_between(
             user, row, f"{VERBS[needed]}_{row._meta.model_name}"
@@ -110,7 +110,8 @@ def _own_rights(user, row, action) -> tuple[list[str], bool]:
     if user.is_authenticated:
         if getattr(row, "creator_id", None) == user.pk:
             return [*reasons, "the user created it"], True
-        for source, held in sorted(_grants(user, row).items()):
+        grants = _grants(user, row) if policy_for(type(row)).grants else {}
+        for source, held in sorted(grants.items()):
             names = ", ".join(sorted(action.value for action in held))
             reasons.append(f"{source} gives {names}")
             needed -= held
@@ -158,6 +159,8 @@ def explain_access(user: Any, row: Any, action: P) -> Explanation:
         reasons.append("the rule opens it all the same")
     elif not allowed and enough and not walls and all(p.allowed for _, p in parents):
         reasons.append("the rule asks for more than this")
+    if action != P.READ and not allowed and not can(actor, row, P.READ):
+        reasons.append("nobody changes what they cannot read, and READ is refused")
     if action == P.READ and not allowed and isinstance(row, Document):
         reasons += _shown_by_corpuses(actor, row)
     reasons = walls + reasons

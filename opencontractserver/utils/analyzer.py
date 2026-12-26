@@ -132,11 +132,6 @@ def install_labels_for_analyzer(
                     creator_id=creating_user_id,
                 )
 
-                # Give proper permission to our user
-                set_permissions_for_obj_to_user(
-                    creating_user_id, label, [PermissionTypes.CRUD]
-                )
-
             label_id_map[label_data["id"]] = label.id
 
         if label_set_obj is not None:
@@ -376,7 +371,7 @@ def import_annotations_from_analysis(
                 # doc_id}")
 
                 with transaction.atomic():
-                    annotation = Annotation.objects.create(
+                    Annotation.objects.create(
                         annotation_label_id=label_id_map[doc_label_data],
                         document_id=doc_id,
                         analysis_id=analysis_id,
@@ -384,11 +379,6 @@ def import_annotations_from_analysis(
                         creator_id=creator_id,
                         corpus=analysis.analyzed_corpus,
                     )
-                    set_permissions_for_obj_to_user(
-                        creator_id, annotation, [PermissionTypes.CRUD]
-                    )
-
-                    # logger.info(f"import_annotations_from_analysis() - Successfully created doc label {annotation}")
             except Exception as e:
                 message = (
                     f"import_annotations_from_analysis() - for doc {doc_id} failed to import doc annotation "
@@ -410,7 +400,7 @@ def import_annotations_from_analysis(
                 # logger.info(f"import_annotations_from_analysis() - create span label {span_label_data} for doc
                 # {doc_id}")
                 with transaction.atomic():
-                    annotation = Annotation.objects.create(
+                    Annotation.objects.create(
                         annotation_label_id=label_id_map[
                             span_label_data["annotationLabel"]
                         ],
@@ -423,10 +413,6 @@ def import_annotations_from_analysis(
                         json=span_label_data["annotation_json"],
                         corpus=analysis.analyzed_corpus,
                     )
-                    set_permissions_for_obj_to_user(
-                        creator_id, annotation, [PermissionTypes.CRUD]
-                    )
-                    # logger.info(f"import_annotations_from_analysis() - Successfully created span label {annotation}")
 
             except Exception as e:
                 message = (

@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import django
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.db import transaction  # noqa: F401 - preserve the existing module alias
-from walls.shortcuts import assign_perms, remove_perm
+from walls import audit
+from walls.ctypes import get_content_type
+from walls.shortcuts import assign_perms, remove_perms
+from walls.utils import get_identity
 
+from opencontractserver.shared.audit_actor import naming_the_actor
 from opencontractserver.shared.grant_cache import (  # noqa: F401 - legacy import alias
     PermissionGrantCache as _InstancePermsCache,
 )
@@ -19,6 +24,7 @@ from opencontractserver.shared.grant_cache import (
 from opencontractserver.shared.prefetch_attrs import (
     permission_prefetch,
 )
+from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.actions import (
     VERBS,
     expand_grants,
@@ -39,7 +45,7 @@ _T_Model = TypeVar("_T_Model", bound=django.db.models.Model)
 
 
 def set_permissions_for_obj_to_user(
-    user_val: int | str | UserModel,
+    user_val: int | str | UserModel | AnonymousUser,
     instance: django.db.models.Model,
     permissions: list[PermissionTypes],
     *,
@@ -51,17 +57,13 @@ def set_permissions_for_obj_to_user(
     **REPLACE** current permissions with specified permissions. Pass empty list to permissions to completely
     de-provision a user's permissions.
 
-    Public READ, creator access and grants through groups are independent.
+    Public READ, creator access and grants through groups are independent. Nothing is
+    written for a model whose rule reads no grants (``policies.takes_grants``), such as
+    an annotation or a label.
 
     Args:
-        is_new: When True, skip the upfront ``remove_perm`` sweep — safe and
-            correct on freshly-created objects (no prior permissions to clear).
-            Saves 7 DB ops per call and leaves a single INSERT. The default
-            of False preserves the full
-            replace semantics for sharing flows / permission downgrades that
-            depend on prior perms being cleared (e.g. CRUD → READ-only).
-            Ingest paths (``import_annotations``, ``corpus.add_document``,
-            label-creation, etc.) should pass ``is_new=True``.
+        is_new: The object was just created, so there are no grants to lock and
+            read. Saves two queries.
         request: Also invalidate entries on the supplied request. Shared revisions
             expire other held instance/request snapshots for this object and user
             in this process, even without a request. Both tiers discard reads
@@ -73,22 +75,30 @@ def set_permissions_for_obj_to_user(
     duties: ``grant_cache.permission_grant_change``, or load the row again.
     """
 
+    from opencontractserver.shared.services.authorization.policies import takes_grants
+
+    if not takes_grants(type(instance)):
+        return
+
     # Provides some flexibility to use ids where passing object is not practical
     if isinstance(user_val, str) or isinstance(user_val, int):
         user = User.objects.get(id=user_val)
     else:
-        user = user_val
+        account, group = get_identity(user_val)  # A visitor is "Anonymous".
+        if account is None:
+            raise TypeError(f"{group!r} is a group. This writes grants of people.")
+        user = account
 
     model_name = instance._meta.model_name
-    app_name = instance._meta.app_label
-
     requested = expand_grants(permissions)
+    codenames = {action: f"{verb}_{model_name}" for action, verb in VERBS.items()}
+    wanted = {name for action, name in codenames.items() if action in requested}
     with permission_grant_change(instance, user.id, request=request):
-        # Failure to revoke any grant must abort the entire replacement.
+        held: set[str] = set()
         if not is_new:
             # Serialize replacements on the one row guaranteed to exist even
-            # when the user has no grants. Otherwise concurrent sweeps can
-            # each miss the other's uncommitted inserts and leave their union.
+            # when the user has no grants. Otherwise two of them can each miss
+            # the other's uncommitted inserts and leave their union.
             # NO KEY UPDATE still allows unrelated foreign-key references.
             (
                 type(instance)
@@ -97,16 +107,16 @@ def set_permissions_for_obj_to_user(
                 .values_list("pk", flat=True)
                 .get(pk=instance.pk)
             )
-            for verb in VERBS.values():
-                remove_perm(f"{app_name}.{verb}_{model_name}", user, instance)
-        granted = [
-            f"{verb}_{model_name}"
-            for action, verb in VERBS.items()
-            if action in requested
-        ]
-        if granted:
-            # One INSERT for the whole set, whatever its size.
-            assign_perms(granted, user, instance)
+            held = set(
+                getattr(instance, f"{model_name}userobjectpermission_set")
+                .filter(user_id=user.id, permission__codename__in=codenames.values())
+                .values_list("permission__codename", flat=True)
+            )
+        # Only the difference: every write is an entry in the audit trail.
+        if held - wanted:
+            remove_perms(sorted(held - wanted), user, instance)
+        if wanted - held:
+            assign_perms(sorted(wanted - held), user, instance)
 
 
 def copy_grants(source: django.db.models.Model, target: django.db.models.Model) -> None:
@@ -114,14 +124,27 @@ def copy_grants(source: django.db.models.Model, target: django.db.models.Model) 
     for holder in ("user", "group"):
         accessor = f"{source._meta.model_name}{holder}objectpermission_set"
         grants = getattr(target, accessor)
-        grants.bulk_create(
-            grants.model(
-                content_object=target,
-                permission_id=grant.permission_id,
-                **{f"{holder}_id": getattr(grant, f"{holder}_id")},
+        copies = []
+        rights: defaultdict[Any, list[str]] = defaultdict(list)
+        held = getattr(source, accessor).select_related(holder, "permission")
+        for grant in held.order_by("permission_id"):
+            who, permission = getattr(grant, holder), grant.permission
+            copies.append(
+                grants.model(
+                    content_object=target, permission=permission, **{holder: who}
+                )
             )
-            for grant in getattr(source, accessor).all()
-        )
+            rights[who].append(permission.codename)
+        # The audit trail takes one INSERT for all who hold the same rights.
+        alike: defaultdict[tuple[str, ...], list[Any]] = defaultdict(list)
+        for who, codenames in rights.items():
+            alike[tuple(codenames)].append(who)
+        with naming_the_actor():
+            grants.bulk_create(copies)
+            for names, holders in alike.items():
+                kind = get_content_type(target)
+                audit.record_grants(holder, holders, names, kind, [target.pk])
+    forget_memos()
 
 
 def _granted_codenames(

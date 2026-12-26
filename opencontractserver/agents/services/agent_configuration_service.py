@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -46,12 +47,11 @@ class AgentConfigurationService(BaseService):
     ) -> QuerySet:
         """Return agents visible to ``user`` with the standard prefetch shape.
 
-        ``request`` is accepted for service-layer API consistency; the
-        ``visible_to_user`` manager does not yet thread it.
+        ``request`` is accepted for service-layer API consistency.
         """
         from opencontractserver.agents.models import AgentConfiguration
 
-        return AgentConfiguration.objects.visible_to_user(user).select_related(
+        return cls.filter_visible(AgentConfiguration, user).select_related(
             "creator", "corpus"
         )
 
@@ -78,7 +78,7 @@ class AgentConfigurationService(BaseService):
         if not user or not getattr(user, "is_authenticated", False):
             return AgentConfiguration.objects.none()
 
-        qs = AgentConfiguration.objects.visible_to_user(user).filter(is_active=True)
+        qs = cls.filter_visible(AgentConfiguration, user).filter(is_active=True)
 
         if corpus_id is not None:
             qs = qs.filter(
@@ -115,7 +115,7 @@ class AgentConfigurationService(BaseService):
             return AgentConfiguration.objects.none()
 
         return (
-            AgentConfiguration.objects.visible_to_user(user)
+            cls.filter_visible(AgentConfiguration, user)
             .filter(slug__in=slugs, is_active=True)
             .select_related("corpus")
         )
@@ -180,7 +180,9 @@ class AgentConfigurationService(BaseService):
                     "corpus_id is required for CORPUS scope agents."
                 )
             # Defence in depth: re-check CRUD on the corpus.
-            if not corpus.user_can(user, PermissionTypes.CRUD, request=request):
+            if cls.require_permission(
+                corpus, user, PermissionTypes.CRUD, request=request
+            ):
                 return ServiceResult.failure("Corpus not found")
         else:  # GLOBAL
             # Superuser gate first — surfacing the canonical "must be
@@ -188,7 +190,7 @@ class AgentConfigurationService(BaseService):
             # passing both ``scope=GLOBAL`` and ``corpus_id`` learns they
             # can't create GLOBAL agents at all (rather than being told the
             # corpus argument is invalid for a scope they can't use anyway).
-            if not getattr(user, "is_superuser", False):
+            if not site_admin(user):
                 return ServiceResult.failure(
                     "You must be a superuser to create global agents."
                 )

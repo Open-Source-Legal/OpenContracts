@@ -35,7 +35,7 @@ from django.db.models.functions import Coalesce
 from config.graphql._util import strip_unset
 from config.graphql.corpus_queries import _corpus_count_subqueries
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.services import DocumentAddressService
 from opencontractserver.shared.services.base import BaseService
 
 
@@ -83,17 +83,8 @@ def _resolve_Query_document_by_slugs(root, info, user_slug: str, document_slug: 
 
     Port of SlugQueryMixin.resolve_document_by_slugs
     """
-    from django.contrib.auth import get_user_model
-
-    User = get_user_model()
-    try:
-        owner = User.objects.get(slug=user_slug)
-    except User.DoesNotExist:
-        return None
-    return (
-        BaseService.filter_visible(Document, info.context.user, request=info.context)
-        .filter(creator=owner, slug=document_slug)
-        .first()
+    return DocumentAddressService.resolve(
+        info.context.user, user_slug, document_slug, request=info.context
     )
 
 
@@ -120,85 +111,14 @@ def _resolve_Query_document_in_corpus_by_slugs(
 
     Port of SlugQueryMixin.resolve_document_in_corpus_by_slugs
     """
-    from django.contrib.auth import get_user_model
-
-    from opencontractserver.documents.models import DocumentPath
-
-    User = get_user_model()
-    try:
-        owner = User.objects.get(slug=user_slug)
-    except User.DoesNotExist:
-        return None
-    corpus = (
-        BaseService.filter_visible(Corpus, info.context.user, request=info.context)
-        .filter(creator=owner, slug=corpus_slug)
-        .first()
+    return DocumentAddressService.resolve(
+        info.context.user,
+        user_slug,
+        document_slug,
+        corpus_slug,
+        version_number,
+        request=info.context,
     )
-    if not corpus:
-        return None
-    # Resolve document via corpus membership (DocumentPath), not by
-    # creator.  Documents in a corpus may have been uploaded by any
-    # user with write access, not necessarily the corpus owner.
-    # Filter by corpus membership to avoid ambiguity when documents
-    # in different corpuses share the same slug.
-    # Explicit ordering ensures deterministic results when multiple
-    # documents share the same slug in this corpus (different creators).
-    #
-    # When version_number is provided, skip is_current=True because the
-    # caller wants a historical version.  The slug may belong to an older
-    # version whose path record has is_current=False; we just need to
-    # confirm the document has *any* non-deleted path in this corpus.
-    path_filter = {
-        "slug": document_slug,
-        "path_records__corpus": corpus,
-        "path_records__is_deleted": False,
-    }
-    if version_number is None:
-        path_filter["path_records__is_current"] = True
-
-    doc = (
-        BaseService.filter_visible(
-            Document,
-            info.context.user,
-            request=info.context,
-            corpus_id=corpus.pk if version_number is None else None,
-        )
-        .filter(**path_filter)
-        .order_by("pk")
-        .first()
-    )
-    if not doc:
-        return None
-
-    if version_number is not None:
-        # Resolve a specific historical version via version_tree_id.
-        # A document's slug may change between versions, so we must
-        # traverse by version_tree_id (which groups all versions of
-        # the same logical document) rather than filtering by slug.
-        visible_version_docs = (
-            BaseService.filter_visible(
-                Document, info.context.user, request=info.context
-            )
-            .filter(version_tree_id=doc.version_tree_id)
-            .only("pk")
-        )
-        path_record = (
-            DocumentPath.objects.filter(
-                document__in=visible_version_docs,
-                corpus=corpus,
-                version_number=version_number,
-                is_deleted=False,
-            )
-            .select_related("document")
-            .first()
-        )
-        if not path_record:
-            return None
-        return path_record.document
-
-    # Default: doc already satisfies corpus membership, visibility,
-    # and is_current constraints from the initial query above.
-    return doc
 
 
 def q_document_in_corpus_by_slugs(

@@ -81,12 +81,13 @@ test.describe("MentionRendering - Document Mentions", () => {
       <MentionTestWrapper
         content="[Lease](/d/associate/lease) and [Rent](/d/associate/lease?ann=7&structural=true)"
         mentionedResources={[
-          { ...lease, type: "document" },
+          { ...lease, type: "document", link: "/d/associate/lease" },
           {
             id: "7",
             type: "annotation",
             title: "Clause",
             url: "/d/associate/lease?ann=7&structural=true",
+            link: "/d/associate/lease?ann=7&structural=true",
             rawText: "Rent is due",
             document: lease,
           },

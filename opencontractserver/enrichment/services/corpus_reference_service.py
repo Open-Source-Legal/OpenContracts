@@ -13,6 +13,7 @@ from opencontractserver.annotations.models import CorpusReference
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.enrichment import constants as C
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.links import (
     citations,
     citations_by_source,
@@ -29,50 +30,45 @@ class CorpusReferenceService(BaseService):
             reference.target_document and not reference.target_document.is_current
         )
 
-    @classmethod
-    def for_user(cls, user, *, include_historical=False):
-        """GraphQL entry point, separate from model-manager permission primitives."""
-        return cls.visible_to_user(user, include_historical=include_historical)
-
     @staticmethod
     def current_sources(queryset):
         """Restrict each reference to an active source path in its own corpus.
 
         Structural sources belong to a shared set rather than a document FK.
-        EXISTS avoids duplicates when a document has more than one path.
+        EXISTS avoids duplicates when a document has more than one path. There are
+        two, because one with an OR reads every path of the corpus for each citation.
         """
         paths = DocumentPath.objects.filter(
-            Q(document_id=OuterRef("source_annotation__document_id"))
-            | Q(
-                document__structural_annotation_set_id=OuterRef(
-                    "source_annotation__structural_set_id"
-                )
-            ),
-            corpus_id=OuterRef("corpus_id"),
-            is_current=True,
-            is_deleted=False,
+            corpus_id=OuterRef("corpus_id"), is_current=True, is_deleted=False
         )
-        return queryset.filter(Exists(paths))
+        own = paths.filter(document_id=OuterRef("source_annotation__document_id"))
+        shared = paths.filter(
+            document__structural_annotation_set_id=OuterRef(
+                "source_annotation__structural_set_id"
+            )
+        )
+        return queryset.filter(Exists(own) | Exists(shared))
 
     @classmethod
     def current_target(cls, reference, user, *, request=None):
         """Resolve visible current targets in one batch per source corpus/request."""
         if reference.target_document_id is None:
             return None
-        cache = getattr(request, "_reference_current_targets", {})
-        if reference.corpus_id not in cache:
+        cache = request_memo(request, "current targets of citations")
+        key = (user.pk, reference.corpus_id)
+        if key not in cache:
             trees = CorpusReference.objects.filter(
                 corpus_id=reference.corpus_id,
                 target_document__isnull=False,
             ).values("target_document__version_tree_id")
             documents = (
-                Document.objects.visible_to_user(user, lightweight=True)
+                BaseService.filter_visible(Document, user, lightweight=True)
                 .filter(
                     version_tree_id__in=trees,
                     is_current=True,
                     path_records__is_current=True,
                     path_records__is_deleted=False,
-                    path_records__corpus__in=Corpus.objects.visible_to_user(user),
+                    path_records__corpus__in=BaseService.filter_visible(Corpus, user),
                 )
                 .annotate(
                     _reference_corpus_id=F("path_records__corpus_id"),
@@ -80,13 +76,11 @@ class CorpusReferenceService(BaseService):
                 )
                 .select_related("creator")
             )
-            cache[reference.corpus_id] = {
+            cache[key] = {
                 (doc.version_tree_id, doc._reference_corpus_id): doc
                 for doc in documents
             }
-            if request is not None:
-                request._reference_current_targets = cache
-        return cache[reference.corpus_id].get(
+        return cache[key].get(
             (
                 reference.target_document.version_tree_id,
                 reference.target_corpus_id or reference.corpus_id,
@@ -95,7 +89,7 @@ class CorpusReferenceService(BaseService):
 
     @staticmethod
     def target_version_number(reference, *, request):
-        cache = getattr(request, "_reference_target_versions", {})
+        cache = request_memo(request, "version numbers of cited documents")
         if reference.corpus_id not in cache:
             targets = CorpusReference.objects.filter(
                 corpus_id=reference.corpus_id
@@ -106,7 +100,6 @@ class CorpusReferenceService(BaseService):
                     document_id__in=targets,
                 ).values_list("document_id", "corpus_id", "version_number")
             }
-            request._reference_target_versions = cache
         return cache[reference.corpus_id].get(
             (
                 reference.target_document_id,
@@ -128,14 +121,25 @@ class CorpusReferenceService(BaseService):
         ghosting (the governance graph re-checks both endpoints and degrades
         an invisible target to an external key node). For surfaces that expose
         the target foreign keys directly (e.g. the ``corpusReferences``
-        GraphQL query), use :meth:`visible_to_user`, which additionally hides
+        GraphQL query), use :meth:`for_user`, which additionally hides
         references whose target is invisible.
         """
         qs = citations_by_source(CorpusReference.objects.all(), user)
         return qs if include_historical else cls.current_sources(qs)
 
+    @staticmethod
+    def readable(rows, user):
+        """Those of ``rows`` that :meth:`for_user` would return, history included."""
+        return citations(rows, user).select_related(
+            "source_annotation",
+            "target_document",
+            "target_corpus",
+            "target_annotation",
+            "corpus",
+        )
+
     @classmethod
-    def visible_to_user(cls, user, *, include_historical=False):
+    def for_user(cls, user, *, include_historical=False):
         """Return only references whose exposed graph is visible to ``user``.
 
         Corpus references are reachable from a readable corpus, but each row
@@ -151,34 +155,30 @@ class CorpusReferenceService(BaseService):
         themselves should use :meth:`visible_to_user_by_source` instead so those
         references are not dropped before they can be degraded.
         """
-        qs = citations(CorpusReference.objects.all(), user).select_related(
-            "source_annotation",
-            "target_document",
-            "target_corpus",
-            "target_annotation",
-            "corpus",
-        )
+        qs = cls.readable(CorpusReference.objects.all(), user)
         return qs if include_historical else cls.current_sources(qs)
 
     @classmethod
     def for_corpus(cls, user, corpus_id: int, *, include_historical=False):
-        return cls.visible_to_user(user, include_historical=include_historical).filter(
+        return cls.for_user(user, include_historical=include_historical).filter(
             corpus_id=corpus_id
         )
 
     @classmethod
     def for_document(cls, user, document, corpus_id, *, include_historical=False):
         """Outbound citations in this corpus plus inbound citations to this tree."""
-        return cls.visible_to_user(user, include_historical=include_historical).filter(
-            Q(corpus_id=corpus_id, source_annotation__document=document)
-            | Q(
-                target_document__version_tree_id=document.version_tree_id,
-                target_corpus_id=corpus_id,
-            )
-            | Q(
-                corpus_id=corpus_id,
-                target_document__version_tree_id=document.version_tree_id,
-            )
+        rows = CorpusReference.objects.order_by().values("pk")
+        outbound = rows.filter(
+            corpus_id=corpus_id, source_annotation__document=document
+        )
+        inbound = rows.filter(
+            Q(target_corpus_id=corpus_id) | Q(corpus_id=corpus_id),
+            target_document__version_tree_id=document.version_tree_id,
+        )
+        # Two queries that each use an index, so that access is checked for these
+        # citations only.
+        return cls.for_user(user, include_historical=include_historical).filter(
+            pk__in=outbound.union(inbound)
         )
 
     @classmethod
@@ -230,7 +230,7 @@ class CorpusReferenceService(BaseService):
 
         # This aggregate never exposes a target FK (only canonical_key /
         # corpus_id), so it belongs on the source-only variant per the
-        # documented split above — not the strict ``visible_to_user``, which
+        # documented split above — not the strict ``for_user``, which
         # also gates on the (here-irrelevant) resolved target.
         qs = (
             cls.visible_to_user_by_source(user)

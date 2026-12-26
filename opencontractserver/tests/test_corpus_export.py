@@ -1,8 +1,10 @@
 import base64
+import io
 import json
 import pathlib
 import uuid
 import zipfile
+from collections import Counter
 
 import pytest
 from django.contrib.auth import get_user_model
@@ -10,8 +12,10 @@ from django.core.files.base import ContentFile
 from django.db import transaction
 from django.test import TestCase
 from pydantic import TypeAdapter, ValidationError
+from pypdf import PdfReader
 
 from opencontractserver.annotations.compact_json import expand_annotation_json
+from opencontractserver.constants.annotations import DEFAULT_LABEL_COLOR
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
 from opencontractserver.tasks import import_corpus
 from opencontractserver.tasks.utils import package_zip_into_base64
@@ -483,4 +487,77 @@ class ExportCorpusTestCase(TestCase):
             expected_doc_label_names.issubset(exported_doc_label_names),
             f"Missing doc labels: "
             f"{expected_doc_label_names - exported_doc_label_names}",
+        )
+
+    # ------------------------------------------------------------------
+    # Burned-in highlights for label colors other than "#RRGGBB"
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _highlights(pdf_bytes: bytes) -> Counter[tuple[str, tuple[int, ...]]]:
+        """Count a PDF's highlights by (label text, 8-bit RGB color)."""
+        return Counter(
+            (
+                annotation["/Contents"],
+                tuple(round(float(channel) * 256) for channel in annotation["/C"]),
+            )
+            for page in PdfReader(io.BytesIO(pdf_bytes)).pages
+            for annotation in (ref.get_object() for ref in page.get("/Annots", []))
+            if annotation["/Subtype"] == "/Highlight"
+        )
+
+    def _burned_in_highlights(self) -> Counter[tuple[str, tuple[int, ...]]]:
+        """Export the corpus's one PDF and return the highlights the export added.
+
+        The fixture's source PDF is an earlier export, so it already carries
+        highlights. They are subtracted: a fallback to the raw PDF bytes must
+        read as "nothing burned in".
+        """
+        (doc,) = self.original_corpus_obj._get_active_documents()
+        _, base64_pdf, _, _, _ = build_document_export(
+            user=self.user,
+            label_lookups=build_label_lookups(
+                user=self.user, corpus_id=self.original_corpus_obj.id
+            ),
+            doc_id=doc.id,
+            corpus_id=self.original_corpus_obj.id,
+        )
+        with doc.pdf_file.open("rb") as source:
+            source_highlights = self._highlights(source.read())
+        return self._highlights(base64.b64decode(base64_pdf)) - source_highlights
+
+    def _assert_burned_in_as(self, color: str, expected_rgb: tuple[int, ...]) -> None:
+        """Give one label ``color``: its highlights must take ``expected_rgb``
+        and the highlights of every other label must stay as they were."""
+        before = self._burned_in_highlights()
+        self.assertGreater(len(before), 1, "Fixture must highlight several labels")
+        recolored_label = min(text for text, _ in before)
+
+        # .update() because the GraphQL label mutations only accept hex, while
+        # parsers and imports store their colors without that validation.
+        self.original_corpus_obj.refresh_from_db()
+        label_set = self.original_corpus_obj.label_set
+        assert label_set is not None
+        updated = label_set.annotation_labels.filter(text=recolored_label).update(
+            color=color
+        )
+        self.assertEqual(updated, 1)
+
+        expected: Counter[tuple[str, tuple[int, ...]]] = Counter()
+        for (text, rgb), count in before.items():
+            expected[text, expected_rgb if text == recolored_label else rgb] += count
+        self.assertEqual(self._burned_in_highlights(), expected)
+
+    def test_named_label_color_is_burned_in(self):
+        """Parsers and imports store CSS names such as "gray"."""
+        self._assert_burned_in_as("gray", (128, 128, 128))
+
+    def test_three_digit_hex_label_color_is_burned_in(self):
+        """The GraphQL label mutations accept ``#RGB``."""
+        self._assert_burned_in_as("#abc", (0xAA, 0xBB, 0xCC))
+
+    def test_invalid_label_color_is_burned_in_as_default(self):
+        """A value that is not a color must not cost the PDF its highlights."""
+        self._assert_burned_in_as(
+            "not-a-color", tuple(bytes.fromhex(DEFAULT_LABEL_COLOR.lstrip("#")))
         )

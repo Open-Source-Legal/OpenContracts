@@ -274,15 +274,14 @@ ingesting it).
 
 **The gate.** `is_authority_admin(user)`
 (`opencontractserver/enrichment/services/authority_permissions.py`) is the **one**
-authority-admin gate — `bool(user and user.is_authenticated and user.is_superuser)`
-today, with the single future seam (a `law_librarian` group/flag) living here and
-nowhere else. Authority data is system-wide with no per-object permissions, so it
+authority-admin gate. Today it admits signed-in site administrators
+(`shared/services/authorization/roles.py::site_admin`). A role for authorities alone, such
+as a `law_librarian` group, would go here. Authority data is system-wide with no per-object permissions, so it
 cannot use the corpus/document object-permission model. The companion `DENIED` constant
 (`"Resource not found or you do not have permission."`) is returned identically
 whether a row is missing or the caller lacks access, so the superuser-only surface
 is **no existence oracle**. The gate is threaded through every authority service
-method, every authority node's `get_queryset`, and every authority mutation —
-consolidating the per-surface inline `user.is_superuser` checks that existed before.
+method, every authority node's `get_queryset`, and every authority mutation.
 
 ### GraphQL surface
 

@@ -1,6 +1,7 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
 from . import ethical_walls
+from .roles import site_admin
 
 # Lookups to the matter a conversation is about, from it and from its messages.
 _ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
@@ -13,6 +14,32 @@ def walled_off(user, conversation) -> bool:
 
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:
+    """Whoever started a conversation moderates it, and so do those over its context."""
+    if not getattr(user, "is_authenticated", False) or walled_off(user, conversation):
+        return False
+    return conversation.creator_id == user.pk or _moderates_context(
+        conversation, user, action
+    )
+
+
+def can_undo(action, conversation, user, method: str) -> bool:
+    """Whether ``user`` may take back a moderation ``action`` in ``conversation``.
+
+    It takes the power to run ``method``, its inverse. Having started the thread is
+    not enough to bring back a message of one's own that someone else removed.
+    """
+    message = action.message
+    if not can_moderate(conversation, user, method):
+        return False
+    return (
+        message is None
+        or message.creator_id != user.pk
+        or action.moderator_id == user.pk
+        or _moderates_context(conversation, user, method)
+    )
+
+
+def _moderates_context(conversation, user, action: str | None) -> bool:
     """Threads are moderated by their context's owners. A chat has no moderators."""
     from opencontractserver.conversations.models import (
         ConversationTypeChoices,
@@ -22,9 +49,7 @@ def can_moderate(conversation, user, action: str | None = None) -> bool:
         ModeratorPermissionChoices as Power,
     )
 
-    if not getattr(user, "is_authenticated", False) or walled_off(user, conversation):
-        return False
-    if user.is_superuser or conversation.creator_id == user.pk:
+    if site_admin(user):
         return True
     if conversation.conversation_type != ConversationTypeChoices.THREAD:
         # Owning the corpus or document a chat is about gives no say over it.
@@ -98,6 +123,16 @@ def conversations(rows, user):
     return rows.filter(allowed, fence).order_by("-created")
 
 
+def postable(rows, user):
+    """Whoever is signed in and can read a conversation writes in it, unless locked.
+
+    A queued job can write for someone whose account was deactivated meanwhile.
+    """
+    if not getattr(user, "is_active", False):
+        return rows.none()
+    return conversations(rows.filter(is_locked=False), user)
+
+
 def messages(rows, user):
     """A private chat never inherits READ from its document or corpus."""
     from django.db.models import Q
@@ -118,13 +153,52 @@ def messages(rows, user):
     return rows.filter(allowed, deleted_at__isnull=True).order_by("created")
 
 
+def moderators(rows, user):
+    """The owner of a corpus sees who moderates it. Others see their own appointment."""
+    from django.db.models import Q
+
+    if not getattr(user, "is_authenticated", False):
+        return rows.none()
+    return rows.filter(
+        Q(corpus__creator=user) | Q(user=user),
+        ethical_walls.scope_fence(user, corpus="corpus"),
+    )
+
+
+def moderation_actions(rows, user):
+    """Read by whoever moderates the conversation, for everything done in it.
+
+    Site administrators also read those whose conversation is gone.
+    """
+    from django.db.models import Q
+
+    from opencontractserver.conversations.models import (
+        ConversationTypeChoices,
+        CorpusModerator,
+    )
+
+    if not getattr(user, "is_authenticated", False):
+        return rows.none()
+    rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
+    if site_admin(user):
+        return rows
+    appointed = CorpusModerator.objects.filter(user=user).values("corpus_id")
+    return rows.filter(
+        Q(conversation__creator=user)
+        | Q(conversation__conversation_type=ConversationTypeChoices.THREAD)
+        & (
+            Q(conversation__chat_with_corpus__creator=user)
+            | Q(conversation__chat_with_document__creator=user)
+            | Q(conversation__chat_with_corpus__in=appointed)
+        )
+    )
+
+
 def moderation_history(rows, user):
     """The corpus history covers its threads, for every assigned moderator."""
     from django.db.models import Q
 
     from opencontractserver.conversations.models import ConversationTypeChoices
-
-    from .roles import site_admin
 
     rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
     if site_admin(user):
@@ -134,12 +208,3 @@ def moderation_history(rows, user):
         | Q(conversation__chat_with_corpus__moderators__user=user),
         conversation__conversation_type=ConversationTypeChoices.THREAD,
     ).distinct()
-
-
-def can_read_action(action, user):
-    """Individual actions use thread moderation rights. Orphans are admin-only."""
-    from .roles import site_admin
-
-    if action.conversation is None:
-        return site_admin(user)
-    return can_moderate(action.conversation, user)

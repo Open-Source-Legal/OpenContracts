@@ -112,7 +112,7 @@ optional `creator_slug`; see [Naming a Corpus](#naming-a-corpus).
 | `search_corpus` | Search passages and/or blocks (`granularity`), with a text fallback for passages |
 | `list_threads` | List discussion threads in a corpus |
 | `get_thread_messages` | Get messages in a thread (flat or hierarchical) |
-| `create_thread_message` | Post to a visible, unlocked thread; requires authentication, `corpus_slug`, `thread_id`, and `content`, with optional `parent_message_id` |
+| `create_thread_message` | Post to a visible, unlocked thread, up to 50,000 characters; requires authentication, `corpus_slug`, `thread_id`, and `content`, with optional `parent_message_id` |
 
 ### Corpus-Scoped Endpoint (`/mcp/corpus/{creator_slug}/{corpus_slug}/`)
 
@@ -130,7 +130,7 @@ When using a corpus-scoped endpoint, tools are simplified - no `corpus_slug` or 
 | `search_corpus` | Search passages and/or blocks (`query` required; same search options as the global tool) |
 | `list_threads` | List threads (no `corpus_slug` needed) |
 | `get_thread_messages` | Get messages (only `thread_id` needed) |
-| `create_thread_message` | Post to a visible, unlocked thread; requires authentication, `thread_id`, and `content`, with optional `parent_message_id` |
+| `create_thread_message` | Post to a visible, unlocked thread, up to 50,000 characters; requires authentication, `thread_id`, and `content`, with optional `parent_message_id` |
 
 The authoritative input schemas are
 [`server.py::get_tool_definitions` and `get_scoped_tool_definitions`](https://github.com/Open-Source-Legal/OpenContracts/blob/main/opencontractserver/mcp/server.py).

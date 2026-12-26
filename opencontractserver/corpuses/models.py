@@ -118,6 +118,22 @@ class TemporaryFileHandle(django.db.models.Model):
         blank=True, null=True, upload_to=calculate_temporary_filepath
     )
 
+    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
+        """Delete the stored file as well: nothing else refers to it."""
+        storage, name = self.file.storage, self.file.name
+
+        def delete_file() -> None:
+            try:
+                storage.delete(name)
+            except Exception:
+                logger.exception("Could not delete the uploaded file %s", name)
+
+        deleted = super().delete(*args, **kwargs)
+        if name:
+            # Not before the commit: a rollback brings the row back.
+            transaction.on_commit(delete_file)
+        return deleted
+
 
 # Create your models here.
 # A corpus's CAML article is its landing page, not content, so it must not be
@@ -1385,10 +1401,6 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             AnnotationLabel,
             LabelSet,
         )
-        from opencontractserver.types.enums import PermissionTypes
-        from opencontractserver.utils.permissioning import (
-            set_permissions_for_obj_to_user,
-        )
 
         if not label_data:
             return {}
@@ -1458,9 +1470,6 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                         read_only=bool(data.get("read_only", False)),
                     )
                     label_set.annotation_labels.add(label)
-                    set_permissions_for_obj_to_user(
-                        creator_id, label, [PermissionTypes.ALL], is_new=True
-                    )
                     existing_by_pair[pair] = label
                 labels_by_key[label_key] = label
 

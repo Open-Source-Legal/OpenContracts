@@ -412,7 +412,8 @@ mutation {
 
 **Effect**:
 - `is_locked` set to `True`
-- New messages blocked (checked in `createThreadMessage` mutation)
+- New messages and edits are refused, also from agents and open chat sockets
+  (`shared/services/authorization/discussions.py::postable`)
 - Existing messages remain visible
 - Can be unlocked later
 
@@ -501,8 +502,8 @@ mutation {
 - Message marked as deleted (`deleted_at` timestamp set)
 - Hidden from default queries (via `SoftDeleteManager`)
 - Can be restored later
-- Preserves the message, but writes no `ModerationAction`.
-  `ChatMessage.soft_delete_message`, which the agent moderation tools use, does
+- Writes a `ModerationAction` and notifies the author, unless authors delete
+  their own message
 
 ### 9. Deleting Threads
 
@@ -531,13 +532,17 @@ mutation {
 - Conversation and all messages hidden
 - Data preserved for audit trail
 - Can be restored
-- `deleteConversation` hides a thread too, but writes no `ModerationAction`
+- `deleteConversation` does the same without a reason. It writes no
+  `ModerationAction` when creators delete their own thread
 
 ### 10. Restoring Deleted Content
 
 - `restoreThread` brings back a thread. It takes the same power as deleting one.
-- `rollbackModerationAction` undoes a logged deletion of a thread or a message.
-- A message removed with `deleteMessage` has no log entry to roll back, and no
+- `rollbackModerationAction` undoes a logged deletion of a thread or a message, if
+  nothing has undone or repeated it since.
+- Whoever started a thread moderates it, but cannot bring back a message of their own
+  that someone else removed.
+- A message that its author deleted has no log entry to roll back, and no
   mutation restores it. `ChatMessage.restore_message` does.
 
 ## Permission Checking

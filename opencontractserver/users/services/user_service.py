@@ -23,11 +23,12 @@ centralization roadmap — see
 docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
-from typing import TYPE_CHECKING, Any, ClassVar, Optional, Union
+from typing import TYPE_CHECKING, Any, Optional, Union
 
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import Q, QuerySet
 
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
 
 if TYPE_CHECKING:
@@ -52,13 +53,6 @@ class UserService(BaseService):
     ``BaseService.filter_visible``.
     """
 
-    # Permission codenames that indicate > READ access
-    WRITE_PERMISSION_CODENAMES: ClassVar[list[str]] = [
-        "create_corpus",
-        "update_corpus",
-        "remove_corpus",
-    ]
-
     @classmethod
     def get_visible_users(
         cls,
@@ -82,9 +76,7 @@ class UserService(BaseService):
         """
         from opencontractserver.shared.services.authorization.discovery import profiles
 
-        qs = profiles(
-            requesting_user, corpus_id, include_self, cls.WRITE_PERMISSION_CODENAMES
-        )
+        qs = profiles(requesting_user, corpus_id, include_self)
 
         # Optimize query - only select needed fields for typical use cases
         qs = qs.only(
@@ -121,9 +113,7 @@ class UserService(BaseService):
             True if target_user is visible to requesting_user, False otherwise
         """
         # Users are named on almost every row, so one request asks this often.
-        answers = (
-            {} if request is None else vars(request).setdefault("_user_visibility", {})
-        )
+        answers = request_memo(request, "visible users")
         key = (getattr(requesting_user, "pk", None), target_user_id)
         if key not in answers:
             answers[key] = (

@@ -10,6 +10,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     can_extend_labels,
     has_labels_of_its_own,
 )
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import LabelType
 
@@ -36,7 +37,7 @@ class CorpusLabelService(BaseService):
         if needed - set(known):
             # Worker uploads run as the creator of the corpus. An ethical wall stops
             # that person, not the upload, as long as no other corpus is affected.
-            if user.pk != corpus.creator_id or not has_labels_of_its_own(corpus):
+            if not is_creator(user, corpus) or not has_labels_of_its_own(corpus):
                 cls.require_right_to_add(user, corpus, needed)
             # This locks the label set, so other uploads wait for this one.
             corpus.ensure_labels_and_labelset(

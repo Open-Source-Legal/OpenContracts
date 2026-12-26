@@ -2526,10 +2526,10 @@ class PydanticAIDocumentAgent(PydanticAICoreAgent):
             "get_document_summary_diff",
             "get_document_summary_versions",
         ]
-        _write_tool_names = [
-            "update_document_description",
-            "update_document_summary",
-        ]
+        _write_tool_names = ["update_document_description"]
+        if _corpus_id is not None:
+            # Each corpus keeps its own summary of a document.
+            _write_tool_names.append("update_document_summary")
         # Anonymous users (user_id is None) get read-only tools only
         _auto_tool_names = (
             _read_tool_names + _write_tool_names

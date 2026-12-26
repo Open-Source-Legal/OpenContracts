@@ -42,33 +42,16 @@ else:
 
 logger = logging.getLogger(__name__)
 
-# Sentinel cached when ``User.get_anonymous()`` raises, so subsequent calls in
-# the same request short-circuit instead of retrying the failing lookup N times.
-_ANON_USER_LOOKUP_FAILED: int = -1
-
 
 def get_anonymous_user_id(info: Any) -> int | None:
-    """Return the anonymous-user pk, cached on the request."""
-    cached = getattr(info.context, "_anon_user_id", None)
-    if cached == _ANON_USER_LOOKUP_FAILED:
-        return None
-    if cached is not None:
-        return cached
-    try:
-        anon_id = User.get_anonymous().id  # type: ignore[attr-defined]
-    except Exception:
+    """The account of visitors. One lookup a request, also when there is none."""
+    memo = request_memo(info.context, "account of visitors")
+    if "id" not in memo:
         try:
-            info.context._anon_user_id = _ANON_USER_LOOKUP_FAILED
-        except AttributeError:
-            # Frozen/immutable context (some tests) — skip the memo.
-            pass
-        return None
-    try:
-        info.context._anon_user_id = anon_id
-    except AttributeError:
-        # Frozen/immutable context (some tests) — skip the memo.
-        pass
-    return anon_id
+            memo["id"] = User.get_anonymous().id  # type: ignore[attr-defined]
+        except Exception:
+            memo["id"] = None
+    return memo["id"]
 
 
 def get_permissions_for_user_on_model_in_app(
@@ -86,26 +69,13 @@ def get_permissions_for_user_on_model_in_app(
     }
 
 
-def _permission_annotations(info: Any) -> dict[str, Any]:
-    """The per-request actor/model permission-metadata cache."""
-    annotations = getattr(info.context, "permission_annotations", None)
-    if annotations is None:
-        annotations = {}
-        try:
-            info.context.permission_annotations = annotations
-        except AttributeError:
-            # Frozen/immutable context — fall back to an uncached dict.
-            pass
-    return annotations
-
-
 def _annotations_for_model(info: Any, instance: Any) -> dict[str, Any]:
     """Memoise actor/model metadata using the shared grant-snapshot lifetime."""
     model_name = instance._meta.model_name
     app_label = instance._meta.app_label
     user = getattr(info.context, "user", None)
     key = f"{app_label}.{model_name}:{getattr(user, 'id', None)}"
-    annotations = _permission_annotations(info)
+    annotations = request_memo(info.context, "permissions on models")
     connection = transaction.get_connection(instance._state.db)
     cached = annotations.get(key)
     if cached is None or not cached[0].valid(connection):
@@ -198,11 +168,19 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
             if rights.permits(action)
         ]
 
-    if model_name == "documentrelationship":
-        # The answer of a mutation. Lists bring the flags above.
+    from opencontractserver.shared.services.authorization.policies import POLICIES
+
+    policy = POLICIES.get(instance._meta.label_lower)
+    if (
+        policy is not None
+        and not policy.grants
+        and hasattr(type(instance).objects, "user_can")
+    ):
         from opencontractserver.shared.services.authorization.actions import CRUD, VERBS
         from opencontractserver.shared.services.base import BaseService
 
+        # Nothing is stored for it, so ask the rule: a note, or the document
+        # relationship that a mutation returns. Lists of those bring the flags above.
         return [
             f"{VERBS[action]}_{model_name}"
             for action in CRUD

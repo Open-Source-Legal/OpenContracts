@@ -8,7 +8,7 @@ from django.db.models.sql import Query
 from django.db.models.sql.where import WhereNode
 from django.utils import timezone
 from tree_queries.compiler import TreeColumn
-from tree_queries.query import TreeQuerySet
+from tree_queries.query import TreeQuery, TreeQuerySet
 
 from opencontractserver.constants.annotations import (
     ANNOTATION_COUNT_CACHE_PREFIX,
@@ -184,7 +184,7 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
         return self.filter(creator=creator)
 
     def visible_to_user(self, user: Any) -> "PermissionedTreeQuerySet":
-        """Apply the access policy before adding the tree traversal columns."""
+        """Apply the access policy. Rows without the tree walk stay without it."""
         from opencontractserver.shared.services.authorization.policies import visible
 
         queryset = visible(self, user)
@@ -195,7 +195,7 @@ class PermissionedTreeQuerySet(UserCanMixin, TreeQuerySet):
                 "user_lock",
             )
 
-        return queryset.with_tree_fields()
+        return queryset.with_tree_fields(isinstance(self.query, TreeQuery))
 
     def resolve_expression(self, *args: Any, **kwargs: Any) -> Any:
         """

@@ -69,9 +69,6 @@ def load_or_create_labels(
             label_serializer = AnnotationLabelSerializer(data=label_data_copy)
             label_serializer.is_valid(raise_exception=True)
             label_obj = label_serializer.save()
-            set_permissions_for_obj_to_user(
-                user_id, label_obj, [PermissionTypes.ALL], is_new=True
-            )
 
             if labelset_obj:
                 labelset_obj.annotation_labels.add(label_obj)
@@ -180,17 +177,6 @@ def import_annotations(
 
     if instances:
         Annotation.objects.bulk_create(instances)
-        # NB: We deliberately do NOT call set_permissions_for_obj_to_user on
-        # individual annotations. The annotation visibility/permission model
-        # is derived from doc + corpus (+ structural flag, creator,
-        # analysis/extract privacy) — see:
-        #   * shared/services/authorization/annotations.py
-        #   * AnnotationService._compute_effective_permissions
-        # None of those consult AnnotationUserObjectPermission rows, so
-        # writing ~14 DB ops per annotation here is dead work. Locked in
-        # by ``test_no_per_annotation_guardian_rows_are_required`` in
-        # ``test_import_utils.py`` — that test deletes any pre-existing
-        # rows and re-asserts visibility outcomes are unchanged.
         for instance, old_id in zip(instances, parallel_old_ids):
             if old_id is not None:
                 old_id_to_new_pk[old_id] = instance.pk
@@ -337,9 +323,6 @@ def import_relationships(
             corpus=corpus_obj,
             creator_id=user_id,
             structural=structural,
-        )
-        set_permissions_for_obj_to_user(
-            user_id, new_relationship, [PermissionTypes.ALL], is_new=True
         )
 
         # Map source annotations
@@ -693,15 +676,12 @@ def import_doc_annotations(
     for doc_label_name in doc_data.get("doc_labels", []):
         label_obj = doc_label_lookup.get(doc_label_name)
         if label_obj:
-            annot_obj = Annotation.objects.create(
+            Annotation.objects.create(
                 annotation_label=label_obj,
                 annotation_type=DOC_TYPE_LABEL,
                 document=corpus_doc,
                 corpus=corpus_obj,
                 creator_id=user_id,
-            )
-            set_permissions_for_obj_to_user(
-                user_id, annot_obj, [PermissionTypes.ALL], is_new=True
             )
             doc_labels_created += 1
 

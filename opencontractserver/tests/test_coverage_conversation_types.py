@@ -217,7 +217,7 @@ class MentionResolutionEdgeCaseTests(TestCase):
 
     def test_annotation_mention_missing_id_is_skipped(self):
         # extract_mentions never emits an annotation mention without an id
-        # (``_classify_url`` only builds one when ``_decode_annotation_id``
+        # (``_classify_url`` only builds one when ``primary_key``
         # succeeds), so this guard is only reachable via a directly
         # constructed ExtractedMention.
         mentions = ct.resolve_mentions_for_user(

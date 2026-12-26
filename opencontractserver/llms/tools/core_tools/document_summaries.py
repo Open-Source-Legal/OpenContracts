@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from ._helpers import _db_sync_to_async
+from ._helpers import _db_sync_to_async, require_user
 
 
 def get_document_summary(
@@ -218,46 +218,28 @@ def update_document_summary(
 
     Raises
     ------
+    PermissionError
+        If ``author_id`` names no user.
     ValueError
-        If document/corpus doesn't exist or neither author nor author_id provided.
+        If there is no author, or the author may not write this summary. The rule is
+        ``authorization/corpuses.py::document_record_error``.
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
+    from opencontractserver.documents.services import DocumentSummaryService
 
     if author is None and author_id is None:
         raise ValueError("Provide either author or author_id.")
+    if author is None:
+        author = require_user(author_id, "update_document_summary")
 
-    try:
-        doc = Document.objects.get(pk=document_id)
-    except Document.DoesNotExist as exc:
-        raise ValueError(f"Document with id={document_id} does not exist.") from exc
+    result = DocumentSummaryService.revise(author, document_id, corpus_id, new_content)
+    if result.value is None:
+        raise ValueError(f"Summary update failed: {result.error}")
 
-    try:
-        corpus = Corpus.objects.get(pk=corpus_id)
-    except Corpus.DoesNotExist as exc:
-        raise ValueError(f"Corpus with id={corpus_id} does not exist.") from exc
-
-    # Use the model's update_summary method. The early guard above ensures at
-    # least one of `author` / `author_id` is set, so the narrowed value is
-    # never None here.
-    summary_author = author if author is not None else author_id
-    assert summary_author is not None
-    revision = doc.update_summary(
-        new_content=new_content, author=summary_author, corpus=corpus
-    )
-
-    if revision is None:
-        # No change was made
-        latest_version = (
-            doc.summary_revisions.filter(corpus_id=corpus_id)
-            .order_by("-version")
-            .values_list("version", flat=True)
-            .first()
-        ) or 0
-
+    change, revision = result.value, result.value.revision
+    if revision is None or not change.created:
         return {
             "created": False,
-            "version": latest_version,
+            "version": change.version,
             "message": "No change in content",
         }
 

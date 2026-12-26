@@ -41,23 +41,10 @@ User = get_user_model()
 
 
 class _Ctx:
-    """Minimal request-like context for the graphene test client.
+    """Minimal request-like context for the test client."""
 
-    Production requests carry a ``permission_annotations`` dict populated
-    on first use (see ``config/graphql/core/permissions.py``).
-    The mixin's ``resolve_object_shared_with`` references that attribute
-    in a ``logger.info`` call *before* its try/except, so omitting it
-    blows the resolver up. We provide an empty dict here so resolvers
-    behave as if the corpus simply has no shared-with entries — which is
-    sufficient for this suite, since we assert on the *shape* of the
-    response, not on a populated share list.
-    """
-
-    def __init__(self, user, permission_annotations=None):
+    def __init__(self, user):
         self.user = user
-        self.permission_annotations = (
-            permission_annotations if permission_annotations is not None else {}
-        )
 
 
 # All PII-bearing fields on ``UserType``. Reused for both the self-view

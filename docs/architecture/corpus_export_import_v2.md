@@ -265,6 +265,9 @@ import_corpus_v2.delay(
 )
 ```
 
+The task deletes `temp_file`, row and file, once the import has ended, also when it failed
+(`opencontractserver/utils/celery_tasks.py::discards_archive`).
+
 ## Testing
 
 V2 export/import has a dedicated test suite in `opencontractserver/tests/test_corpus_export_import_v2.py`. Additional typing-focused tests live alongside it (e.g. `test_export_tasks_typing_fixes.py`, `test_import_tasks_v2_typing_coverage.py`). When extending the format, prefer adding round-trip integration tests that verify both write-side correctness (TypedDict shape, dedup) and read-side correctness (ID remapping, hierarchy reconstruction).

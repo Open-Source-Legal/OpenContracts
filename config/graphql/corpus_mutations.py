@@ -521,9 +521,9 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
         return payload_cls(ok=False, message="Corpus not found")
 
     # IDOR protection: same response for missing pk, hidden pk, and
-    # caller-is-not-creator.
+    # a caller who may not do this.
     corpus = get_for_user_or_none(Corpus, corpus_pk, user)
-    if corpus is None or not is_creator(user, corpus):
+    if corpus is None or not CorpusService.creator_may_change(user, corpus):
         return payload_cls(ok=False, message="Corpus not found")
 
     # Validate the new embedder exists in the registry and is an embedder

@@ -93,7 +93,6 @@ from opencontractserver.utils.compact_pawls import expand_pawls_pages
 from opencontractserver.utils.etl import build_document_export, pawls_bbox_to_funsd_box
 from opencontractserver.utils.files import split_pdf_into_images
 from opencontractserver.utils.importing import import_annotations, import_relationships
-from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 from opencontractserver.utils.text import truncate
 
 logger = get_task_logger(__name__)
@@ -712,7 +711,7 @@ def convert_document_to_pdf(self, user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "error": "Invalid user for conversion",
         }
-    if not BaseService.user_has(document, user_obj, PermissionTypes.READ):
+    if BaseService.require_permission(document, user_obj, PermissionTypes.READ):
         logger.error(
             f"[SECURITY] [convert_document_to_pdf] user_id={user_id} lacks READ "
             f"permission on doc_id={doc_id}; refusing to convert."
@@ -849,7 +848,7 @@ def ingest_doc(self, user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "error": "Invalid user for ingest",
         }
-    if not BaseService.user_has(document, user_obj, PermissionTypes.READ):
+    if BaseService.require_permission(document, user_obj, PermissionTypes.READ):
         logger.error(
             f"[SECURITY] [ingest_doc] user_id={user_id} lacks READ "
             f"permission on doc_id={doc_id}; refusing to process. "
@@ -1455,7 +1454,7 @@ def retry_document_processing(user_id: int, doc_id: int) -> dict[str, Any]:
             "doc_id": doc_id,
             "message": "Document not found",
         }
-    if not BaseService.user_has(document_obj, user_obj, PermissionTypes.UPDATE):
+    if BaseService.require_permission(document_obj, user_obj, PermissionTypes.UPDATE):
         logger.error(
             f"[SECURITY] [retry_document_processing] user_id={user_id} "
             f"lacks UPDATE permission on doc_id={doc_id}; refusing to retry."
@@ -1948,15 +1947,12 @@ def _remap_one_pending_row(
         for name in doc_label_names:
             label_obj = doc_label_lookup.get(name)
             if label_obj:
-                annot_obj = Annotation.objects.create(
+                Annotation.objects.create(
                     annotation_label=label_obj,
                     annotation_type=DOC_TYPE_LABEL,
                     document=doc,
                     corpus=corpus,
                     creator_id=user_id,
-                )
-                set_permissions_for_obj_to_user(
-                    user_id, annot_obj, [PermissionTypes.ALL], is_new=True
                 )
                 doc_labels_created += 1
             else:

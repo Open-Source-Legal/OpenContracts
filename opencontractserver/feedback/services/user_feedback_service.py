@@ -131,11 +131,13 @@ class UserFeedbackService(BaseService):
         from opencontractserver.feedback.models import UserFeedback
 
         try:
-            annotation = Annotation.objects.visible_to_user(user).get(pk=annotation_pk)
+            annotation = cls.filter_visible(Annotation, user).get(pk=annotation_pk)
         except Annotation.DoesNotExist:
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
-        if not annotation.user_can(user, PermissionTypes.COMMENT, request=request):
+        if cls.require_permission(
+            annotation, user, PermissionTypes.COMMENT, request=request
+        ):
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
         # A second click waits for the first one here, and then finds its row.
@@ -152,10 +154,6 @@ class UserFeedbackService(BaseService):
         user_feedback.comment = comment or user_feedback.comment
         user_feedback.save()
 
-        # ``is_new=created`` so an existing UserFeedback row still flows
-        # through the ``remove_perm`` sweep that clears stale object-permission rows
-        # from any prior CRUD → READ-only downgrade. Only fresh-creation
-        # paths get the 7-DB-op skip.
         set_permissions_for_obj_to_user(
             user,
             user_feedback,

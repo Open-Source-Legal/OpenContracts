@@ -14,7 +14,12 @@ from opencontractserver.agents.models import AgentActionResult, AgentConfigurati
 from opencontractserver.agents.services import AgentConfigurationService
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
-from opencontractserver.conversations.models import ChatMessage, Conversation
+from opencontractserver.constants.tools import MODERATION_TOOL_ACTIONS
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    CorpusModerator,
+)
 from opencontractserver.corpuses.models import (
     Corpus,
     CorpusAction,
@@ -379,6 +384,41 @@ class ToolTargetTests(TransactionTestCase):
         own = RunScope(self.corpus.pk, self.user.pk, self.user.pk, self.thread.pk)
         with self.assertRaisesRegex(PermissionError, "deleted"):
             self.call("get_thread_messages", self.user, arguments, scope=own)
+
+    def test_a_refused_moderator_learns_nothing_about_the_thread(self):
+        message = ChatMessage.objects.create(
+            conversation=self.thread, creator=self.user, msg_type="HUMAN", content="x"
+        )
+        stranger = User.objects.create_user(username="stranger")
+        # They chat about a corpus of their own, and name a thread that is elsewhere.
+        chat = {"corpus": Corpus.objects.create(title="Own", creator=stranger)}
+
+        def answer(name, pk):
+            parameter = "message_id" if name == "delete_message" else "thread_id"
+            arguments = {parameter: pk, "reason": "Off topic"}
+            with self.assertRaises(PermissionError) as refused:
+                self.call(name, stranger, arguments, **chat)
+            return str(refused.exception)
+
+        for state in (True, False):
+            Conversation.objects.filter(pk=self.thread.pk).update(
+                is_locked=state, is_pinned=state
+            )
+            for name in MODERATION_TOOL_ACTIONS:
+                row = message if name == "delete_message" else self.thread
+                with self.subTest(tool=name, state=state):
+                    self.assertEqual(answer(name, row.pk), answer(name, 999_999))
+        # Someone may hold the power for one action and not for another.
+        CorpusModerator.objects.create(
+            corpus=self.corpus,
+            user=stranger,
+            permissions=["lock_threads"],
+            creator=self.user,
+        )
+        arguments = {"thread_id": self.thread.pk, "reason": "Off topic"}
+        locked = self.call("lock_thread", stranger, arguments, **chat)
+        self.assertTrue(locked["success"])
+        answer("pin_thread", self.thread.pk)
 
     def test_document_agent_writes_with_both_permissions(self):
         writer = User.objects.create_user(username="document-owner")

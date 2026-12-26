@@ -22,8 +22,10 @@ never inline `visible_to_user`, `user_can`, or
 
 **Scope.** The system check and its pytest twin scan `config/graphql/`, including
 subpackages. `opencontractserver/tests/architecture/test_authorization_consumers.py`
-applies the same rule to MCP, LLM tools, vector stores, REST views, socket consumers,
-tasks and `utils/`.
+applies the same rule to the sockets and to everything in `opencontractserver/`, services
+included. Only `shared/`, where the answer comes from, the models, the admin site and
+management commands are left out. A service writes `cls.filter_visible(Model, user)`,
+not `Model.objects.visible_to_user(user)`.
 
 **Why.** Phase 6 of the Service Layer Centralization initiative (issue
 #1720). The forbidden identifiers are Tier-0 authorization primitives;
@@ -149,8 +151,8 @@ Data Model, on any importer that is not listed.
 
 **Rule.** `visible_to_user` and `user_can` hold no rules. They ask
 `opencontractserver/shared/services/authorization/policies.py`, which has one entry for
-each model with a rule of its own. Only the shared base classes may define the two
-methods.
+each model that answers for access. A model without an entry is refused. Only the shared
+base classes may define the two methods.
 
 **Why.** A list and a check that are written separately drift apart: a folder was
 listed for its creator after they lost the corpus, and an agent was offered to people
@@ -192,22 +194,40 @@ The rules are `retrieval.py` and `discussions.py` in
 
 **How to fix a violation.** Change the rule there if the rule is wrong. Otherwise filter the queryset the store already has.
 
-### Requests do not fetch a row by its creator or by its id alone (tests only)
+### Nobody fetches a row by its creator, id or slug alone (tests only)
 
 `Model.objects.get(pk=pk, creator=user)` skips UPDATE grants and ethical walls.
 `Model.objects.get(pk=pk)` leaves the check to whoever edits the function next.
-Scanned: `config/graphql/`, `config/websocket/`, MCP and REST views
-(`architecture_audit.py::iter_request_modules`, `lookups_without_policy`).
+
+**Scope.** Everything in `config/graphql/`, `config/websocket/`, MCP and REST views. In
+tasks, agent tools and `utils/`, the functions that take a user (`user`, `user_id`,
+`creator_id`, …), because ids that jobs hand to each other are nobody's request.
+Services are left out: checking a row they have looked up is their work.
 
 Use `BaseService.get_or_none`, `roles.py::owned_rows` for what stays with the
-author, or a named policy. The few lookups that are checked in the lines that
-follow are counted in `CHECKED_AFTER_LOOKUP`
-(`opencontractserver/tests/architecture/test_authorization_consumers.py`). That
-list only shrinks.
+author, or a named policy. `CHECKED_AFTER_LOOKUP` and `CHECKED_FOR_THE_USER`
+(`opencontractserver/tests/architecture/test_authorization_consumers.py`) name the
+functions whose lookups are checked elsewhere, and say where. Those lists only shrink.
 
-The scan covers fetches of one row by keyword (`get`, `filter(...).first()`) and
-any filter on `creator`. It does not follow variables, so
-`rows = Model.objects.all(); rows.get(pk=pk)` passes.
+The scan is `architecture_audit.py::lookups_without_policy`. These pass, so look at them
+in review:
+
+- an id next to another filter, as in `get(pk=pk, corpus=corpus)`,
+- a variable, as in `rows = Model.objects.all(); rows.get(pk=pk)`,
+- a queryset handed to a function, which may be the one that checks it,
+- `filter(creator__in=users)`,
+- an agent tool that forgets to take a user. `_check_target_permissions` asks for its
+  ids by parameter name, and
+  `opencontractserver/tests/permissioning/test_tool_target_ids.py` lists the parameters
+  it does not know.
+
+### One function says who administers the installation (tests only)
+
+Code that decides about access asks
+`opencontractserver/shared/services/authorization/roles.py::site_admin`. It does not read
+`is_superuser`, on a user or in a query, so that the role can later be held in another way.
+`READS_THE_FLAG` in `opencontractserver/tests/architecture/test_authorization_consumers.py`
+lists the modules that hand out the role or pick an account for seeds.
 
 ### Also enforced (tests only)
 
@@ -218,6 +238,8 @@ Each of these files in `opencontractserver/tests/architecture/` explains its rul
 - `test_frontend_graphql_documents.py`: every GraphQL query of the frontend is valid.
 - `test_graphql_dependencies.py`: the old GraphQL libraries do not come back.
 - `test_permission_docs.py`: links and code pointers in the permission docs lead somewhere.
+- `test_request_memos.py`: what access checks remember for a request is kept in
+  `opencontractserver/shared/request_memo.py`, and every GraphQL mutation forgets it.
 
 ### No table has the same index twice (tests only)
 

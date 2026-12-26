@@ -2,7 +2,8 @@
 
 This guide states the rules that apply today. The code that decides is
 [`authorization/policies.py`](../../opencontractserver/shared/services/authorization/policies.py):
-one entry for each model with a rule of its own, in words and in code.
+one entry for each model that answers for access, in words and in code. A model without
+one is refused with an error.
 
 ## The rules in short
 
@@ -15,7 +16,10 @@ one entry for each model with a rule of its own, in words and in code.
    [READ on the document itself](#read-on-the-document-itself).
 3. **Writing takes the right on everything involved.** For an annotation that is the
    document and the corpus. Reading a document through its corpus never gives a right
-   to change it.
+   to change it. **Nobody changes what they cannot read**: whoever loses the corpus can
+   no longer change or delete what they made in it, and a grant without READ does
+   nothing. People keep their own notes, chats and feedback on what they lost, and can
+   still change those.
 4. **Some results are private to the analysis or extract that made them.** See
    [Private results](#private-results).
 5. **Structure found by a parser is read-only**, except for superusers.
@@ -79,7 +83,7 @@ through a corpus does not count. It is needed for
 - citations (`CorpusReference`), because they give away that their target exists,
 - threads about the document,
 - cells of an extract, and results looked up through an analysis,
-- creating annotations, commenting, and changing metadata,
+- creating annotations, commenting, and changing metadata or the summary,
 - choosing inputs for an extract or a corpus action,
 - restoring the document from the trash, and
 - opening an agent on the document.
@@ -117,6 +121,9 @@ added it is recorded on its path.
 on the corpus and READ on the document itself. The trash lists only documents with READ
 of their own, and emptying it leaves the others (`corpuses/services/lifecycle.py`).
 Superusers need the same rights.
+
+**Posters** are read with their corpus, whatever their public flag says. Whoever made one
+changes it, while they can read the corpus.
 
 **Folders** have no rights of their own. READ on the corpus shows them, UPDATE creates,
 renames and moves them, and DELETE deletes them, because that can trash what is inside.
@@ -233,14 +240,20 @@ set and row that carries it
 - The traceback and import log of an analysis are for whoever ran it and for site
   administrators. A callback token works once, for the submitted documents only.
 
-**Metadata** of a document belongs to the corpus and is read with it. Changing it takes
-READ on the document itself and UPDATE (or DELETE) on the corpus
-(`MetadataService.check_metadata_mutation_permission`).
+**Schemas.** An extraction schema (`Fieldset`) and its columns have rights of their own,
+and the schema supplies its columns. A column changes with its schema. A metadata schema
+belongs to a corpus: whoever can read the corpus reads its fields, and UPDATE or DELETE on
+the corpus changes them, whoever created them (`sources.py::can_change_column`).
+
+**Metadata and the summary** of a document belong to the corpus and are read with it.
+Changing them takes READ on the document itself and UPDATE (or DELETE) on the corpus,
+through GraphQL and through an agent (`corpuses.py::document_record_error`). Who wrote
+the earlier versions of a summary makes no difference. Each version names its author.
 
 **Corpus actions.** Reading one takes rights of its own and READ on the corpus. Creating
 one takes READ and CRUD on the corpus, and for all corpuses also a superuser. Its
-creator can change it while they have READ and UPDATE on the corpus. The execution log
-can be shared row by row. Agents that corpus actions start run without anyone to approve
+creator can change it while they have READ and UPDATE on the corpus. An entry of the
+execution log has rights of its own too, and also needs READ on the corpus. Agents that corpus actions start run without anyone to approve
 their steps and are held to their corpus, see [unattended
 runs](../architecture/llms/README.md#unattended-runs).
 
@@ -254,20 +267,32 @@ runs](../architecture/llms/README.md#unattended-runs).
 | Read | creator, grants; the public flag opens it to everyone signed in | also whoever can read the corpus **and** the document itself, as far as it is about them |
 | Write in it | whoever is signed in and can read it, unless it is locked | the same |
 
-Sharing a chat therefore lets people write in it. Owning the corpus does not open other
-people's chats. A message can be read with its conversation, by its author, and by a
+Sharing a chat therefore lets people write in it. `discussions.py::postable` is that rule.
+GraphQL and MCP write through `ConversationService.post_message` and `edit_message`, which
+also hold the length limit, link mentions and call mentioned agents. An agent writes for
+the user who called it, and only where that user could at the start of the turn. Owning the
+corpus does not open other people's chats. A message can be read with its conversation, by its author, and by a
 grant on it. Whoever can read a message may save a copy to their own workspace. Starting a
 thread takes READ on what it is about.
 
 Editing a message takes READ on the conversation, and CRUD on the message or owning the
-conversation or, for a thread, its corpus or document. Moderators cannot edit messages.
+conversation or, for a thread, its corpus or document. Moderators cannot edit messages, and
+nobody edits the answer of an agent.
 
 **Moderating a thread** is for superusers, its creator, the owner of its corpus or
 document, and a `CorpusModerator` with the power for that action (`lock_threads`,
 `pin_threads`, `delete_threads`, `delete_messages`). UPDATE on the corpus is not enough.
 Moderating is not a way to read: a moderator without READ gets the outcome only.
+Whoever deletes someone else's thread or message leaves a `ModerationAction`, whichever
+mutation or tool they use, and its author is notified. An author who takes back their own
+with `deleteConversation` or `deleteMessage` leaves none (`ConversationService.delete`).
+Undoing an action takes the power to do the opposite, and it must be the latest of its kind
+on that thread or message (`ConversationService.roll_back`). Having started the thread is
+not enough to bring back a message of your own that someone else removed.
 Replies are announced to participants who can read the thread at that moment. The
-moderation history of a corpus is for its owner, its moderators and superusers.
+moderation history of a corpus is for its owner, its moderators (with or without powers)
+and superusers. Who
+moderates a corpus is known to its owner and to each moderator for themselves.
 
 **Voting** takes READ, and nobody votes on their own work. Visitors can vote on public
 corpuses, once per session (`corpuses/services/votes.py`).
@@ -286,8 +311,9 @@ object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
   grant of their own to change it. Deactivated accounts are never shown.
 - The author of something is always shown, by slug. Real name, username and email are for
   the person alone.
-- A badge is visible with the profile of its holder. A badge for a corpus also takes
-  READ on that corpus.
+- An award is visible with the profile of its holder, and so is a reputation score. One
+  for a corpus also takes READ on that corpus, and so does the badge itself, even a
+  public one.
 - Notifications are for their recipient, assignments for the people involved.
 - Exports belong to their creator and can be shared. Imports cannot be shared.
 
@@ -312,8 +338,10 @@ when the socket opens and with every message, when its tools are chosen
 (`llms/tools/pydantic_ai_tools.py::_check_user_permissions`). Tools that write need CRUD
 on the agent's document, or on its corpus if it has no document, and on every corpus,
 document, annotation and note they name. What the agent of a document adds to the corpus
-also takes UPDATE there. Moving, renaming and trashing documents follow the rules for
-[changing a corpus](#changing-a-corpus). Tools that need approval are left out for
+also takes UPDATE there. Writing a summary and moving, renaming or trashing a document
+change the corpus alone. Those tools take READ on the document and, on the corpus, what
+`constants/tools.py::CORPUS_ENTRY_RIGHTS` names: DELETE to trash, UPDATE for the rest. They
+then follow the rules for [changing a corpus](#changing-a-corpus). Tools that need approval are left out for
 everyone when the corpus or document is public. In a tool, permission errors stop the
 run; other errors go back to the model as text. Tools check rights with
 `BaseService.user_has` or `get_or_none`, inside `database_sync_to_async`.
@@ -366,17 +394,22 @@ people, and `tests/architecture/test_retrieval_scope.py` keeps rules out of the 
 | Thread | it is public, or the corpus and document it is about are |
 | Analysis | it and its corpus are public |
 | Chat, extract, research report | never |
+| Totals of the installation (`systemStats`) | always, on purpose. They count users, documents, corpuses, conversations and annotations, private ones too, for the landing page. They name nothing |
 
 ## Administrators
 
 In the app a superuser opens corpuses, documents, conversations, extracts and profiles
 like everyone else: as creator, by grant, or because they are public. In addition they
 
-- change structural annotations and relationships,
+- change structural annotations and relationships that they can read,
 - moderate every conversation and edit messages in it, private chats included,
 - run analyzers on any corpus they can read, and change any poster in it,
 - manage the installation: pipeline settings, badges, categories, global agents, public
   analyses, worker uploads, automation credentials and assignments.
+
+Code that decides about access asks `shared/services/authorization/roles.py::site_admin`
+and does not read `is_superuser` itself. The frontend still shows the admin pages by
+`me.isSuperuser`, so another way to hold the role needs a field there too.
 
 **The ingestion lists show them the title, owner and email address of every document**,
 import and bulk upload (`documents/services/ingestion_admin.py`). For a matter that a
@@ -384,7 +417,7 @@ wall keeps them from, the row and its status stay, and its names and error text 
 out.
 
 To inspect or repair someone's data, use the Django admin site, which applies no rules.
-To purge a document in the app, first grant yourself DELETE on its corpus.
+To purge a document in the app, first grant yourself READ and DELETE on its corpus.
 
 ## Where to change a permission
 
@@ -400,10 +433,10 @@ same answer for a missing object and a forbidden one. The rules are in the
 | Creator, grants, public flag | `standard.py` |
 | Documents in a corpus, publishing, replacing | `corpuses.py` |
 | Annotations, relationships between them, notes, feedback, comments | `annotations.py` |
-| Analyses, extracts, their results, metadata | `sources.py` |
+| Analyses, extracts, their results, schemas, metadata | `sources.py` |
 | Relationships between documents, citations | `links.py` |
 | Conversations, messages, moderation | `discussions.py` |
-| Profiles, agents, folders, reports, notifications | `discovery.py` |
+| Profiles, agents, folders, posters, reports, notifications | `discovery.py` |
 | Label sets: the set of a corpus, and what a public corpus shows | `labels.py` |
 | What a search may return | `retrieval.py` |
 | What can be mentioned | `mentions.py` |
@@ -422,7 +455,8 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    (`BaseOCModel` has it). That gives it creator and public flag. Grants also need the
    two tables next to the model, as in `CorpusUserObjectPermission` and
    `CorpusGroupObjectPermission`. Without them a grant has no effect.
-2. If that is not the rule, add an entry to `POLICIES`. Do not override
+2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule, and
+   `grants=False` if grants on the row itself give nothing. Do not override
    `visible_to_user` or `user_can`; `tests/architecture/test_policy_ownership.py` fails
    if you do.
 3. Add a row to `build_rows` in `tests/permissioning/test_policies.py`. It checks that
@@ -436,6 +470,9 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
 Write grants with `utils/permissioning.py::set_permissions_for_obj_to_user`. It
 **replaces** the grants of that user on that object, in one transaction, and discards
 what has been remembered. The admin forms and changes to group membership do the same.
+For a model whose rule reads no grants, such as an annotation or a label, it writes
+nothing (`policies.py::takes_grants`). `python manage.py remove_unread_grants` deletes
+what earlier versions wrote there.
 Make direct writes to the grant tables inside
 `shared/grant_cache.py::permission_grant_change`, with `groups=True` for a group grant.
 After changing the creator or the public flag of a loaded row, load it again before you

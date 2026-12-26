@@ -1627,7 +1627,7 @@ dangerous_tool = CoreTool.from_function(
 |------|------|---------|-------------|
 | `requires_corpus` | `bool` | `False` | Tool requires a corpus context to function. Automatically filtered when `corpus=None`. |
 | `requires_approval` | `bool` | `False` | Tool execution pauses for human approval before running. See "Tool Approval & Human-in-the-Loop" section. |
-| `requires_write_permission` | `bool` | `False` | Tool performs write operations (create, update, delete). Filtered if user lacks WRITE permission on the corpus. |
+| `requires_write_permission` | `bool` | `False` | Tool performs write operations (create, update, delete). Filtered if the user lacks the right to write (`agent_factory.py::_usable_tools`). |
 
 ### Permission Filtering Flow
 
@@ -1655,7 +1655,7 @@ if not document.user_can(user, "READ"):
 
 **Location**: [`opencontractserver/llms/agents/agent_factory.py`](../../../opencontractserver/llms/agents/agent_factory.py)
 
-When creating an agent, the `_user_has_write_permission()` helper (line ~29) checks `PermissionTypes.CRUD` on the resource. The filtering logic is inline in `create_document_agent()` and `create_corpus_agent()` — tools with `requires_write_permission=True` are skipped when the user lacks CRUD permission, and tools with `requires_corpus=True` are skipped when `corpus=None`. Tools with `requires_approval=True` are also stripped in public (unauthenticated) contexts.
+`_usable_tools()` leaves out the configured tools that this person cannot use. Tools with `requires_write_permission=True` need `CRUD` on the agent's document (or on its corpus, if it has no document). Those that change only a document's entry in a corpus need the right in `constants/tools.py::CORPUS_ENTRY_RIGHTS` on the corpus instead. Tools with `requires_corpus=True` are left out when `corpus=None`, and tools with `requires_approval=True` when the corpus or document is public.
 
 **Purpose**: Prevent the agent from even seeing tools it shouldn't be allowed to use, reducing attack surface.
 
@@ -1665,10 +1665,10 @@ When creating an agent, the `_user_has_write_permission()` helper (line ~29) che
 
 Even if a tool somehow makes it to execution, the `PydanticAIToolWrapper` (line ~223) wraps every tool call with two module-level pre-execution checks:
 
-1. **`_check_user_permissions(ctx)`**: Validates current READ on the bound document/corpus and, for tools marked `requires_write_permission`, CRUD on the bound document (or corpus for corpus agents). Approval preserves this context and reruns the checks. This is intentionally **not cached** — each tool call triggers fresh DB queries to detect mid-session permission revocations.
+1. **`_check_user_permissions(ctx)`**: Validates current READ on the bound document/corpus and, for tools marked `requires_write_permission`, the same right to write as in layer 2. Approval preserves this context and reruns the checks. This is intentionally **not cached** — each tool call triggers fresh DB queries to detect mid-session permission revocations.
 2. **`_validate_resource_id_params(ctx, **kwargs)`** (line ~132): Ensures `document_id`/`corpus_id` arguments match the agent's context, preventing prompt-injection attacks that attempt cross-resource access.
 
-Selected resource arguments also pass `_check_target_permissions` using the same actor. This covers positional, default, and forwarded keyword arguments. Content writers require the selected target's existing CRUD permission; thread reads and posting require model READ. File management and the five moderation actions retain their service-specific write rules. `ask_document` retains its existing corpus/group selection; `get_document_references` and `find_documents_citing` retain their service-owned READ checks and structured denial results. Malformed arguments return normal tool errors; permission and approval exceptions still propagate.
+Selected resource arguments also pass `_check_target_permissions` using the same actor. This covers positional, default, and forwarded keyword arguments. Content writers require the selected target's existing CRUD permission; thread reads and posting require model READ. Summaries, file management and the five moderation actions follow the rules of their services. `ask_document` retains its existing corpus/group selection; `get_document_references` and `find_documents_citing` retain their service-owned READ checks and structured denial results. Malformed arguments return normal tool errors; permission and approval exceptions still propagate.
 
 **Purpose**: Final safety check that catches any bypass attempts or edge cases, ensuring operations never execute without proper permissions.
 
@@ -1764,7 +1764,7 @@ Understanding the permission model requires familiarity with these key files:
 |------|---------|----------------------|
 | [`tools/tool_factory.py`](../../../opencontractserver/llms/tools/tool_factory.py) | Core tool definition with permission flags | `CoreTool` dataclass with `requires_approval`, `requires_corpus`, `requires_write_permission` flags |
 | [`tools/tool_registry.py`](../../../opencontractserver/llms/tools/tool_registry.py) | Metadata registry of available tools | `AVAILABLE_TOOLS` tuple of `ToolDefinition` entries (metadata-only, not used for tool resolution) |
-| [`agents/agent_factory.py`](../../../opencontractserver/llms/agents/agent_factory.py) | Agent creation with tool filtering | `_user_has_write_permission()`, inline filtering in `create_document_agent()`/`create_corpus_agent()` |
+| [`agents/agent_factory.py`](../../../opencontractserver/llms/agents/agent_factory.py) | Agent creation with tool filtering | `_usable_tools()` |
 | [`agents/pydantic_ai_agents.py`](../../../opencontractserver/llms/agents/pydantic_ai_agents.py) | Tool assembly with flag assignment | `PydanticAIDocumentAgent.create()`, `PydanticAICorpusAgent.create()` |
 | [`tools/pydantic_ai_tools.py`](../../../opencontractserver/llms/tools/pydantic_ai_tools.py) | Runtime permission validation | `_check_user_permissions()` (module-level), `_validate_resource_id_params()`, `PydanticAIToolWrapper` |
 | [`authorization/standard.py`](../../../opencontractserver/shared/services/authorization/standard.py) | Core permission rule | `can_access()` (the body behind `Manager.user_can` / `obj.user_can`) |

@@ -60,6 +60,7 @@ from opencontractserver.corpuses.models import (
     CorpusGroup,
     CorpusVote,
 )
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.auth import is_authenticated_user
 from opencontractserver.utils.ids import from_global_id
@@ -2000,14 +2001,14 @@ def _resolve_CorpusFolderType_my_permissions(root, info):
             return ["read_corpusfolder"]
         return []
 
-    cache_attr = f"_corpus_folder_perms_{root.corpus_id}_{user.id}"
-    cached = getattr(context, cache_attr, None)
-    if cached is None:
+    memo = request_memo(context, "rights on folders")
+    key = (user.id, root.corpus_id)
+    if key not in memo:
         corpus_perms = core_permissions.resolve_my_permissions(root.corpus, info)
         # corpus_perms entries end in ``_corpus`` (e.g. ``read_corpus``);
         # rewrite to the folder model name so the API contract matches
         # what the AnnotatePermissionsForReadMixin would have returned.
-        cached = [
+        memo[key] = [
             (
                 f"{perm[: -len('corpus')]}corpusfolder"
                 if perm.endswith("_corpus")
@@ -2015,11 +2016,10 @@ def _resolve_CorpusFolderType_my_permissions(root, info):
             )
             for perm in corpus_perms
         ]
-        setattr(context, cache_attr, cached)
 
-    if root.is_public and "read_corpusfolder" not in cached:
-        return [*cached, "read_corpusfolder"]
-    return list(cached)
+    if root.is_public and "read_corpusfolder" not in memo[key]:
+        return [*memo[key], "read_corpusfolder"]
+    return list(memo[key])
 
 
 def _resolve_CorpusFolderType_is_published(root, info):

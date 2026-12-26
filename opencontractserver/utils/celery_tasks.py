@@ -1,8 +1,13 @@
+import inspect
+import logging
 from functools import wraps
 from typing import Callable, Optional
 
 from config.celery_app import app as celery_app
 from opencontractserver.constants.extracts import EXTRACT_TASK_MODULE
+from opencontractserver.corpuses.models import TemporaryFileHandle
+
+logger = logging.getLogger(__name__)
 
 
 def raise_on_error_result(func):
@@ -21,6 +26,35 @@ def raise_on_error_result(func):
             raise RuntimeError(result.get("error") or "Document processing failed")
         return result
 
+    return run
+
+
+def discards_archive(func):
+    """Delete the uploaded archive once the import that reads it has returned.
+
+    An import reports a refusal or a failure in its result, so every outcome ends
+    here. An exception that leaves the task means that it did not end, for example
+    because its worker was stopped (``SystemExit``). Celery then runs it again, and
+    it still needs the archive. The lite profile cannot: ``lite/recovery.py``.
+    """
+
+    @wraps(func)
+    def run(temporary_file_handle_id, *args, **kwargs):
+        result = func(temporary_file_handle_id, *args, **kwargs)
+        try:
+            for handle in TemporaryFileHandle.objects.filter(
+                pk=temporary_file_handle_id
+            ):
+                handle.delete()
+        except Exception:
+            # The import has ended. This must not turn its result into a failure.
+            logger.exception(
+                "Could not delete uploaded archive %s", temporary_file_handle_id
+            )
+        return result
+
+    # Celery checks the arguments of a call against this before it sends the task.
+    run.__signature__ = inspect.signature(func)  # type: ignore[attr-defined]
     return run
 
 

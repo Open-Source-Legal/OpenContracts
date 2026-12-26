@@ -52,8 +52,8 @@ from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.shared.services.authorization.sources import (
+    editable_fieldsets,
     extract_details,
-    fieldset_details,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.extract_orchestrator_tasks import run_extract
@@ -119,7 +119,7 @@ def _extract_task(task_name: str, user) -> str:
     if (
         get_extract_task_by_name(task_name) is None
         and not Column.objects.filter(
-            fieldset__in=fieldset_details(user), task_name=task_name
+            fieldset__in=BaseService.filter_visible(Fieldset, user), task_name=task_name
         ).exists()
     ):
         raise ValueError(f"{task_name} is not one of the registered extract tasks.")
@@ -549,11 +549,7 @@ def _mutate_UpdateFieldset(payload_cls, root, info, id, name=None, description=N
 
     try:
         user = info.context.user
-        fieldset = (
-            fieldset_details(user, editable=True)
-            .filter(pk=from_global_id(id)[1])
-            .first()
-        )
+        fieldset = editable_fieldsets(user).filter(pk=from_global_id(id)[1]).first()
         if fieldset is None:
             return payload_cls(ok=False, message=not_found_msg)
 
@@ -608,7 +604,7 @@ def _mutate_CreateColumn(
         raise ValueError("One of `query` or `match_text` must be provided.")
 
     fieldset = (
-        fieldset_details(info.context.user, editable=True)
+        editable_fieldsets(info.context.user)
         .filter(pk=from_global_id(fieldset_id)[1])
         .first()
     )
@@ -720,7 +716,7 @@ def _mutate_UpdateColumnMutation(
     try:
         pk = from_global_id(id)[1]
         obj = Column.objects.filter(
-            fieldset__in=fieldset_details(info.context.user, editable=True)
+            fieldset__in=editable_fieldsets(info.context.user)
         ).get(pk=pk)
 
         if task_name is not None:
@@ -821,7 +817,7 @@ def _mutate_DeleteColumn(payload_cls, root, info, id):
         owned_rows(Column.objects.all(), info.context.user)
         .filter(
             pk=from_global_id(id)[1],
-            fieldset__in=fieldset_details(info.context.user, editable=True),
+            fieldset__in=editable_fieldsets(info.context.user),
         )
         .delete()
     )
@@ -870,7 +866,7 @@ def _mutate_CreateExtract(
 
     if fieldset_id is not None:
         fieldset = (
-            fieldset_details(info.context.user)
+            BaseService.filter_visible(Fieldset, info.context.user)
             .filter(pk=from_global_id(fieldset_id)[1])
             .first()
         )
@@ -997,7 +993,7 @@ def _mutate_CreateExtractIteration(
 
     source = (
         extract_details(user)
-        .filter(pk=source_pk, fieldset__in=fieldset_details(user))
+        .filter(pk=source_pk, fieldset__in=BaseService.filter_visible(Fieldset, user))
         .select_related("fieldset", "corpus")
         .first()
     )
@@ -1146,7 +1142,7 @@ def _mutate_StartExtract(payload_cls, root, info, extract_id):
         .filter(
             pk=pk,
             creator=info.context.user,
-            fieldset__in=fieldset_details(info.context.user),
+            fieldset__in=BaseService.filter_visible(Fieldset, info.context.user),
         )
         .first()
     )
@@ -1280,7 +1276,9 @@ def _mutate_UpdateExtractMutation(
                 message=("Fieldset not found or you don't have permission to use it."),
                 obj=None,
             )
-        fieldset = fieldset_details(user).filter(pk=fieldset_pk).first()
+        fieldset = BaseService.get_or_none(
+            Fieldset, fieldset_pk, user, request=info.context
+        )
         if fieldset is None or (
             fieldset.corpus_id and fieldset.corpus_id != extract.corpus_id
         ):
@@ -1605,7 +1603,9 @@ def _mutate_StartDocumentExtract(
     document = BaseService.get_or_none(
         Document, doc_pk, info.context.user, request=info.context
     )
-    fieldset = fieldset_details(info.context.user).filter(pk=fieldset_pk).first()
+    fieldset = BaseService.get_or_none(
+        Fieldset, fieldset_pk, info.context.user, request=info.context
+    )
     if document is None or fieldset is None:
         return payload_cls(ok=False, message="Resource not found", obj=None)
 

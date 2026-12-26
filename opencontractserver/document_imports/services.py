@@ -55,6 +55,11 @@ from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    site_admin,
+)
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.tasks import (
     import_corpus,
@@ -70,6 +75,8 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 if TYPE_CHECKING:
     # Annotation-only import (``from __future__ import annotations`` makes these
     # lazy) — avoids importing the worker_uploads model graph at module load.
+    from celery import Signature
+
     from opencontractserver.worker_uploads.models import CorpusAccessToken
 
 logger = logging.getLogger(__name__)
@@ -145,11 +152,14 @@ def _resolve_pk(global_or_pk_id: Any) -> str | None:
     Note that ``from_global_id`` is permissive: a non-base64 input like
     ``"1"`` does not raise — it returns ``ResolvedGlobalId(type='', id='')``.
     We treat any empty/blank decode result as a signal that the caller
-    sent a raw PK and fall back to the original string.
+    sent a raw PK and fall back to the original string. Digits are never
+    decoded, because some numbers decode into other text (``37063616``).
     """
     if global_or_pk_id is None:
         return None
     raw = str(global_or_pk_id)
+    if raw.isdecimal():
+        return raw
     try:
         type_name, pk = from_global_id(raw)
     except Exception:
@@ -189,13 +199,8 @@ def _resolve_corpus_for_edit(user, corpus_id: Any) -> tuple[Corpus | None, str |
     exact same visibility + EDIT gate.
     """
     corpus_pk = _resolve_pk(corpus_id)
-    try:
-        corpus = Corpus.objects.visible_to_user(user).get(id=corpus_pk)
-    except (Corpus.DoesNotExist, ValueError, TypeError):
-        return None, CORPUS_NOT_FOUND_MSG
-    if not corpus.user_can(user, PermissionTypes.EDIT):
-        return None, CORPUS_NOT_FOUND_MSG
-    return corpus, None
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.EDIT)
+    return corpus, None if corpus else CORPUS_NOT_FOUND_MSG
 
 
 def _publication_error(
@@ -352,6 +357,27 @@ def _folder_selectors_conflict(folder_path: Any, folder_id: Any) -> bool:
     the service layer so every entrypoint (REST, GraphQL, the chunked path) gets
     the same rule, rather than only the single-document REST serializer."""
     return bool(folder_path) and bool(folder_id)
+
+
+def _queue_import(task_signature: Signature, *, task_id: str | None = None) -> None:
+    """Send an import task as soon as its staged archive is committed.
+
+    Pass the job id handed to the caller as ``task_id``. The status query
+    (``bulkDocumentUploadStatus``) looks a job up as the Celery task of that id,
+    so a task sent under any other id would look unfinished forever. Celery
+    keeps the id when it delivers a task again after losing a worker.
+
+    Tasks that run eagerly (tests, ``LITE_TASK_MODE=eager``) run right here,
+    before the caller gets its answer.
+    """
+
+    def send() -> None:
+        chain(task_signature).apply_async(task_id=task_id)
+
+    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
+        send()
+    else:
+        transaction.on_commit(send)
 
 
 def import_document_for_user(
@@ -633,8 +659,6 @@ def import_documents_zip_for_user(
         logger.error(f"[IMPORT-ZIP] Failed to stage zip: {e}")
         return ZipImportResult(job_id=None, error=f"Failed to stage zip: {e}")
 
-    # Launch async task. In test/eager mode the task runs synchronously
-    # before the response is returned (matches the GraphQL mutation behaviour).
     task_signature = process_documents_zip.s(
         temporary_file.id,
         user.id,
@@ -645,10 +669,7 @@ def import_documents_zip_for_user(
         make_public,
         corpus_id,
     )
-    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        chain(task_signature).apply_async()
-    else:
-        transaction.on_commit(lambda: chain(task_signature).apply_async())
+    _queue_import(task_signature, task_id=job_id)
 
     logger.info(f"[IMPORT-ZIP] Zip job {job_id} staged for user {user.id}")
     return ZipImportResult(job_id=job_id, error=None)
@@ -777,12 +798,11 @@ def import_zip_to_corpus_for_user(
         title_prefix,
         description,
         custom_meta,
-        make_public,
+        # The task acts as the owner of the corpus. A token does not carry the
+        # owner's right to publish, and a public corpus needs no flag.
+        make_public and access_token is None,
     )
-    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        chain(task_signature).apply_async()
-    else:
-        transaction.on_commit(lambda: chain(task_signature).apply_async())
+    _queue_import(task_signature, task_id=job_id)
 
     logger.info(
         f"[IMPORT-ZIP-FOLDERS] Zip job {job_id} staged for user {user.id} "
@@ -846,7 +866,9 @@ def import_corpus_export_for_user(
     corpus_obj: Corpus | None = None
     if corpus_id is not None:
         corpus_obj, corpus_error = _resolve_corpus_for_edit(user, corpus_id)
-        if corpus_obj is None or not corpus_obj.user_can(user, PermissionTypes.CREATE):
+        if corpus_obj is None or BaseService.require_permission(
+            corpus_obj, user, PermissionTypes.CREATE
+        ):
             return CorpusImportResult(
                 corpus=None, error=corpus_error or CORPUS_NOT_FOUND_MSG
             )
@@ -902,10 +924,7 @@ def import_corpus_export_for_user(
         corpus_obj.id,
         reingest_and_remap=reingest_and_remap,
     )
-    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False):
-        chain(task_signature).apply_async()
-    else:
-        transaction.on_commit(lambda: chain(task_signature).apply_async())
+    _queue_import(task_signature)
 
     logger.info(
         "[IMPORT-CORPUS] Corpus export staged into corpus %s for user %s",
@@ -1440,10 +1459,8 @@ def complete_chunked_upload(
         # do not "simplify" this to require a non-None corpus_ref.
         corpus_ref = md.get("corpus_id") or md.get("add_to_corpus_id")
         bound, _bind_err = _resolve_corpus_for_access_token(access_token, corpus_ref)
-        # ``worker_account`` is a non-null FK (so no AttributeError here) and is
-        # already ``select_related`` by WorkerTokenAuthentication (auth.py) — the
-        # ``.user_id`` read is free, no extra query.
-        if bound is None or access_token.worker_account.user_id != session.creator_id:
+        # WorkerTokenAuthentication has already loaded the account and its user.
+        if bound is None or not is_creator(access_token.worker_account.user, session):
             _mark_failed(session, "Permission denied")
             raise DocumentImportPermissionError(
                 DocumentImportPermissionError.CORPUS_FORBIDDEN, CORPUS_NOT_FOUND_MSG
@@ -1647,9 +1664,8 @@ def list_chunked_sessions_for_admin(
         ADMIN_INGESTION_DEFAULT_PAGE_SIZE,
         ADMIN_INGESTION_MAX_PAGE_SIZE,
     )
-    from opencontractserver.shared.services.base import BaseService
 
-    if not getattr(user, "is_superuser", False):
+    if not site_admin(user):
         return ServiceResult.failure("Superuser privileges required.")
 
     qs = (

@@ -8,13 +8,15 @@ or a visitor is let in by the public flag. A wall has to hold on each of them.
 
 import json
 import zipfile
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from uuid import uuid4
 
-from asgiref.sync import async_to_sync
+from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.contrib.contenttypes.models import ContentType
 from django.core.cache import cache
 from walls import barriers
 
@@ -40,6 +42,7 @@ from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusGroup
 from opencontractserver.corpuses.services import (
     CorpusDocumentService,
+    CorpusService,
     DocumentLifecycleService,
     FolderDocumentService,
 )
@@ -56,9 +59,16 @@ from opencontractserver.documents.models import (
 from opencontractserver.documents.services import IngestionAdminService
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.extracts.services import MetadataService
+from opencontractserver.llms.tools.core_tools.corpus_branding import (
+    _authorize_icon_regeneration,
+)
 from opencontractserver.llms.tools.core_tools.multi_corpus import (
     _documents_by_structural_set,
     _resolve_group_document,
+)
+from opencontractserver.llms.tools.core_tools.notes import (
+    aget_notes_for_document_corpus,
+    asearch_document_notes,
 )
 from opencontractserver.llms.tools.pydantic_ai_tools import _check_user_permissions
 from opencontractserver.mcp.tools import search_corpus
@@ -67,7 +77,6 @@ from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
 )
 from opencontractserver.shared.services.authorization.discussions import (
-    can_read_action,
     moderation_history,
 )
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
@@ -312,6 +321,65 @@ class CorpusMembershipTests(SurfaceCase):
 
 
 @enforced
+class LegalHoldTests(EthicalWallCase):
+    """A hold leaves READ. What only the creator may do is a change all the same."""
+
+    def hold(self):
+        hold = barriers.hold(
+            "Litigation hold",
+            objects=[self.matter],
+            permissions=["corpuses.update_corpus"],
+        )
+        self.assertTrue(self.matter.user_can(self.owner, P.READ))
+        return hold
+
+    def test_the_creator_cannot_replace_the_article_or_the_icon(self):
+        def attempts():
+            return (
+                CorpusService.update_description(self.owner, self.matter, "# New"),
+                CorpusService.update_icon(
+                    self.owner, self.matter, image_bytes=b"png", extension="png"
+                ),
+            )
+
+        hold = self.hold()
+        for result in attempts():
+            self.assertIn("permission", result.error)
+        hold.delete()
+        for result in attempts():
+            self.assertTrue(result.ok, result.error)
+
+    def test_no_new_logo_is_made_for_the_creator(self):
+        """Refused before the image is paid for."""
+        hold = self.hold()
+        with self.assertRaisesRegex(PermissionError, "Only the corpus creator"):
+            _authorize_icon_regeneration(self.matter.pk, self.owner.pk)
+        hold.delete()
+        corpus, _user = _authorize_icon_regeneration(self.matter.pk, self.owner.pk)
+        self.assertEqual(corpus, self.matter)
+
+    def test_the_creator_cannot_have_the_vectors_replaced(self):
+        def attempt():
+            result = schema.execute_sync(
+                """mutation ($id: String!) {
+                    reEmbedCorpus(corpusId: $id, newEmbedder: "no.such.Embedder") {
+                        ok message
+                    }
+                }""",
+                variable_values={"id": to_global_id("CorpusType", self.matter.pk)},
+                context_value=SimpleNamespace(user=self.owner, META={}),
+            )
+            self.assertIsNone(result.errors)
+            assert result.data is not None
+            return result.data["reEmbedCorpus"]["message"]
+
+        hold = self.hold()
+        self.assertEqual(attempt(), "Corpus not found")
+        hold.delete()
+        self.assertIn("no.such.Embedder", attempt())
+
+
+@enforced
 class PermanentDeletionTests(SurfaceCase):
     """DELETE on the corpus does not reach past a wall around the document."""
 
@@ -378,7 +446,7 @@ class ModerationTests(EthicalWallCase):
             return (
                 thread.can_moderate(user, "lock"),
                 self.matter.user_can_moderate(user),
-                can_read_action(ModerationAction.objects.get(pk=action.pk), user),
+                action.user_can(user, P.READ),
                 moderation_history(ModerationAction.objects.all(), user)
                 .filter(pk=action.pk)
                 .exists(),
@@ -398,8 +466,8 @@ class ModerationTests(EthicalWallCase):
         orphan = ModerationAction.objects.create(
             action_type="lock_thread", moderator=self.owner, creator=self.owner
         )
-        self.assertTrue(can_read_action(orphan, self.admin))
-        self.assertFalse(can_read_action(orphan, self.owner))
+        self.assertTrue(orphan.user_can(self.admin, P.READ))
+        self.assertFalse(orphan.user_can(self.owner, P.READ))
 
     def test_a_screened_author_cannot_edit_a_message(self):
         message = ChatMessage.objects.create(
@@ -696,6 +764,28 @@ class PublicMatterTests(SurfaceCase):
                 self.restrict(row)
                 with self.assertRaisesMessage(PermissionError, "Anonymous access"):
                     self.tool_check(**scope)
+
+
+@enforced
+class NoteToolTests(EthicalWallCase):
+    async def test_the_tools_work_in_a_process_that_has_looked_nothing_up_yet(self):
+        """A query on the event loop fails, also the first one for a content type."""
+        await Note.objects.acreate(
+            document=self.document, title="Rent", content="Rent", creator=self.owner
+        )
+        document = self.document.pk
+        for tool in (
+            partial(aget_notes_for_document_corpus, document),
+            partial(asearch_document_notes, document, "Rent"),
+        ):
+            with self.subTest(tool.func.__name__):
+                ContentType.objects.clear_cache()
+                found = await tool(user_id=self.owner.pk)
+                self.assertEqual([note["title"] for note in found], ["Rent"])
+        await sync_to_async(barriers.screen)(
+            "Screen", parties=[self.owner], objects=[self.document]
+        )
+        self.assertEqual(await tool(user_id=self.owner.pk), [])
 
 
 class DormantCostTests(EthicalWallCase):

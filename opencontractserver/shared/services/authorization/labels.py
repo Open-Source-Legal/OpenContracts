@@ -12,6 +12,7 @@ An ethical wall around the corpus or the label set still applies to both.
 
 from django.db.models import Exists, F, OuterRef, Q
 
+from opencontractserver.shared.request_memo import deciding
 from opencontractserver.types.enums import PermissionTypes
 
 from .actions import VERBS
@@ -64,6 +65,7 @@ def can_access_label_set(user, label_set, action, **options):
     )
 
 
+@deciding()
 def rights_on_labels(user, labels):
     """What ``user`` may do to each label through the label sets that it is in.
 

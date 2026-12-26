@@ -21,11 +21,11 @@ from dataclasses import dataclass
 from typing import Any
 
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.extracts.models import Datacell
+from opencontractserver.extracts.models import Datacell, Fieldset
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.authorization.sources import (
     extract_details,
-    fieldset_details,
 )
 from opencontractserver.shared.services.base import BaseService
 
@@ -99,7 +99,7 @@ def get_or_create_default_profile_fieldset(creator: Any):
     Returns ``(fieldset, created)``. Safe to call on every setup — a missing
     column is added, an existing one is left untouched.
     """
-    from opencontractserver.extracts.models import Column, Fieldset
+    from opencontractserver.extracts.models import Column
 
     fieldset, created = Fieldset.objects.get_or_create(
         name=DEFAULT_PROFILE_FIELDSET_NAME,
@@ -249,19 +249,9 @@ class CorpusDataStoryService(BaseService):
         ``corpusArtifactTemplates`` in one round trip, and both resolve through
         this build (the latter via ``ArtifactService.templates_for_corpus``).
         The full datacell aggregation is expensive, so memoize it on the request
-        keyed by ``(corpus, user)`` to run it once per request. Non-GraphQL
-        callers (``request is None``) and context objects that reject attribute
-        assignment fall through to an uncached build.
+        keyed by ``(corpus, user)`` to run it once per request.
         """
-        if request is None:
-            return cls._build_uncached(user, corpus_pk, request=request)
-        cache = getattr(request, "_corpus_data_story_cache", None)
-        if cache is None:
-            cache = {}
-            try:
-                request._corpus_data_story_cache = cache
-            except Exception:
-                return cls._build_uncached(user, corpus_pk, request=request)
+        cache = request_memo(request, "data stories")
         key = (corpus_pk, getattr(user, "id", None))
         if key not in cache:
             cache[key] = cls._build_uncached(user, corpus_pk, request=request)
@@ -287,7 +277,7 @@ class CorpusDataStoryService(BaseService):
         profile_extract = (
             extract_details(user, corpus_pk)
             .filter(
-                fieldset__in=fieldset_details(user),
+                fieldset__in=cls.filter_visible(Fieldset, user),
                 fieldset__name=DEFAULT_PROFILE_FIELDSET_NAME,
                 corpus_action__isnull=False,
             )
@@ -297,9 +287,9 @@ class CorpusDataStoryService(BaseService):
         if profile_extract is None:
             return DataStory(total_documents=0, profiles=[])
 
-        documents = profile_extract.documents.visible_to_user(
-            user, lightweight=True
-        ).filter(pk__in=active_paths(corpus_pk).values("document_id"))
+        documents = cls.filter_visible_qs(profile_extract.documents, user).filter(
+            pk__in=active_paths(corpus_pk).values("document_id")
+        )
         cells = (
             Datacell.objects.filter(
                 extract=profile_extract,

@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit pull request reviews. They come from the CodeRabbit GitHub App, not
+# from a workflow in .github/workflows, so nothing here runs until the App is
+# installed on this repository.
+#
+# Only settings that differ from CodeRabbit's defaults are listed. The defaults
+# already skip draft PRs, lock files and images, and read the root CLAUDE.md as
+# review guidelines, so do not repeat its rules here.
+# Reference: https://docs.coderabbit.ai/reference/configuration
+
+reviews:
+  auto_review:
+    # Routine version bumps, and several land at once. To review one, comment
+    # `@coderabbitai review` on it.
+    ignore_usernames:
+      - "dependabot[bot]"
+
+  # Recorded or generated test data. Keep every entry an exclusion ("!"): a
+  # single pattern without it turns the list into an allowlist and drops the
+  # rest of the repository from review.
+  path_filters:
+    - "!fixtures/vcr_cassettes/**"
+    - "!frontend/test-assets/**"
+    - "!opencontractserver/tests/fixtures/cassettes/**"
+    - "!opencontractserver/tests/fixtures/**/*.json"
+    - "!opencontractserver/tests/fixtures/**/*.pawls"

@@ -67,6 +67,7 @@ from opencontractserver.documents.models import (
     IngestionSource,
 )
 from opencontractserver.documents.services import DocumentRelationshipService
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id, to_global_id
 
@@ -79,14 +80,14 @@ def _make_bulk_upload_status(**fields) -> BulkDocumentUploadStatusType:
     ``job_id``, ``document_ids`` and ``errors`` are resolver-backed fields on
     the strawberry type (excluded from the generated ``__init__``), so they
     are attached as instance attributes after construction — the field
-    resolvers read them back via ``getattr``.
+    resolvers read them back via ``getattr``. Set all three, given or not:
+    without an instance attribute ``getattr`` finds the resolver method itself.
     """
     resolver_fields = ("job_id", "document_ids", "errors")
     init_kwargs = {k: v for k, v in fields.items() if k not in resolver_fields}
     obj = BulkDocumentUploadStatusType(**init_kwargs)
     for k in resolver_fields:
-        if k in fields:
-            setattr(obj, k, fields[k])
+        setattr(obj, k, fields.get(k))
     return obj
 
 
@@ -272,11 +273,6 @@ def _resolve_Query_document(root, info, **kwargs):
     if not document_id:
         return None
 
-    cache = getattr(info.context, "_resolver_cache", None)
-    if cache is None:
-        cache = {}
-        info.context._resolver_cache = cache
-
     corpus_gid = kwargs.get("corpus_id")
     if corpus_gid is not None:
         from opencontractserver.shared.services.authorization.corpuses import (
@@ -297,9 +293,10 @@ def _resolve_Query_document(root, info, **kwargs):
         except (ValueError, TypeError, OverflowError):
             return None
 
-    doc_cache = cache.setdefault("document", {})
-    if document_id in doc_cache:
-        return doc_cache[document_id]
+    memo = request_memo(info.context, "documents asked for")
+    key = (info.context.user.pk, document_id)
+    if key in memo:
+        return memo[key]
 
     _, pk = from_global_id(document_id)
     # IDOR-safe single-doc fetch via service layer — returns None for
@@ -310,7 +307,7 @@ def _resolve_Query_document(root, info, **kwargs):
         Document, pk, info.context.user, request=info.context
     )
 
-    doc_cache[document_id] = document
+    memo[key] = document
     return document
 
 
@@ -748,7 +745,7 @@ def _resolve_Query_bulk_document_upload_status(root, info, job_id):
                 if async_result.ready() and async_result.successful():
                     # In eager mode, even with task_store_eager_result, sometimes the result
                     # doesn't properly propagate to the backend. For tests, we'll assume completion.
-                    result = async_result.get()
+                    result = async_result.result
                     logger.info(f"Direct task result in eager mode: {result}")
                     return _bulk_upload_status_from_task_result(job_id, result)
             except Exception as e:
@@ -758,7 +755,9 @@ def _resolve_Query_bulk_document_upload_status(root, info, job_id):
         if async_result.ready():
             # Task is finished
             if async_result.successful():
-                result = async_result.get()
+                # Not ``get()``: Celery refuses it in a process that also runs a
+                # worker, as the lite profile's web server does.
+                result = async_result.result
                 # Ensure it has the right structure
                 return _bulk_upload_status_from_task_result(job_id, result)
             else:

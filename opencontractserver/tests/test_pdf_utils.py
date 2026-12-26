@@ -6,6 +6,7 @@ from unittest import mock
 from django.conf import settings
 from django.test import TestCase, override_settings
 
+from opencontractserver.constants.annotations import DEFAULT_LABEL_COLOR
 from opencontractserver.tests.fixtures import (
     SAMPLE_PDF,
     SAMPLE_PDF_NEEDS_OCR,
@@ -43,6 +44,35 @@ class PDFUtilsTestCase(TestCase):
         hex_color = "FF8000"
         rgb_tuple = convert_hex_to_rgb_tuple(hex_color)
         self.assertEqual(rgb_tuple, (255, 128, 0))
+
+    def test_convert_hex_to_rgb_tuple_accepts_every_stored_color_form(self):
+        for color, expected in {
+            # What the GraphQL label mutations accept; alpha is dropped.
+            "#abc": (0xAA, 0xBB, 0xCC),
+            "#ABCD": (0xAA, 0xBB, 0xCC),
+            "#FF8000": (255, 128, 0),
+            "#FF800040": (255, 128, 0),
+            # Hex stored without "#".
+            "abc": (0xAA, 0xBB, 0xCC),
+            # Names written by parsers and imports.
+            "gray": (128, 128, 128),
+            "grey": (128, 128, 128),
+            "Red": (255, 0, 0),
+            " red ": (255, 0, 0),
+            # Functional notation, with an out-of-range channel clamped.
+            "rgb(1,2,3)": (1, 2, 3),
+            "rgb(999,0,0)": (255, 0, 0),
+        }.items():
+            with self.subTest(color=color):
+                self.assertEqual(convert_hex_to_rgb_tuple(color), expected)
+
+    def test_convert_hex_to_rgb_tuple_falls_back_to_default_label_color(self):
+        default = convert_hex_to_rgb_tuple(DEFAULT_LABEL_COLOR)
+        self.assertEqual(default, (0x05, 0x31, 0x3D))
+        for color in ("", "#", "not-a-color", "#12", "#12345", "#gggggg", "é" * 200):
+            with self.subTest(color=color):
+                with self.assertLogs("opencontractserver.utils.files", "WARNING"):
+                    self.assertEqual(convert_hex_to_rgb_tuple(color), default)
 
     def test_create_highlight(self):
         highlight = createHighlight(

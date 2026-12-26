@@ -34,6 +34,7 @@ from opencontractserver.constants.document_processing import (
     ADMIN_INGESTION_MAX_PAGE_SIZE,
 )
 from opencontractserver.shared.services.authorization.ethical_walls import walled_rows
+from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 
@@ -96,7 +97,7 @@ class IngestionAdminService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not getattr(user, "is_superuser", False):
+        if not site_admin(user):
             return ServiceResult.failure(_SUPERUSER_ONLY_MSG)
 
         qs = Document.objects.select_related("creator").order_by("-modified")
@@ -151,7 +152,7 @@ class IngestionAdminService(BaseService):
             PendingDocumentAnnotations,
         )
 
-        if not getattr(user, "is_superuser", False):
+        if not site_admin(user):
             return ServiceResult.failure(_SUPERUSER_ONLY_MSG)
 
         qs = PendingCorpusImport.objects.select_related("corpus", "creator").order_by(

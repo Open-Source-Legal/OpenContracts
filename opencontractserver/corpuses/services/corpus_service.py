@@ -31,6 +31,7 @@ from django.utils import timezone
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
 )
@@ -111,7 +112,7 @@ class CorpusService(BaseService):
         )
         if not found:
             raise Corpus.DoesNotExist("Corpus matching query does not exist.")
-        if len(found) > 1 and found[0].creator_id != user_id:
+        if len(found) > 1 and not is_creator(user, found[0]):
             listed = [
                 format_corpus_address(slug, corpus.creator.slug)
                 for corpus in found[:MAX_AMBIGUOUS_CORPUSES_LISTED]
@@ -129,6 +130,16 @@ class CorpusService(BaseService):
     def get_by_address(cls, user: UserOrAnonymous, corpus_address: str) -> Corpus:
         """``get_by_slug`` for a ``{creator_slug}/{corpus_slug}`` address."""
         return cls.get_by_slug(user, *parse_corpus_address(corpus_address))
+
+    @classmethod
+    def creator_may_change(cls, user: UserOrAnonymous, corpus: Corpus) -> bool:
+        """For changes that UPDATE alone does not cover, and only the creator makes.
+
+        A wall or a legal hold stops the creator too.
+        """
+        return is_creator(user, corpus) and not cls.require_permission(
+            corpus, user, PermissionTypes.UPDATE
+        )
 
     @classmethod
     def update_description(
@@ -154,8 +165,7 @@ class CorpusService(BaseService):
         For the creator only, so the history written here has a single
         author. The short ``Corpus.description`` is not reserved for them:
         ``updateCorpus`` changes it for anyone with UPDATE, until the next
-        version of the article replaces it. Callers MUST have already gated
-        corpus READ (the GraphQL wrapper does so via ``get_for_user_or_none``).
+        version of the article replaces it.
 
         Returns ``ServiceResult.success`` whose value is the new Readme.CAML
         :class:`Document` head, or ``None`` when ``new_content`` is
@@ -178,7 +188,7 @@ class CorpusService(BaseService):
         )
         from opencontractserver.documents.versioning import import_document
 
-        if corpus.creator_id != getattr(user, "id", None):
+        if not cls.creator_may_change(user, corpus):
             return ServiceResult.failure(
                 "Corpus not found or you do not have permission to update it."
             )
@@ -291,16 +301,15 @@ class CorpusService(BaseService):
     ) -> ServiceResult[None]:
         """Persist a generated logo to ``corpus.icon``, for the creator only.
 
-        Having a logo made is up to the creator. The icon itself is not:
-        ``updateCorpus`` lets anyone with UPDATE upload another one. Callers MUST
-        have already gated corpus READ.
+        The icon itself is not up to the creator alone: ``updateCorpus`` lets anyone
+        with UPDATE upload another one.
 
         The bytes are written through the configured storage backend
         (LOCAL / S3 / GCP) via ``ContentFile``; ``FieldFile.save`` persists the
         corpus row so the new ``icon`` path is durable. Returns an empty
         success result, or a permission failure.
         """
-        if corpus.creator_id != getattr(user, "id", None):
+        if not cls.creator_may_change(user, corpus):
             return ServiceResult.failure(
                 "Corpus not found or you do not have permission to update it."
             )
@@ -473,9 +482,8 @@ class CorpusService(BaseService):
 
         # Dispatch at commit: the worker must see the lock, and a rolled-back
         # request must not publish anything.
-        publication = {"corpus_id": corpus.pk}
-        if user.pk != corpus.creator_id:
-            publication["publisher_id"] = user.pk
+        # It checks the publisher again, who may have lost the right by then.
+        publication = {"corpus_id": corpus.pk, "publisher_id": user.pk}
 
         def dispatch() -> None:
             try:

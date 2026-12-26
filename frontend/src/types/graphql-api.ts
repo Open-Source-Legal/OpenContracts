@@ -1747,6 +1747,7 @@ export type MentionedResourceType = {
   slug?: Maybe<Scalars["String"]>; // Null for annotations
   title: Scalars["String"];
   url: Scalars["String"];
+  link?: Maybe<Scalars["String"]>; // The address in the message. `url` can differ.
   corpus?: Maybe<{
     slug: Scalars["String"];
     title: Scalars["String"];

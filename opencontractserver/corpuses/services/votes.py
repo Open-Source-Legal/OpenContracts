@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 from django.conf import settings
 from django.db import transaction
 
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.utils.auth import is_authenticated_user
@@ -123,7 +124,7 @@ class CorpusVoteService(BaseService):
         # Authenticated branch — block self-vote.  This MUST stay aligned
         # with the equivalent rule on MessageVote / ConversationVote so the
         # social-scoring contract is uniform across the platform.
-        if is_authenticated and corpus.creator_id == getattr(user, "id", None):
+        if is_creator(user, corpus):
             return ServiceResult.failure("You cannot vote on your own corpus")
 
         # Anonymous branch — must have a session_key to dedupe against.

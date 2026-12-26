@@ -48,3 +48,6 @@ Celery tasks, management commands, and signal handlers therefore rely
 on Tier 1 only; ``user_can(..., request=None)`` skips this tier
 entirely rather than reusing a stale dict from a previous task.
 """
+
+UNREAD_GRANT_BATCH_SIZE = 10_000
+"""How many grants ``manage.py remove_unread_grants`` deletes in one statement."""

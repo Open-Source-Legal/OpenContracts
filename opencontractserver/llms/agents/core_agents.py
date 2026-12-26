@@ -45,7 +45,7 @@ from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.llms.vector_stores.core_vector_stores import (
     CoreAnnotationVectorStore,
 )
-from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.discussions import postable
 from opencontractserver.users.types import resolve_user_or_anon
 from opencontractserver.utils.embeddings import aget_embedder
 from opencontractserver.utils.prompt_sanitization import (
@@ -1278,10 +1278,10 @@ async def _aget_conversation_visible_to_user(
 ) -> Optional[Conversation]:
     """Resolve a conversation only if ``user_id`` may continue it here.
 
-    Resuming appends messages, so reading the conversation is not enough. It
-    must also be unlocked and belong to the document or corpus this
-    agent is bound to. Otherwise one context's retrieved sources would be
-    written into another context's history.
+    Resuming appends messages, so it takes the right to post
+    (``discussions.py::postable``), and the conversation must belong to the
+    document or corpus this agent is bound to. Otherwise one context's retrieved
+    sources would be written into another context's history.
 
     Returns None if the row doesn't exist OR fails any of those checks — the
     cases collapse to the same observable outcome so a caller can't enumerate
@@ -1302,9 +1302,7 @@ async def _aget_conversation_visible_to_user(
             user = user_model.objects.get(pk=user_id)
         except user_model.DoesNotExist:
             return None
-        rows = BaseService.filter_visible(Conversation, user).filter(
-            id=cid, is_locked=False
-        )
+        rows = postable(Conversation.objects.filter(id=cid), user)
         if chat_with_document is not None:
             # Document chats have no corpus binding. A document thread can
             # bind both, in which case even a standalone resume must match.
@@ -1817,8 +1815,8 @@ class CoreConversationManager:
         auditing which agent a turn addressed, saw nothing.
 
         Best-effort by design: a mention that cannot be resolved must never
-        cost the user their message. ``link_message_to_resources`` already
-        permission-filters every target via ``visible_to_user``.
+        cost the user their message. ``link_message_to_resources`` links only
+        what the author may read.
         """
         from opencontractserver.utils.mention_parser import (
             link_message_to_resources,

@@ -56,6 +56,7 @@ from opencontractserver.types.dicts import (
     OpenContractsRelationshipPythonType,
 )
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.celery_tasks import discards_archive
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.import_v2 import (
     import_agent_config,
@@ -376,6 +377,7 @@ def import_corpus_v2_from_bytes(
 
 
 @celery_app.task()
+@discards_archive
 def import_corpus_v2(
     temporary_file_handle_id: str | int,
     user_id: int,
@@ -1248,9 +1250,8 @@ def _import_corpus(
                 doc_data=cast("dict[str, Any]", doc_data),
                 targeted_import=seed_corpus_id is not None,
             )
-            if identity_target_path is not None and not all(
-                BaseService.user_has(identity_target_path.document, user_obj, action)
-                for action in (PermissionTypes.READ, PermissionTypes.UPDATE)
+            if identity_target_path is not None and BaseService.require_permission(
+                identity_target_path.document, user_obj, PermissionTypes.UPDATE
             ):
                 raise PermissionError("Document not found or permission denied.")
             corpus_doc, annot_id_map = _import_document_with_annotations(
@@ -1524,7 +1525,6 @@ def _import_v2_relationships(
             )
             rel.source_annotations.set(source_ids)
             rel.target_annotations.set(target_ids)
-            set_permissions_for_obj_to_user(user_obj, rel, [PermissionTypes.ALL])
 
 
 def _import_ingestion_sources(

@@ -10,13 +10,13 @@ Grammar matches docs/architecture/rich_mentions.md.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import re
 import sys
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import parse_qs, urlparse
+
+from opencontractserver.utils.ids import primary_key
 
 # Runtime guard: ``_LEGACY_CORPUS_RE`` below uses a possessive quantifier
 # (``++``), which Python's ``re`` module only learned to compile in 3.11.
@@ -61,26 +61,11 @@ class ExtractedMention:
     slug: str | None = None
     id: int | None = None
     corpus_slug: str | None = None
+    # The creator in the URL of a corpus or document: of the corpus, if the URL
+    # names one. A slug is unique per creator only. Text patterns leave it out.
+    owner_slug: str | None = None
     url: str = ""
     label: str = ""
-
-
-def _decode_annotation_id(raw: str) -> int | None:
-    """Decode either a plain int or a base64 Relay global id."""
-    try:
-        decoded = base64.b64decode(raw, validate=True).decode("utf-8")
-        parts = decoded.split(":")
-        if len(parts) == 2:
-            return int(parts[1])
-    except (ValueError, binascii.Error, UnicodeDecodeError):
-        # Not a valid base64-encoded Relay global id — fall through to the
-        # plain-integer path below.  Both forms are legitimate inputs from
-        # the frontend, so a decode failure here is expected, not an error.
-        pass
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
 
 
 def _classify_url(url: str, label: str) -> ExtractedMention | None:
@@ -117,7 +102,9 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
 
     # /c/{creator-slug}/{corpus-slug} (corpus)
     if len(parts) == 3 and parts[0] == "c":
-        return ExtractedMention(type="corpus", slug=parts[2], url=url, label=label)
+        return ExtractedMention(
+            type="corpus", slug=parts[2], owner_slug=parts[1], url=url, label=label
+        )
 
     # /d/.../doc?ann=... (annotation)
     if parts and parts[0] == "d" and parsed.query:
@@ -125,7 +112,7 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
         ann_values = query.get("ann") or []
         ann_raw = ann_values[0] if ann_values else ""
         if ann_raw:
-            ann_id = _decode_annotation_id(ann_raw)
+            ann_id = primary_key(ann_raw)
             if ann_id is not None:
                 return ExtractedMention(
                     type="annotation", id=ann_id, url=url, label=label
@@ -133,7 +120,9 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
 
     # /d/{creator-slug}/{doc-slug}  (standalone doc)
     if len(parts) == 3 and parts[0] == "d":
-        return ExtractedMention(type="document", slug=parts[2], url=url, label=label)
+        return ExtractedMention(
+            type="document", slug=parts[2], owner_slug=parts[1], url=url, label=label
+        )
 
     # /d/{creator-slug}/{corpus-slug}/{doc-slug}  (doc-in-corpus)
     if len(parts) == 4 and parts[0] == "d":
@@ -141,6 +130,7 @@ def _classify_url(url: str, label: str) -> ExtractedMention | None:
             type="document",
             slug=parts[3],
             corpus_slug=parts[2],
+            owner_slug=parts[1],
             url=url,
             label=label,
         )

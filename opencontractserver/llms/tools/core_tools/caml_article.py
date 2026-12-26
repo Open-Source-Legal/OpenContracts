@@ -165,12 +165,12 @@ def _load_caml_document_for_user(corpus_id: int, user) -> Document:
         f"Corpus id={corpus_id} has no Readme.CAML article visible to this user."
     )
 
-    try:
-        corpus = Corpus.objects.get(pk=corpus_id)
-    except Corpus.DoesNotExist:
-        raise ValueError(not_found)
-
-    doc = CorpusDocumentService.get_corpus_caml_articles(user, corpus).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
+    doc = (
+        CorpusDocumentService.get_corpus_caml_articles(user, corpus).first()
+        if corpus is not None
+        else None
+    )
     if doc is None:
         raise ValueError(not_found)
     return doc
@@ -485,7 +485,7 @@ def _apply_caml_article_edit(
         # single ``user_can`` call below.  The check runs inside the locked
         # transaction so a permission revocation between the initial load and
         # the write cannot slip through.
-        if not BaseService.user_has(locked_doc, user, PermissionTypes.UPDATE):
+        if BaseService.require_permission(locked_doc, user, PermissionTypes.UPDATE):
             raise ValueError(
                 f"User {user.pk} cannot modify the Readme.CAML for corpus {corpus_id}."
             )

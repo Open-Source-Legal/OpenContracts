@@ -20,8 +20,6 @@ OWNERS = {
     ("users/models.py", "UserProfileManager"),
     # Typing only.
     ("corpuses/managers.py", "CorpusActionExecutionManager"),
-    # A service. It adds options to the citation rules in ``links.py``.
-    ("enrichment/services/corpus_reference_service.py", "CorpusReferenceService"),
 }
 
 

@@ -13,9 +13,16 @@ from django.db.models.signals import pre_save
 from django.test import TestCase
 from walls import barriers
 
+from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.annotations.models import (
+    Annotation,
+    Relationship,
+    StructuralAnnotationSet,
+)
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import IngestionSource
+from opencontractserver.documents.models import Document, IngestionSource
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.services.authorization.explain import explain_access
 from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_ethical_walls import (
@@ -88,6 +95,86 @@ class CorpusDescriptionTests(TestCase):
         self.assertEqual(self.describe(self.owner), (True, True))
 
 
+DELETE_RUN = {
+    Extract: "mutation ($id: String!) { deleteExtract(id: $id) { ok } }",
+    Analysis: "mutation ($id: String!) { deleteAnalysis(id: $id) { ok } }",
+}
+
+
+class LostCorpusTests(TestCase):
+    """Nobody changes what they cannot read.
+
+    ``user_can`` did not say so. The mutations asked for READ on their own.
+    """
+
+    def setUp(self):
+        owner = User.objects.create_user("lost-owner")
+        self.user = User.objects.create_user("lost-colleague")
+        self.corpus = Corpus.objects.create(title="Matter", creator=owner)
+        common = {"creator": self.user}
+        self.rows = [
+            Extract.objects.create(
+                name="Run",
+                corpus=self.corpus,
+                fieldset=Fieldset.objects.create(name="Fields", **common),
+                **common,
+            ),
+            Analysis.objects.create(
+                analyzer=Analyzer.objects.create(
+                    id="task.lost", task_name="tasks.lost", **common
+                ),
+                analyzed_corpus=self.corpus,
+                **common,
+            ),
+        ]
+
+    def test_people_delete_their_own_runs_while_they_can_read_the_corpus(self):
+        for actions, deleted in (([], False), ([P.READ], True)):
+            set_permissions_for_obj_to_user(self.user, self.corpus, actions)
+            for row in self.rows:
+                model = type(row)
+                with self.subTest(model=model.__name__, actions=actions):
+                    self.assertEqual(row.user_can(self.user, P.DELETE), deleted)
+                    gid = to_global_id(f"{model.__name__}Type", row.pk)
+                    try:
+                        data = execute_as(self.user, DELETE_RUN[model], id=gid)
+                        (result,) = data.values()
+                        answer = result["ok"]
+                    except AssertionError as error:  # ``deleteExtract`` raises.
+                        self.assertIn("does not exist", str(error))
+                        answer = False
+                    self.assertEqual(answer, deleted)
+                    self.assertNotEqual(
+                        model.objects.filter(pk=row.pk).exists(), deleted
+                    )
+
+    def test_a_grant_to_change_a_corpus_needs_the_one_to_read_it(self):
+        rename = """mutation ($id: String!) {
+            updateCorpus(id: $id, title: "Renamed") { ok }
+        }"""
+        for actions, renamed in (([P.UPDATE], False), ([P.READ, P.UPDATE], True)):
+            with self.subTest(actions=actions):
+                set_permissions_for_obj_to_user(self.user, self.corpus, actions)
+                execute_as(
+                    self.user, rename, id=to_global_id("CorpusType", self.corpus.pk)
+                )
+                self.corpus.refresh_from_db()
+                self.assertEqual(self.corpus.title == "Renamed", renamed)
+        set_permissions_for_obj_to_user(self.user, self.corpus, [P.UPDATE])
+        explanation = explain_access(self.user, self.corpus, P.UPDATE)
+        self.assertFalse(explanation.allowed)
+        self.assertIn("READ is refused", explanation.reasons[-1])
+
+    def test_a_grant_to_change_a_schema_does_not_open_its_columns(self):
+        schema = Fieldset.objects.create(name="Schema", creator=self.corpus.creator)
+        column = Column.objects.create(
+            name="Party", fieldset=schema, output_type="str", creator=schema.creator
+        )
+        for actions, allowed in (([P.UPDATE], False), ([P.READ, P.UPDATE], True)):
+            set_permissions_for_obj_to_user(self.user, schema, actions)
+            self.assertEqual(column.user_can(self.user, P.UPDATE), allowed)
+
+
 @enforced
 class WalledCreatorTests(EthicalWallCase):
     """The creator of a matter is screened from it, for instance after a conflict."""
@@ -116,6 +203,48 @@ class WalledCreatorTests(EthicalWallCase):
         self.screen(self.owner, self.admin)
         self.assertEqual(owned(self.owner), {self.other_matter})
         self.assertEqual(owned(self.admin, admins=True), {self.other_matter})
+
+    def test_superusers_repair_structure_they_can_read_unless_a_wall_or_hold_stops_it(
+        self,
+    ):
+        shared = StructuralAnnotationSet.objects.create(content_hash="wall-structure")
+        Document.objects.filter(pk=self.document.pk).update(
+            structural_annotation_set=shared
+        )
+        common = {"structural": True, "creator": self.owner}
+        rows = [
+            model.objects.create(**place, **common)
+            for model in (Annotation, Relationship)
+            for place in ({"document": self.document}, {"structural_set": shared})
+        ]
+
+        def repaired(action=P.UPDATE):
+            return {row.user_can(self.admin, action) for row in rows}
+
+        self.assertEqual(repaired(), {False})
+        set_permissions_for_obj_to_user(self.admin, self.document, [P.READ])
+        self.assertEqual(repaired(), {True})
+        self.assertFalse(any(row.user_can(self.owner, P.UPDATE) for row in rows))
+        with self.subTest("a wall"):
+            wall = barriers.screen("S", parties=[self.admin], objects=[self.document])
+            self.assertEqual(repaired(), {False})
+            wall.delete()
+            self.assertEqual(repaired(), {True})
+        # The parser output of a document is shared by all its copies.
+        copy = Document.objects.create(
+            title="Copy", creator=self.owner, structural_annotation_set=shared
+        )
+        with self.subTest("a legal hold"):
+            for held, expected in ((self.document, {False}), (copy, {True, False})):
+                hold = barriers.hold(
+                    f"Hold {held.pk}",
+                    objects=[held],
+                    permissions=["documents.remove_document"],
+                )
+                self.assertEqual(repaired(P.DELETE), expected)
+                self.assertEqual(repaired(), {True})
+                self.assertEqual(repaired(P.READ), {True})
+                hold.delete()
 
     def test_a_screened_creator_does_not_choose_moderators(self):
         def appoint():

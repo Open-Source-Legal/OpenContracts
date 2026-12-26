@@ -204,11 +204,17 @@ class AuthorityNamespaceService(BaseService):
         reference_total = sum(r["count"] for r in reference_status_counts)
         # The counts cover the installation. The rows name the documents they are
         # in, and an administrator reads those like anyone else.
-        reference_sample = list(
+        # Chosen before joining: a body of law can have very many citations.
+        newest = (
             CorpusReferenceService.for_user(user)
             .filter(canonical_key__startswith=key_prefix)
+            .order_by("-modified")
+            .values("pk")[:DETAIL_REFERENCE_SAMPLE_CAP]
+        )
+        reference_sample = list(
+            CorpusReference.objects.filter(pk__in=newest)
             .select_related("corpus", "target_document", "created_by_analysis")
-            .order_by("-modified")[:DETAIL_REFERENCE_SAMPLE_CAP]
+            .order_by("-modified")
         )
 
         return AuthorityDetail(

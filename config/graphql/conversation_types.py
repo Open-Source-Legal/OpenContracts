@@ -81,27 +81,20 @@ def resolve_mentions_for_user(
     ``visible_to_user()`` manager. Silent omission for inaccessible
     resources — never raises, never leaks existence.
 
-    URLs are recomputed from the resolved DB objects so legacy text-pattern
-    mentions (e.g. ``@corpus:slug``) get real ``/c/{creator}/{slug}`` URLs
-    rather than the synthetic ``/c/_/{slug}`` placeholders the extractor
-    emits for those patterns. An annotation keeps the URL of its link
-    (``m.url``), so the frontend can match the two. The URL of its document
-    leads through the corpus if the user may read that corpus.
+    ``link`` is the address as the message has it, so the frontend can tell which
+    link the resource belongs to. ``url`` is where it leads this user: through a
+    corpus, if they may read one that leads there.
 
-    Query plan: ``mentions`` is scanned once to collect the distinct
-    (type, slug/id) keys, then a single batched ``slug__in=`` / ``id__in=``
-    query per type pulls every needed row in one round-trip. The per-mention
-    loop below performs lookup-only operations against the pre-fetched
-    dicts — no further DB hits in the common case. ``DocumentPath`` lookups
-    (corpus-scope verification + the corpus of standalone document mentions
-    and of annotations) are likewise pre-fetched in two batched queries.
-    Replaces the previous N+1 implementation where every mention drove its
-    own ``visible_to_user().filter(...).first()`` call.
+    The number of queries does not depend on the number of mentions. Several
+    creators can use the same slug, so rows are grouped by slug and the creator in
+    the link picks one of them. A text pattern (``@corpus:slug``) names no creator
+    and gets the oldest row.
     """
     from opencontractserver.agents.services import AgentConfigurationService
     from opencontractserver.annotations.models import Annotation
     from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document, DocumentPath
+    from opencontractserver.documents.models import Document
+    from opencontractserver.documents.services import DocumentAddressService
 
     # ------------------------------------------------------------------
     # 1. Collect the keys we need to fetch.
@@ -115,10 +108,10 @@ def resolve_mentions_for_user(
         if m.type == "corpus" and m.slug:
             corpus_slugs.add(m.slug)
         elif m.type == "document":
-            if m.slug:
-                document_slugs.add(m.slug)
             if m.corpus_slug:
                 corpus_slugs.add(m.corpus_slug)
+            elif m.slug:
+                document_slugs.add(m.slug)
         elif m.type == "annotation" and m.id is not None:
             annotation_ids.add(m.id)
         elif m.type == "agent":
@@ -130,27 +123,30 @@ def resolve_mentions_for_user(
     # ------------------------------------------------------------------
     # 2. Batch-fetch (one query per type at most).
     # ------------------------------------------------------------------
-    corpus_by_slug: dict[str, Any] = (
-        {
-            c.slug: c
-            for c in BaseService.filter_visible(Corpus, user)
-            .filter(slug__in=corpus_slugs)
-            .select_related("creator")
-        }
-        if corpus_slugs
-        else {}
-    )
+    def visible_by_slug(model: Any, slugs: set[str]) -> dict[str, list[Any]]:
+        rows: dict[str, list[Any]] = {}
+        if slugs:
+            for row in (
+                BaseService.filter_visible(model, user)
+                .filter(slug__in=slugs)
+                .select_related("creator")
+                .order_by("pk")
+            ):
+                rows.setdefault(row.slug, []).append(row)
+        return rows
 
-    document_by_slug: dict[str, Any] = (
-        {
-            d.slug: d
-            for d in BaseService.filter_visible(Document, user)
-            .filter(slug__in=document_slugs)
-            .select_related("creator")
-        }
-        if document_slugs
-        else {}
-    )
+    corpuses_by_slug = visible_by_slug(Corpus, corpus_slugs)
+    documents_by_slug = visible_by_slug(Document, document_slugs)
+
+    def owned(rows: list[Any], owner_slug: str | None) -> Any:
+        """The first of ``rows`` that belongs to the creator in the URL, if any."""
+        return next(
+            (r for r in rows if owner_slug in (None, r.creator.slug)),
+            None,
+        )
+
+    def corpus_of_mention(mention: ExtractedMention, slug: str | None) -> Any:
+        return owned(corpuses_by_slug.get(slug or "", []), mention.owner_slug)
 
     annotation_by_id: dict[int, Any] = (
         {
@@ -177,70 +173,36 @@ def resolve_mentions_for_user(
         ):
             agents_by_slug.setdefault(a.slug, []).append(a)
 
-    # ``DocumentPath`` (corpus-scope confirmation for ``@corpus/doc`` mentions
-    # plus the corpus of standalone ``@document`` mentions and annotations):
-    # pull both sets in one query each, keyed by (document_id, corpus_id) for
-    # the confirmation map and (document_id,) for the standalone fallback.
-    doc_corpus_pairs: set[tuple[int, int]] = set()
-    standalone_doc_ids: set[int] = {
-        a.document_id for a in annotation_by_id.values() if a.document_id
+    # Documents by the corpus in their link, and the way to the others.
+    addresses = {
+        (corpus.pk, m.slug)
+        for m in mentions
+        if m.type == "document"
+        and m.slug
+        and (corpus := corpus_of_mention(m, m.corpus_slug))
     }
-    for m in mentions:
-        if m.type != "document" or not m.slug:
-            continue
-        document = document_by_slug.get(m.slug)
-        if document is None:
-            continue
-        if m.corpus_slug:
-            corpus_obj = corpus_by_slug.get(m.corpus_slug)
-            if corpus_obj is not None:
-                doc_corpus_pairs.add((document.id, corpus_obj.id))
-        else:
-            standalone_doc_ids.add(document.id)
+    documents_by_address = (
+        DocumentAddressService.opened_by(user, addresses) if addresses else {}
+    )
 
-    valid_doc_corpus_pairs: set[tuple[int, int]] = set()
-    if doc_corpus_pairs:
-        doc_ids = {pair[0] for pair in doc_corpus_pairs}
-        corpus_ids = {pair[1] for pair in doc_corpus_pairs}
-        for doc_id, corpus_id in DocumentPath.objects.filter(
-            document_id__in=doc_ids, corpus_id__in=corpus_ids
-        ).values_list("document_id", "corpus_id"):
-            valid_doc_corpus_pairs.add((doc_id, corpus_id))
+    def standalone(mention: ExtractedMention) -> Any:
+        return owned(documents_by_slug.get(mention.slug or "", []), mention.owner_slug)
 
-    standalone_corpus_id_by_doc: dict[int, int] = {}
-    if standalone_doc_ids:
-        # Pick any DocumentPath per doc for the best-effort context lookup;
-        # ``first()`` semantics from the original implementation is preserved
-        # by iterating the queryset in id order and keeping the first hit.
-        for doc_id, corpus_id in (
-            DocumentPath.objects.filter(document_id__in=standalone_doc_ids)
-            .order_by("document_id", "id")
-            .values_list("document_id", "corpus_id")
-        ):
-            standalone_corpus_id_by_doc.setdefault(doc_id, corpus_id)
-
-    # Materialise any corpus ids surfaced only via DocumentPath (i.e. ones
-    # the user might not have visibility on directly). We honour that
-    # visibility filter — ``BaseService.filter_visible`` is the gate that
-    # decides whether a corpus is surfaced as a parent.
-    standalone_corpus_ids = set(standalone_corpus_id_by_doc.values())
-    extra_corpus_ids = standalone_corpus_ids - {c.id for c in corpus_by_slug.values()}
-    corpus_by_id: dict[int, Any] = {c.id: c for c in corpus_by_slug.values()}
-    if extra_corpus_ids:
-        for c in (
-            BaseService.filter_visible(Corpus, user)
-            .filter(id__in=extra_corpus_ids)
-            .select_related("creator")
-        ):
-            corpus_by_id[c.id] = c
+    corpus_by_document = DocumentAddressService.corpuses_leading_to(
+        user,
+        filter(
+            None,
+            (
+                *(standalone(m) for m in mentions if not m.corpus_slug),
+                *(a.document for a in annotation_by_id.values()),
+            ),
+        ),
+    )
 
     def document_url(document: Any, corpus: Any) -> str:
         if corpus is None:
             return f"/d/{document.creator.slug}/{document.slug}"
         return f"/d/{corpus.creator.slug}/{corpus.slug}/{document.slug}"
-
-    def visible_corpus_of(document: Any) -> Any:
-        return corpus_by_id.get(standalone_corpus_id_by_doc.get(document.id, 0))
 
     # ------------------------------------------------------------------
     # 3. Build the resolved list using only dict lookups.
@@ -252,7 +214,7 @@ def resolve_mentions_for_user(
             if mention.type == "corpus":
                 if not mention.slug:
                     continue
-                corpus = corpus_by_slug.get(mention.slug)
+                corpus = corpus_of_mention(mention, mention.slug)
                 if corpus is None:
                     continue
                 resolved.append(
@@ -262,29 +224,23 @@ def resolve_mentions_for_user(
                         slug=corpus.slug,
                         title=corpus.title,
                         url=f"/c/{corpus.creator.slug}/{corpus.slug}",
+                        link=mention.url,
                     )
                 )
 
             elif mention.type == "document":
                 if not mention.slug:
                     continue
-                document = document_by_slug.get(mention.slug)
+                if mention.corpus_slug:
+                    corpus = corpus_of_mention(mention, mention.corpus_slug)
+                    document = corpus and documents_by_address.get(
+                        (corpus.pk, mention.slug)
+                    )
+                else:
+                    document = standalone(mention)
+                    corpus = document and corpus_by_document.get(document.pk)
                 if document is None:
                     continue
-
-                corpus = None
-                if mention.corpus_slug:
-                    # Corpus-scoped mention: confirm the doc lives in that
-                    # corpus via the prebuilt ``valid_doc_corpus_pairs``
-                    # set, and that the corpus itself is visible to the
-                    # user.  If either check fails, silently drop.
-                    corpus = corpus_by_slug.get(mention.corpus_slug)
-                    if corpus is None:
-                        continue
-                    if (document.id, corpus.id) not in valid_doc_corpus_pairs:
-                        continue
-                else:
-                    corpus = visible_corpus_of(document)
 
                 if corpus is not None:
                     corpus_resource = MentionedResourceType(
@@ -304,6 +260,7 @@ def resolve_mentions_for_user(
                         slug=document.slug,
                         title=document.title,
                         url=document_url(document, corpus),
+                        link=mention.url,
                         corpus=corpus_resource,
                     )
                 )
@@ -322,7 +279,8 @@ def resolve_mentions_for_user(
                         id=annotation.id,
                         slug=None,  # Annotations don't have slugs
                         title=label.text if label else "Annotation",
-                        url=mention.url,  # Preserve original URL for navigation
+                        url=mention.url,
+                        link=mention.url,
                         raw_text=annotation.raw_text,
                         annotation_label=label.text if label else None,
                         document=MentionedResourceType(
@@ -330,7 +288,7 @@ def resolve_mentions_for_user(
                             id=doc.id,
                             slug=doc.slug,
                             title=doc.title,
-                            url=document_url(doc, visible_corpus_of(doc)),
+                            url=document_url(doc, corpus_by_document.get(doc.pk)),
                         ),
                     )
                 )
@@ -357,9 +315,8 @@ def resolve_mentions_for_user(
                         id=agent.id,
                         slug=agent.slug,
                         title=agent.name,
-                        # Preserve original URL so the frontend can match it
-                        # against the same link emitted by the popover.
                         url=mention.url,
+                        link=mention.url,
                     )
                 )
 
@@ -2087,6 +2044,11 @@ class MentionedResourceType:
     url: str = strawberry.field(
         name="url",
         description="Frontend URL path to navigate to the resource",
+        default=None,
+    )
+    link: str | None = strawberry.field(
+        name="link",
+        description="The path as the message has it (null for a parent resource)",
         default=None,
     )
     corpus: MentionedResourceType | None = strawberry.field(

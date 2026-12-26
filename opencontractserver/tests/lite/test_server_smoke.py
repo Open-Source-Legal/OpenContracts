@@ -7,7 +7,9 @@ in-process worker to parse and embed it, search it, and receive the
 """
 
 import asyncio
+import base64
 import contextlib
+import io
 import json
 import re
 import sqlite3
@@ -16,6 +18,7 @@ import tempfile
 import time
 import unittest
 import urllib.error
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +110,38 @@ class LiteServerSmokeTests(SimpleTestCase):
         self.assertIn(
             "The tenant pays rent monthly.",
             [edge["node"]["rawText"].strip() for edge in found],
+        )
+
+    def test_a_zip_import_reports_that_it_finished(self):
+        """The server reads the result in the process its worker runs in."""
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("notes/rent.txt", "The tenant pays rent monthly.")
+        started = self.server.graphql(
+            """mutation($file:String!,$corpus:ID){
+                 uploadDocumentsZip(base64FileString:$file, makePublic:false,
+                   addToCorpusId:$corpus){ok message jobId}}""",
+            {
+                "file": base64.b64encode(archive.getvalue()).decode(),
+                "corpus": self.server.create_corpus(),
+            },
+        )["uploadDocumentsZip"]
+        self.assertTrue(started["ok"], started["message"])
+
+        def finished() -> dict | None:
+            status = self.server.graphql(
+                """query($job:String!){bulkDocumentUploadStatus(jobId:$job){
+                     completed success processedFiles errors}}""",
+                {"job": started["jobId"]},
+            )["bulkDocumentUploadStatus"]
+            return status if status["completed"] else None
+
+        status = self.server.wait_for(
+            finished, PROCESSING_TIMEOUT_SECONDS, "report the import as finished"
+        )
+        self.assertEqual(
+            status,
+            {"completed": True, "success": True, "processedFiles": 1, "errors": []},
         )
 
     def test_files_open_only_through_the_url_the_api_hands_out(self):

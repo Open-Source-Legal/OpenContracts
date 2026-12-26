@@ -28,6 +28,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_TYPE
 from opencontractserver.pipeline.registry import get_allowed_mime_types
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -307,18 +308,7 @@ class DocumentService:
         """
         from opencontractserver.documents.models import Document
 
-        try:
-            document = Document.objects.get(pk=document_id)
-        except Document.DoesNotExist:
-            return None
-
-        # Single centralised READ check — encapsulates superuser / creator /
-        # is_public / object-permission rules and participates in the request-scoped
-        # permission cache when ``request`` is supplied.
-        if document.user_can(user, PermissionTypes.READ, request=request):
-            return document
-
-        return None
+        return BaseService.get_or_none(Document, document_id, user, request=request)
 
     # =========================================================================
     # DOCUMENT PERMISSIONS
@@ -341,7 +331,6 @@ class DocumentService:
         from opencontractserver.shared.db_utils import without_tree_walk
         from opencontractserver.shared.services.authorization.standard import (
             authorized,
-            readable,
         )
 
         asked = {int(pk) for pk in document_ids}
@@ -358,7 +347,6 @@ class DocumentService:
             rows = Document.objects.filter(
                 ~Exists(DocumentPath.objects.filter(document_id=OuterRef("pk"))),
                 Q(user_lock__isnull=True) | Q(user_lock_id=user.pk),
-                readable(Document, user),
                 authorized(Document, user, PermissionTypes.DELETE),
                 pk__in=asked | made_from.keys(),
             )
@@ -406,7 +394,9 @@ class DocumentService:
         """
         # Single centralised PERMISSION check — encapsulates superuser / creator /
         # object-permission rules and participates in the request-scoped permission cache.
-        if not document.user_can(user, PermissionTypes.PERMISSION, request=request):
+        if BaseService.require_permission(
+            document, user, PermissionTypes.PERMISSION, request=request
+        ):
             return (
                 False,
                 "Permission denied: Cannot modify permissions for this document",

@@ -12,7 +12,10 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.shared.services.authorization.roles import (
+    owned_rows,
+    site_admin,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 
@@ -111,7 +114,7 @@ class WorkerDocumentUploadService(BaseService):
         )
         from opencontractserver.worker_uploads.models import WorkerDocumentUpload
 
-        if not getattr(user, "is_superuser", False):
+        if not site_admin(user):
             return ServiceResult.failure("Not found or permission denied.")
 
         qs = WorkerDocumentUpload.objects.select_related(

@@ -4,7 +4,8 @@ from django.core.exceptions import ValidationError
 
 from opencontractserver.types.enums import PermissionTypes
 
-from . import ethical_walls
+from . import _MALFORMED_KEY, ethical_walls, log_denial
+from .roles import site_admin
 
 PUBLICATION_BLOCKED = (
     "Cannot publish this corpus. Remove or copy documents shared with another "
@@ -13,10 +14,12 @@ PUBLICATION_BLOCKED = (
 
 
 def active_paths(corpus_id):
+    """``corpus_id`` is one ID or a set of them."""
     from opencontractserver.documents.models import DocumentPath
 
+    lookup = "corpus_id__in" if isinstance(corpus_id, set) else "corpus_id"
     return DocumentPath.objects.filter(
-        corpus_id=corpus_id, is_current=True, is_deleted=False
+        **{lookup: corpus_id}, is_current=True, is_deleted=False
     )
 
 
@@ -47,6 +50,24 @@ def readable_paths(user, corpus_id, *, history=False):
         else covered_paths(user, corpus_id)
     )
     return paths.filter(corpus__in=readable_rows(Corpus, user))
+
+
+def filed_documents(rows, user):
+    """Paths of any corpus. Like ``readable_paths``, the past takes document READ."""
+    from django.db.models import Q
+
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+
+    from .standard import readable_rows
+
+    covered = Q(is_current=True, is_deleted=False) & ethical_walls.scope_fence(
+        user, document="document"
+    )
+    return rows.filter(
+        covered | Q(document__in=readable_rows(Document, user)),
+        corpus__in=readable_rows(Corpus, user),
+    )
 
 
 def check_publication(corpus, *, lock=False):
@@ -138,7 +159,37 @@ def can_read_contents(user, corpus, *, request=None):
 
 def can_change_contents(user, corpus, *, request=None):
     """Add, move, rename or restore a folder or file."""
-    return corpus.user_can(user, PermissionTypes.UPDATE, request=request)
+    allowed = corpus.user_can(user, PermissionTypes.UPDATE, request=request)
+    if not allowed:
+        log_denial(user, corpus, PermissionTypes.UPDATE)
+    return allowed
+
+
+def document_record_error(user, corpus_id, document_id, action, *, request=None):
+    """Why ``user`` may not write what a corpus keeps about a document, or ``""``.
+
+    That is its metadata values and its summary. They belong to the corpus, so
+    writing takes ``action`` there, and READ on the document itself. Owning the
+    document or having written the last value gives no right of its own.
+    """
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+
+    if not user.is_authenticated:
+        return "Authentication required"
+    readable = Document.objects.visible_to_user(user, lightweight=True)
+    try:
+        contents = documents_in_corpus(readable, user, corpus_id)
+        found = contents.filter(pk=document_id).exists()
+    except _MALFORMED_KEY:
+        found = False
+    if not found:
+        return "Document not found or not accessible"
+    corpus = Corpus.objects.get(pk=corpus_id)
+    if not corpus.user_can(user, action, request=request):
+        log_denial(user, corpus, action)
+        return f"You don't have {action.value} permission on this corpus"
+    return ""
 
 
 def can_replace_document(user, path, *, request=None):
@@ -186,9 +237,7 @@ def can_extend_labels(user, corpus, *, request=None):
     """Adding to the label set edits the set. A corpus that has yet to get one is edited."""
     label_set = corpus.label_set
     target = corpus if label_set is None or label_set.is_default else label_set
-    return target.user_can(
-        user, PermissionTypes.READ, request=request
-    ) and target.user_can(user, PermissionTypes.UPDATE, request=request)
+    return target.user_can(user, PermissionTypes.UPDATE, request=request)
 
 
 def can_ensure_label(user, corpus, text, kind, *, request=None):
@@ -220,13 +269,11 @@ def import_destinations(user, *, annotated=False):
     """A document upload edits the corpus. Importing annotations also needs CREATE."""
     from opencontractserver.corpuses.models import Corpus
 
-    from .standard import authorized, readable
+    from .standard import authorized
 
     if not user.is_authenticated or not user.is_active:
         return Corpus.objects.none()
-    rows = Corpus.objects.filter(
-        readable(Corpus, user), authorized(Corpus, user, PermissionTypes.UPDATE)
-    )
+    rows = Corpus.objects.filter(authorized(Corpus, user, PermissionTypes.UPDATE))
     if annotated:
         rows = rows.filter(authorized(Corpus, user, PermissionTypes.CREATE))
     return rows
@@ -270,7 +317,7 @@ def can_view_moderators(user, corpus):
     return bool(
         getattr(user, "is_authenticated", False)
         and (
-            user.is_superuser
+            site_admin(user)
             or corpus.creator_id == user.pk
             or corpus.moderators.filter(user=user).exists()
         )

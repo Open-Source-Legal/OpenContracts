@@ -7,11 +7,14 @@ invocation to silently fail inside a broad ``except Exception`` swallower.
 """
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.test import TestCase
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import LabelType, PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -43,12 +46,16 @@ CREATE_LABEL_FOR_LABELSET_MUTATION = """
         $text: String
         $color: String
         $labelType: String
+        $icon: String
+        $description: String
     ) {
         createAnnotationLabelForLabelset(
             labelsetId: $labelsetId
             text: $text
             color: $color
             labelType: $labelType
+            icon: $icon
+            description: $description
         ) {
             ok
             message
@@ -307,6 +314,25 @@ class CreateLabelForLabelsetMutationTestCase(TestCase):
         self.assertEqual(self.labelset.annotation_labels.count(), 1)
         self.assertEqual(self.labelset.annotation_labels.first().text, "Creator Label")
 
+    def test_it_creates_what_was_asked_for(self) -> None:
+        answer = execute_as(
+            self.user,
+            CREATE_LABEL_FOR_LABELSET_MUTATION,
+            **{
+                **self._create_variables(" Governing law "),
+                "icon": "gavel",
+                "description": "Which law applies",
+            },
+        )["createAnnotationLabelForLabelset"]
+
+        self.assertTrue(answer["ok"], answer["message"])
+        label = self.labelset.annotation_labels.get()
+        self.assertEqual(label.creator, self.user)
+        self.assertEqual(
+            (label.text, label.label_type, label.color, label.icon, label.description),
+            ("Governing law", "SPAN_LABEL", "#ABCDEF", "gavel", "Which law applies"),
+        )
+
     def test_non_owner_without_permission_is_rejected(self) -> None:
         """A user with no permission on the labelset cannot add labels."""
 
@@ -387,6 +413,23 @@ class CreateLabelForLabelsetMutationTestCase(TestCase):
         self.assertIn("blank", data["message"].lower())
         self.assertEqual(self.labelset.annotation_labels.count(), 0)
 
+    def test_values_that_no_label_can_have_are_rejected(self) -> None:
+        for reason, values in {
+            "Invalid color": {"color": "red;}"},
+            "label_type": {"labelType": "METADATA_LABEL"},
+            "128 characters": {"text": "x" * 129},
+        }.items():
+            with self.subTest(reason):
+                answer = execute_as(
+                    self.user,
+                    CREATE_LABEL_FOR_LABELSET_MUTATION,
+                    **{**self._create_variables(), **values},
+                )["createAnnotationLabelForLabelset"]
+                self.assertFalse(answer["ok"])
+                self.assertIn(reason, answer["message"])
+        self.assertFalse(self.labelset.annotation_labels.exists())
+        self.assertFalse(AnnotationLabel.objects.exists())
+
     def test_omitted_text_is_rejected(self) -> None:
         """A client that omits ``text`` entirely must NOT receive a
         ``"Text Label"`` row by default — the model default is hidden
@@ -458,3 +501,212 @@ class CreateLabelForLabelsetMutationTestCase(TestCase):
         self.assertFalse(
             AnnotationLabel.objects.filter(text="Should Not Be Created").exists()
         )
+
+
+class CreateLabelMutationTestCase(TestCase):
+    """``createAnnotationLabel`` makes a label that is in no label set yet."""
+
+    MUTATION = """
+        mutation ($text: String, $type: String, $color: String, $icon: String,
+                  $description: String) {
+          createAnnotationLabel(text: $text, type: $type, color: $color, icon: $icon,
+                                description: $description) { ok message objId }
+        }
+    """
+
+    def setUp(self) -> None:
+        self.other = User.objects.create_user(username="other", password="x")
+        self.user = User.objects.create_user(username="author", password="x")
+
+    def create(self, **values) -> dict:
+        return execute_as(self.user, self.MUTATION, **values)["createAnnotationLabel"]
+
+    def test_it_creates_what_was_asked_for(self) -> None:
+        answer = self.create(
+            text="Termination",
+            type=LabelType.DOC_TYPE_LABEL,
+            color="#ABCDEF",
+            icon="gavel",
+            description="Ends the contract",
+        )
+
+        self.assertTrue(answer["ok"], answer["message"])
+        label = AnnotationLabel.objects.get()
+        self.assertEqual(answer["objId"], to_global_id("AnnotationLabelType", label.pk))
+        self.assertEqual(label.creator, self.user)
+        self.assertEqual(
+            (label.text, label.label_type, label.color, label.icon, label.description),
+            ("Termination", "DOC_TYPE_LABEL", "#ABCDEF", "gavel", "Ends the contract"),
+        )
+        self.assertFalse(label.is_public or label.read_only)
+
+    def test_the_text_is_enough(self) -> None:
+        answer = self.create(text="Governing law", color="", icon="", type="")
+
+        self.assertTrue(answer["ok"], answer["message"])
+        label = AnnotationLabel.objects.get()
+        self.assertEqual(
+            (label.label_type, label.color, label.icon),
+            ("TOKEN_LABEL", "#05313d", "tags"),
+        )
+
+    def test_the_author_can_use_the_label_and_others_cannot_see_it(self) -> None:
+        label_id = self.create(text="Mine")["objId"]
+        query = "query ($id: ID!) { annotationLabel(id: $id) { text } }"
+
+        self.assertEqual(
+            execute_as(self.user, query, id=label_id)["annotationLabel"],
+            {"text": "Mine"},
+        )
+        with self.assertRaisesMessage(AssertionError, "does not exist"):
+            execute_as(self.other, query, id=label_id)
+
+        changed = execute_as(
+            self.user,
+            """mutation ($id: String!) {
+              updateAnnotationLabel(id: $id, text: "Still mine") { ok message }
+            }""",
+            id=label_id,
+        )["updateAnnotationLabel"]
+        self.assertTrue(changed["ok"], changed["message"])
+
+    def test_it_refuses_values_that_no_label_can_have(self) -> None:
+        for reason, values in {
+            "blank": {"text": "  "},
+            "cannot be blank": {"type": LabelType.SPAN_LABEL},
+            "Invalid color": {"text": "Red", "color": "red;}"},
+            "label_type": {"text": "Odd", "type": "METADATA_LABEL"},
+            "128 characters": {"text": "x" * 129},
+        }.items():
+            with self.subTest(reason):
+                answer = self.create(**values)
+                self.assertFalse(answer["ok"])
+                self.assertIn(reason, answer["message"])
+                self.assertIsNone(answer["objId"])
+        self.assertFalse(AnnotationLabel.objects.exists())
+
+    def test_visitors_are_refused(self) -> None:
+        with self.assertRaisesMessage(AssertionError, "permission"):
+            execute_as(AnonymousUser(), self.MUTATION, text="Anyone")
+        self.assertFalse(AnnotationLabel.objects.exists())
+
+
+class RefusedLabelValuesTestCase(TestCase):
+    """Every mutation that saves a label refuses the same values."""
+
+    MUTATIONS = {
+        "createAnnotationLabel": """
+            mutation ($text: String, $type: String, $color: String, $icon: String) {
+              answer: createAnnotationLabel(
+                text: $text, type: $type, color: $color, icon: $icon
+              ) { ok message }
+            }
+        """,
+        "createAnnotationLabelForLabelset": """
+            mutation ($target: String!, $text: String, $type: String, $color: String,
+                      $icon: String) {
+              answer: createAnnotationLabelForLabelset(
+                labelsetId: $target, text: $text, labelType: $type, color: $color,
+                icon: $icon
+              ) { ok message }
+            }
+        """,
+        "smartLabelSearchOrCreate": """
+            mutation ($target: String!, $text: String!, $type: String!, $color: String,
+                      $icon: String) {
+              answer: smartLabelSearchOrCreate(
+                corpusId: $target, searchTerm: $text, labelType: $type, color: $color,
+                icon: $icon, createIfNotFound: true
+              ) { ok message }
+            }
+        """,
+        "updateAnnotationLabel": """
+            mutation ($target: String!, $text: String, $type: String, $color: String,
+                      $icon: String) {
+              answer: updateAnnotationLabel(
+                id: $target, text: $text, labelType: $type, color: $color, icon: $icon
+              ) { ok message }
+            }
+        """,
+    }
+    VALID = {
+        "text": "Governing law",
+        "type": "SPAN_LABEL",
+        "color": "#ABCDEF",
+        "icon": "gavel",
+    }
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user(username="author", password="x")
+        self.labelset = LabelSet.objects.create(title="Terms", creator=self.user)
+        self.corpus = Corpus.objects.create(
+            title="Matter", creator=self.user, label_set=self.labelset
+        )
+        self.label = AnnotationLabel.objects.create(
+            text="Party", label_type="TOKEN_LABEL", color="gray", creator=self.user
+        )
+        self.targets = {
+            "createAnnotationLabelForLabelset": to_global_id(
+                "LabelSetType", self.labelset.pk
+            ),
+            "smartLabelSearchOrCreate": to_global_id("CorpusType", self.corpus.pk),
+            "updateAnnotationLabel": to_global_id("AnnotationLabelType", self.label.pk),
+        }
+
+    def save(self, mutation: str, **values) -> dict:
+        variables = {**self.VALID, **values}
+        if mutation in self.targets:
+            variables["target"] = self.targets[mutation]
+        return execute_as(self.user, self.MUTATIONS[mutation], **variables)["answer"]
+
+    def labels(self) -> list[tuple]:
+        """The labels of the user. A database can also hold the default labels."""
+        return list(
+            AnnotationLabel.objects.filter(creator=self.user)
+            .order_by("pk")
+            .values_list("text", "label_type", "color", "icon")
+        )
+
+    def test_the_same_values_are_refused_and_named(self) -> None:
+        for mutation in self.MUTATIONS:
+            for reason, values in {
+                "cannot be blank": {"text": "   "},
+                "text: Ensure this field has no more than 128": {"text": "x" * 129},
+                '"BAD" is not a valid choice': {"type": "BAD"},
+                "Invalid color format 'red;}'": {"color": "red;}"},
+                "Invalid color format 'red'": {"color": "red"},
+                "icon: Ensure this field has no more than 128": {"icon": "x" * 129},
+            }.items():
+                with self.subTest(mutation=mutation, reason=reason):
+                    before = self.labels()
+                    answer = self.save(mutation, **values)
+                    self.assertFalse(answer["ok"])
+                    self.assertIn(reason, answer["message"])
+                    self.assertEqual(self.labels(), before)
+
+    def test_the_same_values_are_saved(self) -> None:
+        """Values at the limits, and spaces around the text that are removed."""
+        text = "x" * 128
+        saved = (text, "SPAN_LABEL", "#ABCDEF80", "gavel")
+        for mutation in self.MUTATIONS:
+            with self.subTest(mutation=mutation):
+                AnnotationLabel.objects.filter(creator=self.user).exclude(
+                    pk=self.label.pk
+                ).delete()
+                answer = self.save(mutation, text=f"  {text} ", color="#ABCDEF80")
+                self.assertTrue(answer["ok"], answer["message"])
+                self.assertIn(saved, self.labels())
+
+    def test_a_label_with_a_named_color_can_be_renamed(self) -> None:
+        """Parsers and imports store "gray". Only a new color has to be a hex code."""
+        answer = execute_as(
+            self.user,
+            """mutation ($id: String!) {
+              updateAnnotationLabel(id: $id, text: "Signatory") { ok message }
+            }""",
+            id=self.targets["updateAnnotationLabel"],
+        )["updateAnnotationLabel"]
+
+        self.assertTrue(answer["ok"], answer["message"])
+        self.label.refresh_from_db()
+        self.assertEqual((self.label.text, self.label.color), ("Signatory", "gray"))

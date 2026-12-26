@@ -40,6 +40,19 @@ def from_global_id(global_id: str) -> ResolvedGlobalId:
     return ResolvedGlobalId(type_name, identifier)
 
 
+def primary_key(value: str) -> int | None:
+    """The primary key in a relay ID or a bare one, and ``None`` for anything else.
+
+    Digits come first. ``from_global_id`` decodes about one number of four digits in
+    nine (``2504``) into some other text.
+    """
+    pk = value if value.isdecimal() else from_global_id(value).id
+    try:
+        return int(pk) if pk.isdecimal() else None
+    except ValueError:  # Python refuses to read thousands of digits.
+        return None
+
+
 def offset_to_cursor(offset: int) -> str:
     return b64encode(f"{CURSOR_PREFIX}{offset}".encode()).decode("ascii")
 

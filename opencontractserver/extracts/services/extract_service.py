@@ -5,11 +5,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.sources import (
-    cell_columns,
-    extract_details,
-    fieldset_details,
-)
+from opencontractserver.shared.services.authorization.sources import extract_details
 from opencontractserver.shared.services.authorization.standard import authorized
 from opencontractserver.types.enums import PermissionTypes
 
@@ -101,11 +97,15 @@ class ExtractService(BaseService):
             context: Optional GraphQL context (``info.context``) threaded into
                 ``user_can`` so Tier-2 request-scoped permission caching applies.
         """
+        from opencontractserver.extracts.models import Fieldset
+
         qs = extract_details(user, corpus_id)
         qs = (
             qs.annotate(
                 _fieldset_visible=Exists(
-                    fieldset_details(user).filter(pk=OuterRef("fieldset_id"))
+                    cls.filter_visible(Fieldset, user).filter(
+                        pk=OuterRef("fieldset_id")
+                    )
                 )
             )
             .select_related("fieldset", "corpus", "creator", "corpus_action")
@@ -123,7 +123,7 @@ class ExtractService(BaseService):
         Get datacells from an extract, filtered by document permissions.
         """
         from opencontractserver.documents.models import Document
-        from opencontractserver.extracts.models import Datacell
+        from opencontractserver.extracts.models import Column, Datacell
 
         documents = cls.filter_visible(Document, user, lightweight=True)
         if document_id is not None:
@@ -139,7 +139,7 @@ class ExtractService(BaseService):
         qs = (
             qs.annotate(
                 _column_visible=Exists(
-                    cell_columns(user).filter(pk=OuterRef("column_id"))
+                    cls.filter_visible(Column, user).filter(pk=OuterRef("column_id"))
                 )
             )
             .select_related(
@@ -170,7 +170,7 @@ class ExtractService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        return Document.objects.visible_to_user(user).filter(
+        return cls.filter_visible(Document, user).filter(
             id__in=extract.documents.values("id")
         )
 
@@ -196,7 +196,7 @@ class ExtractService(BaseService):
         from opencontractserver.documents.models import Document
 
         if corpus is None:
-            allowed = Document.objects.visible_to_user(user)
+            allowed = cls.filter_visible(Document, user)
         else:
             allowed = CorpusDocumentService.get_corpus_documents_visible_to_user(
                 user, corpus, include_caml=True, request=request

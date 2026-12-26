@@ -17,6 +17,7 @@ from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.utils.mention_parser import (
+    DocumentAddress,
     extract_mentioned_user_ids,
     link_message_to_resources,
     parse_mentions_from_content,
@@ -31,7 +32,7 @@ class MentionParserTestCase(TestCase):
     def test_parse_empty_content(self):
         """Empty content should return empty sets."""
         result = parse_mentions_from_content("")
-        self.assertEqual(result["documents"], set())
+        self.assertEqual(result["documents"], [])
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], set())
         self.assertEqual(result["corpuses"], set())
@@ -40,7 +41,7 @@ class MentionParserTestCase(TestCase):
         """Content without mentions should return empty sets."""
         html = "<p>This is a regular message without mentions.</p>"
         result = parse_mentions_from_content(html)
-        self.assertEqual(result["documents"], set())
+        self.assertEqual(result["documents"], [])
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], set())
         self.assertEqual(result["corpuses"], set())
@@ -52,7 +53,7 @@ class MentionParserTestCase(TestCase):
         [@document:doc-slug](/d/user/doc-slug)
         """
         result = parse_mentions_from_content(markdown)
-        self.assertEqual(result["documents"], {"doc-slug"})
+        self.assertEqual(result["documents"], [("user", "doc-slug", None)])
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], set())
 
@@ -63,7 +64,7 @@ class MentionParserTestCase(TestCase):
         [@annotation:456](/d/user/doc?ann=456&structural=true)
         """
         result = parse_mentions_from_content(markdown)
-        self.assertEqual(result["documents"], set())
+        self.assertEqual(result["documents"], [])
         self.assertEqual(result["annotations"], {"456"})
         self.assertEqual(result["users"], set())
 
@@ -74,7 +75,7 @@ class MentionParserTestCase(TestCase):
         [@john](/users/john-doe)
         """
         result = parse_mentions_from_content(markdown)
-        self.assertEqual(result["documents"], set())
+        self.assertEqual(result["documents"], [])
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], {"john-doe"})
 
@@ -86,7 +87,7 @@ class MentionParserTestCase(TestCase):
         """
         result = parse_mentions_from_content(markdown)
         self.assertEqual(result["corpuses"], {"my-corpus"})
-        self.assertEqual(result["documents"], set())
+        self.assertEqual(result["documents"], [])
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], set())
 
@@ -104,7 +105,7 @@ class MentionParserTestCase(TestCase):
         """
         result = parse_mentions_from_content(markdown)
         self.assertEqual(result["users"], {"john-doe"})
-        self.assertEqual(result["documents"], {"doc"})
+        self.assertEqual(result["documents"], [("user", "doc", None)])
         self.assertEqual(result["annotations"], {"3"})
         self.assertEqual(result["corpuses"], {"corpus"})
 
@@ -116,7 +117,9 @@ class MentionParserTestCase(TestCase):
         [@doc](/d/user/doc-slug)
         """
         result = parse_mentions_from_content(markdown)
-        self.assertEqual(result["documents"], {"doc-slug"})  # Only one slug
+        self.assertEqual(
+            result["documents"], [("user", "doc-slug", None)]
+        )  # Only one slug
 
     def test_parse_mention_with_incomplete_path(self):
         """Should skip mentions with incomplete URL paths."""
@@ -125,7 +128,7 @@ class MentionParserTestCase(TestCase):
         """
         result = parse_mentions_from_content(markdown)
         # Path has only 3 parts (/d/user), needs at least 4 for standalone doc
-        self.assertEqual(result["documents"], set())  # Skipped
+        self.assertEqual(result["documents"], [])  # Skipped
 
     def test_parse_mention_with_unknown_path_pattern(self):
         """Should ignore links that don't match known patterns."""
@@ -135,7 +138,7 @@ class MentionParserTestCase(TestCase):
         # Should not raise exception
         result = parse_mentions_from_content(markdown)
         # Unknown pattern not added to any set
-        self.assertEqual(result["documents"], set())
+        self.assertEqual(result["documents"], [])
         self.assertEqual(result["annotations"], set())
         self.assertEqual(result["users"], set())
         self.assertEqual(result["corpuses"], set())
@@ -196,7 +199,7 @@ class MentionLinkingTestCase(TestCase):
             creator=self.user,
         )
 
-        mentioned_ids = {"documents": set(), "annotations": set(), "users": set()}
+        mentioned_ids = {"documents": [], "annotations": set(), "users": set()}
         result = link_message_to_resources(message, mentioned_ids)
 
         self.assertEqual(result["documents_linked"], 0)
@@ -214,7 +217,7 @@ class MentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": {self.document.slug},
+            "documents": [DocumentAddress(self.user.slug, self.document.slug)],
             "annotations": set(),
             "users": set(),
         }
@@ -241,7 +244,10 @@ class MentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": {self.document.slug, doc2.slug},
+            "documents": [
+                DocumentAddress(self.user.slug, doc.slug)
+                for doc in (self.document, doc2)
+            ],
             "annotations": set(),
             "users": set(),
         }
@@ -249,8 +255,7 @@ class MentionLinkingTestCase(TestCase):
 
         message.refresh_from_db()
         self.assertEqual(result["documents_linked"], 1)
-        # Should link to first one in set (order may vary but should be one of them)
-        self.assertIn(message.source_document, [self.document, doc2])
+        self.assertEqual(message.source_document, self.document)
 
     def test_link_single_annotation(self):
         """Should link annotation via ManyToMany."""
@@ -262,7 +267,7 @@ class MentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": {str(self.annotation.pk)},
             "users": set(),
         }
@@ -291,7 +296,7 @@ class MentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": {str(self.annotation.pk), str(ann2.pk)},
             "users": set(),
         }
@@ -312,7 +317,7 @@ class MentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": {"nonexistent-document-slug"},  # Non-existent slug
+            "documents": [DocumentAddress(self.user.slug, "nonexistent")],
             "annotations": set(),
             "users": set(),
         }
@@ -332,7 +337,7 @@ class MentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": {"99999", "88888"},  # Non-existent IDs
             "users": set(),
         }
@@ -351,7 +356,7 @@ class MentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": {self.document.slug},
+            "documents": [DocumentAddress(self.user.slug, self.document.slug)],
             "annotations": {str(self.annotation.pk)},
             "users": set(),
         }
@@ -373,7 +378,7 @@ class MentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": set(),
             "users": {"1", "2", "3"},
             "corpuses": {"101", "102"},
@@ -397,7 +402,7 @@ class MentionLinkingTestCase(TestCase):
 
         # Use a slug that doesn't exist
         mentioned_ids = {
-            "documents": {"nonexistent-slug-12345"},
+            "documents": [DocumentAddress("nobody", self.document.slug)],
             "annotations": set(),
             "users": set(),
         }
@@ -418,7 +423,7 @@ class MentionLinkingTestCase(TestCase):
 
         # Mix of valid and invalid annotation IDs
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": {str(self.annotation.pk), "99999", "88888"},
             "users": set(),
         }
@@ -440,7 +445,7 @@ class AgentMentionParserTestCase(TestCase):
         """
         result = parse_mentions_from_content(markdown)
         self.assertEqual(result["agents"], {"research-assistant"})
-        self.assertEqual(result["documents"], set())
+        self.assertEqual(result["documents"], [])
         self.assertEqual(result["users"], set())
 
     def test_parse_corpus_scoped_agent_mention(self):
@@ -477,7 +482,7 @@ class AgentMentionParserTestCase(TestCase):
         result = parse_mentions_from_content(markdown)
         self.assertEqual(result["users"], {"john-doe"})
         self.assertEqual(result["agents"], {"helper-bot"})
-        self.assertEqual(result["documents"], {"doc"})
+        self.assertEqual(result["documents"], [("user", "doc", None)])
 
     def test_empty_content_has_empty_agents(self):
         """Empty content should have empty agents set."""
@@ -560,7 +565,7 @@ class AgentMentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": set(),
             "users": set(),
             "corpuses": set(),
@@ -582,7 +587,7 @@ class AgentMentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": set(),
             "users": set(),
             "corpuses": set(),
@@ -603,7 +608,7 @@ class AgentMentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": set(),
             "users": set(),
             "corpuses": set(),
@@ -624,7 +629,7 @@ class AgentMentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": set(),
             "users": set(),
             "corpuses": set(),
@@ -645,7 +650,7 @@ class AgentMentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": set(),
             "users": set(),
             "corpuses": set(),
@@ -665,7 +670,7 @@ class AgentMentionLinkingTestCase(TestCase):
         )
 
         mentioned_ids = {
-            "documents": set(),
+            "documents": [],
             "annotations": set(),
             "users": set(),
             "corpuses": set(),

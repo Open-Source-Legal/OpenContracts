@@ -6,6 +6,8 @@ Tool-specific constants should remain in their own constants modules
 (e.g. ``constants/web_search.py``).
 """
 
+from opencontractserver.types.enums import PermissionTypes
+
 # ---------------------------------------------------------------------------
 # PipelineSettings namespace prefix for agent tool secrets/settings
 # ---------------------------------------------------------------------------
@@ -27,6 +29,20 @@ TOOL_SETTINGS_PREFIX = "tool:"
 TOOL_ACTOR_IDENTITY_PARAMS = frozenset(
     {"author_id", "creator_id", "user_id", "moderator_id"}
 )
+
+
+# ---------------------------------------------------------------------------
+# Tools that change a document's entry in a corpus, and not the document
+# ---------------------------------------------------------------------------
+# A document's path and its summary belong to the corpus. Agents ask for this right
+# on the corpus, the one the service behind the tool asks for, and only for READ on
+# the document.
+CORPUS_ENTRY_RIGHTS = {
+    "move_document": PermissionTypes.UPDATE,
+    "rename_document": PermissionTypes.UPDATE,
+    "delete_document": PermissionTypes.DELETE,
+    "update_document_summary": PermissionTypes.UPDATE,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -158,3 +174,15 @@ ANALYSIS_INPUT_DATA_RESERVED_KEYS = frozenset(
         "analyzer_id",
     }
 )
+
+
+# ---------------------------------------------------------------------------
+# Tools that moderate, and what ``can_moderate`` is asked for each
+# ---------------------------------------------------------------------------
+MODERATION_TOOL_ACTIONS = {
+    "delete_message": "soft_delete_message",
+    "lock_thread": "lock",
+    "unlock_thread": "unlock",
+    "pin_thread": "pin",
+    "unpin_thread": "unpin",
+}

@@ -436,7 +436,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
             self.corpus.user_can(reader, PermissionTypes.READ, request=request)
         )
         observed = []
-        remove = permissioning.remove_perm
+        remove = permissioning.remove_perms
 
         def remove_and_observe(*args, **kwargs):
             result = remove(*args, **kwargs)
@@ -447,7 +447,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
             )
             return result
 
-        with patch.object(permissioning, "remove_perm", remove_and_observe):
+        with patch.object(permissioning, "remove_perms", remove_and_observe):
             set_permissions_for_obj_to_user(reader, self.corpus, [], request=request)
         self.assertTrue(observed)
         self.assertFalse(any(observed))
@@ -1067,7 +1067,7 @@ class MutationInvalidationTestCase(TestCase):
         set_permissions_for_obj_to_user(
             self.target,
             self.corpus,
-            [PermissionTypes.UPDATE],
+            [PermissionTypes.READ, PermissionTypes.UPDATE],
             request=request,
         )
 
@@ -1087,7 +1087,7 @@ class MutationInvalidationTestCase(TestCase):
 
         # Grant without a request — Tier 2 not touched, Tier 1 scrubbed.
         set_permissions_for_obj_to_user(
-            self.target, self.corpus, [PermissionTypes.UPDATE]
+            self.target, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
 
         # Re-check reflects the new state for the target user even on the
