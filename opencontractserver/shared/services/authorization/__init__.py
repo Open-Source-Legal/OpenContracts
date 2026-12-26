@@ -2,6 +2,8 @@
 
 import logging
 
+from django.core.exceptions import ValidationError
+
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
@@ -55,4 +57,25 @@ def lookup(manager, pk, user, permission=None, *, request=None):
     if manager.user_can(user, instance, permission, request=request):
         return instance
     log_denial(user, instance, permission)
+    return None
+
+
+def lookup_all(manager, pks, user, permission):
+    """The rows with ``pks``, or None unless ``user`` may do this to every one of them.
+
+    ``lookup`` for a batch that is carried out whole or not at all.
+    """
+    from .policies import allowed
+
+    rows = without_tree_walk(manager.all())
+    try:
+        rows = rows.filter(pk__in=pks)
+        found = set(allowed(rows, user, permission).values_list("pk", flat=True))
+        wanted = {manager.model._meta.pk.to_python(pk) for pk in pks}
+    except (ValidationError, *_MALFORMED_KEY):
+        return None
+    if found == wanted:
+        return rows
+    for row in rows.exclude(pk__in=found):
+        log_denial(user, row, permission)
     return None

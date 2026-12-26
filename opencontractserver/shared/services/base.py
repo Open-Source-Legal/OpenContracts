@@ -30,6 +30,7 @@ from typing import Any
 from opencontractserver.shared.services.authorization import (
     is_readable,
     log_denial,
+    lookup_all,
 )
 from opencontractserver.shared.services.conventions import get_for_user_or_none
 
@@ -55,6 +56,12 @@ class BaseService:
         ``PermissionTypes.READ`` when omitted.
         """
         return get_for_user_or_none(model, pk, user, permission, request=request)
+
+    @staticmethod
+    def get_all_or_none(model: Any, pks: Any, user: Any, permission: Any) -> Any | None:
+        """A queryset of the rows with ``pks``, or ``None`` if one of them is missing
+        or does not allow ``permission``. For batches that must not stop half-way."""
+        return lookup_all(model.objects, pks, user, permission)
 
     @staticmethod
     def is_readable(model: Any, pk: Any, user: Any) -> bool:
@@ -153,6 +160,20 @@ class BaseService:
         # checks (``user_has`` / ``require_permission``), not queryset
         # filters. Same silent-drop semantics as ``filter_visible`` above.
         return resolved.visible_to_user(user, **kwargs)
+
+    @staticmethod
+    def allowed(rows: Any, user: Any, permission: Any) -> Any:
+        """The ``rows`` that ``user`` holds ``permission`` on: ``user_has`` for many."""
+        from opencontractserver.shared.services.authorization.policies import allowed
+
+        return allowed(rows, user, permission)
+
+    @staticmethod
+    def rights(rows: Any, user: Any) -> dict[Any, set[Any]]:
+        """Everything ``user`` may do with each of the loaded ``rows``, by ID."""
+        from opencontractserver.shared.services.authorization.policies import rights
+
+        return rights(rows, user)
 
     @staticmethod
     def filter_retrievable(

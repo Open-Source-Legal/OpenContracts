@@ -32,13 +32,12 @@ from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
-from .actions import ALL, CRUD, VERBS
+from .actions import VERBS, components
 
 
 def _codenames(model: type[Model], action: P) -> frozenset[str]:
     """The permissions ``action`` takes. Nobody changes what they cannot read."""
-    bundles = {P.ALL: ALL, P.CRUD: CRUD, P.EDIT: {P.UPDATE}}
-    actions = {P.READ, *bundles.get(action, {action})}
+    actions = {P.READ, *components(action)}
     name = model._meta.model_name
     return frozenset(f"{VERBS[needed]}_{name}" for needed in actions if needed in VERBS)
 
@@ -101,25 +100,45 @@ def fence(model: type[Model], user: Any, action: P = P.READ) -> Q:
 def walled(user: Any, instance: Model, permission: P, *, request: Any = None) -> bool:
     """Whether a wall stands between ``user`` and ``instance`` for ``permission``.
 
-    A request remembers the answer. Permissions that no wall names share one: what the
-    walls say that take everything.
+    A request remembers the answer (``look_up_walls``).
     """
-    model = type(instance)
-    taken = _taken_away(user, request)
-    if instance.pk is None or taken == frozenset():
+    if instance.pk is None:
         return False
+    return _walled(user, type(instance), [instance.pk], permission, request)[0]
+
+
+def look_up_walls(user: Any, rows: list[Any], actions: Any) -> None:
+    """Remember the answers of ``walled`` for all ``rows`` of one model at once."""
+    pks = list({row.pk for row in rows} - {None})
+    for action in actions if pks else ():
+        _walled(user, type(rows[0]), pks, action, None)
+
+
+def _walled(
+    user: Any, model: type[Model], pks: list[Any], permission: P, request: Any
+) -> list[bool]:
+    """For each ID whether a wall stands before it. At most one query.
+
+    Permissions that no wall names share one answer: what the walls say that take
+    everything.
+    """
+    taken = _taken_away(user, request)
+    if taken == frozenset():
+        return [False] * len(pks)
     names = _codenames(model, permission)
     if taken is not None:
         names &= taken
         if not names and None not in taken:
-            return False
+            return [False] * len(pks)
     memo = request_memo(request or current_scope(), "ethical walls")
-    key = (_person(user), model._meta.label_lower, instance.pk, names)
-    if key not in memo:
+    place = (_person(user), model._meta.label_lower, names)
+    unknown = [pk for pk in pks if (*place, pk) not in memo]
+    if unknown:
         blocked = barriers.blocked_any_q(user, model, names)
-        row = without_tree_walk(model._base_manager.filter(pk=instance.pk))
-        memo[key] = row.filter(blocked).exists()
-    return memo[key]
+        rows = without_tree_walk(model._base_manager.filter(pk__in=unknown))
+        closed = set(rows.filter(blocked).values_list("pk", flat=True))
+        memo.update({(*place, pk): pk in closed for pk in unknown})
+    return [memo[*place, pk] for pk in pks]
 
 
 def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:

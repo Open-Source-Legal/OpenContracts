@@ -28,6 +28,7 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 from __future__ import annotations
 
 import datetime
+from collections import Counter
 from typing import Annotated, Any
 
 import strawberry
@@ -36,6 +37,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
+from config.graphql.core.pages import answer_for_page
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
@@ -613,30 +615,20 @@ def _resolve_ExtractType_document_count(root, info):
 
     Port of ExtractType.resolve_document_count
     """
-    # Mirrors the per-document permission filter applied by
-    # ``resolve_full_document_list`` so the count never exceeds the list
-    # length the same viewer would observe (effective permission is
-    # ``MIN(document, corpus)`` per CLAUDE.md). Reads from the prefetch
-    # populated by ``ExtractService.get_visible_extracts`` to avoid
-    # the per-extract SQL N+1; the in-Python permission loop is still
-    # ``O(n_docs)`` per row — acceptable while extracts stay small.
-    # ``_prefetched_objects_cache`` is a Django private API; the
-    # ``count()``/``all()`` fallback keeps the resolver correct if the
-    # prefetch is missing.
-    from opencontractserver.types.enums import PermissionTypes
+    from opencontractserver.documents.models import Document
+    from opencontractserver.extracts.models import Extract
 
-    # Scoped admin access (2026-05): superusers are computed like a normal
-    # user — they count only the documents in this extract they can READ,
-    # via the same per-doc filter below (no blanket all-documents branch).
-    cache = getattr(root, "_prefetched_objects_cache", {})
-    documents = cache["documents"] if "documents" in cache else root.documents.all()
-    return sum(
-        1
-        for doc in documents
-        if BaseService.user_has(
-            doc, info.context.user, PermissionTypes.READ, request=info.context
+    # As many as ``resolve_full_document_list`` shows, for all extracts of a page.
+    def count(extracts):
+        links = Extract.documents.through.objects.filter(
+            extract__in=extracts,
+            document__in=BaseService.filter_visible(
+                Document, info.context.user, lightweight=True
+            ),
         )
-    )
+        return Counter(links.values_list("extract_id", flat=True))
+
+    return answer_for_page(root, info, "document count", count) or 0
 
 
 def _resolve_ExtractType_datacell_count(root, info):

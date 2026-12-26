@@ -1,7 +1,8 @@
 """Which rule decides for each model. Every list and every check starts here.
 
 ``visible`` is behind every ``visible_to_user`` and ``can`` behind every
-``user_can``, so the two cannot follow different rules. Every model has its entry
+``user_can``, so the two cannot follow different rules. ``allowed`` and ``rights``
+are ``can`` for many rows at once. Every model has its entry
 in ``POLICIES``, and one without is refused. Those listed as ``STANDARD`` follow
 ``standard``: their creator, a grant, or the public flag for READ. The others show
 or belong to something else, which then has a say.
@@ -13,19 +14,23 @@ joins a relation to many rows. So it needs no ``distinct()``, which would sort a
 rows that the user can read before the first page.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
 from django.contrib.auth.models import AnonymousUser
+from django.db.models import Prefetch, prefetch_related_objects
 
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.request_memo import deciding
+from opencontractserver.shared.prefetch_attrs import load_permission_prefetches
+from opencontractserver.shared.request_memo import current_scope, deciding
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import annotations, corpuses, discovery, discussions, labels, links, sources
+from .actions import VERBS, components
+from .ethical_walls import look_up_walls
 from .roles import is_creator, owned_rows, site_admin
-from .standard import can_access, grant_table, readable, readable_tree
+from .standard import authorized, can_access, grant_table, readable, readable_tree
 
 
 class Policy(NamedTuple):
@@ -64,6 +69,10 @@ def _listed_or(change):
         return change(user, row, action, **options)
 
     return can
+
+
+# READ is whatever the list shows. The row's own rights decide on the rest.
+_by_own_rights = _listed_or(can_access)
 
 
 def _nobody(user, row, action, **options):
@@ -150,7 +159,7 @@ POLICIES: dict[str, Policy] = {
     "agents.agentactionresult": Policy(
         "Read by whoever can read the corpus and what the run was about.",
         discovery.agent_results,
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("corpus_action", "document", "triggering_conversation"),
     ),
     "agents.agentconfiguration": Policy(
@@ -164,7 +173,7 @@ POLICIES: dict[str, Policy] = {
     "analyzer.analysis": Policy(
         "Its own rights, and READ also needs its corpus.",
         lambda rows, user: _in_readable_corpus(rows, user, "analyzed_corpus"),
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("analyzed_corpus",),
         own_rights=True,
     ),
@@ -222,7 +231,7 @@ POLICIES: dict[str, Policy] = {
         "Read by whoever can read the conversation, its author, and by grant. Its "
         "public flag does not count, and a deleted one is closed to everyone.",
         discussions.messages,
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("conversation",),
         own_rights=True,
     ),
@@ -232,7 +241,7 @@ POLICIES: dict[str, Policy] = {
         "opens a chat only to people who are signed in. A deleted one is closed to "
         "everyone.",
         discussions.conversations,
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("chat_with_corpus", "chat_with_document"),
         own_rights=True,
     ),
@@ -274,14 +283,14 @@ POLICIES: dict[str, Policy] = {
     "corpuses.corpusaction": Policy(
         "Its own rights, and READ also needs the corpus.",
         _in_readable_corpus,
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("corpus",),
         own_rights=True,
     ),
     "corpuses.corpusactionexecution": Policy(
         "Its own rights, and READ also needs the corpus.",
         _in_readable_corpus,
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("corpus",),
         own_rights=True,
     ),
@@ -307,7 +316,7 @@ POLICIES: dict[str, Policy] = {
     "documents.documentanalysisrow": Policy(
         "READ needs its document and the analysis or extract it came from.",
         sources.analysis_rows,
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("document", "analysis", "extract"),
     ),
     "documents.documentpath": Policy(
@@ -338,28 +347,28 @@ POLICIES: dict[str, Policy] = {
         "Its own rights, and READ also needs its document and its extract or "
         "metadata schema.",
         sources.datacell_details,
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("document", "extract"),
         own_rights=True,
     ),
     "extracts.extract": Policy(
         "Its own rights, and READ also needs its corpus. Never for visitors.",
         lambda rows, user: _signed_in(_in_readable_corpus(rows, user), user),
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("corpus",),
         own_rights=True,
     ),
     "extracts.fieldset": Policy(
         "Its own rights, and READ on a metadata schema also needs its corpus.",
         sources.fieldsets,
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("corpus",),
         own_rights=True,
     ),
     "feedback.userfeedback": Policy(
         "Its own rights, and whoever can read the annotation can read it.",
         lambda rows, user: rows.filter(annotations.readable_feedback(rows.model, user)),
-        _listed_or(can_access),
+        _by_own_rights,
         parents=("commented_annotation",),
         own_rights=True,
     ),
@@ -432,3 +441,85 @@ def can(user, row, action, *, include_group_permissions=True, request=None) -> b
             )
             for needed in wanted
         )
+
+
+@deciding()
+def allowed(rows, user, action):
+    """The ``rows`` on which ``can`` allows ``action``, all of them at once."""
+    policy = policy_for(rows.model)
+    if action == P.READ:
+        return visible(rows, user)
+    actor = resolve_user_for_user_can(user)
+    if actor is None:
+        return rows.none()
+    if policy.can in (can_access, _by_own_rights):
+        # Own rights include READ. A list that asks for more has its say as well.
+        listed = rows if policy.can is can_access else visible(rows, actor)
+        for needed in components(action):
+            listed = listed.filter(authorized(rows.model, actor, needed))
+        return listed
+    listed = list(visible(rows, actor))
+    load_for_checks(listed, actor, [action])
+    held = [row.pk for row in listed if _decide(policy, actor, row, action)]
+    return rows.filter(pk__in=held)
+
+
+@deciding()
+def rights(rows: Iterable[Any], user) -> dict[Any, set[P]]:
+    """What ``user`` may do with each of ``rows``, loaded rows of one model, by ID.
+
+    The answers are those of ``can``, and the number of queries does not grow with
+    the rows. READ is asked again, because a surface may show a row for a reason of
+    its own.
+    """
+    rows = list(rows)
+    actor = resolve_user_for_user_can(user)
+    held: dict[Any, set[P]] = {row.pk: set() for row in rows}
+    if actor is None or not rows:
+        return held
+    model = type(rows[0])
+    policy = policy_for(model)
+    stored = without_tree_walk(model._default_manager.filter(pk__in=held))
+    listed = set(visible(stored, actor).values_list("pk", flat=True))
+    shown = [row for row in rows if row.pk in listed]
+    changes = [action for action in VERBS if action != P.READ]
+    load_for_checks(shown, actor, changes)
+    for row in shown:
+        held[row.pk] = {P.READ}
+        held[row.pk].update(a for a in changes if _decide(policy, actor, row, a))
+    return held
+
+
+def _decide(policy, actor, row, action) -> bool:
+    """Any action but READ, on a row that is known to be readable."""
+    return policy.can(
+        actor,
+        row,
+        action,
+        include_group_permissions=True,
+        request=current_scope(),
+    )
+
+
+def load_for_checks(rows, user, actions):
+    """Load once what ``can`` would look up for each of ``rows`` of one model.
+
+    That is the grants and the walls, and the same for what the rows belong to where
+    the rule asks about it.
+    """
+    if not rows:
+        return
+    model = type(rows[0])
+    policy = policy_for(model)
+    if policy.grants:
+        look_up_walls(user, rows, actions)
+    if user.is_authenticated and takes_grants(model):
+        load_permission_prefetches(rows, user)
+    if policy.can in (can_access, _by_own_rights):
+        return
+    for field in policy.parents:
+        related = model._meta.get_field(field).related_model
+        parents = without_tree_walk(related._base_manager.all())
+        prefetch_related_objects(rows, Prefetch(field, queryset=parents))
+        loaded = [getattr(row, field) for row in rows]
+        load_for_checks([row for row in loaded if row is not None], user, actions)

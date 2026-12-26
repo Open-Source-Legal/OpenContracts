@@ -6,7 +6,6 @@ from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.sources import extract_details
-from opencontractserver.shared.services.authorization.standard import authorized
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -28,9 +27,7 @@ class ExtractService(BaseService):
         """Extracts the user can read and UPDATE."""
         from opencontractserver.extracts.models import Extract
 
-        return extract_details(user).filter(
-            authorized(Extract, user, PermissionTypes.UPDATE)
-        )
+        return BaseService.allowed(Extract.objects.all(), user, PermissionTypes.UPDATE)
 
     @classmethod
     def editable_datacells(cls, user) -> QuerySet:
@@ -109,8 +106,7 @@ class ExtractService(BaseService):
                 )
             )
             .select_related("fieldset", "corpus", "creator", "corpus_action")
-            .prefetch_related("documents", "fieldset__columns")
-            .distinct()
+            .prefetch_related("fieldset__columns")
         )
 
         return qs

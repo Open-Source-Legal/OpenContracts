@@ -1553,16 +1553,13 @@ def _mutate_RemoveRelationships(payload_cls, root, info, relationship_ids):
     user = info.context.user
     # Unified error message prevents IDOR enumeration of relationship IDs
     not_found_msg = "Relationship not found or you do not have permission to access it"
-    for graphene_id in relationship_ids:
-        pk = from_global_id(graphene_id)[1]
-        relationship = BaseService.get_or_none(
-            Relationship, pk, user, request=info.context
-        )
-        if relationship is None or BaseService.require_permission(
-            relationship, user, PermissionTypes.DELETE, request=info.context
-        ):
-            return payload_cls(ok=False, message=not_found_msg)
-        relationship.delete()
+    pks = [from_global_id(graphene_id)[1] for graphene_id in relationship_ids]
+    relationships = BaseService.get_all_or_none(
+        Relationship, pks, user, PermissionTypes.DELETE
+    )
+    if relationships is None:
+        return payload_cls(ok=False, message=not_found_msg)
+    relationships.delete()
     return payload_cls(ok=True, message="Success")
 
 

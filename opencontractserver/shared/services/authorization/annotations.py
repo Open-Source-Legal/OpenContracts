@@ -7,7 +7,7 @@ from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, Whe
 
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
-from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.request_memo import deciding, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
@@ -188,9 +188,18 @@ def creation_parents(
 
 
 def parent_rights(
-    user, document_id, corpus_id=None, context=None, *, include_group_permissions=True
+    user,
+    document_id,
+    corpus_id=None,
+    context=None,
+    *,
+    include_group_permissions=True,
+    filed=None,
 ):
-    """Membership can supply READ only. It never satisfies a write prerequisite."""
+    """Membership can supply READ only. It never satisfies a write prerequisite.
+
+    ``filed`` tells whether the corpus holds the document now, if the caller knows.
+    """
     if user is None:
         return Rights()
     document = document_for_request(document_id, context)
@@ -212,13 +221,13 @@ def parent_rights(
 
     # A path is live authority. Never cache the result of a membership test.
     if not can(document, P.READ):
-        if (
-            corpus
-            and can(corpus, P.READ)
-            and covered_paths(user, corpus.pk).filter(document_id=document.pk).exists()
-        ):
-            return Rights(read=True)
-        return Rights()
+        if corpus is None or not can(corpus, P.READ):
+            return Rights()
+        if filed is None:
+            paths = covered_paths(user, corpus.pk).filter(document_id=document.pk)
+            return Rights(read=paths.exists())
+        walled = ethical_walls.walled(user, document, P.READ, request=context)
+        return Rights(read=filed and not walled)
     if user.is_anonymous:
         return Rights(read=corpus is None or corpus.is_public)
 
@@ -289,13 +298,16 @@ def row_rights(row, user, context):
     """
     if row.document_id is None and not row.structural:
         return Rights()
+    shows_now = _shows_now(row, context)
     # Shared structure was authorized through a scoped document listing.
     parents = (
         Rights(read=True)
         if row.document_id is None
-        else parent_rights(user, row.document_id, row.corpus_id, context)
+        else parent_rights(
+            user, row.document_id, row.corpus_id, context, filed=shows_now
+        )
     )
-    if not (parents.read and _shows_now(row, context)):
+    if not (parents.read and shows_now):
         return Rights(read=parents.read)
     if row.structural or row.created_by_analysis_id or row.created_by_extract_id:
         changes = {
@@ -321,9 +333,31 @@ def _shows_now(row, context) -> bool:
     memo = request_memo(context, "documents shown now")
     key = (row.document_id, row.corpus_id)
     if key not in memo:
-        paths = active_paths(row.corpus_id).filter(document_id=row.document_id)
-        memo[key] = paths.exists()
+        memo.update(_shown_now([row]))
     return memo[key]
+
+
+def _shown_now(rows) -> dict:
+    """Which of the documents of ``rows`` are in the corpuses of ``rows`` now."""
+    pairs = {(row.document_id, row.corpus_id) for row in rows}
+    paths = active_paths({corpus for _, corpus in pairs if corpus is not None}).filter(
+        document_id__in={document for document, _ in pairs if document is not None}
+    )
+    found = set(paths.values_list("document_id", "corpus_id"))
+    return {pair: pair in found for pair in pairs}
+
+
+def load_for_flags(rows, user, context):
+    """Load once what ``row_rights`` would look up for each of ``rows``."""
+    from .policies import load_for_checks
+
+    with deciding(context):
+        load_for_checks(rows, user, INHERITED)
+    for model, field in (("Document", "document"), ("Corpus", "corpus")):
+        memo = request_memo(context, f"{model} by id")
+        parents = [getattr(row, field) for row in rows]
+        memo.update({parent.pk: parent for parent in parents if parent is not None})
+    request_memo(context, "documents shown now").update(_shown_now(rows))
 
 
 def repairable(user, action) -> Q:
@@ -383,7 +417,9 @@ def can_change_row(user, row, action, *, include_group_permissions=True, request
                 request=request,
             ):
                 return False
-    if row.document_id is None:
+    # Membership in the corpus supplies READ only, so nobody needs to look it up.
+    document = document_for_request(row.document_id, request)
+    if document is None or not document.user_can(user, P.READ, request=request):
         return False
     rights = parent_rights(
         user,

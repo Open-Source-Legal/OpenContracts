@@ -65,6 +65,8 @@ from opencontractserver.documents.services import DocumentRelationshipService
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.research.models import ResearchReport
+from opencontractserver.shared.request_memo import deciding
+from opencontractserver.shared.services.authorization.actions import CRUD, VERBS, allows
 from opencontractserver.shared.services.authorization.ethical_walls import (
     _ABOUT_A_MATTER,
 )
@@ -72,8 +74,10 @@ from opencontractserver.shared.services.authorization.explain import explain_acc
 from opencontractserver.shared.services.authorization.policies import (
     POLICIES,
     STANDARD,
+    allowed,
     can,
     policy_for,
+    rights,
     visible,
 )
 from opencontractserver.shared.services.base import BaseService
@@ -317,6 +321,28 @@ class PolicyCase(TestCase):
                             for action in ACTIONS:
                                 self.assertFalse(can(user, row, action), action)
 
+    def assert_bulk_agrees_with_checks(self):
+        """``allowed`` and ``rights`` give the answers of ``can`` for a page of rows."""
+        users = {name: self.users()[name] for name in ("owner", "colleague", "visitor")}
+        for label, row in self.rows.items():
+            page = type(row)._default_manager.filter(
+                pk__in=[row.pk, self.former_rows[label].pk]
+            )
+            for name, user in users.items():
+                with self.subTest(model=label, user=name), deciding():
+                    held = rights(page, user)
+                    for row in page.all():
+                        checked = {verb for verb in VERBS if can(user, row, verb)}
+                        self.assertEqual(held[row.pk], checked)
+                    for action in (P.READ, P.UPDATE, P.CRUD):
+                        found = allowed(page, user, action).values_list("pk", flat=True)
+                        expected = {
+                            pk
+                            for pk, actions in held.items()
+                            if allows(actions, action)
+                        }
+                        self.assertEqual(set(found), expected, action)
+
 
 class PolicyAgreementTests(PolicyCase):
     def test_every_policy_has_a_row(self):
@@ -354,6 +380,19 @@ class PolicyAgreementTests(PolicyCase):
             for action in ACTIONS:
                 with self.subTest(model=label, action=action):
                     self.assertFalse(can(self.owner, self.rows[label], action))
+
+    def test_checks_of_many_rows_agree_with_checks_of_one(self):
+        self.assert_bulk_agrees_with_checks()
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_checks_of_many_rows_agree_behind_a_wall_and_a_legal_hold(self):
+        frozen = ["corpuses.update_corpus", "corpuses.remove_corpus"]
+        barriers.hold("Hold", objects=[self.corpus], permissions=frozen)
+        document = self.documents[0]
+        barriers.screen("Memo", objects=[document], parties=[self.colleague])
+        self.assert_bulk_agrees_with_checks()
+        held = rights([self.corpus], self.owner)[self.corpus.pk]
+        self.assertEqual(held & CRUD, {P.READ, P.CREATE})
 
     def test_managers_and_instances_ask_the_policy(self):
         for label, row in self.rows.items():
