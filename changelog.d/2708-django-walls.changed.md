@@ -21,7 +21,7 @@
     longer import guardian. `0028` now writes its grant through the historical
     `CorpusUserObjectPermission` model; it used to write to guardian's generic
     table, which is never read for a model that has its own permission table.
-    Databases that already applied it are unaffected.
+    Databases that already applied it are repaired by `corpuses.0064`.
   - `opencontractserver/utils/permissioning.py::set_permissions_for_obj_to_user`
     grants an object's whole permission set in one `INSERT`
     (`walls.shortcuts.assign_perms`); a single grant is one statement instead

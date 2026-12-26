@@ -10,8 +10,8 @@ This migration writes the grant itself, through the historical
 actually read from. (It originally wrote to django-guardian's *generic*
 table, which is never consulted for a model that has its own permission
 table. It was rewritten when django-guardian was replaced by Walls so that
-it no longer imports either library; on a database that already applied it,
-nothing changes.)
+it no longer imports either library. ``0064`` repairs databases that applied
+the original.)
 """
 
 from django.db import migrations

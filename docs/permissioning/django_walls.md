@@ -50,13 +50,16 @@ Three things made it worth replacing:
   fields and constraints as guardian's, so `makemigrations` reports nothing for
   them.
 - `walls.0001` creates the Walls tables. `walls.0002` copies any rows from
-  guardian's two generic tables. No rule in OpenContracts reads those, and
-  `python manage.py remove_unread_grants` deletes them.
+  guardian's two generic tables. No OpenContracts access rule reads these
+  generic grants. `python manage.py remove_unread_grants` deletes the
+  OpenContracts rows in the Walls copy and leaves the guardian originals intact.
 - `corpuses.0027` and `corpuses.0028` no longer import guardian. `0028` now
   writes its grant through the historical `CorpusUserObjectPermission` model.
   It previously wrote to guardian's generic table, which is never read for a
-  model that has its own table. Databases that already applied it are
-  unaffected.
+  model that has its own table. Databases that already applied it are repaired
+  by `corpuses.0064`.
+- `corpuses.0064` finishes the upgrade on a database that used guardian. See
+  [below](#upgrading-an-existing-install).
 - `opencontractserver/shared/architecture_audit.py::OBJECT_PERMISSION_LIBRARIES`
   makes the inline-authorization audit reject direct `walls` imports in
   consumer code, as it did for `guardian`.
@@ -68,24 +71,71 @@ Three things made it worth replacing:
 - Ethical walls are available, off by default. See
   [`ethical_walls.md`](ethical_walls.md).
 
-## Deploying
+## Upgrading an existing install
 
-No manual steps beyond the normal migrate-first deployment:
+Back up the database and run migrations before starting the new release.
 
 ```bash
 docker compose -f production.yml --profile migrate up migrate
 ```
 
-After the release is stable, the old guardian tables can be dropped:
+On a new database, only `walls.0001` creates tables. On an installation that
+used guardian, the migrations also repair legacy grants and foreign keys.
+
+| Migration | What it does |
+| --- | --- |
+| `walls.0001`, `walls.0002` (package) | Create the Walls tables and copy guardian's two generic tables into them. The originals stay. |
+| `corpuses.0064_finish_guardian_upgrade` | Moves the owner grants that the old `corpuses.0028` left in the generic table to `CorpusUserObjectPermission`, where they are read. Only the current owner's grant is moved, so nobody gains access. |
+| (same) | Makes the foreign keys of the leftover guardian tables cascade. Django no longer knows those tables, so without this PostgreSQL refuses to delete any user, group, permission or content type that has a row in them. |
+
+If you already use Walls, the next `migrate` runs `corpuses.0064`. It checks
+both the Walls copy and the original guardian table, so it can recover owner
+grants even if you already ran `remove_unread_grants`. If you also dropped the
+guardian tables, grants missing from both sources cannot be recovered by the
+migration.
+
+Model-level rights on guardian's own tables (such as
+`guardian.change_userobjectpermission`) are not carried over. No OpenContracts
+screen asks for them.
+
+### Rolling back
+
+#### To an earlier release that uses Walls
+
+Redeploy the earlier release with the Walls tables in place. Leave
+`corpuses.0064` applied so deletes still work. **Do not run `migrate walls zero`.**
+It would delete the ethical walls that restrict access and their audit history.
+
+#### To a release that uses django-guardian
+
+Only use this procedure if the target release uses guardian and the original
+guardian tables are still present. **This deletes all ethical walls and the
+Walls audit trail.** Guardian cannot enforce those restrictions. Stop the
+application, back up the database, and ensure any required access restrictions
+will still be enforced before reopening access.
+
+Run the following command with the current Walls release's image before
+deploying the guardian release.
+
+```bash
+docker compose -f production.yml run --rm django python manage.py migrate walls zero
+```
+
+This reverses `corpuses.0064`, restores guardian's foreign keys and drops the
+`walls_*` tables that would otherwise block deletes in the guardian release.
+Both libraries share the per-model grant tables, so grants on corpuses,
+documents and other models with their own tables remain intact. A later
+upgrade copies the generic tables afresh.
+
+### Removing the guardian tables
+
+Drop these tables only after `corpuses.0064` has run and you no longer need
+to roll back to guardian.
 
 ```bash
 docker compose -f production.yml run --rm django python manage.py walls_drop_guardian_tables         # report only
 docker compose -f production.yml run --rm django python manage.py walls_drop_guardian_tables --yes   # drop
 ```
-
-To roll back, redeploy the previous release. The guardian tables are still
-there until the command above is run, and the per-model permission tables are
-shared by both libraries.
 
 ## Settings
 
@@ -124,3 +174,7 @@ separate change worth measuring on production-sized data.
   unchanged; the rest assert guardian internals or the deliberate differences
   listed in the package [README](https://github.com/Open-Source-Legal/Django-Walls#readme).
 - The backend suite gives the same results as on `main`.
+- The upgrade is covered by
+  `opencontractserver/tests/permissioning/test_guardian_upgrade.py`, and by hand
+  from a real guardian release in
+  [`guardian-to-walls-upgrade.md`](../test_scripts/guardian-to-walls-upgrade.md).
