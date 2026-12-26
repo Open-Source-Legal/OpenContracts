@@ -1,5 +1,7 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
+from opencontractserver.shared.user_can_mixin import is_deactivated
+
 from . import ethical_walls
 from .roles import site_admin
 
@@ -15,7 +17,9 @@ def walled_off(user, conversation) -> bool:
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:
     """Whoever started a conversation moderates it, and so do those over its context."""
-    if not getattr(user, "is_authenticated", False) or walled_off(user, conversation):
+    if not getattr(user, "is_authenticated", False) or is_deactivated(user):
+        return False
+    if walled_off(user, conversation):
         return False
     return conversation.creator_id == user.pk or _moderates_context(
         conversation, user, action

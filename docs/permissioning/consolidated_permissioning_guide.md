@@ -27,6 +27,10 @@ one is refused with an error.
    shows them some of it. See [Administrators](#administrators).
 7. **An ethical wall overrides all of this**, for the creator as well. Walls do nothing
    until `WALLS_ENFORCE_WALLS` is set. See [`ethical_walls.md`](ethical_walls.md).
+8. **A deactivated account may do nothing**, not even read what is public
+   (`shared/user_can_mixin.py::is_deactivated`). Others keep what it made, and its rights
+   return with the account. Code that works for everyone in a corpus must therefore not
+   look things up as `corpus.creator`.
 
 Checks in the browser only decide what to show. The server checks every operation.
 
@@ -275,10 +279,11 @@ runs](../architecture/llms/README.md#unattended-runs).
 Sharing a chat therefore lets people write in it. `discussions.py::postable` is that rule.
 GraphQL and MCP write through `ConversationService.post_message` and `edit_message`, which
 also hold the length limit, link mentions and call mentioned agents. An agent writes for
-the user who called it, and only where that user could at the start of the turn. Owning the
-corpus does not open other people's chats. A message can be read with its conversation, by its author, and by a
-grant on it. Whoever can read a message may save a copy to their own workspace. Starting a
-thread takes READ on what it is about.
+the user who called it, and only where that user could at the start of the turn. It may
+use everything that user can read, also in a thread whose other readers cannot open it.
+Owning the corpus does not open other people's chats. A message can be read with its
+conversation, by its author, and by a grant on it. Whoever can read a message may save a
+copy to their own workspace. Starting a thread takes READ on what it is about.
 
 Editing a message takes READ on the conversation, and CRUD on the message or owning the
 conversation or, for a thread, its corpus or document. Moderators cannot edit messages, and

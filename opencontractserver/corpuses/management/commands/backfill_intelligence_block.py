@@ -70,13 +70,14 @@ class Command(BaseCommand):
 
         for corpus in corpora.iterator():
             actor = corpus.creator
-            if actor is None:
+            if actor is None or not actor.is_active:
                 # ``update_description`` is creator-gated; a creator-less corpus
-                # (data import edge case) cannot be written through the service.
+                # (data import edge case) or one whose creator was deactivated
+                # cannot be written through the service.
                 skipped_no_creator += 1
                 self.stdout.write(
                     self.style.WARNING(
-                        f"  skip corpus {corpus.pk} ({corpus.title!r}): no creator"
+                        f"  skip corpus {corpus.pk} ({corpus.title!r}): no active creator"
                     )
                 )
                 continue
@@ -120,6 +121,6 @@ class Command(BaseCommand):
                 f"{verb} intelligence block across {total} corpora: "
                 f"{created} created, {appended} appended, "
                 f"{already_had} already had it, "
-                f"{skipped_no_creator} skipped (no creator)."
+                f"{skipped_no_creator} skipped (no active creator)."
             )
         )

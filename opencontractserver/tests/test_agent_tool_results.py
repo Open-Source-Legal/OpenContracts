@@ -191,6 +191,11 @@ class ToolRunTests(TransactionTestCase):
                 self.assertEqual(get_corpus_description(self.corpus.pk), text)
                 self.assertEqual(call(name, new_content=text), str({"version": None}))
 
+    def test_a_corpus_description_outlives_the_account_of_its_owner(self):
+        self.run_tool("update_corpus_description", new_content="Leases")
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+        self.assertEqual(get_corpus_description(self.corpus.pk), "Leases")
+
     def test_a_document_action_adds_one_note_and_completes(self):
         action = CorpusAction.objects.create(
             name="Summarise",

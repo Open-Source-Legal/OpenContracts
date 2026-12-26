@@ -96,6 +96,17 @@ def resolve_user_for_user_can(user_val: Any) -> Any | None:
     return user_val
 
 
+def is_deactivated(user: Any) -> bool:
+    """Whether the account of ``user`` was switched off. It may do nothing at all.
+
+    A visitor has no account, and ``AnonymousUser.is_active`` is always false.
+    """
+    return bool(
+        getattr(user, "is_authenticated", False)
+        and not getattr(user, "is_active", True)
+    )
+
+
 class UserCanMixin:
     """Delegating ``user_can(user, instance, permission)`` for managers/querysets.
 

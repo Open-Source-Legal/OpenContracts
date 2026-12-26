@@ -20,12 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 def can_manage(user, corpus, *, request=None):
-    return bool(
-        user
-        and user.is_active
-        and corpus
-        and corpus.user_can(user, P.UPDATE, request=request)
-    )
+    return bool(user and corpus and corpus.user_can(user, P.UPDATE, request=request))
 
 
 def can_use_resource(user, resource, corpus_id, *, global_action=False):

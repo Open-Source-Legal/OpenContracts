@@ -13,7 +13,10 @@ from django.db.models import Exists, OuterRef
 from walls import barriers
 
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
+from opencontractserver.shared.user_can_mixin import (
+    is_deactivated,
+    resolve_user_for_user_can,
+)
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import ALL, CRUD, VERBS
@@ -144,6 +147,9 @@ def explain_access(user: Any, row: Any, action: P) -> Explanation:
     question = f"may {who} {action.value} {row._meta.label} {row.pk}?"
     if actor is None:
         return Explanation(False, question, policy.rule, ("no such account",))
+    if is_deactivated(actor):
+        reason = "the account is deactivated"
+        return Explanation(False, question, policy.rule, (reason,))
 
     allowed = can(actor, row, action)
     walls = [f'the wall "{name}" is in the way' for name in _walls(actor, row, action)]

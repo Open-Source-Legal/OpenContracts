@@ -997,9 +997,11 @@ class EnrichmentService:
         it 404s for some viewer (e.g. a public corpus linking into a private
         authority — issue surfaced on the S-1 demo). So resolution is scoped to
         the corpus's *audience floor*: anonymous for a public corpus (only
-        public authorities may link), the corpus creator otherwise. It is never
-        whoever runs the pass. Another reader who cannot open the authority does
-        not get its address (``CorpusReferenceService.open_links``).
+        public authorities may link), the corpus creator otherwise. A deactivated
+        creator reads nothing, and the corpus keeps its links to public
+        authorities then. The audience is never whoever runs the pass. Another
+        reader who cannot open the authority does not get its address
+        (``CorpusReferenceService.open_links``).
 
         The pass is bidirectional:
 
@@ -1017,7 +1019,8 @@ class EnrichmentService:
         from opencontractserver.documents.services import DocumentAddressService
         from opencontractserver.enrichment.authorities import find_authority_target
 
-        audience = None if corpus.is_public else corpus.creator
+        private = not corpus.is_public and corpus.creator.is_active
+        audience = corpus.creator if private else None
 
         # Materialize once: this queryset is walked twice (build the target
         # cache below, then promote/demote). Left lazy, a concurrent apply() on

@@ -23,7 +23,10 @@ from django.db.models import Prefetch, prefetch_related_objects
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.prefetch_attrs import load_permission_prefetches
 from opencontractserver.shared.request_memo import current_scope, deciding
-from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
+from opencontractserver.shared.user_can_mixin import (
+    is_deactivated,
+    resolve_user_for_user_can,
+)
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import annotations, corpuses, discovery, discussions, labels, links, sources
@@ -469,22 +472,29 @@ def takes_grants(model) -> bool:
 
 @deciding()
 def visible(rows, user):
-    """The ``rows`` that ``user`` may read. An unknown user is a visitor."""
+    """The ``rows`` that ``user`` may read. An unknown user is a visitor.
+
+    A deactivated account reads nothing, not even what is public.
+    """
     actor = resolve_user_for_user_can(user)
     if actor is None:
         actor = AnonymousUser()
+    if is_deactivated(actor):
+        return rows.none()
     return policy_for(rows.model).rows(rows, actor)
 
 
 def can(user, row, action, *, include_group_permissions=True, request=None) -> bool:
-    """Whether ``user`` may do ``action`` to ``row``. An unknown user may do nothing.
+    """Whether ``user`` may do ``action`` to ``row``.
+
+    An unknown user may do nothing, and neither may a deactivated account.
 
     Nobody changes what they cannot read. A policy says who may change a row, and
     the row may have closed since, with its corpus or its document.
     """
     policy = policy_for(type(row))
     actor = resolve_user_for_user_can(user)
-    if actor is None:
+    if actor is None or is_deactivated(actor):
         return False
     wanted = [action]
     if action != P.READ and policy.can is not can_access:  # That one asks for READ.
@@ -509,7 +519,7 @@ def allowed(rows, user, action):
     if action == P.READ:
         return visible(rows, user)
     actor = resolve_user_for_user_can(user)
-    if actor is None:
+    if actor is None or is_deactivated(actor):
         return rows.none()
     if policy.can in (can_access, _by_own_rights):
         # Own rights include READ. A list that asks for more has its say as well.
@@ -534,7 +544,7 @@ def rights(rows: Iterable[Any], user) -> dict[Any, set[P]]:
     rows = list(rows)
     actor = resolve_user_for_user_can(user)
     held: dict[Any, set[P]] = {row.pk: set() for row in rows}
-    if actor is None or not rows:
+    if actor is None or is_deactivated(actor) or not rows:
         return held
     model = type(rows[0])
     policy = policy_for(model)

@@ -73,6 +73,7 @@ from opencontractserver.notifications.models import Notification
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.services.authorization.actions import CRUD, VERBS, allows
+from opencontractserver.shared.services.authorization.discussions import can_moderate
 from opencontractserver.shared.services.authorization.ethical_walls import (
     _ABOUT_A_MATTER,
 )
@@ -85,6 +86,15 @@ from opencontractserver.shared.services.authorization.policies import (
     policy_for,
     rights,
     visible,
+)
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    owned_rows,
+    site_admin,
+)
+from opencontractserver.shared.services.authorization.standard import (
+    can_access,
+    readable_rows,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
@@ -939,6 +949,68 @@ class DocumentLinkFlagTests(PolicyCase):
         )
 
 
+class AccountTests(PolicyCase):
+    """Who holds no account in use gets nothing from it."""
+
+    def deactivate(self, user):
+        User.objects.filter(pk=user.pk).update(is_active=False)
+        return User.objects.get(pk=user.pk)
+
+    def assert_nothing(self, user, row):
+        rows = type(row)._default_manager.filter(pk=row.pk)
+        self.assertFalse(visible(rows, user).exists())
+        self.assertEqual(rights([row], user), {row.pk: set()})
+        for action in ACTIONS:
+            self.assertFalse(can(user, row, action), action)
+            self.assertFalse(allowed(rows, user, action).exists(), action)
+
+    def test_a_deactivated_account_reads_and_changes_nothing(self):
+        """Neither its own rows, nor shared or public ones, whatever its roles."""
+        Corpus.objects.filter(pk=self.corpus.pk).update(is_public=True)
+        owner, superuser = map(self.deactivate, (self.owner, self.superuser))
+        for label, row in self.rows.items():
+            row = type(row)._default_manager.get(pk=row.pk)
+            for user in (owner, owner.pk, superuser):
+                with self.subTest(model=label, user=user):
+                    self.assert_nothing(user, row)
+
+    def test_it_keeps_no_role(self):
+        thread = self.rows["conversations.conversation"]
+        for user, role in (
+            (self.superuser, site_admin),
+            (self.owner, lambda user: is_creator(user, self.corpus)),
+            (self.owner, lambda user: owned_rows(Corpus.objects.all(), user).exists()),
+            (self.owner, lambda user: can_moderate(thread, user)),
+            (self.owner, lambda user: readable_rows(Corpus, user).exists()),
+            (self.owner, lambda user: can_access(user, self.corpus, P.READ)),
+        ):
+            with self.subTest(user=user.username, role=role):
+                self.assertTrue(role(user))
+                self.assertFalse(role(self.deactivate(user)))
+                User.objects.filter(pk=user.pk).update(is_active=True)
+
+    def test_others_keep_what_it_made_and_it_can_come_back(self):
+        before = {
+            user: self.readable(user, self.rows) for user in self.users().values()
+        }
+        self.deactivate(self.owner)
+        for user in (self.colleague, self.member):
+            self.assertEqual(self.readable(user, self.rows), before[user])
+        User.objects.filter(pk=self.owner.pk).update(is_active=True)
+        self.assertEqual(self.readable(self.owner.pk, self.rows), before[self.owner])
+
+    def test_an_unknown_account_is_a_visitor_who_changes_nothing(self):
+        public = Corpus.objects.create(creator=self.owner, is_public=True)
+        rows = Corpus.objects.filter(pk__in=[public.pk, self.corpus.pk])
+        for user in (None, 0, "nobody", 999999999):
+            with self.subTest(user=user):
+                self.assertEqual(list(visible(rows, user)), [public])
+                self.assertEqual(
+                    rights(rows, user), {public.pk: set(), self.corpus.pk: set()}
+                )
+                self.assertFalse(allowed(rows, user, P.UPDATE).exists())
+
+
 class ExplainAccessTests(PolicyCase):
     def test_the_answer_is_the_one_user_can_gives(self):
         for rows in (self.rows, self.former_rows):
@@ -1037,6 +1109,12 @@ class ExplainAccessTests(PolicyCase):
                 explanation = explain_access(user, row, P.READ)
                 self.assertFalse(explanation.allowed)
                 self.assertIn(more, " / ".join(explanation.reasons))
+
+    def test_a_deactivated_account_is_the_only_reason(self):
+        User.objects.filter(pk=self.owner.pk).update(is_active=False)
+        explanation = explain_access(self.owner.pk, self.corpus, P.READ)
+        self.assertFalse(explanation.allowed)
+        self.assertEqual(explanation.reasons, ("the account is deactivated",))
 
     def test_the_parents_are_explained_too(self):
         note = self.former_rows["annotations.note"]
