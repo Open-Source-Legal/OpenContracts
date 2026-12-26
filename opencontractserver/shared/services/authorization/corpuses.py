@@ -177,7 +177,7 @@ def document_record_error(user, corpus_id, document_id, action, *, request=None)
 
     if not user.is_authenticated:
         return "Authentication required"
-    readable = Document.objects.visible_to_user(user, lightweight=True)
+    readable = Document.objects.visible_to_user(user)
     try:
         contents = documents_in_corpus(readable, user, corpus_id)
         found = contents.filter(pk=document_id).exists()

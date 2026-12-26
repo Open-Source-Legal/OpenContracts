@@ -469,9 +469,7 @@ class AnnotationService(BaseService):
         """
         from opencontractserver.documents.models import Document, DocumentPath
 
-        documents = cls.filter_visible(
-            Document, user, corpus_id=corpus_id, lightweight=True
-        )
+        documents = cls.filter_visible(Document, user, corpus_id=corpus_id)
         if document_id is not None:
             if corpus_id is not None:
                 # An explicit document can also be independently readable.
@@ -626,7 +624,7 @@ class AnnotationService(BaseService):
         from opencontractserver.documents.models import Document
 
         return (
-            cls.filter_visible(Document, user, corpus_id=corpus_id, lightweight=True)
+            cls.filter_visible(Document, user, corpus_id=corpus_id)
             .filter(pk=document_id)
             .select_related("creator")
             .first()

@@ -4,7 +4,7 @@ Unit tests for ``requests_doc_label_annotations``.
 This helper drives the focused doc-label prefetch in
 ``resolve_documents`` (config/graphql/document_queries.py). A regression
 here either re-enables the per-document N+1 in
-``resolve_doc_annotations_optimized`` (false negative) or applies the
+``docTypeLabels`` (false negative) or applies the
 focused prefetch to queries that don't ask for the badge (false positive,
 unnecessary JOIN). Both are silent in production, so they need direct
 coverage.

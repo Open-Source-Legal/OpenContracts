@@ -62,7 +62,7 @@ class CorpusReferenceService(BaseService):
                 target_document__isnull=False,
             ).values("target_document__version_tree_id")
             documents = (
-                BaseService.filter_visible(Document, user, lightweight=True)
+                BaseService.filter_visible(Document, user)
                 .filter(
                     is_live("path_records__"),
                     version_tree_id__in=trees,

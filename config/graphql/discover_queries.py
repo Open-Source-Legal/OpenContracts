@@ -338,10 +338,7 @@ def _resolve_Query_discover_documents(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    # ``lightweight``: a result card shows the title, description and creator.
-    # The default queryset would also load every annotation, note, relationship
-    # and analysis row of each candidate document.
-    visible = BaseService.filter_visible(Document, user, lightweight=True)
+    visible = BaseService.filter_visible(Document, user)
     text_q = Q(title__icontains=text) | Q(description__icontains=text)
     text_ids = _text_ids(visible, text_q, "modified", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)

@@ -41,7 +41,7 @@ class ExtractService(BaseService):
 
         return Datacell.objects.filter(
             extract__in=cls._editable(user),
-            document__in=cls.filter_visible(Document, user, lightweight=True),
+            document__in=cls.filter_visible(Document, user),
         )
 
     @classmethod
@@ -121,7 +121,7 @@ class ExtractService(BaseService):
         from opencontractserver.documents.models import Document
         from opencontractserver.extracts.models import Column, Datacell
 
-        documents = cls.filter_visible(Document, user, lightweight=True)
+        documents = cls.filter_visible(Document, user)
         if document_id is not None:
             documents = documents.filter(pk=document_id)
         else:

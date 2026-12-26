@@ -1,0 +1,1 @@
+- **`docAnnotations` is complete next to `docTypeLabels`.** A document list that asked for both, with a filter or page size on `docAnnotations`, returned only the document type labels: a second copy of the filters in `config/graphql/custom_resolvers.py` ran over whatever had been preloaded. The copy is gone and the filters always run in the database.

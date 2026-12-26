@@ -331,9 +331,7 @@ def claim_agent_job(
                     active_paths(target.pk)
                     .filter(
                         document_id=document_id,
-                        document__in=Document.objects.visible_to_user(
-                            user, lightweight=True
-                        ),
+                        document__in=Document.objects.visible_to_user(user),
                     )
                     .exists()
                 )

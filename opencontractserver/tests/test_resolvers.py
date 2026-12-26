@@ -460,11 +460,5 @@ class PermissionBasedVisibilityTest(TestCase):
             doc_qs,
             Document,
             expected_select=["creator", "user_lock"],
-            expected_prefetch=[
-                "doc_annotations",
-                "rows",
-                "source_relationships",
-                "target_relationships",
-                "notes",
-            ],
+            expected_prefetch=["documentuserobjectpermission_set"],
         )

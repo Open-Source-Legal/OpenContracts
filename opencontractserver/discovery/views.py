@@ -1106,7 +1106,7 @@ def _search_global(query: str, limit: int, user) -> JsonResponse:
         # GraphQL list views need), which makes deferring those FK columns
         # raise FieldError.
         matching_docs = list(
-            BaseService.filter_visible(Document, user, lightweight=True)
+            BaseService.filter_visible(Document, user)
             .filter(
                 is_live("path_records__"),
                 path_records__corpus_id__in=public_corpus_ids,

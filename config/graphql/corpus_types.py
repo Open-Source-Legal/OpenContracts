@@ -49,6 +49,7 @@ from config.graphql.core.relay import (
     visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
+from config.graphql.custom_resolvers import requests_doc_type_labels
 from config.graphql.filters import AnnotationFilter
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.corpuses.models import (
@@ -203,7 +204,12 @@ def _resolve_CorpusType_documents(root, info, **kwargs):
     """Include all active documents (including CAML) in a readable corpus."""
     from opencontractserver.documents.models import Document
 
-    return BaseService.filter_visible(Document, info.context.user, corpus_id=root.pk)
+    return BaseService.filter_visible(
+        Document,
+        info.context.user,
+        corpus_id=root.pk,
+        with_doc_label_annotations=requests_doc_type_labels(info._raw_info),
+    )
 
 
 def _resolve_CorpusType_applied_analyzer_ids(root, info):

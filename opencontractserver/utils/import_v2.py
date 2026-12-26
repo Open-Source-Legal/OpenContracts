@@ -77,7 +77,7 @@ def import_structural_annotation_set(
 
         from opencontractserver.documents.models import Document, DocumentPath
 
-        documents = BaseService.filter_visible(Document, user_obj, lightweight=True)
+        documents = BaseService.filter_visible(Document, user_obj)
         paths = DocumentPath.objects.live(
             corpus__in=BaseService.filter_visible(Corpus, user_obj)
         )

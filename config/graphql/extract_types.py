@@ -604,9 +604,7 @@ def _resolve_ExtractType_document_count(root, info):
     def count(extracts):
         links = Extract.documents.through.objects.filter(
             extract__in=extracts,
-            document__in=BaseService.filter_visible(
-                Document, info.context.user, lightweight=True
-            ),
+            document__in=BaseService.filter_visible(Document, info.context.user),
         )
         return Counter(links.values_list("extract_id", flat=True))
 

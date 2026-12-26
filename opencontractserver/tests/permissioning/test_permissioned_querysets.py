@@ -415,9 +415,7 @@ class PublicCorpusDocumentVisibilityTest(TestCase):
         """Anonymous user sees all docs in public corpus (both inherited public)."""
         anon = AnonymousUser()
         visible_pks = set(
-            Document.objects.visible_to_user(anon, lightweight=True).values_list(
-                "pk", flat=True
-            )
+            Document.objects.visible_to_user(anon).values_list("pk", flat=True)
         )
         self.assertIn(self.pdf_in_public.pk, visible_pks)
         self.assertIn(self.caml_in_public.pk, visible_pks)
@@ -426,9 +424,7 @@ class PublicCorpusDocumentVisibilityTest(TestCase):
         """A public doc in a private corpus is visible via its own is_public."""
         anon = AnonymousUser()
         visible_pks = set(
-            Document.objects.visible_to_user(anon, lightweight=True).values_list(
-                "pk", flat=True
-            )
+            Document.objects.visible_to_user(anon).values_list("pk", flat=True)
         )
         self.assertIn(self.public_doc_in_private.pk, visible_pks)
 
@@ -441,9 +437,7 @@ class PublicCorpusDocumentVisibilityTest(TestCase):
 
         anon = AnonymousUser()
         visible_pks = set(
-            Document.objects.visible_to_user(anon, lightweight=True).values_list(
-                "pk", flat=True
-            )
+            Document.objects.visible_to_user(anon).values_list("pk", flat=True)
         )
         self.assertNotIn(copy.pk, visible_pks)
 
@@ -452,9 +446,7 @@ class PublicCorpusDocumentVisibilityTest(TestCase):
     def test_authenticated_sees_all_docs_in_public_corpus(self):
         """Authenticated user without permissions sees public-corpus docs."""
         visible_pks = set(
-            Document.objects.visible_to_user(self.viewer, lightweight=True).values_list(
-                "pk", flat=True
-            )
+            Document.objects.visible_to_user(self.viewer).values_list("pk", flat=True)
         )
         self.assertIn(self.pdf_in_public.pk, visible_pks)
         self.assertIn(self.caml_in_public.pk, visible_pks)
@@ -606,7 +598,7 @@ def _prefetch_lookup_names(qs) -> set[str]:
 
 
 class DocumentManagerVisibleToUserTest(TestCase):
-    """Tests for DocumentManager.visible_to_user() with lightweight flag."""
+    """Tests for DocumentManager.visible_to_user()."""
 
     def setUp(self):
         self.owner = User.objects.create_user(username="mgr_owner", password="password")
@@ -625,9 +617,9 @@ class DocumentManagerVisibleToUserTest(TestCase):
         )
         self.doc, _, _ = self.corpus.add_document(document=source, user=self.owner)
 
-    def test_lightweight_skips_heavy_prefetch_but_keeps_cheap_joins(self):
+    def test_skips_heavy_prefetch_but_keeps_cheap_joins(self):
         """
-        lightweight=True keeps cheap select_related JOINs (creator, parent,
+        Lists keep cheap select_related JOINs (creator, parent,
         user_lock) and the user-scoped guardian permission prefetches because
         the GraphQL fields that consume them (``creator``, ``myPermissions``,
         version metadata) are commonly requested even on list views — leaving
@@ -636,10 +628,10 @@ class DocumentManagerVisibleToUserTest(TestCase):
         It still skips the heavy per-document fan-outs: full doc_annotations
         prefetch, ``rows``, source/target relationships, and ``notes``.
         """
-        qs = Document.objects.visible_to_user(self.viewer, lightweight=True)
+        qs = Document.objects.visible_to_user(self.viewer)
         self.assertIn(self.doc.pk, qs.values_list("pk", flat=True))
 
-        # Cheap JOINs are present in lightweight mode.
+        # Cheap JOINs are present.
         select_related = qs.query.select_related
         assert isinstance(select_related, dict)
         self.assertIn("creator", select_related)
@@ -647,7 +639,7 @@ class DocumentManagerVisibleToUserTest(TestCase):
         self.assertIn("parent", select_related)
 
         prefetch_lookups = _prefetch_lookup_names(qs)
-        # Heavy fan-outs stay skipped under lightweight=True.
+        # Heavy fan-outs stay skipped.
         self.assertNotIn("rows", prefetch_lookups)
         self.assertNotIn("source_relationships", prefetch_lookups)
         self.assertNotIn("target_relationships", prefetch_lookups)
@@ -656,26 +648,16 @@ class DocumentManagerVisibleToUserTest(TestCase):
         # doesn't fire 2 queries per row (see mixins.py:272-291).
         self.assertIn("documentuserobjectpermission_set", prefetch_lookups)
 
-    def test_non_lightweight_adds_prefetch(self):
-        """lightweight=False (default) adds select_related and prefetch_related."""
-        qs = Document.objects.visible_to_user(self.viewer, lightweight=False)
-        self.assertIn(self.doc.pk, qs.values_list("pk", flat=True))
-        # select_related should include "creator" and "user_lock"
-        select_related = qs.query.select_related
-        assert isinstance(select_related, dict)
-        self.assertIn("creator", select_related)
-        self.assertIn("user_lock", select_related)
-
-    def test_lightweight_with_doc_label_annotations_prefetches_focused_set(self):
+    def test_with_doc_label_annotations_prefetches_focused_set(self):
         """
-        ``with_doc_label_annotations=True`` in lightweight mode adds a focused
+        ``with_doc_label_annotations=True`` adds a focused
         ``doc_annotations`` prefetch (DOC_TYPE_LABEL only) so that
-        ``resolve_doc_annotations_optimized`` can pick it up via
+        ``docTypeLabels`` can pick it up via
         ``_prefetched_doc_annotations`` instead of falling through to a
         per-document optimizer call.
         """
         qs = Document.objects.visible_to_user(
-            self.viewer, lightweight=True, with_doc_label_annotations=True
+            self.viewer, with_doc_label_annotations=True
         )
         prefetch_lookups = _prefetch_lookup_names(qs)
         self.assertIn("doc_annotations", prefetch_lookups)
@@ -685,9 +667,9 @@ class DocumentManagerVisibleToUserTest(TestCase):
 
     def test_none_user_treated_as_anonymous(self):
         """Passing user=None returns same results as AnonymousUser."""
-        qs_none = Document.objects.visible_to_user(user=None, lightweight=True)
+        qs_none = Document.objects.visible_to_user(user=None)
         anon = AnonymousUser()
-        qs_anon = Document.objects.visible_to_user(user=anon, lightweight=True)
+        qs_anon = Document.objects.visible_to_user(user=anon)
         self.assertEqual(
             set(qs_none.values_list("pk", flat=True)),
             set(qs_anon.values_list("pk", flat=True)),
@@ -702,24 +684,15 @@ class DocumentManagerVisibleToUserTest(TestCase):
         private_doc = Document.objects.create(
             title="Private Hidden", creator=self.owner, is_public=False
         )
-        qs = Document.objects.visible_to_user(self.superuser, lightweight=True)
+        qs = Document.objects.visible_to_user(self.superuser)
         self.assertNotIn(private_doc.pk, qs.values_list("pk", flat=True))
 
         # Positive case: an explicit READ grant unlocks the document.
         set_permissions_for_obj_to_user(
             self.superuser, private_doc, [PermissionTypes.READ]
         )
-        qs = Document.objects.visible_to_user(self.superuser, lightweight=True)
+        qs = Document.objects.visible_to_user(self.superuser)
         self.assertIn(private_doc.pk, qs.values_list("pk", flat=True))
-
-    def test_superuser_non_lightweight_skips_user_perm_prefetch(self):
-        """Superuser with lightweight=False gets prefetches but not user perms."""
-        qs = Document.objects.visible_to_user(self.superuser, lightweight=False)
-        self.assertIn(self.doc.pk, qs.values_list("pk", flat=True))
-        # Should still have select_related
-        select_related = qs.query.select_related
-        assert isinstance(select_related, dict)
-        self.assertIn("creator", select_related)
 
 
 class CorpusPublicPropagationEdgeCasesTest(TestCase):
@@ -870,7 +843,7 @@ class UserCanPrefetchFastPathTest(TestCase):
             user_perm_attr,
         )
 
-        qs = Document.objects.visible_to_user(self.viewer, lightweight=True)
+        qs = Document.objects.visible_to_user(self.viewer)
         docs = list(qs)
         attr = user_perm_attr(self.viewer.id)
         group_attr = user_group_perm_attr(self.viewer.id)
@@ -892,11 +865,7 @@ class UserCanPrefetchFastPathTest(TestCase):
         permission-id-to-name map plus a third for group perms).
         """
         # Materialize the queryset (includes the prefetches).
-        docs = list(
-            Document.objects.visible_to_user(self.viewer, lightweight=True).order_by(
-                "pk"
-            )
-        )
+        docs = list(Document.objects.visible_to_user(self.viewer).order_by("pk"))
         self.assertEqual(len(docs), 5)
 
         # ZERO queries for READ checks across all rows: every lookup is
@@ -927,7 +896,7 @@ class UserCanPrefetchFastPathTest(TestCase):
         # Promote one of the documents to public; reload via the manager so
         # the user-scoped prefetches are attached.
         Document.objects.filter(pk=self.docs[0].pk).update(is_public=True)
-        qs = Document.objects.visible_to_user(self.viewer, lightweight=True)
+        qs = Document.objects.visible_to_user(self.viewer)
         public_doc = next(d for d in qs if d.pk == self.docs[0].pk)
 
         perms = get_users_permissions_for_obj(self.viewer, public_doc)
@@ -946,11 +915,7 @@ class UserCanPrefetchFastPathTest(TestCase):
             get_users_permissions_for_obj,
         )
 
-        docs = list(
-            Document.objects.visible_to_user(self.viewer, lightweight=True).order_by(
-                "pk"
-            )
-        )
+        docs = list(Document.objects.visible_to_user(self.viewer).order_by("pk"))
         # Reach into the suffixed attribute name to pin the partial-prefetch
         # contract: this is the lowest-cost way to exercise "user perms cached,
         # group perms not" without inventing a separate manager. Coupled to
@@ -988,7 +953,7 @@ class UserCanPrefetchFastPathTest(TestCase):
         path was actually taken — a silently-cached attribute would still
         produce ``False`` for ``other_user`` but would issue zero queries.
         """
-        docs = list(Document.objects.visible_to_user(self.viewer, lightweight=True))
+        docs = list(Document.objects.visible_to_user(self.viewer))
         # ``other_user`` has no perms on any of these docs; the prefetch is
         # filtered by viewer.id so its presence must not cause us to
         # short-circuit and report viewer.id's perms for other_user. The
@@ -1258,13 +1223,13 @@ class GroupObjectPermissionVisibilityTest(TestCase):
         for i in range(4):
             many_group_user.groups.add(Group.objects.create(name=f"perf_grp_{i}"))
 
-        # lightweight=True skips the heavy prefetch fan-outs so the
-        # captured query count reflects only the core visibility query —
-        # exactly the part group resolution touches.
+        # Lists skip the heavy prefetch fan-outs, so the captured query count
+        # reflects only the core visibility query — exactly the part group
+        # resolution touches.
         with CaptureQueriesContext(connection) as one_group_ctx:
-            list(Document.objects.visible_to_user(self.group_user, lightweight=True))
+            list(Document.objects.visible_to_user(self.group_user))
         with CaptureQueriesContext(connection) as many_group_ctx:
-            list(Document.objects.visible_to_user(many_group_user, lightweight=True))
+            list(Document.objects.visible_to_user(many_group_user))
 
         self.assertEqual(
             len(many_group_ctx.captured_queries),

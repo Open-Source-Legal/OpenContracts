@@ -50,7 +50,7 @@ from config.graphql.core.relay import (
     visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
-from config.graphql.custom_resolvers import resolve_doc_annotations_optimized
+from config.graphql.custom_resolvers import resolve_doc_annotations
 from config.graphql.filters import AnnotationFilter
 from config.graphql.optimized_file_resolvers import (
     resolve_icon_optimized,
@@ -148,9 +148,7 @@ def _assert_user_can_read(document, info, *, corpus_id=None):
         return user
     if (
         corpus_id is not None
-        and BaseService.filter_visible(
-            Document, user, corpus_id=corpus_id, lightweight=True
-        )
+        and BaseService.filter_visible(Document, user, corpus_id=corpus_id)
         .filter(pk=document.pk)
         .exists()
     ):
@@ -233,8 +231,7 @@ def _resolve_DocumentType_summary_revisions(root, info, corpus_id):
 
 
 def _resolve_DocumentType_doc_annotations(root, info, **kwargs):
-    """Port of DocumentType.resolve_doc_annotations (custom_resolvers)."""
-    return resolve_doc_annotations_optimized(root, info, **kwargs)
+    return resolve_doc_annotations(root, info, **kwargs)
 
 
 def _resolve_DocumentType_doc_type_labels(root, info):
@@ -247,7 +244,6 @@ def _resolve_DocumentType_doc_type_labels(root, info):
             .filter(document_id=root.pk, annotation_label__label_type=DOC_TYPE_LABEL)
             .select_related("annotation_label")
         )
-    # The full document prefetch also contains span and token annotations.
     return _dedupe_doc_type_labels(annotations)
 
 
@@ -520,7 +516,7 @@ def _resolve_DocumentType_has_version_history(root, info):
     if projected is not None:
         return projected
     return (
-        BaseService.filter_visible(Document, info.context.user, lightweight=True)
+        BaseService.filter_visible(Document, info.context.user)
         .filter(pk=root.parent_id)
         .exists()
     )
