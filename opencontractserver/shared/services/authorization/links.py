@@ -4,10 +4,11 @@ A link gives away that both of its ends exist, so it needs access to both.
 """
 
 from django.db.models import Exists, OuterRef, Q
+from django.db.models.functions import Coalesce
 
 from opencontractserver.types.enums import PermissionTypes as P
 
-from .corpuses import covered_by_row_corpus
+from .corpuses import covered_by_row_corpus, filed_documents
 from .standard import authorized_rows, readable_rows
 
 
@@ -105,4 +106,23 @@ def citations(rows, user):
         _missing_or_readable("target_corpus", corpuses),
         _missing_or_readable("target_annotation__document", documents),
         _missing_or_readable("target_annotation__corpus", corpuses),
+    )
+
+
+def citations_of_hidden_targets(rows, user):
+    """The citations whose target ``user`` cannot open. Its address must stay hidden.
+
+    That includes a citation without a target: the address is of one that is gone.
+    A target opens in the corpus that holds it, which is the citing one if no other is set.
+    The address names the cited version, so READ on a newer one is not enough.
+    """
+    from opencontractserver.documents.models import DocumentPath
+
+    filed = DocumentPath.objects.filter(
+        corpus_id=OuterRef("_home"),
+        document_id=OuterRef("target_document_id"),
+        is_deleted=False,
+    )
+    return rows.annotate(_home=Coalesce("target_corpus_id", "corpus_id")).exclude(
+        Exists(filed_documents(filed, user))
     )

@@ -17,6 +17,7 @@ import { GetAnalysesOutputs, GET_ANALYSES } from "../../graphql/queries";
 import { AnalysisType, CorpusType } from "../../types/graphql-api";
 import _ from "lodash";
 import { PermissionTypes } from "../types";
+import { PRIVATE_ANALYZER_NAME } from "../../utils/formatters";
 import { getPermissions } from "../../utils/transform";
 import { selectedAnalyses, selectedAnalysesIds } from "../../graphql/cache";
 import useWindowDimensions from "../hooks/WindowDimensionHook";
@@ -169,7 +170,7 @@ export const AnalysisItem = ({
     checkOverflow();
     window.addEventListener("resize", checkOverflow);
     return () => window.removeEventListener("resize", checkOverflow);
-  }, [analysis.analyzer.description]);
+  }, [analysis.analyzer?.description]);
 
   const [requestDeleteAnalysis] = useMutation<
     RequestDeleteAnalysisOutputType,
@@ -296,7 +297,7 @@ export const AnalysisItem = ({
             </span>
           </div>
         )}
-        {analysis.analyzer.manifest?.label_set?.icon_data && (
+        {analysis.analyzer?.manifest?.label_set?.icon_data && (
           <img
             src={`data:image/png;base64,${analysis.analyzer.manifest.label_set.icon_data}`}
             alt="Label set icon"
@@ -308,17 +309,19 @@ export const AnalysisItem = ({
             }}
           />
         )}
-        <CardHeader>{analysis.analyzer.analyzerId}</CardHeader>
+        <CardHeader>
+          {analysis.analyzer?.analyzerId ?? PRIVATE_ANALYZER_NAME}
+        </CardHeader>
         <CardMeta>
           <span className="date">
             <u>Author</u>:{" "}
-            {analysis.analyzer.manifest?.metadata?.author_name || ""}
+            {analysis.analyzer?.manifest?.metadata?.author_name || ""}
           </span>
         </CardMeta>
         {!compact && (
           <CardDescription>
             <div ref={descriptionRef}>
-              {analysis.analyzer.description}
+              {analysis.analyzer?.description}
               {isOverflowing && !showFullDescription && (
                 <ReadMoreLink
                   onClick={(
@@ -355,7 +358,7 @@ export const AnalysisItem = ({
               setShowFullDescription(false);
             }}
           >
-            {analysis.analyzer.description}
+            {analysis.analyzer?.description}
           </div>
         )}
       </CardContent>

@@ -9,6 +9,7 @@ import Fuse from "fuse.js";
 import { Input } from "@os-legal/ui";
 import { Search, X } from "lucide-react";
 import { AnalysisType } from "../../types/graphql-api";
+import { PRIVATE_ANALYZER_NAME } from "../../utils/formatters";
 import styled from "styled-components";
 import {
   Tag,
@@ -730,7 +731,7 @@ const AnalysisTraySelector: React.FC<AnalysisTraySelectorProps> = ({
                       <ChartNetwork />
                     </div>
                     <div className="text">
-                      <h4>{item.analyzer.id || "Untitled Analysis"}</h4>
+                      <h4>{item.analyzer?.id || PRIVATE_ANALYZER_NAME}</h4>
                       <div className="id">{itemId}</div>
                     </div>
                   </AnalysisTitle>
@@ -785,9 +786,9 @@ const AnalysisTraySelector: React.FC<AnalysisTraySelectorProps> = ({
                     </div>
                   )}
                 </div>
-                {item.analyzer.description && !isCompact && (
+                {item.analyzer?.description && !isCompact && (
                   <DescriptionExpander
-                    description={item.analyzer.description}
+                    description={item.analyzer?.description}
                     selected={isSelected}
                     isCompact={isCompact}
                   />

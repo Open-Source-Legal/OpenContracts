@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, cast
 
 from django.db.models import Model
@@ -20,6 +20,7 @@ from strawberry.extensions import FieldExtension
 from config.graphql.core.auth import require_authenticated
 from config.ratelimit.decorators import graphql_ratelimit
 from config.ratelimit.rates import RateLimits
+from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
@@ -46,7 +47,8 @@ def format_validation_error(ve: serializers.ValidationError) -> str:
     """Port of ``DRFMutation.format_validation_error``."""
     if isinstance(ve.detail, dict):
         errors = "; ".join(
-            f"{field}: {', '.join(str(e) for e in errs)}"
+            f"{field}: "
+            + (errs if isinstance(errs, str) else ", ".join(str(e) for e in errs))
             for field, errs in ve.detail.items()
         )
     elif isinstance(ve.detail, list):
@@ -131,9 +133,10 @@ def _drf_mutation_body(
                     kwargs[pk_field] = from_global_id(raw_value)[1]
 
                 # A writable parent is not authority to attach someone else's
-                # private label set or label (and expose its intrinsic fields).
+                # private label set (and expose its intrinsic fields). Labels
+                # depend on the corpus: ``AnnotationSerializer`` checks them.
                 # Categories are install-wide vocabulary, not private data.
-                if pk_field in {"label_set", "annotation_label"}:
+                if pk_field == "label_set":
                     related_model = (
                         cast(type[Model], model)._meta.get_field(pk_field).related_model
                     )
@@ -147,7 +150,7 @@ def _drf_mutation_body(
                         is None
                     ):
                         raise serializers.ValidationError(
-                            {pk_field: "Resource not found or access denied."}
+                            {pk_field: REFERENCE_NOT_FOUND}
                         )
 
         if is_update:
@@ -224,11 +227,16 @@ def drf_deletion(
     payload_cls: type,
     model: type,
     lookup_field: str = "id",
+    delete: Callable[[Any, Any], None] | None = None,
     root: Any = None,
     info: Any = None,
     kwargs: dict[str, Any],
 ) -> Any:
-    """Port of ``DRFDeletion.mutate`` — errors intentionally propagate raw."""
+    """Port of ``DRFDeletion.mutate`` — errors intentionally propagate raw.
+
+    ``delete(user, obj)`` takes the place of ``obj.delete()`` for a model whose
+    deletion takes other rows with it. It raises if one of those has to stay.
+    """
     require_authenticated(info)
     # See ``drf_mutation``: pin the shared ``"mutate"`` rate bucket rather than
     # inheriting the lambda's ``"<lambda>"`` group.
@@ -237,6 +245,7 @@ def drf_deletion(
             payload_cls=payload_cls,
             model=model,
             lookup_field=lookup_field,
+            delete=delete,
             info=_info,
             kwargs=kw,
         )
@@ -249,6 +258,7 @@ def _drf_deletion_body(
     payload_cls: type,
     model: type,
     lookup_field: str,
+    delete: Callable[[Any, Any], None] | None,
     info: Any,
     kwargs: dict[str, Any],
 ) -> Any:
@@ -281,5 +291,8 @@ def _drf_deletion_body(
     if permission_error:
         raise PermissionError(permission_error)
 
-    obj.delete()
+    if delete is None:
+        obj.delete()
+    else:
+        delete(info.context.user, obj)
     return payload_cls(ok=True, message="Success!")

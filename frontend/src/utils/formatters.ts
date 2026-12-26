@@ -368,3 +368,13 @@ export function parseIsoDateMs(d: string | null | undefined): number | null {
 export function withReturnedText(returned: string, typed: string): string {
   return typed ? `${returned}\n${typed}` : returned;
 }
+
+/** Shown for an analysis that is shared with the viewer without its analyzer. */
+export const PRIVATE_ANALYZER_NAME = "Private analyzer";
+
+/** What to call an analyzer in a heading. */
+export function formatAnalyzerName(
+  analyzer?: { id: string; description?: string | null } | null
+): string {
+  return analyzer?.description || analyzer?.id || PRIVATE_ANALYZER_NAME;
+}

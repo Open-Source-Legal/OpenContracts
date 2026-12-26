@@ -368,6 +368,15 @@ class DocumentService:
         return len(deletable)
 
     @classmethod
+    def delete_document(cls, user: User, document: Document) -> None:
+        """Delete one document by the rules of ``delete_documents``, or raise."""
+        if not cls.delete_documents(user, [document.pk]):
+            raise PermissionError(
+                "This document cannot be deleted. It is filed in a corpus, or a "
+                "later version of it has to stay."
+            )
+
+    @classmethod
     def set_document_permissions(
         cls,
         user: User,

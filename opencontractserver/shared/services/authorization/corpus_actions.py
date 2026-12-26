@@ -157,6 +157,18 @@ class RunScope:
         return [hit for hit in hits if hit["annotation_id"] in found]
 
 
+def tools_needing_approval(names):
+    """Those of ``names`` that stop for a person: marked so in the registry, or not in
+    it at all, like the tools that an agent brings itself."""
+    from opencontractserver.llms.tools.tool_registry import (
+        TOOLS_REQUIRING_APPROVAL,
+        get_tool_names,
+    )
+
+    names = set(names)
+    return names & TOOLS_REQUIRING_APPROVAL | names - set(get_tool_names())
+
+
 def runnable_tools(action, names):
     """The tools an unattended run of ``action`` may use, in order.
 
@@ -166,11 +178,7 @@ def runnable_tools(action, names):
     agent marks as needing permission every time. For a thread action ``names``
     includes the moderation tools, whether or not its agent lists them.
     """
-    from opencontractserver.llms.tools.tool_registry import (
-        TOOLS_REQUIRING_APPROVAL,
-        ToolFunctionRegistry,
-        get_tool_names,
-    )
+    from opencontractserver.llms.tools.tool_registry import ToolFunctionRegistry
 
     def canonical(tools):
         registry = ToolFunctionRegistry.get()
@@ -181,8 +189,7 @@ def runnable_tools(action, names):
         canonical(getattr(action.agent_config, "permission_required_tools", None))
     )
     authorized = set(canonical(action.pre_authorized_tools)) or set(names) - marked
-    # The built-in agent tools that are not registered need approval as well.
-    gated = TOOLS_REQUIRING_APPROVAL | marked | (set(names) - set(get_tool_names()))
+    gated = tools_needing_approval(names) | marked
     return [name for name in names if name not in gated or name in authorized]
 
 

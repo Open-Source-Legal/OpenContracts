@@ -640,6 +640,7 @@ def m_delete_document(
         payload_cls=DeleteDocument,
         model=Document,
         lookup_field="id",
+        delete=DocumentService.delete_document,
         root=None,
         info=info,
         kwargs=kwargs,

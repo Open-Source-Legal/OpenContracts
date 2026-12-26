@@ -39,6 +39,7 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.label_mutations import validate_new_label
+from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization.corpuses import can_extend_labels
 from opencontractserver.shared.services.base import BaseService
@@ -390,8 +391,15 @@ def _mutate_SmartLabelListMutation(
         if corpus.label_set:
             has_labelset = True
 
-            # Get labels
+            # Whoever may annotate here gets the whole vocabulary. For others the
+            # labels of a private set are as private as the set.
             label_queryset = corpus.label_set.annotation_labels.all()
+            if not BaseService.user_has(
+                corpus, user, PermissionTypes.CREATE, request=info.context
+            ):
+                label_queryset = label_queryset.filter(
+                    pk__in=BaseService.filter_visible(AnnotationLabel, user)
+                )
             if label_type:
                 label_queryset = label_queryset.filter(label_type=label_type)
             labels = list(label_queryset)

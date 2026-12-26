@@ -27,6 +27,7 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.enrichment.services import CorpusReferenceService
 from opencontractserver.shared.services.authorization.annotations import corpus_rows
 from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
@@ -274,6 +275,7 @@ def build_document_export(
             .select_related("annotation_label")
         )
         exported_ids = {row.pk for row in doc_annotations}
+        links = CorpusReferenceService.open_links(doc_annotations, user)
 
         # Initialize document annotation JSON structure (used for both PDF and non-PDF)
         doc_annotation_json: OpenContractDocExport = {
@@ -344,8 +346,8 @@ def build_document_export(
                     annot_export["content_modalities"] = annot.content_modalities
                 if annot.long_description is not None:
                     annot_export["long_description"] = annot.long_description
-                if annot.link_url:
-                    annot_export["link_url"] = annot.link_url
+                if annot.pk in links:
+                    annot_export["link_url"] = links[annot.pk]
                 labelled_text.append(annot_export)
 
                 # Span annotations ({start, end}) don't have page-keyed structure

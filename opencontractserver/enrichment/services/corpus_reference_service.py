@@ -17,6 +17,7 @@ from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.links import (
     citations,
     citations_by_source,
+    citations_of_hidden_targets,
 )
 from opencontractserver.shared.services.base import BaseService
 
@@ -106,6 +107,39 @@ class CorpusReferenceService(BaseService):
                 reference.target_corpus_id or reference.corpus_id,
             )
         )
+
+    @classmethod
+    def open_links(cls, annotations, user, *, request=None) -> dict[int, str]:
+        """By annotation ID, the ``link_url`` of those whose link ``user`` may see.
+
+        The enrichment stores the address of what a mention cites once for all its
+        readers (``EnrichmentService._restamp_mention_links``), and not all of them can
+        open it. Loaded by document, because a viewer asks for one annotation at a time.
+        """
+        links = {a.pk: a.link_url for a in annotations if a.link_url}
+        # The addresses of documents are relative. A link to elsewhere hides nothing.
+        internal = [a for a in annotations if (a.link_url or "").startswith("/")]
+        hidden = request_memo(request, "links to hidden documents")
+        unknown = {
+            a.document_id for a in internal if (user.pk, a.document_id) not in hidden
+        }
+        if unknown:
+            hidden.update(((user.pk, document), set()) for document in unknown)
+            citations = citations_of_hidden_targets(
+                CorpusReference.objects.filter(
+                    source_annotation__document_id__in=unknown,
+                    reference_type__in=C.LINKED_REFERENCE_TYPES,
+                ),
+                user,
+            )
+            for document, pk in citations.values_list(
+                "source_annotation__document_id", "source_annotation_id"
+            ):
+                hidden[user.pk, document].add(pk)
+        for a in internal:
+            if a.pk in hidden[user.pk, a.document_id]:
+                del links[a.pk]
+        return links
 
     @classmethod
     def visible_to_user_by_source(cls, user, *, include_historical=False):

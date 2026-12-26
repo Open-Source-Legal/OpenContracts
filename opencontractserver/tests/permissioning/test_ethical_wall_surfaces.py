@@ -39,7 +39,12 @@ from opencontractserver.conversations.models import (
     ModeratorPermissionChoices,
 )
 from opencontractserver.conversations.services import ConversationService
-from opencontractserver.corpuses.models import Corpus, CorpusAction, CorpusGroup
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusAction,
+    CorpusFolder,
+    CorpusGroup,
+)
 from opencontractserver.corpuses.services import (
     CorpusDocumentService,
     CorpusService,
@@ -53,6 +58,7 @@ from opencontractserver.document_imports.models import (
 )
 from opencontractserver.documents.models import (
     Document,
+    DocumentPath,
     DocumentProcessingStatus,
     PendingCorpusImport,
 )
@@ -80,6 +86,7 @@ from opencontractserver.shared.services.authorization.discussions import (
     moderation_history,
 )
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_ethical_walls import (
     EthicalWallCase,
     enforced,
@@ -416,6 +423,114 @@ class PermanentDeletionTests(SurfaceCase):
         barriers.screen("Memo", parties=[self.conflicted], objects=[self.document])
         self.assertFalse(self.delete(self.conflicted)[0])
         self.assertTrue(self.delete(self.colleague)[0])
+
+
+@enforced
+class FilingTests(SurfaceCase):
+    """Moving and trashing by ID, singly and in bulk, in a corpus one may edit."""
+
+    MOVE = """
+        mutation ($c: ID!, $d: ID!, $f: ID) {
+            moveDocumentToFolder(corpusId: $c, documentId: $d, folderId: $f) {
+                ok message
+            }
+        }
+    """
+    MOVE_ALL = """
+        mutation ($c: ID!, $d: [ID]!, $f: ID) {
+            moveDocumentsToFolder(corpusId: $c, documentIds: $d, folderId: $f) {
+                ok message movedCount
+            }
+        }
+    """
+    TRASH_ALL = """
+        mutation ($c: String!, $d: [String]!) {
+            removeDocumentsFromCorpus(corpusId: $c, documentIdsToRemove: $d) {
+                ok message
+            }
+        }
+    """
+
+    def setUp(self):
+        self.folder = CorpusFolder.objects.create(
+            name="Pleadings", corpus=self.matter, creator=self.owner
+        )
+
+    def send(self, query, documents, user=None, folder=None):
+        ids = [to_global_id("DocumentType", document.pk) for document in documents]
+        variables = {
+            "c": to_global_id("CorpusType", self.matter.pk),
+            "d": ids[0] if query is self.MOVE else ids,
+        }
+        if query is not self.TRASH_ALL:
+            folder = folder or self.folder
+            variables["f"] = to_global_id("CorpusFolderType", folder.pk)
+        [result] = execute_as(user or self.conflicted, query, **variables).values()
+        return result
+
+    def place(self, document):
+        """The folder and state of a document in the matter."""
+        path = DocumentPath.objects.get(
+            corpus=self.matter, document=document, is_current=True
+        )
+        return path.folder, path.is_deleted
+
+    def test_a_walled_document_stays_where_it_is(self):
+        barriers.screen("Memo", parties=[self.conflicted], objects=[self.document])
+        elsewhere = self.other_document
+        for query in (self.MOVE_ALL, self.TRASH_ALL):
+            with self.subTest(trash=query is self.TRASH_ALL):
+                walled, unfiled = (
+                    self.send(query, [document])
+                    for document in (self.document, elsewhere)
+                )
+                self.assertEqual(self.place(self.document), (None, False))
+                # Nor does the answer tell that the document is in the corpus.
+                self.assertEqual(
+                    walled["message"].replace(str(self.document.pk), "ID"),
+                    unfiled["message"].replace(str(elsewhere.pk), "ID"),
+                )
+        with self.subTest("single"):
+            self.assertEqual(
+                self.send(self.MOVE, [self.document]),
+                {"ok": False, "message": "Document not found"},
+            )
+        # One walled document stops a move, which is all or nothing.
+        both = [self.document, self.sibling]
+        self.assertFalse(self.send(self.MOVE_ALL, both)["ok"])
+        self.assertEqual(self.place(self.sibling), (None, False))
+        self.assertIn("removed 1", self.send(self.TRASH_ALL, both)["message"])
+        self.assertEqual(self.place(self.sibling), (None, True))
+        self.assertEqual(self.place(self.document), (None, False))
+
+    def test_a_document_on_hold_can_still_be_filed(self):
+        """A legal hold keeps the document. Filing it changes the corpus."""
+        barriers.hold(
+            "Litigation hold",
+            objects=[self.document],
+            permissions=["documents.update_document", "documents.remove_document"],
+        )
+        self.assertTrue(self.send(self.MOVE_ALL, [self.document])["ok"])
+        self.assertTrue(self.send(self.TRASH_ALL, [self.document])["ok"])
+        self.assertEqual(self.place(self.document)[1], True)
+
+    def test_an_editor_moves_what_the_corpus_shows_them(self):
+        """Moving takes UPDATE on the corpus, and no grant on the document."""
+        for query, rights, ok in (
+            (self.MOVE, [P.READ], False),
+            (self.MOVE, [P.READ, P.UPDATE], True),
+            (self.MOVE_ALL, [P.READ, P.UPDATE], True),
+        ):
+            with self.subTest(single=query is self.MOVE, rights=rights):
+                set_permissions_for_obj_to_user(self.stranger, self.matter, rights)
+                folder = CorpusFolder.objects.create(
+                    name=f"Folder {ok} {len(query)}",
+                    corpus=self.matter,
+                    creator=self.owner,
+                )
+                result = self.send(query, [self.sibling], self.stranger, folder)
+                self.assertEqual(result["ok"], ok, result)
+                self.assertEqual(self.place(self.sibling)[0] == folder, ok)
 
 
 @enforced

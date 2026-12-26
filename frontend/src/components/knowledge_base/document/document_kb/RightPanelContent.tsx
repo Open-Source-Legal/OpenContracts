@@ -15,6 +15,7 @@ import {
   ExtractType,
   NoteType,
 } from "../../../../types/graphql-api";
+import { formatAnalyzerName } from "../../../../utils/formatters";
 import { tocExpandAll } from "../../../../graphql/cache";
 
 import {
@@ -226,8 +227,7 @@ export const RightPanelContent: React.FC<RightPanelContentProps> = ({
           <SidebarHeaderContent>
             <SidebarHeaderTitle>
               <SafeMarkdown>
-                {selectedAnalysis.analyzer.description ||
-                  selectedAnalysis.analyzer.id}
+                {formatAnalyzerName(selectedAnalysis.analyzer)}
               </SafeMarkdown>
             </SidebarHeaderTitle>
             <SidebarHeaderSubtitle>

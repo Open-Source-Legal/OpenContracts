@@ -2069,6 +2069,13 @@ class TestCreateMarkdownLink(TestCase):
             title="Test Document.pdf",
             slug="test-document-pdf",
         )
+        DocumentPath.objects.create(
+            corpus=self.corpus,
+            document=self.doc,
+            creator=self.user,
+            path="/test",
+            version_number=1,
+        )
 
         # Create an annotation with the document and corpus
         self.annotation = Annotation.objects.create(
@@ -2092,13 +2099,13 @@ class TestCreateMarkdownLink(TestCase):
 
     def test_create_markdown_link_for_corpus(self):
         """Test creating a markdown link for a corpus."""
-        result = create_markdown_link("corpus", self.corpus.id)
+        result = create_markdown_link("corpus", self.corpus.id, self.user.id)
         expected = "[Test Corpus](/c/linkuser/test-corpus)"
         self.assertEqual(result, expected)
 
     def test_create_markdown_link_for_document_with_corpus(self):
         """Test creating a markdown link for a document within a corpus."""
-        result = create_markdown_link("document", self.doc.id)
+        result = create_markdown_link("document", self.doc.id, self.user.id)
         # Document should include corpus context if annotations link it to a corpus
         expected = "[Test Document.pdf](/d/linkuser/test-corpus/test-document-pdf)"
         self.assertEqual(result, expected)
@@ -2112,13 +2119,13 @@ class TestCreateMarkdownLink(TestCase):
             slug="standalone-document",
         )
 
-        result = create_markdown_link("document", standalone_doc.id)
+        result = create_markdown_link("document", standalone_doc.id, self.user.id)
         expected = "[Standalone Document](/d/linkuser/standalone-document)"
         self.assertEqual(result, expected)
 
     def test_create_markdown_link_for_annotation(self):
         """Test creating a markdown link for an annotation."""
-        result = create_markdown_link("annotation", self.annotation.id)
+        result = create_markdown_link("annotation", self.annotation.id, self.user.id)
         expected = f"[This is a test annotation](/d/linkuser/test-corpus/test-document-pdf?ann={self.annotation.id})"
         self.assertEqual(result, expected)
 
@@ -2132,7 +2139,7 @@ class TestCreateMarkdownLink(TestCase):
             creator=self.user,
         )
 
-        result = create_markdown_link("annotation", long_annotation.id)
+        result = create_markdown_link("annotation", long_annotation.id, self.user.id)
         # Title should be truncated to 100 chars (97 + "...")
         self.assertIn("xxx...", result)
         self.assertLess(
@@ -2149,7 +2156,7 @@ class TestCreateMarkdownLink(TestCase):
             creator=self.user,
         )
 
-        result = create_markdown_link("annotation", annotation_no_text.id)
+        result = create_markdown_link("annotation", annotation_no_text.id, self.user.id)
         self.assertIn(f"Annotation {annotation_no_text.id}", result)
 
     def test_create_markdown_link_for_annotation_standalone_doc(self):
@@ -2168,13 +2175,17 @@ class TestCreateMarkdownLink(TestCase):
             creator=self.user,
         )
 
-        result = create_markdown_link("annotation", standalone_annotation.id)
+        result = create_markdown_link(
+            "annotation", standalone_annotation.id, self.user.id
+        )
         expected = f"[Standalone annotation](/d/linkuser/standalone-doc?ann={standalone_annotation.id})"
         self.assertEqual(result, expected)
 
     def test_create_markdown_link_for_conversation(self):
         """Test creating a markdown link for a conversation/thread."""
-        result = create_markdown_link("conversation", self.conversation.id)
+        result = create_markdown_link(
+            "conversation", self.conversation.id, self.user.id
+        )
         expected = f"[Test Discussion](/c/linkuser/test-corpus/discussions/{self.conversation.id})"
         self.assertEqual(result, expected)
 
@@ -2186,7 +2197,7 @@ class TestCreateMarkdownLink(TestCase):
             creator=self.user,
         )
 
-        result = create_markdown_link("corpus", corpus_no_title.id)
+        result = create_markdown_link("corpus", corpus_no_title.id, self.user.id)
         self.assertIn(f"Corpus {corpus_no_title.id}", result)
 
     def test_create_markdown_link_for_document_without_title(self):
@@ -2197,7 +2208,7 @@ class TestCreateMarkdownLink(TestCase):
             slug="doc-no-title",
         )
 
-        result = create_markdown_link("document", doc_no_title.id)
+        result = create_markdown_link("document", doc_no_title.id, self.user.id)
         self.assertIn(f"Document {doc_no_title.id}", result)
 
     def test_create_markdown_link_for_conversation_without_title(self):
@@ -2208,7 +2219,9 @@ class TestCreateMarkdownLink(TestCase):
             creator=self.user,
         )
 
-        result = create_markdown_link("conversation", conversation_no_title.id)
+        result = create_markdown_link(
+            "conversation", conversation_no_title.id, self.user.id
+        )
         self.assertIn(f"Discussion {conversation_no_title.id}", result)
 
     # -------------------------------------------------------------------------
@@ -2221,7 +2234,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             "Invalid entity_type 'invalid'. Must be one of:",
         ):
-            create_markdown_link("invalid", 123)
+            create_markdown_link("invalid", 123, self.user.id)
 
     def test_create_markdown_link_nonexistent_corpus(self):
         """Test that non-existent corpus raises ValueError."""
@@ -2229,7 +2242,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             "Corpus with id=999999 does not exist",
         ):
-            create_markdown_link("corpus", 999999)
+            create_markdown_link("corpus", 999999, self.user.id)
 
     def test_create_markdown_link_nonexistent_document(self):
         """Test that non-existent document raises ValueError."""
@@ -2237,7 +2250,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             "Document with id=999999 does not exist",
         ):
-            create_markdown_link("document", 999999)
+            create_markdown_link("document", 999999, self.user.id)
 
     def test_create_markdown_link_nonexistent_annotation(self):
         """Test that non-existent annotation raises ValueError."""
@@ -2245,7 +2258,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             "Annotation with id=999999 does not exist",
         ):
-            create_markdown_link("annotation", 999999)
+            create_markdown_link("annotation", 999999, self.user.id)
 
     def test_create_markdown_link_nonexistent_conversation(self):
         """Test that non-existent conversation raises ValueError."""
@@ -2253,7 +2266,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             "Conversation with id=999999 does not exist",
         ):
-            create_markdown_link("conversation", 999999)
+            create_markdown_link("conversation", 999999, self.user.id)
 
     # Note: Tests for corpus_without_creator, corpus_without_slug,
     # document_without_creator, document_without_slug, and annotation_without_document
@@ -2273,7 +2286,9 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             f"Conversation {conversation_no_corpus.id} has no associated corpus",
         ):
-            create_markdown_link("conversation", conversation_no_corpus.id)
+            create_markdown_link(
+                "conversation", conversation_no_corpus.id, self.user.id
+            )
 
     # -------------------------------------------------------------------------
     # Slug-missing branches
@@ -2295,7 +2310,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             f"Corpus {self.corpus.id} creator has no slug and cannot generate a link.",
         ):
-            create_markdown_link("corpus", self.corpus.id)
+            create_markdown_link("corpus", self.corpus.id, self.user.id)
 
     def test_create_markdown_link_document_without_creator_slug(self):
         """Document link surfaces a ValueError when creator slug is missing."""
@@ -2304,7 +2319,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             f"Document {self.doc.id} creator has no slug and cannot generate a link.",
         ):
-            create_markdown_link("document", self.doc.id)
+            create_markdown_link("document", self.doc.id, self.user.id)
 
     def test_create_markdown_link_annotation_without_creator_slug(self):
         """Annotation link surfaces a ValueError when creator slug is missing."""
@@ -2313,7 +2328,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             f"Document {self.doc.id} creator has no slug and cannot generate a link.",
         ):
-            create_markdown_link("annotation", self.annotation.id)
+            create_markdown_link("annotation", self.annotation.id, self.user.id)
 
     def test_create_markdown_link_conversation_without_creator_slug(self):
         """Conversation link surfaces a ValueError when corpus creator slug is missing."""
@@ -2322,7 +2337,7 @@ class TestCreateMarkdownLink(TestCase):
             ValueError,
             f"Corpus {self.corpus.id} creator has no slug and cannot generate a link.",
         ):
-            create_markdown_link("conversation", self.conversation.id)
+            create_markdown_link("conversation", self.conversation.id, self.user.id)
 
 
 class AsyncTestCreateMarkdownLink(TransactionTestCase):
@@ -2349,6 +2364,13 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             title="Async Test Document",
             slug=f"async-test-document-{unique_suffix}",
         )
+        DocumentPath.objects.create(
+            corpus=self.corpus,
+            document=self.doc,
+            creator=self.user,
+            path="/test",
+            version_number=1,
+        )
 
         self.annotation = Annotation.objects.create(
             page=1,
@@ -2370,19 +2392,21 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
     async def test_acreate_markdown_link_for_corpus(self):
         """Test async creation of corpus markdown link."""
-        result = await acreate_markdown_link("corpus", self.corpus.id)
+        result = await acreate_markdown_link("corpus", self.corpus.id, self.user.id)
         expected = f"[Async Test Corpus](/c/{self.user.slug}/{self.corpus.slug})"
         self.assertEqual(result, expected)
 
     async def test_acreate_markdown_link_for_document(self):
         """Test async creation of document markdown link."""
-        result = await acreate_markdown_link("document", self.doc.id)
+        result = await acreate_markdown_link("document", self.doc.id, self.user.id)
         expected = f"[Async Test Document](/d/{self.user.slug}/{self.corpus.slug}/{self.doc.slug})"
         self.assertEqual(result, expected)
 
     async def test_acreate_markdown_link_for_annotation(self):
         """Test async creation of annotation markdown link."""
-        result = await acreate_markdown_link("annotation", self.annotation.id)
+        result = await acreate_markdown_link(
+            "annotation", self.annotation.id, self.user.id
+        )
         expected = (
             f"[Async test annotation]"
             f"(/d/{self.user.slug}/{self.corpus.slug}/{self.doc.slug}?ann={self.annotation.id})"
@@ -2391,7 +2415,9 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
     async def test_acreate_markdown_link_for_conversation(self):
         """Test async creation of conversation markdown link."""
-        result = await acreate_markdown_link("conversation", self.conversation.id)
+        result = await acreate_markdown_link(
+            "conversation", self.conversation.id, self.user.id
+        )
         expected = (
             f"[Async Test Discussion]"
             f"(/c/{self.user.slug}/{self.corpus.slug}/discussions/{self.conversation.id})"
@@ -2414,7 +2440,9 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
         long_annotation = await create_long_annotation()
 
-        result = await acreate_markdown_link("annotation", long_annotation.id)
+        result = await acreate_markdown_link(
+            "annotation", long_annotation.id, self.user.id
+        )
         # Title should be truncated to 100 chars (97 + "...")
         self.assertIn("yyy...", result)
         self.assertLess(
@@ -2437,7 +2465,9 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
         annotation_no_text = await create_annotation()
 
-        result = await acreate_markdown_link("annotation", annotation_no_text.id)
+        result = await acreate_markdown_link(
+            "annotation", annotation_no_text.id, self.user.id
+        )
         self.assertIn(f"Annotation {annotation_no_text.id}", result)
 
     async def test_acreate_markdown_link_for_annotation_standalone_doc(self):
@@ -2462,7 +2492,9 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
         standalone_doc, standalone_annotation = await create_standalone_objects()
 
-        result = await acreate_markdown_link("annotation", standalone_annotation.id)
+        result = await acreate_markdown_link(
+            "annotation", standalone_annotation.id, self.user.id
+        )
         expected = (
             f"[Async Standalone annotation]"
             f"(/d/{self.user.slug}/async-standalone-doc?ann={standalone_annotation.id})"
@@ -2483,7 +2515,9 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
         standalone_doc = await create_standalone_doc()
 
-        result = await acreate_markdown_link("document", standalone_doc.id)
+        result = await acreate_markdown_link(
+            "document", standalone_doc.id, self.user.id
+        )
         expected = f"[Async Standalone Document](/d/{self.user.slug}/async-standalone-document)"
         self.assertEqual(result, expected)
 
@@ -2501,7 +2535,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
         corpus_no_title = await create_corpus()
 
-        result = await acreate_markdown_link("corpus", corpus_no_title.id)
+        result = await acreate_markdown_link("corpus", corpus_no_title.id, self.user.id)
         self.assertIn(f"Corpus {corpus_no_title.id}", result)
 
     async def test_acreate_markdown_link_for_document_without_title(self):
@@ -2518,7 +2552,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
         doc_no_title = await create_doc()
 
-        result = await acreate_markdown_link("document", doc_no_title.id)
+        result = await acreate_markdown_link("document", doc_no_title.id, self.user.id)
         self.assertIn(f"Document {doc_no_title.id}", result)
 
     async def test_acreate_markdown_link_for_conversation_without_title(self):
@@ -2535,7 +2569,9 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
 
         conversation_no_title = await create_conversation()
 
-        result = await acreate_markdown_link("conversation", conversation_no_title.id)
+        result = await acreate_markdown_link(
+            "conversation", conversation_no_title.id, self.user.id
+        )
         self.assertIn(f"Discussion {conversation_no_title.id}", result)
 
     # -------------------------------------------------------------------------
@@ -2548,7 +2584,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             "Invalid entity_type 'bad_type'. Must be one of:",
         ):
-            await acreate_markdown_link("bad_type", 123)
+            await acreate_markdown_link("bad_type", 123, self.user.id)
 
     async def test_acreate_markdown_link_nonexistent_corpus(self):
         """Test async version with non-existent corpus."""
@@ -2556,7 +2592,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             "Corpus with id=888888 does not exist",
         ):
-            await acreate_markdown_link("corpus", 888888)
+            await acreate_markdown_link("corpus", 888888, self.user.id)
 
     async def test_acreate_markdown_link_nonexistent_document(self):
         """Test async version with non-existent document."""
@@ -2564,7 +2600,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             "Document with id=888888 does not exist",
         ):
-            await acreate_markdown_link("document", 888888)
+            await acreate_markdown_link("document", 888888, self.user.id)
 
     async def test_acreate_markdown_link_nonexistent_annotation(self):
         """Test async version with non-existent annotation."""
@@ -2572,7 +2608,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             "Annotation with id=888888 does not exist",
         ):
-            await acreate_markdown_link("annotation", 888888)
+            await acreate_markdown_link("annotation", 888888, self.user.id)
 
     async def test_acreate_markdown_link_nonexistent_conversation(self):
         """Test async version with non-existent conversation."""
@@ -2580,7 +2616,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             "Conversation with id=888888 does not exist",
         ):
-            await acreate_markdown_link("conversation", 888888)
+            await acreate_markdown_link("conversation", 888888, self.user.id)
 
     async def test_acreate_markdown_link_conversation_without_corpus(self):
         """Test that async conversation without corpus raises ValueError."""
@@ -2600,7 +2636,9 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             f"Conversation {conversation_no_corpus.id} has no associated corpus",
         ):
-            await acreate_markdown_link("conversation", conversation_no_corpus.id)
+            await acreate_markdown_link(
+                "conversation", conversation_no_corpus.id, self.user.id
+            )
 
     # -------------------------------------------------------------------------
     # Slug-missing branches (async parity with the sync suite). See the
@@ -2623,7 +2661,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             f"Corpus {self.corpus.id} creator has no slug and cannot generate a link.",
         ):
-            await acreate_markdown_link("corpus", self.corpus.id)
+            await acreate_markdown_link("corpus", self.corpus.id, self.user.id)
 
     async def test_acreate_markdown_link_document_without_creator_slug(self):
         await self._astrip_creator_slug()
@@ -2631,7 +2669,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             f"Document {self.doc.id} creator has no slug and cannot generate a link.",
         ):
-            await acreate_markdown_link("document", self.doc.id)
+            await acreate_markdown_link("document", self.doc.id, self.user.id)
 
     async def test_acreate_markdown_link_annotation_without_creator_slug(self):
         await self._astrip_creator_slug()
@@ -2639,7 +2677,7 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             f"Document {self.doc.id} creator has no slug and cannot generate a link.",
         ):
-            await acreate_markdown_link("annotation", self.annotation.id)
+            await acreate_markdown_link("annotation", self.annotation.id, self.user.id)
 
     async def test_acreate_markdown_link_conversation_without_creator_slug(self):
         await self._astrip_creator_slug()
@@ -2647,4 +2685,6 @@ class AsyncTestCreateMarkdownLink(TransactionTestCase):
             ValueError,
             f"Corpus {self.corpus.id} creator has no slug and cannot generate a link.",
         ):
-            await acreate_markdown_link("conversation", self.conversation.id)
+            await acreate_markdown_link(
+                "conversation", self.conversation.id, self.user.id
+            )

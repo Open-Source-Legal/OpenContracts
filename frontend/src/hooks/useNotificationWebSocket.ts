@@ -80,7 +80,7 @@ type NotificationMessageType =
  */
 interface NotificationActor {
   id: string;
-  username: string;
+  slug: string;
 }
 
 /**

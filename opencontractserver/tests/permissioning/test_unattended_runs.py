@@ -36,6 +36,7 @@ from opencontractserver.enrichment.services import EnrichmentService
 from opencontractserver.enrichment.services.authority_permissions import (
     LLM_TIER_DENIED,
 )
+from opencontractserver.llms import agents
 from opencontractserver.llms.tools.core_tools.documents import delete_document
 from opencontractserver.llms.tools.pydantic_ai_tools import (
     PydanticAIDependencies,
@@ -634,6 +635,136 @@ class DocumentActionTests(TransactionTestCase):
         self.assertEqual(result.status, AgentActionResult.Status.COMPLETED)
         self.assertIn("outside this run", result.agent_response)
         self.assertNotIn(elsewhere.slug, result.agent_response)
+
+
+class PublicContextTests(TransactionTestCase):
+    """An unattended run writes nothing that needs approval where everyone can read.
+
+    That holds for the tools an agent brings itself as well as for configured ones.
+    In a chat, a person approves each call, so the agent keeps its own.
+    """
+
+    GATED = {
+        "document": {
+            "add_document_note",
+            "add_exact_string_annotations",
+            "duplicate_annotations",
+            "update_document_description",
+            "update_document_note",
+            "update_document_summary",
+        },
+        "corpus": {"regenerate_corpus_icon", "update_corpus_description"},
+    }
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="installer")
+        self.corpus = Corpus.objects.create(title="Rules", creator=self.user)
+        source = Document.objects.create(title="Rule 1", creator=self.user)
+        self.document = self.corpus.add_document(document=source, user=self.user)[0]
+
+    def publish(self):
+        for model, row in ((Corpus, self.corpus), (Document, self.document)):
+            model.objects.filter(pk=row.pk).update(is_public=True)
+            row.refresh_from_db()
+
+    def offered(self, kind, **options):
+        """The tools the model is given, whatever way the agent got them."""
+        offered: list[str] = []
+
+        def respond(messages, info):
+            offered[:] = [tool.name for tool in info.function_tools]
+            return ModelResponse(parts=[TextPart("Done")])
+
+        async def ask():
+            options.update(corpus=self.corpus, user_id=self.user.pk)
+            if kind == "document":
+                agent = await agents.for_document(self.document, **options)
+            else:
+                agent = await agents.for_corpus(**options)
+            await agent.chat("Hello")
+
+        with patch(
+            "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
+            AsyncMock(return_value=FunctionModel(respond)),
+        ):
+            async_to_sync(ask)()
+        return set(offered)
+
+    @property
+    def unattended(self):
+        scope = RunScope(
+            corpus_id=self.corpus.pk,
+            installer_id=self.user.pk,
+            actor_id=self.user.pk,
+        )
+        return {"run_scope": scope, "skip_approval_gate": True}
+
+    def test_an_unattended_run_loses_the_gated_tools_of_the_agent(self):
+        for public in (False, True):
+            if public:
+                self.publish()
+            for kind, gated in self.GATED.items():
+                with self.subTest(kind, public=public):
+                    offered = self.offered(kind, **self.unattended)
+                    self.assertTrue(offered - gated)
+                    self.assertEqual(offered & gated, set() if public else gated)
+
+    def test_a_chat_keeps_them(self):
+        """So does the agent of a document that a chat asked, once that is approved."""
+        self.publish()
+        for kind, gated in self.GATED.items():
+            for approved in (False, True):
+                with self.subTest(kind, approved=approved):
+                    offered = self.offered(kind, skip_approval_gate=approved)
+                    self.assertLessEqual(gated, offered)
+
+    def test_naming_a_gated_tool_does_not_bring_it_back(self):
+        self.publish()
+        for kind, gated in self.GATED.items():
+            names = sorted(gated)
+            with self.subTest(kind):
+                offered = self.offered(
+                    kind, tools=names, restrict_tool_names=names, **self.unattended
+                )
+                self.assertEqual(offered, set())
+
+    def test_an_action_neither_uses_nor_promises_one(self):
+        self.publish()
+        action = CorpusAction.objects.create(
+            name="Describe",
+            corpus=self.corpus,
+            creator=self.user,
+            trigger="add_document",
+            task_instructions="Describe the document",
+            agent_config=agent_with(
+                self.user,
+                "update_document_description",
+                "duplicate_annotations",
+                "get_document_description",
+            ),
+        )
+        seen: dict = {}
+
+        def respond(messages, info):
+            seen["tools"] = [tool.name for tool in info.function_tools]
+            seen["instructions"] = info.instructions
+            return ModelResponse(parts=[TextPart("Nothing to change")])
+
+        with patch(
+            "opencontractserver.llms.agents.pydantic_ai_agents.abuild_agent_model",
+            AsyncMock(return_value=FunctionModel(respond)),
+        ):
+            run_agent_corpus_action.apply(
+                args=(action.pk, self.document.pk, self.user.pk), throw=True
+            )
+        self.assertEqual(seen["tools"], ["get_document_description"])
+        self.assertRegex(
+            seen["instructions"], r"Available tools: get_document_description\n"
+        )
+        result = AgentActionResult.objects.get(corpus_action=action)
+        self.assertEqual(
+            result.execution_metadata["tools_available"], ["get_document_description"]
+        )
 
 
 class ActionResultTests(TestCase):
