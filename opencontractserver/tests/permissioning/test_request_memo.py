@@ -3,7 +3,9 @@
 from types import SimpleNamespace
 
 from django.contrib.auth.models import Group
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from config.graphql.document_queries import _resolve_Query_document
 from config.graphql.document_types import _current_path_for_corpus
@@ -61,6 +63,26 @@ class RequestMemoTests(TestCase):
             first = ask()
             with self.assertNumQueries(0):
                 self.assertEqual(ask(), first)
+
+    def test_checks_find_the_request_being_answered(self):
+        """Nobody has to hand the request on, and a change of rights still counts."""
+
+        def may_edit():
+            corpus = Corpus.objects.get(pk=self.corpus.pk)  # Remembers nothing itself.
+            with CaptureQueriesContext(connection) as asked:
+                allowed = corpus.user_can(self.colleague, P.UPDATE)
+            return allowed, len(asked)
+
+        set_permissions_for_obj_to_user(self.colleague, self.corpus, [P.CRUD])
+        alone = may_edit()
+        self.assertTrue(alone[0])
+        self.assertGreater(alone[1], 0)
+        self.assertEqual(may_edit(), alone)
+        with answering(self.request):
+            self.assertEqual(may_edit(), alone)
+            self.assertEqual(may_edit(), (True, 0))
+            set_permissions_for_obj_to_user(self.colleague, self.corpus, [P.READ])
+            self.assertFalse(may_edit()[0])
 
     def test_a_grant_counts_from_then_on(self):
         with answering(self.request):

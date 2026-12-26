@@ -91,7 +91,7 @@ def _get_metadata_column_with_corpus(
     """
     pk = from_global_id(column_id)[1]
     column = (
-        BaseService.filter_visible(Column, user, request=request)
+        BaseService.filter_visible(Column, user)
         .select_related("fieldset__corpus")
         .filter(pk=pk)
         .first()

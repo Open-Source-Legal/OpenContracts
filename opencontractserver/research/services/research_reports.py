@@ -247,7 +247,7 @@ class ResearchReportService(BaseService):
         """
         bounded = max(1, min(int(limit), 25))
         qs = (
-            cls.filter_visible(ResearchReport, user, request=request)
+            cls.filter_visible(ResearchReport, user)
             .filter(corpus=corpus)
             .order_by("-created")
         )

@@ -359,9 +359,9 @@ def _score(user, info, corpus_pk) -> int:
     from opencontractserver.conversations.models import UserReputation
     from opencontractserver.shared.services.base import BaseService
 
-    scores = BaseService.filter_visible(
-        UserReputation, info.context.user, request=info.context
-    ).filter(user=user, corpus=corpus_pk)
+    scores = BaseService.filter_visible(UserReputation, info.context.user).filter(
+        user=user, corpus=corpus_pk
+    )
     return scores.values_list("reputation_score", flat=True).first() or 0
 
 
@@ -376,7 +376,7 @@ def _resolve_UserType_total_messages(root, info, **kwargs):
     )
 
     return (
-        BaseService.filter_visible(ChatMessage, info.context.user, request=info.context)
+        BaseService.filter_visible(ChatMessage, info.context.user)
         .filter(creator=root, msg_type=MessageTypeChoices.HUMAN)
         .count()
     )
@@ -390,9 +390,7 @@ def _resolve_UserType_total_threads_created(root, info, **kwargs):
     from opencontractserver.conversations.models import Conversation
 
     return (
-        BaseService.filter_visible(
-            Conversation, info.context.user, request=info.context
-        )
+        BaseService.filter_visible(Conversation, info.context.user)
         .filter(creator=root, conversation_type="thread")
         .count()
     )
@@ -407,7 +405,7 @@ def _resolve_UserType_total_annotations_created(root, info, **kwargs):
 
     # Filter by visibility via service layer, then narrow to this creator.
     return (
-        BaseService.filter_visible(Annotation, info.context.user, request=info.context)
+        BaseService.filter_visible(Annotation, info.context.user)
         .filter(creator=root)
         .count()
     )
@@ -422,7 +420,7 @@ def _resolve_UserType_total_documents_uploaded(root, info, **kwargs):
     from opencontractserver.documents.models import Document
 
     return (
-        BaseService.filter_visible(Document, info.context.user, request=info.context)
+        BaseService.filter_visible(Document, info.context.user)
         .filter(pk__in=DocumentService.uploaded_by(root).values("pk"))
         .count()
     )
@@ -462,16 +460,11 @@ def _filter_visible_transfers(
     manager's ``.all()`` yields a queryset without ``visible_to_user`` and
     the chained form fails closed. Intersecting the model-level visible set
     by ``pk`` is the supported shape for these two models.
-
-    ``request=info.context`` is threaded for API parity with the rest of this
-    module: ``filter_visible`` does not forward it yet (the Tier-2 permission
-    cache is keyed for single-object checks), so it has no effect on this
-    list filter today and starts working the day the manager API accepts it.
     """
     if related is None:
         return None
     return (
-        BaseService.filter_visible(model, info.context.user, request=info.context)
+        BaseService.filter_visible(model, info.context.user)
         .filter(pk__in=related.values("pk"))
         .order_by("pk")
     )
@@ -4815,9 +4808,7 @@ def _get_queryset_UserFeedbackType(queryset, info):
     # Chain ``visible_to_user`` on the incoming queryset/manager so the
     # filter is a single ``WHERE`` expression tree (no ``pk__in``
     # subquery over the full table).
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible_qs(queryset, info.context.user)
 
 
 register_type(

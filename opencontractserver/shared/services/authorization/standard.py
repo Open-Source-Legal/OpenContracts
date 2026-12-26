@@ -12,6 +12,7 @@ from django.apps import apps
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.request_memo import current_scope
 from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -129,7 +130,7 @@ def can_access(
     request: Any = None,
 ) -> bool:
     """Evaluate a loaded object without losing the query-free creator and public paths."""
-    from opencontractserver.utils.permissioning import get_users_permissions_for_obj
+    from opencontractserver.utils.permission_optimizer import get_request_optimizer
 
     user = resolve_user_for_user_can(user_val)
     if user is None:
@@ -152,16 +153,9 @@ def can_access(
     if not signed_in:
         return False
 
-    if request is None:
-        names = get_users_permissions_for_obj(
-            user, instance, include_group_permissions=include_group_permissions
-        )
-    else:
-        from opencontractserver.utils.permission_optimizer import get_request_optimizer
-
-        names = get_request_optimizer(request).get_granted(
-            user, instance, include_group_permissions=include_group_permissions
-        )
+    names = get_request_optimizer(request or current_scope()).get_granted(
+        user, instance, include_group_permissions=include_group_permissions
+    )
     granted = from_codenames(names, instance._meta.model_name)
     readable = public or P.READ in granted
     if permission == P.READ or not allows(granted | {P.READ}, permission):

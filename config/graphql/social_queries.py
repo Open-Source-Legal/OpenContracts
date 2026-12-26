@@ -81,9 +81,9 @@ def _resolve_Query_badges(root, info, **kwargs):
 
     Resolve badges visible to the user.
     """
-    return BaseService.filter_visible(
-        Badge, info.context.user, request=info.context
-    ).select_related("creator", "corpus")
+    return BaseService.filter_visible(Badge, info.context.user).select_related(
+        "creator", "corpus"
+    )
 
 
 def q_badges(
@@ -705,9 +705,7 @@ def _resolve_Query_corpus_leaderboard(root, info, corpus_id, limit=10):
         # Get top users by reputation for this corpus
         # Prefetch user badges to avoid N+1 queries
         top_reputations = (
-            BaseService.filter_visible(
-                UserReputation, info.context.user, request=info.context
-            )
+            BaseService.filter_visible(UserReputation, info.context.user)
             .filter(corpus_id=corpus_pk)
             .select_related("user")
             .prefetch_related("user__badges__badge")
@@ -756,9 +754,7 @@ def _resolve_Query_global_leaderboard(root, info, limit=10):
     # Get top users by global reputation (corpus__isnull=True)
     # Prefetch user badges to avoid N+1 queries when frontend requests userBadges
     top_reputations = (
-        BaseService.filter_visible(
-            UserReputation, info.context.user, request=info.context
-        )
+        BaseService.filter_visible(UserReputation, info.context.user)
         .filter(corpus__isnull=True)
         .select_related("user")
         .prefetch_related("user__badges__badge")
@@ -842,9 +838,7 @@ def _resolve_Query_leaderboard(
             raise GraphQLError("Corpus not found or access denied")
 
     # Get visible users (respect privacy settings)
-    users = BaseService.filter_visible(
-        User, info.context.user, request=info.context
-    ).filter(is_active=True)
+    users = BaseService.filter_visible(User, info.context.user).filter(is_active=True)
 
     # Build query based on metric
     entries = []
@@ -889,7 +883,7 @@ def _resolve_Query_leaderboard(
         # Count messages per user
         # Filter by visible conversations since ChatMessage doesn't inherit conversation visibility
         visible_conversations = BaseService.filter_visible(
-            Conversation, info.context.user, request=info.context
+            Conversation, info.context.user
         )
 
         message_query = ChatMessage.objects.filter(
@@ -928,7 +922,7 @@ def _resolve_Query_leaderboard(
     elif metric == "threads":
         # Count threads created per user
         thread_query = BaseService.filter_visible(
-            Conversation, info.context.user, request=info.context
+            Conversation, info.context.user
         ).filter(creator__in=users, conversation_type="thread")
 
         if cutoff_date:
@@ -959,7 +953,7 @@ def _resolve_Query_leaderboard(
     elif metric == "annotations":
         # Count annotations created per user (visibility via service layer).
         annotation_query = BaseService.filter_visible(
-            Annotation, info.context.user, request=info.context
+            Annotation, info.context.user
         ).filter(creator__in=users)
 
         if cutoff_date:
@@ -991,7 +985,7 @@ def _resolve_Query_leaderboard(
         from opencontractserver.conversations.models import UserReputation
 
         rep_query = BaseService.filter_visible(
-            UserReputation, info.context.user, request=info.context
+            UserReputation, info.context.user
         ).filter(user__in=users)
         if corpus_django_pk:
             rep_query = rep_query.filter(corpus_id=corpus_django_pk)
@@ -1138,17 +1132,13 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     month_ago = now - timedelta(days=30)
 
     # Get visible users (service-layer visibility).
-    users = BaseService.filter_visible(User, user, request=info.context).filter(
-        is_active=True
-    )
+    users = BaseService.filter_visible(User, user).filter(is_active=True)
     total_users = users.count()
 
     # Total messages
     # Filter by visible conversations since ChatMessage doesn't
     # inherit conversation visibility.
-    visible_conversations_stats = BaseService.filter_visible(
-        Conversation, user, request=info.context
-    )
+    visible_conversations_stats = BaseService.filter_visible(Conversation, user)
     message_query = ChatMessage.objects.filter(
         msg_type=MessageTypeChoices.HUMAN,
         conversation__in=visible_conversations_stats,
@@ -1173,17 +1163,15 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     )
 
     # Total threads
-    thread_query = BaseService.filter_visible(
-        Conversation, user, request=info.context
-    ).filter(conversation_type="thread")
+    thread_query = BaseService.filter_visible(Conversation, user).filter(
+        conversation_type="thread"
+    )
     if corpus_django_pk:
         thread_query = thread_query.filter(chat_with_corpus_id=corpus_django_pk)
     total_threads = thread_query.count()
 
     # Total annotations
-    annotation_query = BaseService.filter_visible(
-        Annotation, user, request=info.context
-    )
+    annotation_query = BaseService.filter_visible(Annotation, user)
     if corpus_django_pk:
         annotation_query = annotation_query.filter(
             document__corpus__id=corpus_django_pk

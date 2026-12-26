@@ -728,7 +728,7 @@ def _mutate_SaveMessageToWorkspaceMutation(
         # message and a nonexistent one must be indistinguishable.
         try:
             chat_message = (
-                BaseService.filter_visible(ChatMessage, user, request=info.context)
+                BaseService.filter_visible(ChatMessage, user)
                 .select_related("conversation")
                 .get(pk=message_pk)
             )

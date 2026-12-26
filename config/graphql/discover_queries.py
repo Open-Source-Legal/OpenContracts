@@ -279,7 +279,7 @@ def _resolve_Query_discover_annotations(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Annotation, user, request=info.context)
+    visible = BaseService.filter_visible(Annotation, user)
     # Substring (label + raw_text) catches prefixes/fragments; search_vector
     # adds stemmed full-text matching. See resolve_search_annotations_for_mention.
     text_q = (
@@ -341,9 +341,7 @@ def _resolve_Query_discover_documents(
     # ``lightweight``: a result card shows the title, description and creator.
     # The default queryset would also load every annotation, note, relationship
     # and analysis row of each candidate document.
-    visible = BaseService.filter_visible(
-        Document, user, request=info.context, lightweight=True
-    )
+    visible = BaseService.filter_visible(Document, user, lightweight=True)
     text_q = Q(title__icontains=text) | Q(description__icontains=text)
     text_ids = _text_ids(visible, text_q, "modified", fetch_k)
     semantic_ids = _semantic_ids(visible, text, _default_embedder_path(), fetch_k)
@@ -382,7 +380,7 @@ def _resolve_Query_discover_notes(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Note, user, request=info.context)
+    visible = BaseService.filter_visible(Note, user)
     # Note now has a trigger-maintained search_vector (migration 0076), so
     # full-text (stemmed) matching joins the substring fallback.
     text_q = (
@@ -428,7 +426,7 @@ def _resolve_Query_discover_corpuses(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Corpus, user, request=info.context)
+    visible = BaseService.filter_visible(Corpus, user)
 
     # NOTE: this resolver is intentionally heavier than the others (≈4–5
     # queries vs 2). A corpus is discoverable not just by its own
@@ -452,7 +450,7 @@ def _resolve_Query_discover_corpuses(
     # the ``DISTINCT`` ``values_list`` so PostgreSQL doesn't reject an
     # ORDER BY column that isn't in the (distinct) select list.
     matching_doc_ids = (
-        BaseService.filter_visible(Document, user, request=info.context)
+        BaseService.filter_visible(Document, user)
         .filter(Q(title__icontains=text) | Q(description__icontains=text))
         .order_by()
         .values_list("id", flat=True)[: fetch_k * DISCOVER_CORPUS_CONTENT_OVERSAMPLE]
@@ -461,7 +459,7 @@ def _resolve_Query_discover_corpuses(
         document_id__in=list(matching_doc_ids)
     ).values_list("corpus_id", flat=True)
     corpus_ids_from_annots = (
-        BaseService.filter_visible(Annotation, user, request=info.context)
+        BaseService.filter_visible(Annotation, user)
         .filter(
             Q(raw_text__icontains=text)
             | full_text_q(text, text_fields=ANNOTATION_TEXT_FIELDS)
@@ -511,9 +509,7 @@ def _resolve_Query_discover_discussions(
     user = info.context.user
 
     # Discover "Discussions" == collaborative THREADs (never personal CHATs).
-    visible = BaseService.filter_visible(
-        Conversation, user, request=info.context
-    ).filter(
+    visible = BaseService.filter_visible(Conversation, user).filter(
         conversation_type=ConversationTypeChoices.THREAD,
         deleted_at__isnull=True,
     )

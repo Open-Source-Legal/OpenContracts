@@ -163,11 +163,7 @@ def _assert_user_can_read(document, info, *, corpus_id=None):
         raise GraphQLError(
             "Permission denied: Authentication required to access private documents"
         )
-    if (
-        BaseService.filter_visible(Document, user, request=info.context)
-        .filter(id=document.id)
-        .exists()
-    ):
+    if BaseService.filter_visible(Document, user).filter(id=document.id).exists():
         return user
     raise GraphQLError("Permission denied: You do not have access to this document")
 
@@ -179,7 +175,7 @@ def _docpath_visible_corpus_ids(info) -> Any:
     user = info.context.user
     memo = request_memo(info.context, "ids of readable corpuses")
     if user.id not in memo:
-        rows = BaseService.filter_visible(Corpus, user, request=info.context)
+        rows = BaseService.filter_visible(Corpus, user)
         memo[user.id] = set(rows.values_list("id", flat=True))
     return memo[user.id]
 
@@ -247,9 +243,7 @@ def _resolve_DocumentType_doc_type_labels(root, info):
     annotations = getattr(root, "_prefetched_doc_annotations", None)
     if annotations is None:
         annotations = (
-            BaseService.filter_visible(
-                Annotation, info.context.user, request=info.context
-            )
+            BaseService.filter_visible(Annotation, info.context.user)
             .filter(document_id=root.pk, annotation_label__label_type=DOC_TYPE_LABEL)
             .select_related("annotation_label")
         )
@@ -455,7 +449,7 @@ def _resolve_DocumentType_all_notes(root, info, corpus_id: str | None = None):
     user = info.context.user
 
     # Start with a base queryset of all Notes the user can see (service layer).
-    base_qs = BaseService.filter_visible(Note, user, request=info.context)
+    base_qs = BaseService.filter_visible(Note, user)
 
     if corpus_id is None:
         corpus_pk = None
@@ -477,7 +471,7 @@ def _resolve_DocumentType_current_summary_version(root, info, corpus_id):
     _, corpus_pk = from_global_id(corpus_id)
     # Verify user can access the corpus before returning version data.
     if (
-        not BaseService.filter_visible(Corpus, info.context.user, request=info.context)
+        not BaseService.filter_visible(Corpus, info.context.user)
         .filter(pk=corpus_pk)
         .exists()
     ):
@@ -597,7 +591,7 @@ def _resolve_DocumentType_version_history(root, info):
     # (the two used to disagree). ``select_related("creator")`` avoids an
     # N+1 on ``created_by`` below.
     versions = list(
-        BaseService.filter_visible(Document, info.context.user, request=info.context)
+        BaseService.filter_visible(Document, info.context.user)
         .filter(version_tree_id=root.version_tree_id)
         .select_related("creator")
         .order_by("created")
@@ -2591,9 +2585,7 @@ def _get_queryset_DocumentType(queryset, info):
     # Chain the queryset's own ``visible_to_user`` through the service
     # layer so the visibility filter stays a single ``WHERE`` expression
     # tree (no correlated ``pk__in`` subquery over the full table).
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible_qs(queryset, info.context.user)
 
 
 register_type(
@@ -3062,7 +3054,7 @@ def _get_queryset_DocumentPathType(queryset, info):
 
     visible_corpus_ids = _docpath_visible_corpus_ids(info)
     visible_document_ids = BaseService.filter_visible(
-        Document, info.context.user, request=info.context
+        Document, info.context.user
     ).values("id")
 
     return queryset.live(

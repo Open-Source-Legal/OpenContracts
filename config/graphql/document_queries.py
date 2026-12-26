@@ -152,7 +152,6 @@ def _resolve_Query_documents(root, info, **kwargs):
     return BaseService.filter_visible(
         Document,
         info.context.user,
-        request=info.context,
         lightweight=True,
         corpus_id=_document_corpus_id(kwargs.get("in_corpus_with_id")),
         with_doc_label_annotations=requests_doc_type_labels(info._raw_info),
@@ -338,7 +337,6 @@ def _resolve_Query_corpus_document_ids(root, info, in_corpus_with_id, **kwargs):
     base = BaseService.filter_visible(
         Document,
         info.context.user,
-        request=info.context,
         lightweight=True,
         corpus_id=_document_corpus_id(in_corpus_with_id),
     )
@@ -434,7 +432,6 @@ def _resolve_Query_document_stats(root, info, **kwargs):
     visible = BaseService.filter_visible(
         Document,
         user,
-        request=info.context,
         lightweight=True,
         corpus_id=_document_corpus_id(kwargs.get("in_corpus_with_id")),
     )
@@ -806,9 +803,7 @@ def _resolve_Query_ingestion_sources(root, info, active_only=False, **kwargs):
 
     Port of DocumentQueryMixin.resolve_ingestion_sources
     """
-    qs = BaseService.filter_visible(
-        IngestionSource, info.context.user, request=info.context
-    )
+    qs = BaseService.filter_visible(IngestionSource, info.context.user)
     if active_only:
         qs = qs.filter(active=True)
     return qs.order_by("name")

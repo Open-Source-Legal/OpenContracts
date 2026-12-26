@@ -57,7 +57,7 @@ class BadgeService(BaseService):
         from opencontractserver.badges.models import UserBadge
         from opencontractserver.users.services import UserService
 
-        qs = cls.filter_visible(UserBadge, requesting_user, request=request)
+        qs = cls.filter_visible(UserBadge, requesting_user)
         if corpus_id:
             qs = qs.filter(
                 user__in=UserService.get_visible_users(

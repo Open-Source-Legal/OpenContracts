@@ -221,15 +221,15 @@ def _resolve_AnnotationType_feedback_count(root, info):
 
 
 def _resolve_AnnotationType_all_source_node_in_relationship(root, info):
-    return BaseService.filter_visible(
-        Relationship, info.context.user, request=info.context
-    ).filter(source_annotations=root)
+    return BaseService.filter_visible(Relationship, info.context.user).filter(
+        source_annotations=root
+    )
 
 
 def _resolve_AnnotationType_all_target_node_in_relationship(root, info):
-    return BaseService.filter_visible(
-        Relationship, info.context.user, request=info.context
-    ).filter(target_annotations=root)
+    return BaseService.filter_visible(Relationship, info.context.user).filter(
+        target_annotations=root
+    )
 
 
 def _resolve_AnnotationType_descendants_tree(root, info):
@@ -1078,9 +1078,9 @@ def _get_queryset_AnnotationType(queryset, info):
     # Otherwise apply ``visible_to_user`` via the service layer
     # (the ``opencontracts.E001`` system check forbids inline use here),
     # then layer the FK joins on top.
-    return BaseService.filter_visible_qs(
-        queryset, info.context.user, request=info.context
-    ).select_related(*fk_joins)
+    return BaseService.filter_visible_qs(queryset, info.context.user).select_related(
+        *fk_joins
+    )
 
 
 register_type(
@@ -1459,7 +1459,7 @@ def _resolve_LabelSetType_token_label_count(root, info):
 def _resolve_LabelSetType_corpus_count(root, info):
     """Return count of corpuses using this label set that are visible to the user."""
     return BaseService.filter_visible_qs(
-        root.used_by_corpuses, info.context.user, request=info.context
+        root.used_by_corpuses, info.context.user
     ).count()
 
 

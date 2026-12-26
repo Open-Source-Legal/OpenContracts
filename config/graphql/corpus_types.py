@@ -152,9 +152,7 @@ def _resolve_CorpusType_engagement_metrics(root, info):
 
 def _resolve_CorpusType_folders(root, info):
     """Get all folders in this corpus with service-layer visibility filtering."""
-    return BaseService.filter_visible_qs(
-        root.folders, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible_qs(root.folders, info.context.user)
 
 
 def _resolve_CorpusType_annotations(root, info, **kwargs):
@@ -1704,7 +1702,7 @@ def _get_queryset_CorpusType(queryset, info):
     # subquery over the full table).
     request = info.context
     user = getattr(request, "user", None)
-    visible_qs = BaseService.filter_visible_qs(queryset, user, request=request)
+    visible_qs = BaseService.filter_visible_qs(queryset, user)
     # Prefetch the Readme.CAML FK so mdDescription / readmeCamlDocument
     # resolve in O(1) per row. See spec §4.5.
     from opencontractserver.corpuses.services.corpus_documents import (
@@ -1866,9 +1864,7 @@ def _resolve_CorpusCategoryType_corpus_count(root, info):
         return root._corpus_count
     # Fallback to dynamic count (used when accessed individually)
     user = info.context.user
-    visible_corpus_ids = BaseService.filter_visible(
-        Corpus, user, request=info.context
-    ).values("pk")
+    visible_corpus_ids = BaseService.filter_visible(Corpus, user).values("pk")
     return root.corpuses.filter(pk__in=visible_corpus_ids).count()
 
 
@@ -1962,9 +1958,7 @@ def _resolve_CorpusFolderType_parent(root, info):
 
 def _resolve_CorpusFolderType_children(root, info):
     """Get immediate child folders (service-layer visibility)."""
-    return BaseService.filter_visible_qs(
-        root.children, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible_qs(root.children, info.context.user)
 
 
 def _resolve_CorpusFolderType_my_permissions(root, info):

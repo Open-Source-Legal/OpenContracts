@@ -49,9 +49,7 @@ def _visible(filterset: django_filters.FilterSet, model: type[Model]) -> QuerySe
     """
     from opencontractserver.shared.services.base import BaseService
 
-    return BaseService.filter_visible(
-        model, getattr(filterset.request, "user", None), request=filterset.request
-    )
+    return BaseService.filter_visible(model, getattr(filterset.request, "user", None))
 
 
 class GremlinEngineFilter(django_filters.FilterSet):

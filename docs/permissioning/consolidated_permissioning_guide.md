@@ -487,8 +487,7 @@ Make direct writes to the grant tables inside
 After changing the creator or the public flag of a loaded row, load it again before you
 check it.
 
-Grants are remembered on the loaded instance. In GraphQL, pass `request=info.context`
-to share them for that request. Elsewhere leave it out. Neither changes the answer. See
+Grants are remembered on the loaded instance, and for the HTTP request being answered. See
 [caching](../architecture/query_permission_patterns.md#two-tier-user_can-caching-issue-1640).
 
 ## In the frontend

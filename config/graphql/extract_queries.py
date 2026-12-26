@@ -188,7 +188,7 @@ def _resolve_Query_fieldsets(root, info, **kwargs):
 
     Port of ExtractQueryMixin.resolve_fieldsets
     """
-    return BaseService.filter_visible(Fieldset, info.context.user, request=info.context)
+    return BaseService.filter_visible(Fieldset, info.context.user)
 
 
 def q_fieldsets(
@@ -255,7 +255,7 @@ def _resolve_Query_columns(root, info, **kwargs):
 
     Port of ExtractQueryMixin.resolve_columns
     """
-    return BaseService.filter_visible(Column, info.context.user, request=info.context)
+    return BaseService.filter_visible(Column, info.context.user)
 
 
 def q_columns(
@@ -456,7 +456,7 @@ def _resolve_Query_compare_extracts(root, info, extract_a_id, extract_b_id):
 
     # Comparisons expose column names and changes to their configuration.
     fields = {extract_a.fieldset_id, extract_b.fieldset_id}
-    visible = BaseService.filter_visible(Fieldset, user, request=info.context)
+    visible = BaseService.filter_visible(Fieldset, user)
     if visible.filter(pk__in=fields).count() != len(fields):
         return None
     cells_a = ExtractService.get_extract_datacells(extract_a, user).filter(
@@ -519,7 +519,7 @@ def _resolve_Query_datacells(root, info, **kwargs):
 
     Port of ExtractQueryMixin.resolve_datacells
     """
-    return BaseService.filter_visible(Datacell, info.context.user, request=info.context)
+    return BaseService.filter_visible(Datacell, info.context.user)
 
 
 def q_datacells(
@@ -787,9 +787,7 @@ def _resolve_Query_gremlin_engines(root, info, **kwargs):
 
     Port of ExtractQueryMixin.resolve_gremlin_engines
     """
-    return BaseService.filter_visible(
-        GremlinEngine, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible(GremlinEngine, info.context.user)
 
 
 def q_gremlin_engines(
@@ -847,7 +845,7 @@ def _resolve_Query_analyzers(root, info, **kwargs):
 
     Port of ExtractQueryMixin.resolve_analyzers
     """
-    return BaseService.filter_visible(Analyzer, info.context.user, request=info.context)
+    return BaseService.filter_visible(Analyzer, info.context.user)
 
 
 def q_analyzers(

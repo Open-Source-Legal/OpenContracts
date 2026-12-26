@@ -983,9 +983,7 @@ def _get_node_ConversationType(info, pk):
         return None
 
     try:
-        queryset = BaseService.filter_visible(
-            Conversation, info.context.user, request=info.context
-        )
+        queryset = BaseService.filter_visible(Conversation, info.context.user)
         return queryset.get(pk=pk)
     except Conversation.DoesNotExist:
         return None

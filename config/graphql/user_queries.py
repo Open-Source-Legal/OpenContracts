@@ -104,9 +104,7 @@ def _resolve_Query_userimports(root, info, **kwargs):
 
     Port of UserQueryMixin.resolve_userimports
     """
-    return BaseService.filter_visible(
-        UserImport, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible(UserImport, info.context.user)
 
 
 def q_userimports(
@@ -158,9 +156,7 @@ def _resolve_Query_userexports(root, info, **kwargs):
 
     Port of UserQueryMixin.resolve_userexports
     """
-    return BaseService.filter_visible(
-        UserExport, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible(UserExport, info.context.user)
 
 
 def q_userexports(
@@ -269,7 +265,7 @@ def _resolve_Query_assignments(root, info, **kwargs):
     warnings.warn("Assignment feature is deprecated and not in use", DeprecationWarning)
 
     user = info.context.user
-    return BaseService.filter_visible(Assignment, user, request=info.context)
+    return BaseService.filter_visible(Assignment, user)
 
 
 def q_assignments(

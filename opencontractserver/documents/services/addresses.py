@@ -38,12 +38,12 @@ class DocumentAddressService(BaseService):
         """
         if corpus_slug is None:
             return (
-                cls.filter_visible(Document, user, request=request)
+                cls.filter_visible(Document, user)
                 .filter(creator__slug=owner_slug, slug=document_slug)
                 .first()
             )
         corpus = (
-            cls.filter_visible(Corpus, user, request=request)
+            cls.filter_visible(Corpus, user)
             .filter(creator__slug=owner_slug, slug=corpus_slug)
             .first()
         )

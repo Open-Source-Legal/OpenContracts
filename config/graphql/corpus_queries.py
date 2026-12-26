@@ -154,7 +154,7 @@ def _resolve_Query_corpuses(root, info, **kwargs):
 
     return (
         CorpusDocumentService.with_readme_caml_doc(
-            BaseService.filter_visible(Corpus, info.context.user, request=info.context)
+            BaseService.filter_visible(Corpus, info.context.user)
         )
         .select_related("creator", "engagement_metrics", "label_set", "parent")
         .prefetch_related("categories")
@@ -268,7 +268,7 @@ def _resolve_Query_corpus_filter_counts(root, info, text_search=None, **kwargs):
     Port of CorpusQueryMixin.resolve_corpus_filter_counts
     """
     user = info.context.user
-    visible = BaseService.filter_visible(Corpus, user, request=info.context)
+    visible = BaseService.filter_visible(Corpus, user)
     if text_search:
         # icontains to mirror CorpusFilter.text_search_method — the tab
         # badge counts must agree with the case-insensitive result set
@@ -340,9 +340,7 @@ def _resolve_Query_corpus_categories(root, info, **kwargs):
 
     # Use a subquery instead of materializing all visible corpus IDs
     # into a Python list — keeps filtering in the database.
-    visible_corpus_subquery = BaseService.filter_visible(
-        Corpus, user, request=info.context
-    ).values("id")
+    visible_corpus_subquery = BaseService.filter_visible(Corpus, user).values("id")
 
     # Count corpuses per category, filtering to only visible ones
     categories = CorpusCategory.objects.annotate(
@@ -680,9 +678,9 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
         # signed values like "-1", so negative ids are treated as
         # not-found too (no corpus ever has a negative pk).
         if str(corpus_pk).isdigit():
-            corpuses = BaseService.filter_visible(
-                Corpus, user, request=info.context
-            ).filter(id=int(corpus_pk))
+            corpuses = BaseService.filter_visible(Corpus, user).filter(
+                id=int(corpus_pk)
+            )
         else:
             corpuses = Corpus.objects.none()
 
@@ -693,7 +691,7 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
             # Uses DocumentPath to respect folder structure and versioning
             # Note: path_records is the related_name for Document FK in DocumentPath
             visible_doc_ids = BaseService.filter_visible(
-                Document, user, request=info.context, corpus_id=corpus.pk
+                Document, user, corpus_id=corpus.pk
             ).values_list("id", flat=True)
 
             # total_docs: Count of visible documents with active paths in corpus
@@ -790,11 +788,7 @@ def _resolve_Query_corpus_document_graph(root, info, corpus_id, limit=None):
     if not str(corpus_pk).isdigit():
         return empty
 
-    corpus = (
-        BaseService.filter_visible(Corpus, user, request=info.context)
-        .filter(id=int(corpus_pk))
-        .first()
-    )
+    corpus = BaseService.filter_visible(Corpus, user).filter(id=int(corpus_pk)).first()
     if corpus is None:
         return empty
 
@@ -937,11 +931,7 @@ def _resolve_Query_corpus_intelligence_aggregates(root, info, corpus_id):
     if not str(corpus_pk).isdigit():
         return empty
 
-    corpus = (
-        BaseService.filter_visible(Corpus, user, request=info.context)
-        .filter(id=int(corpus_pk))
-        .first()
-    )
+    corpus = BaseService.filter_visible(Corpus, user).filter(id=int(corpus_pk)).first()
     if corpus is None:
         return empty
 
@@ -949,9 +939,7 @@ def _resolve_Query_corpus_intelligence_aggregates(root, info, corpus_id):
     # resolve_corpus_stats so the numbers agree). Kept as a queryset so the
     # ``__in`` clauses below push a subquery to SQL rather than materialising
     # every id into a Python ``IN (1,2,...,N)`` literal (matters at 1k+ docs).
-    visible_docs = BaseService.filter_visible(
-        Document, user, request=info.context, corpus_id=corpus.pk
-    )
+    visible_docs = BaseService.filter_visible(Document, user, corpus_id=corpus.pk)
     visible_doc_ids = visible_docs.values_list("id", flat=True)
     total_documents = visible_doc_ids.count()
 

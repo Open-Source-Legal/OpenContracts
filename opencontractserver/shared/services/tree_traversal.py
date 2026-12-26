@@ -24,7 +24,7 @@ class TreeTraversalService(BaseService):
         imply that its children share its analysis/extract privacy. UNION
         deduplication and the ancestor visited set also terminate cycles.
         """
-        visible = cls.filter_visible(type(root), user, request=request).order_by()
+        visible = cls.filter_visible(type(root), user).order_by()
         fields = ("id", "parent_id", text_field)
         current = visible.filter(pk=root.pk).values(*fields).first()
         if current is None:

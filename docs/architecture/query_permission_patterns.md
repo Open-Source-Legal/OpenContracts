@@ -44,13 +44,9 @@ In every recipe: add the import once at the top of the file:
 from opencontractserver.shared.services.base import BaseService
 ```
 
-And always pass `request=info.context` (or the request-equivalent your
-caller has) so the Tier-2 permission cache is shared across the request.
-(Caveat: the cache is keyed by single object, so `request=` only does
-anything on the single-object helpers — `get_or_none` /
-`require_permission` / `user_has`. On the queryset helpers
-`filter_visible` / `filter_visible_qs` it is accepted for API parity but is
-currently a no-op; pass it anyway for consistency.)
+Checks share what they look up with the HTTP request being answered, without being
+told. `request=` on `get_or_none`, `require_permission` and `user_has` names it for code
+that runs without the middleware, such as a schema test. It never changes the answer.
 
 ### Recipe 1 — `visible_to_user`
 
@@ -60,7 +56,7 @@ Model.objects.visible_to_user(user)
 Model.objects.visible_to_user(user).get(pk=id)
 
 # ✅ Listing visible rows (queryset, chainable like before)
-BaseService.filter_visible(Model, user, request=info.context)
+BaseService.filter_visible(Model, user)
 
 # ✅ IDOR-safe single-object fetch — returns None instead of raising;
 #    collapses not-found and permission-denied into one branch
@@ -150,8 +146,8 @@ operations that resolvers / tools used to inline against Tier 0:
 
 | Method | Use for | Returns |
 |--------|---------|---------|
-| `BaseService.filter_visible(Model, user, *, request=None, **kwargs)` | Listing a model's visible rows. `**kwargs` are passed straight through to the manager's `visible_to_user(...)` so per-model perf knobs (e.g. `Document(..., lightweight=True)`) keep working. | `QuerySet` |
-| `BaseService.filter_visible_qs(queryset, user, *, request=None, **kwargs)` | Same intent as `filter_visible`, but starts from an **existing queryset or related manager** — chains the queryset's own `visible_to_user` so the visibility predicate stays in the same `WHERE` expression tree as any prior `.filter(...)` clauses (no correlated `pk__in` subquery). Use this in `DjangoObjectType.get_queryset` overrides and reverse-relation field resolvers. Requires a model whose *queryset* carries `visible_to_user` (`PermissionManager`, `PermissionedTreeQuerySet`, per-app QuerySets); models that keep the bare `BaseVisibilityManager` (`UserExport`, `UserImport`, ...) fail closed with `TypeError` — use `filter_visible(Model, user).filter(pk__in=related.values("pk"))` for those (see `config/graphql/user_types.py::_filter_visible_transfers`). | `QuerySet` |
+| `BaseService.filter_visible(Model, user, **kwargs)` | Listing a model's visible rows. `**kwargs` are passed straight through to the manager's `visible_to_user(...)` so per-model perf knobs (e.g. `Document(..., lightweight=True)`) keep working. | `QuerySet` |
+| `BaseService.filter_visible_qs(queryset, user, **kwargs)` | Same intent as `filter_visible`, but starts from an **existing queryset or related manager** — chains the queryset's own `visible_to_user` so the visibility predicate stays in the same `WHERE` expression tree as any prior `.filter(...)` clauses (no correlated `pk__in` subquery). Use this in `DjangoObjectType.get_queryset` overrides and reverse-relation field resolvers. Requires a model whose *queryset* carries `visible_to_user` (`PermissionManager`, `PermissionedTreeQuerySet`, per-app QuerySets); models that keep the bare `BaseVisibilityManager` (`UserExport`, `UserImport`, ...) fail closed with `TypeError` — use `filter_visible(Model, user).filter(pk__in=related.values("pk"))` for those (see `config/graphql/user_types.py::_filter_visible_transfers`). | `QuerySet` |
 | `BaseService.filter_retrievable(Model, user, *, corpus_id=None, document_id=None, history=False)` | The `Annotation` or `Relationship` rows a **search** may return. It finds what the caller can already list in that scope: the corpus view inside a corpus, the cross-corpus listing outside one. Start every retrieval from it and only narrow it. See [Retrieval scope](../permissioning/consolidated_permissioning_guide.md#retrieval-scope). | `QuerySet` |
 | `BaseService.retrieval_documents(user, *, corpus_id=None, document_id=None, history=False)` | The documents those rows come from, for resolving a shared structural hit to one copy. | `QuerySet` |
 | `BaseService.get_or_none(Model, pk, user, permission=None, *, request=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
@@ -159,12 +155,10 @@ operations that resolvers / tools used to inline against Tier 0:
 | `BaseService.require_permission(instance, user, permission, *, request=None, error_message=None)` | Fail-fast gate on a single object. Returns `""` on grant; a human-readable denial string otherwise — feed it straight into a `ServiceResult` / `ok=False` envelope. ⚠️ Truthy on **denial** (inverse of the legacy `if user_can(...)` idiom — see the in-method docstring). | `str` |
 | `BaseService.user_has(instance, user, permission, *, request=None)` | Boolean yes/no for UI-state fields (`can_edit_summary`, `can_create_labels`, etc.). | `bool` |
 
-Resolvers should always pass `request=info.context` so the Tier-2 permission
-cache (`PermissionQueryOptimizer`) is shared across the request. The cache is
-keyed by single object, so `request=` is only effective on the single-object
-helpers (`get_or_none` / `require_permission` / `user_has`); on
-`filter_visible` / `filter_visible_qs` it is accepted for API parity but is
-currently a no-op.
+To check many rows, use `BaseService.allowed(rows, user, permission)` (the rows that
+allow it), `BaseService.rights(rows, user)` (everything, for each row) or
+`BaseService.get_all_or_none(Model, pks, user, permission)` (all of them, or `None`).
+They give the answers of `user_has` without a query for each row.
 
 ## Tier-0 primitives (internal foundation)
 
@@ -277,8 +271,8 @@ single request collapse to one DB hit:
 - **Tier 2 — Request-scoped optimizer.** `PermissionQueryOptimizer` lives
   on the GraphQL request as `request._permission_query_optimizer`, keyed by
   `(user_id, content_type_id, instance_pk, include_group_permissions)`.
-  Engaged by passing `request=` (any `BaseService` method threads it through
-  for you).
+  Every check uses the one of the request being answered
+  (`request_memo.py::current_scope`), or of the `request=` it is given.
 
 Invalidation: `set_permissions_for_obj_to_user`, the Walls admin forms and changes to
 group membership expire what was remembered, on every loaded copy in the process. Only

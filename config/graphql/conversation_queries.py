@@ -74,9 +74,7 @@ def _resolve_Query_conversations(root, info, **kwargs):
     Port of ConversationQueryMixin.resolve_conversations
     """
     return (
-        BaseService.filter_visible(
-            Conversation, info.context.user, request=info.context
-        )
+        BaseService.filter_visible(Conversation, info.context.user)
         .select_related(
             "creator",
             "chat_with_corpus__creator",
@@ -411,9 +409,7 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
 
     Port of ConversationQueryMixin.resolve_chat_messages
     """
-    queryset = BaseService.filter_visible(
-        ChatMessage, info.context.user, request=info.context
-    )
+    queryset = BaseService.filter_visible(ChatMessage, info.context.user)
 
     # Apply conversation filter if provided
     conversation_pk = from_global_id(conversation_id)[1]
@@ -467,7 +463,7 @@ def _resolve_Query_user_messages(
     Port of ConversationQueryMixin.resolve_user_messages
     """
     queryset = (
-        BaseService.filter_visible(ChatMessage, info.context.user, request=info.context)
+        BaseService.filter_visible(ChatMessage, info.context.user)
         .select_related("conversation", "creator")
         .prefetch_related("votes")
     )

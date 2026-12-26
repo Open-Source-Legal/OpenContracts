@@ -680,9 +680,7 @@ def _mutate_CreateCorpusMutation(payload_cls, root, info, **kwargs):
         from opencontractserver.annotations.models import LabelSet
 
         default_labelset = (
-            BaseService.filter_visible(
-                LabelSet, info.context.user, request=info.context
-            )
+            BaseService.filter_visible(LabelSet, info.context.user)
             .filter(is_default=True)
             .first()
         )
