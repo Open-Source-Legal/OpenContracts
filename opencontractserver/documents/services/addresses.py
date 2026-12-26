@@ -60,10 +60,13 @@ class DocumentAddressService(BaseService):
         named = (
             paths.filter(document__slug=document_slug).order_by("document_id").first()
         )
-        version = named and paths.filter(
-            document__version_tree_id=named.document.version_tree_id,
-            version_number=version_number,
-        ).first()
+        version = (
+            named
+            and paths.filter(
+                document__version_tree_id=named.document.version_tree_id,
+                version_number=version_number,
+            ).first()
+        )
         return version.document if version else None
 
     @classmethod
