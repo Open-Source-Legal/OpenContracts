@@ -4,6 +4,8 @@ An extract can run on the metadata schema of a corpus. ``setMetadataValue`` then
 overwrote the cell of the extract. Metadata is now read and changed only in cells
 without an extract (``MetadataService.values``), so a value saved that way gets one.
 The cell of the extract stays as it is.
+
+Reversing removes nothing, because a copy looks the same as a value typed since.
 """
 
 from django.db import migrations
