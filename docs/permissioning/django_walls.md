@@ -85,7 +85,7 @@ used guardian, the migrations also repair legacy grants and foreign keys.
 | Migration | What it does |
 | --- | --- |
 | `walls.0001`, `walls.0002` (package) | Create the Walls tables and copy guardian's two generic tables into them. The originals stay. |
-| `corpuses.0064_finish_guardian_upgrade` | Moves the owner grants that the old `corpuses.0028` left in the generic table to `CorpusUserObjectPermission`, where they are read. Only the current owner's grant is moved, so nobody gains access. |
+| `corpuses.0064_finish_guardian_upgrade` | Moves the owner grants that the old `corpuses.0028` left in the generic table to `CorpusUserObjectPermission`, where they are read. Only the current owner's grant is moved, so nobody gains access. Each one is recorded in the [audit trail](ethical_walls.md#audit-trail), without an actor. |
 | (same) | Makes the foreign keys of the leftover guardian tables cascade. Django no longer knows those tables, so without this PostgreSQL refuses to delete any user, group, permission or content type that has a row in them. |
 
 If you already use Walls, the next `migrate` runs `corpuses.0064`. It checks

@@ -9,10 +9,11 @@ leaves two things to put right. Both steps do nothing on a new database.
    table. A corpus has its own grant table and only that one is read, so those
    owners never saw the permission in ``myPermissions``. Their grants move to
    ``CorpusUserObjectPermission``. Only the *current* owner's grant is moved:
-   ownership already allows everything, so nobody gains access here. The rest
-   (deleted corpuses, former owners) never had an effect and are removed from
-   the Walls copy. Check guardian's originals too, since an earlier Walls
-   release may already have deleted the copy with ``remove_unread_grants``.
+   ownership already allows everything, so nobody gains access here. Each new
+   grant is an entry in the audit trail, like any other. The rest (deleted
+   corpuses, former owners) never had an effect and are removed from the Walls
+   copy. Check guardian's originals too, since an earlier Walls release may
+   already have deleted the copy with ``remove_unread_grants``.
 
 2. **Foreign keys that block deletes.** Django cascades in Python, and only
    through installed models. With guardian gone, its tables still reference
@@ -24,10 +25,16 @@ Reversing restores guardian's own foreign keys. See
 ``docs/permissioning/django_walls.md`` for upgrading and rolling back.
 """
 
+from itertools import batched
+
+from django.conf import settings
 from django.db import migrations
+from django.db.models import Exists, OuterRef
 
 from opencontractserver.shared.db_portability import POSTGRESQL
 
+CODENAME = "permission_corpus"
+BATCH_SIZE = 500
 GUARDIAN_USER_TABLE = "guardian_userobjectpermission"
 GUARDIAN_TABLES = (GUARDIAN_USER_TABLE, "guardian_groupobjectpermission")
 
@@ -39,11 +46,12 @@ def move_owner_grants(apps, schema_editor):
     Corpus = apps.get_model("corpuses", "Corpus")
     CorpusGrant = apps.get_model("corpuses", "CorpusUserObjectPermission")
     GenericGrant = apps.get_model("walls", "UserObjectPermission")
+    AuditEvent = apps.get_model("walls", "AuditEvent")
 
     permission = (
         Permission.objects.using(alias)
         .filter(
-            codename="permission_corpus",
+            codename=CODENAME,
             content_type__app_label="corpuses",
             content_type__model="corpus",
         )
@@ -70,20 +78,47 @@ def move_owner_grants(apps, schema_editor):
     if not held:
         return
 
-    owners = Corpus.objects.using(alias).values_list("pk", "creator_id")
-    CorpusGrant.objects.using(alias).bulk_create(
-        (
-            CorpusGrant(
-                content_object_id=pk,
-                user_id=creator_id,
-                permission_id=permission.pk,
-            )
-            for pk, creator_id in owners.iterator(chunk_size=500)
-            if (str(pk), creator_id) in held
-        ),
-        batch_size=500,
-        ignore_conflicts=True,
+    already_granted = CorpusGrant.objects.using(alias).filter(
+        content_object_id=OuterRef("pk"),
+        user_id=OuterRef("creator_id"),
+        permission_id=permission.pk,
     )
+    owners = (
+        Corpus.objects.using(alias)
+        .filter(~Exists(already_granted))
+        .values_list("pk", "creator_id", "creator__slug", "creator__username")
+    )
+    missing = [
+        # The name is what str(user) returns, which historical models don't have.
+        (pk, creator_id, slug or username)
+        for pk, creator_id, slug, username in owners.iterator(chunk_size=BATCH_SIZE)
+        if (str(pk), creator_id) in held
+    ]
+    for batch in batched(missing, BATCH_SIZE):
+        CorpusGrant.objects.using(alias).bulk_create(
+            [
+                CorpusGrant(
+                    content_object_id=pk,
+                    user_id=creator_id,
+                    permission_id=permission.pk,
+                )
+                for pk, creator_id, _ in batch
+            ],
+            ignore_conflicts=True,
+        )
+        if settings.WALLS_AUDIT_GRANTS:
+            # walls.audit would write through today's models, to "default".
+            AuditEvent.objects.using(alias).bulk_create(
+                AuditEvent(
+                    action="grant",
+                    user_id=creator_id,
+                    principal_repr=name,
+                    content_type_id=permission.content_type_id,
+                    object_pk=str(pk),
+                    permission=CODENAME,
+                )
+                for pk, creator_id, name in batch
+            )
     misfiled.delete()
 
 

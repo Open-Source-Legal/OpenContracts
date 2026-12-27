@@ -191,15 +191,15 @@ access, when, for which user or group, and on which object:
 - every permission that is granted or revoked. Saving the same grants again records
   nothing. A new version of a document records the grants it takes over. Grants that go
   because their object or holder is deleted are not recorded, and neither are those that
-  `remove_unread_grants` deletes, which never counted.
+  `remove_unread_grants` or `corpuses.0064` deletes, which never counted.
 
 Entries stay readable after the wall, user or group they mention is deleted.
 
 The person comes from the way in: the user of the request (session or token), of the
 socket, or of the MCP call. A Celery task acts for whoever queued it
 (`shared/audit_actor.py`), and a worker upload for the account of the worker. The entry
-names nobody if the system acts by itself: scheduled tasks, management commands and the
-personal corpus of a new account. In a script, wrap the change in
+names nobody if the system acts by itself: scheduled tasks, management commands,
+migrations and the personal corpus of a new account. In a script, wrap the change in
 `with walls.audit.actor(user):`.
 
 Creating an object grants its creator rights, so a large import or extract adds several

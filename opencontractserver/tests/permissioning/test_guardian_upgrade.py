@@ -12,8 +12,9 @@ from django.contrib.auth.models import Group, Permission
 from django.core.management import call_command
 from django.db import IntegrityError, connection, connections, transaction
 from django.db.migrations.loader import MigrationLoader
-from django.test import TestCase
-from walls.models import GroupObjectPermission, UserObjectPermission
+from django.test import TestCase, override_settings
+from walls.models import AuditEvent, GroupObjectPermission, UserObjectPermission
+from walls.shortcuts import assign_perm
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
@@ -137,6 +138,13 @@ class GuardianUpgradeTests(GuardianUpgradeTestCase):
             content_object__in=corpuses
         ).values_list("content_object_id", "user_id", "permission__codename")
 
+    def audited_grants(self, corpus):
+        return AuditEvent.objects.filter(
+            object_pk=str(corpus.pk),
+            content_type__model="corpus",
+            permission="permission_corpus",
+        )
+
     def delete_and_check(self, instance):
         """Delete as a request would, then undo it."""
         with transaction.atomic():
@@ -244,6 +252,54 @@ class GuardianUpgradeTests(GuardianUpgradeTestCase):
         self.assertEqual(
             CorpusUserObjectPermission.objects.get(content_object=self.corpus), held
         )
+
+    def test_a_moved_grant_is_audited_like_any_other(self):
+        """Once, for the current owner only, and as Walls records its own."""
+        other = Corpus.objects.create(title="Other", creator=self.owner)
+        assign_perm("corpuses.permission_corpus", self.owner, other)
+        same = (
+            "action",
+            "user",
+            "group",
+            "principal_repr",
+            "actor",
+            "actor_repr",
+            "content_type",
+            "wall",
+            "wall_name",
+            "detail",
+        )
+        self.upgrade()
+        self.assertEqual(
+            self.audited_grants(self.corpus).values(*same).get(),
+            self.audited_grants(other).values(*same).get(),
+        )
+        self.assertFalse(
+            AuditEvent.objects.filter(object_pk=str(self.deleted_pk)).exists()
+        )
+
+        # Reversing leaves the grant in place, so doing it again records nothing.
+        self.run_migrations(FINISH, backwards=True)
+        self.run_migrations(FINISH)
+        self.assertEqual(self.audited_grants(self.corpus).count(), 1)
+
+    def test_a_grant_the_owner_already_had_is_not_audited(self):
+        CorpusUserObjectPermission.objects.create(
+            content_object=self.corpus,
+            user=self.owner,
+            permission=Permission.objects.get(codename="permission_corpus"),
+        )
+        self.upgrade()
+        self.assertFalse(self.audited_grants(self.corpus).exists())
+
+    @override_settings(WALLS_AUDIT_GRANTS=False)
+    def test_nothing_is_audited_when_grants_are_not(self):
+        self.upgrade()
+        self.assertEqual(
+            list(self.corpus_grants(self.corpus)),
+            [(self.corpus.pk, self.owner.pk, "permission_corpus")],
+        )
+        self.assertFalse(self.audited_grants(self.corpus).exists())
 
     def test_rolling_back_restores_guardians_foreign_keys(self):
         original = self.foreign_key_actions()
