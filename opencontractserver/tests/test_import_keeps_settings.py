@@ -164,6 +164,26 @@ class ImportIntoAnExistingCorpusTests(TestCase):
         assert after.label_set is not None
         self.assertTrue(after.label_set.annotation_labels.filter(text="Party").exists())
 
+    def test_without_an_article_the_archive_can_still_describe_the_corpus(self):
+        source = self.make_corpus("Plain", description="Leases of the plain")
+        with build_corpus_v2_zip(source.pk, self.owner) as archive:
+            contents = archive.read()
+        for name, described, adopt, expected in (
+            ("empty", "", False, "Leases of the plain"),
+            ("described", "Leases of 2026", False, "Leases of 2026"),
+            ("placeholder", "", True, "Leases of the plain"),
+        ):
+            with self.subTest(target=name):
+                target = self.make_corpus(name, description=described)
+                imported = import_corpus_v2_from_bytes(
+                    ContentFile(contents),
+                    self.owner.pk,
+                    target.pk,
+                    adopt_settings=adopt,
+                )
+                self.assertEqual(imported, target.pk)
+                self.assertEqual(self.settings_of(target)["description"], expected)
+
     def test_a_corpus_made_for_the_archive_takes_over_its_settings(self):
         """The placeholder of an upload and the shell of a fork."""
         target = Corpus.objects.create(title="New Import", creator=self.owner)

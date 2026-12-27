@@ -147,7 +147,7 @@ def _resolve_Query_search_documents_for_mention(
     Requires one of:
     - User is creator
     - User has write permission on document
-    - Document is in a corpus where user has write permission
+    - Document is in a corpus that the user created or has write permission on
     - Document is public AND (no corpus OR public corpus OR user has corpus access)
 
     When corpus_id is provided, results are further filtered to only include
@@ -229,6 +229,10 @@ def q_search_documents_for_mention(
         info=info,
         args=kwargs,
         node_type_name="DocumentType",
+        # In a corpus, READ on it covers its documents. Elsewhere they need their own.
+        document_corpus_id=(
+            from_global_id(corpus_id)[1] if kwargs.get("corpus_id") else None
+        ),
         default_manager=Document._default_manager,
     )
 

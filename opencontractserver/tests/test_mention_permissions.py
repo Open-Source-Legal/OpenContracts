@@ -9,15 +9,19 @@ See: docs/permissioning/mention_permissioning_spec.md
 """
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from walls import barriers
 
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
 )
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -486,6 +490,66 @@ class DocumentMentionPermissionTestCase(TestCase):
             doc_titles,
             "Corpus contributor should be able to mention public docs",
         )
+
+    def _offered(self, user, corpus=None):
+        """Titles in the menu, through the API: connections filter once more."""
+        data = execute_as(
+            user,
+            """query ($corpus: ID) {
+                searchDocumentsForMention(textSearch: "Side", corpusId: $corpus) {
+                    edges { node { title } }
+                }
+            }""",
+            corpus=corpus and to_global_id("CorpusType", corpus.pk),
+        )
+        return [e["node"]["title"] for e in data["searchDocumentsForMention"]["edges"]]
+
+    def test_who_works_on_a_corpus_can_mention_what_is_in_it(self):
+        creator, editor, reader = (
+            User.objects.create_user(username=f"deal_{name}")
+            for name in ("creator", "editor", "reader")
+        )
+        # No grants for the creator: the rule rests on who created the corpus.
+        corpus = Corpus.objects.create(title="Deal", creator=creator)
+        elsewhere = Corpus.objects.create(title="Other deal", creator=creator)
+        set_permissions_for_obj_to_user(
+            editor, corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
+        )
+        set_permissions_for_obj_to_user(reader, corpus, [PermissionTypes.READ])
+        source = Document.objects.create(title="Side letter", creator=self.owner)
+        document, *_ = corpus.add_document(document=source, user=self.owner)
+
+        for user in (creator, editor):
+            with self.subTest(user=user.username):
+                self.assertFalse(document.user_can(user, PermissionTypes.READ))
+                self.assertEqual(self._offered(user, corpus), ["Side letter"])
+                # Outside the corpus, a document needs READ of its own.
+                self.assertEqual(self._offered(user, elsewhere), [])
+                self.assertEqual(self._offered(user), [])
+        for user in (reader, self.outsider):
+            with self.subTest(user=user.username):
+                self.assertEqual(self._offered(user, corpus), [])
+        with self.subTest("the owner of the document cannot see the corpus"):
+            self.assertEqual(self._offered(self.owner, corpus), [])
+
+        CorpusDocumentService.remove_document_from_corpus(
+            user=creator, document=document, corpus=corpus
+        )
+        self.assertEqual(self._offered(creator, corpus), [])
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_keeps_the_creator_of_a_corpus_from_its_documents(self):
+        corpus = Corpus.objects.create(title="Deal", creator=self.outsider)
+        source = Document.objects.create(title="Side letter", creator=self.owner)
+        document, *_ = corpus.add_document(document=source, user=self.owner)
+        for walled in (document, corpus):
+            with self.subTest(walled=type(walled).__name__):
+                self.assertEqual(len(self._offered(self.outsider, corpus)), 1)
+                wall = barriers.screen(
+                    "Conflict", parties=[self.outsider], objects=[walled]
+                )
+                self.assertEqual(self._offered(self.outsider, corpus), [])
+                wall.delete()
 
     def test_document_write_permission_allows_mention(self):
         """Direct write permission on document allows mention."""

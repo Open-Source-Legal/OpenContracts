@@ -33,6 +33,19 @@ def covered_paths(user, corpus_id):
     )
 
 
+def reachable_paths(user):
+    """Live paths to the documents that any corpus opens to ``user``."""
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import DocumentPath
+
+    from .standard import readable_rows
+
+    return DocumentPath.objects.live(
+        ethical_walls.scope_fence(user, document="document"),
+        corpus__in=readable_rows(Corpus, user),
+    )
+
+
 def readable_paths(user, corpus_id, *, history=False):
     """Current live paths need corpus READ. History also needs document READ."""
     from opencontractserver.corpuses.models import Corpus

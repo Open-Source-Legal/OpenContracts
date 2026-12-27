@@ -10,15 +10,15 @@ from .standard import grant_ids, readable, readable_rows
 
 
 def _writable(user, model):
-    """What ``user`` can read, and was also granted the right to work on."""
-    granted = Q()
+    """What ``user`` can read, and created or was granted the right to work on."""
+    works_on = Q(creator=user)
     for action in (P.CREATE, P.UPDATE, P.DELETE):
         ids = [
             Q(pk__in=grant_ids(model, user, groups=groups, action=action))
             for groups in (False, True)
         ]
-        granted |= (ids[0] | ids[1]) & ethical_walls.fence(model, user, action)
-    return without_tree_walk(model.objects.filter(readable(model, user) & granted))
+        works_on |= (ids[0] | ids[1]) & ethical_walls.fence(model, user, action)
+    return without_tree_walk(model.objects.filter(readable(model, user) & works_on))
 
 
 def mentionable_corpuses(user):
@@ -26,7 +26,7 @@ def mentionable_corpuses(user):
 
     if user.is_anonymous:
         return Corpus.objects.none()
-    allowed = Q(creator=user) | Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
+    allowed = Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
     return Corpus.objects.filter(allowed, ethical_walls.fence(Corpus, user))
 
 
@@ -45,8 +45,7 @@ def mentionable_documents(user):
     standalone = ~Q(pk__in=paths.values("document_id"))
     readable_parent = in_corpuses(readable_rows(Corpus, user))
     allowed = (
-        Q(creator=user)
-        | Q(pk__in=_writable(user, Document))
+        Q(pk__in=_writable(user, Document))
         | in_corpuses(_writable(user, Corpus))
         | (Q(is_public=True) & (standalone | readable_parent))
     )

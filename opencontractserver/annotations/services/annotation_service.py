@@ -441,9 +441,9 @@ class AnnotationService(BaseService):
         while the corpus annotation cards (document_id=None) fall back to
         the corpus-local copy.
 
-        The prefetch is ALSO scoped to documents ``user`` may READ
-        (``Document.objects.visible_to_user``). A ``StructuralAnnotationSet``
-        is content-hash deduplicated and therefore shared across documents
+        The prefetch is ALSO scoped to documents ``user`` may READ, by themselves
+        or, without a ``corpus_id``, through any corpus (``reachable_paths``). A
+        ``StructuralAnnotationSet`` is content-hash deduplicated and therefore shared across documents
         AND owners, so an unscoped prefetch can surface a private copy owned
         by another user. Filtering here means ``resolve_document`` never has
         to re-gate per row — the visibility check runs once when the prefetch
@@ -451,8 +451,7 @@ class AnnotationService(BaseService):
         so a caller cannot accidentally build an un-gated prefetch.
 
         Args:
-            user: The requesting user; the prefetched documents are
-                intersected with ``Document.objects.visible_to_user(user)``.
+            user: The requesting user, who may read the prefetched documents.
             corpus_id: When set (and no ``document_id``), restrict the
                 prefetched documents to those with a current, non-deleted
                 path in this corpus.
@@ -464,30 +463,33 @@ class AnnotationService(BaseService):
             scoped to the supplied context and ordered deterministically by
             ``slug`` (the tie-break when a structural set maps to more than
             one in-scope document, matching ``search_corpus``). Each document
-            carries ``viewed_corpus_id``: the requested corpus, or else the one
-            the document is in.
+            carries ``viewed_corpus_id``: the requested corpus, or else one that
+            the document is in and ``user`` may read.
         """
-        from opencontractserver.documents.models import Document, DocumentPath
+        from opencontractserver.documents.models import Document
+        from opencontractserver.shared.Managers import _apply_document_prefetches
+        from opencontractserver.shared.services.authorization.corpuses import (
+            reachable_paths,
+        )
+        from opencontractserver.shared.services.authorization.standard import readable
 
-        documents = cls.filter_visible(Document, user, corpus_id=corpus_id)
-        if document_id is not None:
-            if corpus_id is not None:
-                # An explicit document can also be independently readable.
-                # A different corpus never supplies READ for this record.
-                from opencontractserver.shared.services.authorization.standard import (
-                    readable,
-                )
-
-                documents = Document.objects.filter(
-                    Q(pk__in=documents) | readable(Document, user)
-                ).select_related("creator")
-            documents = documents.filter(id=document_id)
         viewed_corpus: Value | Subquery
         if corpus_id is not None:
             viewed_corpus = Value(corpus_id)
+            covered = cls.filter_visible(Document, user, corpus_id=corpus_id)
         else:
-            paths = DocumentPath.objects.live(document_id=OuterRef("pk"))
-            viewed_corpus = Subquery(paths.order_by("pk").values("corpus_id")[:1])
+            paths = reachable_paths(user)
+            covered = paths.values("document_id")
+            of_document = paths.filter(document_id=OuterRef("pk")).order_by("pk")
+            viewed_corpus = Subquery(of_document.values("corpus_id")[:1])
+        allowed = Q(pk__in=covered)
+        if corpus_id is None or document_id is not None:
+            # Outside a corpus, or for an explicit document, READ of its own counts
+            # as well. A different corpus never supplies READ inside this one.
+            allowed |= readable(Document, user)
+        documents = _apply_document_prefetches(Document.objects.filter(allowed), user)
+        if document_id is not None:
+            documents = documents.filter(id=document_id)
         return Prefetch(
             "structural_set__documents",
             queryset=documents.annotate(viewed_corpus_id=viewed_corpus)
@@ -629,6 +631,30 @@ class AnnotationService(BaseService):
             .select_related("creator")
             .first()
         )
+
+    @classmethod
+    def corpuses_of_parser_output(cls, rows: Iterable[Any], user: Any) -> dict:
+        """For rows on a document that name no corpus: one it is in, by row ID.
+
+        Only corpuses that ``user`` may read. Links lead through them.
+        """
+        from opencontractserver.shared.services.authorization.corpuses import (
+            reachable_paths,
+        )
+
+        documents = {
+            row.pk: row.document_id
+            for row in rows
+            if row.structural and row.corpus_id is None and row.document_id
+        }
+        paths = (
+            reachable_paths(user)
+            .filter(document_id__in=set(documents.values()))
+            .select_related("corpus__creator")
+            .order_by("-pk")
+        )
+        corpuses = {path.document_id: path.corpus for path in paths}
+        return {pk: corpuses.get(document) for pk, document in documents.items()}
 
     @classmethod
     def resolve_structural_document_fallback(

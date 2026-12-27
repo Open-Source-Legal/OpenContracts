@@ -5,6 +5,7 @@ from typing import Any, ClassVar
 from django.core.files.base import ContentFile
 from django.test import TestCase
 
+from opencontractserver.annotations.models import AuthorityNamespace
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
@@ -124,6 +125,47 @@ class MetadataImportTests(TestCase):
         self.assertEqual(
             [(cell.column.name, cell.data, cell.document.title) for cell in values],
             [("Tenant", {"value": "Acme"}, "Lease")],
+        )
+
+    def test_a_pack_corpus_without_a_schema_takes_the_one_of_the_archive(self):
+        """The import adds typed columns to such a corpus, but not before it looked."""
+        admin = User.objects.create_superuser(username="librarian")
+        set_permissions_for_obj_to_user(
+            admin, self.target, [P.READ, P.CREATE, P.UPDATE]
+        )
+        AuthorityNamespace.objects.create(
+            prefix="lease",
+            display_name="Leases",
+            authority_corpus=self.target,
+            is_global=False,
+        )
+        lease = self.source.add_document(
+            document=Document.objects.create(
+                title="Lease",
+                creator=self.editor,
+                custom_meta={"canonical_key": "lease:1", "status": "in force"},
+                txt_extract_file=ContentFile(b"lease", "lease.txt"),
+                pdf_file=ContentFile(_MINIMAL_PDF_BYTES, "lease.pdf"),
+                pawls_parse_file=ContentFile(b"[]", "lease.json"),
+            ),
+            user=self.editor,
+        )[0]
+        Datacell.objects.create(
+            column=self.add_column(self.source.metadata_schema, "Tenant"),
+            document=lease,
+            data={"value": "Acme"},
+            data_definition="string",
+            creator=self.editor,
+        )
+        with build_corpus_v2_zip(self.source.pk, self.editor) as archive:
+            self.assertEqual(
+                import_corpus_v2_from_bytes(archive, admin.pk, self.target.pk),
+                self.target.pk,
+            )
+        cells = Datacell.objects.filter(column__fieldset__corpus=self.target)
+        self.assertEqual(
+            {cell.column.name: (cell.data or {}).get("value") for cell in cells},
+            {"Tenant": "Acme", "canonical_key": "lease:1", "status": "in force"},
         )
 
     def test_an_editor_can_add_the_first_schema(self):

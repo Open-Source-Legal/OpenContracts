@@ -13,7 +13,13 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .actions import INHERITED, allows
-from .corpuses import active_paths, covered_by_row_corpus, covered_paths, shown_in
+from .corpuses import (
+    active_paths,
+    covered_by_row_corpus,
+    covered_paths,
+    reachable_paths,
+    shown_in,
+)
 from .roles import is_creator, site_admin
 
 # Lookups from an annotation, relationship or note to what it belongs to.
@@ -524,14 +530,7 @@ def structure_in_a_corpus(user):
 
     It has the rights of its document, and those can come from the corpus.
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import DocumentPath
-
-    from .standard import readable_rows
-
-    paths = DocumentPath.objects.live(corpus__in=readable_rows(Corpus, user)).filter(
-        ethical_walls.scope_fence(user, document="document")
-    )
+    paths = reachable_paths(user)
     sets = paths.filter(document__structural_annotation_set__isnull=False)
     # Not correlated, so that a count over all annotations looks this up once.
     return Q(structural=True, corpus__isnull=True) & (

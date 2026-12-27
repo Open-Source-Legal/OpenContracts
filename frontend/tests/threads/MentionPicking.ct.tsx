@@ -15,37 +15,41 @@ import { SidebarLayoutHarness } from "./ThreadDetailSidebarLayoutHarness";
  * What a pick from the @ menu writes into a reply. The thread is opened from
  * "corpus-1" (see the harness), which holds the document that is picked.
  */
+const matter = {
+  id: "corpus-1",
+  slug: "acme-v-beta",
+  title: "Acme v. Beta",
+  creator: { id: "user-2", slug: "partner" },
+};
 const lease = {
   id: "doc-2",
   slug: "lease",
   title: "Lease",
   creator: { id: "user-1", slug: "associate" },
-  pathRecords: {
-    edges: [
-      {
-        node: {
-          corpus: {
-            id: "corpus-1",
-            slug: "acme-v-beta",
-            title: "Acme v. Beta",
-            creator: { id: "user-2", slug: "partner" },
-          },
-        },
-      },
-    ],
-  },
+  pathRecords: { edges: [{ node: { corpus: matter } }] },
 };
 
 test.describe("Mentioning a document in a reply", () => {
-  for (const { where, corpus, href } of [
+  for (const { where, corpus, picked, opened, href } of [
     {
       where: "in a thread without a corpus, the corpus stays unnamed",
       corpus: null,
+      picked: lease,
+      opened: null,
       href: "/d/associate/lease",
     },
     {
       where: "in a thread of the corpus, the link goes through it",
       corpus: createMockThread().chatWithCorpus as CorpusType,
+      picked: lease,
+      opened: null,
+      href: "/d/partner/acme-v-beta/lease",
+    },
+    {
+      where: "also when only the corpus lets this person read the document",
+      corpus: createMockThread().chatWithCorpus as CorpusType,
+      picked: { ...lease, pathRecords: { edges: [] } },
+      opened: matter as CorpusType,
       href: "/d/partner/acme-v-beta/lease",
     },
   ]) {
@@ -62,12 +66,12 @@ test.describe("Mentioning a document in a reply", () => {
                 },
                 result: { data: { conversation: thread } },
               },
-              ...buildMentionSearchMocks("Lease", corpus?.id, [], [lease]),
+              ...buildMentionSearchMocks("Lease", corpus?.id, [], [picked]),
             ]}
             addTypename={false}
           >
             <JotaiProvider>
-              <SidebarLayoutHarness />
+              <SidebarLayoutHarness corpus={opened} />
             </JotaiProvider>
           </MockedProvider>
         </MemoryRouter>

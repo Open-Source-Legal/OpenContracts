@@ -46,6 +46,10 @@ from opencontractserver.corpuses.models import (
     Corpus,
     TemporaryFileHandle,
 )
+from opencontractserver.corpuses.services.description_cache import (
+    compute_cache_from_caml_body,
+    refresh_description_cache_for_corpus,
+)
 from opencontractserver.documents.models import (
     Document,
     DocumentPath,
@@ -519,6 +523,16 @@ def _describes_itself(corpus: Corpus) -> bool:
         .filter(CAML_ARTICLE_DOCUMENT_PATH_Q)
         .exists()
     )
+
+
+def _describe(corpus: Corpus, description: str | None) -> None:
+    """Use the description of an archive without an article, if there is none yet."""
+    corpus.refresh_from_db(fields=["description"])
+    if description and not _describes_itself(corpus):
+        plain, preview = compute_cache_from_caml_body(description)
+        Corpus.objects.filter(pk=corpus.pk).update(
+            description=plain, description_preview=preview
+        )
 
 
 def _is_article(doc_data: Mapping[str, Any]) -> bool:
@@ -1331,12 +1345,6 @@ def _import_corpus(
                 doc_hash_to_corpus_doc[doc_filename] = corpus_doc
                 doc_filename_to_corpus_doc[doc_filename] = corpus_doc
 
-        _reconcile_imported_authority_metadata(
-            corpus=corpus_obj,
-            documents=imported_corpus_docs,
-            user_obj=user_obj,
-        )
-
         # ===== Reingest mode: arm the relationship fan-in =====
         # All docs are enumerated; flip the coordination row to READY (recording
         # the run's actual pending-row count for observability) and attempt
@@ -1489,12 +1497,19 @@ def _import_corpus(
             # ``.readme_caml_document_id`` to the imported CAML head the
             # moment the import returns — duplicate work with the signal
             # is harmless (idempotent update).
-            from opencontractserver.corpuses.services.description_cache import (
-                refresh_description_cache_for_corpus,
-            )
-
             if take_article:
                 refresh_description_cache_for_corpus(corpus_obj.id)
+
+        # Only now, because this adds columns to the metadata schema. Before, they
+        # would pass for a schema of the corpus, and the archive's be left out.
+        _reconcile_imported_authority_metadata(
+            corpus=corpus_obj,
+            documents=imported_corpus_docs,
+            user_obj=user_obj,
+        )
+
+        if take_article:
+            _describe(corpus_obj, data_json["corpus"].get("description"))
 
         logger.info("Import completed successfully for corpus %s", corpus_obj.id)
         return corpus_obj.id

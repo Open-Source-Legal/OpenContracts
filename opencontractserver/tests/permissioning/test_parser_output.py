@@ -8,7 +8,10 @@ both belong to one all the same.
 from typing import Any, ClassVar
 
 from django.contrib.auth.models import AnonymousUser
+from django.core.cache import cache
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
 from opencontractserver.annotations.models import (
@@ -174,10 +177,10 @@ class ParserOutputTests(NamesTestCase):
         query = """
             query ($corpus: ID!) {
                 scoped: annotations(corpusId: $corpus, structural: true) {
-                    edges { node { id myPermissions } }
+                    edges { node { id myPermissions document { title } corpus { id } } }
                 }
                 all: annotations(structural: true) {
-                    edges { node { id myPermissions } }
+                    edges { node { id myPermissions document { title } corpus { id } } }
                 }
             }
         """
@@ -197,7 +200,46 @@ class ParserOutputTests(NamesTestCase):
                 with self.subTest(user=user.username, listing=name):
                     nodes = [edge["node"] for edge in data[name]["edges"]]
                     self.assertEqual({node["id"] for node in nodes}, expected)
+                    # A card opens the document, through the corpus if it can be read.
+                    through = corpus if user == self.colleague else None
                     for node in nodes:
+                        self.assertEqual(
+                            node["document"], {"title": "Lease of counsel"}
+                        )
+                        self.assertEqual((node["corpus"] or {}).get("id"), through)
                         rights = {name.split("_")[0] for name in node["myPermissions"]}
                         self.assertIn("read", rights)
                         self.assertTrue(rights.isdisjoint({"update", "remove"}))
+
+    def test_cards_take_no_query_per_document(self):
+        query = """
+            query { annotations(structural: true) { edges { node {
+                document { title creator { slug } } corpus { title creator { slug } }
+            } } } }
+        """
+
+        def cost():
+            cache.clear()  # The total of the unscoped list is kept for a while.
+            with CaptureQueriesContext(connection) as queries:
+                data = execute_as(self.colleague, query)
+            for edge in data["annotations"]["edges"]:
+                self.assertTrue(edge["node"]["document"])
+                self.assertTrue(edge["node"]["corpus"])
+            return len(data["annotations"]["edges"]), len(queries)
+
+        few, before = cost()
+        for number in range(6):
+            on_set = StructuralAnnotationSet.objects.create(content_hash=f"{number}")
+            document = self.file(
+                self.corpus,
+                f"Exhibit {number}",
+                self.counsel,
+                structural_annotation_set=on_set,
+            )
+            for parent in ({"document": document}, {"structural_set": on_set}):
+                Annotation.objects.create(
+                    structural=True, creator=self.counsel, **parent
+                )
+        many, after = cost()
+        self.assertEqual(many, few + 12)
+        self.assertEqual(after, before)

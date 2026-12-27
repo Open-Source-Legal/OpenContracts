@@ -3,6 +3,8 @@
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from django.db import transaction
+
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.constants.annotations import BUILT_IN_LABELS
 from opencontractserver.corpuses.models import Corpus
@@ -34,26 +36,33 @@ class CorpusLabelService(BaseService):
             for group in groups
         ]
         needed = {pair for group in wanted for pair in group.values()}
-        known = find_labels(corpus, needed)
-        missing = needed - set(known)
-        # Worker uploads run as the creator of the corpus. An ethical wall stops
-        # that person, not the upload, as long as no other corpus is affected.
-        if not is_creator(user, corpus):
-            cls.require_right_to_add(user, corpus, needed)
-        elif not has_labels_of_its_own(corpus):
-            cls.require_right_to_add(user, corpus, missing)
-        if missing:
-            # This locks the label set, so other uploads wait for this one.
-            corpus.ensure_labels_and_labelset(
-                creator_id=user.pk,
-                label_data={
-                    f"{kind}:{text}": {**data, "label_type": kind, "text": text}
-                    for group, names in zip(groups, wanted)
-                    for data, (kind, text) in zip(group.values(), names.values())
-                    if (kind, text) not in known
-                },
-            )
+        with transaction.atomic():
             known = find_labels(corpus, needed)
+            if needed - set(known):
+                # Decide about the label set that the new labels go to. Another
+                # request may have given the corpus a different one by now.
+                Corpus.objects.select_for_update().get(pk=corpus.pk)
+                corpus.refresh_from_db(fields=["label_set"])
+                known = find_labels(corpus, needed)
+            missing = needed - set(known)
+            # Worker uploads run as the creator of the corpus. An ethical wall stops
+            # that person, not the upload, as long as no other corpus is affected.
+            if not is_creator(user, corpus):
+                cls.require_right_to_add(user, corpus, needed)
+            elif not has_labels_of_its_own(corpus):
+                cls.require_right_to_add(user, corpus, missing)
+            if missing:
+                # This locks the label set, so other uploads wait for this one.
+                corpus.ensure_labels_and_labelset(
+                    creator_id=user.pk,
+                    label_data={
+                        f"{kind}:{text}": {**data, "label_type": kind, "text": text}
+                        for group, names in zip(groups, wanted)
+                        for data, (kind, text) in zip(group.values(), names.values())
+                        if (kind, text) not in known
+                    },
+                )
+                known = find_labels(corpus, needed)
         return [{name: known[pair] for name, pair in names.items()} for names in wanted]
 
     @classmethod
