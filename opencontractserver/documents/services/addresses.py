@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from typing import Any, Optional
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
@@ -11,6 +11,7 @@ from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_paths,
     filed_documents,
+    readable_paths,
 )
 
 
@@ -91,17 +92,38 @@ class DocumentAddressService(BaseService):
         }
 
     @classmethod
+    def openable_in(cls, user: Any, corpus_id: int) -> QuerySet[DocumentPath]:
+        """Live paths of a corpus to the documents that some address opens.
+
+        Where the slug of a document means an older one, it takes READ on itself.
+        """
+        paths = readable_paths(user, corpus_id)
+        older = paths.filter(
+            document__slug=OuterRef("document__slug"),
+            document_id__lt=OuterRef("document_id"),
+        )
+        return paths.filter(
+            ~Exists(older) | Q(document__in=cls.filter_visible(Document, user))
+        )
+
+    @classmethod
     def corpuses_leading_to(
-        cls, user: Any, documents: Iterable[Document]
+        cls,
+        user: Any,
+        documents: Iterable[Document],
+        corpus_id: Optional[int] = None,
     ) -> dict[int, Corpus]:
         """By document ID, a corpus that ``user`` may read and that leads to it.
 
-        Left out are documents whose slug means another document in that corpus.
+        ``corpus_id`` asks about that corpus only. Left out are documents whose slug
+        means another document in the corpus.
         """
         slugs = {document.pk: str(document.slug) for document in documents}
         rows = DocumentPath.objects.live(
             document_id__in=slugs, corpus__in=cls.filter_visible(Corpus, user)
         )
+        if corpus_id is not None:
+            rows = rows.filter(corpus_id=corpus_id)
         found: dict[int, Corpus] = {}
         for row in rows.select_related("corpus__creator").order_by("pk"):
             found.setdefault(row.document_id, row.corpus)

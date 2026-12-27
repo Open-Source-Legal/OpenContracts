@@ -21,6 +21,7 @@ import logging
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.db import transaction
 from django.db.models import ProtectedError
@@ -496,10 +497,9 @@ def import_metadata_schema(
     implementation so both export/import and the fork wrapper produce the
     same end state.
 
-    A schema that the corpus already has is replaced, which deletes its columns
-    and every value in them. That takes DELETE on the corpus, as deleting a
-    column does. Without it the corpus keeps its schema and the imported one is
-    left out.
+    A corpus that has a schema with columns keeps it. Imported values then go to
+    its columns of the same name and type. Left out are all other values, and those
+    that the column does not accept or that the document has already.
 
     Args:
         metadata_schema: ``MetadataSchemaExport`` dict, or ``None`` to no-op.
@@ -513,9 +513,6 @@ def import_metadata_schema(
         if a caller wants to re-link other rows post-import.
     """
     from opencontractserver.extracts.models import Column, Datacell, Fieldset
-    from opencontractserver.shared.services.authorization.corpuses import (
-        can_delete_contents,
-    )
     from opencontractserver.types.enums import PermissionTypes
     from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -525,32 +522,10 @@ def import_metadata_schema(
 
     try:
         with transaction.atomic():
-            # Detach any pre-existing schema on the target corpus.  The
-            # OneToOne back-reference would otherwise raise on the new
-            # save.  Reuse-by-name would be ambiguous (could collide with
-            # an unrelated fieldset on the same corpus), so we always
-            # create a fresh one.
-            #
-            # After detaching, try to delete the orphaned Fieldset (and its
-            # cascade-deleted Columns / non-extract Datacells) so repeated
-            # imports of the same corpus don't accumulate dead rows.  If
-            # the Fieldset is referenced by an Extract (PROTECT FK), the
-            # delete raises ProtectedError and we leave it orphaned but
-            # still functional — the data isn't actually unreachable.
             existing = getattr(corpus, "metadata_schema", None)
-            if (
-                existing is not None
-                and existing.columns.exists()
-                and not can_delete_contents(user_obj, corpus)
-            ):
-                logger.warning(
-                    "import_metadata_schema: user %s may not replace the metadata "
-                    "schema of corpus %s; keeping the existing one.",
-                    user_obj.pk,
-                    corpus.pk,
-                )
-                return column_map
-            if existing is not None:
+            if existing is not None and not existing.columns.exists():
+                # Nothing in it to keep. An Extract that references the Fieldset
+                # protects it from deletion, so it may stay behind detached.
                 existing.corpus = None
                 existing.save(update_fields=["corpus"])
                 try:
@@ -562,16 +537,29 @@ def import_metadata_schema(
                         "it (PROTECT FK).",
                         existing.pk,
                     )
+                existing = None
 
-            fieldset = Fieldset.objects.create(
-                name=metadata_schema.get("fieldset_name", "Metadata"),
-                description=metadata_schema.get("fieldset_description", "") or "",
-                corpus=corpus,
-                creator=user_obj,
-            )
-            set_permissions_for_obj_to_user(user_obj, fieldset, [PermissionTypes.CRUD])
+            columns = metadata_schema.get("columns", []) or []
+            if existing is not None:
+                own = existing.columns.filter(is_manual_entry=True).order_by("-pk")
+                pks = {(column.name, column.data_type): column.pk for column in own}
+                for col in columns:
+                    kept = pks.get((col.get("name", ""), col.get("data_type")))
+                    if kept is not None and col.get("id") is not None:
+                        column_map[str(col["id"])] = kept
+                columns = []
+            else:
+                fieldset = Fieldset.objects.create(
+                    name=metadata_schema.get("fieldset_name", "Metadata"),
+                    description=metadata_schema.get("fieldset_description", "") or "",
+                    corpus=corpus,
+                    creator=user_obj,
+                )
+                set_permissions_for_obj_to_user(
+                    user_obj, fieldset, [PermissionTypes.CRUD]
+                )
 
-            for col in metadata_schema.get("columns", []) or []:
+            for col in columns:
                 new_column = Column.objects.create(
                     name=col.get("name", ""),
                     fieldset=fieldset,
@@ -611,20 +599,32 @@ def import_metadata_schema(
                     )
                     continue
 
-                new_dc = Datacell.objects.create(
-                    column_id=col_pk,
-                    document=doc,
-                    data=dict(dc["data"]) if dc.get("data") else None,
-                    data_definition=dc.get("data_definition", "") or "",
-                    extract=None,
-                    creator=user_obj,
-                )
+                try:
+                    new_dc = Datacell.objects.create(
+                        column_id=col_pk,
+                        document=doc,
+                        data=dict(dc["data"]) if dc.get("data") else None,
+                        data_definition=dc.get("data_definition", "") or "",
+                        extract=None,
+                        creator=user_obj,
+                    )
+                except ValidationError:
+                    # Raised before anything is written, also for a second value.
+                    if existing is None:
+                        raise
+                    logger.warning(
+                        "import_metadata_schema: column %s does not take the "
+                        "imported value for document %s",
+                        col_pk,
+                        doc.pk,
+                    )
+                    continue
                 set_permissions_for_obj_to_user(
                     user_obj, new_dc, [PermissionTypes.CRUD]
                 )
 
         logger.info(
-            "Imported metadata schema: %d columns, %d datacells",
+            "Imported metadata schema: %d columns, up to %d datacells",
             len(column_map),
             len(metadata_schema.get("datacells", []) or []),
         )

@@ -36,6 +36,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
+from config.graphql.core.pages import answer_for_page
 from config.graphql.core.relay import (
     Node,
     make_connection_types,
@@ -52,11 +53,22 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
     CorpusActionTemplate,
 )
+from opencontractserver.corpuses.services import CorpusActionService
+
+
+def _may_read_setup(root, info) -> bool:
+    """Whether the viewer may do more than see the action and delete it."""
+
+    def load(actions):
+        shown = CorpusActionService.with_readable_setup(info.context.user, actions)
+        return dict.fromkeys(shown, True)
+
+    return bool(answer_for_page(root, info, "setup of an action", load))
 
 
 def _resolve_CorpusActionType_pre_authorized_tools(root, info):
     """Resolve pre_authorized_tools as a list of strings."""
-    return root.pre_authorized_tools or []
+    return (root.pre_authorized_tools or []) if _may_read_setup(root, info) else []
 
 
 @strawberry.type(name="CorpusActionType")
@@ -110,7 +122,7 @@ class CorpusActionType(Node):
         description="What the agent should do (e.g., 'Read this document and update its description with a one-paragraph summary'). This is the single required field for agent-based actions.",
     )
     def task_instructions(self, info: strawberry.Info) -> str:
-        return coerce_str(getattr(self, "task_instructions", None))
+        return coerce_str(self.task_instructions if _may_read_setup(self, info) else "")
 
     @strawberry.field(name="preAuthorizedTools")
     def pre_authorized_tools(self, info: strawberry.Info) -> list[str | None] | None:

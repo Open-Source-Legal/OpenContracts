@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Case, Q, When
 
@@ -937,8 +938,14 @@ class AuthorityCorpusBootstrapper:
         return merged_meta
 
     @staticmethod
-    def _sync_typed_metadata(*, corpus, document, user, metadata: Mapping) -> None:
-        """Write common fields through the existing typed metadata service."""
+    def _sync_typed_metadata(
+        *, corpus, document, user, metadata: Mapping, only_missing: bool = False
+    ) -> None:
+        """Write common fields through the existing typed metadata service.
+
+        ``only_missing`` is for imports. The values that came with the archive stay,
+        and one that a column of the corpus does not take is left out.
+        """
 
         from opencontractserver.extracts.services.metadata import MetadataService
 
@@ -973,18 +980,37 @@ class AuthorityCorpusBootstrapper:
             "rights_status": "STRING",
             "relationships": "JSON",
         }
+        present: set[str] = set()
+        if only_missing:
+            cells = MetadataService.values(
+                document=document, column__fieldset__corpus=corpus
+            ).values_list("column__name", "data")
+            present.update(
+                name for name, data in cells if (data or {}).get("value") is not None
+            )
         for name, data_type in typed_fields.items():
             value = metadata.get(name)
-            if value is None:
+            if value is None or name in present:
                 continue
-            MetadataService.upsert_document_metadata(
-                corpus=corpus,
-                document=document,
-                user=user,
-                column_name=name,
-                data_type=data_type,
-                value=value,
-            )
+            try:
+                MetadataService.upsert_document_metadata(
+                    corpus=corpus,
+                    document=document,
+                    user=user,
+                    column_name=name,
+                    data_type=data_type,
+                    value=value,
+                )
+            except ValidationError:
+                if not only_missing:
+                    raise
+                logger.warning(
+                    "Column %r of corpus %s does not take the imported value for "
+                    "document %s",
+                    name,
+                    corpus.pk,
+                    document.pk,
+                )
 
     @classmethod
     @transaction.atomic

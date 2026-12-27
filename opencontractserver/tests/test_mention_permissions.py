@@ -9,15 +9,21 @@ See: docs/permissioning/mention_permissioning_spec.md
 """
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from walls import barriers
 
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.corpuses.services import CorpusDocumentService
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
 )
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.ids import from_global_id, to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -486,6 +492,127 @@ class DocumentMentionPermissionTestCase(TestCase):
             doc_titles,
             "Corpus contributor should be able to mention public docs",
         )
+
+    def _offered(self, user, corpus=None):
+        """Titles in the menu, through the API: connections filter once more."""
+        data = execute_as(
+            user,
+            """query ($corpus: ID) {
+                searchDocumentsForMention(textSearch: "Side", corpusId: $corpus) {
+                    edges { node { title } }
+                }
+            }""",
+            corpus=corpus and to_global_id("CorpusType", corpus.pk),
+        )
+        return [e["node"]["title"] for e in data["searchDocumentsForMention"]["edges"]]
+
+    def test_who_works_on_a_corpus_can_mention_what_is_in_it(self):
+        creator, editor, reader = (
+            User.objects.create_user(username=f"deal_{name}")
+            for name in ("creator", "editor", "reader")
+        )
+        # No grants for the creator: the rule rests on who created the corpus.
+        corpus = Corpus.objects.create(title="Deal", creator=creator)
+        elsewhere = Corpus.objects.create(title="Other deal", creator=creator)
+        set_permissions_for_obj_to_user(
+            editor, corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
+        )
+        set_permissions_for_obj_to_user(reader, corpus, [PermissionTypes.READ])
+        source = Document.objects.create(title="Side letter", creator=self.owner)
+        document, *_ = corpus.add_document(document=source, user=self.owner)
+
+        for user in (creator, editor):
+            with self.subTest(user=user.username):
+                self.assertFalse(document.user_can(user, PermissionTypes.READ))
+                self.assertEqual(self._offered(user, corpus), ["Side letter"])
+                # Outside the corpus, a document needs READ of its own.
+                self.assertEqual(self._offered(user, elsewhere), [])
+                self.assertEqual(self._offered(user), [])
+        for user in (reader, self.outsider):
+            with self.subTest(user=user.username):
+                self.assertEqual(self._offered(user, corpus), [])
+        with self.subTest("the owner of the document cannot see the corpus"):
+            self.assertEqual(self._offered(self.owner, corpus), [])
+
+        CorpusDocumentService.remove_document_from_corpus(
+            user=creator, document=document, corpus=corpus
+        )
+        self.assertEqual(self._offered(creator, corpus), [])
+
+    def test_the_menu_leaves_out_what_no_link_opens(self):
+        """The corpus opens the older document, and the newer one is private."""
+        editor = User.objects.create_user(username="corpus_editor")
+        corpus = Corpus.objects.create(title="Deal", creator=self.owner)
+        set_permissions_for_obj_to_user(
+            editor, corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
+        )
+        older, newer = self._share_a_slug(corpus)
+        self.assertEqual(self._offered(editor, corpus), [older.title])
+        set_permissions_for_obj_to_user(editor, newer, [PermissionTypes.READ])
+        self.assertCountEqual(self._offered(editor, corpus), [older.title, newer.title])
+
+    def _share_a_slug(self, corpus):
+        documents = [
+            Document.objects.create(
+                title=f"Side letter {number}", slug="side-letter", creator=creator
+            )
+            for number, creator in enumerate((self.outsider, self.owner))
+        ]
+        for document in documents:
+            DocumentPath.objects.create(
+                document=document,
+                corpus=corpus,
+                path=f"/{document.pk}",
+                version_number=1,
+                is_current=True,
+                creator=self.owner,
+            )
+        return documents
+
+    def test_the_menu_names_the_corpus_that_a_link_leads_through(self):
+        """A slug is unique per creator. In a corpus it means the older document."""
+        corpus = Corpus.objects.create(title="Deal", creator=self.owner)
+        older, newer = self._share_a_slug(corpus)
+
+        for scope in (corpus, None):
+            with self.subTest(scope=scope), CaptureQueriesContext(connection) as sql:
+                data = execute_as(
+                    self.owner,
+                    """query ($corpus: ID) {
+                        searchDocumentsForMention(
+                            textSearch: "Side", corpusId: $corpus
+                        ) { edges { node {
+                            id linkCorpus(corpusId: $corpus) { title }
+                        } } }
+                    }""",
+                    corpus=scope and to_global_id("CorpusType", scope.pk),
+                )
+                named = {
+                    int(from_global_id(edge["node"]["id"])[1]): edge["node"][
+                        "linkCorpus"
+                    ]
+                    for edge in data["searchDocumentsForMention"]["edges"]
+                }
+                self.assertIsNone(named[newer.pk])
+                if scope:
+                    self.assertEqual(named[older.pk], {"title": "Deal"})
+                # One query looks for the corpuses of the whole menu.
+                asked = [q for q in sql if '"corpuses_corpus"."title"' in q["sql"]]
+                self.assertEqual(len(asked), 1)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_keeps_the_creator_of_a_corpus_from_its_documents(self):
+        corpus = Corpus.objects.create(title="Deal", creator=self.outsider)
+        source = Document.objects.create(title="Side letter", creator=self.owner)
+        document, *_ = corpus.add_document(document=source, user=self.owner)
+        for walled in (document, corpus):
+            with self.subTest(walled=type(walled).__name__):
+                self.assertEqual(len(self._offered(self.outsider, corpus)), 1)
+                wall = barriers.screen(
+                    "Conflict", parties=[self.outsider], objects=[walled]
+                )
+                self.assertEqual(self._offered(self.outsider, corpus), [])
+                wall.delete()
 
     def test_document_write_permission_allows_mention(self):
         """Direct write permission on document allows mention."""

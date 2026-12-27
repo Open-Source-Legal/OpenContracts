@@ -265,6 +265,9 @@ import_corpus_v2.delay(
 )
 ```
 
+An existing corpus keeps its settings. Pass `adopt_settings=True` only for one that was
+created to receive the archive, as uploads and forks do.
+
 The task deletes `temp_file`, row and file, once the import has ended, also when it failed
 (`opencontractserver/utils/celery_tasks.py::discards_archive`).
 

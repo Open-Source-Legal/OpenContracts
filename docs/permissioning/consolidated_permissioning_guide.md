@@ -160,8 +160,13 @@ corpus page saves `Readme.CAML` as a document, so the rules for uploads apply to
 | Create in a corpus | READ on the document itself, READ and CREATE on the corpus |
 | Change, delete | the right on the document **and** on the corpus |
 | Private to an analysis or extract | also the same right on that, unless the user made the row |
-| Structural | READ as above. Only superusers can change it or comment on it |
+| Structural (made by the parser) | READ on the document, or on any corpus in which the document is current, also if the row names no corpus. Only superusers can change it or comment on it |
 | Images of an annotation | READ on the annotation. Visitors get those of structural ones only |
+
+Parser output is on the set that all copies of a document share. Rows from before there
+were sets are on the document itself, until `manage.py migrate_structural_annotations`
+moves them. Both name no corpus, and `corpuses.py::shown_in` counts them as part of each
+corpus that has the document.
 
 Annotations and relationships have no grants of their own, and no rule reads their
 `is_public` flag. Lists and checks leave out rows of trashed and replaced
@@ -190,7 +195,8 @@ public notes only. In the app only the author edits a note. Deleting it, and cha
 through an agent, also works with the right on the document and the corpus.
 
 Feedback can be read by whoever can read the annotation. Only its author, or a grant,
-changes it.
+changes it. All copies of a file share its parser output, so on a
+`StructuralAnnotationSet` READ on the corpus alone does not show feedback.
 
 ### Comments
 
@@ -275,11 +281,15 @@ The cells of an extract never count as metadata, not even if it uses the metadat
 (`MetadataService.values`). A field that an extract uses cannot be deleted, because its
 results would go with it.
 
-**Corpus actions.** Reading one takes rights of its own and READ on the corpus. Creating
-one takes READ and CRUD on the corpus, and for all corpuses also a superuser. Its
-creator can change it while they have READ and UPDATE on the corpus. An entry of the
-execution log has rights of its own too, and also needs READ on the corpus. Agents that corpus actions start run without anyone to approve
-their steps and are held to their corpus, see [unattended
+**Corpus actions** ([`corpus_actions.py`](../../opencontractserver/shared/services/authorization/corpus_actions.py)).
+Creating one takes READ and CRUD on the corpus. Whoever has UPDATE on the corpus sees its
+actions and can delete them, whoever created them. The instructions and tools of an
+action take READ on the action itself. Its creator can change one while they
+have READ and UPDATE on the corpus. Running one by hand takes UPDATE on the corpus and
+rights on the action itself. Creating or deleting one that runs on all corpuses also takes
+a superuser. An entry of the execution log has rights of its own, and also needs READ on
+the corpus. Agents that corpus actions start run without anyone to approve their steps and
+are held to their corpus, see [unattended
 runs](../architecture/llms/README.md#unattended-runs).
 
 ## Conversations

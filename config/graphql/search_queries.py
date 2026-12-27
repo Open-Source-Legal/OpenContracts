@@ -54,8 +54,8 @@ from opencontractserver.constants.annotations import (
 from opencontractserver.constants.search import ANNOTATION_TEXT_FIELDS
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.documents.services import DocumentAddressService
 from opencontractserver.shared.db_portability import full_text_q
-from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
@@ -147,7 +147,7 @@ def _resolve_Query_search_documents_for_mention(
     Requires one of:
     - User is creator
     - User has write permission on document
-    - Document is in a corpus where user has write permission
+    - Document is in a corpus that the user created or has write permission on
     - Document is public AND (no corpus OR public corpus OR user has corpus access)
 
     When corpus_id is provided, results are further filtered to only include
@@ -171,11 +171,8 @@ def _resolve_Query_search_documents_for_mention(
         _, corpus_pk = from_global_id(corpus_id)
         # Without READ on the corpus there is nothing here, so nobody can use
         # this to learn where a document is filed.
-        qs = qs.filter(
-            id__in=readable_paths(info.context.user, int(corpus_pk)).values(
-                "document_id"
-            )
-        )
+        openable = DocumentAddressService.openable_in(info.context.user, int(corpus_pk))
+        qs = qs.filter(id__in=openable.values("document_id"))
 
     # Note: corpus field exists in model but not in current DB schema for select_related
     # Documents use Many-to-Many relationship via Corpus.documents instead
@@ -229,6 +226,10 @@ def q_search_documents_for_mention(
         info=info,
         args=kwargs,
         node_type_name="DocumentType",
+        # In a corpus, READ on it covers its documents. Elsewhere they need their own.
+        document_corpus_id=(
+            from_global_id(corpus_id)[1] if kwargs.get("corpus_id") else None
+        ),
         default_manager=Document._default_manager,
     )
 
@@ -269,7 +270,7 @@ def _resolve_Query_search_annotations_for_mention(
     # Issue #741: Fix to properly convert GraphQL global ID to database primary key
     corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
     if corpus_pk is None:
-        qs = BaseService.filter_visible(Annotation, user)
+        qs = BaseService.filter_retrievable(Annotation, user)
     else:
         # The rows the corpus lists, with the parser output its documents share.
         qs = AnnotationService.get_corpus_annotations(

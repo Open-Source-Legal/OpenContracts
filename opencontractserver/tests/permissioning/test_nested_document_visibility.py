@@ -413,7 +413,8 @@ class NestedDocumentVisibilityTests(TestCase):
         )
         self.assertEqual(result["scoped"]["totalCount"], 1)
         self.assertEqual(result["scoped"]["edges"][0]["node"]["document"]["id"], self.d)
-        self.assertEqual(result["global"]["totalCount"], 0)
+        # Without a scope too: a row of the parser has the rights of its corpus.
+        self.assertEqual(result["global"]["totalCount"], 1)
 
     def test_path_events_require_independent_access_to_each_version(self):
         previous = Document.objects.create(

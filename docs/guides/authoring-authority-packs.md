@@ -210,9 +210,9 @@ An administrator installs the trusted server-deployed pack from **Authority
 Console → Authority Packs**, then reopens its preflight and selects **Import
 corpus ZIP** beside the matching installed corpus. That action reuses the
 existing corpus-export importer and targets the pack corpus by its server-issued
-corpus ID. The pack's stable slug, owner, and visibility remain attached to the
-destination; documents, annotations, labels, folders, metadata, and supported
-corpus configuration are hydrated from the export.
+corpus ID. The destination keeps its settings, which come from the pack. Documents,
+annotations, missing labels, folders, and metadata values are hydrated from the export, see
+[importing a corpus](../upload_methods/corpus_export_import.md#importing-a-corpus).
 
 For an installed authority-pack target, documents whose exported
 `custom_meta.canonical_key` matches exactly converge onto the existing pack

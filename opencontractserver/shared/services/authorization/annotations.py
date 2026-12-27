@@ -13,7 +13,13 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .actions import INHERITED, allows
-from .corpuses import active_paths, covered_by_row_corpus, covered_paths
+from .corpuses import (
+    active_paths,
+    covered_by_row_corpus,
+    covered_paths,
+    reachable_paths,
+    shown_in,
+)
 from .roles import is_creator, site_admin
 
 # Lookups from an annotation, relationship or note to what it belongs to.
@@ -150,22 +156,28 @@ def label_reaches_beyond(user, label, action):
     )
 
 
+def _about(document) -> Q:
+    """Rows on ``document``, and on the parser output it shares with its copies."""
+    rows = Q(document_id=document.pk)
+    if document.structural_annotation_set_id is not None:
+        rows |= Q(
+            document__isnull=True,
+            structural=True,
+            structural_set_id=document.structural_annotation_set_id,
+        )
+    return rows
+
+
 def valid_endpoints(user, document, corpus, ids):
     """A relationship may link visible annotations in its own document scope."""
     from opencontractserver.annotations.models import Annotation
 
     if document is None or corpus is None:
         return False
-    scope = Q(document=document, corpus=corpus)
-    if document.structural_annotation_set_id is not None:
-        scope |= Q(
-            Q(corpus=corpus) | Q(corpus__isnull=True),
-            document__isnull=True,
-            structural=True,
-            structural_set_id=document.structural_annotation_set_id,
-        )
     ids = set(ids)
-    visible = Annotation.objects.visible_to_user(user).filter(scope, pk__in=ids)
+    visible = Annotation.objects.visible_to_user(user).filter(
+        _about(document), shown_in(corpus.pk), pk__in=ids
+    )
     return visible.count() == len(ids)
 
 
@@ -301,14 +313,17 @@ def row_rights(row, user, context):
     if row.document_id is None and not row.structural:
         return Rights()
     shows_now = _shows_now(row, context)
-    # Shared structure was authorized through a scoped document listing.
     parents = (
-        Rights(read=True)
+        Rights()
         if row.document_id is None
         else parent_rights(
             user, row.document_id, row.corpus_id, context, filed=shows_now
         )
     )
+    if row.document_id is None or (row.structural and row.corpus_id is None):
+        # Whoever got this row can read its document, perhaps through a corpus that
+        # the row does not name.
+        parents = parents._replace(read=True)
     if not (parents.read and shows_now):
         return Rights(read=parents.read)
     if row.structural or row.created_by_analysis_id or row.created_by_extract_id:
@@ -439,27 +454,18 @@ def document_rows(
     """Scope annotations and relationships to one document and its structural set."""
     from .sources import source_visible, visible_analyses_for
 
-    direct = Q(document_id=document.pk)
+    if ethical_walls.walled(user, document, P.READ):
+        return model.objects.none()
     if corpus_id is None:
         from opencontractserver.corpuses.models import Corpus
 
         from .standard import readable_rows
 
         scope = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
-        direct &= Q(structural=True) & scope
+        scope &= Q(structural=True)
     else:
-        scope = Q(corpus__isnull=True) | Q(corpus_id=corpus_id)
-        direct &= Q(corpus_id=corpus_id)
-    if document.structural_annotation_set_id:
-        direct |= Q(
-            scope,
-            document__isnull=True,
-            structural=True,
-            structural_set_id=document.structural_annotation_set_id,
-        )
-    if ethical_walls.walled(user, document, P.READ):
-        return model.objects.none()
-    rows = model.objects.filter(direct, source_visible(user))
+        scope = shown_in(corpus_id)
+    rows = model.objects.filter(_about(document), scope, source_visible(user))
     if structural is not None:
         rows = rows.filter(structural=structural)
     if not analysis_id:
@@ -468,28 +474,26 @@ def document_rows(
 
 
 def corpus_rows(model, user, corpus_id):
-    """Direct rows belong to this corpus. Shared structure needs a live member."""
+    """What is on the live documents of this corpus, for whoever can read it."""
     from opencontractserver.documents.models import Document
 
     from .corpuses import documents_in_corpus
     from .sources import source_visible
 
     documents = documents_in_corpus(Document.objects.all(), user, corpus_id)
-    qs = model.objects.filter(
-        Q(corpus_id=corpus_id, document_id__in=documents)
-        | Q(
-            Q(corpus_id=corpus_id) | Q(corpus__isnull=True),
-            structural=True,
-            document__isnull=True,
-            structural_set_id__in=documents.values("structural_annotation_set_id"),
-        )
+    on_document = Q(document_id__in=documents) | Q(
+        structural=True,
+        document__isnull=True,
+        structural_set_id__in=documents.values("structural_annotation_set_id"),
     )
-
-    return qs.filter(source_visible(user))
+    return model.objects.filter(on_document, shown_in(corpus_id), source_visible(user))
 
 
 def attached_corpus_annotations(user, corpus_id):
-    """Document badges/counts include legacy standalone rows only with direct READ."""
+    """For the badges and counts of a corpus that ``user`` can read.
+
+    A row that a person made outside of any corpus takes READ on the document itself.
+    """
     from opencontractserver.annotations.models import Annotation
     from opencontractserver.documents.models import Document
 
@@ -498,7 +502,7 @@ def attached_corpus_annotations(user, corpus_id):
 
     return Annotation.objects.filter(
         ethical_walls.scope_fence(user, document="document"),
-        Q(corpus_id=corpus_id)
+        shown_in(corpus_id)
         | Q(
             corpus__isnull=True,
             document__in=readable_rows(Document, user),
@@ -521,6 +525,23 @@ def shared_structure(user):
     return Q(document__isnull=True, structural=True) & Exists(copies)
 
 
+def structure_in_a_corpus(user):
+    """Parser output that belongs to no corpus, on a document in a readable one.
+
+    It has the rights of its document, and those can come from the corpus.
+    """
+    paths = reachable_paths(user)
+    sets = paths.filter(document__structural_annotation_set__isnull=False)
+    # Not correlated, so that a count over all annotations looks this up once.
+    return Q(structural=True, corpus__isnull=True) & (
+        Q(document_id__in=paths.values("document_id"))
+        | Q(
+            document__isnull=True,
+            structural_set_id__in=sets.values("document__structural_annotation_set_id"),
+        )
+    )
+
+
 def browse_annotations(rows, user):
     """Global browse uses correlated EXISTS to keep one result per row without DISTINCT."""
     from opencontractserver.corpuses.models import Corpus
@@ -532,15 +553,15 @@ def browse_annotations(rows, user):
 
     documents = readable_rows(Document, user)
     direct = Q(Exists(documents.filter(pk=OuterRef("document_id"))))
-    shared = shared_structure(user)
+    structure = shared_structure(user) | structure_in_a_corpus(user)
     corpus = Q(corpus__isnull=True) | Exists(
         readable_rows(Corpus, user).filter(pk=OuterRef("corpus_id"))
     )
     allowed = without_deleted_documents(rows).filter(corpus)
     if not getattr(user, "is_authenticated", False):
-        return allowed.filter(direct | shared, structural=True)
+        return allowed.filter(direct | structure, structural=True)
     return allowed.filter(
-        direct | shared | covered_by_row_corpus(user), source_visible(user)
+        direct | structure | covered_by_row_corpus(user), source_visible(user)
     )
 
 
@@ -553,19 +574,26 @@ def browse_relationships(rows, user):
 
     corpus = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
     return without_deleted_documents(rows).filter(
-        readable_parents(user) | (shared_structure(user) & corpus),
+        readable_parents(user)
+        | (shared_structure(user) & corpus)
+        | structure_in_a_corpus(user),
         source_visible(user),
     )
 
 
 def readable_feedback(model, user):
-    """Its own rights, or READ on the annotation. Keep that lookup correlated."""
+    """Its own rights, or READ on the annotation. Keep that lookup correlated.
+
+    All copies of a file share its parser output. Reading one copy through a corpus
+    must not show what people wrote about another.
+    """
     from opencontractserver.annotations.models import Annotation
 
     from .standard import readable
 
     annotation = Annotation.objects.visible_to_user(user).filter(
-        pk=OuterRef("commented_annotation_id")
+        Q(document__isnull=False) | shared_structure(user),
+        pk=OuterRef("commented_annotation_id"),
     )
     return readable(model, user) | Exists(annotation)
 

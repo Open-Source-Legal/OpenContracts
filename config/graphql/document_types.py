@@ -41,7 +41,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
-from config.graphql.core.pages import as_page
+from config.graphql.core.pages import answer_for_page, as_page
 from config.graphql.core.relay import (
     Node,
     make_connection_types,
@@ -73,6 +73,7 @@ from opencontractserver.documents.models import (
     IngestionSource,
 )
 from opencontractserver.documents.services import (
+    DocumentAddressService,
     DocumentRelationshipService,
     DocumentVersionService,
 )
@@ -1364,6 +1365,27 @@ class DocumentType(Node):
     ) -> list[DocumentSummaryRevisionType | None] | None:
         kwargs = strip_unset({"corpus_id": corpus_id})
         return _resolve_DocumentType_summary_revisions(self, info, **kwargs)
+
+    @strawberry.field(
+        name="linkCorpus",
+        description="The corpus that a link to this document leads through: corpusId, or without it any that the viewer may read. Null where the slug of the document means another one.",
+    )
+    def link_corpus(
+        self,
+        info: strawberry.Info,
+        corpus_id: Annotated[
+            strawberry.ID | None, strawberry.argument(name="corpusId")
+        ] = strawberry.UNSET,
+    ) -> None | Annotated[CorpusType, strawberry.lazy("config.graphql.corpus_types")]:
+        corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
+        return answer_for_page(
+            self,
+            info,
+            ("link corpus", corpus_pk),
+            lambda documents: DocumentAddressService.corpuses_leading_to(
+                info.context.user, documents, corpus_pk
+            ),
+        )
 
     @strawberry.field(name="memoryForCorpus")
     def memory_for_corpus(

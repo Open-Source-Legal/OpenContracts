@@ -33,6 +33,19 @@ def covered_paths(user, corpus_id):
     )
 
 
+def reachable_paths(user):
+    """Live paths to the documents that any corpus opens to ``user``."""
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import DocumentPath
+
+    from .standard import readable_rows
+
+    return DocumentPath.objects.live(
+        ethical_walls.scope_fence(user, document="document"),
+        corpus__in=readable_rows(Corpus, user),
+    )
+
+
 def readable_paths(user, corpus_id, *, history=False):
     """Current live paths need corpus READ. History also needs document READ."""
     from opencontractserver.corpuses.models import Corpus
@@ -105,6 +118,18 @@ def covered_by_row_corpus(user, document_field="document_id"):
 
     paths = covered_paths(user, OuterRef("corpus_id"))
     return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
+
+
+def shown_in(corpus_id):
+    """Rows of this corpus, and parser output that belongs to none.
+
+    Use only alongside a condition that the document is in the corpus. Parser output
+    goes with its document, on the set that its copies share or, before there were
+    sets, on the document.
+    """
+    from django.db.models import Q
+
+    return Q(corpus_id=corpus_id) | Q(corpus__isnull=True, structural=True)
 
 
 def without_deleted_documents(rows):

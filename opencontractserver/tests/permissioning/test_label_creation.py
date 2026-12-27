@@ -35,6 +35,7 @@ from opencontractserver.constants.annotations import (
     OC_SECTION_LABEL,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services.labels import CorpusLabelService
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.tools.core_tools import duplicate_annotations_with_label
 from opencontractserver.llms.tools.core_tools._helpers import label_for_new_annotations
@@ -202,6 +203,21 @@ class LabelCreationTests(_SidecarImportTestMixin, TestCase):
         assert corpus.label_set is not None
         self.assertEqual(corpus.label_set.creator, self.librarian)
         self.assertEqual(corpus.label_set.annotation_labels.count(), 4)
+
+    def test_the_set_that_gets_the_labels_is_the_one_that_is_checked(self):
+        """The corpus was given another label set after this copy was loaded."""
+        own = LabelSet.objects.create(title="Own", creator=self.editor)
+        corpus = Corpus.objects.create(
+            title="Leases", creator=self.editor, label_set=own
+        )
+        assert corpus.label_set == own
+        shared = LabelSet.objects.create(title="Firm-wide", creator=self.librarian)
+        Corpus.objects.filter(pk=corpus.pk).update(label_set=shared)
+        with self.assertRaisesMessage(ValueError, "may not add to it: Tenant"):
+            CorpusLabelService.ensure(
+                self.editor, corpus, {"Tenant": {"label_type": TOKEN_LABEL}}
+            )
+        self.assertFalse(AnnotationLabel.objects.filter(text="Tenant").exists())
 
     def test_known_labels_take_no_lock(self):
         """Uploads run in parallel, and many corpuses share one set."""
@@ -451,6 +467,7 @@ class DefaultLabelSetTests(_SidecarImportTestMixin, TestCase):
         corpus, labels, _, _ = _setup_corpus_and_labels(
             cast(Any, _MINIMAL_EXPORT_DATA), self.owner, None
         )
+        assert labels is not None
         self.assertEqual(corpus.label_set, labels)
         self.assertFalse(labels.user_can(self.editor, P.READ))
         grant(self.editor, corpus, [P.READ, P.UPDATE])

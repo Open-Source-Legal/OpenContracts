@@ -1304,7 +1304,7 @@ class CorpusExportImportViewTests(TestCase):
         # until the celery task rewrites the title from the export.
         self.assertEqual(corpus.title, "New Import")
 
-    def _assert_queued_reingest_mode(self, expected, **fields):
+    def _assert_queued(self, expected, adopt_settings=True, **fields):
         from unittest.mock import patch
 
         self._login()
@@ -1318,16 +1318,21 @@ class CorpusExportImportViewTests(TestCase):
             self.user.id,
             response.json()["corpus_id"],
             reingest_and_remap=expected,
+            adopt_settings=adopt_settings,
         )
 
+    def test_an_existing_corpus_keeps_its_settings(self):
+        target = Corpus.objects.create(title="Target", creator=self.user)
+        self._assert_queued(True, adopt_settings=False, corpus_id=str(target.pk))
+
     def test_omitted_mode_queues_reingest(self):
-        self._assert_queued_reingest_mode(True)
+        self._assert_queued(True)
 
     def test_explicit_true_queues_reingest(self):
-        self._assert_queued_reingest_mode(True, reingest_and_remap="true")
+        self._assert_queued(True, reingest_and_remap="true")
 
     def test_explicit_false_queues_preserved_artifacts(self):
-        self._assert_queued_reingest_mode(False, reingest_and_remap="false")
+        self._assert_queued(False, reingest_and_remap="false")
 
     def test_malformed_mode_is_rejected_before_staging(self):
         self._login()
@@ -1486,6 +1491,7 @@ class CorpusExportImportServiceTests(TestCase):
             self.user.id,
             self.target.id,
             reingest_and_remap=True,
+            adopt_settings=False,
         )
 
     def test_inaccessible_destination_is_rejected_before_staging(self):

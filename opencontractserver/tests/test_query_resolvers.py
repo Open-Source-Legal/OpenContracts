@@ -574,6 +574,14 @@ class MentionSearchResolverTest(TestCase):
             instance=self.doc,
             permissions=[PermissionTypes.ALL],
         )
+        DocumentPath.objects.create(
+            document=self.doc,
+            corpus=self.corpus,
+            path="/paper",
+            version_number=1,
+            is_current=True,
+            creator=self.user,
+        )
 
         # Create annotation
         self.label = AnnotationLabel.objects.create(

@@ -13,14 +13,63 @@ from opencontractserver.constants.tools import (
 )
 from opencontractserver.types.enums import PermissionTypes as P
 
+from .actions import components
 from .corpuses import active_paths
+from .ethical_walls import fence, walled
 from .roles import site_admin
+from .standard import authorized_rows, can_access, readable, readable_rows
 
 logger = logging.getLogger(__name__)
 
 
 def can_manage(user, corpus, *, request=None):
     return bool(user and corpus and corpus.user_can(user, P.UPDATE, request=request))
+
+
+def _by_own_rights(model, user):
+    """READ on the action itself and on its corpus."""
+    from opencontractserver.corpuses.models import Corpus
+
+    return readable(model, user) & Q(corpus__in=readable_rows(Corpus, user))
+
+
+def setups_shown(rows, user):
+    """Actions whose instructions and tools ``user`` may read.
+
+    That an editor of the corpus sees an action, to delete it, is not enough.
+    """
+    return rows.filter(_by_own_rights(rows.model, user))
+
+
+def actions_shown(rows, user):
+    """By rights of their own and READ on the corpus, and to whoever may delete them."""
+    from opencontractserver.corpuses.models import Corpus
+
+    deletable = Q(corpus__in=authorized_rows(Corpus, user, P.UPDATE))
+    if not site_admin(user):
+        deletable &= Q(run_on_all_corpuses=False)
+    return rows.filter(
+        _by_own_rights(rows.model, user) | (deletable & fence(rows.model, user))
+    )
+
+
+def can_change_action(user, action, verb, **options):
+    """Deleting takes UPDATE on the corpus, whoever set the action up.
+
+    One that runs on all corpuses is for site administrators. Anything else takes
+    rights on the action itself.
+    """
+    wanted = components(verb)
+    if P.DELETE in wanted:
+        if action.run_on_all_corpuses and not site_admin(user):
+            return False
+        if walled(user, action, P.DELETE, request=options.get("request")):
+            return False
+        if not action.corpus.user_can(user, P.UPDATE, **options):
+            return False
+    return all(
+        can_access(user, action, needed, **options) for needed in wanted - {P.DELETE}
+    )
 
 
 def can_use_resource(user, resource, corpus_id, *, global_action=False):
@@ -53,10 +102,13 @@ def configuration_allowed(action):
 
 
 def can_start(user, action, *, request=None):
-    """Manual invocations need the action's own READ in addition to corpus access."""
+    """Manual invocations need the action's own READ in addition to corpus access.
+
+    That an editor of the corpus sees an action, to delete it, is not enough.
+    """
     return (
         can_manage(user, action.corpus, request=request)
-        and action.user_can(user, P.READ, request=request)
+        and can_access(user, action, P.READ, request=request)
         and configuration_allowed(action)
     )
 

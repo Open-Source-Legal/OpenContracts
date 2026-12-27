@@ -22,7 +22,7 @@ from django.db.models import Exists, OuterRef, Q
 from opencontractserver.shared.request_memo import deciding
 
 from . import ethical_walls
-from .corpuses import covered_paths, documents_in_corpus
+from .corpuses import covered_paths, documents_in_corpus, shown_in
 from .sources import source_visible
 from .standard import readable, readable_rows
 
@@ -77,9 +77,9 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
         ).values("structural_annotation_set_id"),
     )
     if corpus_id is not None:
-        # Older documents keep parser output on the document with no corpus.
-        in_corpus = Q(corpus_id=corpus_id) | Q(corpus__isnull=True, structural=True)
-        return model.objects.filter(on_document, in_corpus, source_visible(user))
+        return model.objects.filter(
+            on_document, shown_in(corpus_id), source_visible(user)
+        )
 
     # A row that belongs to a corpus is covered by that corpus, so its
     # document needs no grant of its own. ``_in_own_corpus`` checks the corpus.

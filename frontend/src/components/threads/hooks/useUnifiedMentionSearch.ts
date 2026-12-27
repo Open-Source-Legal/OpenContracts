@@ -271,35 +271,34 @@ export function useUnifiedMentionSearch(
           },
         })) || [];
 
-    // Document results (via DocumentPath - take first corpus if available)
+    // Document results
     const documents: UnifiedMentionResource[] =
       documentData?.searchDocumentsForMention?.edges
         ?.slice(0, limitPerCategory)
         .map((edge) => {
-          // Documents link to corpuses via DocumentPath - take first one for mention format
-          const firstCorpus = edge.node.pathRecords?.edges?.[0]?.node?.corpus;
+          const corpus = edge.node.linkCorpus;
 
           return {
             id: edge.node.id,
             type: "document" as const,
             title: edge.node.title,
-            subtitle: firstCorpus
-              ? `@corpus:${firstCorpus.slug}/document:${edge.node.slug}`
+            subtitle: corpus
+              ? `@corpus:${corpus.slug}/document:${edge.node.slug}`
               : `@document:${edge.node.slug}`,
-            metadata: firstCorpus
-              ? `in "${firstCorpus.title}" by @${edge.node.creator.slug}`
+            metadata: corpus
+              ? `in "${corpus.title}" by @${edge.node.creator.slug}`
               : `by @${edge.node.creator.slug}`,
             document: {
               slug: edge.node.slug,
               creator: {
                 slug: edge.node.creator.slug,
               },
-              corpus: firstCorpus
+              corpus: corpus
                 ? {
-                    id: firstCorpus.id,
-                    slug: firstCorpus.slug,
+                    id: corpus.id,
+                    slug: corpus.slug,
                     creator: {
-                      slug: firstCorpus.creator.slug,
+                      slug: corpus.creator.slug,
                     },
                   }
                 : undefined,

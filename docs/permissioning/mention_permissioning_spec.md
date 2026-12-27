@@ -13,13 +13,18 @@ left out, without a hint that they exist.
 | Kind | You can mention it when | Decided in |
 | --- | --- | --- |
 | Corpus | you created it, hold a grant to create, update or delete, or it is public | `mentions.py::mentionable_corpuses` |
-| Document | you created it, hold such a grant on it or on a corpus that holds it, or it is public and either in no corpus or in one you can READ | `mentions.py::mentionable_documents` |
+| Document | you created it or a corpus that holds it, hold such a grant on either, or it is public and either in no corpus or in one you can READ | `mentions.py::mentionable_documents` |
 | Annotation, note | you can READ it | their policies |
 | Agent | you can READ it and it is active | `agent_configuration_service.py::search_mentionable_agents` |
 | Person | you can see their profile | `user_service.py::get_visible_users` |
 
 - READ alone is not enough for a private corpus or document. A mention draws other people
   to it, so it takes someone who works on it.
+- A document that you can READ only through its corpus is offered in the threads and
+  chats of that corpus, not elsewhere: outside the corpus the link would not open.
+- The server names the corpus that a link leads through (`DocumentType.linkCorpus`). It
+  names none if the slug of the document means an older one there. Such a document is
+  offered only to people with READ on it, because no other link opens it.
 - Superusers follow the same rules. [Ethical walls](ethical_walls.md) apply to all kinds
   but people.
 - Visitors get nothing, except that the query for notes gives them public ones.
@@ -94,5 +99,5 @@ notified.
 - `opencontractserver/tests/test_chat_message_mentioned_resources.py`: who is told the
   corpus of a document or annotation
 - `frontend/src/utils/__tests__/mentionLink.test.ts`: what the menu writes
-- `frontend/tests/threads/MentionPicking.ct.tsx`: picking a document in a reply
+- `frontend/tests/threads/MentionPicking.ct.tsx`: picking a document in a reply, and its link
 - `frontend/tests/MentionRendering.ct.tsx`: how mentions are drawn

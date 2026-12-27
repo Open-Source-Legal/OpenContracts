@@ -2872,7 +2872,7 @@ type UpdateCorpusAction {
 
 """
 Mutation to delete a CorpusAction.
-Requires the user to be the creator of the action or have appropriate permissions.
+Takes UPDATE on its corpus. One that runs on all corpuses also takes a superuser.
 """
 type DeleteCorpusAction {
   ok: Boolean
@@ -3987,6 +3987,10 @@ type DocumentType implements Node {
   isCurrent: Boolean!
   processingStarted: DateTime
   processingFinished: DateTime
+  """
+  The corpus that a link to this document leads through: corpusId, or without it any that the viewer may read. Null where the slug of the document means another one.
+  """
+  linkCorpus(corpusId: ID): CorpusType
   memoryForCorpus: CorpusType
   parent: DocumentType
   title: String
@@ -9371,7 +9375,7 @@ type Mutation {
 
   """
   Mutation to delete a CorpusAction.
-  Requires the user to be the creator of the action or have appropriate permissions.
+  Takes UPDATE on its corpus. One that runs on all corpuses also takes a superuser.
   """
   deleteCorpusAction(
     """ID of the corpus action to delete"""

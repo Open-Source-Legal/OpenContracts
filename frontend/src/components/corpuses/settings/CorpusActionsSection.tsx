@@ -56,7 +56,7 @@ import {
   PICKER_DROPDOWN_WIDTH,
   PICKER_DROPDOWN_VIEWPORT_PADDING,
 } from "../../../assets/configurations/constants";
-import { getCreatorDisplay } from "../../../utils/userDisplay";
+import { getCreatorDisplay, isOwnedBy } from "../../../utils/userDisplay";
 
 // ============================================================================
 // Types
@@ -95,6 +95,7 @@ interface CorpusActionsSectionProps {
   onUpdate?: () => void;
   isSuperuser?: boolean;
   canUpdate?: boolean;
+  currentUserId?: string | null;
 }
 
 // ============================================================================
@@ -205,6 +206,7 @@ export const CorpusActionsSection: React.FC<CorpusActionsSectionProps> = ({
   onUpdate,
   isSuperuser,
   canUpdate,
+  currentUserId,
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerContainerRef = useRef<HTMLDivElement>(null);
@@ -417,6 +419,10 @@ export const CorpusActionsSection: React.FC<CorpusActionsSectionProps> = ({
           {actions.map((action) => {
             const actionType = getActionTypeInfo(action);
             const triggerType = getTriggerType(action.trigger);
+            // Editors also see the actions of others. All they may do is delete them.
+            const isOwn = isOwnedBy(action.creator, { id: currentUserId });
+            const canDelete =
+              canUpdate && (!action.runOnAllCorpuses || isSuperuser);
 
             return (
               <ActionCard key={action.id}>
@@ -567,6 +573,7 @@ export const CorpusActionsSection: React.FC<CorpusActionsSectionProps> = ({
                     )}
 
                     {canUpdate &&
+                      isOwn &&
                       !action.fieldset &&
                       !action.analyzer &&
                       !action.disabled && (
@@ -580,26 +587,30 @@ export const CorpusActionsSection: React.FC<CorpusActionsSectionProps> = ({
                         </IconButton>
                       )}
 
-                    <IconButton
-                      size="sm"
-                      onClick={() =>
-                        onEditAction(action as unknown as CorpusActionData)
-                      }
-                      aria-label="Edit action"
-                      title="Edit action"
-                    >
-                      <Edit size={14} />
-                    </IconButton>
+                    {canUpdate && isOwn && (
+                      <IconButton
+                        size="sm"
+                        onClick={() =>
+                          onEditAction(action as unknown as CorpusActionData)
+                        }
+                        aria-label="Edit action"
+                        title="Edit action"
+                      >
+                        <Edit size={14} />
+                      </IconButton>
+                    )}
 
-                    <IconButton
-                      size="sm"
-                      onClick={() => onDeleteAction(action.id)}
-                      aria-label="Delete action"
-                      title="Delete action"
-                      style={{ color: OS_LEGAL_COLORS.danger }}
-                    >
-                      <Trash2 size={14} />
-                    </IconButton>
+                    {canDelete && (
+                      <IconButton
+                        size="sm"
+                        onClick={() => onDeleteAction(action.id)}
+                        aria-label="Delete action"
+                        title="Delete action"
+                        style={{ color: OS_LEGAL_COLORS.danger }}
+                      >
+                        <Trash2 size={14} />
+                      </IconButton>
+                    )}
                   </div>
                 </div>
               </ActionCard>

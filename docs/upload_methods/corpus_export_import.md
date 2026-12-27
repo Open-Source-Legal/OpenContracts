@@ -79,6 +79,17 @@ Send a multipart `POST /api/imports/corpus/` with the export ZIP in `file`.
 Omit `corpus_id` to create a new corpus, or supply an existing corpus you can
 edit. Format version is auto-detected from `data.json`.
 
+A new corpus takes its title, label set and other settings from the export. An existing
+corpus keeps its own and gets the contents only
+(`opencontractserver/tasks/import_tasks_v2.py::_import_corpus`):
+
+- Labels that its label set lacks are added. If you may not add to that set, the import
+  stops before it writes anything.
+- Metadata values go to its fields of the same name and type. A value that a document
+  already has stays. The schema of the export is used if the corpus has none.
+- The article (`Readme.CAML`) and the description of the export are used if the corpus
+  has neither.
+
 The optional boolean `reingest_and_remap` defaults to `true`. This reparses
 supported source documents through the current processing pipeline and remaps
 their non-structural annotations onto the new parsing output. Use `false` to

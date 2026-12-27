@@ -827,9 +827,9 @@ def import_corpus_export_for_user(
     synchronously (so the caller has something to deep-link / show in their
     corpus list immediately), preserving the historical behavior. When it is
     supplied, the corpus EDIT and CREATE checks resolve the existing destination
-    and no placeholder or additional permission rows are created. In either
-    case the background task rewrites the destination's
-    title/description/etc. from the import.
+    and no placeholder or additional permission rows are created. The placeholder
+    takes its title, label set and other settings from the export. An existing
+    corpus keeps its own.
 
     ``reingest_and_remap`` defaults to ``True`` here — this is the opt-out
     boundary for the **user-facing** corpus-export import (the REST
@@ -923,6 +923,7 @@ def import_corpus_export_for_user(
         user.id,
         corpus_obj.id,
         reingest_and_remap=reingest_and_remap,
+        adopt_settings=corpus_id is None,
     )
     _queue_import(task_signature)
 

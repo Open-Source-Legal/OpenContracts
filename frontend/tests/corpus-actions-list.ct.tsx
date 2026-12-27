@@ -19,7 +19,7 @@ const mockActions = [
     taskInstructions:
       "Read the document and create a concise summary highlighting key points, parties, and important dates.",
     preAuthorizedTools: ["load_document_text", "update_document_summary"],
-    creator: { username: "admin" },
+    creator: { id: "user-1", username: "admin" },
     created: "2026-01-15T10:00:00Z",
   },
   {
@@ -29,7 +29,7 @@ const mockActions = [
     disabled: false,
     runOnAllCorpuses: false,
     fieldset: { id: "fs-1", name: "Contract Terms Fieldset" },
-    creator: { username: "admin" },
+    creator: { id: "user-1", username: "admin" },
     created: "2026-01-20T14:30:00Z",
   },
   {
@@ -51,7 +51,7 @@ const mockActions = [
       "delete_message",
       "lock_thread",
     ],
-    creator: { username: "moderator" },
+    creator: { id: "user-1", username: "moderator" },
     created: "2026-02-01T09:15:00Z",
   },
 ];
@@ -62,6 +62,8 @@ test.describe("CorpusActionsSection - List View", () => {
       <MockedProvider mocks={[]} addTypename={false}>
         <CorpusActionsSection
           actions={mockActions}
+          canUpdate={true}
+          currentUserId="user-1"
           onAddAction={() => {}}
           onEditAction={() => {}}
           onDeleteAction={() => {}}
@@ -102,6 +104,7 @@ test.describe("CorpusActionsSection - List View", () => {
         <CorpusActionsSection
           actions={mockActions}
           canUpdate={true}
+          currentUserId="user-1"
           onAddAction={() => {}}
           onEditAction={() => {}}
           onDeleteAction={() => {}}
@@ -142,6 +145,7 @@ test.describe("CorpusActionsSection - List View", () => {
         <CorpusActionsSection
           actions={mockActions}
           canUpdate={false}
+          currentUserId="user-1"
           onAddAction={() => {}}
           onEditAction={() => {}}
           onDeleteAction={() => {}}
@@ -155,6 +159,76 @@ test.describe("CorpusActionsSection - List View", () => {
         'button[aria-label="Run this agent action on every document in the corpus"]'
       )
     ).toHaveCount(0);
+
+    await component.unmount();
+  });
+
+  test("offers an editor only what the server allows on each action", async ({
+    mount,
+    page,
+  }) => {
+    const deleted: string[] = [];
+    const [own, colleagues, everywhere] = mockActions;
+    const component = await mount(
+      <MockedProvider mocks={[]} addTypename={false}>
+        <CorpusActionsSection
+          actions={[
+            { ...own, name: "Own" },
+            {
+              ...own,
+              id: colleagues.id,
+              name: "Of a colleague",
+              creator: { id: "user-2", slug: "colleague" },
+            },
+            {
+              ...own,
+              id: everywhere.id,
+              name: "On all corpuses",
+              runOnAllCorpuses: true,
+              creator: { id: "user-2", slug: "colleague" },
+            },
+          ]}
+          canUpdate={true}
+          currentUserId="user-1"
+          onAddAction={() => {}}
+          onEditAction={() => {}}
+          onDeleteAction={(id) => {
+            deleted.push(id);
+          }}
+        />
+      </MockedProvider>
+    );
+
+    await expect(page.getByText("Of a colleague")).toBeVisible();
+    await expect(page.getByLabel("Edit action")).toHaveCount(1);
+    await expect(
+      page.getByLabel("Run this agent action on every document in the corpus")
+    ).toHaveCount(1);
+    await expect(page.getByLabel("Delete action")).toHaveCount(2);
+
+    await page.getByLabel("Delete action").nth(1).click();
+    await expect.poll(() => deleted).toEqual([colleagues.id]);
+
+    await component.unmount();
+  });
+
+  test("lets a reader look at the actions only", async ({ mount, page }) => {
+    const component = await mount(
+      <MockedProvider mocks={[]} addTypename={false}>
+        <CorpusActionsSection
+          actions={mockActions}
+          canUpdate={false}
+          currentUserId="user-2"
+          onAddAction={() => {}}
+          onEditAction={() => {}}
+          onDeleteAction={() => {}}
+        />
+      </MockedProvider>
+    );
+
+    await expect(page.getByText("Auto-Summarize Documents")).toBeVisible();
+    await expect(page.getByLabel("Edit action")).toHaveCount(0);
+    await expect(page.getByLabel("Delete action")).toHaveCount(0);
 
     await component.unmount();
   });

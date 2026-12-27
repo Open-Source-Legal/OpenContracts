@@ -797,9 +797,9 @@ class RelationshipServiceTestCase(TestCase):
             corpus_id=self.corpus.id,
         )
 
-        # Should see only manual relationships (rel1, rel2, rel3)
+        # The manual relationships (rel1, rel2, rel3) and the parser's
         # analysis_rel is filtered out because analysis_id is not specified
-        self.assertEqual(qs.count(), 3)
+        self.assertEqual(qs.count(), 4)
 
         logger.info("✓ Owner sees all manual corpus relationships")
 
@@ -964,9 +964,9 @@ class RelationshipServiceTestCase(TestCase):
             user=self.superuser,
             corpus_id=self.corpus.id,
         )
-        # Should see manual corpus-based relationships (rel1, rel2, rel3)
+        # The manual relationships (rel1, rel2, rel3) and the parser's
         # analysis_rel is filtered out because analysis_id is not specified
-        self.assertEqual(qs.count(), 3)
+        self.assertEqual(qs.count(), 4)
 
         logger.info("✓ Superuser computed like a normal user (denied → granted)")
 
@@ -1124,9 +1124,10 @@ class RelationshipServiceTestCase(TestCase):
             user=self.stranger,
             corpus_id=self.corpus.id,
         )
-        # Should see 3 manual relationships (rel1, rel2, rel3) but NOT the extract-created one
+        # Should see 3 manual relationships (rel1, rel2, rel3) and the parser's,
+        # but NOT the extract-created one
         stranger_count_before = qs_stranger.count()
-        self.assertEqual(stranger_count_before, 3)
+        self.assertEqual(stranger_count_before, 4)
 
         # Give stranger access to extract
         set_permissions_for_obj_to_user(
@@ -1139,8 +1140,8 @@ class RelationshipServiceTestCase(TestCase):
             user=self.stranger,
             corpus_id=self.corpus.id,
         )
-        # Should now see 4 relationships (3 manual + 1 extract-created)
-        self.assertEqual(qs_stranger_with_access.count(), 4)
+        # Should now see 5 relationships (3 manual, the parser's, 1 extract-created)
+        self.assertEqual(qs_stranger_with_access.count(), 5)
 
         logger.info("✓ Privacy filtering works for extract-created relationships")
 

@@ -29,7 +29,16 @@ from opencontractserver.shared.user_can_mixin import (
 )
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import annotations, corpuses, discovery, discussions, labels, links, sources
+from . import (
+    annotations,
+    corpus_actions,
+    corpuses,
+    discovery,
+    discussions,
+    labels,
+    links,
+    sources,
+)
 from .actions import VERBS, components
 from .ethical_walls import look_up_walls
 from .roles import is_creator, owned_rows, site_admin
@@ -321,9 +330,11 @@ POLICIES: dict[str, Policy] = {
         rows=lambda rows, user: rows.filter(readable_tree(rows.model, user))
     ),
     "corpuses.corpusaction": Policy(
-        "Its own rights, and READ also needs the corpus.",
-        _in_readable_corpus,
-        _by_own_rights,
+        "Its own rights, and READ also needs the corpus. UPDATE on the corpus is "
+        "enough to read and delete it. If it runs on all corpuses, only a superuser "
+        "can delete it.",
+        corpus_actions.actions_shown,
+        _listed_or(corpus_actions.can_change_action),
         parents=("corpus",),
         own_rights=True,
     ),
