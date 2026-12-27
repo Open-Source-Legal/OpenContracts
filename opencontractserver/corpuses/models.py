@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import defaultdict
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -625,15 +626,17 @@ class Corpus(InstanceUserCanMixin, TreeNode):
 
         # The notice names both. An ethical wall keeps them from its people, the
         # one who uploaded the document included, also when they are public.
-        published = Document.objects.filter(pk__in=[row["id"] for row in transitioning])
-        others = {row["creator_id"] for row in transitioning} - {self.creator_id, None}
+        uploads = defaultdict(list)
+        for row in transitioning:
+            if row["creator_id"] != self.creator_id:
+                uploads[row["creator_id"]].append(row["id"])
         told = {
             document_id
-            for creator in get_user_model().objects.filter(pk__in=others)
+            for creator in get_user_model().objects.filter(pk__in=uploads)
             if BaseService.is_readable(Corpus, self.pk, creator)
-            for document_id in BaseService.filter_visible_qs(
-                published.filter(creator=creator), creator
-            ).values_list("pk", flat=True)
+            for document_id in BaseService.filter_visible(Document, creator)
+            .filter(pk__in=uploads[creator.pk])
+            .values_list("pk", flat=True)
         }
         notifications = [
             Notification(

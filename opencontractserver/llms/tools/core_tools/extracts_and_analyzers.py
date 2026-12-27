@@ -471,6 +471,12 @@ async def astart_extract(
     )
 
 
+def _readable(documents: str, user) -> Count:
+    """How many ``documents`` of a run ``user`` can read, as the run itself shows."""
+    visible = BaseService.filter_visible(Document, user)
+    return Count(documents, filter=Q(**{f"{documents}__in": visible}))
+
+
 def list_recent_extracts(
     *,
     corpus_id: int,
@@ -488,7 +494,7 @@ def list_recent_extracts(
     queryset = (
         BaseService.filter_visible(Extract, user)
         .filter(corpus_id=corpus_id)
-        .annotate(document_count=Count("documents"))
+        .annotate(document_count=_readable("documents", user))
         .order_by("-created")[:capped_limit]
     )
     # Reading an extract does not make its schema readable.
@@ -732,7 +738,7 @@ def list_recent_analyses(
     queryset = (
         BaseService.filter_visible(Analysis, user)
         .filter(analyzed_corpus_id=corpus_id)
-        .annotate(document_count=Count("analyzed_documents"))
+        .annotate(document_count=_readable("analyzed_documents", user))
         .order_by("-created")[:capped_limit]
     )
     # Reading an analysis does not make its analyzer readable.

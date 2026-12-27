@@ -32,7 +32,7 @@ from opencontractserver.shared.services.authorization.annotations import corpus_
 from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
 )
-from opencontractserver.shared.services.authorization.labels import unscreened_labels
+from opencontractserver.shared.services.authorization.labels import offered_labels
 from opencontractserver.shared.services.authorization.sources import export_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
@@ -120,11 +120,7 @@ def build_label_lookups(
         try:
             corpus = BaseService.get_or_none(Corpus, corpus_id, user)
             if corpus is not None and corpus.label_set is not None:
-                found.update(
-                    unscreened_labels(user, corpus.label_set).values_list(
-                        "pk", flat=True
-                    )
-                )
+                found.update(offered_labels(user, corpus).values_list("pk", flat=True))
         except Exception as e:
             logger.warning(
                 "Could not augment label lookup with labelset labels for "

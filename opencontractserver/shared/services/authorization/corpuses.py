@@ -3,7 +3,7 @@
 from django.core.exceptions import ValidationError
 
 from opencontractserver.shared.QuerySets import is_live
-from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.types.enums import LabelType, PermissionTypes
 
 from . import _MALFORMED_KEY, ethical_walls, log_denial
 from .roles import site_admin
@@ -241,29 +241,50 @@ def can_extend_labels(user, corpus, *, request=None, attempt=True):
     return _allowed(user, target, PermissionTypes.UPDATE, request, attempt)
 
 
-def can_ensure_label(user, corpus, text, kind, *, request=None):
-    """Existing corpus vocabulary can be used without editing the label set."""
-    if (
-        corpus.label_set_id
-        and corpus.label_set.annotation_labels.filter(
-            text=text, label_type=kind
-        ).exists()
+def find_labels(corpus, wanted):
+    """The labels of the set of ``corpus`` among ``wanted``, by type and text.
+
+    The oldest of duplicates wins, as in ``Corpus.ensure_labels_and_labelset``.
+    """
+    if corpus.label_set is None or not wanted:
+        return {}
+    rows = corpus.label_set.annotation_labels.filter(
+        label_type__in={kind for kind, _ in wanted},
+        text__in={text for _, text in wanted},
+    )
+    found = {(label.label_type, label.text): label for label in rows.order_by("-pk")}
+    return {pair: label for pair, label in found.items() if pair in wanted}
+
+
+def unavailable_labels(user_val, corpus, wanted, *, request=None):
+    """Which of ``wanted`` this user may not put on anything in ``corpus``.
+
+    Existing vocabulary can be used without editing the label set. Not so a label
+    behind an ethical wall. The set has it already, so it is not added again either.
+    """
+    from opencontractserver.annotations.models import AnnotationLabel
+    from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
+
+    user = resolve_user_for_user_can(user_val)
+    known = find_labels(corpus, wanted)
+    missing = wanted - set(known)
+    if missing and can_extend_labels(user, corpus, request=request):
+        missing = set()
+    if known and ethical_walls.walled(
+        user, corpus.label_set, PermissionTypes.READ, request=request
     ):
-        return True
-    return can_extend_labels(user, corpus, request=request)
+        return missing | set(known)
+    walled = ethical_walls.walled_rows(AnnotationLabel, user).filter(
+        pk__in=[label.pk for label in known.values()]
+    )
+    hidden = set(walled.values_list("pk", flat=True))
+    return missing | {pair for pair, label in known.items() if label.pk in hidden}
 
 
-def can_ensure_labels(user, corpus, names_by_kind):
-    """The same for many labels. ``names_by_kind`` maps a label type to texts."""
-    known: dict[str, set[str]] = {kind: set() for kind in names_by_kind}
-    if corpus.label_set_id:
-        for kind, text in corpus.label_set.annotation_labels.filter(
-            label_type__in=known
-        ).values_list("label_type", "text"):
-            known[kind].add(text)
-    if all(set(names) <= known[kind] for kind, names in names_by_kind.items()):
-        return True
-    return can_extend_labels(user, corpus)
+def can_ensure_label(user, corpus, text, kind, *, request=None):
+    """``unavailable_labels`` for one label. ``kind`` is its type."""
+    wanted = {(LabelType(kind).value, text)}
+    return not unavailable_labels(user, corpus, wanted, request=request)
 
 
 def import_destinations(user, *, annotated=False):
@@ -301,11 +322,12 @@ def annotated_import_target(user, corpus_id, data):
 
     # Existing vocabulary is available through the corpus. Extending a
     # potentially shared label set needs authority on the set itself.
-    names = {
-        TOKEN_LABEL: data.get("text_labels", {}),
-        DOC_TYPE_LABEL: data.get("doc_labels", {}),
+    wanted = {
+        (label.get("label_type") or kind, label.get("text") or name)
+        for kind, key in ((TOKEN_LABEL, "text_labels"), (DOC_TYPE_LABEL, "doc_labels"))
+        for name, label in data.get(key, {}).items()
     }
-    return corpus if can_ensure_labels(user, corpus, names) else None
+    return None if unavailable_labels(user, corpus, wanted) else corpus
 
 
 def can_delete_contents(user, corpus, *, request=None):

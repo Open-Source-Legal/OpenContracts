@@ -1078,7 +1078,12 @@ class DocumentType(Node):
         description="Full traceback if processing failed",
     )
     def processing_error_traceback(self, info: strawberry.Info) -> str:
-        return coerce_str(getattr(self, "processing_error_traceback", None))
+        return (
+            core_permissions.resolve_diagnostics(
+                self, info, "processing_error_traceback"
+            )
+            or ""
+        )
 
     @strawberry.field(name="assignmentSet")
     def assignment_set(

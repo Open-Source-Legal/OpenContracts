@@ -1195,7 +1195,7 @@ async def _run_agent_thread_action_async(
     # Resolve message content if this is a NEW_MESSAGE trigger
     msg_content = None
     if message_id and message:
-        msg_content = await aget_message_content(message_id)
+        msg_content = await aget_message_content(message_id, user_id)
 
     # Resolve tools (Suggestion 5: defaults when none specified)
     tools = _resolve_action_tools(action, action.trigger)

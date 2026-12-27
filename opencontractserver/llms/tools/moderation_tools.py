@@ -175,24 +175,26 @@ async def aget_thread_messages(
     )
 
 
-def get_message_content(message_id: int) -> dict[str, Any]:
+def get_message_content(message_id: int, user_id: int | None = None) -> dict[str, Any]:
     """
     Get full content and metadata for a specific message.
 
     Args:
         message_id: Primary key of the ChatMessage
+        user_id: Whom the answer is for, who must be able to read the message. The
+            thread is named only if they can read that too, which the author of a
+            message may no longer do. ``None`` is an anonymous visitor.
 
     Returns:
         Dictionary with full message content and metadata
     """
-    from opencontractserver.conversations.models import ChatMessage
+    from opencontractserver.conversations.models import ChatMessage, Conversation
 
-    try:
-        msg = ChatMessage.all_objects.select_related(
-            "creator", "conversation", "parent_message"
-        ).get(pk=message_id)
-    except ChatMessage.DoesNotExist:
+    user = get_user_or_none(user_id)
+    msg = BaseService.get_or_none(ChatMessage, message_id, user)
+    if msg is None:
         raise ValueError(f"Message with id={message_id} does not exist.")
+    thread = BaseService.get_or_none(Conversation, msg.conversation_id, user)
 
     return {
         "id": msg.id,
@@ -200,8 +202,8 @@ def get_message_content(message_id: int) -> dict[str, Any]:
         "msg_type": msg.msg_type,
         "creator_id": msg.creator_id,
         "creator_username": msg.creator.public_handle if msg.creator else None,
-        "thread_id": msg.conversation_id,
-        "thread_title": msg.conversation.title,
+        "thread_id": thread.pk if thread else None,
+        "thread_title": thread.title if thread else None,
         "created_at": msg.created_at.isoformat(),
         "is_deleted": msg.deleted_at is not None,
         "deleted_at": msg.deleted_at.isoformat() if msg.deleted_at else None,
@@ -212,9 +214,13 @@ def get_message_content(message_id: int) -> dict[str, Any]:
     }
 
 
-async def aget_message_content(message_id: int) -> dict[str, Any]:
+async def aget_message_content(
+    message_id: int, user_id: int | None = None
+) -> dict[str, Any]:
     """Async version of get_message_content."""
-    return await sync_to_async(get_message_content, thread_sensitive=False)(message_id)
+    return await sync_to_async(get_message_content, thread_sensitive=False)(
+        message_id, user_id
+    )
 
 
 # --------------------------------------------------------------------------- #

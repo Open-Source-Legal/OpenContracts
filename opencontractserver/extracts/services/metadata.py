@@ -35,6 +35,11 @@ class MetadataService(BaseService):
         return Datacell.objects.filter(extract__isnull=True, **lookups)
 
     @staticmethod
+    def is_used_by_extract(column) -> bool:
+        """Whether an extract has cells for this field, which would go with it."""
+        return Datacell.objects.filter(column=column, extract__isnull=False).exists()
+
+    @staticmethod
     def set_value(user, document, column, value) -> tuple[Datacell, bool]:
         """Write one metadata value. Returns its cell and whether that is new.
 

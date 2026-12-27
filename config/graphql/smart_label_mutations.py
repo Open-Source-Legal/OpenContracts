@@ -43,7 +43,7 @@ from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization.corpuses import can_extend_labels
 from opencontractserver.shared.services.authorization.labels import (
-    supplied_by_label_set,
+    offered_labels,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -119,24 +119,6 @@ class SmartLabelListMutation:
 
 
 register_type("SmartLabelListMutation", SmartLabelListMutation, model=None)
-
-
-def _offered_labels(user, corpus, request):
-    """The labels that ``user`` may pick in ``corpus``, which has a label set.
-
-    Annotators and readers of the set can use its vocabulary. Other readers of the
-    corpus see only the labels they can read independently.
-    """
-    labels = AnnotationLabel.objects.filter(
-        supplied_by_label_set(user, corpus.label_set_id)
-    )
-    if BaseService.user_has(
-        corpus, user, PermissionTypes.CREATE, request=request
-    ) or BaseService.user_has(
-        corpus.label_set, user, PermissionTypes.READ, request=request
-    ):
-        return labels
-    return labels.filter(pk__in=BaseService.filter_visible(AnnotationLabel, user))
 
 
 @transaction.atomic
@@ -221,7 +203,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
         # Search for existing labels with case-insensitive partial match
         if labelset:
             labels = list(
-                _offered_labels(user, corpus, info.context).filter(
+                offered_labels(user, corpus, request=info.context).filter(
                     text__icontains=search_term, label_type=label_type
                 )
             )
@@ -419,7 +401,7 @@ def _mutate_SmartLabelListMutation(
         if corpus.label_set:
             has_labelset = True
 
-            label_queryset = _offered_labels(user, corpus, info.context)
+            label_queryset = offered_labels(user, corpus, request=info.context)
             if label_type:
                 label_queryset = label_queryset.filter(label_type=label_type)
             labels = list(label_queryset)

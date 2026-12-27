@@ -50,12 +50,11 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.custom_resolvers import requests_doc_type_labels
-from config.graphql.filters import AnnotationFilter
+from config.graphql.filters import AnnotationFilter, CorpusActionFilter
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.corpuses.models import (
     Corpus,
-    CorpusAction,
     CorpusActionExecution,
     CorpusCategory,
     CorpusEngagementMetrics,
@@ -812,20 +811,7 @@ class CorpusType(Node):
             info=info,
             args=kwargs,
             node_type_name="CorpusActionType",
-            filterset_class=filterset_factory(
-                CorpusAction,
-                fields={
-                    "id": ["exact"],
-                    "name": ["exact", "icontains", "istartswith"],
-                    "corpus__id": ["exact"],
-                    "fieldset__id": ["exact"],
-                    "analyzer__id": ["exact"],
-                    "agent_config__id": ["exact"],
-                    "trigger": ["exact"],
-                    "creator__id": ["exact"],
-                    "source_template__id": ["exact"],
-                },
-            ),
+            filterset_class=setup_filterset(CorpusActionFilter),
             filter_args={
                 "id": "id",
                 "name": "name",

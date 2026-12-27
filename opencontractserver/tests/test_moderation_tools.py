@@ -115,7 +115,7 @@ class TestGetThreadContext(TestCase):
     def test_raises_for_nonexistent_thread(self):
         """Test that ValueError is raised for non-existent thread."""
         with self.assertRaises(ValueError) as context:
-            get_thread_context(999999)
+            get_thread_context(999999, self.user.id)
         self.assertIn("does not exist", str(context.exception))
 
     def test_handles_empty_description(self):
@@ -220,7 +220,7 @@ class TestGetMessageContent(TestCase):
 
     def test_returns_message_details(self):
         """Test that message details are returned correctly."""
-        result = get_message_content(self.message.id)
+        result = get_message_content(self.message.id, self.user.id)
 
         self.assertEqual(result["id"], self.message.id)
         self.assertEqual(result["content"], "Test message content")
@@ -234,7 +234,7 @@ class TestGetMessageContent(TestCase):
 
     def test_includes_vote_counts(self):
         """Test that vote counts are included."""
-        result = get_message_content(self.message.id)
+        result = get_message_content(self.message.id, self.user.id)
         self.assertEqual(result["upvote_count"], 0)
         self.assertEqual(result["downvote_count"], 0)
 
@@ -249,13 +249,13 @@ class TestGetMessageContent(TestCase):
             parent_message=self.message,
         )
 
-        result = get_message_content(self.message.id)
+        result = get_message_content(self.message.id, self.user.id)
         self.assertEqual(result["reply_count"], 1)
 
     def test_raises_for_nonexistent_message(self):
         """Test that ValueError is raised for non-existent message."""
         with self.assertRaises(ValueError) as context:
-            get_message_content(999999)
+            get_message_content(999999, self.user.id)
         self.assertIn("does not exist", str(context.exception))
 
 

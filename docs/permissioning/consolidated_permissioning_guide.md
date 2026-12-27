@@ -210,7 +210,8 @@ Adding a label takes UPDATE on the label set. The same goes for agents, imports 
 worker uploads, except for the labels of built-in features
 ([`corpuses/services/labels.py`](../../opencontractserver/corpuses/services/labels.py)).
 The label selector also takes UPDATE on the corpus. If the set has the label already, but
-not for this person, the selector refuses instead of adding it twice.
+not for this person, nothing is added twice: they get the same refusal as for a label that
+they may not add (`corpuses.py::unavailable_labels`).
 
 New corpuses use the default label set, which everyone sees. The first label that it
 lacks gives the corpus a set of its own (`Corpus.ensure_labels_and_labelset`), which
@@ -223,7 +224,8 @@ and UPDATE on the corpus give the same on the set
 of an imported or forked corpus does so too. Rights on the set itself count as well. Any
 other private set needs a grant of its own, also from people who can read a corpus that
 uses it. Whoever may annotate in a corpus can use the labels of its set without such a
-grant (`annotations.py::can_use_label`). Labels that are later added to or removed from
+grant (`annotations.py::can_use_label`). An export or fork by anyone else takes along only
+the labels that its rows carry (`labels.py::offered_labels`). Labels that are later added to or removed from
 the default set don't change the sets that started from it. A label itself is shared, so a new name or color shows
 everywhere.
 
@@ -249,8 +251,11 @@ set and row that carries it
   too. Filters and agent tools follow the same rule, so they cannot confirm a guess.
 - Correcting, approving or rejecting a cell takes UPDATE on the extract and READ on the
   document itself (`ExtractService.editable_datacells`).
-- The traceback and import log of an analysis, and the traceback and prompt log of a
-  cell, are for whoever ran it and for site administrators. A callback token works once, for the submitted documents only.
+- Tracebacks and logs are for whoever the row belongs to and for site administrators:
+  those of analyses, cells, documents and corpus actions
+  (`config/graphql/core/permissions.py::resolve_diagnostics`). The short error message of
+  a document stays visible to its readers.
+- A callback token works once, for the submitted documents only.
 
 **Schemas.** An extraction schema (`Fieldset`) and its columns have rights of their own,
 and the schema supplies its columns. A column changes with its schema. A metadata schema
@@ -262,7 +267,8 @@ Changing them takes READ on the document itself and UPDATE (or DELETE) on the co
 through GraphQL and through an agent (`corpuses.py::document_record_error`). Who wrote
 the earlier versions of a summary makes no difference. Each version names its author.
 The cells of an extract never count as metadata, not even if it uses the metadata schema
-(`MetadataService.values`).
+(`MetadataService.values`). A field that an extract uses cannot be deleted, because its
+results would go with it.
 
 **Corpus actions.** Reading one takes rights of its own and READ on the corpus. Creating
 one takes READ and CRUD on the corpus, and for all corpuses also a superuser. Its

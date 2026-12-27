@@ -24,13 +24,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from django.contrib.auth import get_user_model
-from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Case, Q, When
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.corpus_documents import CorpusDocumentService
-from opencontractserver.corpuses.services.corpus_service import CorpusService
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment import constants as C
@@ -444,10 +442,11 @@ def bootstrap_authority_corpus(
     Wraps :class:`AuthorityCorpusBootstrapper` with the two behaviours every
     real backfill wants (and tests usually don't):
 
-    * ``make_public`` — publish the corpus so the authority resolves
-      citations for *every* user. That takes the same rights of the creator as
-      ``CorpusService.set_visibility``. Without them this raises
-      ``PermissionDenied`` before it writes a document;
+    * ``make_public`` — publish the corpus and its documents, so the authority
+      resolves citations for *every* user. That takes the same rights of the
+      creator as ``CorpusService.set_visibility``. Without them this raises
+      ``PermissionDenied`` before it writes a document. If they are lost while
+      it writes, the corpus stays private;
     * ``relink`` (default on) — reactive re-link: immediately upgrade
       EXTERNAL references in every corpus citing the bootstrapped keys,
       each under its own creator's visibility.
@@ -476,7 +475,7 @@ def bootstrap_authority_corpus(
         make_public=make_public,
     )
     if make_public:
-        _publish(result["corpus_id"], creator_id)
+        CorpusVisibilityService.publish_documents(result["corpus_id"], creator_id)
         result["made_public"] = True
     if relink:
         keys = [sec.key for sec in sections]
@@ -490,20 +489,6 @@ def bootstrap_authority_corpus(
         else:
             result["relink"] = EnrichmentService().relink_corpora_for_keys(keys)
     return result
-
-
-def _publish(corpus_id: int, publisher_id: int) -> None:
-    """Publish a private corpus now, by the rules of ``CorpusVisibilityService``."""
-    rows = Corpus.objects.filter(pk=corpus_id)
-    if rows.filter(is_public=True).exists():
-        return
-    if not CorpusService.claim_lock(corpus_id):
-        raise PermissionDenied(CorpusService.BUSY)
-    try:
-        CorpusVisibilityService.publish(corpus_id, publisher_id)
-    except Exception:
-        rows.update(backend_lock=False)
-        raise
 
 
 class AuthorityCorpusBootstrapper:

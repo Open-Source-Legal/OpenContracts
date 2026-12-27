@@ -1924,6 +1924,8 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
 
     Port of DeleteMetadataColumn.mutate
     """
+    from opencontractserver.extracts.services import MetadataService
+
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
@@ -1956,6 +1958,12 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
         if not column.is_manual_entry:
             return payload_cls(
                 ok=False, message="Only manual entry columns can be deleted"
+            )
+        # Whoever may edit the corpus has no say over the results of an extract.
+        if MetadataService.is_used_by_extract(column):
+            return payload_cls(
+                ok=False,
+                message="An extract uses this field, so it cannot be deleted.",
             )
 
         column.delete()

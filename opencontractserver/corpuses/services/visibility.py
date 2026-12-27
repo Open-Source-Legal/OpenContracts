@@ -145,10 +145,27 @@ class CorpusVisibilityService(BaseService):
         logger.info("Published corpus %s", corpus_id)
 
     @classmethod
+    def publish_documents(cls, corpus_id: int | str, publisher_id: int) -> None:
+        """Make a private corpus public with its documents, and nothing else.
+
+        For a job that publishes texts, such as an authority. Nobody asked it
+        to open the extracts or analyses that the publisher keeps in the corpus.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        with transaction.atomic():
+            corpus = Corpus.objects.select_for_update().get(pk=corpus_id)
+            if corpus.is_public:
+                return
+            cls.check_publisher(corpus, publisher_id)
+            corpus.is_public = True
+            corpus.save(update_fields=["is_public", "modified"])
+
+    @classmethod
     def check_publisher(cls, corpus: Corpus, publisher_id: int) -> None:
         """Refuse a publisher who may not publish, or not any more.
 
-        ``publish`` calls it with ``corpus`` locked. Replacing a grant or
+        Whoever publishes calls it with ``corpus`` locked. Replacing a grant or
         choosing another label set then waits for the outcome. A job that fills
         a corpus before it publishes it also asks before it starts.
         """

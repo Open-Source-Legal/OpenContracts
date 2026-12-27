@@ -7,11 +7,12 @@ from typing import Any
 
 import django_filters
 from django.contrib.auth import get_user_model
-from django.db.models import Model, Q, QuerySet
+from django.db.models import Exists, Model, OuterRef, Q, QuerySet
 from django_filters import OrderingFilter
 from django_filters import rest_framework as filters
 
 from config.graphql.custom_resolvers import document_scope_corpus_id
+from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.annotations.models import (
     Annotation,
@@ -30,12 +31,18 @@ from opencontractserver.conversations.models import (
     Conversation,
     ModerationAction,
 )
-from opencontractserver.corpuses.models import Corpus, CorpusCategory, CorpusGroup
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusAction,
+    CorpusCategory,
+    CorpusGroup,
+)
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.enrichment.services.authority_namespace_service import (
     authority_namespace_search_q,
 )
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.users.models import Assignment, UserExport
 from opencontractserver.utils.ids import from_global_id
 
@@ -131,7 +138,14 @@ class AnalysisFilter(django_filters.FilterSet):
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
         doc_pk = from_global_id(value)[1]
-        return queryset.filter(analyzed_documents__id=doc_pk)
+        # A corpus shows its documents to its readers.
+        user = getattr(self.request, "user", None)
+        filed = readable_paths(user, OuterRef("analyzed_corpus_id"))
+        return queryset.filter(
+            Exists(_visible(self, Document).filter(pk=doc_pk))
+            | Exists(filed.filter(document_id=doc_pk)),
+            analyzed_documents=doc_pk,
+        )
 
     #####################################################################
     # Text Search
@@ -152,8 +166,6 @@ class AnalysisFilter(django_filters.FilterSet):
     def filter_by_task_names(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-        if not value:
-            return queryset
         return queryset.filter(
             analyzer__in=_visible(self, Analyzer).filter(task_name__in=value)
         )
@@ -352,7 +364,9 @@ class CorpusFilter(OwnershipScopeFilterMixin, django_filters.FilterSet):
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
         django_pk = from_global_id(value)[1]
-        return queryset.filter(label_set_id=django_pk)
+        return queryset.filter(
+            label_set__in=_visible(self, LabelSet).filter(pk=django_pk)
+        )
 
     categories = django_filters.ModelMultipleChoiceFilter(
         queryset=CorpusCategory.objects.all(),
@@ -429,6 +443,36 @@ class CorpusCategoryFilter(django_filters.FilterSet):
         fields = {
             "name": ["exact", "contains"],
             "description": ["contains"],
+        }
+
+
+class CorpusActionFilter(django_filters.FilterSet):
+    # Reading an action does not make readable what it runs.
+    analyzer__id = django_filters.CharFilter(method="filter_by_what_it_runs")
+    fieldset__id = django_filters.NumberFilter(method="filter_by_what_it_runs")
+    agent_config__id = django_filters.NumberFilter(method="filter_by_what_it_runs")
+
+    def filter_by_what_it_runs(
+        self, queryset: QuerySet, name: str, value: Any
+    ) -> QuerySet:
+        relation = name.removesuffix("__id")
+        runs: dict[str, type[Model]] = {
+            "analyzer": Analyzer,
+            "fieldset": Fieldset,
+            "agent_config": AgentConfiguration,
+        }
+        shown = _visible(self, runs[relation]).filter(pk=value)
+        return queryset.filter(**{f"{relation}__in": shown})
+
+    class Meta:
+        model = CorpusAction
+        fields = {
+            "id": ["exact"],
+            "name": ["exact", "icontains", "istartswith"],
+            "corpus__id": ["exact"],
+            "trigger": ["exact"],
+            "creator__id": ["exact"],
+            "source_template__id": ["exact"],
         }
 
 
@@ -727,10 +771,6 @@ class DocumentFilter(django_filters.FilterSet):
         """
         Filter documents by corpus membership via DocumentPath.
         """
-        from opencontractserver.shared.services.authorization.corpuses import (
-            readable_paths,
-        )
-
         corpus_pk = document_scope_corpus_id(value)
         if corpus_pk is None:
             return queryset.none()

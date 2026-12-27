@@ -16,7 +16,7 @@ from opencontractserver.shared.request_memo import deciding
 from opencontractserver.types.enums import PermissionTypes
 
 from .actions import VERBS
-from .ethical_walls import fence, scope_fence, walled
+from .ethical_walls import fence, scope_fence, walled, walled_rows
 
 FOLLOWS_CORPUS = (PermissionTypes.READ, PermissionTypes.UPDATE, PermissionTypes.EDIT)
 
@@ -37,6 +37,45 @@ def unscreened_labels(user, source):
     from opencontractserver.annotations.models import AnnotationLabel
 
     return source.annotation_labels.filter(fence(AnnotationLabel, user))
+
+
+def offered_labels(user, corpus, *, request=None):
+    """The labels of the set of ``corpus`` that ``user`` may pick, or take along.
+
+    Annotators and readers of the set can use its vocabulary. Other readers of the
+    corpus see only the labels they can read independently.
+    """
+    from opencontractserver.annotations.models import AnnotationLabel
+
+    labels = AnnotationLabel.objects.filter(
+        supplied_by_label_set(user, corpus.label_set_id)
+    )
+    if corpus.user_can(
+        user, PermissionTypes.CREATE, request=request
+    ) or corpus.label_set.user_can(user, PermissionTypes.READ, request=request):
+        return labels
+    return labels.filter(pk__in=AnnotationLabel.objects.visible_to_user(user))
+
+
+def without_walled_labels(user, analyzer):
+    """The manifest of ``analyzer``, which lists its labels once more by name."""
+    from opencontractserver.annotations.models import AnnotationLabel
+
+    hidden = set(
+        walled_rows(AnnotationLabel, user)
+        .filter(analyzer=analyzer)
+        .values_list("text", flat=True)
+    )
+    if not hidden or not analyzer.manifest:
+        return analyzer.manifest
+    return {
+        key: (
+            [label for label in value if label.get("text") not in hidden]
+            if key in ("doc_labels", "text_labels")
+            else value
+        )
+        for key, value in analyzer.manifest.items()
+    }
 
 
 def shown_label_sets(user):

@@ -7,8 +7,9 @@ from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.constants.annotations import BUILT_IN_LABELS
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization.corpuses import (
-    can_extend_labels,
+    find_labels,
     has_labels_of_its_own,
+    unavailable_labels,
 )
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
@@ -33,12 +34,15 @@ class CorpusLabelService(BaseService):
             for group in groups
         ]
         needed = {pair for group in wanted for pair in group.values()}
-        known = cls._known(corpus, needed)
-        if needed - set(known):
-            # Worker uploads run as the creator of the corpus. An ethical wall stops
-            # that person, not the upload, as long as no other corpus is affected.
-            if not is_creator(user, corpus) or not has_labels_of_its_own(corpus):
-                cls.require_right_to_add(user, corpus, needed)
+        known = find_labels(corpus, needed)
+        missing = needed - set(known)
+        # Worker uploads run as the creator of the corpus. An ethical wall stops
+        # that person, not the upload, as long as no other corpus is affected.
+        if not is_creator(user, corpus):
+            cls.require_right_to_add(user, corpus, needed)
+        elif not has_labels_of_its_own(corpus):
+            cls.require_right_to_add(user, corpus, missing)
+        if missing:
             # This locks the label set, so other uploads wait for this one.
             corpus.ensure_labels_and_labelset(
                 creator_id=user.pk,
@@ -49,39 +53,25 @@ class CorpusLabelService(BaseService):
                     if (kind, text) not in known
                 },
             )
-            known = cls._known(corpus, needed)
+            known = find_labels(corpus, needed)
         return [{name: known[pair] for name, pair in names.items()} for names in wanted]
 
     @classmethod
     def require_right_to_add(cls, user, corpus, labels: Iterable[KindAndText]) -> None:
-        """Raise ``ValueError`` if the set lacks a label that ``user`` may not add.
+        """Raise ``ValueError`` if ``user`` may neither use nor add one of ``labels``.
 
-        ``can_extend_labels`` has the rule. Built-in features are exempt: they
+        ``unavailable_labels`` has the rule. Built-in features are exempt: they
         always have their labels.
         """
         needed = {pair for pair in labels if pair[1] not in BUILT_IN_LABELS}
-        missing = needed - set(cls._known(corpus, needed))
-        if missing and not can_extend_labels(user, corpus):
+        unavailable = unavailable_labels(user, corpus, needed)
+        if unavailable:
             raise ValueError(
                 f"The label set of corpus {corpus.pk} does not have these labels, and "
                 "this user may not add to it: "
-                + ", ".join(sorted({text for _kind, text in missing}))
+                + ", ".join(sorted({text for _kind, text in unavailable}))
             )
 
     @staticmethod
     def _kind_and_text(name: str, data: Mapping[str, Any]) -> KindAndText:
         return LabelType(data["label_type"]).value, str(data.get("text") or name)
-
-    @staticmethod
-    def _known(corpus, needed) -> dict[KindAndText, AnnotationLabel]:
-        """The labels of the corpus among ``needed``. The oldest of duplicates wins."""
-        if corpus.label_set is None or not needed:
-            return {}
-        rows = corpus.label_set.annotation_labels.filter(
-            label_type__in={kind for kind, _ in needed},
-            text__in={text for _, text in needed},
-        )
-        found = {
-            (label.label_type, label.text): label for label in rows.order_by("-pk")
-        }
-        return {pair: label for pair, label in found.items() if pair in needed}
