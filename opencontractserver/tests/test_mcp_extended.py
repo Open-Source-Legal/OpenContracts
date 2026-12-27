@@ -44,6 +44,7 @@ from opencontractserver.mcp.telemetry import (
     arecord_mcp_request,
     arecord_mcp_resource_read,
     arecord_mcp_tool_call,
+    aset_request_context,
     clear_request_context,
     get_claimed_client_ip_from_scope,
     get_user_agent_from_scope,
@@ -268,6 +269,7 @@ class TestTelemetryRecording(TestCase):
         self.assertNotIn("user_agent", props)
 
 
+@override_settings(TELEMETRY_IP_SALT="test-salt")
 class TestAsyncTelemetryRecording(TestCase):
     """Tests for async telemetry event recording functions."""
 
@@ -282,7 +284,7 @@ class TestAsyncTelemetryRecording(TestCase):
         async def _test():
             mock_arecord.return_value = True
             with isolated_telemetry_context():
-                set_request_context(client_ip="1.2.3.4", transport="http")
+                await aset_request_context(client_ip="1.2.3.4", transport="http")
                 return await arecord_mcp_tool_call("list_public_corpuses", success=True)
 
         result = self._run(_test())

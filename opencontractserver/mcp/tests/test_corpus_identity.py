@@ -408,18 +408,11 @@ class SameSlugErrorsTest(_SameSlugFixture, _MCPAsyncRunMixin, TransactionTestCas
         self.assertEqual(names_in(events), [])
 
 
-class SameSlugScopedEndpointTest(
-    _SameSlugFixture, _MCPAsyncRunMixin, TransactionTestCase
-):
+class _ScopedEndpointClient(_MCPAsyncRunMixin):
     """``/mcp/corpus/...`` over HTTP, with real tokens and real scoped servers."""
-
-    def setUp(self):
-        self.create_people_and_olivias_room()
 
     def tearDown(self):
         self._close_async_db_connections()
-
-    # ------------------------------------------------------------------ helpers
 
     def post(self, *requests) -> list[tuple[int, dict]]:
         """Send ``(user, address, method, params)`` requests to one MCP app.
@@ -474,7 +467,12 @@ class SameSlugScopedEndpointTest(
     def payload(result: dict) -> dict:
         return json.loads(result["content"][0]["text"])
 
-    # -------------------------------------------------------------------- tests
+
+class SameSlugScopedEndpointTest(
+    _SameSlugFixture, _ScopedEndpointClient, TransactionTestCase
+):
+    def setUp(self):
+        self.create_people_and_olivias_room()
 
     def test_another_users_corpus_does_not_disturb_the_link(self):
         """The reported failure: Zed creates "Private room" after Alice has a link."""
