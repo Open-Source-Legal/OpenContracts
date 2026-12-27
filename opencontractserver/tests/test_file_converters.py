@@ -14,12 +14,16 @@ Tests for the pre-parse file converter pipeline component family:
 """
 
 import hashlib
-import importlib
+import os
+import subprocess
+import sys
+from io import StringIO
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from requests.exceptions import ConnectionError, HTTPError, Timeout
 
@@ -472,15 +476,43 @@ class ConverterResolutionTestCase(TestCase):
         PipelineSettings.clear_cache()
 
     def test_deployment_default_is_gotenberg(self):
-        """base.py turns conversion on; a fresh singleton picks it up."""
-        deployed = importlib.import_module("config.settings.base")
-        self.assertEqual(deployed.DEFAULT_FILE_CONVERTER, GOTENBERG_CONVERTER_PATH)
+        """base.py turns conversion on unless the env var is set, even empty."""
+        script = "from config.settings import base; print(base.DEFAULT_FILE_CONVERTER)"
+        env = dict(os.environ)
+        env.pop("DEFAULT_FILE_CONVERTER", None)
+        for override, expected in ((None, GOTENBERG_CONVERTER_PATH), ("", "")):
+            with self.subTest(override=override):
+                if override is not None:
+                    env["DEFAULT_FILE_CONVERTER"] = override
+                output = subprocess.check_output(
+                    [sys.executable, "-c", script], env=env, text=True
+                )
+                self.assertEqual(output.split("\n")[-2], expected)
 
+    @override_settings(DEFAULT_FILE_CONVERTER=GOTENBERG_CONVERTER_PATH)
+    def test_fresh_singleton_is_seeded_with_the_default(self):
         PipelineSettings.objects.all().delete()
         PipelineSettings.clear_cache()
-        with override_settings(DEFAULT_FILE_CONVERTER=deployed.DEFAULT_FILE_CONVERTER):
-            converter_class = get_default_file_converter_class()
-        self.assertIs(converter_class, GotenbergFileConverter)
+        self.assertIs(get_default_file_converter_class(), GotenbergFileConverter)
+
+    @override_settings(DEFAULT_FILE_CONVERTER=GOTENBERG_CONVERTER_PATH)
+    def test_startup_sync_keeps_a_disabled_converter(self):
+        """An upgrade must not re-enable what is stored as disabled."""
+        _configure_converter("")
+        call_command(
+            "migrate_pipeline_settings",
+            "--sync-preferences",
+            "--init-only",
+            stdout=StringIO(),
+        )
+        instance = PipelineSettings.get_instance(use_cache=False)
+        self.assertEqual(instance.default_file_converter, "")
+
+        call_command(
+            "migrate_pipeline_settings", "--sync-preferences", stdout=StringIO()
+        )
+        instance = PipelineSettings.get_instance(use_cache=False)
+        self.assertEqual(instance.default_file_converter, GOTENBERG_CONVERTER_PATH)
 
     def test_default_is_disabled(self):
         instance = PipelineSettings.get_instance(use_cache=False)

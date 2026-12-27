@@ -488,7 +488,8 @@ class Command(BaseCommand):
 
         When init_only=True, fields that already have non-empty values in the
         database are preserved. This makes the command safe to run on every
-        startup without overwriting admin-configured values.
+        startup without overwriting admin-configured values. The file
+        converter is preserved even when empty, because empty means disabled.
 
         Credentials that are stored already are replaced only when
         overwrite=True (``--force``).
@@ -526,6 +527,11 @@ class Command(BaseCommand):
                 skipped.append(db_field)
                 if verbose:
                     self.stdout.write(f"  {db_field}: [PRESERVED] (already configured)")
+                continue
+
+            # An empty file converter means an admin disabled it, so startup
+            # leaves it alone. Fresh rows are seeded when they are created.
+            if init_only and db_field == "default_file_converter":
                 continue
 
             # Normalize for comparison (handle None vs empty dict/string)

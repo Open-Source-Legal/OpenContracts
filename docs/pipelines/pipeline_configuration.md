@@ -205,7 +205,8 @@ only on the docker bridge at `http://gotenberg:3000`, avoiding a collision
 with the frontend dev server's own port 3000) and `django`/`celeryworker`
 declare it as an optional dependency (`required: false`), so the stack still
 starts normally if the container is ever removed. If you remove it, also
-disable conversion, or ingest of convertible formats fails.
+disable conversion, or ingest of convertible formats fails. The env var only
+seeds a new row; a stored selection is cleared in the Admin UI.
 
 **Changing the converter is purely a `PipelineSettings` change**, made either
 through the admin UI at runtime or via an environment variable at first boot.
