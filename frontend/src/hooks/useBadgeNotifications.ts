@@ -59,7 +59,7 @@ export function useBadgeNotifications() {
         awardedBy: notification.actor
           ? {
               id: notification.actor.id,
-              username: notification.actor.username,
+              username: notification.actor.slug,
             }
           : undefined,
       };

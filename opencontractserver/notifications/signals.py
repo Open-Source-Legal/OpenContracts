@@ -27,11 +27,13 @@ from opencontractserver.conversations.models import (
     ModerationActionType,
 )
 from opencontractserver.conversations.services import ConversationService
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.enrichment import constants as _EC
 from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus
 
 User = get_user_model()
@@ -91,7 +93,7 @@ def _send_to_recipient(notification: Notification) -> None:
         if notification.actor:
             notification_data["actor"] = {
                 "id": str(notification.actor.id),
-                "username": notification.actor.username,
+                "slug": notification.actor.public_handle,
             }
 
         if notification.message_id:
@@ -459,6 +461,11 @@ def create_badge_notification(
     if hasattr(instance, "_skip_signals"):
         return
 
+    # A badge of a corpus is for people who can read the corpus.
+    corpus_id = user_badge.badge.corpus_id
+    if corpus_id and not BaseService.is_readable(Corpus, corpus_id, user_badge.user):
+        return
+
     try:
         _notify(
             recipient=user_badge.user,
@@ -560,7 +567,6 @@ def create_moderation_notification(
             data={
                 "action_type": action.action_type,
                 "reason": action.reason,
-                "moderator_username": action.moderator.username,
             },
         )
         logger.debug(

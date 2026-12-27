@@ -5199,7 +5199,7 @@ type AnalysisType implements Node {
   modified: DateTime!
   isPublic: Boolean!
   creator: UserType!
-  analyzer: AnalyzerType!
+  analyzer: AnalyzerType
   corpusAction: CorpusActionType
   analysisStarted: DateTime
   analysisCompleted: DateTime

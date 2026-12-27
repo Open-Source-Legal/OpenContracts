@@ -127,16 +127,18 @@ changes it, while they can read the corpus.
 
 **Folders** have no rights of their own. READ on the corpus shows them, UPDATE creates,
 renames and moves them, and DELETE deletes them, because that can trash what is inside.
+Moving documents between folders takes UPDATE on the corpus, and covers the documents that
+the person can read there.
 
 **Relationships between documents** need READ on the corpus and on both documents.
 Changing one takes the same right on all three
 ([`links.py`](../../opencontractserver/shared/services/authorization/links.py)). Their
 author has no more rights than anyone else.
 
-**Only the creator** can appoint moderators, save a new version of the description
-article of a corpus or have a logo made for it, embed it again, manage ingestion
-sources, change a corpus action or delete a column of an extract, whatever has been
-granted. Upload tokens are for the creator and superusers. All of this stops at a wall
+**Only the creator** can appoint moderators (from the profiles they can see), save a new
+version of the description article of a corpus or have a logo made for it, embed it again,
+manage ingestion sources, change a corpus action or delete a column of an extract,
+whatever has been granted. Upload tokens are for the creator and superusers. All of this stops at a wall
 (`roles.py::owned_rows`). The short description and the icon of a corpus are not
 reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
 corpus page saves `Readme.CAML` as a document, so the rules for uploads apply to it.
@@ -213,8 +215,9 @@ and UPDATE on the corpus give the same on the set
 ([`labels.py`](../../opencontractserver/shared/services/authorization/labels.py)). The set
 of an imported or forked corpus does so too. Rights on the set itself count as well. Any
 other private set needs a grant of its own, also from people who can read a corpus that
-uses it. Labels that are later added to or removed from the default set don't change the
-sets that started from it. A label itself is shared, so a new name or color shows
+uses it. Whoever may annotate in a corpus can use the labels of its set without such a
+grant (`annotations.py::can_use_label`). Labels that are later added to or removed from
+the default set don't change the sets that started from it. A label itself is shared, so a new name or color shows
 everywhere.
 
 Renaming or deleting a label is for its creator, and only if they may change every label
@@ -235,6 +238,7 @@ set and row that carries it
   On a document outside a corpus, READ is enough, and the results are private.
 - The enrichment tier that calls a language model takes a superuser
   (`enrichment/services/authority_permissions.py::may_use_llm_tier`).
+- An analysis shows its analyzer to people who can read that too.
 - Correcting, approving or rejecting a cell takes UPDATE on the extract and READ on the
   document itself (`ExtractService.editable_datacells`).
 - The traceback and import log of an analysis are for whoever ran it and for site
@@ -310,11 +314,13 @@ object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
   the private profiles of those they work with: both own the same corpus or have a
   grant of their own to change it. Deactivated accounts are never shown.
 - The author of something is always shown, by slug. Real name, username and email are for
-  the person alone.
+  the person alone. That goes for notifications and for what agents read as well: outside
+  GraphQL, use `User.public_handle`.
 - An award is visible with the profile of its holder, and so is a reputation score. One
   for a corpus also takes READ on that corpus, and so does the badge itself, even a
   public one.
-- Notifications are for their recipient, assignments for the people involved.
+- Notifications are for their recipient, assignments for the people involved. A
+  notification names a corpus only if its recipient can read that corpus.
 - Exports belong to their creator and can be shared. Imports cannot be shared.
 
 ## Research reports
@@ -341,10 +347,13 @@ document, annotation and note they name. What the agent of a document adds to th
 also takes UPDATE there. Writing a summary and moving, renaming or trashing a document
 change the corpus alone. Those tools take READ on the document and, on the corpus, what
 `constants/tools.py::CORPUS_ENTRY_RIGHTS` names: DELETE to trash, UPDATE for the rest. They
-then follow the rules for [changing a corpus](#changing-a-corpus). Tools that need approval are left out for
-everyone when the corpus or document is public. In a tool, permission errors stop the
-run; other errors go back to the model as text. Tools check rights with
+then follow the rules for [changing a corpus](#changing-a-corpus). In a tool, permission
+errors stop the run; other errors go back to the model as text. Tools check rights with
 `BaseService.user_has` or `get_or_none`, inside `database_sync_to_async`.
+
+Tools that need approval, on a public corpus or document: an unattended run gets none of
+them (`pydantic_ai_agents.py::_tools_in_scope`). A chat keeps those that every agent
+brings, and a person approves each call, but gets none that an agent configuration adds.
 
 **Agent configurations.** Active global agents are for everyone. A corpus agent is for
 whoever can read the corpus, and changing it takes CRUD there.

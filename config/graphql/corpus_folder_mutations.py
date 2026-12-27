@@ -44,6 +44,7 @@ from opencontractserver.corpuses.models import (
     CorpusFolder,
 )
 from opencontractserver.corpuses.services import (
+    CorpusDocumentService,
     FolderCRUDService,
     FolderDocumentService,
 )
@@ -633,17 +634,20 @@ def _mutate_MoveDocumentToFolderMutation(
             document_pk = from_global_id(document_id)[1]
             corpus_pk = from_global_id(corpus_id)[1]
 
-            # Get objects with visibility filtering
-            document = BaseService.get_or_none(
-                Document, document_pk, user, request=info.context
-            )
-            if document is None:
-                raise Document.DoesNotExist
             corpus = BaseService.get_or_none(
                 Corpus, corpus_pk, user, request=info.context
             )
             if corpus is None:
                 raise Corpus.DoesNotExist
+            # The corpus opens the documents filed in it. The service refuses one
+            # that the user can read but that is not in the corpus.
+            document = BaseService.get_or_none(
+                Document, document_pk, user, request=info.context
+            ) or CorpusDocumentService.get_corpus_documents(
+                user, corpus, include_caml=True, request=info.context
+            ).get(
+                pk=document_pk
+            )
 
             # Get folder if provided
             folder = None

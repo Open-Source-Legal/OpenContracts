@@ -51,3 +51,6 @@ entirely rather than reusing a stale dict from a previous task.
 
 UNREAD_GRANT_BATCH_SIZE = 10_000
 """How many grants ``manage.py remove_unread_grants`` deletes in one statement."""
+
+REFERENCE_NOT_FOUND = "Resource not found or access denied."
+"""One answer for a referenced row that is missing and one that is private."""

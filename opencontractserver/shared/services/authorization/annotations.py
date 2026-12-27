@@ -82,11 +82,12 @@ def can_use_label(user, corpus, label_pk):
     """Allow a readable label or one supplied by the authorized corpus."""
     from opencontractserver.annotations.models import AnnotationLabel
 
+    from .labels import supplied_by_label_set
     from .standard import readable
 
     allowed = readable(AnnotationLabel, user)
-    if corpus.label_set_id is not None:
-        allowed |= Q(included_in_labelset=corpus.label_set_id)
+    if corpus is not None and corpus.label_set_id is not None:
+        allowed |= supplied_by_label_set(user, corpus.label_set_id)
     try:
         return AnnotationLabel.objects.filter(allowed, pk=label_pk).exists()
     except (TypeError, ValueError, OverflowError):

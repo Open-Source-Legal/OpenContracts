@@ -5,7 +5,8 @@ import zipfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from walls import barriers
 
 from config.graphql.schema import schema
 from opencontractserver.analyzer.models import Analysis, Analyzer
@@ -17,6 +18,7 @@ from opencontractserver.annotations.models import (
     LabelSet,
     Relationship,
 )
+from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import (
     Document,
@@ -224,6 +226,65 @@ class MutationReferencePermissions(TestCase):
             rel.refresh_from_db()
             self.assertEqual(
                 (rel.corpus_id, rel.annotation_label_id), (self.corpus.pk, label.pk)
+            )
+
+    def test_annotation_label_may_come_from_the_corpus(self):
+        """The viewer sends the label with every edit, also when it is unchanged."""
+        grant(self.editor, self.corpus, [P.CRUD])
+        used, other, unrelated = (
+            AnnotationLabel.objects.create(
+                creator=self.owner, text=text, label_type=TOKEN_LABEL
+            )
+            for text in ("Used", "Other", "Unrelated")
+        )
+        self.labels.annotation_labels.add(used, other)
+        row = Annotation.objects.create(
+            document=self.doc,
+            corpus=self.corpus,
+            creator=self.editor,
+            annotation_label=used,
+            json={},
+        )
+
+        def update(label_pk, text):
+            return self.execute(
+                """mutation($id:String!, $label:String, $text:String) {
+                    updateAnnotation(id:$id, annotationLabel:$label, longDescription:$text) { ok message }
+                }""",
+                id=to_global_id("AnnotationType", row.pk),
+                label=to_global_id("AnnotationLabelType", label_pk),
+                text=text,
+            )["updateAnnotation"]
+
+        for label, text in ((used, "First"), (other, "Second")):
+            with self.subTest(label.text):
+                self.assertEqual(update(label.pk, text)["message"], "Success")
+                row.refresh_from_db()
+                self.assertEqual(
+                    (row.annotation_label, row.long_description), (label, text)
+                )
+        refused = update(unrelated.pk, "Third")
+        self.assertFalse(refused["ok"])
+        self.assertIn(REFERENCE_NOT_FOUND, refused["message"])
+        self.assertEqual(refused, update(999_999, "Third"))
+        row.refresh_from_db()
+        self.assertEqual(
+            (row.annotation_label, row.long_description), (other, "Second")
+        )
+        # A label that has left the set stays on the rows that carry it.
+        self.labels.annotation_labels.remove(other)
+        self.assertTrue(update(other.pk, "Fourth")["ok"])
+
+        # Membership cannot override a screen on the label or its supplying set.
+        with override_settings(WALLS_ENFORCE_WALLS=True):
+            barriers.screen("Blocked label", [self.editor], [used])
+            self.assertEqual(update(used.pk, "Fifth"), update(999_999, "Fifth"))
+            self.labels.annotation_labels.add(unrelated)
+            barriers.screen("Blocked set", [self.editor], [self.labels])
+            self.assertEqual(update(unrelated.pk, "Sixth"), update(999_999, "Sixth"))
+            row.refresh_from_db()
+            self.assertEqual(
+                (row.annotation_label, row.long_description), (other, "Fourth")
             )
 
     def test_public_extract_membership_needs_update(self):

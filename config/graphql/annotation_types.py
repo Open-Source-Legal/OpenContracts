@@ -381,7 +381,16 @@ class AnnotationType(Node):
         description="Target URL opened when the annotation is clicked. Only meaningful for annotations labelled OC_URL.",
     )
     def link_url(self, info: strawberry.Info) -> str | None:
-        return coerce_str(getattr(self, "link_url", None))
+        from opencontractserver.enrichment.services import CorpusReferenceService
+
+        return answer_for_page(
+            self,
+            info,
+            "link_url",
+            lambda rows: CorpusReferenceService.open_links(
+                rows, info.context.user, request=info.context
+            ),
+        )
 
     data: GenericScalar | None = strawberry.field(name="data", default=None)
     is_grounding_source: bool = strawberry.field(name="isGroundingSource", default=None)

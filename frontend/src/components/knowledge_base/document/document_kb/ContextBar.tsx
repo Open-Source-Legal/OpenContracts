@@ -2,6 +2,7 @@ import React from "react";
 import { X, TrendingUp, Table2, Tag } from "lucide-react";
 import { AnalysisType, ExtractType } from "../../../../types/graphql-api";
 import { PdfAnnotations } from "../../../annotator/types/annotations";
+import { formatAnalyzerName } from "../../../../utils/formatters";
 
 import {
   ContextBarContainer,
@@ -63,8 +64,7 @@ export const AnalysisExtractContextBar: React.FC<
         </ContextBarBadge>
         <ContextBarLabel>
           {selectedAnalysis
-            ? selectedAnalysis.analyzer.description ||
-              selectedAnalysis.analyzer.id
+            ? formatAnalyzerName(selectedAnalysis.analyzer)
             : selectedExtract?.fieldset?.name || "Data Extract"}
         </ContextBarLabel>
         <ContextBarStats>

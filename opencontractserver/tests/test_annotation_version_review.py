@@ -476,8 +476,36 @@ class AnnotationVersionReviewTests(TestCase):
             reviewer, self.corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
         self.assertEqual(
-            Review.drop(reviewer, self.pay.pk, self.v2.pk).reviewer, reviewer
+            Review.drop(reviewer, self.notify.pk, self.v2.pk).reviewer, reviewer
         )
+
+    def test_dropping_a_carried_annotation_takes_delete(self):
+        """It deletes the annotation, which UPDATE does not allow anywhere else."""
+        successor = self.carried()["Pay promptly."].successor
+        reviewer = get_user_model().objects.create_user(username="reviewer")
+        update = [PermissionTypes.READ, PermissionTypes.UPDATE]
+        for obj in (self.v1, self.v2, self.corpus):
+            set_permissions_for_obj_to_user(reviewer, obj, update)
+        self.assertFalse(successor.user_can(reviewer, PermissionTypes.DELETE))
+        with self.assertRaisesMessage(PermissionDenied, "requires delete permission"):
+            Review.drop(reviewer, self.pay.pk, self.v2.pk)
+        self.assertTrue(Annotation.objects.filter(pk=successor.pk).exists())
+        self.assertEqual(self.pending(), 3)
+
+        for obj in (self.v2, self.corpus):
+            set_permissions_for_obj_to_user(
+                reviewer, obj, [*update, PermissionTypes.DELETE]
+            )
+        self.assertIsNone(Review.drop(reviewer, self.pay.pk, self.v2.pk).successor)
+        self.assertFalse(Annotation.objects.filter(pk=successor.pk).exists())
+
+    def test_nothing_is_reviewed_in_the_trash(self):
+        successor = self.carried()["Pay promptly."].successor
+        self.corpus.remove_document(document=self.v2, user=self.user)
+        for decide in (Review.drop, Review.carry_forward):
+            with self.subTest(decide.__name__), self.assertRaises(ValidationError):
+                decide(self.user, self.pay.pk, self.v2.pk)
+        self.assertTrue(Annotation._base_manager.filter(pk=successor.pk).exists())
 
     def test_unrelated_targets_invalid_placements_and_foreign_labels_are_rejected(self):
         self.carried()

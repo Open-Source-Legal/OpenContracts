@@ -362,4 +362,19 @@ test.describe("FloatingAnalysesPanel", () => {
 
     expect(closeCalled).toBe(true);
   });
+
+  test("lists an analysis whose analyzer the viewer cannot see", async ({
+    mount,
+    page,
+  }) => {
+    await mount(
+      <FloatingAnalysesPanelTestWrapper
+        visible={true}
+        analyses={[{ ...createMockAnalysis("shared"), analyzer: null }]}
+      />
+    );
+    await expect(
+      page.getByRole("heading", { name: "Private analyzer" })
+    ).toBeVisible();
+  });
 });

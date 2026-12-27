@@ -74,6 +74,10 @@ permission-limited wall cascades for the child's own permissions. A held
 document can still be moved to a corpus's trash, which changes the corpus. It
 cannot be deleted from there.
 
+People cannot trash or move a document that they are walled off from. Emptying the
+corpus, or deleting a folder with its contents, still trashes it with the rest. It can
+be restored.
+
 ## How it is enforced
 
 Two functions decide almost all access, and both consult walls:

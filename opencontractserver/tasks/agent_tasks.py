@@ -29,6 +29,7 @@ from opencontractserver.shared.services.authorization.corpus_actions import (
     RunScope,
     claim_agent_job,
     runnable_tools,
+    tools_needing_approval,
 )
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.text_stream import PacedText
@@ -608,15 +609,23 @@ def _resolve_action_tools(action: CorpusAction, trigger: str) -> list[str]:
 
 
 def _unattended_tools(
-    action: CorpusAction, names: list[str], scope: RunScope
+    action: CorpusAction, names: list[str], scope: RunScope, *, public: bool
 ) -> list[str]:
-    """Narrow a tool list to what may run with nobody there to approve or read it."""
-    usable = [name for name in runnable_tools(action, names) if scope.allows_tool(name)]
+    """Narrow a tool list to what may run with nobody there to approve or read it.
+
+    On a ``public`` document or corpus nothing runs that needs approval. The agent
+    leaves such tools out as well: here, so that its instructions don't offer them.
+    """
+    runnable = runnable_tools(action, names)
+    refused = tools_needing_approval(runnable) if public else set()
+    usable = [
+        name for name in runnable if scope.allows_tool(name) and name not in refused
+    ]
     left_out = sorted(set(names) - set(usable))
     if left_out:
         logger.info(
             "CorpusAction %s runs without %s: not pre-authorized, or not available "
-            "to this unattended run.",
+            "to this unattended run, or it needs approval and the context is public.",
             action.id,
             left_out,
         )
@@ -941,7 +950,10 @@ async def _run_agent_corpus_action_async(
             agent_config_id=action.agent_config_id,
         )
         tools = _unattended_tools(
-            action, _resolve_action_tools(action, action.trigger), scope
+            action,
+            _resolve_action_tools(action, action.trigger),
+            scope,
+            public=document.is_public or action.corpus.is_public,
         )
 
         # Build goal-oriented system prompt (Suggestions 1 & 4)
@@ -1205,6 +1217,7 @@ async def _run_agent_thread_action_async(
         action,
         [*tools, *(tool for tool in moderation_tools if tool not in tools)],
         scope,
+        public=target.is_public,
     )
 
     # Build goal-oriented system prompt (Suggestions 1 & 4)

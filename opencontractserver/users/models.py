@@ -259,6 +259,11 @@ class User(PermissionStateMixin, AbstractUser):
         # somehow have neither (matches the GraphQL ``redacted_handle`` shape).
         return self.slug or self.username or f"user_{self.pk}"
 
+    @property
+    def public_handle(self) -> str:
+        """The name other people may see. A username can be an email address."""
+        return self.slug or f"user_{self.pk}"
+
     def get_absolute_url(self) -> str:
         """Get url for user's detail view.
 

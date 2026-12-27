@@ -494,7 +494,7 @@ class FolderDocumentService(BaseService):
 
         Validations:
             - User has corpus UPDATE permission
-            - All documents belong to corpus
+            - All documents belong to corpus, and none is behind a wall
             - Folder (if provided) belongs to corpus
         """
         from opencontractserver.documents.models import DocumentPath
@@ -521,14 +521,10 @@ class FolderDocumentService(BaseService):
                 # accidentally lock Document rows for the duration of the
                 # transaction.
                 current_paths = list(
-                    DocumentPath.objects.select_for_update(of=("self",))
+                    access.covered_paths(user, corpus.pk)
+                    .filter(document_id__in=document_ids)
+                    .select_for_update(of=("self",))
                     .select_related("document")
-                    .filter(
-                        document_id__in=document_ids,
-                        corpus=corpus,
-                        is_current=True,
-                        is_deleted=False,
-                    )
                     .order_by("pk")
                 )
 

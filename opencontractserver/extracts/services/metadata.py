@@ -340,23 +340,17 @@ class MetadataService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus
 
-        try:
-            column = Column.objects.get(pk=column_id)
-        except Column.DoesNotExist:
-            return False, "Column not found", None
-
-        try:
-            corpus = Corpus.objects.get(pk=corpus_id)
-        except Corpus.DoesNotExist:
+        if not Corpus.objects.filter(pk=corpus_id).exists():
             return False, "Corpus not found", None
 
-        # Check column belongs to corpus metadata schema
-        if not (
-            column.fieldset
-            and hasattr(column.fieldset, "corpus")
-            and column.fieldset.corpus_id == corpus.id
-        ):
-            return False, "Column does not belong to corpus metadata schema", None
+        # One answer for both, so that nobody can probe for columns elsewhere.
+        column = Column.objects.filter(pk=column_id, fieldset__corpus=corpus_id).first()
+        if column is None:
+            return (
+                False,
+                "Column not found, or it does not belong to corpus metadata schema",
+                None,
+            )
 
         # Check it's a manual entry column
         if not column.is_manual_entry:

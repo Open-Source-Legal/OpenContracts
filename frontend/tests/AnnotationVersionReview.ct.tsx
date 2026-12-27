@@ -63,6 +63,24 @@ test("dropping an auto-carried annotation removes it from the viewer", async ({
   await expect(saved.getByRole("listitem")).toHaveCount(0);
 });
 
+test("dropping a carried annotation takes delete permission, a missing one does not", async ({
+  mount,
+  page,
+}) => {
+  await mount(<AnnotationVersionReviewTestWrapper mayDelete={false} />);
+  await page.getByRole("button", { name: /Carried-over annotations/ }).click();
+  const pay = row(page, "Pay promptly.");
+  await expect(pay.getByRole("button", { name: "Drop" })).toBeDisabled();
+  await expect(pay.getByRole("button", { name: "Drop" })).toHaveAttribute(
+    "title",
+    /takes delete permission/
+  );
+  await expect(pay.getByRole("button", { name: "Approve" })).toBeEnabled();
+  await expect(
+    row(page, "Removed clause.").getByRole("button", { name: "Drop" })
+  ).toBeEnabled();
+});
+
 test("a rejected placement remains pending and never appears as a saved annotation", async ({
   mount,
   page,

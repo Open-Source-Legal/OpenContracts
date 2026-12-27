@@ -93,11 +93,14 @@ export function AnnotationVersionReviewTestWrapper({
   readOnly = false,
   rejectPlacement = false,
   historical = false,
+  mayDelete = true,
 }: {
   readOnly?: boolean;
   rejectPlacement?: boolean;
   /** View the superseded version, whose document label was already approved. */
   historical?: boolean;
+  /** Whether the viewer may delete annotations on the new version. */
+  mayDelete?: boolean;
 }) {
   const [lastPlacement, setLastPlacement] = useState("");
   const setup = useMemo(() => {
@@ -124,7 +127,11 @@ export function AnnotationVersionReviewTestWrapper({
       id: `carried-${row.annotation.id.slice(-1)}`,
       rawText,
       structural: false,
-      myPermissions: ["read_annotation", "update_annotation"],
+      myPermissions: [
+        "read_annotation",
+        "update_annotation",
+        ...(mayDelete ? ["remove_annotation"] : []),
+      ],
       linkUrl: null,
     });
     const rows: AnnotationReviewRow[] = [

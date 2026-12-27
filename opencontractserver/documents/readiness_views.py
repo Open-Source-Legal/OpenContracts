@@ -50,20 +50,15 @@ def corpus_page(request, documents, corpus):
 
 
 class DocumentReadinessView(APIView):
-    def _corpus(self, request, document):
+    def _corpus(self, request, document, corpus_id):
         paths = DocumentPath.objects.select_related("corpus").filter(
             scope_fence(request.user, document="document"),
             document=document,
             is_current=True,
             is_deleted=False,
         )
-        requested = request.query_params.get("corpus")
-        if requested is not None:
-            try:
-                paths = paths.filter(corpus_id=int(requested))
-            except (TypeError, ValueError):
-                raise ValidationError("corpus must be an integer id")
-            path = paths.first()
+        if corpus_id is not None:
+            path = paths.filter(corpus_id=corpus_id).first()
             if path is None:
                 raise NotFound()
             return path.corpus
@@ -72,12 +67,19 @@ class DocumentReadinessView(APIView):
         return path.corpus if path else None
 
     def _context(self, request, document_id):
+        # Before the lookup, so the answer is the same if there is no document.
+        corpus_id = request.query_params.get("corpus")
+        if corpus_id is not None:
+            try:
+                corpus_id = int(corpus_id)
+            except ValueError:
+                raise ValidationError("corpus must be an integer id")
         document = Document.objects.filter(pk=document_id).first()
         if document is None:
             raise NotFound()  # In the words ``require_access`` uses for a hidden one.
-        if request.method != "GET" or "corpus" not in request.query_params:
+        if request.method != "GET" or corpus_id is None:
             require_access(request, document, PermissionTypes.READ)
-        corpus = self._corpus(request, document)
+        corpus = self._corpus(request, document, corpus_id)
         if corpus:
             require_access(request, corpus, PermissionTypes.READ)
         return document, corpus

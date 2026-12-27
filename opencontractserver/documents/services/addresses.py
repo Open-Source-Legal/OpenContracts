@@ -3,10 +3,15 @@
 from collections.abc import Iterable
 from typing import Any, Optional
 
+from django.db.models import Exists, OuterRef
+
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.corpuses import covered_paths
+from opencontractserver.shared.services.authorization.corpuses import (
+    covered_paths,
+    filed_documents,
+)
 
 
 class DocumentAddressService(BaseService):
@@ -30,8 +35,10 @@ class DocumentAddressService(BaseService):
         corpus if there is one: anyone who may write to a corpus can add documents
         to it. If two of them share a slug there, the older one is meant.
 
-        ``version_number`` opens an earlier version, which takes READ on that
+        ``version_number`` can name an earlier version, which takes READ on that
         version itself. The slug may belong to any version of the document.
+        For versioned links an independently readable tree takes priority over
+        one opened only by corpus membership.
         """
         if corpus_slug is None:
             return (
@@ -51,24 +58,23 @@ class DocumentAddressService(BaseService):
             address = (corpus.pk, document_slug)
             return cls.opened_by(user, [address]).get(address)
 
-        paths = DocumentPath.objects.filter(corpus=corpus, is_deleted=False)
-        readable = cls.filter_visible(Document, user, request=request)
+        paths = filed_documents(
+            DocumentPath.objects.filter(corpus=corpus, is_deleted=False), user
+        ).select_related("document")
+        independent = cls.filter_visible(Document, user, request=request).filter(
+            pk=OuterRef("document_id")
+        )
         named = (
-            readable.filter(slug=document_slug, pk__in=paths.values("document_id"))
-            .order_by("pk")
+            paths.filter(document__slug=document_slug)
+            .order_by(Exists(independent).desc(), "document_id")
             .first()
         )
-        if named is None:
-            return None
         version = (
-            paths.filter(
-                document__in=readable.filter(
-                    version_tree_id=named.version_tree_id
-                ).only("pk"),
+            named
+            and paths.filter(
+                document__version_tree_id=named.document.version_tree_id,
                 version_number=version_number,
-            )
-            .select_related("document")
-            .first()
+            ).first()
         )
         return version.document if version else None
 

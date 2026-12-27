@@ -8,11 +8,13 @@ from drf_extra_fields.fields import Base64ImageField
 from rest_framework import serializers
 
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, LabelSet
+from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
 from opencontractserver.corpuses.models import Corpus, CorpusCategory
 from opencontractserver.corpuses.services import CorpusService, CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract
 from opencontractserver.shared.fields import PDFBase64File
+from opencontractserver.shared.services.authorization.annotations import can_use_label
 
 User = get_user_model()
 
@@ -270,7 +272,9 @@ class AnnotationSerializer(serializers.ModelSerializer):
     annotation_json = serializers.JSONField(source="json")
 
     annotation_label = serializers.PrimaryKeyRelatedField(
-        many=False, queryset=AnnotationLabel.objects.all()
+        many=False,
+        queryset=AnnotationLabel.objects.all(),
+        error_messages={"does_not_exist": REFERENCE_NOT_FOUND},
     )
     creator_id = serializers.IntegerField(write_only=True)
     parent_id = serializers.IntegerField(
@@ -294,6 +298,16 @@ class AnnotationSerializer(serializers.ModelSerializer):
             "link_url",
         ]
         read_only_fields = ["id", "creator", "parent"]
+
+    def validate_annotation_label(self, value: AnnotationLabel) -> AnnotationLabel:
+        """A new label must be readable, or come from the annotation's corpus."""
+        row = self.instance
+        if row is not None and row.annotation_label_id == value.pk:
+            return value
+        user, corpus = self.context["request"].user, row.corpus if row else None
+        if not can_use_label(user, corpus, value.pk):
+            raise serializers.ValidationError(REFERENCE_NOT_FOUND)
+        return value
 
     def validate_link_url(self, value: str | None) -> str | None:
         """Normalise empty strings to None and reject unsafe schemes.

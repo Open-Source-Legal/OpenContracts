@@ -45,6 +45,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.users.services import UserService
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -413,14 +414,13 @@ def _mutate_AddModeratorMutation(
             except Corpus.DoesNotExist:
                 return AddModeratorMutation(ok=False, message="Corpus not found")
 
-            # Get target user
-            try:
-                from django.contrib.auth import get_user_model
-
-                User = get_user_model()
-                target_user_pk = from_global_id(user_id)[1]
-                target_user = User.objects.get(pk=target_user_pk)
-            except User.DoesNotExist:
+            # Same error for a private profile and a deactivated account.
+            target_user = (
+                UserService.get_visible_users(user)
+                .filter(pk=from_global_id(user_id)[1])
+                .first()
+            )
+            if target_user is None:
                 return AddModeratorMutation(ok=False, message="User not found")
 
             # Validate permissions
@@ -505,19 +505,11 @@ def _mutate_RemoveModeratorMutation(payload_cls, root, info, corpus_id, user_id)
             except Corpus.DoesNotExist:
                 return RemoveModeratorMutation(ok=False, message="Corpus not found")
 
-            # Get target user
-            try:
-                from django.contrib.auth import get_user_model
-
-                User = get_user_model()
-                target_user_pk = from_global_id(user_id)[1]
-                target_user = User.objects.get(pk=target_user_pk)
-            except User.DoesNotExist:
-                return RemoveModeratorMutation(ok=False, message="User not found")
-
             # Remove moderator
             try:
-                moderator = CorpusModerator.objects.get(corpus=corpus, user=target_user)
+                moderator = CorpusModerator.objects.get(
+                    corpus=corpus, user_id=from_global_id(user_id)[1]
+                )
                 moderator.delete()
                 ok = True
                 message_text = "Moderator removed successfully"
@@ -579,18 +571,6 @@ def _mutate_UpdateModeratorPermissionsMutation(
                     ok=False, message="Corpus not found"
                 )
 
-            # Get target user
-            try:
-                from django.contrib.auth import get_user_model
-
-                User = get_user_model()
-                target_user_pk = from_global_id(user_id)[1]
-                target_user = User.objects.get(pk=target_user_pk)
-            except User.DoesNotExist:
-                return UpdateModeratorPermissionsMutation(
-                    ok=False, message="User not found"
-                )
-
             # Validate permissions
             valid_permissions = ModeratorPermissionChoices.values
             for perm in permissions:
@@ -602,7 +582,9 @@ def _mutate_UpdateModeratorPermissionsMutation(
 
             # Update moderator permissions
             try:
-                moderator = CorpusModerator.objects.get(corpus=corpus, user=target_user)
+                moderator = CorpusModerator.objects.get(
+                    corpus=corpus, user_id=from_global_id(user_id)[1]
+                )
                 moderator.permissions = list(
                     permissions
                 )  # Store as list for has_permission() checks

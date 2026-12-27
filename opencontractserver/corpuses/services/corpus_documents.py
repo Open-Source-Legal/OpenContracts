@@ -720,17 +720,15 @@ class CorpusDocumentService(BaseService):
             (removed_count, error_message)
 
         Permissions:
-            Requires corpus DELETE permission
+            Requires corpus DELETE permission. A document behind a wall is
+            skipped like one that is not in the corpus.
         """
         if not access.can_delete_contents(user, corpus, request=request):
             return 0, "Permission denied: You do not have delete access to this corpus"
 
-        # Get documents that are actually in this corpus.
-        # Uses ``_get_active_documents`` (internal, permission-free) because
-        # the corpus DELETE check is already done above and the service is
-        # its own consumer; this avoids the DeprecationWarning emitted by
-        # the user-context wrapper.
-        corpus_docs = corpus._get_active_documents().filter(pk__in=document_ids)
+        corpus_docs = cls.get_corpus_documents(user, corpus, request=request).filter(
+            pk__in=document_ids
+        )
 
         removed_count = 0
         errors = []

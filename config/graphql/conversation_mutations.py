@@ -674,15 +674,21 @@ def _default_saved_message_title(chat_message) -> str:
     return f"Saved chat message {chat_message.pk}"
 
 
-def _saved_message_markdown(chat_message, title: str) -> str:
+def _saved_message_markdown(chat_message, title: str, user) -> str:
     """Compose the file: provenance header, then the message verbatim.
 
     The header matters more here than for a research report: a chat answer read
     six months later, outside the thread that produced it, otherwise gives no
-    indication of what it was answering or which corpus it drew on.
+    indication of what it was answering or which corpus it drew on. People can
+    keep reading a message of their own after they lose its thread or corpus, so
+    the header names only what ``user`` can still open.
     """
-    conversation = chat_message.conversation
-    corpus = getattr(conversation, "chat_with_corpus", None) if conversation else None
+    conversation = BaseService.get_or_none(
+        Conversation, chat_message.conversation_id, user
+    )
+    corpus = conversation and BaseService.get_or_none(
+        Corpus, conversation.chat_with_corpus_id, user
+    )
     created = chat_message.created or timezone.now()
 
     header = [f"# {title}", ""]
@@ -749,7 +755,7 @@ def _mutate_SaveMessageToWorkspaceMutation(
             document = WorkspaceService.save_markdown(
                 user=user,
                 title=resolved_title,
-                content=_saved_message_markdown(chat_message, resolved_title),
+                content=_saved_message_markdown(chat_message, resolved_title, user),
                 folder_name=(folder_name or "").strip() or None,
             )
         except Exception:

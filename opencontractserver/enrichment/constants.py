@@ -23,6 +23,8 @@ REF_LAW = "LAW"
 REF_DOCUMENT = "DOCUMENT"
 REF_SECTION = "SECTION"
 REF_DEFINED_TERM = "DEFINED_TERM"
+# The enrichment puts the address of what these cite on the mention itself.
+LINKED_REFERENCE_TYPES = (REF_LAW, REF_DOCUMENT)
 
 # Resolution statuses — must match CorpusReference.RESOLUTION_STATUS_CHOICES.
 STATUS_RESOLVED = "RESOLVED"

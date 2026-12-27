@@ -18,6 +18,7 @@ from collections import Counter
 
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
@@ -34,6 +35,7 @@ from opencontractserver.enrichment.resolver import (
     document_identity_candidates,
 )
 from opencontractserver.enrichment.writer import EnrichmentWriter, WriteResult
+from opencontractserver.shared.services.authorization.links import citations
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.utils.files import read_field_file_text
@@ -846,7 +848,7 @@ class EnrichmentService:
             # Analysis COMPLETED before it ran left a permanent COMPLETED
             # provenance row with law_references_linked=0 whenever _link_external
             # failed (#1996).
-            link = self._link_external(user, corpus)
+            link = self._link_external(corpus, report_to=user)
         except Exception:
             analysis.status = JobStatus.FAILED.value
             analysis.save(update_fields=["status"])
@@ -901,7 +903,7 @@ class EnrichmentService:
         # Same visibility-scoped semantics as ``_load`` (uniform DoesNotExist
         # for invisible vs nonexistent).
         corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
-        return self._link_external(user, corpus)
+        return self._link_external(corpus, report_to=user)
 
     def relink_corpora_for_keys(self, canonical_keys) -> dict:
         """Reactive re-link: converge filing corpora after an authority lands.
@@ -989,14 +991,17 @@ class EnrichmentService:
                 summary["corpora_relinked"] += 1
         return summary
 
-    def _link_external(self, user, corpus) -> dict:
+    def _link_external(self, corpus, *, report_to) -> dict:
         """Reconcile this corpus's law-reference links against its audience.
 
         A link must be navigable by EVERYONE who can read the citing corpus, or
         it 404s for some viewer (e.g. a public corpus linking into a private
         authority — issue surfaced on the S-1 demo). So resolution is scoped to
         the corpus's *audience floor*: anonymous for a public corpus (only
-        public authorities may link), the creator otherwise.
+        public authorities may link), the corpus creator otherwise. It is never
+        whoever runs the pass. Another reader who cannot open the authority does
+        not get its address (``CorpusReferenceService.open_links``). Only changes
+        to citations readable by ``report_to`` contribute to the returned counts.
 
         The pass is bidirectional:
 
@@ -1010,12 +1015,11 @@ class EnrichmentService:
         onto its ref's resolution state — set when resolved, cleared when not —
         which also repairs slug drift on still-resolved mentions.
         """
-        from opencontractserver.documents.models import Document, DocumentPath
+        from opencontractserver.documents.models import Document
+        from opencontractserver.documents.services import DocumentAddressService
         from opencontractserver.enrichment.authorities import find_authority_target
 
-        # Audience floor: a public corpus's links must resolve for anonymous, so
-        # only public authorities may link; a private corpus uses its creator.
-        audience = None if corpus.is_public else user
+        audience = None if corpus.is_public else corpus.creator
 
         # Materialize once: this queryset is walked twice (build the target
         # cache below, then promote/demote). Left lazy, a concurrent apply() on
@@ -1033,42 +1037,12 @@ class EnrichmentService:
             key = ref.canonical_key
             if key and key not in target_cache:
                 target_cache[key] = find_authority_target(key, audience)
-        # Map each resolved target document to the corpus its in-app link should
-        # point into. A target can have current paths in several corpora, so the
-        # choice is made BOTH deterministic and navigable: prefer a corpus the
-        # citing corpus's audience can actually open, then break ties on the
-        # lowest corpus_id. The previous ``dict(values_list(...))`` did neither —
-        # it kept whatever row Postgres returned last, so target_corpus_id (and
-        # the mention link_url derived from it) was nondeterministic and could
-        # 404 for the audience (#1996). Still one query for the paths plus one
-        # for the visible-corpus set — no per-target N+1.
-        resolved_target_ids = {t.id for t in target_cache.values() if t is not None}
-        path_rows = list(
-            DocumentPath.objects.filter(
-                document_id__in=resolved_target_ids,
-                is_current=True,
-                is_deleted=False,
-            )
-            .order_by("corpus_id")
-            .values_list("document_id", "corpus_id")
+        # The link points into a corpus that the audience can open (#1996). A target
+        # that only hidden corpuses hold stays unresolved, because the link would
+        # name one of them.
+        corpus_by_target = DocumentAddressService.corpuses_leading_to(
+            audience, [t for t in target_cache.values() if t is not None]
         )
-        audience_visible_corpus_ids = set(
-            BaseService.filter_visible(Corpus, audience)
-            .filter(id__in={cid for _doc_id, cid in path_rows})
-            .values_list("id", flat=True)
-        )
-        path_corpus_cache: dict[int, int] = {}
-        for doc_id, path_corpus_id in path_rows:  # ascending corpus_id
-            incumbent = path_corpus_cache.get(doc_id)
-            # First (lowest-id) path seeds the entry; a later audience-visible
-            # corpus then supersedes a non-navigable incumbent. Net result:
-            # lowest audience-visible corpus_id, else lowest corpus_id (so a
-            # resolvable target never loses its corpus).
-            if incumbent is None or (
-                path_corpus_id in audience_visible_corpus_ids
-                and incumbent not in audience_visible_corpus_ids
-            ):
-                path_corpus_cache[doc_id] = path_corpus_id
         now = timezone.now()
         promoted: list[CorpusReference] = []
         demoted: list[CorpusReference] = []
@@ -1077,23 +1051,15 @@ class EnrichmentService:
             if not key:  # queryset excludes None; guard for type-narrowing
                 continue
             target = target_cache.get(key)
-            # A navigable link needs BOTH a resolved authority document and a
-            # current corpus path to point into. The corpus is absent only in
-            # the tiny TOCTOU window where the target's path is deleted between
-            # find_authority_target (which requires a current path) and the path
-            # query above; treat that as unresolved so a stale RESOLVED ref is
-            # demoted rather than left pointing at a broken link.
-            target_corpus_id = (
-                path_corpus_cache.get(target.id) if target is not None else None
-            )
-            if target is not None and target_corpus_id is not None:
+            target_corpus = corpus_by_target.get(target.pk) if target else None
+            if target is not None and target_corpus is not None:
                 if (
                     ref.target_document is None
                     or ref.target_document.version_tree_id != target.version_tree_id
                     or ref.resolution_status != C.STATUS_RESOLVED
                 ):
                     ref.target_document = target
-                    ref.target_corpus_id = target_corpus_id
+                    ref.target_corpus = target_corpus
                     ref.target_annotation_id = None
                     ref.resolution_status = C.STATUS_RESOLVED
                     # bulk_update bypasses auto_now — stamp ``modified``.
@@ -1103,9 +1069,8 @@ class EnrichmentService:
                 ref.target_document_id is not None
                 or ref.resolution_status == C.STATUS_RESOLVED
             ):
-                # Target gone, no longer audience-visible, or (rarely) its path
-                # vanished mid-pass — degrade so the corpus never renders a
-                # broken link.
+                # Target gone or no longer audience-visible: degrade so the corpus
+                # never renders a broken link.
                 ref.target_document_id = None
                 ref.target_corpus_id = None
                 ref.target_annotation_id = None
@@ -1113,28 +1078,41 @@ class EnrichmentService:
                 ref.modified = now
                 demoted.append(ref)
 
+        def reportable(reference_ids):
+            rows = CorpusReference.objects.filter(
+                pk__in=reference_ids, target_document_id__isnull=False
+            )
+            return set(citations(rows, report_to).values_list("pk", flat=True))
+
         # One query instead of O(N) row-by-row saves (corpora carry
         # hundreds-to-thousands of law references at demo scale).
-        if promoted or demoted:
-            CorpusReference.objects.bulk_update(
-                promoted + demoted,
-                [
-                    "target_document",
-                    "target_corpus",
-                    "target_annotation",
-                    "resolution_status",
-                    "modified",
-                ],
-            )
-        restamped = self._restamp_mention_links(corpus)
+        # Together with the links: who may see a link is decided by its citation.
+        with transaction.atomic():
+            # Check demotions while their old targets are still attached. After
+            # the write a cleared citation no longer records whose link it was.
+            removed = reportable([ref.pk for ref in demoted])
+            if promoted or demoted:
+                CorpusReference.objects.bulk_update(
+                    promoted + demoted,
+                    [
+                        "target_document",
+                        "target_corpus",
+                        "target_annotation",
+                        "resolution_status",
+                        "modified",
+                    ],
+                )
+            restamped = self._restamp_mention_links(corpus)
+            linked = {ref.pk for ref in promoted}
+            visible = reportable(linked | restamped)
         return {
             "corpus_id": corpus.id,
-            "law_references_linked": len(promoted),
-            "links_demoted": len(demoted),
-            "links_restamped": restamped,
+            "law_references_linked": len(linked & visible),
+            "links_demoted": len(removed),
+            "links_restamped": len(restamped & (visible | removed)),
         }
 
-    def _restamp_mention_links(self, corpus) -> int:
+    def _restamp_mention_links(self, corpus) -> set[int]:
         """Mirror each law/document mention's ``link_url`` onto its ref's state.
 
         The canonical slug path is the only shape the frontend router serves
@@ -1144,7 +1122,8 @@ class EnrichmentService:
         rendering as a clickable link instead of pointing at a 404. LAW refs
         link into ``target_corpus``; DOCUMENT refs target a sibling document of
         the source corpus (``target_corpus`` is null). Only mentions whose
-        stored link differs are written back.
+        stored link differs are written back. Return the responsible reference
+        ID for each changed mention so the caller can filter the count.
         """
         from django.db.models import Q
 
@@ -1159,7 +1138,7 @@ class EnrichmentService:
         refs = list(
             CorpusReference.objects.filter(
                 corpus=corpus,
-                reference_type__in=(C.REF_LAW, C.REF_DOCUMENT),
+                reference_type__in=C.LINKED_REFERENCE_TYPES,
             )
             .filter(
                 Q(resolution_status=C.STATUS_RESOLVED)
@@ -1180,7 +1159,7 @@ class EnrichmentService:
             ).values_list("document_id", "corpus_id", "version_number")
         }
         now = timezone.now()
-        changed: dict[int, Annotation] = {}
+        changed: dict[int, CorpusReference] = {}
         for ref in refs:
             mention = ref.source_annotation
             if mention is None:
@@ -1204,7 +1183,10 @@ class EnrichmentService:
                 mention.link_url = link_url
                 # bulk_update bypasses auto_now — stamp ``modified`` explicitly.
                 mention.modified = now
-                changed[mention.pk] = mention
+                changed[mention.pk] = ref
         if changed:
-            Annotation.objects.bulk_update(changed.values(), ["link_url", "modified"])
-        return len(changed)
+            Annotation.objects.bulk_update(
+                [ref.source_annotation for ref in changed.values()],
+                ["link_url", "modified"],
+            )
+        return {ref.pk for ref in changed.values()}
