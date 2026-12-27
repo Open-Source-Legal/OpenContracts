@@ -5,6 +5,9 @@ With these settings, tests run faster.
 from .base import *  # noqa
 from .base import env
 
+# The test stack runs no Gotenberg service, so conversion is opt-in here.
+DEFAULT_FILE_CONVERTER = env.str("DEFAULT_FILE_CONVERTER", default="")
+
 # GENERAL
 # ------------------------------------------------------------------------------
 # https://docs.djangoproject.com/en/dev/ref/settings/#secret-key

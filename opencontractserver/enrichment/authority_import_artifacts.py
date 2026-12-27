@@ -840,10 +840,7 @@ def _require_publisher_content_record(
             f"{source_id}: full_content provider for {canonical_key!r} "
             "returned a link-only manifest"
         )
-    if (
-        record.extracted_text is None
-        and record.metadata.get("text_extraction_deferred_to_pipeline") is True
-    ):
+    if record.defers_text_extraction:
         sample = (
             record.content[:512].decode("utf-8", errors="ignore").lstrip().casefold()
         )
@@ -1071,10 +1068,7 @@ def _normalize_records(
             rendition_content_bytes = record.portable_rendition_content
             rendition_mime_type = record.portable_rendition_mime_type
             rendition_filename = record.portable_rendition_filename
-            extraction_deferred = (
-                record.extracted_text is None
-                and record.metadata.get("text_extraction_deferred_to_pipeline") is True
-            )
+            extraction_deferred = record.defers_text_extraction
             content_text = (
                 record.extracted_text
                 if record.extracted_text is not None

@@ -207,6 +207,9 @@ DEFAULT_EMBEDDER = env.str("LITE_EMBEDDER", default=LOCAL_ONNX_EMBEDDER_PATH)
 PREFERRED_EMBEDDERS = {
     mime_type: DEFAULT_EMBEDDER for mime_type in PREFERRED_EMBEDDERS  # noqa: F405
 }
+# Lite has no Gotenberg service, so conversion is opt-in here.
+DEFAULT_FILE_CONVERTER = env.str("DEFAULT_FILE_CONVERTER", default="")
+
 # Where the in-process embedder keeps its downloaded model.
 LOCAL_EMBEDDER_CACHE_DIR = _absolute(
     env.str(

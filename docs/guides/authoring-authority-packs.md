@@ -339,6 +339,10 @@ from supported text, HTML, PDF, DOCX, XLSX, and XML sources. The original source
 artifact still enters the existing corpus import/versioning path; this contract
 does not create a second persistence system.
 
+PNG sources are not extracted here. Their text comes from the ingestion
+pipeline (`AuthoritySourceRecord.defers_text_extraction`), so the install needs
+a file converter (Gotenberg by default) and an OCR-capable PDF parser.
+
 `authority_type` continues to use the core `ALL_AUTHORITY_TYPES` vocabulary.
 Domain-specific distinctions belong in `instrument_type` and
 `authority_weight`; a pack must not expand the core vocabulary just to

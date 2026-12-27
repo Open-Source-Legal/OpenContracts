@@ -7,7 +7,7 @@ import sys
 import zipfile
 from datetime import datetime
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from django.test import SimpleTestCase
 from pypdf import PdfWriter
@@ -72,6 +72,10 @@ class AuthoritySourceRecordTests(SimpleTestCase):
         }
         values.update(overrides)
         return AuthoritySourceRecord(**values)
+
+    def test_png_record_defers_without_provider_metadata(self):
+        record = self._record(content=b"\x89PNG\r\n\x1a\nscan", mime_type="image/png")
+        self.assertTrue(record.defers_text_extraction)
 
     def test_record_validates_and_exposes_legacy_section_surface(self):
         relationships = (
@@ -842,44 +846,34 @@ class AuthorityAttachmentExtractionTests(SimpleTestCase):
         Image.new("RGB", (10, 10), color="white").save(buffer, format="PNG")
         return buffer.getvalue()
 
-    def test_png_ocr_extracts_text_via_pytesseract(self):
-        png_bytes = self._tiny_png()
-        with patch("pytesseract.image_to_string", return_value="Scanned text here"):
-            text = extract_authority_text(png_bytes, "image/png")
-        self.assertEqual(text, "Scanned text here")
+    def test_png_is_not_extracted_directly(self):
+        with self.assertRaisesMessage(ValueError, "unsupported authority source"):
+            extract_authority_text(self._tiny_png(), "image/png")
 
-    def test_png_ocr_enforces_megapixel_cap(self):
-        png_bytes = self._tiny_png()
-        fake_image = MagicMock()
-        fake_image.width = 10_000
-        fake_image.height = 10_000
-        fake_image.__enter__.return_value = fake_image
-        fake_image.__exit__.return_value = False
-        with patch("PIL.Image.open", return_value=fake_image):
-            with self.assertRaisesMessage(ValueError, "50-megapixel OCR cap"):
-                extract_authority_text(png_bytes, "image/png")
-
-    def test_png_ocr_wraps_generic_exceptions(self):
+    def test_fetch_factory_defers_png_to_pipeline_without_png_suffix(self):
         png_bytes = self._tiny_png()
         with patch(
-            "pytesseract.image_to_string",
-            side_effect=RuntimeError("tesseract binary missing"),
+            "opencontractserver.enrichment.authority_sources.safe_fetch_bytes",
+            return_value=(png_bytes, "publisher.example"),
         ):
-            with self.assertRaisesMessage(
-                ValueError, "could not OCR PNG authority source"
-            ):
-                extract_authority_text(png_bytes, "image/png")
-
-    def test_png_ocr_requires_pillow_and_pytesseract(self):
-        png_bytes = self._tiny_png()
-        # Simulate the optional OCR dependency being absent by forcing the
-        # in-function ``import pytesseract`` to raise ImportError.
-        with patch.dict(sys.modules, {"pytesseract": None}):
-            with self.assertRaisesMessage(
-                ValueError,
-                "PNG authority extraction requires Pillow and pytesseract",
-            ):
-                extract_authority_text(png_bytes, "image/png")
+            record = fetch_and_extract_authority_record(
+                url="https://publisher.example/scans/42",
+                canonical_key="example:scan-42",
+                title="Scanned order",
+                source_identifier="scan-42",
+                publisher="Example Publisher",
+                jurisdiction="example",
+                authority_type="regulation",
+                instrument_type="FINAL_ORDER",
+                status="CURRENT",
+                authority_weight="CONTROLLING",
+                corpus_slug="example-corpus",
+                rights_status="PUBLIC_DOMAIN",
+            )
+        self.assertEqual(record.mime_type, "image/png")
+        self.assertIsNone(record.extracted_text)
+        self.assertTrue(record.defers_text_extraction)
+        self.assertEqual(record.metadata["text_extraction_source_extension"], "png")
 
     def test_fetch_factory_propagates_max_bytes_to_safe_fetch(self):
         with patch(

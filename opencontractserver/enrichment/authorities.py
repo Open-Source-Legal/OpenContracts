@@ -726,6 +726,10 @@ class AuthorityCorpusBootstrapper:
             "application/xml": ".xml",
             "text/plain": ".txt",
             "text/markdown": ".md",
+            "image/png": ".png",
+            "application/msword": ".doc",
+            "application/vnd.ms-excel": ".xls",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
         }.get(record.mime_type, "")
         stable_name = sanitize_corpus_filename(
             f"{record.canonical_key}--{record.source_identifier}{extension}"
@@ -771,6 +775,8 @@ class AuthorityCorpusBootstrapper:
             content=record.content,
             user=user,
             path=path,
+            # A reused path may carry another suffix, and converters route by it.
+            filename=stable_name,
             file_type=record.mime_type,
             title=record.title,
             description=f"Authority source {record.canonical_key} ({record.source_url})",
@@ -790,7 +796,10 @@ class AuthorityCorpusBootstrapper:
         # verification. Preserve that text on binary/HTML records so the normal
         # corpus search path can use it immediately while retaining original
         # source bytes as the versioned artifact.
-        extracted_text = record.text if record.mime_type not in TEXT_MIMETYPES else None
+        # Deferred records have no text yet; the ingestion pipeline produces it.
+        extracted_text = None
+        if record.mime_type not in TEXT_MIMETYPES and not record.defers_text_extraction:
+            extracted_text = record.text
         if extracted_text:
             encoded_text = extracted_text.encode("utf-8")
             extracted_hash = hashlib.sha256(encoded_text).hexdigest()

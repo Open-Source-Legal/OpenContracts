@@ -59,9 +59,8 @@ services:
         required: false
       gotenberg:
         condition: service_started
-        # Opt-in service: only used when a file converter is configured in
-        # PipelineSettings (default_file_converter). Deployments without it
-        # must still be able to start django / celeryworker.
+        # Used by the default file converter. Deployments that remove it and
+        # disable conversion must still be able to start django / celeryworker.
         required: false
       warp-ingest:
         condition: service_started
@@ -217,7 +216,7 @@ services:
     mem_limit: 6g
     restart: unless-stopped
 
-  # Powers the optional pre-parse file-to-PDF converter
+  # Powers the default pre-parse file-to-PDF converter
   # (GotenbergFileConverter). Bridge-only (no host port); django/celeryworker
   # reach it at http://gotenberg:3000. No healthcheck: the stock image ships
   # neither curl nor python (dependents use condition: service_started).

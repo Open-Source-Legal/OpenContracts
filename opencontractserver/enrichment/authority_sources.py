@@ -49,11 +49,13 @@ _EXTRACTABLE_MIME_TYPES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    "image/png",
 }
+# Only the ingestion pipeline can read these (file converter, then parser OCR
+# for images), so ``extract_authority_text`` never handles them.
 _DEFERRED_PIPELINE_MIME_TYPES = {
     "application/msword",
     "application/vnd.ms-excel",
+    "image/png",
 }
 # Office Open XML files are ZIP containers.  These budgets are deliberately
 # enforced against the archive directory before any member is decompressed and
@@ -543,6 +545,15 @@ class AuthoritySourceRecord:
         )
 
     @property
+    def defers_text_extraction(self) -> bool:
+        """Whether this record's text is left for the ingestion pipeline."""
+
+        return self.extracted_text is None and (
+            self.mime_type in _DEFERRED_PIPELINE_MIME_TYPES
+            or self.metadata.get("text_extraction_deferred_to_pipeline") is True
+        )
+
+    @property
     def source_mime_type(self) -> str:
         return self.mime_type
 
@@ -968,26 +979,6 @@ def extract_authority_text(content: bytes, mime_type: str) -> str:
             text = _extract_zip_xml(content, sorted(members))
         except zipfile.BadZipFile as exc:
             raise ValueError("malformed XLSX authority source") from exc
-    elif mime == "image/png":
-        try:
-            import pytesseract
-            from PIL import Image
-        except ImportError as exc:
-            raise ValueError(
-                "PNG authority extraction requires Pillow and pytesseract"
-            ) from exc
-        try:
-            with Image.open(io.BytesIO(content)) as image:
-                if image.width * image.height > 50_000_000:
-                    raise ValueError(
-                        "PNG authority source exceeds the 50-megapixel OCR cap"
-                    )
-                image.load()
-                text = pytesseract.image_to_string(image)
-        except ValueError:
-            raise
-        except Exception as exc:
-            raise ValueError("could not OCR PNG authority source") from exc
     else:
         raise ValueError(f"unsupported authority source MIME type {mime!r}")
 
@@ -1059,7 +1050,11 @@ def fetch_and_extract_authority_record(
             }
         except ImportError:
             converter_supported = False
+        if detected_mime == "image/png":
+            # The converter routes by extension, which a URL may not carry.
+            source_extension = "png"
         pipeline_can_defer = detected_mime in {
+            "image/png",
             "application/pdf",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         }

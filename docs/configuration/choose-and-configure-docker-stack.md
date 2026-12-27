@@ -204,11 +204,10 @@ port; `django` and `celeryworker` reach it internally at
 an optional dependency (`required: false`) so the stack still starts if the
 container is ever removed from your override.
 
-By default no file converter is selected, so uploads outside PDF/TXT/DOCX
-are rejected and the `gotenberg` container never receives a request. To
-accept the ~120 additional formats it can convert (legacy Office,
-OpenDocument, iWork, images, and more), configure it as the default file
-converter — see the step-by-step walkthrough with screenshots in
+A fresh install selects Gotenberg as the file converter, so uploads in the
+~120 additional formats it can convert (legacy Office, OpenDocument, iWork,
+images, and more) are accepted. An install created earlier keeps its stored
+choice. To change it — see the step-by-step walkthrough with screenshots in
 [File Converters (Gotenberg)](../pipelines/pipeline_configuration.md#file-converters-gotenberg),
 and the capability/security overview in
 [Supported File Formats](../upload_methods/supported_formats.md#convertible-formats-via-gotenberg).
@@ -216,8 +215,8 @@ and the capability/security overview in
 If you want to remove the service entirely (e.g. a minimal-footprint
 deployment that will never need conversion), delete or comment out the
 `gotenberg` block in your compose override — just make sure
-`default_file_converter` stays unset, or ingest will fail for any upload
-routed through it.
+`default_file_converter` is empty (`DEFAULT_FILE_CONVERTER=` on a fresh
+install), or ingest will fail for any upload routed through it.
 
 ## ENV File Configurations
 
