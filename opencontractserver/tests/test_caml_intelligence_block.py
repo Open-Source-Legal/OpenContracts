@@ -332,3 +332,15 @@ class BackfillIntelligenceBlockCommandTests(TestCase):
         # No README written under dry-run.
         self.assertEqual(_readme_body(self.user, corpus), "")
         self.assertIn("would create", out.getvalue())
+
+    def test_a_corpus_of_a_deactivated_account_is_skipped(self):
+        """Its article cannot be read or written in the name of the creator."""
+        corpus = self._make_corpus("Left behind")
+        CorpusService.update_description(self.user, corpus, "# Written by hand")
+        User.objects.filter(pk=self.user.pk).update(is_active=False)
+        for options in ([], ["--dry-run"]):
+            out = StringIO()
+            call_command("backfill_intelligence_block", *options, stdout=out)
+            with self.subTest(options=options):
+                self.assertIn("0 created, 0 appended", out.getvalue())
+                self.assertIn(f"skip corpus {corpus.pk} ", out.getvalue())

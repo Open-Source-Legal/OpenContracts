@@ -474,7 +474,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                     )
                     held = (
                         _apply_document_prefetches(
-                            Document.objects.filter(pk=row.pk), reader, lightweight=True
+                            Document.objects.filter(pk=row.pk), reader
                         ).get()
                         if prefetched
                         else type(row).objects.get(pk=row.pk)
@@ -519,7 +519,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
         with transaction.atomic():
             set_permissions_for_obj_to_user(reader, doc, [PermissionTypes.READ])
             held = _apply_document_prefetches(
-                Document.objects.filter(pk=doc.pk), reader, lightweight=True
+                Document.objects.filter(pk=doc.pk), reader
             ).get()
             restored = pickle.loads(pickle.dumps(held))
             self.assertTrue(held.user_can(reader, PermissionTypes.READ))
@@ -533,9 +533,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                 ),
             )
         set_permissions_for_obj_to_user(reader, doc, [PermissionTypes.READ])
-        rows = _apply_document_prefetches(
-            Document.objects.filter(pk=doc.pk), reader, lightweight=True
-        )
+        rows = _apply_document_prefetches(Document.objects.filter(pk=doc.pk), reader)
         for instance in rows.iterator(chunk_size=1):
             with self.assertNumQueries(0):
                 self.assertEqual(
@@ -576,7 +574,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
         )
         set_permissions_for_obj_to_user(reader, doc, [PermissionTypes.READ])
         held = _apply_document_prefetches(
-            Document.objects.filter(pk=doc.pk), reader, lightweight=True
+            Document.objects.filter(pk=doc.pk), reader
         ).get()
         set_permissions_for_obj_to_user(reader, Document.objects.get(pk=doc.pk), [])
         self.assertFalse(held.user_can(reader, PermissionTypes.READ))
@@ -664,7 +662,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
         assign_perm("read_document", group, doc)
         group.user_set.add(reader)
         held = _apply_document_prefetches(
-            Document.objects.filter(pk=doc.pk), reader, lightweight=True
+            Document.objects.filter(pk=doc.pk), reader
         ).get()
         request = SimpleNamespace(user=reader)
         self.assertTrue(held.user_can(reader, PermissionTypes.READ, request=request))
@@ -693,7 +691,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                 assign_perm("read_document", group, doc)
                 held = Corpus.objects.get(pk=self.corpus.pk)
                 prefetched = _apply_document_prefetches(
-                    Document.objects.filter(pk=doc.pk), reader, lightweight=True
+                    Document.objects.filter(pk=doc.pk), reader
                 ).get()
                 request = SimpleNamespace(user=reader)
                 info = SimpleNamespace(context=request)

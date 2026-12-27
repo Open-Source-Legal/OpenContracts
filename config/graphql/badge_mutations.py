@@ -42,7 +42,6 @@ from config.graphql.core.scalars import JSONString
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -564,7 +563,7 @@ def _mutate_AwardBadgeMutation(
                 return AwardBadgeMutation(
                     ok=False, message="Badge not found", user_badge=None
                 )
-            badge = get_for_user_or_none(Badge, badge_pk, awarder)
+            badge = BaseService.get_or_none(Badge, badge_pk, awarder)
             if badge is None:
                 return AwardBadgeMutation(
                     ok=False, message="Badge not found", user_badge=None
@@ -578,7 +577,7 @@ def _mutate_AwardBadgeMutation(
                     return AwardBadgeMutation(
                         ok=False, message="Corpus not found", user_badge=None
                     )
-                corpus = get_for_user_or_none(Corpus, corpus_pk, awarder)
+                corpus = BaseService.get_or_none(Corpus, corpus_pk, awarder)
                 if corpus is None:
                     return AwardBadgeMutation(
                         ok=False, message="Corpus not found", user_badge=None

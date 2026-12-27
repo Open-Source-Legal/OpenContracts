@@ -386,11 +386,7 @@ class DocumentLifecycleService(BaseService):
             # Every document with an active, non-deleted path in the corpus
             # (root or any folder, including CAML articles) is in scope.
             doc_ids = list(
-                DocumentPath.objects.filter(
-                    corpus=corpus,
-                    is_current=True,
-                    is_deleted=False,
-                )
+                DocumentPath.objects.live(corpus=corpus)
                 .values_list("document_id", flat=True)
                 .distinct()
             )
@@ -532,11 +528,9 @@ class DocumentLifecycleService(BaseService):
                 chunk = list(
                     DocumentPath.objects.select_for_update(of=("self",))
                     .select_related("document")
-                    .filter(
+                    .live(
                         corpus=corpus,
                         document_id__in=document_ids,
-                        is_current=True,
-                        is_deleted=False,
                         pk__gt=last_pk,
                     )
                     .order_by("pk")[:BULK_SOFT_DELETE_CHUNK_SIZE]

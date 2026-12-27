@@ -113,18 +113,7 @@ class CorpusDocumentService(BaseService):
             path_qs = path_qs.filter(is_deleted=False)
 
         doc_ids = path_qs.values_list("document_id", flat=True)
-        # ``.distinct()`` is defensive, not load-bearing. ``DocumentPath`` has
-        # no DB constraint preventing multiple ``is_current=True`` rows for the
-        # same ``(corpus, document)`` pair — only ``unique_active_path_per_corpus``
-        # (``(corpus, path)`` where ``is_current=True AND is_deleted=False``).
-        # That means an aliased / renamed current path *or* an
-        # include_deleted=True query that picks up both a soft-deleted current
-        # path and a non-deleted current path could surface the same
-        # ``document_id`` twice. The distinct() collapses those defensively
-        # so the downstream service contract ("one document per row") holds
-        # regardless of whether the rare duplicate path arises. Cheap on PG
-        # against the small per-corpus working set.
-        qs = Document.objects.filter(pk__in=doc_ids).distinct()
+        qs = Document.objects.filter(pk__in=doc_ids)
         if not include_caml:
             qs = qs.exclude(file_type=MARKDOWN_MIME_TYPE)
         return qs

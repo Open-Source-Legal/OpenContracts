@@ -45,7 +45,6 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import JSONString
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.notifications.models import Notification
-from opencontractserver.shared.services.base import BaseService
 
 
 def _resolve_NotificationType_data(root, info, **kwargs):
@@ -134,12 +133,6 @@ class NotificationType(Node):
         return _resolve_NotificationType_data(self, info, **kwargs)
 
 
-def _get_queryset_NotificationType(queryset, info):
-    from opencontractserver.shared.services.authorization.discovery import for_recipient
-
-    return for_recipient(queryset, info.context.user)
-
-
 def _get_node_NotificationType(info, pk):
     """PORT: config.graphql.social_queries.SocialQueryMixin.resolve_notification
 
@@ -169,7 +162,7 @@ register_type(
     NotificationType,
     model=Notification,
     get_node=_get_node_NotificationType,
-    get_queryset=_get_queryset_NotificationType,
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -247,18 +240,10 @@ class BadgeType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_BadgeType(info, pk):
-    """Resolve a single BadgeType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(Badge, pk, info.context.user, request=info.context)
-
-
 register_type(
     "BadgeType",
     BadgeType,
     model=Badge,
-    get_node=_get_node_BadgeType,
     get_queryset=visible_model_queryset,
 )
 
@@ -335,20 +320,11 @@ def _get_node_UserBadgeType(info, pk):
     return user_badge
 
 
-def _get_queryset_UserBadgeType(queryset, info):
-    from opencontractserver.badges.services import BadgeService
-
-    visible = BadgeService.get_visible_user_badges(
-        info.context.user, request=info.context
-    )
-    return queryset.filter(pk__in=visible.values("pk"))
-
-
 register_type(
     "UserBadgeType",
     UserBadgeType,
     model=UserBadge,
-    get_queryset=_get_queryset_UserBadgeType,
+    get_queryset=visible_model_queryset,
     get_node=_get_node_UserBadgeType,
 )
 

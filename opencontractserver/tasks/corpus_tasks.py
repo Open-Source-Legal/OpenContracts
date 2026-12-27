@@ -233,7 +233,7 @@ def process_corpus_action(
     members = active_paths(target.pk).filter(document_id__in=document_ids)
     member_ids = set(members.values_list("document_id", flat=True))
     in_scope = set(
-        BaseService.filter_visible(Document, runner, lightweight=True)
+        BaseService.filter_visible(Document, runner)
         .filter(pk__in=member_ids)
         .values_list("pk", flat=True)
     )

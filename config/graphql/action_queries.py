@@ -116,7 +116,7 @@ def _resolve_Query_corpus_actions(root, info, **kwargs):
     Can be filtered by corpus_id, trigger type, and disabled status.
     """
     user = info.context.user
-    queryset = BaseService.filter_visible(CorpusAction, user, request=info.context)
+    queryset = BaseService.filter_visible(CorpusAction, user)
 
     # Filter by corpus if provided
     corpus_id = kwargs.get("corpus_id")
@@ -269,20 +269,14 @@ def _resolve_Query_corpus_action_executions(root, info, **kwargs):
     from opencontractserver.documents.models import Document
 
     user = info.context.user
-    queryset = BaseService.filter_visible(
-        CorpusActionExecution, user, request=info.context
-    )
+    queryset = BaseService.filter_visible(CorpusActionExecution, user)
 
     # Filter by corpus if provided (with access check)
     corpus_id = kwargs.get("corpus_id")
     if corpus_id:
         corpus_pk = int(from_global_id(corpus_id)[1])
         # Defense-in-depth: verify user has access to this corpus
-        if (
-            not BaseService.filter_visible(Corpus, user, request=info.context)
-            .filter(pk=corpus_pk)
-            .exists()
-        ):
+        if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_pk).exists():
             return queryset.none()
         queryset = queryset.for_corpus(corpus_pk)
 
@@ -292,7 +286,7 @@ def _resolve_Query_corpus_action_executions(root, info, **kwargs):
         document_pk = int(from_global_id(document_id)[1])
         # Defense-in-depth: verify user has access to this document
         if (
-            not BaseService.filter_visible(Document, user, request=info.context)
+            not BaseService.filter_visible(Document, user)
             .filter(pk=document_pk)
             .exists()
         ):
@@ -307,7 +301,7 @@ def _resolve_Query_corpus_action_executions(root, info, **kwargs):
         corpus_action_pk = from_global_id(corpus_action_id)[1]
         # Defense-in-depth: verify user has access to this corpus action
         if (
-            not BaseService.filter_visible(CorpusAction, user, request=info.context)
+            not BaseService.filter_visible(CorpusAction, user)
             .filter(pk=corpus_action_pk)
             .exists()
         ):
@@ -409,11 +403,7 @@ def _resolve_Query_corpus_action_trail_stats(root, info, corpus_id, since=None):
     corpus_pk = int(from_global_id(corpus_id)[1])
 
     # Defense-in-depth: verify user has access to this corpus
-    if (
-        not BaseService.filter_visible(Corpus, user, request=info.context)
-        .filter(pk=corpus_pk)
-        .exists()
-    ):
+    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_pk).exists():
         return CorpusActionTrailStatsType(
             total_executions=0,
             completed=0,
@@ -427,9 +417,7 @@ def _resolve_Query_corpus_action_trail_stats(root, info, corpus_id, since=None):
             agent_count=0,
         )
 
-    queryset = BaseService.filter_visible(
-        CorpusActionExecution, user, request=info.context
-    )
+    queryset = BaseService.filter_visible(CorpusActionExecution, user)
     queryset = queryset.for_corpus(corpus_pk)
 
     if since:

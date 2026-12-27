@@ -187,9 +187,9 @@ class Command(BaseCommand):
         # Filter by corpus
         if corpus_id:
             # Documents must have a DocumentPath in this corpus
-            corpus_doc_ids = DocumentPath.objects.filter(
-                corpus_id=corpus_id, is_current=True, is_deleted=False
-            ).values_list("document_id", flat=True)
+            corpus_doc_ids = DocumentPath.objects.live(corpus_id=corpus_id).values_list(
+                "document_id", flat=True
+            )
             queryset = queryset.filter(pk__in=corpus_doc_ids)
 
         # Exclude documents without hash unless force is set

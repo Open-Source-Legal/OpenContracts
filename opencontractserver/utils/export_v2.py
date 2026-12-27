@@ -667,7 +667,7 @@ def package_action_trail(
     )
     visible_executions = BaseService.filter_visible(CorpusActionExecution, user).filter(
         Q(document__isnull=True)
-        | Q(document__in=BaseService.filter_visible(Document, user, lightweight=True)),
+        | Q(document__in=BaseService.filter_visible(Document, user)),
         Q(conversation__isnull=True)
         | Q(conversation__in=BaseService.filter_visible(Conversation, user)),
         Q(message__isnull=True)

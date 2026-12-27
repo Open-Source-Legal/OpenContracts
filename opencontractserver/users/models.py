@@ -25,6 +25,7 @@ from opencontractserver.constants.users import (
 from opencontractserver.shared.db_utils import table_has_column
 from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
+from opencontractserver.shared.Managers import PermissionManager
 from opencontractserver.shared.Models import BaseOCModel
 from opencontractserver.shared.slug_utils import (
     generate_unique_slug,
@@ -498,6 +499,8 @@ class Assignment(django.db.models.Model):
     )
     modified = django.db.models.DateTimeField(default=timezone.now, blank=True)
 
+    objects = PermissionManager()
+
     class Meta:
         permissions = (
             ("permission_assignment", "permission assignment"),
@@ -794,10 +797,7 @@ class SystemStats(django.db.models.Model):
         return {
             "user_count": get_user_model().objects.filter(is_active=True).count(),
             "document_count": (
-                DocumentPath.objects.filter(is_deleted=False, is_current=True)
-                .values("document_id")
-                .distinct()
-                .count()
+                DocumentPath.objects.live().values("document_id").distinct().count()
             ),
             "corpus_count": Corpus.objects.count(),
             "annotation_count": Annotation.objects.filter(structural=False).count(),

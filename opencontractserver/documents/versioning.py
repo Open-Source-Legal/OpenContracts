@@ -238,11 +238,7 @@ def _carry_document_relationships(old_doc, new_doc, corpus):
     """Copy user-authored links for this hop, leaving the old rows as history."""
     from opencontractserver.documents.models import DocumentRelationship
 
-    active_ids = DocumentPath.objects.filter(
-        corpus=corpus,
-        is_current=True,
-        is_deleted=False,
-    ).values("document_id")
+    active_ids = DocumentPath.objects.live(corpus=corpus).values("document_id")
     relationships = DocumentRelationship.objects.filter(
         Q(source_document=old_doc, target_document_id__in=active_ids)
         | Q(target_document=old_doc, source_document_id__in=active_ids),
@@ -468,9 +464,7 @@ def import_document(
         corpus.refresh_from_db(fields=["is_public"])
         # Step 1: Check if this path already exists in THIS corpus
         current_path = (
-            DocumentPath.objects.filter(
-                corpus=corpus, path=path, is_current=True, is_deleted=False
-            )
+            DocumentPath.objects.live(corpus=corpus, path=path)
             .select_for_update()
             .first()
         )
@@ -764,8 +758,10 @@ def move_document(
     and "explicitly set to None". Pass None explicitly to remove folder.
     """
     with transaction.atomic():
-        current = DocumentPath.objects.select_for_update().get(
-            corpus=corpus, path=old_path, is_current=True, is_deleted=False
+        current = (
+            DocumentPath.objects.select_for_update()
+            .live(corpus=corpus, path=old_path)
+            .get()
         )
 
         # Apply Rule P3
@@ -817,8 +813,10 @@ def delete_document(corpus: Corpus, path: str, user: "User") -> DocumentPath:
     Implements: Rules P1, P2, P3, P5 (no version increment on delete)
     """
     with transaction.atomic():
-        current = DocumentPath.objects.select_for_update().get(
-            corpus=corpus, path=path, is_current=True, is_deleted=False
+        current = (
+            DocumentPath.objects.select_for_update()
+            .live(corpus=corpus, path=path)
+            .get()
         )
 
         current.is_current = False
@@ -909,9 +907,7 @@ def get_current_filesystem(corpus: Corpus):
 
     Implements: Rule P3
     """
-    return DocumentPath.objects.filter(
-        corpus=corpus, is_current=True, is_deleted=False
-    ).select_related("document", "folder")
+    return DocumentPath.objects.live(corpus=corpus).select_related("document", "folder")
 
 
 def get_content_history(document: Document):
@@ -1029,9 +1025,7 @@ def is_content_truly_deleted(document: Document, corpus: Corpus) -> bool:
 
     Implements: Rule Q1
     """
-    return not DocumentPath.objects.filter(
-        document=document, corpus=corpus, is_current=True, is_deleted=False
-    ).exists()
+    return not DocumentPath.objects.live(document=document, corpus=corpus).exists()
 
 
 def has_references_in_other_corpuses(

@@ -53,7 +53,7 @@ class CorpusPathScopeTests(TestCase):
         self.assertEqual(paths(history=True).get(), self.path)
         self.assertFalse(
             Document.objects.visible_to_user(
-                self.reader, corpus_id=self.corpus.pk, lightweight=True
+                self.reader, corpus_id=self.corpus.pk
             ).exists()
         )
         set_permissions_for_obj_to_user(self.reader, self.corpus, [])

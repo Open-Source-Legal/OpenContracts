@@ -49,9 +49,7 @@ def _visible(filterset: django_filters.FilterSet, model: type[Model]) -> QuerySe
     """
     from opencontractserver.shared.services.base import BaseService
 
-    return BaseService.filter_visible(
-        model, getattr(filterset.request, "user", None), request=filterset.request
-    )
+    return BaseService.filter_visible(model, getattr(filterset.request, "user", None))
 
 
 class GremlinEngineFilter(django_filters.FilterSet):
@@ -81,9 +79,8 @@ class AnalyzerFilter(django_filters.FilterSet):
             int(from_global_id(value)[1])
             for value in list(filter(lambda raw_id: len(raw_id) > 0, value.split(",")))
         ]
-        return queryset.filter(
-            analysis__in=_visible(self, Analysis).filter(pk__in=analysis_pks)
-        )
+        analyses = _visible(self, Analysis).filter(pk__in=analysis_pks)
+        return queryset.filter(pk__in=analyses.values("analyzer_id"))
 
     def filter_by_host_gremlin_engine(
         self, queryset: QuerySet, name: str, value: Any
@@ -680,7 +677,7 @@ class DocumentFilter(django_filters.FilterSet):
         return queryset.filter(pk__in=matches.values("document_id"))
 
     def filter_queryset(self, queryset: QuerySet) -> QuerySet:
-        qs = super().filter_queryset(queryset).distinct()
+        qs = super().filter_queryset(queryset)
         # When filtering by corpus, exclude CAML/markdown files by default.
         # Corpus views pass includeCaml=true to show them; extractors and
         # analyzers omit the flag so CAML articles stay out of pipelines.
@@ -705,7 +702,7 @@ class DocumentFilter(django_filters.FilterSet):
         return queryset
 
     def naive_text_search(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
-        return queryset.filter(Q(description__contains=value)).distinct()
+        return queryset.filter(Q(description__contains=value))
 
     def has_pdf_search(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
         # Filter to analyzed docs only (has meta_data value)
@@ -730,7 +727,7 @@ class DocumentFilter(django_filters.FilterSet):
             "document_id"
         )
 
-        return queryset.filter(id__in=doc_ids).distinct()
+        return queryset.filter(id__in=doc_ids)
 
     def in_folder(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
         """
@@ -790,13 +787,10 @@ class DocumentFilter(django_filters.FilterSet):
         # Scope the path lookup to ``folder.corpus_id`` so the subquery is
         # self-contained and not implicitly reliant on ``in_corpus`` having
         # already filtered the queryset.
-        doc_ids = DocumentPath.objects.filter(
-            folder__in=folder.get_descendant_folders(),
-            corpus_id=folder.corpus_id,
-            is_current=True,
-            is_deleted=False,
+        doc_ids = DocumentPath.objects.live(
+            folder__in=folder.get_descendant_folders(), corpus_id=folder.corpus_id
         ).values_list("document_id", flat=True)
-        return queryset.filter(id__in=doc_ids).distinct()
+        return queryset.filter(id__in=doc_ids)
 
     def has_label_title(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
         matches = self._visible_annotations().filter(

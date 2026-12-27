@@ -19,6 +19,7 @@ from collections import Counter
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
@@ -901,8 +902,12 @@ class EnrichmentService:
         """
         user = User.objects.get(pk=creator_id)
         # Same visibility-scoped semantics as ``_load`` (uniform DoesNotExist
-        # for invisible vs nonexistent).
-        corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
+        # for invisible vs nonexistent). The creator needs no access: the corpus
+        # is linked for all its readers, also after that account is deactivated.
+        readable = BaseService.filter_visible(Corpus, user)
+        corpus = Corpus.objects.get(
+            Q(creator=user) | Q(pk__in=readable.values("pk")), pk=corpus_id
+        )
         return self._link_external(corpus, report_to=user)
 
     def relink_corpora_for_keys(self, canonical_keys) -> dict:
@@ -911,9 +916,9 @@ class EnrichmentService:
         Given the canonical keys a bootstrap just materialised, find every
         corpus holding EXTERNAL law references satisfiable by those keys
         (subsection citations match via their section root) and re-run the
-        linking pass for each — **as that corpus's creator**, so visibility
-        semantics are preserved per corpus: a private authority resolves only
-        the corpora of users who can see it; nothing leaks.
+        linking pass for each, **for its own audience** (``_link_external``): a
+        private authority resolves only the corpora of users who can see it, and
+        a corpus whose creator was deactivated still gets links to public ones.
 
         Per-corpus failures are logged and counted but do not abort the
         sweep (one broken corpus must not strand the rest).
@@ -940,8 +945,6 @@ class EnrichmentService:
         # every EXTERNAL law ref in the system into memory (the cross-product
         # concern on large deployments). The Python set-intersection below still
         # does the exact root match SQL can't express.
-        from django.db.models import Q
-
         # Match the exact wanted keys (covers colon-less WHOLE-ACT keys like
         # ``exchange-act``, which no ``prefix:`` startswith can reach) PLUS any
         # subsection ref that rolls up to a wanted section root. Superset of the
@@ -998,10 +1001,12 @@ class EnrichmentService:
         it 404s for some viewer (e.g. a public corpus linking into a private
         authority — issue surfaced on the S-1 demo). So resolution is scoped to
         the corpus's *audience floor*: anonymous for a public corpus (only
-        public authorities may link), the corpus creator otherwise. It is never
-        whoever runs the pass. Another reader who cannot open the authority does
-        not get its address (``CorpusReferenceService.open_links``). Only changes
-        to citations readable by ``report_to`` contribute to the returned counts.
+        public authorities may link), the corpus creator otherwise. A deactivated
+        creator reads nothing, and the corpus keeps its links to public
+        authorities then. The audience is never whoever runs the pass. Another
+        reader who cannot open the authority does not get its address
+        (``CorpusReferenceService.open_links``). Only changes to citations readable
+        by ``report_to`` contribute to the returned counts.
 
         The pass is bidirectional:
 
@@ -1019,7 +1024,8 @@ class EnrichmentService:
         from opencontractserver.documents.services import DocumentAddressService
         from opencontractserver.enrichment.authorities import find_authority_target
 
-        audience = None if corpus.is_public else corpus.creator
+        private = not corpus.is_public and corpus.creator.is_active
+        audience = corpus.creator if private else None
 
         # Materialize once: this queryset is walked twice (build the target
         # cache below, then promote/demote). Left lazy, a concurrent apply() on
@@ -1125,8 +1131,6 @@ class EnrichmentService:
         stored link differs are written back. Return the responsible reference
         ID for each changed mention so the caller can filter the count.
         """
-        from django.db.models import Q
-
         from opencontractserver.documents.models import DocumentPath
 
         # Bound the scan to refs that can actually change: either RESOLVED (need

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from opencontractserver.shared.services.authorization.discovery import for_recipient
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 
@@ -61,7 +60,7 @@ class NotificationService(BaseService):
         from opencontractserver.notifications.models import Notification
 
         return (
-            for_recipient(Notification.objects.all(), user)
+            cls.filter_visible(Notification, user)
             .select_related("actor", "recipient")
             .order_by("-created_at")
         )
@@ -81,11 +80,7 @@ class NotificationService(BaseService):
         """
         from opencontractserver.notifications.models import Notification
 
-        return (
-            for_recipient(Notification.objects.all(), user)
-            .filter(pk=notification_pk)
-            .first()
-        )
+        return cls.filter_visible(Notification, user).filter(pk=notification_pk).first()
 
     @classmethod
     def unread_count(
@@ -97,11 +92,7 @@ class NotificationService(BaseService):
         """Return the number of unread notifications for ``user`` (0 if anon)."""
         from opencontractserver.notifications.models import Notification
 
-        return (
-            for_recipient(Notification.objects.all(), user)
-            .filter(is_read=False)
-            .count()
-        )
+        return cls.filter_visible(Notification, user).filter(is_read=False).count()
 
     # --- writes -------------------------------------------------------------
 
@@ -161,7 +152,7 @@ class NotificationService(BaseService):
         """
         from opencontractserver.notifications.models import Notification
 
-        unread = for_recipient(Notification.objects.all(), user).filter(is_read=False)
+        unread = cls.filter_visible(Notification, user).filter(is_read=False)
         return ServiceResult.success(unread.update(is_read=True))
 
     @classmethod

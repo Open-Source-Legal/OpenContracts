@@ -110,12 +110,10 @@ def _resolve_group_document(
     visible_corpora = CorpusGroupService.get_group_corpora_visible_to_user(user, group)
     path = (
         DocumentPath.objects.select_related("document", "corpus")
-        .filter(
+        .live(
             scope_fence(user, document="document"),
             corpus__in=visible_corpora,
             document_id=document_id,
-            is_current=True,
-            is_deleted=False,
         )
         .order_by("corpus_id", "id")
         .first()

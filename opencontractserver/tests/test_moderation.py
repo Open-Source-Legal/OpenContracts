@@ -1663,7 +1663,7 @@ class ManagerVisibleToUserNoneTest(TestCase):
     """
     Tests for the user=None path through ConversationManager and
     ChatMessageManager to ensure anonymous visibility is correct and
-    that the lightweight / with_doc_label_annotations kwargs are accepted
+    that the with_doc_label_annotations kwarg is accepted
     by all manager overrides without raising TypeError.
     """
 
@@ -1694,11 +1694,6 @@ class ManagerVisibleToUserNoneTest(TestCase):
         self.assertIn(self.public_conv.pk, pks)
         # Private CHAT should NOT be visible to anonymous
         self.assertNotIn(self.private_conv.pk, pks)
-
-    def test_conversation_manager_visible_to_user_accepts_lightweight_kwarg(self):
-        """ConversationManager.visible_to_user must accept lightweight= without TypeError."""
-        qs = Conversation.objects.visible_to_user(user=self.owner, lightweight=True)
-        self.assertIsNotNone(qs)
 
     def test_conversation_manager_visible_to_user_accepts_doc_label_annotations_kwarg(
         self,
@@ -1738,8 +1733,8 @@ class ManagerVisibleToUserNoneTest(TestCase):
         self.assertNotIn(private_msg.pk, pks)
 
     def test_chat_message_manager_visible_to_user_accepts_kwargs(self):
-        """ChatMessageManager.visible_to_user accepts lightweight= and with_doc_label_annotations=."""
+        """ChatMessageManager.visible_to_user accepts with_doc_label_annotations=."""
         qs = ChatMessage.objects.visible_to_user(
-            user=self.owner, lightweight=True, with_doc_label_annotations=False
+            user=self.owner, with_doc_label_annotations=False
         )
         self.assertIsNotNone(qs)

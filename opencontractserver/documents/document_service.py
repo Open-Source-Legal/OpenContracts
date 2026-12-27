@@ -329,9 +329,6 @@ class DocumentService:
         """
         from opencontractserver.documents.models import Document, DocumentPath
         from opencontractserver.shared.db_utils import without_tree_walk
-        from opencontractserver.shared.services.authorization.standard import (
-            authorized,
-        )
 
         asked = {int(pk) for pk in document_ids}
         # Each later version, and the one it was made from.
@@ -347,9 +344,9 @@ class DocumentService:
             rows = Document.objects.filter(
                 ~Exists(DocumentPath.objects.filter(document_id=OuterRef("pk"))),
                 Q(user_lock__isnull=True) | Q(user_lock_id=user.pk),
-                authorized(Document, user, PermissionTypes.DELETE),
                 pk__in=asked | made_from.keys(),
             )
+            rows = BaseService.allowed(rows, user, PermissionTypes.DELETE)
             # Held until the delete, so that none is filed or locked in between.
             allowed = set(
                 without_tree_walk(rows)

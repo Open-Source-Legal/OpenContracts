@@ -14,7 +14,6 @@ Key test scenarios:
 6. Parallel permission schemes: Same context with both CHAT and THREAD
 """
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth.models import AnonymousUser, Group
@@ -957,55 +956,6 @@ class TestConversationService(TestCase):
         Document.objects.all().delete()
         Corpus.objects.all().delete()
 
-    def test_check_conversation_visibility(self):
-        """Test IDOR-safe visibility check."""
-        thread = Conversation.objects.create(
-            title="Test Thread",
-            chat_with_corpus=self.corpus,
-            creator=self.alice,
-            conversation_type=ConversationTypeChoices.THREAD,
-        )
-
-        # Bob can see it (inherits READ from the shared corpus)
-        self.assertTrue(
-            ConversationService.check_conversation_visibility(self.bob, thread.id)
-        )
-
-        # Non-existent ID returns False (IDOR-safe)
-        self.assertFalse(
-            ConversationService.check_conversation_visibility(self.bob, 99999)
-        )
-
-    def test_check_conversation_visibility_superuser(self):
-        """Visibility is computed for a superuser exactly like a normal user
-        (scoped admin access, 2026-05) — no blanket bypass.
-
-        - A private THREAD on a corpus the superuser cannot read → False.
-        - Once granted corpus READ (THREAD context inheritance) → True.
-        - Non-existent IDs always fail (IDOR-safe).
-        """
-        thread = Conversation.objects.create(
-            title="Super Thread",
-            chat_with_corpus=self.corpus,
-            creator=self.alice,
-            conversation_type=ConversationTypeChoices.THREAD,
-        )
-        # No grant on the private corpus → the THREAD is not visible.
-        self.assertFalse(
-            ConversationService.check_conversation_visibility(self.superuser, thread.id)
-        )
-
-        # Grant corpus READ → the THREAD becomes visible via context inheritance.
-        assign_perm("read_corpus", self.superuser, self.corpus)
-        self.assertTrue(
-            ConversationService.check_conversation_visibility(self.superuser, thread.id)
-        )
-
-        # Non-existent ID returns False (IDOR-safe), regardless of superuser.
-        self.assertFalse(
-            ConversationService.check_conversation_visibility(self.superuser, 99999)
-        )
-
     def test_get_threads_for_corpus(self):
         """Test getting visible threads for a corpus (THREAD type only)."""
         thread1 = Conversation.objects.create(
@@ -1026,42 +976,6 @@ class TestConversationService(TestCase):
 
         self.assertEqual(threads.count(), 1)
         self.assertIn(thread1, threads)
-
-    def test_get_threads_for_document(self):
-        """Test getting visible threads for a document (THREAD type only)."""
-        thread = Conversation.objects.create(
-            title="Doc Thread",
-            chat_with_document=self.document,
-            creator=self.alice,
-            conversation_type=ConversationTypeChoices.THREAD,
-        )
-
-        threads = ConversationService.get_threads_for_document(
-            self.bob, self.document.id
-        )
-
-        self.assertEqual(threads.count(), 1)
-        self.assertIn(thread, threads)
-
-    def test_get_chats_for_user(self):
-        """get_chats_for_user returns the user's own CHAT conversations."""
-        own_chat = Conversation.objects.create(
-            title="Bob's Chat",
-            creator=self.bob,
-            conversation_type=ConversationTypeChoices.CHAT,
-        )
-        # A THREAD must not appear in the CHAT list.
-        Conversation.objects.create(
-            title="Bob's Thread",
-            chat_with_corpus=self.corpus,
-            creator=self.bob,
-            conversation_type=ConversationTypeChoices.THREAD,
-        )
-
-        chats = ConversationService.get_chats_for_user(self.bob)
-
-        self.assertEqual(chats.count(), 1)
-        self.assertIn(own_chat, chats)
 
     def test_get_corpus_conversation_counts(self):
         """get_corpus_conversation_counts returns (thread_count, chat_count)."""
@@ -1085,52 +999,6 @@ class TestConversationService(TestCase):
         )
         self.assertEqual(thread_count, 2)
         self.assertEqual(chat_count, 1)
-
-    def test_request_level_caching(self):
-        """check_conversation_visibility caches the visible-id set on the request."""
-        thread = Conversation.objects.create(
-            title="Cached Thread",
-            chat_with_corpus=self.corpus,
-            creator=self.alice,
-            conversation_type=ConversationTypeChoices.THREAD,
-        )
-        request = SimpleNamespace()
-
-        # First call computes and caches the visible-id set on the request.
-        self.assertTrue(
-            ConversationService.check_conversation_visibility(
-                self.bob, thread.id, request=request
-            )
-        )
-
-        # Delete the conversation; a fresh visibility query would miss it.
-        Conversation.objects.filter(id=thread.id).delete()
-
-        # Second call with the same request reuses the cached set.
-        self.assertTrue(
-            ConversationService.check_conversation_visibility(
-                self.bob, thread.id, request=request
-            )
-        )
-
-    def test_no_request_recomputes_each_call(self):
-        """Without a request, each visibility check recomputes (no stale cache)."""
-        thread = Conversation.objects.create(
-            title="Uncached Thread",
-            chat_with_corpus=self.corpus,
-            creator=self.alice,
-            conversation_type=ConversationTypeChoices.THREAD,
-        )
-        self.assertTrue(
-            ConversationService.check_conversation_visibility(self.bob, thread.id)
-        )
-
-        Conversation.objects.filter(id=thread.id).delete()
-
-        # No request was threaded, so the second call recomputes and misses.
-        self.assertFalse(
-            ConversationService.check_conversation_visibility(self.bob, thread.id)
-        )
 
 
 class TestEdgeCases(TestCase):

@@ -140,9 +140,6 @@ def _resolve_Query_documents(root, info, **kwargs):
 
     Port of DocumentQueryMixin.resolve_documents
     """
-    # Use lightweight mode to skip heavy prefetches (doc_annotations,
-    # rows, relationships, notes) that are unnecessary for list/TOC
-    # queries requesting only basic document fields.
     # When the client asks for document type labels (the badges of the
     # corpus list view), one prefetch for all documents replaces a query
     # for each of them.
@@ -152,8 +149,6 @@ def _resolve_Query_documents(root, info, **kwargs):
     return BaseService.filter_visible(
         Document,
         info.context.user,
-        request=info.context,
-        lightweight=True,
         corpus_id=_document_corpus_id(kwargs.get("in_corpus_with_id")),
         with_doc_label_annotations=requests_doc_type_labels(info._raw_info),
     )
@@ -338,8 +333,6 @@ def _resolve_Query_corpus_document_ids(root, info, in_corpus_with_id, **kwargs):
     base = BaseService.filter_visible(
         Document,
         info.context.user,
-        request=info.context,
-        lightweight=True,
         corpus_id=_document_corpus_id(in_corpus_with_id),
     )
     filter_data: dict[str, Any] = {"in_corpus_with_id": in_corpus_with_id}
@@ -428,14 +421,9 @@ def _resolve_Query_document_stats(root, info, **kwargs):
         key: value for key, value in kwargs.items() if value is not None and value != ""
     }
 
-    # ``lightweight=True`` skips prefetches we don't need for an
-    # aggregation; counts read scalar columns and don't traverse
-    # relations, so paying for prefetches here would be pure waste.
     visible = BaseService.filter_visible(
         Document,
         user,
-        request=info.context,
-        lightweight=True,
         corpus_id=_document_corpus_id(kwargs.get("in_corpus_with_id")),
     )
     filtered = DocumentFilter(
@@ -806,9 +794,7 @@ def _resolve_Query_ingestion_sources(root, info, active_only=False, **kwargs):
 
     Port of DocumentQueryMixin.resolve_ingestion_sources
     """
-    qs = BaseService.filter_visible(
-        IngestionSource, info.context.user, request=info.context
-    )
+    qs = BaseService.filter_visible(IngestionSource, info.context.user)
     if active_only:
         qs = qs.filter(active=True)
     return qs.order_by("name")

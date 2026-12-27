@@ -29,6 +29,7 @@ from opencontractserver.constants.document_processing import (
     MAX_PATH_DISAMBIGUATION_SUFFIX,
     PATH_CONFLICT_MSG,
 )
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services.authorization.corpuses import (
     active_paths,
     can_replace_document,
@@ -375,12 +376,7 @@ class CorpusPathService(BaseService):
 
         current_paths = list(
             DocumentPath.objects.select_for_update(of=("self",))
-            .filter(
-                folder__in=affected_folders,
-                corpus=corpus,
-                is_current=True,
-                is_deleted=False,
-            )
+            .live(folder__in=affected_folders, corpus=corpus)
             .order_by("pk")
         )
 
@@ -541,11 +537,7 @@ class CorpusPathService(BaseService):
         # paths -> documents.models -> corpuses.models -> services
         from opencontractserver.documents.models import DocumentPath
 
-        qs = DocumentPath.objects.filter(
-            corpus=corpus,
-            is_current=True,
-            is_deleted=False,
-        )
+        qs = DocumentPath.objects.filter(is_live(), corpus=corpus)
         # Special-case root-level paths: for directory="/", path__startswith="/"
         # would match EVERY active path in the corpus.  Instead, use a regex
         # that only matches single-segment root paths (e.g. "/report.pdf"

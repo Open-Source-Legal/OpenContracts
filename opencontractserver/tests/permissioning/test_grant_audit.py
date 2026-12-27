@@ -30,12 +30,20 @@ from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.corpuses.services import FolderCRUDService
+from opencontractserver.corpuses.services import (
+    DocumentLifecycleService,
+    FolderCRUDService,
+)
 from opencontractserver.document_imports.services import _resolve_corpus_for_edit
 from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
+from opencontractserver.documents.services import DocumentVersionService
 from opencontractserver.documents.versioning import import_document
 from opencontractserver.shared.audit_actor import acting_as, acting_for
+from opencontractserver.shared.services.authorization.corpuses import (
+    active_paths,
+    can_replace_document,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.test_worker_authority_sections import (
     _make_payload as section_payload,
@@ -298,6 +306,44 @@ class WhatIsRecordedTests(GrantAuditCase):
                     f"object={row._meta.label}:{row.pk}",
                     logs.output[0],
                 )
+
+    def test_refusals_inside_a_corpus_are_logged_and_questions_are_not(self):
+        document, _, _ = self.corpus.add_document(
+            document=Document.objects.create(title="Lease", creator=self.owner),
+            user=self.owner,
+        )
+        folder, _ = FolderCRUDService.create_folder(self.owner, self.corpus, "Drafts")
+        assert folder is not None
+        partner, corpus = self.partner, self.corpus
+        set_permissions_for_obj_to_user(partner, corpus, [P.READ, P.UPDATE])
+        set_permissions_for_obj_to_user(partner, document, [P.READ])
+        logger = "opencontractserver.shared.services.authorization"
+
+        path = active_paths(corpus.pk).get()
+        for action, row, attempt in (
+            (
+                P.DELETE,
+                corpus,
+                lambda: FolderCRUDService.delete_folder(partner, folder),
+            ),
+            (
+                P.DELETE,
+                corpus,
+                lambda: DocumentLifecycleService.empty_trash(partner, corpus),
+            ),
+            (P.UPDATE, document, lambda: can_replace_document(partner, path)),
+        ):
+            with self.subTest(row=row._meta.label, action=action):
+                with self.assertLogs(logger, "INFO") as logs:
+                    attempt()
+                self.assertIn(
+                    f"action={action.value} object={row._meta.label}:{row.pk}",
+                    logs.output[0],
+                )
+        with self.assertNoLogs(logger, "INFO"):
+            self.assertFalse(
+                DocumentVersionService.can_restore(partner, document, corpus.pk)
+            )
 
 
 class WhoIsNamedTests(GrantAuditCase):

@@ -463,7 +463,7 @@ class PermissioningTestCase(TestCase):
             variable_values=variables,
         )
         logger.info(f"Improper permission response: {prohibited_graphql_response}")
-        # IDOR prevention: Phase D's get_for_user_or_none renders a single
+        # IDOR prevention: Phase D's get_or_none renders a single
         # unified "<resource> not found or you don't have permission..."
         # response (ok=False) instead of leaking the existence/permission
         # distinction via a separate DoesNotExist error.

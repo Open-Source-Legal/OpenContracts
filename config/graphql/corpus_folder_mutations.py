@@ -339,7 +339,7 @@ def _mutate_UpdateCorpusFolderMutation(
             folder = CorpusFolder.objects.select_related("corpus").get(pk=folder_pk)
             # Verify user can see the parent corpus to prevent IDOR
             if (
-                not BaseService.filter_visible(Corpus, user, request=info.context)
+                not BaseService.filter_visible(Corpus, user)
                 .filter(pk=folder.corpus_id)
                 .exists()
             ):
@@ -460,7 +460,7 @@ def _mutate_MoveCorpusFolderMutation(
             folder = CorpusFolder.objects.select_related("corpus").get(pk=folder_pk)
             # Verify user can see the parent corpus
             if (
-                not BaseService.filter_visible(Corpus, user, request=info.context)
+                not BaseService.filter_visible(Corpus, user)
                 .filter(pk=folder.corpus_id)
                 .exists()
             ):
@@ -555,7 +555,7 @@ def _mutate_DeleteCorpusFolderMutation(
             folder = CorpusFolder.objects.select_related("corpus").get(pk=folder_pk)
             # Verify user can see the parent corpus
             if (
-                not BaseService.filter_visible(Corpus, user, request=info.context)
+                not BaseService.filter_visible(Corpus, user)
                 .filter(pk=folder.corpus_id)
                 .exists()
             ):

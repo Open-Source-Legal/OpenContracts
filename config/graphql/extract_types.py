@@ -28,6 +28,7 @@ carry the ported business logic. See config/graphql_new/manifest.json.
 from __future__ import annotations
 
 import datetime
+from collections import Counter
 from typing import Annotated, Any
 
 import strawberry
@@ -36,6 +37,7 @@ from config.graphql import enums
 from config.graphql._util import coerce_enum, coerce_str, strip_unset
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import filterset_factory, setup_filterset
+from config.graphql.core.pages import answer_for_page, as_page
 from config.graphql.core.relay import (
     Node,
     apply_type_get_queryset,
@@ -58,7 +60,6 @@ from opencontractserver.shared.services.authorization.roles import (
 )
 from opencontractserver.shared.services.authorization.sources import (
     analysis_details,
-    datacell_details,
     extract_details,
 )
 from opencontractserver.shared.services.base import BaseService
@@ -445,20 +446,10 @@ class AnalyzerType(Node):
         return _resolve_AnalyzerType_full_label_list(self, info, **kwargs)
 
 
-def _get_node_AnalyzerType(info, pk):
-    """Resolve a single AnalyzerType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        Analyzer, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "AnalyzerType",
     AnalyzerType,
     model=Analyzer,
-    get_node=_get_node_AnalyzerType,
     get_queryset=visible_model_queryset,
 )
 
@@ -551,17 +542,10 @@ class GremlinEngineType_WRITE(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_GremlinEngineType_WRITE(info, pk):
-    return BaseService.get_or_none(
-        GremlinEngine, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "GremlinEngineType_WRITE",
     GremlinEngineType_WRITE,
     model=GremlinEngine,
-    get_node=_get_node_GremlinEngineType_WRITE,
     get_queryset=visible_model_queryset,
 )
 
@@ -605,7 +589,7 @@ def _resolve_ExtractType_full_document_list(root, info):
     # Bulk visibility filter (no per-document N+1); superusers are computed
     # like a normal user (scoped admin access, 2026-05) — no all-documents
     # branch. Routed through the service per CLAUDE.md rule 7.
-    return list(ExtractService.get_visible_documents(root, info.context.user))
+    return as_page(ExtractService.get_visible_documents(root, info.context.user))
 
 
 def _resolve_ExtractType_document_count(root, info):
@@ -613,30 +597,18 @@ def _resolve_ExtractType_document_count(root, info):
 
     Port of ExtractType.resolve_document_count
     """
-    # Mirrors the per-document permission filter applied by
-    # ``resolve_full_document_list`` so the count never exceeds the list
-    # length the same viewer would observe (effective permission is
-    # ``MIN(document, corpus)`` per CLAUDE.md). Reads from the prefetch
-    # populated by ``ExtractService.get_visible_extracts`` to avoid
-    # the per-extract SQL N+1; the in-Python permission loop is still
-    # ``O(n_docs)`` per row — acceptable while extracts stay small.
-    # ``_prefetched_objects_cache`` is a Django private API; the
-    # ``count()``/``all()`` fallback keeps the resolver correct if the
-    # prefetch is missing.
-    from opencontractserver.types.enums import PermissionTypes
+    from opencontractserver.documents.models import Document
+    from opencontractserver.extracts.models import Extract
 
-    # Scoped admin access (2026-05): superusers are computed like a normal
-    # user — they count only the documents in this extract they can READ,
-    # via the same per-doc filter below (no blanket all-documents branch).
-    cache = getattr(root, "_prefetched_objects_cache", {})
-    documents = cache["documents"] if "documents" in cache else root.documents.all()
-    return sum(
-        1
-        for doc in documents
-        if BaseService.user_has(
-            doc, info.context.user, PermissionTypes.READ, request=info.context
+    # As many as ``resolve_full_document_list`` shows, for all extracts of a page.
+    def count(extracts):
+        links = Extract.documents.through.objects.filter(
+            extract__in=extracts,
+            document__in=BaseService.filter_visible(Document, info.context.user),
         )
-    )
+        return Counter(links.values_list("extract_id", flat=True))
+
+    return answer_for_page(root, info, "document count", count) or 0
 
 
 def _resolve_ExtractType_datacell_count(root, info):
@@ -1543,20 +1515,10 @@ class FieldsetType(Node):
         return _resolve_FieldsetType_column_count(self, info, **kwargs)
 
 
-def _get_node_FieldsetType(info, pk):
-    """Resolve a single FieldsetType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        Fieldset, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "FieldsetType",
     FieldsetType,
     model=Fieldset,
-    get_node=_get_node_FieldsetType,
     get_queryset=visible_model_queryset,
 )
 
@@ -1698,18 +1660,10 @@ class ColumnType(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_ColumnType(info, pk):
-    """Resolve a single ColumnType through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(Column, pk, info.context.user, request=info.context)
-
-
 register_type(
     "ColumnType",
     ColumnType,
     model=Column,
-    get_node=_get_node_ColumnType,
     get_queryset=visible_model_queryset,
 )
 
@@ -1975,23 +1929,11 @@ class DatacellType(Node):
         return _resolve_DatacellType_full_source_list(self, info, **kwargs)
 
 
-def _get_node_DatacellType(info, pk):
-    """Resolve a single DatacellType through its visibility policy."""
-    if pk is None:
-        return None
-    return (
-        datacell_details(Datacell.objects.all(), info.context.user)
-        .filter(pk=pk)
-        .first()
-    )
-
-
 register_type(
     "DatacellType",
     DatacellType,
     model=Datacell,
-    get_node=_get_node_DatacellType,
-    get_queryset=lambda rows, info: datacell_details(rows, info.context.user),
+    get_queryset=visible_model_queryset,
 )
 
 
@@ -2828,20 +2770,10 @@ class GremlinEngineType_READ(Node):
     object_shared_with = core_permissions.object_shared_with_field()
 
 
-def _get_node_GremlinEngineType_READ(info, pk):
-    """Resolve a single GremlinEngineType_READ through its visibility policy."""
-    if pk is None:
-        return None
-    return BaseService.get_or_none(
-        GremlinEngine, pk, info.context.user, request=info.context
-    )
-
-
 register_type(
     "GremlinEngineType_READ",
     GremlinEngineType_READ,
     model=GremlinEngine,
-    get_node=_get_node_GremlinEngineType_READ,
     get_queryset=visible_model_queryset,
 )
 

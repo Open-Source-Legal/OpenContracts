@@ -49,7 +49,6 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services import get_for_user_or_none
 from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.shared.services.authorization.sources import (
     editable_fieldsets,
@@ -91,7 +90,7 @@ def _get_metadata_column_with_corpus(
     """
     pk = from_global_id(column_id)[1]
     column = (
-        BaseService.filter_visible(Column, user, request=request)
+        BaseService.filter_visible(Column, user)
         .select_related("fieldset__corpus")
         .filter(pk=pk)
         .first()
@@ -1242,7 +1241,7 @@ def _mutate_UpdateExtractMutation(
                 message="Corpus not found or you don't have permission to use it.",
                 obj=None,
             )
-        corpus = get_for_user_or_none(Corpus, corpus_pk, user)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return payload_cls(
                 ok=False,

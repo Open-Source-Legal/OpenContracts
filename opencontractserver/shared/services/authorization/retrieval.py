@@ -50,9 +50,7 @@ def source_documents(user, *, corpus_id=None, document_id=None, history=False):
         # Trash and supersession change paths independently of Document.is_current.
         # A standalone document has no path history at all.
         paths = DocumentPath.objects.filter(document_id=OuterRef("pk"))
-        documents = documents.filter(
-            ~Exists(paths) | Exists(paths.filter(is_current=True, is_deleted=False))
-        )
+        documents = documents.filter(~Exists(paths) | Exists(paths.live()))
     return documents
 
 

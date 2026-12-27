@@ -819,7 +819,6 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
     @login_required
     def mutate(root, info, document_id) -> RetryDocumentProcessing:
         from opencontractserver.documents.models import DocumentProcessingStatus
-        from opencontractserver.shared.services import get_for_user_or_none
         from opencontractserver.tasks.doc_tasks import retry_document_processing
         from opencontractserver.types.enums import PermissionTypes
 
@@ -827,11 +826,11 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
             # Decode global ID
             doc_pk = from_global_id(document_id)[1]
 
-            # Fetch the document with IDOR protection — get_for_user_or_none
+            # Fetch the document with IDOR protection — get_or_none
             # collapses 'document doesn't exist' and 'caller can't READ it'
             # into the same None return so the response can't be used to
             # enumerate document existence.
-            document = get_for_user_or_none(Document, doc_pk, info.context.user)
+            document = BaseService.get_or_none(Document, doc_pk, info.context.user)
             if document is None:
                 return RetryDocumentProcessing(
                     ok=False, message="Document not found", document=None

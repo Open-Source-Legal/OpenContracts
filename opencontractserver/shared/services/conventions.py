@@ -1,4 +1,4 @@
-"""Shared return-type conventions and IDOR-safe lookup for the service layer.
+"""The return type that the services share.
 
 Every service in ``opencontractserver/*/services/`` returns results through
 ``ServiceResult`` (write operations) or permission-filtered querysets /
@@ -67,41 +67,3 @@ class ServiceResult(Generic[T]):
         """Yield ``(value, error)`` for backward-compatible tuple unpacking."""
         yield self.value
         yield self.error
-
-
-def get_for_user_or_none(
-    model: Any,
-    pk: Any,
-    user: Any,
-    permission: Any = None,
-    *,
-    request: Any = None,
-) -> Any | None:
-    """IDOR-safe single-object lookup.
-
-    Returns the instance only when it exists AND ``user`` holds
-    ``permission`` on it. Returns ``None`` for every other case —
-    not-found, permission-denied, or a malformed ``pk`` — so callers
-    cannot distinguish "does not exist" from "exists but forbidden"
-    (the IDOR-prevention contract from CLAUDE.md).
-
-    The model's manager MUST implement ``user_can`` — i.e. it extends
-    ``BaseVisibilityManager`` / ``UserCanMixin`` or is built from
-    ``PermissionedTreeQuerySet``. Models with a plain manager (e.g.
-    ``Notification``, which uses a simple ownership model) are not
-    supported here; gate those with their own ownership filter.
-
-    Args:
-        model: The Django model class to look up.
-        pk: Primary key of the desired row.
-        user: Requesting user (``User``, ``AnonymousUser``, id, or None).
-        permission: Required ``PermissionTypes`` — defaults to ``READ``.
-        request: Optional request object, threaded into ``user_can`` so
-            the request-scoped permission cache is shared.
-
-    Returns:
-        The instance, or ``None``.
-    """
-    from .authorization import lookup
-
-    return lookup(model.objects, pk, user, permission, request=request)

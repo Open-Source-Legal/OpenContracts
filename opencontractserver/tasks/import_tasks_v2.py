@@ -973,10 +973,8 @@ def _canonical_identity_target_path(
 
     matches = list(
         DocumentPath.objects.select_related("document", "folder")
-        .filter(
+        .live(
             corpus=corpus,
-            is_current=True,
-            is_deleted=False,
             document__custom_meta__canonical_key=canonical_key.strip(),
         )
         .order_by("pk")[:2]
@@ -1705,9 +1703,7 @@ def _reconstruct_document_paths(
     folder_path_map = _build_folder_path_lookup(folders_data, folder_export_id_to_obj)
 
     # Pre-build a document -> DocumentPath lookup to avoid N queries in the loop
-    live_paths = DocumentPath.objects.filter(
-        corpus=corpus_obj, is_current=True, is_deleted=False
-    )
+    live_paths = DocumentPath.objects.live(corpus=corpus_obj)
     path_by_doc_id = {
         p.document_id: p
         for p in live_paths.filter(document__in=doc_hash_to_corpus_doc.values())

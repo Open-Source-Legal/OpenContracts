@@ -18,7 +18,7 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 
 from typing import TYPE_CHECKING, Any, Optional
 
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 
 from opencontractserver.shared.services import BaseService
 
@@ -55,28 +55,14 @@ class BadgeService(BaseService):
             QuerySet of UserBadge objects visible to the requesting user
         """
         from opencontractserver.badges.models import UserBadge
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.shared.services.authorization.standard import (
-            readable_rows,
-        )
         from opencontractserver.users.services import UserService
 
-        # Superusers are computed like any other user (scoped admin access,
-        # 2026-05): badge awards (UserBadge) are user data and follow normal
-        # profile-privacy + corpus visibility for admins too.
-        # Get visible users based on profile privacy
-        visible_users = UserService.get_visible_users(
-            requesting_user, corpus_id=corpus_id, request=request
-        )
-
-        # Filter to badges of visible users
-        qs = UserBadge.objects.filter(user__in=visible_users)
-
-        # A corpus badge needs that corpus, for the award and for the badge.
-        corpuses = readable_rows(Corpus, requesting_user)
-        for scope in ("corpus", "badge__corpus"):
+        qs = cls.filter_visible(UserBadge, requesting_user)
+        if corpus_id:
             qs = qs.filter(
-                Q(**{f"{scope}__isnull": True}) | Q(**{f"{scope}__in": corpuses})
+                user__in=UserService.get_visible_users(
+                    requesting_user, corpus_id=corpus_id, request=request
+                )
             )
 
         # Filter to specific user if requested

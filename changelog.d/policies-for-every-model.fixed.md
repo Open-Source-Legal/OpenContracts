@@ -1,0 +1,1 @@
+- **The history of a summary is read like the summary.** `DocumentType.summaryRevisions` came back empty for people who read the document through its corpus, although `summaryContent` showed them the text.

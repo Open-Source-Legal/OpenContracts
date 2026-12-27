@@ -39,21 +39,16 @@ logger = logging.getLogger(__name__)
 def _apply_document_prefetches(
     queryset: QuerySet,
     user: Any,
-    lightweight: bool = False,
     with_doc_label_annotations: bool = False,
     corpus_id: int | str | None = None,
 ) -> QuerySet:
-    """Apply Document-specific select_related/prefetch_related optimizations.
+    """Load with documents what nearly every use of them reads.
 
-    Shared by ``BaseVisibilityManager`` and ``DocumentManager``. ``lightweight``
-    skips heavy fan-outs (full doc_annotations, rows, relationships, notes) but
-    keeps cheap JOINs and user-scoped object-permission prefetches — fields
-    like ``myPermissions`` are commonly requested even on list views.
-    Permission prefetches land on each instance under user-id-suffixed attrs
-    (see ``shared/prefetch_attrs.py``); consumed by ``user_can`` and
-    ``resolve_my_permissions``. ``with_doc_label_annotations`` opts in to a
-    focused prefetch of ``DOC_TYPE_LABEL`` annotations for list-view badges
-    (only honoured in lightweight mode).
+    That is a few joins and the user's own grants, which land on each instance
+    (``shared/prefetch_attrs.py``) for ``user_can`` and ``myPermissions``. Whoever
+    lists annotations, relationships or notes with the documents loads them there.
+    ``with_doc_label_annotations`` adds the ``DOC_TYPE_LABEL`` annotations, the
+    badges of a document list.
     """
     queryset = queryset.select_related("creator", "user_lock", "parent")
 
@@ -63,34 +58,18 @@ def _apply_document_prefetches(
         queryset = queryset.prefetch_related(*permission_prefetches(Document, user))
         queryset = track_permission_prefetches(queryset, user.id)
 
-    if not lightweight or with_doc_label_annotations:
+    if with_doc_label_annotations:
         from opencontractserver.annotations.models import DOC_TYPE_LABEL, Annotation
 
-        annotations = Annotation.objects.visible_to_user(user)
+        annotations = Annotation.objects.visible_to_user(user).filter(
+            annotation_label__label_type=DOC_TYPE_LABEL
+        )
         if corpus_id is not None:
             annotations = annotations.filter(corpus_id=corpus_id)
-
-    if not lightweight:
         queryset = queryset.prefetch_related(
             Prefetch(
                 "doc_annotations",
-                queryset=annotations.select_related(
-                    "annotation_label", "corpus", "analysis", "creator"
-                ),
-                to_attr="_prefetched_doc_annotations",
-            ),
-            "rows",
-            "source_relationships",
-            "target_relationships",
-            "notes",
-        )
-    elif with_doc_label_annotations:
-        queryset = queryset.prefetch_related(
-            Prefetch(
-                "doc_annotations",
-                queryset=annotations.filter(
-                    annotation_label__label_type=DOC_TYPE_LABEL
-                ).select_related("annotation_label", "corpus"),
+                queryset=annotations.select_related("annotation_label", "corpus"),
                 to_attr="_prefetched_doc_annotations",
             )
         )
@@ -115,15 +94,14 @@ class BaseVisibilityManager(UserCanMixin, Manager[_ModelT, QuerySet[Any, Any]]):
     def visible_to_user(
         self,
         user: Any = None,
-        lightweight: bool = False,
         with_doc_label_annotations: bool = False,
     ) -> QuerySet:
         """
         The rows ``user`` may read. ``None`` is a visitor.
 
-        ``lightweight`` and ``with_doc_label_annotations`` choose what to load
-        along with documents (see ``DocumentManager``). Other models accept and
-        ignore them, so that callers need not know which model they have.
+        ``with_doc_label_annotations`` chooses what to load along with documents
+        (see ``DocumentManager``). Other models accept and ignore it, so that callers
+        need not know which model they have.
         """
         from opencontractserver.shared.services.authorization.policies import visible
 
@@ -194,7 +172,6 @@ class DocumentManager(BaseVisibilityManager):
     def visible_to_user(
         self,
         user: Any | None = None,
-        lightweight: bool = False,
         with_doc_label_annotations: bool = False,
         *,
         corpus_id: int | str | None = None,
@@ -222,7 +199,6 @@ class DocumentManager(BaseVisibilityManager):
         return _apply_document_prefetches(
             queryset,
             user,
-            lightweight,
             with_doc_label_annotations=with_doc_label_annotations,
             corpus_id=corpus_id,
         )

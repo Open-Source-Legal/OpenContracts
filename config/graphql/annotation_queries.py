@@ -697,7 +697,7 @@ def _resolve_Query_annotations(
         # exact totalCount (scoped paths above keep live counts) — see
         # ``CachedCountQuerySetMixin`` / issue #1908.
         queryset = BaseService.filter_visible(
-            Annotation, info.context.user, request=info.context
+            Annotation, info.context.user
         ).with_cached_count()
 
     queryset = queryset.select_related(
@@ -933,9 +933,7 @@ def _resolve_Query_bulk_doc_relationships_in_corpus(root, info, corpus_id, docum
     Port of AnnotationQueryMixin.resolve_bulk_doc_relationships_in_corpus
     """
     # Get the base queryset using visible_to_user
-    queryset = BaseService.filter_visible(
-        Relationship, info.context.user, request=info.context
-    )
+    queryset = BaseService.filter_visible(Relationship, info.context.user)
 
     doc_django_pk = from_global_id(document_id)[1]
     corpus_django_pk = from_global_id(corpus_id)[1]
@@ -988,9 +986,9 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
     corpus_django_pk = from_global_id(corpus_id)[1]
 
     # Get the base queryset using visible_to_user
-    queryset = BaseService.filter_visible(
-        Annotation, info.context.user, request=info.context
-    ).order_by("page")
+    queryset = BaseService.filter_visible(Annotation, info.context.user).order_by(
+        "page"
+    )
 
     # Now build query to stuff they want to see (filter to annotations in this corpus or with NO corpus FK, which
     # travel with document.
@@ -1092,9 +1090,7 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
         return None
 
     # Get the base queryset using visible_to_user
-    queryset = BaseService.filter_visible(
-        Annotation, info.context.user, request=info.context
-    )
+    queryset = BaseService.filter_visible(Annotation, info.context.user)
 
     # Apply select_related EARLY to the base queryset
     queryset = queryset.select_related(
@@ -1290,9 +1286,7 @@ def _resolve_Query_relationships(root, info, **kwargs):
 
     Port of AnnotationQueryMixin.resolve_relationships
     """
-    queryset = BaseService.filter_visible(
-        Relationship, info.context.user, request=info.context
-    )
+    queryset = BaseService.filter_visible(Relationship, info.context.user)
     queryset = queryset.select_related(
         "relationship_label",
         "corpus",
@@ -1374,9 +1368,7 @@ def _resolve_Query_annotation_labels(root, info, **kwargs):
 
     Port of AnnotationQueryMixin.resolve_annotation_labels
     """
-    return BaseService.filter_visible(
-        AnnotationLabel, info.context.user, request=info.context
-    )
+    return BaseService.filter_visible(AnnotationLabel, info.context.user)
 
 
 def q_annotation_labels(
@@ -1470,7 +1462,7 @@ def _resolve_Query_labelsets(root, info, **kwargs):
 
     Port of AnnotationQueryMixin.resolve_labelsets
     """
-    return BaseService.filter_visible(LabelSet, info.context.user, request=info.context)
+    return BaseService.filter_visible(LabelSet, info.context.user)
 
 
 def q_labelsets(
@@ -1558,7 +1550,7 @@ def _resolve_Query_default_labelset(root, info, **kwargs):
     Port of AnnotationQueryMixin.resolve_default_labelset
     """
     return (
-        BaseService.filter_visible(LabelSet, info.context.user, request=info.context)
+        BaseService.filter_visible(LabelSet, info.context.user)
         .filter(is_default=True)
         .first()
     )
@@ -1580,7 +1572,7 @@ def _resolve_Query_notes(root, info, **kwargs):
     Port of AnnotationQueryMixin.resolve_notes
     """
     # Base filtering for user permissions
-    queryset = BaseService.filter_visible(Note, info.context.user, request=info.context)
+    queryset = BaseService.filter_visible(Note, info.context.user)
 
     # Filter by title
     title_contains = kwargs.get("title_contains")

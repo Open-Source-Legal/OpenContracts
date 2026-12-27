@@ -34,7 +34,7 @@ PR discussion) — these branches are unreachable through the GraphQL
 client with the current dependency pin, not just untested. The typed
 ``except Conversation.DoesNotExist:`` / ``except ChatMessage.DoesNotExist:``
 handlers that sit directly above a generic catch-all are unreachable for
-the same reason: ``get_for_user_or_none`` already swallows
+the same reason: ``get_or_none`` already swallows
 ``DoesNotExist`` and returns ``None`` before a typed exception could ever
 propagate out of the ``try`` block.
 """

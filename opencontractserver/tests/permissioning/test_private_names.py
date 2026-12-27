@@ -275,6 +275,41 @@ class PrivateCorpusNameTests(NamesTestCase):
                 url = reference.source_annotation.link_url
                 self.assertEqual(authority.slug in (url or ""), creator == self.owner)
 
+    def test_links_to_public_law_outlive_the_account_of_the_owner(self):
+        """Whoever goes on working in the corpus loses the others only."""
+        grant(self.colleague, self.corpus, [P.CRUD])
+        reference, authority = self.cite_and_link()
+        User.objects.filter(pk=self.owner.pk).update(is_active=False)
+        for public in (True, False):
+            Corpus.objects.filter(pk=authority.pk).update(is_public=public)
+            Document.objects.filter(path_records__corpus=authority).update(
+                is_public=public
+            )
+            with self.subTest(public=public):
+                EnrichmentService().link_external_references(
+                    corpus_id=self.corpus.pk, creator_id=self.colleague.pk
+                )
+                linked = CorpusReference.objects.get(pk=reference.pk)
+                self.assertEqual(linked.target_corpus_id == authority.pk, public)
+                self.assertEqual(bool(linked.source_annotation.link_url), public)
+
+    def test_new_public_law_reaches_the_corpus_of_a_deactivated_account(self):
+        """The sweep after an import has nobody else to link the corpus for."""
+        reference = self.cite()
+        User.objects.filter(pk=self.owner.pk).update(is_active=False)
+        authority = self.authority(self.colleague)
+        for public in (False, True):
+            Corpus.objects.filter(pk=authority.pk).update(is_public=public)
+            Document.objects.filter(path_records__corpus=authority).update(
+                is_public=public
+            )
+            with self.subTest(public=public):
+                swept = EnrichmentService().relink_corpora_for_keys(["dgcl:122"])
+                self.assertEqual(swept["corpora_checked"], 1)
+                self.assertEqual(swept["corpora_failed"], 0)
+                linked = CorpusReference.objects.get(pk=reference.pk)
+                self.assertEqual(linked.target_corpus_id == authority.pk, public)
+
     def test_a_public_text_in_a_private_corpus_is_not_linked(self):
         """The link would name the corpus."""
         reference = self.cite()

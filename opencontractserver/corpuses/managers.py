@@ -128,6 +128,5 @@ class CorpusActionExecutionManager(BaseVisibilityManager):
         def visible_to_user(
             self,
             user: Any = None,
-            lightweight: bool = False,
             with_doc_label_annotations: bool = False,
         ) -> CorpusActionExecutionQuerySet: ...

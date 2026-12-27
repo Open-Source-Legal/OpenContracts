@@ -1,7 +1,6 @@
 """Unit tests for the Phase 1 service-layer foundation.
 
-Covers ``ServiceResult`` (no DB), ``get_for_user_or_none`` (DB), and
-``BaseService`` (DB). See
+Covers ``ServiceResult`` (no DB) and ``BaseService`` (DB). See
 docs/refactor_plans/2026-05-19-service-layer-phase1-foundation-plan.md.
 """
 
@@ -12,10 +11,7 @@ from django.test import SimpleTestCase, TestCase
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.base import BaseService
-from opencontractserver.shared.services.conventions import (
-    ServiceResult,
-    get_for_user_or_none,
-)
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import UserExport
 
@@ -55,8 +51,8 @@ class TestServiceResult(SimpleTestCase):
         self.assertEqual(error, "nope")
 
 
-class TestGetForUserOrNone(TestCase):
-    """SCENARIO: get_for_user_or_none is the IDOR-safe single-object lookup.
+class TestGetOrNone(TestCase):
+    """SCENARIO: get_or_none is the IDOR-safe single-object lookup.
 
     BUSINESS RULE: it returns the instance only when it exists AND the user
     holds the requested permission. Every other case — not-found,
@@ -76,40 +72,40 @@ class TestGetForUserOrNone(TestCase):
         )
 
     def test_owner_gets_instance(self):
-        result = get_for_user_or_none(Corpus, self.corpus.pk, self.owner)
+        result = BaseService.get_or_none(Corpus, self.corpus.pk, self.owner)
         self.assertEqual(result, self.corpus)
 
     def test_other_user_gets_none(self):
-        result = get_for_user_or_none(Corpus, self.corpus.pk, self.other)
+        result = BaseService.get_or_none(Corpus, self.corpus.pk, self.other)
         self.assertIsNone(result)
 
     def test_nonexistent_pk_gets_none(self):
-        result = get_for_user_or_none(Corpus, 999999999, self.owner)
+        result = BaseService.get_or_none(Corpus, 999999999, self.owner)
         self.assertIsNone(result)
 
     def test_malformed_pk_gets_none(self):
-        result = get_for_user_or_none(Corpus, "not-a-pk", self.owner)
+        result = BaseService.get_or_none(Corpus, "not-a-pk", self.owner)
         self.assertIsNone(result)
 
     def test_overflow_pk_gets_none(self):
         # A pk far larger than the IntegerField column can hold raises
         # OverflowError on .get(); it must be treated as not-found.
-        result = get_for_user_or_none(Corpus, 99999999999999999999999999, self.owner)
+        result = BaseService.get_or_none(Corpus, 99999999999999999999999999, self.owner)
         self.assertIsNone(result)
 
     def test_anonymous_user_gets_none_for_private_corpus(self):
         from django.contrib.auth.models import AnonymousUser
 
-        result = get_for_user_or_none(Corpus, self.corpus.pk, AnonymousUser())
+        result = BaseService.get_or_none(Corpus, self.corpus.pk, AnonymousUser())
         self.assertIsNone(result)
 
     def test_none_user_gets_none_for_private_corpus(self):
-        result = get_for_user_or_none(Corpus, self.corpus.pk, None)
+        result = BaseService.get_or_none(Corpus, self.corpus.pk, None)
         self.assertIsNone(result)
 
     def test_permission_argument_is_honored(self):
         # Owner has full CRUD on their own corpus, so UPDATE also resolves.
-        result = get_for_user_or_none(
+        result = BaseService.get_or_none(
             Corpus, self.corpus.pk, self.owner, PermissionTypes.UPDATE
         )
         self.assertEqual(result, self.corpus)
@@ -367,10 +363,6 @@ class TestServicesPackageExports(SimpleTestCase):
         from opencontractserver.shared.services import (
             ServiceResult as ExportedServiceResult,
         )
-        from opencontractserver.shared.services import (
-            get_for_user_or_none as exported_lookup,
-        )
 
         self.assertIs(ExportedBaseService, BaseService)
         self.assertIs(ExportedServiceResult, ServiceResult)
-        self.assertTrue(callable(exported_lookup))

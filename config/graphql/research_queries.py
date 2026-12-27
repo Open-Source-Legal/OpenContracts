@@ -74,9 +74,9 @@ def _resolve_Query_research_reports(root, info, **kwargs):
 
     Port of ResearchQueryMixin.resolve_research_reports
     """
-    qs = BaseService.filter_visible(
-        ResearchReport, info.context.user, request=info.context
-    ).select_related("corpus", "creator", "conversation")
+    qs = BaseService.filter_visible(ResearchReport, info.context.user).select_related(
+        "corpus", "creator", "conversation"
+    )
     corpus_id = kwargs.get("corpus_id")
     if corpus_id:
         corpus_pk = _decode_global_pk(corpus_id)
@@ -145,9 +145,7 @@ def _resolve_Query_research_report_by_slug(root, info, slug, **kwargs):
     Port of ResearchQueryMixin.resolve_research_report_by_slug
     """
     return (
-        BaseService.filter_visible(
-            ResearchReport, info.context.user, request=info.context
-        )
+        BaseService.filter_visible(ResearchReport, info.context.user)
         .filter(slug=slug)
         .first()
     )

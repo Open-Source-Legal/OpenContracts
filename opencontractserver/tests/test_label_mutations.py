@@ -232,7 +232,7 @@ class RemoveLabelsFromLabelsetMutationTestCase(TestCase):
 
         Phase D (#1658) rule: READ is a precondition for UPDATE. The
         mutation now routes the LabelSet lookup through
-        ``get_for_user_or_none`` (READ filter) before checking UPDATE,
+        ``get_or_none`` (READ filter) before checking UPDATE,
         so a collaborator granted UPDATE without READ no longer qualifies.
         """
 

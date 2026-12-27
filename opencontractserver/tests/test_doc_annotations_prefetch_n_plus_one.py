@@ -15,23 +15,18 @@ connection-shape was the wrong shape.
 Fix: a flat list field ``DocumentType.docTypeLabels`` consumes the focused
 ``_prefetched_doc_annotations`` prefetch directly — no ``DjangoFilterConnectionField``,
 no per-doc ``COUNT(*)``, no per-doc ``SELECT``. The connection-shaped
-``docAnnotations`` field is kept correct (still applies the focused prefetch
-when requested) for any external caller that legitimately needs cursor
-pagination over a document's annotations.
+``docAnnotations`` field is kept correct for any external caller that
+legitimately needs cursor pagination over a document's annotations.
 
-These tests pin five independent invariants — each catches a different
+These tests pin four independent invariants — each catches a different
 regression vector:
 
-1. ``SUPPORTED_FILTER_KEYS`` covers every declared ``AnnotationFilter`` filter
-   (any unclassified filter would silently force ``resolve_doc_annotations_optimized``
-   into the escape-hatch path that bypasses the prefetch — invisible to the
-   user but slow).
-2. ``docTypeLabels`` SQL count does NOT scale with the document count.
-3. The per-document recursive CTE on ``corpuses_corpus`` does NOT scale with
+1. ``docTypeLabels`` SQL count does NOT scale with the document count.
+2. The per-document recursive CTE on ``corpuses_corpus`` does NOT scale with
    the document count (the ``CorpusType.get_node`` request cache).
-4. The django-guardian anonymous-user lookup fires at most once per request
+3. The django-guardian anonymous-user lookup fires at most once per request
    (``config.graphql.core.permissions.get_anonymous_user_id``).
-5. ``get_anonymous_user_id`` is idempotent after the first call.
+4. ``get_anonymous_user_id`` is idempotent after the first call.
 
 If any of these breaks independently, the corresponding speedup quietly
 disappears — there's no functional symptom, only a slower query. Each test
@@ -48,11 +43,6 @@ from django.test.utils import CaptureQueriesContext
 
 from config.graphql.core.permissions import get_anonymous_user_id
 from config.graphql.core.relay import resolve_visible_fk
-from config.graphql.custom_resolvers import (
-    SUPPORTED_FILTER_KEYS,
-    UNSUPPORTED_FILTER_KEYS,
-)
-from config.graphql.filters import AnnotationFilter
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.annotations.models import (
@@ -134,36 +124,6 @@ class DocTypeLabelsBadgeNPlusOneTests(BaseFixtureTestCase):
         with CaptureQueriesContext(connection) as ctx:
             result = self._execute_badge_query(first=first)
         return result, list(ctx.captured_queries)
-
-    # ------------------------------------------------------------------ #
-    # SUPPORTED_FILTER_KEYS drift detection
-    # ------------------------------------------------------------------ #
-
-    def test_supported_filter_keys_match_annotation_filter(self) -> None:
-        """Every ``AnnotationFilter`` declared filter is classified.
-
-        ``DjangoFilterConnectionField`` passes filter kwargs to the resolver
-        using ``AnnotationFilter.base_filters`` keys (snake-case Django
-        lookups). If a new filter is added to ``AnnotationFilter`` without
-        being added to ``SUPPORTED_FILTER_KEYS`` *or*
-        ``UNSUPPORTED_FILTER_KEYS``, every request that supplies it will
-        silently land in the ``extra``-key escape hatch and re-introduce the
-        N+1 — this test fails first.
-        """
-        declared = set(AnnotationFilter.base_filters.keys())
-        classified = SUPPORTED_FILTER_KEYS | UNSUPPORTED_FILTER_KEYS
-        unclassified = declared - classified
-        self.assertEqual(
-            unclassified,
-            set(),
-            msg=(
-                "AnnotationFilter declares filters not classified in "
-                "SUPPORTED_FILTER_KEYS / UNSUPPORTED_FILTER_KEYS: "
-                f"{sorted(unclassified)}. Add them to whichever of "
-                "config/graphql/custom_resolvers.py's two sets matches the "
-                "behaviour you want."
-            ),
-        )
 
     # ------------------------------------------------------------------ #
     # docTypeLabels constant query count

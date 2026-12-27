@@ -52,9 +52,9 @@ def _resolve_Query_corpus_by_slugs(root, info, user_slug: str, corpus_slug: str)
         owner = User.objects.get(slug=user_slug)
     except User.DoesNotExist:
         return None
-    qs = BaseService.filter_visible(
-        Corpus, info.context.user, request=info.context
-    ).filter(creator=owner, slug=corpus_slug)
+    qs = BaseService.filter_visible(Corpus, info.context.user).filter(
+        creator=owner, slug=corpus_slug
+    )
 
     # Add count annotations for efficient documentCount/annotationCount
     # resolution without N+1 queries. Coalesce ensures 0 instead of NULL.

@@ -6,7 +6,6 @@ migrations then run on them, in the order ``migrate`` would choose.
 """
 
 from io import StringIO
-from types import SimpleNamespace
 
 from django.contrib.auth.models import Group, Permission
 from django.core.management import call_command
@@ -16,13 +15,10 @@ from django.test import TestCase, override_settings
 from walls.models import AuditEvent, GroupObjectPermission, UserObjectPermission
 from walls.shortcuts import assign_perm
 
-from config.graphql.schema import schema
-from config.graphql.testing import Client
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus, CorpusUserObjectPermission
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
-from opencontractserver.utils.ids import to_global_id
 
 COPY = ("walls", "0002_import_guardian_permissions")
 FINISH = ("corpuses", "0064_finish_guardian_upgrade")
@@ -125,14 +121,6 @@ class GuardianUpgradeTests(GuardianUpgradeTestCase):
         guardian_grant(self.former, "read_annotationlabel", self.label.pk)
         guardian_grant(self.staff, "read_annotationlabel", self.label.pk)
 
-    def my_permissions(self, user):
-        result = Client(schema, context_value=SimpleNamespace(user=user)).execute(
-            "query($id: ID!) { corpus(id: $id) { myPermissions } }",
-            variable_values={"id": to_global_id("CorpusType", self.corpus.pk)},
-        )
-        self.assertNotIn("errors", result)
-        return result["data"]["corpus"]["myPermissions"]
-
     def corpus_grants(self, *corpuses):
         return CorpusUserObjectPermission.objects.filter(
             content_object__in=corpuses
@@ -174,10 +162,13 @@ class GuardianUpgradeTests(GuardianUpgradeTestCase):
             cursor.execute("SELECT DISTINCT user_id FROM guardian_userobjectpermission")
             self.assertEqual(cursor.fetchall(), [(self.owner.pk,)])
 
-    def test_owner_sees_the_permission_that_was_filed_in_the_wrong_table(self):
-        self.assertNotIn("permission_corpus", self.my_permissions(self.owner))
+    def test_owner_gets_the_grant_that_was_filed_in_the_wrong_table(self):
+        self.assertEqual(list(self.corpus_grants(self.corpus)), [])
         self.upgrade()
-        self.assertIn("permission_corpus", self.my_permissions(self.owner))
+        self.assertEqual(
+            list(self.corpus_grants(self.corpus)),
+            [(self.corpus.pk, self.owner.pk, "permission_corpus")],
+        )
 
     def test_owner_grant_survives_cleanup_before_upgrade(self):
         other = Corpus.objects.create(title="Other", creator=self.owner)

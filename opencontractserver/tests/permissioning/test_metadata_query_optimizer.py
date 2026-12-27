@@ -1051,33 +1051,3 @@ class MetadataServiceDefensiveCodeTestCase(TestCase):
                 self.user, self.doc.id, 99999
             )
             self.assertIsNone(status)
-
-    def test_readable_document_ids_bulk_missing_permission(self):
-        """
-        Test defensive code path when read_document permission doesn't exist.
-
-        This is an edge case that could occur if migrations haven't been run.
-        """
-        from unittest.mock import MagicMock, patch
-
-        from opencontractserver.documents.models import Document
-
-        # Create corpus for testing
-        corpus = Corpus.objects.create(title="Test Corpus", creator=self.user)
-        set_permissions_for_obj_to_user(self.user, corpus, [PermissionTypes.READ])
-
-        # Mock Permission.objects.filter().first() to return None (no permission found)
-        # The Permission is imported locally inside the method from django.contrib.auth.models
-        with patch(
-            "django.contrib.auth.models.Permission.objects"
-        ) as mock_perm_objects:
-            mock_filter = MagicMock()
-            mock_filter.first.return_value = None
-            mock_perm_objects.filter.return_value = mock_filter
-
-            # Call _get_readable_document_ids_bulk directly - should return empty set
-            documents = Document.objects.filter(pk=self.doc.id)
-            result = MetadataService._get_readable_document_ids_bulk(
-                self.user, [self.doc.id], documents
-            )
-            self.assertEqual(result, set())

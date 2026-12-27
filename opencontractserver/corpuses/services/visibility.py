@@ -227,10 +227,8 @@ class CorpusVisibilityService(BaseService):
         """Public documents, with their earlier versions, that no public corpus shows."""
         from opencontractserver.documents.models import Document, DocumentPath
 
-        shown = DocumentPath.objects.filter(
+        shown = DocumentPath.objects.live(
             corpus__is_public=True,
-            is_current=True,
-            is_deleted=False,
             document__version_tree_id=OuterRef("version_tree_id"),
         )
         trees = Document.objects.filter(pk__in=document_ids).values("version_tree_id")

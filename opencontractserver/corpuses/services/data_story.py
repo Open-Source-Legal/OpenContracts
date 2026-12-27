@@ -264,11 +264,7 @@ class CorpusDataStoryService(BaseService):
         # READ gate: the corpus must be visible to the caller (a public corpus is
         # visible to anonymous users). Returns None — the resolver maps that to a
         # null field and the embed self-hides.
-        corpus = (
-            BaseService.filter_visible(Corpus, user, request=request)
-            .filter(id=corpus_pk)
-            .first()
-        )
+        corpus = BaseService.filter_visible(Corpus, user).filter(id=corpus_pk).first()
         if corpus is None:
             return None
 

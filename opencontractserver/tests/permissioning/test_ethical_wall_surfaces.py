@@ -49,7 +49,6 @@ from opencontractserver.corpuses.services import (
     CorpusDocumentService,
     CorpusService,
     DocumentLifecycleService,
-    FolderDocumentService,
 )
 from opencontractserver.document_imports.models import (
     ChunkedUploadKind,
@@ -156,16 +155,6 @@ class CorpusMembershipTests(SurfaceCase):
         self.wall = barriers.screen(
             "Privileged memo", parties=[self.conflicted], objects=[self.document]
         )
-
-    def test_folder_listings(self):
-        def listed(user):
-            ids = FolderDocumentService.get_folder_document_ids(user, self.matter.pk)
-            rows = FolderDocumentService.get_folder_documents(user, self.matter.pk)
-            self.assertEqual(set(rows.values_list("pk", flat=True)), ids)
-            return ids
-
-        self.assertEqual(listed(self.conflicted), {self.sibling.pk})
-        self.assertEqual(listed(self.colleague), self.both)
 
     def test_metadata_grid(self):
         self.assertEqual(self.metadata_documents(self.conflicted), {self.sibling.pk})

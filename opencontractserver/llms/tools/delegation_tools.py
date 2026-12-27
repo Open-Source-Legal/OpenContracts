@@ -88,11 +88,7 @@ def filter_by_scope(
     if document_id is None:  # pragma: no cover - defensive: outer guard above
         return qs.filter(scope=AgentConfiguration.SCOPE_GLOBAL)
     doc_corpus_id = (
-        DocumentPath.objects.filter(
-            document_id=document_id,
-            is_current=True,
-            is_deleted=False,
-        )
+        DocumentPath.objects.live(document_id=document_id)
         .values_list("corpus_id", flat=True)
         .first()
     )

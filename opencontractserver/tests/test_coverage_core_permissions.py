@@ -3,20 +3,11 @@
 The ported ``AnnotatePermissionsForReadMixin`` resolvers
 (``resolve_my_permissions`` / ``resolve_object_shared_with`` /
 ``resolve_is_published``) and the shared ``get_anonymous_user_id`` cache carry
-several defensive branches — cached-failure sentinels, frozen/immutable
-``info.context`` fallbacks, and swallowed-exception logging — that the rest of
+several defensive branches — cached-failure sentinels and frozen/immutable
+``info.context`` fallbacks — that the rest of
 the suite never happens to exercise because production requests always give
 these functions a well-behaved, mutable context. This module targets those
 branches directly.
-
-A pre-existing key-name mismatch (predating the strawberry
-port — same lookup in the graphene mixin): ``resolve_my_permissions`` read
-``model_permissions.get("can_publish_model_type", False)``, but
-``get_permissions_for_user_on_model_in_app`` (the helper that builds
-``model_permissions``) has only ever returned the flag under ``"can_publish"``,
-permanently dead-ending the ``publish_{model_name}`` grant. Fixed alongside
-this test module (see ``config/graphql/core/permissions.py``). The tests below
-cover both the mocked-helper unit path and a real end-to-end grant.
 """
 
 from __future__ import annotations
@@ -67,21 +58,6 @@ class _FrozenCtx:
 
     def __init__(self, user):
         self.user = user
-
-
-class _BoomBoolUser:
-    """A user-like object whose truthiness check itself raises.
-
-    Simulates a broken lazy user proxy (e.g. a lazily-resolved auth backend
-    that fails mid-request) to exercise ``resolve_my_permissions``'s
-    outermost defensive ``except`` — the last-resort guard wrapping the
-    entire permission computation, not just the per-permission id-map lookup.
-    """
-
-    id = -999999
-
-    def __bool__(self) -> bool:
-        raise RuntimeError("simulated user-proxy failure")
 
 
 class GetAnonymousUserIdCoverageTestCase(TestCase):
@@ -227,57 +203,8 @@ class ResolveMyPermissionsCoverageTestCase(TestCase):
         result = resolve_my_permissions(self.corpus, _Info(_Ctx(self.viewer)))
         self.assertIn("read_corpus", result)
 
-    def test_id_map_lookup_failures_for_user_and_group_perms_are_swallowed(self):
-        group = Group.objects.create(name="rmp-idmap-group")
-        self.viewer.groups.add(group)
-        set_permissions_for_obj_to_user(
-            self.viewer, self.corpus, [PermissionTypes.READ]
-        )
-        assign_perm("update_corpus", group, self.corpus)
-
-        with mock.patch(
-            "config.graphql.core.permissions.get_permissions_for_user_on_model_in_app",
-            return_value={
-                "this_user_group_ids": [group.id],
-                # Empty on purpose — mirrors the always-empty map production
-                # actually produces via ``_annotations_for_model``, forcing
-                # the per-permission KeyError this test pins.
-                "this_model_permission_id_map": {},
-                "can_publish": False,
-            },
-        ):
-            result = resolve_my_permissions(self.corpus, _Info(_Ctx(self.viewer)))
-
-        # Neither the user- nor the group-granted permission survives: both
-        # id-map lookups raised KeyError internally and were logged, not
-        # propagated. The corpus itself isn't public, so nothing else adds a
-        # permission either.
-        self.assertEqual(result, [])
-
-    def test_can_publish_flag_from_annotator_sets_publish_permission(self):
-        # Mocked helper, isolating the resolver's own branch from
-        # ``get_permissions_for_user_on_model_in_app``'s actual DB lookups.
-        # See ``test_real_global_publish_permission_sets_publish_permission``
-        # below for the same branch driven by a genuine permission grant.
-        with mock.patch(
-            "config.graphql.core.permissions.get_permissions_for_user_on_model_in_app",
-            return_value={
-                "this_user_group_ids": [],
-                "this_model_permission_id_map": {},
-                "can_publish": True,
-            },
-        ):
-            result = resolve_my_permissions(self.corpus, _Info(_Ctx(self.viewer)))
-        self.assertIn("publish_corpus", result)
-
     def test_real_global_publish_permission_sets_publish_permission(self):
-        # ``get_permissions_for_user_on_model_in_app`` checks
-        # ``user.get_all_permissions()`` (GLOBAL permissions only, no object
-        # passed) for ``"corpuses.publish_corpus"` — a blanket Django
-        # permission grant, not a per-object guardian grant like the rest of
-        # this test module uses. Pins the real (unmocked) helper end-to-end,
-        # confirming the "can_publish"/"can_publish_model_type" key fix
-        # actually closes the gap rather than just satisfying the mock.
+        # A blanket Django permission on the model, not a grant on the corpus.
         permission = Permission.objects.get(
             codename="publish_corpus",
             content_type=ContentType.objects.get_for_model(Corpus),
@@ -285,18 +212,6 @@ class ResolveMyPermissionsCoverageTestCase(TestCase):
         self.viewer.user_permissions.add(permission)
         result = resolve_my_permissions(self.corpus, _Info(_Ctx(self.viewer)))
         self.assertIn("publish_corpus", result)
-
-    def test_annotator_helper_failure_is_logged_and_swallowed(self):
-        with mock.patch(
-            "config.graphql.core.permissions.get_permissions_for_user_on_model_in_app",
-            side_effect=RuntimeError("boom"),
-        ):
-            result = resolve_my_permissions(self.corpus, _Info(_Ctx(self.viewer)))
-        self.assertEqual(result, [])
-
-    def test_outer_exception_from_broken_user_proxy_is_swallowed(self):
-        result = resolve_my_permissions(self.corpus, _Info(_Ctx(_BoomBoolUser())))
-        self.assertEqual(result, [])
 
 
 class ResolveObjectSharedWithCoverageTestCase(TestCase):

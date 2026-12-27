@@ -7,6 +7,7 @@ from django.db import models
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.defaults import jsonfield_default_value
 from opencontractserver.shared.fields import NullableJSONField
+from opencontractserver.shared.Managers import PermissionManager
 from opencontractserver.shared.Models import BaseOCModel
 
 User = get_user_model()
@@ -212,6 +213,8 @@ class UserBadge(models.Model):
         related_name="user_badges",
         help_text="For corpus-specific badges, the context in which it was awarded",
     )
+
+    objects = PermissionManager()
 
     class Meta:
         ordering = ["-awarded_at"]

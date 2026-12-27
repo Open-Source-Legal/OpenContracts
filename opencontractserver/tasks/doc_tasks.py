@@ -469,11 +469,7 @@ def set_doc_lock_state(*args, locked: bool, doc_id: int):
         # live paths at most.
         newest_path_per_corpus: dict = {}
         for row in (
-            DocumentPath.objects.filter(
-                document=document,
-                is_current=True,
-                is_deleted=False,
-            )
+            DocumentPath.objects.live(document=document)
             .order_by("corpus_id", "-created")
             .values("corpus_id", "corpus__creator_id", "creator_id")
         ):
@@ -893,9 +889,7 @@ def ingest_doc(self, user_id: int, doc_id: int) -> dict[str, Any]:
 
     # Look up corpus from DocumentPath (if document is in a corpus)
     # This ensures structural annotations get the corpus context for proper embeddings
-    doc_path = DocumentPath.objects.filter(
-        document_id=doc_id, is_current=True, is_deleted=False
-    ).first()
+    doc_path = DocumentPath.objects.live(document_id=doc_id).first()
     corpus_id = doc_path.corpus_id if doc_path else None
     if corpus_id:
         logger.info(f"[ingest_doc] Document {doc_id} is in corpus {corpus_id}")

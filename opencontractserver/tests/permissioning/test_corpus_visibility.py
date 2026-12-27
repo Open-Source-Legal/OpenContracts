@@ -314,7 +314,7 @@ class TestSetCorpusVisibilityMutation(TestCase):
     def test_invalid_id_format_returns_error(self):
         """Invalid corpus ID format returns the unified IDOR-safe response.
 
-        Phase D (#1658) routes the lookup through ``get_for_user_or_none``,
+        Phase D (#1658) routes the lookup through ``get_or_none``,
         which catches ValueError/TypeError from the ORM on garbage pks and
         returns None — so malformed IDs now surface as the same
         ``ok=False`` / unified message that "doesn't exist" and "no

@@ -426,11 +426,9 @@ def _corpus_ids_owning_caml_doc(doc_id: int) -> list[int]:
     from opencontractserver.documents.models import DocumentPath
 
     return list(
-        DocumentPath.objects.filter(
-            document_id=doc_id,
-            is_current=True,
-            is_deleted=False,
-        ).values_list("corpus_id", flat=True)
+        DocumentPath.objects.live(document_id=doc_id).values_list(
+            "corpus_id", flat=True
+        )
     )
 
 

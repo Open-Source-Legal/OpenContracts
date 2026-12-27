@@ -471,9 +471,7 @@ def _dispatch_relationship_embeddings(document: Document, label_id: int) -> None
     # several corpora share the same preferred embedder.
     seen: set[tuple[str, int]] = set()
     corpus_ids = list(
-        DocumentPath.objects.filter(
-            document=document, is_current=True, is_deleted=False
-        )
+        DocumentPath.objects.live(document=document)
         .values_list("corpus_id", flat=True)
         .distinct()
     )

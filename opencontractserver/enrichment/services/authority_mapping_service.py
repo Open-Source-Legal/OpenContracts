@@ -46,9 +46,7 @@ class AuthorityKeyEquivalenceService(BaseService):
     @classmethod
     def visible(cls, user) -> QuerySet:
         """Superuser-only queryset (empty otherwise) — backs the GraphQL node gate."""
-        if not is_authority_admin(user):
-            return AuthorityKeyEquivalence.objects.none()
-        return AuthorityKeyEquivalence.objects.all()
+        return cls.filter_visible(AuthorityKeyEquivalence, user)
 
     @classmethod
     def stats(cls, user, *, search: str | None = None) -> dict:

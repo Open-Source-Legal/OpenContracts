@@ -44,6 +44,7 @@ from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.services.corpus_reference_service import (
     CorpusReferenceService,
 )
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services.base import BaseService
 
 Endpoint = tuple[str, Any]  # ("doc", pk) | ("key", canonical_key)
@@ -70,11 +71,7 @@ class GovernanceGraphService:
         """
         from opencontractserver.enrichment.authorities import candidate_keys
 
-        corpus = (
-            BaseService.filter_visible(Corpus, user, request=request)
-            .filter(id=corpus_pk)
-            .first()
-        )
+        corpus = BaseService.filter_visible(Corpus, user).filter(id=corpus_pk).first()
         if corpus is None:
             return None
 
@@ -99,11 +96,10 @@ class GovernanceGraphService:
         # pack may be installed into independently owned corpora, so key ->
         # Document resolution must be scoped by current paths and visibility.
         authority_source_rows = list(
-            BaseService.filter_visible(Document, user, request=request)
+            BaseService.filter_visible(Document, user)
             .filter(
+                is_live("path_records__"),
                 path_records__corpus_id=corpus_pk,
-                path_records__is_current=True,
-                path_records__is_deleted=False,
                 custom_meta__canonical_key__isnull=False,
             )
             .values_list("id", "custom_meta")
@@ -139,11 +135,10 @@ class GovernanceGraphService:
             target_key for _source_key, target_key, _rel_type in authority_rel_rows
         }
         visible_target_rows = list(
-            BaseService.filter_visible(Document, user, request=request)
+            BaseService.filter_visible(Document, user)
             .filter(
+                is_live("path_records__"),
                 custom_meta__canonical_key__in=authority_target_keys,
-                path_records__is_current=True,
-                path_records__is_deleted=False,
             )
             .values_list("id", "custom_meta")
             .distinct()
@@ -158,10 +153,8 @@ class GovernanceGraphService:
 
         target_path_corpora: dict[int, set[int]] = defaultdict(set)
         if target_key_by_document:
-            for target_document_id, target_corpus_id in DocumentPath.objects.filter(
-                document_id__in=target_key_by_document,
-                is_current=True,
-                is_deleted=False,
+            for target_document_id, target_corpus_id in DocumentPath.objects.live(
+                document_id__in=target_key_by_document
             ).values_list("document_id", "corpus_id"):
                 target_path_corpora[target_document_id].add(target_corpus_id)
 
@@ -171,7 +164,7 @@ class GovernanceGraphService:
             for target_corpus_id in corpus_ids
         }
         visible_authority_target_corpus_ids = {corpus.id} | set(
-            BaseService.filter_visible(Corpus, user, request=request)
+            BaseService.filter_visible(Corpus, user)
             .filter(id__in=authority_target_corpus_ids - {corpus.id})
             .values_list("id", flat=True)
         )
@@ -213,7 +206,7 @@ class GovernanceGraphService:
             for target_document_id, _target_corpus_id in authority_target_by_key.values()
         }
         visible_doc_ids = set(
-            BaseService.filter_visible(Document, user, request=request)
+            BaseService.filter_visible(Document, user)
             .filter(id__in=candidate_doc_ids)
             .values_list("id", flat=True)
         )
@@ -288,9 +281,7 @@ class GovernanceGraphService:
         # these nodes are read only for title/custom_meta.
         docs = {
             pk: {"title": title, "custom_meta": meta}
-            for pk, title, meta in BaseService.filter_visible(
-                Document, user, request=request
-            )
+            for pk, title, meta in BaseService.filter_visible(Document, user)
             .filter(id__in=node_doc_ids)
             .values_list("id", "title", "custom_meta")
         }
@@ -300,7 +291,7 @@ class GovernanceGraphService:
         # (its documents degraded to ghosts above, so it has no nodes either).
         listed_corpora = {corpus.id: corpus}
         if target_corpus_ids - {corpus.id}:
-            for c in BaseService.filter_visible(Corpus, user, request=request).filter(
+            for c in BaseService.filter_visible(Corpus, user).filter(
                 id__in=target_corpus_ids - {corpus.id}
             ):
                 listed_corpora[c.id] = c

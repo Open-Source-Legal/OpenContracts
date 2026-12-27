@@ -1,8 +1,7 @@
-"""Document-in-folder placement and queries for the corpus service layer.
+"""Document-in-folder placement for the corpus service layer.
 
 ``FolderDocumentService`` owns the relationship between documents and folders:
-listing the documents in a folder, counting them, finding a document's current
-folder, and moving documents between folders. Moves are implemented as
+finding a document's current folder, and moving documents between folders. Moves are implemented as
 immutable :class:`DocumentPath` history nodes via
 :class:`~opencontractserver.corpuses.services.paths.CorpusPathService`.
 
@@ -20,7 +19,6 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q, QuerySet
 
 from opencontractserver.constants.document_processing import PATH_CONFLICT_MSG
 from opencontractserver.corpuses.services.corpus_documents import (
@@ -28,7 +26,6 @@ from opencontractserver.corpuses.services.corpus_documents import (
 )
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization.ethical_walls import fence
 from opencontractserver.shared.services.base import BaseService
 
 if TYPE_CHECKING:
@@ -40,119 +37,11 @@ logger = logging.getLogger(__name__)
 
 
 class FolderDocumentService(BaseService):
-    """Document-in-folder listing, counting, lookup, and move operations.
+    """Document-in-folder lookup and move operations.
 
-    Read methods require corpus READ; the move operations require corpus
+    The lookup requires corpus READ; the move operations require corpus
     UPDATE.
     """
-
-    @classmethod
-    def get_folder_documents(
-        cls,
-        user: User,
-        corpus_id: int,
-        folder_id: int | None = None,
-        include_deleted: bool = False,
-        *,
-        request: Any = None,
-    ) -> QuerySet[Document]:
-        """
-        Get documents in a specific folder with permission filtering.
-
-        Args:
-            user: Requesting user
-            corpus_id: ID of corpus context
-            folder_id: Folder ID to get documents from
-                       None = corpus root (documents with no folder)
-            include_deleted: If True, include soft-deleted documents
-
-        Returns:
-            QuerySet of Document objects, empty if no access
-
-        Permissions:
-            Requires corpus READ permission
-        """
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document, DocumentPath
-
-        if cls.get_or_none(Corpus, corpus_id, user, request=request) is None:
-            return Document.objects.none()
-
-        # Build filters for DocumentPath
-        path_filters = Q(corpus_id=corpus_id, is_current=True)
-        if not include_deleted:
-            path_filters &= Q(is_deleted=False)
-
-        if folder_id is None:
-            # Root level: documents with no folder
-            path_filters &= Q(folder__isnull=True)
-        else:
-            path_filters &= Q(folder_id=folder_id)
-
-        # Get document IDs from DocumentPath
-        doc_ids = DocumentPath.objects.filter(path_filters).values_list(
-            "document_id", flat=True
-        )
-
-        return Document.objects.filter(
-            fence(Document, user), id__in=doc_ids
-        ).select_related("creator")
-
-    @classmethod
-    def get_folder_document_ids(
-        cls,
-        user: User,
-        corpus_id: int,
-        folder_id: int | None = None,
-        *,
-        request: Any = None,
-    ) -> set[int]:
-        """
-        Get document IDs in a folder (optimized for filtering).
-
-        This is a lightweight version of get_folder_documents that returns
-        only IDs, useful for QuerySet filtering.
-
-        Args:
-            user: Requesting user
-            corpus_id: ID of corpus context
-            folder_id: Folder ID (None = root level)
-
-        Returns:
-            Set of document IDs in the folder
-        """
-        rows = cls.get_folder_documents(user, corpus_id, folder_id, request=request)
-        return set(rows.values_list("pk", flat=True))
-
-    @classmethod
-    def get_folder_document_count(
-        cls,
-        user: User,
-        folder: CorpusFolder,
-        include_descendants: bool = False,
-        *,
-        request: Any = None,
-    ) -> int:
-        """
-        Get count of documents in folder.
-
-        Uses the optimized CorpusFolder.get_document_count() method
-        which properly handles dual-system filtering.
-
-        Args:
-            user: Requesting user
-            folder: Folder to count documents in
-            include_descendants: If True, include documents in subfolders
-
-        Returns:
-            Document count, 0 if no access
-        """
-        if not access.can_read_contents(user, folder.corpus, request=request):
-            return 0
-
-        if include_descendants:
-            return folder.get_descendant_document_count()
-        return folder.get_document_count()
 
     @classmethod
     def move_document_to_folder(
@@ -217,12 +106,7 @@ class FolderDocumentService(BaseService):
         with transaction.atomic():
             current = (
                 DocumentPath.objects.select_for_update(of=("self",))
-                .filter(
-                    document=document,
-                    corpus=corpus,
-                    is_current=True,
-                    is_deleted=False,
-                )
+                .live(document=document, corpus=corpus)
                 .first()
             )
 
@@ -377,12 +261,7 @@ class FolderDocumentService(BaseService):
             current = (
                 DocumentPath.objects.select_for_update(of=("self",))
                 .select_related("folder")
-                .filter(
-                    document=document,
-                    corpus=corpus,
-                    is_current=True,
-                    is_deleted=False,
-                )
+                .live(document=document, corpus=corpus)
                 .first()
             )
 
@@ -691,12 +570,7 @@ class FolderDocumentService(BaseService):
         # ``-created`` makes the choice deterministic (newest active path wins).
         path = (
             DocumentPath.objects.select_related("folder")
-            .filter(
-                document=document,
-                corpus=corpus,
-                is_current=True,
-                is_deleted=False,
-            )
+            .live(document=document, corpus=corpus)
             .order_by("-created")
             .first()
         )

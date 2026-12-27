@@ -36,6 +36,7 @@ from opencontractserver.extracts.models import Datacell, Extract
 from opencontractserver.pipeline.utils import get_default_embedder_path
 from opencontractserver.research.models import ResearchReport
 from opencontractserver.research.services.research_reports import ResearchReportService
+from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.tasks.doc_tasks import (
     _mark_document_failed,
     mark_doc_failed_on_chain_error,
@@ -237,10 +238,9 @@ def _queue_missing_embeddings() -> None:
 
     documents = without_embedding(
         Document.objects.filter(
+            is_live("path_records__"),
             backend_lock=False,
             txt_extract_file__gt="",
-            path_records__is_current=True,
-            path_records__is_deleted=False,
         ),
         "document_id",
     )

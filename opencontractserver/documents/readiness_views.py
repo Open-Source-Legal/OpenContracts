@@ -51,11 +51,8 @@ def corpus_page(request, documents, corpus):
 
 class DocumentReadinessView(APIView):
     def _corpus(self, request, document, corpus_id):
-        paths = DocumentPath.objects.select_related("corpus").filter(
-            scope_fence(request.user, document="document"),
-            document=document,
-            is_current=True,
-            is_deleted=False,
+        paths = DocumentPath.objects.select_related("corpus").live(
+            scope_fence(request.user, document="document"), document=document
         )
         if corpus_id is not None:
             path = paths.filter(corpus_id=corpus_id).first()

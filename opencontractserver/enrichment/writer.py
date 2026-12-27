@@ -486,11 +486,9 @@ class EnrichmentWriter:
         )
 
         # The graph is a current projection; the citation keeps its original target.
-        current_target = DocumentPath.objects.filter(
+        current_target = DocumentPath.objects.live(
             document__version_tree_id=OuterRef("target_document__version_tree_id"),
             corpus=self.corpus,
-            is_current=True,
-            is_deleted=False,
         ).values("document_id")[:1]
         expected = set(
             CorpusReferenceService.current_sources(

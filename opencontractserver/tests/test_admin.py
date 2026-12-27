@@ -184,9 +184,7 @@ class TestAnalyzerAdmin(TestCase):
                             assign_perm(read, target, row)
                         rows = model.objects.filter(pk=row.pk)
                         if model is Document:
-                            rows = _apply_document_prefetches(
-                                rows, reader, lightweight=True
-                            )
+                            rows = _apply_document_prefetches(rows, reader)
                         held, cold = rows.get(), rows.get()
                         request = SimpleNamespace(user=reader)
                         self.assertEqual(

@@ -152,11 +152,15 @@ class DocumentVersionService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus
 
-        corpus = cls.get_or_none(
-            Corpus, corpus_id, user, PermissionTypes.UPDATE, request=request
+        corpus = cls.get_or_none(Corpus, corpus_id, user, request=request)
+        if corpus is None or not cls.user_has(
+            corpus, user, PermissionTypes.UPDATE, request=request
+        ):
+            return False
+        path = cls._current_path(corpus, document)
+        return path is not None and can_replace_document(
+            user, path, request=request, attempt=False
         )
-        path = corpus and cls._current_path(corpus, document)
-        return bool(path and can_replace_document(user, path, request=request))
 
     @classmethod
     def restore_to_version(

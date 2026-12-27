@@ -171,9 +171,7 @@ class FolderCRUDService(BaseService):
         # equivalent).
         direct_counts_by_folder_id: dict[int | None, int] = {
             row["folder_id"]: row["count"]
-            for row in DocumentPath.objects.filter(
-                corpus_id=corpus_id, is_current=True, is_deleted=False
-            )
+            for row in DocumentPath.objects.live(corpus_id=corpus_id)
             .values("folder_id")
             .annotate(count=Count("id"))
         }
@@ -323,9 +321,7 @@ class FolderCRUDService(BaseService):
         # query instead of one COUNT per folder (was the N+1 flagged for
         # follow-up on PR #1685).
         doc_count_rows = (
-            DocumentPath.objects.filter(
-                corpus_id=corpus_id, is_current=True, is_deleted=False
-            )
+            DocumentPath.objects.live(corpus_id=corpus_id)
             .values("folder_id")
             .annotate(count=Count("id"))
         )
@@ -829,7 +825,7 @@ class FolderCRUDService(BaseService):
         affected_paths = list(
             DocumentPath.objects.select_for_update(of=("self",))
             .select_related("document")
-            .filter(folder=folder, is_current=True, is_deleted=False)
+            .live(folder=folder)
             .order_by("pk")
         )
         if not affected_paths:
@@ -912,11 +908,8 @@ class FolderCRUDService(BaseService):
             folder.get_descendant_folders().values_list("id", flat=True)
         )
         doc_ids = list(
-            DocumentPath.objects.filter(
-                corpus=corpus,
-                folder_id__in=descendant_folder_ids,
-                is_current=True,
-                is_deleted=False,
+            DocumentPath.objects.live(
+                corpus=corpus, folder_id__in=descendant_folder_ids
             )
             .values_list("document_id", flat=True)
             .distinct()

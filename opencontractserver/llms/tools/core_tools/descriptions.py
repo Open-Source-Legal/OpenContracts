@@ -2,11 +2,16 @@
 
 from typing import Any
 
+from opencontractserver.constants.document_processing import (
+    CAML_ARTICLE_TITLE,
+    MARKDOWN_MIME_TYPE,
+)
 from opencontractserver.constants.truncation import (
     MAX_DESCRIPTION_RESPONSE_PREVIEW_LENGTH,
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.text import truncate
 
@@ -24,9 +29,7 @@ def get_corpus_description(
 ) -> str:
     """Return the latest markdown description for a corpus.
 
-    Reads the corpus's canonical ``Readme.CAML`` Document body via the
-    service layer (``CorpusDocumentService.get_corpus_caml_articles``)
-    rather than the legacy ``Corpus.md_description`` FileField. Returns
+    Reads the body of the corpus's canonical ``Readme.CAML`` Document. Returns
     ``""`` when the corpus has no CAML article yet.
 
     Parameters
@@ -38,9 +41,6 @@ def get_corpus_description(
     from_start: bool
         If ``True`` truncates from the beginning; otherwise from the end.
     """
-    from opencontractserver.corpuses.services.corpus_documents import (
-        CorpusDocumentService,
-    )
     from opencontractserver.corpuses.services.description_cache import (
         read_caml_body,
     )
@@ -50,25 +50,16 @@ def get_corpus_description(
     except Corpus.DoesNotExist as exc:
         raise ValueError(f"Corpus with id={corpus_id} does not exist.") from exc
 
-    # NOTE (accepted risk): the CAML lookup is performed as ``corpus.creator``
-    # rather than the calling agent's user. This tool takes only ``corpus_id``
-    # (no user is injected by the agent framework today), and an agent is only
-    # ever built for a corpus its owning user can already reach — so the
-    # description (a corpus-level README, not per-document data) is effectively
-    # gated upstream. Threading the live caller through here for defence-in-depth
-    # would require a tool-signature + injection change and is tracked as a
-    # follow-up rather than done inline.  TODO(#1848): thread the invoking user
-    # through ``get_corpus_description`` once the agent framework injects it,
-    # and drop the ``corpus.creator`` fallback.
-    #
-    # Defensive: ``corpus.creator`` can be NULL if the creating user was hard-
-    # deleted/deactivated. Without a creator there is no identity to scope the
-    # CAML lookup to, so treat it as "no readable description" rather than
-    # letting a ``None`` user reach ``get_corpus_caml_articles``.
-    if corpus.creator is None:
-        return ""
-    caml_doc = CorpusDocumentService.get_corpus_caml_articles(
-        corpus.creator, corpus
+    # NOTE (accepted risk): nobody is asked for here. This tool takes only
+    # ``corpus_id``, and an agent is only ever built for a corpus its user can
+    # already reach, so the description (a corpus-level README, not per-document
+    # data) is gated upstream. It must not be looked up as ``corpus.creator``, whose
+    # account may be deactivated while others go on working in the corpus.
+    # TODO(#1848): take the invoking user and look it up as them.
+    caml_doc = Document.objects.filter(
+        path_records__in=active_paths(corpus.pk),
+        title=CAML_ARTICLE_TITLE,
+        file_type=MARKDOWN_MIME_TYPE,
     ).first()
     if caml_doc is None:
         return ""
@@ -92,10 +83,7 @@ async def aget_corpus_description(
 
     Delegates to the synchronous implementation via ``_db_sync_to_async``
     so the CAML read path (queryset + file I/O) runs in a worker thread
-    with its own DB connection. The CAML lookup uses
-    ``CorpusDocumentService.get_corpus_caml_articles`` whose ``user_can``
-    check is sync-only, so wrapping the whole helper is simpler than
-    threading an async equivalent.
+    with its own DB connection.
     """
     return await _db_sync_to_async(get_corpus_description)(
         corpus_id=corpus_id,
