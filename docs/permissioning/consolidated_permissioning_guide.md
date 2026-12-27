@@ -195,7 +195,8 @@ public notes only. In the app only the author edits a note. Deleting it, and cha
 through an agent, also works with the right on the document and the corpus.
 
 Feedback can be read by whoever can read the annotation. Only its author, or a grant,
-changes it.
+changes it. All copies of a file share its parser output, so on a
+`StructuralAnnotationSet` READ on the corpus alone does not show feedback.
 
 ### Comments
 

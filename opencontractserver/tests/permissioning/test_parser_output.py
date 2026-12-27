@@ -27,6 +27,7 @@ from opencontractserver.annotations.services import (
 )
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
+from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.shared.services.authorization.annotations import (
     attached_corpus_annotations,
 )
@@ -139,6 +140,24 @@ class ParserOutputTests(NamesTestCase):
         barriers.screen("Conflict", parties=[self.colleague], objects=[self.lease])
         self.assert_shown(self.colleague, set())
         self.assert_shown(self.owner, IN_CORPUS | BY_ITSELF)
+
+    def test_a_review_stays_with_the_copy_it_was_written_on(self):
+        """All copies of a file share the set, and the corpus has only one of them."""
+        for shape, readers in {
+            "on the set": [self.counsel],
+            "on the document": [self.counsel, self.colleague],
+        }.items():
+            review = UserFeedback.objects.create(
+                commented_annotation=self.rows[f"Annotation {shape}"],
+                creator=self.counsel,
+                comment="Weak on the renewal terms",
+            )
+            for user in (self.counsel, self.colleague, self.outsider):
+                with self.subTest(user=user.username, row=shape):
+                    reads = user in readers
+                    listed = UserFeedback.objects.visible_to_user(user)
+                    self.assertEqual(listed.filter(pk=review.pk).exists(), reads)
+                    self.assertEqual(review.user_can(user, P.READ), reads)
 
     def test_reading_is_all_that_a_corpus_gives(self):
         grant(self.colleague, self.corpus, [P.CRUD])

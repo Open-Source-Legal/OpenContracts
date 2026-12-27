@@ -582,13 +582,18 @@ def browse_relationships(rows, user):
 
 
 def readable_feedback(model, user):
-    """Its own rights, or READ on the annotation. Keep that lookup correlated."""
+    """Its own rights, or READ on the annotation. Keep that lookup correlated.
+
+    All copies of a file share its parser output. Reading one copy through a corpus
+    must not show what people wrote about another.
+    """
     from opencontractserver.annotations.models import Annotation
 
     from .standard import readable
 
     annotation = Annotation.objects.visible_to_user(user).filter(
-        pk=OuterRef("commented_annotation_id")
+        Q(document__isnull=False) | shared_structure(user),
+        pk=OuterRef("commented_annotation_id"),
     )
     return readable(model, user) | Exists(annotation)
 
