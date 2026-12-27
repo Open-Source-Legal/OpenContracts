@@ -558,6 +558,7 @@ class ChunkedUploadTests(TestCase):
             self.user.id,
             complete.json()["corpus_id"],
             reingest_and_remap=expected,
+            adopt_settings=True,
         )
         session.refresh_from_db()
         self.assertEqual(session.status, ChunkedUploadStatus.COMPLETED)

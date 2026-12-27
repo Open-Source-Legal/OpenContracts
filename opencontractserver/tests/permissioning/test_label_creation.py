@@ -451,6 +451,7 @@ class DefaultLabelSetTests(_SidecarImportTestMixin, TestCase):
         corpus, labels, _, _ = _setup_corpus_and_labels(
             cast(Any, _MINIMAL_EXPORT_DATA), self.owner, None
         )
+        assert labels is not None
         self.assertEqual(corpus.label_set, labels)
         self.assertFalse(labels.user_can(self.editor, P.READ))
         grant(self.editor, corpus, [P.READ, P.UPDATE])

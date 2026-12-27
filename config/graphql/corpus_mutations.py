@@ -220,7 +220,7 @@ register_type("UpdateCorpusAction", UpdateCorpusAction, model=None)
 
 @strawberry.type(
     name="DeleteCorpusAction",
-    description="Mutation to delete a CorpusAction.\nRequires the user to be the creator of the action or have appropriate permissions.",
+    description="Mutation to delete a CorpusAction.\nTakes UPDATE on its corpus. One that runs on all corpuses also takes a superuser.",
 )
 class DeleteCorpusAction:
     ok: bool | None = strawberry.field(name="ok", default=None)
@@ -1911,10 +1911,8 @@ def m_delete_corpus_action(
     action = BaseService.get_or_none(
         CorpusAction, from_global_id(id)[1], user, request=info.context
     )
-    if (
-        action is None
-        or not action_access.can_manage(user, action.corpus, request=info.context)
-        or (action.run_on_all_corpuses and not site_admin(user))
+    if action is None or BaseService.require_permission(
+        action, user, PermissionTypes.DELETE, request=info.context
     ):
         return DeleteCorpusAction(ok=False, message="Corpus action not found.")
     kwargs = strip_unset({"id": id})
@@ -2609,7 +2607,7 @@ MUTATION_FIELDS = {
     "delete_corpus_action": strawberry.field(
         resolver=m_delete_corpus_action,
         name="deleteCorpusAction",
-        description="Mutation to delete a CorpusAction.\nRequires the user to be the creator of the action or have appropriate permissions.",
+        description="Mutation to delete a CorpusAction.\nTakes UPDATE on its corpus. One that runs on all corpuses also takes a superuser.",
     ),
     "run_corpus_action": strawberry.field(
         resolver=m_run_corpus_action,

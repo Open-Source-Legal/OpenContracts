@@ -76,6 +76,7 @@ def import_corpus(
     user_id: int,
     seed_corpus_id: int | None,
     reingest_and_remap: bool = False,
+    adopt_settings: bool = False,
 ) -> int | None:
     """
     Import a corpus from a V1-format export ZIP.
@@ -91,6 +92,9 @@ def import_corpus(
     user-facing entry point ``import_corpus_export_for_user`` defaults it **on**
     (opt-out) and passes it through here. See
     ``docs/development/2026-06-06-v2-import-reingest-remap.md``.
+
+    ``adopt_settings`` is for a corpus that was made to receive this archive, see
+    ``_import_corpus``.
     """
     from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2
 
@@ -99,6 +103,7 @@ def import_corpus(
         user_id,
         seed_corpus_id,
         reingest_and_remap=reingest_and_remap,
+        adopt_settings=adopt_settings,
     )
 
 

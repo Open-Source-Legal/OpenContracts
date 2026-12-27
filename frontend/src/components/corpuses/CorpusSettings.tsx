@@ -382,6 +382,7 @@ export const CorpusSettings: React.FC<CorpusSettingsProps> = ({ corpus }) => {
           onUpdate={() => refetchActions()}
           isSuperuser={isSuperuser}
           canUpdate={canUpdate}
+          currentUserId={currentUser?.id}
         />
 
         {/* Action Execution History - Permission Gated to owner/admin/editor */}

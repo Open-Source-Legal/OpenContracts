@@ -1,7 +1,8 @@
-"""Importing into a corpus must not delete metadata the importer may not delete."""
+"""Importing into a corpus leaves the metadata schema and the values it has."""
 
 from typing import Any, ClassVar
 
+from django.core.files.base import ContentFile
 from django.test import TestCase
 
 from opencontractserver.corpuses.models import Corpus
@@ -9,6 +10,7 @@ from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2_from_bytes
+from opencontractserver.tests._corpus_fixture import _MINIMAL_PDF_BYTES
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -36,15 +38,19 @@ class MetadataImportTests(TestCase):
         schema = Fieldset.objects.create(
             name=name, description="", corpus=corpus, creator=creator
         )
-        Column.objects.create(
-            name=f"{name} column",
-            fieldset=schema,
-            data_type="STRING",
-            output_type="string",
-            is_manual_entry=True,
-            creator=creator,
-        )
+        self.add_column(schema, f"{name} column")
         return schema
+
+    def add_column(self, schema, name, data_type="STRING", **rules) -> Column:
+        return Column.objects.create(
+            name=name,
+            fieldset=schema,
+            data_type=data_type,
+            output_type="string",
+            validation_config=rules,
+            is_manual_entry=True,
+            creator=schema.creator,
+        )
 
     def add_value(self, schema) -> Datacell:
         document = self.target.add_document(
@@ -74,11 +80,51 @@ class MetadataImportTests(TestCase):
         self.assertTrue(Datacell.objects.filter(pk=value.pk).exists())
         self.assertTrue(Column.objects.filter(pk=value.column_id).exists())
 
-    def test_with_delete_the_schema_is_replaced(self):
+    def test_with_delete_the_schema_stays_too(self):
         value = self.add_value(self.add_schema(self.target, "Existing", self.owner))
         self.grant(P.READ, P.CREATE, P.UPDATE, P.DELETE)
-        self.assertEqual(self.run_import(), "Imported")
-        self.assertFalse(Datacell.objects.filter(pk=value.pk).exists())
+        self.assertEqual(self.run_import(), "Existing")
+        self.assertTrue(Datacell.objects.filter(pk=value.pk).exists())
+
+    def test_values_go_to_the_columns_that_the_corpus_has(self):
+        source = self.source.metadata_schema
+        lease = self.source.add_document(
+            document=Document.objects.create(
+                title="Lease",
+                creator=self.editor,
+                txt_extract_file=ContentFile(b"lease", "lease.txt"),
+                pdf_file=ContentFile(_MINIMAL_PDF_BYTES, "lease.pdf"),
+                pawls_parse_file=ContentFile(b"[]", "lease.json"),
+            ),
+            user=self.editor,
+        )[0]
+        for name, value in (
+            ("Tenant", "Acme"),
+            ("Region", "Elsewhere"),
+            ("Rent", "100"),
+            ("Notes", "Unknown to the target"),
+        ):
+            Datacell.objects.create(
+                column=self.add_column(source, name),
+                document=lease,
+                data={"value": value},
+                data_definition="string",
+                creator=self.editor,
+            )
+        existing = self.add_schema(self.target, "Existing", self.owner)
+        self.add_column(existing, "Tenant")
+        self.add_column(existing, "Region", max_length=2)
+        self.add_column(existing, "Rent", "INTEGER")
+        columns = set(existing.columns.all())
+
+        self.assertEqual(self.run_import(), "Existing")
+
+        self.assertEqual(set(existing.columns.all()), columns)
+        values = Datacell.objects.filter(column__in=columns)
+        self.assertEqual(
+            [(cell.column.name, cell.data, cell.document.title) for cell in values],
+            [("Tenant", {"value": "Acme"}, "Lease")],
+        )
 
     def test_an_editor_can_add_the_first_schema(self):
         self.assertEqual(self.run_import(), "Imported")

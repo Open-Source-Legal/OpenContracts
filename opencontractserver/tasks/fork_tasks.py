@@ -194,6 +194,7 @@ def fork_corpus(
                 zip_source=zip_bytes,
                 user_id=int(user_id),
                 seed_corpus_id=int(new_corpus_id),
+                adopt_settings=True,
             )
             if imported_id is None:
                 raise RuntimeError(

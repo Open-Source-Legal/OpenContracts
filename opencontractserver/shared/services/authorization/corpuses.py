@@ -107,6 +107,18 @@ def covered_by_row_corpus(user, document_field="document_id"):
     return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
 
 
+def shown_in(corpus_id):
+    """Rows of this corpus, and parser output that belongs to none.
+
+    Use only alongside a condition that the document is in the corpus. Parser output
+    goes with its document, on the set that its copies share or, before there were
+    sets, on the document.
+    """
+    from django.db.models import Q
+
+    return Q(corpus_id=corpus_id) | Q(corpus__isnull=True, structural=True)
+
+
 def without_deleted_documents(rows):
     """Hide orphaned rows after trash or supersession. Keep standalone and never-linked rows."""
     from django.db.models import Exists, OuterRef

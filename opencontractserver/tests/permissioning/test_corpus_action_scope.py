@@ -3,7 +3,8 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from walls import barriers
 
 from config.graphql.schema import schema
 from opencontractserver.agents.models import AgentConfiguration
@@ -28,6 +29,7 @@ from opencontractserver.tasks.corpus_tasks import (
     process_corpus_action,
     process_message_corpus_action,
 )
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
@@ -157,6 +159,67 @@ class CorpusActionScopeTests(TestCase):
         with patch(AGENT_TASKS + "run_agent_corpus_action.delay") as delay:
             process_corpus_action.run(self.corpus.pk, [doc.pk], self.owner.pk)
             delay.assert_not_called()
+
+    def delete_as(self, user) -> bool:
+        return self.execute(
+            user,
+            "mutation($id:String!) { deleteCorpusAction(id:$id) { ok } }",
+            id=self.action_id,
+        )
+
+    def listed_for(self, user) -> bool:
+        data = execute_as(
+            user,
+            "query($c:ID!) { corpusActions(corpusId:$c) { edges { node { id } } } }",
+            c=to_global_id("CorpusType", self.corpus.pk),
+        )
+        return {"node": {"id": self.action_id}} in data["corpusActions"]["edges"]
+
+    def test_whoever_edits_the_corpus_sees_and_deletes_its_actions(self):
+        reader = User.objects.create_user(username="reader")
+        grant(reader, self.corpus, [P.READ])
+        outsider = User.objects.create_user(username="outsider")
+        for user, allowed in ((reader, False), (outsider, False), (self.editor, True)):
+            with self.subTest(user=user.username):
+                self.assertEqual(self.listed_for(user), allowed)
+                self.assertEqual(self.delete_as(user), allowed)
+                self.assertNotEqual(
+                    CorpusAction.objects.filter(pk=self.action.pk).exists(), allowed
+                )
+
+    def test_deleting_is_all_that_editing_the_corpus_adds(self):
+        document = self.document(self.editor)
+        self.assertTrue(self.action.user_can(self.editor, P.DELETE))
+        for right in (P.UPDATE, P.CRUD, P.PERMISSION, P.PUBLISH):
+            with self.subTest(right=right):
+                self.assertFalse(self.action.user_can(self.editor, right))
+        self.assertFalse(
+            self.execute(
+                self.editor,
+                'mutation($id:ID!) { updateCorpusAction(id:$id, name:"Mine") { ok } }',
+                id=self.action_id,
+            )
+        )
+        run = CorpusActionService.batch_run_on_corpus(self.editor, self.action.pk)
+        self.assertFalse(run.ok)
+        self.assertFalse(CorpusActionExecution.objects.filter(document=document))
+
+    def test_an_action_for_all_corpuses_takes_a_superuser(self):
+        CorpusAction.objects.filter(pk=self.action.pk).update(run_on_all_corpuses=True)
+        self.assertFalse(self.listed_for(self.editor))
+        self.assertFalse(self.delete_as(self.editor))
+        self.assertFalse(self.delete_as(self.owner))
+        admin = User.objects.create_superuser(username="admin", password="x")
+        self.assertFalse(self.delete_as(admin))
+        grant(admin, self.corpus, [P.READ, P.UPDATE])
+        self.assertTrue(self.delete_as(admin))
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_around_the_corpus_keeps_an_editor_from_its_actions(self):
+        barriers.screen("Conflict", parties=[self.editor], objects=[self.corpus])
+        self.assertFalse(self.action.user_can(self.editor, P.READ))
+        self.assertFalse(self.delete_as(self.editor))
+        self.assertTrue(self.delete_as(self.owner))
 
     def test_batch_checks_action_and_filters_counts_then_rechecks_live_path(self):
         doc = self.document(self.editor)

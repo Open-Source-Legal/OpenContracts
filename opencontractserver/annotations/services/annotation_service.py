@@ -334,13 +334,13 @@ class AnnotationService(BaseService):
             "count"}`` dicts ordered by descending count.
         """
         from opencontractserver.annotations.models import Annotation
+        from opencontractserver.shared.services.authorization.corpuses import shown_in
         from opencontractserver.utils.source_visibility import (
             apply_source_privacy_gate,
         )
 
-        # Parser output belongs to no corpus: every copy of a document shares it.
         qs = Annotation.objects.filter(
-            Q(corpus=corpus) | Q(corpus__isnull=True, structural=True),
+            shown_in(corpus.pk),
             Q(document_id__in=visible_doc_ids)
             | Q(structural_set__documents__in=visible_doc_ids, structural=True),
         ).exclude(annotation_label__isnull=True)

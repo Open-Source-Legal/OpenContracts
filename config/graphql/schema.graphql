@@ -2872,7 +2872,7 @@ type UpdateCorpusAction {
 
 """
 Mutation to delete a CorpusAction.
-Requires the user to be the creator of the action or have appropriate permissions.
+Takes UPDATE on its corpus. One that runs on all corpuses also takes a superuser.
 """
 type DeleteCorpusAction {
   ok: Boolean
@@ -9371,7 +9371,7 @@ type Mutation {
 
   """
   Mutation to delete a CorpusAction.
-  Requires the user to be the creator of the action or have appropriate permissions.
+  Takes UPDATE on its corpus. One that runs on all corpuses also takes a superuser.
   """
   deleteCorpusAction(
     """ID of the corpus action to delete"""

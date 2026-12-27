@@ -97,7 +97,7 @@ class CorpusImportPathTests(TestCase):
 
         after = self._live_paths(target)
         self.assertEqual(after["/Leases/lease.pdf"], "Leases")
-        self.assertEqual(len(after), 3)  # both articles and the lease
+        self.assertEqual(len(after), 2)  # its own article and the lease
         before.refresh_from_db()
         self.assertTrue(before.is_current)
         self.assertEqual(before.path, CAML_ARTICLE_TITLE)

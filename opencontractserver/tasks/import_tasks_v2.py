@@ -36,8 +36,16 @@ from opencontractserver.annotations.models import (
     Relationship,
     StructuralAnnotationSet,
 )
-from opencontractserver.constants.document_processing import BLOB_HASH_CHUNK_BYTES
-from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
+from opencontractserver.constants.document_processing import (
+    BLOB_HASH_CHUNK_BYTES,
+    CAML_ARTICLE_TITLE,
+    MARKDOWN_MIME_TYPE,
+)
+from opencontractserver.corpuses.models import (
+    CAML_ARTICLE_DOCUMENT_PATH_Q,
+    Corpus,
+    TemporaryFileHandle,
+)
 from opencontractserver.documents.models import (
     Document,
     DocumentPath,
@@ -297,6 +305,7 @@ def import_corpus_v2_from_bytes(
     user_id: int,
     seed_corpus_id: int | None,
     reingest_and_remap: bool = False,
+    adopt_settings: bool = False,
 ) -> int | None:
     """
     Run the V2 corpus import against an in-memory or file-like ZIP source.
@@ -314,6 +323,8 @@ def import_corpus_v2_from_bytes(
         user_id: User performing the import.
         seed_corpus_id: Optional corpus ID to merge into instead of
             creating a new one (used by fork to import into a shell).
+        adopt_settings: Whether that corpus was made for this import, as the
+            shell of a fork is. See :func:`_import_corpus`.
 
     Returns:
         Corpus ID on success, ``None`` on failure.
@@ -359,6 +370,7 @@ def import_corpus_v2_from_bytes(
                 seed_corpus_id,
                 version,
                 reingest_and_remap=reingest_and_remap,
+                adopt_settings=adopt_settings,
             )
 
     except Exception:
@@ -383,6 +395,7 @@ def import_corpus_v2(
     user_id: int,
     seed_corpus_id: int | None,
     reingest_and_remap: bool = False,
+    adopt_settings: bool = False,
 ) -> int | None:
     """
     Import corpus with support for both V1 and V2 export formats.
@@ -399,6 +412,8 @@ def import_corpus_v2(
         temporary_file_handle_id: ID of TemporaryFileHandle with ZIP
         user_id: User performing import
         seed_corpus_id: Optional corpus ID to merge into
+        adopt_settings: Whether that corpus was made for this import. See
+            :func:`_import_corpus`.
 
     Returns:
         Corpus ID on success, None on failure
@@ -416,6 +431,7 @@ def import_corpus_v2(
                 user_id,
                 seed_corpus_id,
                 reingest_and_remap=reingest_and_remap,
+                adopt_settings=adopt_settings,
             )
 
     except Exception as e:
@@ -429,57 +445,62 @@ def _setup_corpus_and_labels(
     ),
     user_obj: UserModel,
     seed_corpus_id: int | None,
+    keep_settings: bool = False,
 ) -> tuple[
     Corpus,
-    LabelSet,
+    LabelSet | None,
     dict[str, AnnotationLabel],
     dict[str, AnnotationLabel],
 ]:
     """
-    Shared setup for both V1 and V2 imports: create labelset, corpus, and labels.
+    Shared setup for both V1 and V2 imports: the corpus, its label set and labels.
+
+    With ``keep_settings`` the seed corpus stays as it is, its label set included.
+    Labels that the set lacks are added, if the user may do so.
 
     Returns:
-        Tuple of (corpus_obj, labelset_obj, label_lookup, doc_label_lookup)
+        Tuple of (corpus_obj, label_set, label_lookup, doc_label_lookup)
     """
     from opencontractserver.shared.services.authorization.corpuses import (
         import_destinations,
     )
 
-    if (
-        seed_corpus_id is not None
-        and not import_destinations(user_obj, annotated=True)
-        .filter(pk=seed_corpus_id)
-        .exists()
-    ):
-        raise PermissionError("Corpus not found or permission denied.")
-    label_set_data = {**data_json["label_set"]}
-    label_set_data.pop("id", None)
+    corpus_obj: Corpus | None = None
+    if seed_corpus_id is not None:
+        destinations = import_destinations(user_obj, annotated=True)
+        corpus_obj = destinations.filter(pk=seed_corpus_id).first()
+        if corpus_obj is None:
+            raise PermissionError("Corpus not found or permission denied.")
 
-    # The {**data_json["label_set"]} spread widens to dict[str, Any], which
-    # is structurally compatible with the OpenContractsLabelSetType TypedDict
-    # the unpacker declares but mypy can't bridge dict <-> TypedDict at the
-    # callsite. Tracked under the broader typing-graduation umbrella (#1447)
-    # — fix is to widen the unpacker signature to Mapping[str, Any] when
-    # ``utils.importing`` graduates from the baseline.
-    labelset_obj = unpack_label_set_from_export(label_set_data, user_obj)  # type: ignore[arg-type]  # TODO(#1447)
-    if labelset_obj is None:
-        raise RuntimeError("Failed to unpack label set from export")
-    logger.info("LabelSet created: %s", labelset_obj)
+    if corpus_obj is None or not keep_settings:
+        label_set_data = {**data_json["label_set"]}
+        label_set_data.pop("id", None)
 
-    corpus_data = {**data_json["corpus"]}
-    corpus_data.pop("id", None)
+        # The {**data_json["label_set"]} spread widens to dict[str, Any], which
+        # is structurally compatible with the OpenContractsLabelSetType TypedDict
+        # the unpacker declares but mypy can't bridge dict <-> TypedDict at the
+        # callsite. Tracked under the broader typing-graduation umbrella (#1447)
+        # — fix is to widen the unpacker signature to Mapping[str, Any] when
+        # ``utils.importing`` graduates from the baseline.
+        labelset_obj = unpack_label_set_from_export(label_set_data, user_obj)  # type: ignore[arg-type]  # TODO(#1447)
+        if labelset_obj is None:
+            raise RuntimeError("Failed to unpack label set from export")
+        logger.info("LabelSet created: %s", labelset_obj)
 
-    corpus_obj = unpack_corpus_from_export(
-        data=corpus_data,  # type: ignore[arg-type]  # TODO(#1447) — see label_set_data note above
-        user=user_obj,
-        label_set_id=labelset_obj.id,
-        corpus_id=seed_corpus_id,
-    )
-    if corpus_obj is None:
-        raise RuntimeError("Failed to unpack corpus from export")
-    logger.info("Created corpus: %s", corpus_obj)
-    labelset_obj.corpus = corpus_obj
-    labelset_obj.save(update_fields=["corpus"])
+        corpus_data = {**data_json["corpus"]}
+        corpus_data.pop("id", None)
+
+        corpus_obj = unpack_corpus_from_export(
+            data=corpus_data,  # type: ignore[arg-type]  # TODO(#1447) — see label_set_data note above
+            user=user_obj,
+            label_set_id=labelset_obj.id,
+            corpus_id=seed_corpus_id,
+        )
+        if corpus_obj is None:
+            raise RuntimeError("Failed to unpack corpus from export")
+        logger.info("Created corpus: %s", corpus_obj)
+        labelset_obj.corpus = corpus_obj
+        labelset_obj.save(update_fields=["corpus"])
 
     label_lookup, doc_label_lookup = prepare_import_labels(
         data_json,
@@ -487,7 +508,24 @@ def _setup_corpus_and_labels(
         corpus_obj,
     )
 
-    return corpus_obj, labelset_obj, label_lookup, doc_label_lookup
+    return corpus_obj, corpus_obj.label_set, label_lookup, doc_label_lookup
+
+
+def _describes_itself(corpus: Corpus) -> bool:
+    """Whether ``corpus`` has a description, or the article that gives it one."""
+    return (
+        bool(corpus.description)
+        or DocumentPath.objects.live(corpus=corpus)
+        .filter(CAML_ARTICLE_DOCUMENT_PATH_Q)
+        .exists()
+    )
+
+
+def _is_article(doc_data: Mapping[str, Any]) -> bool:
+    return (
+        doc_data.get("title") == CAML_ARTICLE_TITLE
+        and doc_data.get("file_type") == MARKDOWN_MIME_TYPE
+    )
 
 
 def _import_document_with_annotations(
@@ -1119,6 +1157,7 @@ def _import_corpus(
     seed_corpus_id: int | None,
     version: str = "1.0",
     reingest_and_remap: bool = False,
+    adopt_settings: bool = False,
 ) -> int | None:
     """
     Unified import handler for both V1 and V2 formats.
@@ -1126,6 +1165,11 @@ def _import_corpus(
     V1 imports: labels, corpus, documents with annotations.
     V2 imports: all of V1 plus structural sets, folders, relationships,
     agent config, markdown descriptions, and conversations.
+
+    A new corpus takes its settings from the archive. So does ``seed_corpus_id``
+    with ``adopt_settings``, for a corpus that was made to receive the archive.
+    Any other corpus keeps its settings and gets the contents only. It takes the
+    metadata schema and the article if it has none.
 
     Transaction / rollback contract:
         This function performs many writes and uses nested
@@ -1157,9 +1201,13 @@ def _import_corpus(
 
     try:
         # ===== Shared: Setup corpus, labelset, and labels =====
-        corpus_obj, labelset_obj, label_lookup, doc_label_lookup = (
-            _setup_corpus_and_labels(data_json, user_obj, seed_corpus_id)
+        keep_settings = seed_corpus_id is not None and not adopt_settings
+        corpus_obj, _, label_lookup, doc_label_lookup = _setup_corpus_and_labels(
+            data_json, user_obj, seed_corpus_id, keep_settings
         )
+        # The article is the front page of a corpus and the source of its
+        # description. Both go by its title, so a second article could take over.
+        take_article = not (keep_settings and _describes_itself(corpus_obj))
 
         # Build a (text, label_type)-keyed label lookup for structural
         # annotations and relationships, which reference labels by text
@@ -1242,6 +1290,9 @@ def _import_corpus(
         preserve_path_doc_ids: set[int] = set()
 
         for doc_filename, doc_data in data_json["annotated_docs"].items():
+            if _is_article(doc_data) and not take_article:
+                logger.info("Corpus %s keeps its own article", corpus_obj.id)
+                continue
             logger.info("Importing document: %s", doc_filename)
             identity_target_path = _canonical_identity_target_path(
                 corpus=corpus_obj,
@@ -1372,7 +1423,7 @@ def _import_corpus(
 
             # Import agent config
             agent_config = v2_data.get("agent_config")
-            if agent_config:
+            if agent_config and not keep_settings:
                 import_agent_config(agent_config, corpus_obj)
 
             # V2 back-compat: synthesize a Readme.CAML Document from the
@@ -1387,7 +1438,7 @@ def _import_corpus(
             # spec §4.8 of the Canonical-CAML refactor.
             md_description = v2_data.get("md_description")
             md_revisions = v2_data.get("md_description_revisions", [])
-            if md_description or md_revisions:
+            if take_article and (md_description or md_revisions):
                 import_md_description_revisions(
                     md_description,
                     md_revisions,
@@ -1442,7 +1493,8 @@ def _import_corpus(
                 refresh_description_cache_for_corpus,
             )
 
-            refresh_description_cache_for_corpus(corpus_obj.id)
+            if take_article:
+                refresh_description_cache_for_corpus(corpus_obj.id)
 
         logger.info("Import completed successfully for corpus %s", corpus_obj.id)
         return corpus_obj.id
