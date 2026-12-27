@@ -646,6 +646,7 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
     SECURITY: All counts respect the permission model:
     - Documents: Uses BaseService.filter_visible() + DocumentPath filtering
     - Annotations: Filtered by visible documents (inherit doc+corpus permissions)
+    - Comments: Uses BaseService.filter_visible(), so private reviews do not count
     - Analyses: Uses AnalysisService (hybrid permission model)
     - Extracts: Uses ExtractService (hybrid permission model)
     - Relationships: Uses DocumentRelationshipService (inherit doc+corpus)
@@ -703,9 +704,11 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
                 corpus.pk, user, context=info.context
             )
             total_annotations = annotations.count()
-            total_comments = UserFeedback.objects.filter(
-                commented_annotation__in=annotations
-            ).count()
+            total_comments = (
+                BaseService.filter_visible(UserFeedback, user)
+                .filter(commented_annotation__in=annotations)
+                .count()
+            )
 
             # total_analyses: Uses hybrid permission model (analysis perm + corpus perm)
             total_analyses = AnalysisService.get_visible_analyses(

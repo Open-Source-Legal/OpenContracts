@@ -1,5 +1,7 @@
 """Renaming and deleting labels that other people's content carries."""
 
+from unittest.mock import patch
+
 from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase, override_settings
@@ -150,7 +152,10 @@ class LabelChangeTests(TestCase):
         self.assertNotIn("RECURSIVE", str(queries.captured_queries))
 
     @override_settings(RATELIMIT_DISABLE=False)
-    def test_each_attempt_counts_once_against_the_limit(self):
+    @patch("config.ratelimit.engine.time")
+    def test_each_attempt_counts_once_against_the_limit(self, clock):
+        # The counter starts again with every minute on the clock.
+        clock.time.return_value = 1_000_000.0
         own = AnnotationLabel.objects.create(text="Own", creator=self.uploader)
         limit, _ = parse_rate(
             get_tier_adjusted_rate(self.uploader, RateLimits.WRITE_MEDIUM)
