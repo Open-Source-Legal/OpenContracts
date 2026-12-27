@@ -736,13 +736,13 @@ class AuthorityPngPipelineInvariantTests(TestCase):
         settings.default_file_converter = GOTENBERG_CONVERTER_PATH
         settings.save()
 
-    def test_bootstrapped_png_is_converted_to_pdf(self):
-        png_bytes = b"\x89PNG\r\n\x1a\nscanned page"
+    def _bootstrap(self, *, content: bytes, mime_type: str) -> Document:
+        """Ingest one record whose dotted identifier looks like a suffix."""
         record = AuthoritySourceRecord(
             canonical_key="test-rule:png",
             title="Scanned Rule",
             source_url="https://example.gov/scans/42",
-            source_identifier="scan-42",
+            source_identifier="25.214",
             publisher="Example Authority",
             jurisdiction="us-test",
             authority_type="regulation",
@@ -754,8 +754,8 @@ class AuthorityPngPipelineInvariantTests(TestCase):
             authority_weight=AuthorityWeight.CONTROLLING,
             parent_key=None,
             version_label=None,
-            content=png_bytes,
-            mime_type="image/png",
+            content=content,
+            mime_type=mime_type,
             corpus_slug="authority-png",
             rights_status=RightsStatus.PUBLIC_DOMAIN,
         )
@@ -768,7 +768,29 @@ class AuthorityPngPipelineInvariantTests(TestCase):
             relationship_origin="test-provider",
             relink=False,
         )
-        document = Document.objects.get(pk=result["document_ids"][0])
+        return Document.objects.get(pk=result["document_ids"][0])
+
+    def test_legacy_office_record_is_stored_with_its_own_suffix(self):
+        for mime_type, suffix in (
+            ("application/msword", ".doc"),
+            ("application/vnd.ms-excel", ".xls"),
+        ):
+            with self.subTest(mime_type=mime_type):
+                document = self._bootstrap(content=suffix.encode(), mime_type=mime_type)
+                self.assertTrue(document.pdf_file.name.endswith(suffix))
+
+    def test_png_refresh_ignores_the_suffix_of_the_reused_path(self):
+        first = self._bootstrap(content=b"rule text", mime_type="text/plain")
+        refreshed = self._bootstrap(
+            content=b"\x89PNG\r\n\x1a\nscanned page", mime_type="image/png"
+        )
+        self.assertEqual(refreshed.version_tree_id, first.version_tree_id)
+        self.assertTrue(refreshed.pdf_file.name.endswith(".png"))
+
+    def test_bootstrapped_png_is_converted_to_pdf(self):
+        document = self._bootstrap(
+            content=b"\x89PNG\r\n\x1a\nscanned page", mime_type="image/png"
+        )
         self.assertEqual(document.file_type, "image/png")
         self.assertTrue(document.pdf_file.name.endswith(".png"))
         self.assertFalse(document.txt_extract_file)

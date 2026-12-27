@@ -724,6 +724,9 @@ class AuthorityCorpusBootstrapper:
             "text/plain": ".txt",
             "text/markdown": ".md",
             "image/png": ".png",
+            "application/msword": ".doc",
+            "application/vnd.ms-excel": ".xls",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
         }.get(record.mime_type, "")
         stable_name = sanitize_corpus_filename(
             f"{record.canonical_key}--{record.source_identifier}{extension}"
@@ -769,6 +772,8 @@ class AuthorityCorpusBootstrapper:
             content=record.content,
             user=user,
             path=path,
+            # A reused path may carry another suffix, and converters route by it.
+            filename=stable_name,
             file_type=record.mime_type,
             title=record.title,
             description=f"Authority source {record.canonical_key} ({record.source_url})",
