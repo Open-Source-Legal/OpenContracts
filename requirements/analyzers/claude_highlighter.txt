@@ -1,2 +1,2 @@
 # Keep the mypy hook on the same SDK range.
-anthropic>=1.17.0,<2
+anthropic>=2.24.0,<3
