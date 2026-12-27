@@ -128,7 +128,10 @@ class MetadataImportTests(TestCase):
         )
 
     def test_a_pack_corpus_without_a_schema_takes_the_one_of_the_archive(self):
-        """The import adds typed columns to such a corpus, but not before it looked."""
+        """The import adds typed columns to such a corpus, but not before it looked.
+
+        Those take over what the archive has no value for.
+        """
         admin = User.objects.create_superuser(username="librarian")
         set_permissions_for_obj_to_user(
             admin, self.target, [P.READ, P.CREATE, P.UPDATE]
@@ -143,20 +146,28 @@ class MetadataImportTests(TestCase):
             document=Document.objects.create(
                 title="Lease",
                 creator=self.editor,
-                custom_meta={"canonical_key": "lease:1", "status": "in force"},
+                custom_meta={
+                    "canonical_key": "lease:1",
+                    "status": "in force",
+                    "publisher": "Registry",
+                    "version_label": "first",
+                },
                 txt_extract_file=ContentFile(b"lease", "lease.txt"),
                 pdf_file=ContentFile(_MINIMAL_PDF_BYTES, "lease.pdf"),
                 pawls_parse_file=ContentFile(b"[]", "lease.json"),
             ),
             user=self.editor,
         )[0]
-        Datacell.objects.create(
-            column=self.add_column(self.source.metadata_schema, "Tenant"),
-            document=lease,
-            data={"value": "Acme"},
-            data_definition="string",
-            creator=self.editor,
-        )
+        for name, value in (("Tenant", "Acme"), ("status", "repealed")):
+            Datacell.objects.create(
+                column=self.add_column(self.source.metadata_schema, name),
+                document=lease,
+                data={"value": value},
+                data_definition="string",
+                creator=self.editor,
+            )
+        # The archive has this column, but it does not take a text.
+        self.add_column(self.source.metadata_schema, "version_label", "INTEGER")
         with build_corpus_v2_zip(self.source.pk, self.editor) as archive:
             self.assertEqual(
                 import_corpus_v2_from_bytes(archive, admin.pk, self.target.pk),
@@ -165,7 +176,12 @@ class MetadataImportTests(TestCase):
         cells = Datacell.objects.filter(column__fieldset__corpus=self.target)
         self.assertEqual(
             {cell.column.name: (cell.data or {}).get("value") for cell in cells},
-            {"Tenant": "Acme", "canonical_key": "lease:1", "status": "in force"},
+            {
+                "Tenant": "Acme",
+                "canonical_key": "lease:1",
+                "publisher": "Registry",
+                "status": "repealed",
+            },
         )
 
     def test_an_editor_can_add_the_first_schema(self):

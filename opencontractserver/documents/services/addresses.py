@@ -92,16 +92,22 @@ class DocumentAddressService(BaseService):
 
     @classmethod
     def corpuses_leading_to(
-        cls, user: Any, documents: Iterable[Document]
+        cls,
+        user: Any,
+        documents: Iterable[Document],
+        corpus_id: Optional[int] = None,
     ) -> dict[int, Corpus]:
         """By document ID, a corpus that ``user`` may read and that leads to it.
 
-        Left out are documents whose slug means another document in that corpus.
+        ``corpus_id`` asks about that corpus only. Left out are documents whose slug
+        means another document in the corpus.
         """
         slugs = {document.pk: str(document.slug) for document in documents}
         rows = DocumentPath.objects.live(
             document_id__in=slugs, corpus__in=cls.filter_visible(Corpus, user)
         )
+        if corpus_id is not None:
+            rows = rows.filter(corpus_id=corpus_id)
         found: dict[int, Corpus] = {}
         for row in rows.select_related("corpus__creator").order_by("pk"):
             found.setdefault(row.document_id, row.corpus)

@@ -23,7 +23,7 @@ from opencontractserver.conversations.models import (
     ConversationTypeChoices,
 )
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -961,6 +961,14 @@ class SearchPermissionLeakageTestCase(TestCase):
             (self.alice, self.alice_corpus, self.alice_doc),
             (self.bob, self.bob_corpus, self.bob_doc),
         ]:
+            DocumentPath.objects.create(
+                document=doc,
+                corpus=corpus,
+                path=f"/{doc.slug}",
+                version_number=1,
+                is_current=True,
+                creator=user,
+            )
             set_permissions_for_obj_to_user(
                 user,
                 corpus,

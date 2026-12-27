@@ -204,6 +204,32 @@ class CorpusActionScopeTests(TestCase):
         self.assertFalse(run.ok)
         self.assertFalse(CorpusActionExecution.objects.filter(document=document))
 
+    def test_what_an_action_is_told_takes_read_on_the_action(self):
+        CorpusAction.objects.filter(pk=self.action.pk).update(
+            pre_authorized_tools=["update_document_summary"]
+        )
+        colleague = User.objects.create_user(username="colleague")
+        grant(colleague, self.corpus, [P.READ])
+        grant(colleague, self.action, [P.READ])
+        told = {
+            "taskInstructions": "Review",
+            "preAuthorizedTools": ["update_document_summary"],
+        }
+        for user, expected in (
+            (self.owner, told),
+            (colleague, told),
+            (self.editor, {"taskInstructions": "", "preAuthorizedTools": []}),
+        ):
+            with self.subTest(user=user.username):
+                data = execute_as(
+                    user,
+                    """{ corpusActions { edges { node {
+                        name taskInstructions preAuthorizedTools
+                    } } } }""",
+                )
+                (edge,) = data["corpusActions"]["edges"]
+                self.assertEqual(edge["node"], {"name": "Review", **expected})
+
     def test_an_action_for_all_corpuses_takes_a_superuser(self):
         CorpusAction.objects.filter(pk=self.action.pk).update(run_on_all_corpuses=True)
         self.assertFalse(self.listed_for(self.editor))

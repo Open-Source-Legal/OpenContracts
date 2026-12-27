@@ -4483,20 +4483,15 @@ export interface SearchDocumentsForMentionOutput {
         creator: {
           slug: string;
         };
-        pathRecords: {
-          edges: Array<{
-            node: {
-              corpus: {
-                id: string;
-                slug: string;
-                title: string;
-                creator: {
-                  slug: string;
-                };
-              };
-            };
-          }>;
-        };
+        /** The corpus that a link to the document leads through, if any. */
+        linkCorpus: {
+          id: string;
+          slug: string;
+          title: string;
+          creator: {
+            slug: string;
+          };
+        } | null;
       };
     }>;
   };
@@ -4518,19 +4513,13 @@ export const SEARCH_DOCUMENTS_FOR_MENTION = gql`
             id
             slug
           }
-          pathRecords(first: 1) {
-            edges {
-              node {
-                corpus {
-                  id
-                  slug
-                  title
-                  creator {
-                    id
-                    slug
-                  }
-                }
-              }
+          linkCorpus(corpusId: $corpusId) {
+            id
+            slug
+            title
+            creator {
+              id
+              slug
             }
           }
         }

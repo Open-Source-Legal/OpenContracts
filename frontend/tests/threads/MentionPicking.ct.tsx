@@ -26,31 +26,32 @@ const lease = {
   slug: "lease",
   title: "Lease",
   creator: { id: "user-1", slug: "associate" },
-  pathRecords: { edges: [{ node: { corpus: matter } }] },
+  linkCorpus: matter as typeof matter | null,
 };
 
 test.describe("Mentioning a document in a reply", () => {
-  for (const { where, corpus, picked, opened, href } of [
+  for (const { where, corpus, picked, entry, href } of [
     {
       where: "in a thread without a corpus, the corpus stays unnamed",
       corpus: null,
       picked: lease,
-      opened: null,
+      // The menu itself says where the document is: whoever picks may know.
+      entry: 'in "Acme v. Beta" by @associate',
       href: "/d/associate/lease",
     },
     {
       where: "in a thread of the corpus, the link goes through it",
       corpus: createMockThread().chatWithCorpus as CorpusType,
       picked: lease,
-      opened: null,
+      entry: 'in "Acme v. Beta" by @associate',
       href: "/d/partner/acme-v-beta/lease",
     },
     {
-      where: "also when only the corpus lets this person read the document",
+      where: "unless the address would open another document there",
       corpus: createMockThread().chatWithCorpus as CorpusType,
-      picked: { ...lease, pathRecords: { edges: [] } },
-      opened: matter as CorpusType,
-      href: "/d/partner/acme-v-beta/lease",
+      picked: { ...lease, linkCorpus: null },
+      entry: "by @associate",
+      href: "/d/associate/lease",
     },
   ]) {
     test(where, async ({ mount, page }) => {
@@ -71,7 +72,7 @@ test.describe("Mentioning a document in a reply", () => {
             addTypename={false}
           >
             <JotaiProvider>
-              <SidebarLayoutHarness corpus={opened} />
+              <SidebarLayoutHarness />
             </JotaiProvider>
           </MockedProvider>
         </MemoryRouter>
@@ -80,8 +81,7 @@ test.describe("Mentioning a document in a reply", () => {
       const editor = page.locator(".ProseMirror");
       await editor.click();
       await page.keyboard.type("See @Lease");
-      // The menu itself says where the document is: whoever picks may know.
-      await page.getByText('in "Acme v. Beta" by @associate').click();
+      await page.getByText(entry, { exact: true }).click();
 
       const link = editor.locator("a");
       await expect(link).toHaveText("Lease");

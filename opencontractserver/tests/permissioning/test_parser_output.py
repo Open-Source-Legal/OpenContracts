@@ -230,6 +230,37 @@ class ParserOutputTests(NamesTestCase):
                         self.assertIn("read", rights)
                         self.assertTrue(rights.isdisjoint({"update", "remove"}))
 
+    def test_the_corpus_itself_lists_rows_with_their_document(self):
+        data = execute_as(
+            self.colleague,
+            """query ($corpus: ID!) { corpus(id: $corpus) { annotations {
+                edges { node { document { title } } }
+            } } }""",
+            corpus=to_global_id("CorpusType", self.corpus.pk),
+        )
+        titles = [
+            (edge["node"]["document"] or {}).get("title")
+            for edge in data["corpus"]["annotations"]["edges"]
+        ]
+        self.assertEqual(titles, ["Lease of counsel"] * 2)
+
+    def test_a_search_outside_the_corpus_needs_the_document_itself(self):
+        Annotation.objects.filter(structural=True).update(raw_text="Renewal terms")
+        query = """query {
+            discoverAnnotations(textSearch: "Renewal") { rawText }
+            searchAnnotationsForMention(textSearch: "Renewal") {
+                edges { node { rawText } }
+            }
+        }"""
+        for user, expected in ((self.counsel, 2), (self.colleague, 0)):
+            data = execute_as(user, query)
+            for name, found in (
+                ("discover", data["discoverAnnotations"]),
+                ("mention", data["searchAnnotationsForMention"]["edges"]),
+            ):
+                with self.subTest(user=user.username, search=name):
+                    self.assertEqual(len(found), expected)
+
     def test_cards_take_no_query_per_document(self):
         query = """
             query { annotations(structural: true) { edges { node {

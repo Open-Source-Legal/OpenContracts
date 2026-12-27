@@ -26,15 +26,31 @@ def can_manage(user, corpus, *, request=None):
     return bool(user and corpus and corpus.user_can(user, P.UPDATE, request=request))
 
 
+def _by_own_rights(model, user):
+    """READ on the action itself and on its corpus."""
+    from opencontractserver.corpuses.models import Corpus
+
+    return readable(model, user) & Q(corpus__in=readable_rows(Corpus, user))
+
+
+def setups_shown(rows, user):
+    """Actions whose instructions and tools ``user`` may read.
+
+    That an editor of the corpus sees an action, to delete it, is not enough.
+    """
+    return rows.filter(_by_own_rights(rows.model, user))
+
+
 def actions_shown(rows, user):
     """By rights of their own and READ on the corpus, and to whoever may delete them."""
     from opencontractserver.corpuses.models import Corpus
 
-    own = readable(rows.model, user) & Q(corpus__in=readable_rows(Corpus, user))
     deletable = Q(corpus__in=authorized_rows(Corpus, user, P.UPDATE))
     if not site_admin(user):
         deletable &= Q(run_on_all_corpuses=False)
-    return rows.filter(own | (deletable & fence(rows.model, user)))
+    return rows.filter(
+        _by_own_rights(rows.model, user) | (deletable & fence(rows.model, user))
+    )
 
 
 def can_change_action(user, action, verb, **options):

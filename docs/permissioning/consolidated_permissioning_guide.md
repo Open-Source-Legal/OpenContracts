@@ -283,7 +283,8 @@ results would go with it.
 
 **Corpus actions** ([`corpus_actions.py`](../../opencontractserver/shared/services/authorization/corpus_actions.py)).
 Creating one takes READ and CRUD on the corpus. Whoever has UPDATE on the corpus sees its
-actions and can delete them, whoever created them. Its creator can change one while they
+actions and can delete them, whoever created them. The instructions and tools of an
+action take READ on the action itself. Its creator can change one while they
 have READ and UPDATE on the corpus. Running one by hand takes UPDATE on the corpus and
 rights on the action itself. Creating or deleting one that runs on all corpuses also takes
 a superuser. An entry of the execution log has rights of its own, and also needs READ on

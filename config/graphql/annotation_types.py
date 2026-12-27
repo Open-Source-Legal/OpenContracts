@@ -116,6 +116,19 @@ def _resolve_AnnotationType_annotation_type(root, info):
     return root.annotation_type or ""
 
 
+def _corpus_of_parser_output(root, info):
+    from opencontractserver.annotations.services import AnnotationService
+
+    return answer_for_page(
+        root,
+        info,
+        "corpus of parser output",
+        lambda rows: AnnotationService.corpuses_of_parser_output(
+            rows, info.context.user
+        ),
+    )
+
+
 def _resolve_AnnotationType_document(root, info):
     """Return the document, resolving via structural_set for structural annotations.
 
@@ -151,8 +164,12 @@ def _resolve_AnnotationType_document(root, info):
         document_field = root._meta.get_field("document")
         if document_field.is_cached(root):
             return root.document
+        corpus_id = root.corpus_id
+        if corpus_id is None and root.structural:
+            corpus = _corpus_of_parser_output(root, info)
+            corpus_id = corpus and corpus.pk
         return AnnotationService.resolve_owned_document(
-            document_id=root.document_id, user=user, corpus_id=root.corpus_id
+            document_id=root.document_id, user=user, corpus_id=corpus_id
         )
 
     # Structural annotations carry document_id=NULL; resolve via structural_set.
@@ -209,16 +226,7 @@ def _resolve_AnnotationType_corpus(root, info):
         document = _resolve_AnnotationType_document(root, info)
         return resolve_visible_fk(document, info, "viewed_corpus_id", "CorpusType")
     if root.corpus_id is None and root.structural:
-        from opencontractserver.annotations.services import AnnotationService
-
-        return answer_for_page(
-            root,
-            info,
-            "corpus of parser output",
-            lambda rows: AnnotationService.corpuses_of_parser_output(
-                rows, info.context.user
-            ),
-        )
+        return _corpus_of_parser_output(root, info)
     return resolve_visible_fk(root, info, "corpus_id", "CorpusType")
 
 

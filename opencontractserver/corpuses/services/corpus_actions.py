@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Any
@@ -10,7 +11,10 @@ from typing import TYPE_CHECKING, Any
 from django.db import IntegrityError, transaction
 
 from opencontractserver.constants.corpus_actions import BATCH_RUN_MAX_DOCS
-from opencontractserver.shared.services.authorization.corpus_actions import can_start
+from opencontractserver.shared.services.authorization.corpus_actions import (
+    can_start,
+    setups_shown,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -45,6 +49,14 @@ class CorpusActionService(BaseService):
     # string, so an attacker cannot enumerate corpus actions via differential
     # error responses.
     _NOT_FOUND_MESSAGE = "Corpus action not found."
+
+    @staticmethod
+    def with_readable_setup(user: Any, actions: Iterable[CorpusAction]) -> set[int]:
+        """The IDs of those whose instructions and tools ``user`` may read."""
+        from opencontractserver.corpuses.models import CorpusAction
+
+        rows = CorpusAction.objects.filter(pk__in=[action.pk for action in actions])
+        return set(setups_shown(rows, user).values_list("pk", flat=True))
 
     @classmethod
     def batch_run_on_corpus(

@@ -47,8 +47,8 @@ from opencontractserver.corpuses.models import (
     TemporaryFileHandle,
 )
 from opencontractserver.corpuses.services.description_cache import (
-    compute_cache_from_caml_body,
     refresh_description_cache_for_corpus,
+    summarize_for_preview,
 )
 from opencontractserver.documents.models import (
     Document,
@@ -529,9 +529,9 @@ def _describe(corpus: Corpus, description: str | None) -> None:
     """Use the description of an archive without an article, if there is none yet."""
     corpus.refresh_from_db(fields=["description"])
     if description and not _describes_itself(corpus):
-        plain, preview = compute_cache_from_caml_body(description)
         Corpus.objects.filter(pk=corpus.pk).update(
-            description=plain, description_preview=preview
+            description=description,
+            description_preview=summarize_for_preview(description),
         )
 
 
@@ -1125,6 +1125,7 @@ def _reconcile_imported_authority_metadata(
             document=document,
             user=user_obj,
             metadata=metadata,
+            only_missing=True,
         )
         raw_relationships = metadata.get("relationships", [])
         if raw_relationships is None:

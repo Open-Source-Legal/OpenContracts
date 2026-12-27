@@ -273,7 +273,7 @@ def _resolve_Query_search_annotations_for_mention(
     # Issue #741: Fix to properly convert GraphQL global ID to database primary key
     corpus_pk = int(from_global_id(corpus_id)[1]) if corpus_id else None
     if corpus_pk is None:
-        qs = BaseService.filter_visible(Annotation, user)
+        qs = BaseService.filter_retrievable(Annotation, user)
     else:
         # The rows the corpus lists, with the parser output its documents share.
         qs = AnnotationService.get_corpus_annotations(

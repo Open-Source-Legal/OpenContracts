@@ -9,19 +9,21 @@ See: docs/permissioning/mention_permissioning_spec.md
 """
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
 )
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.ids import from_global_id, to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
@@ -536,6 +538,51 @@ class DocumentMentionPermissionTestCase(TestCase):
             user=creator, document=document, corpus=corpus
         )
         self.assertEqual(self._offered(creator, corpus), [])
+
+    def test_the_menu_names_the_corpus_that_a_link_leads_through(self):
+        """A slug is unique per creator. In a corpus it means the older document."""
+        corpus = Corpus.objects.create(title="Deal", creator=self.owner)
+        older, newer = (
+            Document.objects.create(
+                title="Side letter", slug="side-letter", creator=creator
+            )
+            for creator in (self.outsider, self.owner)
+        )
+        for document in (older, newer):
+            DocumentPath.objects.create(
+                document=document,
+                corpus=corpus,
+                path=f"/{document.pk}",
+                version_number=1,
+                is_current=True,
+                creator=self.owner,
+            )
+
+        for scope in (corpus, None):
+            with self.subTest(scope=scope), CaptureQueriesContext(connection) as sql:
+                data = execute_as(
+                    self.owner,
+                    """query ($corpus: ID) {
+                        searchDocumentsForMention(
+                            textSearch: "Side", corpusId: $corpus
+                        ) { edges { node {
+                            id linkCorpus(corpusId: $corpus) { title }
+                        } } }
+                    }""",
+                    corpus=scope and to_global_id("CorpusType", scope.pk),
+                )
+                named = {
+                    int(from_global_id(edge["node"]["id"])[1]): edge["node"][
+                        "linkCorpus"
+                    ]
+                    for edge in data["searchDocumentsForMention"]["edges"]
+                }
+                self.assertIsNone(named[newer.pk])
+                if scope:
+                    self.assertEqual(named[older.pk], {"title": "Deal"})
+                # One query looks for the corpuses of the whole menu.
+                asked = [q for q in sql if '"corpuses_corpus"."title"' in q["sql"]]
+                self.assertEqual(len(asked), 1)
 
     @override_settings(WALLS_ENFORCE_WALLS=True)
     def test_a_wall_keeps_the_creator_of_a_corpus_from_its_documents(self):

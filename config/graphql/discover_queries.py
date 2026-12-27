@@ -274,7 +274,7 @@ def _resolve_Query_discover_annotations(
     fetch_k = limit * DISCOVER_OVERSAMPLE
     user = info.context.user
 
-    visible = BaseService.filter_visible(Annotation, user)
+    visible = BaseService.filter_retrievable(Annotation, user)
     # Substring (label + raw_text) catches prefixes/fragments; search_vector
     # adds stemmed full-text matching. See resolve_search_annotations_for_mention.
     text_q = (

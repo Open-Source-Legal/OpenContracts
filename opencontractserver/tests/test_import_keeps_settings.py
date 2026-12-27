@@ -1,5 +1,8 @@
 """An archive adds its contents to a corpus that was there before, not its settings."""
 
+import io
+import json
+import zipfile
 from typing import Any, ClassVar
 
 from django.contrib.auth import get_user_model
@@ -165,13 +168,30 @@ class ImportIntoAnExistingCorpusTests(TestCase):
         self.assertTrue(after.label_set.annotation_labels.filter(text="Party").exists())
 
     def test_without_an_article_the_archive_can_still_describe_the_corpus(self):
-        source = self.make_corpus("Plain", description="Leases of the plain")
+        source = self.make_corpus("Plain", description="Leases of A_B_C Ltd")
         with build_corpus_v2_zip(source.pk, self.owner) as archive:
             contents = archive.read()
+        with zipfile.ZipFile(io.BytesIO(contents)) as archive:
+            data = json.loads(archive.read("data.json"))
+        for version in ("1.0", "2.0"):
+            with self.subTest(version=version):
+                older = io.BytesIO()
+                with zipfile.ZipFile(older, "w") as archive:
+                    archive.writestr(
+                        "data.json", json.dumps({**data, "version": version})
+                    )
+                target = self.make_corpus(version)
+                imported = import_corpus_v2_from_bytes(
+                    ContentFile(older.getvalue()), self.owner.pk, target.pk
+                )
+                self.assertEqual(imported, target.pk)
+                target.refresh_from_db()
+                self.assertEqual(target.description, "Leases of A_B_C Ltd")
+                self.assertEqual(target.description_preview, "Leases of A_B_C Ltd")
         for name, described, adopt, expected in (
-            ("empty", "", False, "Leases of the plain"),
+            ("empty", "", False, "Leases of A_B_C Ltd"),
             ("described", "Leases of 2026", False, "Leases of 2026"),
-            ("placeholder", "", True, "Leases of the plain"),
+            ("placeholder", "", True, "Leases of A_B_C Ltd"),
         ):
             with self.subTest(target=name):
                 target = self.make_corpus(name, description=described)
@@ -183,6 +203,9 @@ class ImportIntoAnExistingCorpusTests(TestCase):
                 )
                 self.assertEqual(imported, target.pk)
                 self.assertEqual(self.settings_of(target)["description"], expected)
+                if name == "empty":
+                    target.refresh_from_db()
+                    self.assertEqual(target.description_preview, expected)
 
     def test_a_corpus_made_for_the_archive_takes_over_its_settings(self):
         """The placeholder of an upload and the shell of a fork."""

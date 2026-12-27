@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { useLazyQuery, useReactiveVar } from "@apollo/client";
-import { openedCorpus } from "../../../graphql/cache";
+import { useLazyQuery } from "@apollo/client";
 import {
   SEARCH_USERS_FOR_MENTION,
   SearchUsersForMentionInput,
@@ -120,7 +119,6 @@ export function useUnifiedMentionSearch(
   limitPerCategory: number = 3
 ) {
   const [debouncedQuery, setDebouncedQuery] = useState(query);
-  const viewed = useReactiveVar(openedCorpus);
 
   // Lazy queries for all 4 resource types
   const [
@@ -273,46 +271,34 @@ export function useUnifiedMentionSearch(
           },
         })) || [];
 
-    // Inside a corpus, all documents found are in it. Some can be read only
-    // through it, and those come without path records.
-    const scope =
-      viewed?.id === corpusId && viewed?.slug && viewed.creator?.slug
-        ? {
-            id: viewed.id,
-            slug: viewed.slug,
-            title: viewed.title ?? "",
-            creator: { slug: viewed.creator.slug },
-          }
-        : undefined;
-
+    // Document results
     const documents: UnifiedMentionResource[] =
       documentData?.searchDocumentsForMention?.edges
         ?.slice(0, limitPerCategory)
         .map((edge) => {
-          const firstCorpus =
-            scope ?? edge.node.pathRecords?.edges?.[0]?.node?.corpus;
+          const corpus = edge.node.linkCorpus;
 
           return {
             id: edge.node.id,
             type: "document" as const,
             title: edge.node.title,
-            subtitle: firstCorpus
-              ? `@corpus:${firstCorpus.slug}/document:${edge.node.slug}`
+            subtitle: corpus
+              ? `@corpus:${corpus.slug}/document:${edge.node.slug}`
               : `@document:${edge.node.slug}`,
-            metadata: firstCorpus
-              ? `in "${firstCorpus.title}" by @${edge.node.creator.slug}`
+            metadata: corpus
+              ? `in "${corpus.title}" by @${edge.node.creator.slug}`
               : `by @${edge.node.creator.slug}`,
             document: {
               slug: edge.node.slug,
               creator: {
                 slug: edge.node.creator.slug,
               },
-              corpus: firstCorpus
+              corpus: corpus
                 ? {
-                    id: firstCorpus.id,
-                    slug: firstCorpus.slug,
+                    id: corpus.id,
+                    slug: corpus.slug,
                     creator: {
-                      slug: firstCorpus.creator.slug,
+                      slug: corpus.creator.slug,
                     },
                   }
                 : undefined,
@@ -421,8 +407,6 @@ export function useUnifiedMentionSearch(
     annotationData,
     agentData,
     limitPerCategory,
-    viewed,
-    corpusId,
   ]);
 
   // When query is below minChars we haven't fired a search, so any
