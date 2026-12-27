@@ -19,6 +19,7 @@ from collections import Counter
 from asgiref.sync import async_to_sync, sync_to_async
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
@@ -35,6 +36,7 @@ from opencontractserver.enrichment.resolver import (
     document_identity_candidates,
 )
 from opencontractserver.enrichment.writer import EnrichmentWriter, WriteResult
+from opencontractserver.shared.services.authorization.links import citations
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus
 from opencontractserver.utils.files import read_field_file_text
@@ -847,7 +849,7 @@ class EnrichmentService:
             # Analysis COMPLETED before it ran left a permanent COMPLETED
             # provenance row with law_references_linked=0 whenever _link_external
             # failed (#1996).
-            link = self._link_external(corpus)
+            link = self._link_external(corpus, report_to=user)
         except Exception:
             analysis.status = JobStatus.FAILED.value
             analysis.save(update_fields=["status"])
@@ -900,9 +902,13 @@ class EnrichmentService:
         """
         user = User.objects.get(pk=creator_id)
         # Same visibility-scoped semantics as ``_load`` (uniform DoesNotExist
-        # for invisible vs nonexistent).
-        corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
-        return self._link_external(corpus)
+        # for invisible vs nonexistent). The creator needs no access: the corpus
+        # is linked for all its readers, also after that account is deactivated.
+        readable = BaseService.filter_visible(Corpus, user)
+        corpus = Corpus.objects.get(
+            Q(creator=user) | Q(pk__in=readable.values("pk")), pk=corpus_id
+        )
+        return self._link_external(corpus, report_to=user)
 
     def relink_corpora_for_keys(self, canonical_keys) -> dict:
         """Reactive re-link: converge filing corpora after an authority lands.
@@ -910,9 +916,9 @@ class EnrichmentService:
         Given the canonical keys a bootstrap just materialised, find every
         corpus holding EXTERNAL law references satisfiable by those keys
         (subsection citations match via their section root) and re-run the
-        linking pass for each — **as that corpus's creator**, so visibility
-        semantics are preserved per corpus: a private authority resolves only
-        the corpora of users who can see it; nothing leaks.
+        linking pass for each, **for its own audience** (``_link_external``): a
+        private authority resolves only the corpora of users who can see it, and
+        a corpus whose creator was deactivated still gets links to public ones.
 
         Per-corpus failures are logged and counted but do not abort the
         sweep (one broken corpus must not strand the rest).
@@ -939,8 +945,6 @@ class EnrichmentService:
         # every EXTERNAL law ref in the system into memory (the cross-product
         # concern on large deployments). The Python set-intersection below still
         # does the exact root match SQL can't express.
-        from django.db.models import Q
-
         # Match the exact wanted keys (covers colon-less WHOLE-ACT keys like
         # ``exchange-act``, which no ``prefix:`` startswith can reach) PLUS any
         # subsection ref that rolls up to a wanted section root. Superset of the
@@ -990,7 +994,7 @@ class EnrichmentService:
                 summary["corpora_relinked"] += 1
         return summary
 
-    def _link_external(self, corpus) -> dict:
+    def _link_external(self, corpus, *, report_to) -> dict:
         """Reconcile this corpus's law-reference links against its audience.
 
         A link must be navigable by EVERYONE who can read the citing corpus, or
@@ -1001,7 +1005,8 @@ class EnrichmentService:
         creator reads nothing, and the corpus keeps its links to public
         authorities then. The audience is never whoever runs the pass. Another
         reader who cannot open the authority does not get its address
-        (``CorpusReferenceService.open_links``).
+        (``CorpusReferenceService.open_links``). Only changes to citations readable
+        by ``report_to`` contribute to the returned counts.
 
         The pass is bidirectional:
 
@@ -1057,7 +1062,6 @@ class EnrichmentService:
                 if (
                     ref.target_document is None
                     or ref.target_document.version_tree_id != target.version_tree_id
-                    or ref.target_corpus_id != target_corpus.pk
                     or ref.resolution_status != C.STATUS_RESOLVED
                 ):
                     ref.target_document = target
@@ -1080,10 +1084,19 @@ class EnrichmentService:
                 ref.modified = now
                 demoted.append(ref)
 
+        def reportable(reference_ids):
+            rows = CorpusReference.objects.filter(
+                pk__in=reference_ids, target_document_id__isnull=False
+            )
+            return set(citations(rows, report_to).values_list("pk", flat=True))
+
         # One query instead of O(N) row-by-row saves (corpora carry
         # hundreds-to-thousands of law references at demo scale).
         # Together with the links: who may see a link is decided by its citation.
         with transaction.atomic():
+            # Check demotions while their old targets are still attached. After
+            # the write a cleared citation no longer records whose link it was.
+            removed = reportable([ref.pk for ref in demoted])
             if promoted or demoted:
                 CorpusReference.objects.bulk_update(
                     promoted + demoted,
@@ -1096,14 +1109,16 @@ class EnrichmentService:
                     ],
                 )
             restamped = self._restamp_mention_links(corpus)
+            linked = {ref.pk for ref in promoted}
+            visible = reportable(linked | restamped)
         return {
             "corpus_id": corpus.id,
-            "law_references_linked": len(promoted),
-            "links_demoted": len(demoted),
-            "links_restamped": restamped,
+            "law_references_linked": len(linked & visible),
+            "links_demoted": len(removed),
+            "links_restamped": len(restamped & (visible | removed)),
         }
 
-    def _restamp_mention_links(self, corpus) -> int:
+    def _restamp_mention_links(self, corpus) -> set[int]:
         """Mirror each law/document mention's ``link_url`` onto its ref's state.
 
         The canonical slug path is the only shape the frontend router serves
@@ -1113,10 +1128,9 @@ class EnrichmentService:
         rendering as a clickable link instead of pointing at a 404. LAW refs
         link into ``target_corpus``; DOCUMENT refs target a sibling document of
         the source corpus (``target_corpus`` is null). Only mentions whose
-        stored link differs are written back.
+        stored link differs are written back. Return the responsible reference
+        ID for each changed mention so the caller can filter the count.
         """
-        from django.db.models import Q
-
         from opencontractserver.documents.models import DocumentPath
 
         # Bound the scan to refs that can actually change: either RESOLVED (need
@@ -1149,7 +1163,7 @@ class EnrichmentService:
             ).values_list("document_id", "corpus_id", "version_number")
         }
         now = timezone.now()
-        changed: dict[int, Annotation] = {}
+        changed: dict[int, CorpusReference] = {}
         for ref in refs:
             mention = ref.source_annotation
             if mention is None:
@@ -1173,7 +1187,10 @@ class EnrichmentService:
                 mention.link_url = link_url
                 # bulk_update bypasses auto_now — stamp ``modified`` explicitly.
                 mention.modified = now
-                changed[mention.pk] = mention
+                changed[mention.pk] = ref
         if changed:
-            Annotation.objects.bulk_update(changed.values(), ["link_url", "modified"])
-        return len(changed)
+            Annotation.objects.bulk_update(
+                [ref.source_annotation for ref in changed.values()],
+                ["link_url", "modified"],
+            )
+        return {ref.pk for ref in changed.values()}

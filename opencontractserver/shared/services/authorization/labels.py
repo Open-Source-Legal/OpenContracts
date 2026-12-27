@@ -21,6 +21,14 @@ from .ethical_walls import fence, scope_fence, walled
 FOLLOWS_CORPUS = (PermissionTypes.READ, PermissionTypes.UPDATE, PermissionTypes.EDIT)
 
 
+def supplied_by_label_set(user, label_set_id):
+    """Membership lets a corpus supply a label only across unscreened rows."""
+    from opencontractserver.annotations.models import AnnotationLabel, LabelSet
+
+    sets = LabelSet.objects.filter(fence(LabelSet, user), pk=label_set_id)
+    return Q(included_in_labelset__in=sets) & fence(AnnotationLabel, user)
+
+
 def shown_label_sets(user):
     """The IDs of the label sets that public corpuses show to ``user``."""
     from opencontractserver.corpuses.models import Corpus

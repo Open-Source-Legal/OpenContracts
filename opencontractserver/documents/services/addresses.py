@@ -3,6 +3,8 @@
 from collections.abc import Iterable
 from typing import Any, Optional
 
+from django.db.models import Exists, OuterRef
+
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services import BaseService
@@ -35,6 +37,8 @@ class DocumentAddressService(BaseService):
 
         ``version_number`` can name an earlier version, which takes READ on that
         version itself. The slug may belong to any version of the document.
+        For versioned links an independently readable tree takes priority over
+        one opened only by corpus membership.
         """
         if corpus_slug is None:
             return (
@@ -57,8 +61,13 @@ class DocumentAddressService(BaseService):
         paths = filed_documents(
             DocumentPath.objects.filter(corpus=corpus, is_deleted=False), user
         ).select_related("document")
+        independent = cls.filter_visible(Document, user).filter(
+            pk=OuterRef("document_id")
+        )
         named = (
-            paths.filter(document__slug=document_slug).order_by("document_id").first()
+            paths.filter(document__slug=document_slug)
+            .order_by(Exists(independent).desc(), "document_id")
+            .first()
         )
         version = (
             named

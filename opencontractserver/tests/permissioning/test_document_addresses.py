@@ -235,6 +235,31 @@ class SharedSlugTests(TestCase):
         )
         self.assertIsNone(self.linked_by(self.alice, "/d/bob/lease"))
 
+    def test_a_versioned_slug_prefers_the_independently_readable_tree(self):
+        corpus = self.corpuses[self.alice]
+        older, newer = (
+            self.add(corpus, user, f"{user.slug}'s draft", slug="draft")
+            for user in (self.alice, self.bob)
+        )
+        Document.objects.filter(pk__in=[older.pk, newer.pk]).update(is_public=False)
+        set_permissions_for_obj_to_user(self.reader, newer, [P.READ])
+        newer.path_records.update(version_number=2)
+        for older_version in (1, 2):
+            older.path_records.update(version_number=older_version)
+            with self.subTest(older_version=older_version):
+                self.assertEqual(
+                    DocumentAddressService.resolve(
+                        self.reader, "alice", "draft", "deals", 2
+                    ),
+                    newer,
+                )
+                self.assertEqual(
+                    DocumentAddressService.resolve(
+                        self.reader, "alice", "draft", "deals"
+                    ),
+                    older,
+                )
+
     def test_a_reader_of_the_corpus_opens_the_version_that_is_filed_now(self):
         """Links from citations name the version. An earlier one takes READ on it."""
         document = self.documents[self.bob]

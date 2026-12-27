@@ -17,7 +17,8 @@ from opencontractserver.enrichment.authorities import (
 )
 from opencontractserver.enrichment.services import EnrichmentService
 from opencontractserver.tests.helpers import use_legacy_document_paths
-from opencontractserver.types.enums import JobStatus
+from opencontractserver.types.enums import JobStatus, PermissionTypes
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
 
@@ -80,6 +81,36 @@ class CrossCorpusLinkingTests(TestCase):
             corpus_id=self.corpus.id, creator_id=self.user.id
         )
         assert out["law_references_linked"] == 2
+
+    def test_apply_reports_only_matches_the_caller_may_read(self):
+        caller = User.objects.create_user(username="collaborator")
+        source = Document.objects.get(path_records__corpus=self.corpus)
+        for row in (self.corpus, source):
+            set_permissions_for_obj_to_user(caller, row, [PermissionTypes.CRUD])
+        authority = self._bootstrap_dgcl()
+        corpus = Corpus.objects.get(pk=authority["corpus_id"])
+        set_permissions_for_obj_to_user(caller, corpus, [PermissionTypes.READ])
+        visible = Document.objects.get(custom_meta__canonical_key="dgcl:145")
+        set_permissions_for_obj_to_user(caller, visible, [PermissionTypes.READ])
+
+        service = EnrichmentService()
+        result = service.apply(corpus_id=self.corpus.pk, creator_id=caller.pk)
+        linked = CorpusReference.objects.filter(
+            corpus=self.corpus, target_corpus=corpus
+        )
+        self.assertEqual(linked.count(), 2)
+        self.assertEqual(result["law_references_linked"], 1)
+        self.assertEqual(result["links_restamped"], 1)
+
+        # Clearing the private match must not reveal it through either counter.
+        hidden = Document.objects.get(custom_meta__canonical_key="dgcl:203")
+        hidden.path_records.update(is_deleted=True)
+        result = service.link_external_references(
+            corpus_id=self.corpus.pk, creator_id=caller.pk
+        )
+        self.assertEqual(linked.count(), 1)
+        self.assertEqual(result["links_demoted"], 0)
+        self.assertEqual(result["links_restamped"], 0)
 
     def test_link_pass_repairs_stale_link_urls(self):
         """``link_url`` is a cached projection of the resolved target's slug

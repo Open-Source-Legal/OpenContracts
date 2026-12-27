@@ -6,6 +6,7 @@
   grants count again once it is reactivated.
   - Links to public law in a private corpus stay when its owner is deactivated
     (`EnrichmentService._link_external`). Links that only the owner could open go away the
-    next time the corpus is linked.
+    next time the corpus is linked. Newly imported public law still reaches such a corpus
+    (`EnrichmentService.relink_corpora_for_keys`).
   - Agents still find the description of such a corpus (`get_corpus_description`).
   - `backfill_intelligence_block` skips such a corpus.

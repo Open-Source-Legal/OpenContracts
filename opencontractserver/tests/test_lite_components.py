@@ -604,6 +604,7 @@ NON_SEEDING_DATA_MIGRATIONS = frozenset("""
     corpuses.0052_corpus_preferred_llm
     corpuses.0054_canonical_caml_backfill
     corpuses.0061_unfile_memory_documents
+    corpuses.0064_finish_guardian_upgrade
     documents.0024_initialize_dual_tree_versioning
     documents.0030_document_processing_error_and_more
     documents.0031_add_pipeline_settings
