@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { execFileSync } from "child_process";
 import { readFileSync } from "fs";
+import { escapeRegExp } from "lodash";
 import { join, resolve } from "path";
 import { describe, expect, it } from "vitest";
 
@@ -31,9 +32,8 @@ const sources = execFileSync("git", ["ls-files", "*.ts", "*.tsx", "*.js"], {
 /** True when `name` or one of its subpaths is imported or required. */
 const isImported = (name: string) =>
   new RegExp(
-    `(?:\\bfrom|\\bimport|\\brequire\\(|\\bimport\\()\\s*["']${name.replace(
-      /\./g,
-      "\\."
+    `(?:\\bfrom|\\bimport|\\brequire\\(|\\bimport\\()\\s*["']${escapeRegExp(
+      name
     )}(?:["'/?])`
   ).test(sources);
 
