@@ -224,10 +224,15 @@ and UPDATE on the corpus give the same on the set
 of an imported or forked corpus does so too. Rights on the set itself count as well. Any
 other private set needs a grant of its own, also from people who can read a corpus that
 uses it. Whoever may annotate in a corpus can use the labels of its set without such a
-grant (`annotations.py::can_use_label`). An export or fork by anyone else takes along only
-the labels that its rows carry (`labels.py::offered_labels`). Labels that are later added to or removed from
-the default set don't change the sets that started from it. A label itself is shared, so a new name or color shows
-everywhere.
+grant (`annotations.py::can_use_label`).
+
+An export or fork takes along the labels that its rows carry. It adds the unused labels of
+the set for whoever may annotate in the corpus or read the set, and for anyone else those
+that they can read on their own. Unused labels behind an ethical wall stay out
+(`labels.py::offered_labels`).
+
+Labels that are later added to or removed from the default set don't change the sets that
+started from it. A label itself is shared, so a new name or color shows everywhere.
 
 Renaming or deleting a label is for its creator, and only if they may change every label
 set and row that carries it
