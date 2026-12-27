@@ -75,7 +75,10 @@ from opencontractserver.annotations.models import (
 from opencontractserver.enrichment.services.authority_mapping_service import (
     MANUAL as MANUAL_SOURCE,
 )
-from opencontractserver.shared.services.authorization.labels import rights_on_labels
+from opencontractserver.shared.services.authorization.labels import (
+    rights_on_labels,
+    unscreened_labels,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.tree_traversal import TreeTraversalService
 from opencontractserver.utils.ids import to_global_id
@@ -1464,7 +1467,7 @@ def _resolve_LabelSetType_corpus_count(root, info):
 
 
 def _resolve_LabelSetType_all_annotation_labels(root, info):
-    return as_page(root.annotation_labels.all())
+    return as_page(unscreened_labels(info.context.user, root))
 
 
 @strawberry.type(name="LabelSetType")

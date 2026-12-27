@@ -488,19 +488,23 @@ def list_recent_extracts(
     queryset = (
         BaseService.filter_visible(Extract, user)
         .filter(corpus_id=corpus_id)
-        .select_related("fieldset")
         .annotate(document_count=Count("documents"))
         .order_by("-created")[:capped_limit]
+    )
+    # Reading an extract does not make its schema readable.
+    fieldsets = BaseService.filter_visible(Fieldset, user).in_bulk(
+        {extract.fieldset_id for extract in queryset}
     )
 
     results: list[dict[str, Any]] = []
     for extract in queryset:
+        fieldset = fieldsets.get(extract.fieldset_id)
         results.append(
             {
                 "id": extract.id,
                 "name": extract.name,
-                "fieldset_id": extract.fieldset_id,
-                "fieldset_name": (extract.fieldset.name if extract.fieldset else None),
+                "fieldset_id": fieldset.id if fieldset else None,
+                "fieldset_name": fieldset.name if fieldset else None,
                 "created": extract.created.isoformat() if extract.created else None,
                 "started": extract.started.isoformat() if extract.started else None,
                 "finished": (
@@ -728,20 +732,22 @@ def list_recent_analyses(
     queryset = (
         BaseService.filter_visible(Analysis, user)
         .filter(analyzed_corpus_id=corpus_id)
-        .select_related("analyzer")
         .annotate(document_count=Count("analyzed_documents"))
         .order_by("-created")[:capped_limit]
+    )
+    # Reading an analysis does not make its analyzer readable.
+    analyzers = BaseService.filter_visible(Analyzer, user).in_bulk(
+        {analysis.analyzer_id for analysis in queryset}
     )
 
     results: list[dict[str, Any]] = []
     for analysis in queryset:
+        analyzer = analyzers.get(analysis.analyzer_id)
         results.append(
             {
                 "id": analysis.id,
-                "analyzer_id": analysis.analyzer_id,
-                "analyzer_description": (
-                    analysis.analyzer.description if analysis.analyzer else None
-                ),
+                "analyzer_id": analyzer.id if analyzer else None,
+                "analyzer_description": analyzer.description if analyzer else None,
                 # Normalise the model-sourced ``JobStatus`` to the same
                 # lowercase vocabulary ``start_analysis`` emits, so an
                 # agent polling immediately after dispatch sees a stable

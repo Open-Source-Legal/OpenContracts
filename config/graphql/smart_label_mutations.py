@@ -121,6 +121,24 @@ class SmartLabelListMutation:
 register_type("SmartLabelListMutation", SmartLabelListMutation, model=None)
 
 
+def _offered_labels(user, corpus, request):
+    """The labels that ``user`` may pick in ``corpus``, which has a label set.
+
+    Annotators and readers of the set can use its vocabulary. Other readers of the
+    corpus see only the labels they can read independently.
+    """
+    labels = AnnotationLabel.objects.filter(
+        supplied_by_label_set(user, corpus.label_set_id)
+    )
+    if BaseService.user_has(
+        corpus, user, PermissionTypes.CREATE, request=request
+    ) or BaseService.user_has(
+        corpus.label_set, user, PermissionTypes.READ, request=request
+    ):
+        return labels
+    return labels.filter(pk__in=BaseService.filter_visible(AnnotationLabel, user))
+
+
 @transaction.atomic
 def _mutate_SmartLabelSearchOrCreateMutation(
     payload_cls,
@@ -203,7 +221,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
         # Search for existing labels with case-insensitive partial match
         if labelset:
             labels = list(
-                labelset.annotation_labels.filter(
+                _offered_labels(user, corpus, info.context).filter(
                     text__icontains=search_term, label_type=label_type
                 )
             )
@@ -212,7 +230,14 @@ def _mutate_SmartLabelSearchOrCreateMutation(
             message = f"Found {len(labels)} matching label(s)"
 
         elif new_label is not None:
-            if not can_extend_labels(user, corpus, request=info.context):
+            # The set can have this label already, but not for this user.
+            taken = (
+                labelset is not None
+                and labelset.annotation_labels.filter(
+                    text=search_term, label_type=label_type
+                ).exists()
+            )
+            if taken or not can_extend_labels(user, corpus, request=info.context):
                 return payload_cls(
                     ok=False,
                     message="Label set not found or permission denied.",
@@ -394,22 +419,7 @@ def _mutate_SmartLabelListMutation(
         if corpus.label_set:
             has_labelset = True
 
-            # Annotators and readers of the set can use its vocabulary. Other
-            # readers see only the labels they can read independently.
-            label_queryset = AnnotationLabel.objects.filter(
-                supplied_by_label_set(user, corpus.label_set_id)
-            )
-            if not (
-                BaseService.user_has(
-                    corpus, user, PermissionTypes.CREATE, request=info.context
-                )
-                or BaseService.user_has(
-                    corpus.label_set, user, PermissionTypes.READ, request=info.context
-                )
-            ):
-                label_queryset = label_queryset.filter(
-                    pk__in=BaseService.filter_visible(AnnotationLabel, user)
-                )
+            label_queryset = _offered_labels(user, corpus, info.context)
             if label_type:
                 label_queryset = label_queryset.filter(label_type=label_type)
             labels = list(label_queryset)

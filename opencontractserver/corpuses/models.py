@@ -614,6 +614,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             Notification,
             NotificationTypeChoices,
         )
+        from opencontractserver.shared.services.base import BaseService
 
         transitioning = list(
             Document.objects.select_for_update()
@@ -622,6 +623,18 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         )
         Document.objects.filter(id__in=doc_ids, is_public=False).update(is_public=True)
 
+        # The notice names both. An ethical wall keeps them from its people, the
+        # one who uploaded the document included, also when they are public.
+        published = Document.objects.filter(pk__in=[row["id"] for row in transitioning])
+        others = {row["creator_id"] for row in transitioning} - {self.creator_id, None}
+        told = {
+            document_id
+            for creator in get_user_model().objects.filter(pk__in=others)
+            if BaseService.is_readable(Corpus, self.pk, creator)
+            for document_id in BaseService.filter_visible_qs(
+                published.filter(creator=creator), creator
+            ).values_list("pk", flat=True)
+        }
         notifications = [
             Notification(
                 recipient_id=row["creator_id"],
@@ -635,7 +648,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                 },
             )
             for row in transitioning
-            if row["creator_id"] and row["creator_id"] != self.creator_id
+            if row["id"] in told
         ]
         if notifications:
             # Cap each INSERT batch so a corpus with thousands of

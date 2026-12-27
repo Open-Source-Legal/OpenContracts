@@ -30,6 +30,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.core.management.base import BaseCommand, CommandError
 
 from opencontractserver.enrichment.authorities import (
@@ -86,15 +87,18 @@ class Command(BaseCommand):
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
 
-        out = bootstrap_authority_corpus(
-            creator_id=user.id,
-            corpus_title=options["title"],
-            sections=sections,
-            aliases=aliases,
-            corpus_id=options["corpus_id"],
-            make_public=options["public"],
-            relink=not options["no_relink"],
-        )
+        try:
+            out = bootstrap_authority_corpus(
+                creator_id=user.id,
+                corpus_title=options["title"],
+                sections=sections,
+                aliases=aliases,
+                corpus_id=options["corpus_id"],
+                make_public=options["public"],
+                relink=not options["no_relink"],
+            )
+        except PermissionDenied as exc:
+            raise CommandError(str(exc)) from exc
 
         self.stdout.write(
             self.style.SUCCESS(

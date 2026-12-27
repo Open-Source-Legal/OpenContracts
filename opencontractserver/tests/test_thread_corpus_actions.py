@@ -100,7 +100,7 @@ class TestModerationTools(TestCase):
 
     def test_get_thread_context_returns_metadata(self):
         """get_thread_context should return thread metadata."""
-        context = get_thread_context(self.thread.id)
+        context = get_thread_context(self.thread.id, self.user.id)
 
         self.assertEqual(context["id"], self.thread.id)
         self.assertEqual(context["title"], "Test Thread")

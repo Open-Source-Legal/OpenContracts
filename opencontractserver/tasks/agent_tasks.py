@@ -1188,7 +1188,7 @@ async def _run_agent_thread_action_async(
     )
 
     # Gather thread context for prompt assembly
-    thread_context = await aget_thread_context(conversation_id)
+    thread_context = await aget_thread_context(conversation_id, user_id)
     thread_context["id"] = conversation_id
     recent_messages = await aget_thread_messages(conversation_id, limit=10)
 

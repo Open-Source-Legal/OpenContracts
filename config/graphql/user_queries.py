@@ -279,12 +279,6 @@ def q_assignments(
     after: Annotated[str | None, strawberry.argument(name="after")] = strawberry.UNSET,
     first: Annotated[int | None, strawberry.argument(name="first")] = strawberry.UNSET,
     last: Annotated[int | None, strawberry.argument(name="last")] = strawberry.UNSET,
-    assignor__email: Annotated[
-        str | None, strawberry.argument(name="assignor_Email")
-    ] = strawberry.UNSET,
-    assignee__email: Annotated[
-        str | None, strawberry.argument(name="assignee_Email")
-    ] = strawberry.UNSET,
     document_id: Annotated[
         str | None, strawberry.argument(name="documentId")
     ] = strawberry.UNSET,
@@ -298,8 +292,6 @@ def q_assignments(
             "after": after,
             "first": first,
             "last": last,
-            "assignor__email": assignor__email,
-            "assignee__email": assignee__email,
             "document_id": document_id,
         }
     )
@@ -311,11 +303,7 @@ def q_assignments(
         node_type_name="AssignmentType",
         default_manager=Assignment._default_manager,
         filterset_class=setup_filterset(AssignmentFilter),
-        filter_args={
-            "assignor__email": "assignor__email",
-            "assignee__email": "assignee__email",
-            "document_id": "document_id",
-        },
+        filter_args={"document_id": "document_id"},
     )
 
 

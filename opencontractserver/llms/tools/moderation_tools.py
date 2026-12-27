@@ -40,6 +40,10 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 
+from opencontractserver.shared.services.base import BaseService
+
+from .core_tools._helpers import get_user_or_none
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,28 +56,29 @@ DEFAULT_THREAD_MESSAGE_LIMIT = 20
 # --------------------------------------------------------------------------- #
 
 
-def get_thread_context(thread_id: int) -> dict[str, Any]:
+def get_thread_context(thread_id: int, user_id: int | None = None) -> dict[str, Any]:
     """
     Get thread metadata and status.
 
     Args:
         thread_id: Primary key of the Conversation (thread)
+        user_id: Whom the answer is for, who must be able to read the thread. A
+            corpus or document that they cannot read is not named. ``None`` is an
+            anonymous visitor.
 
     Returns:
         Dictionary with thread metadata including title, creator, lock/pin status
     """
     from opencontractserver.conversations.models import Conversation
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
 
-    try:
-        thread = Conversation.objects.select_related(
-            "creator",
-            "chat_with_corpus",
-            "chat_with_document",
-            "locked_by",
-            "pinned_by",
-        ).get(pk=thread_id)
-    except Conversation.DoesNotExist:
+    user = get_user_or_none(user_id)
+    thread = BaseService.get_or_none(Conversation, thread_id, user)
+    if thread is None:
         raise ValueError(f"Thread with id={thread_id} does not exist.")
+    corpus = BaseService.get_or_none(Corpus, thread.chat_with_corpus_id, user)
+    document = BaseService.get_or_none(Document, thread.chat_with_document_id, user)
 
     return {
         "id": thread.id,
@@ -92,22 +97,22 @@ def get_thread_context(thread_id: int) -> dict[str, Any]:
         "pinned_by_username": (
             thread.pinned_by.public_handle if thread.pinned_by else None
         ),
-        "corpus_id": thread.chat_with_corpus_id,
-        "corpus_title": (
-            thread.chat_with_corpus.title if thread.chat_with_corpus else None
-        ),
-        "document_id": thread.chat_with_document_id,
-        "document_title": (
-            thread.chat_with_document.title if thread.chat_with_document else None
-        ),
+        "corpus_id": corpus.pk if corpus else None,
+        "corpus_title": corpus.title if corpus else None,
+        "document_id": document.pk if document else None,
+        "document_title": document.title if document else None,
         "message_count": thread.chat_messages.count(),
         "is_deleted": thread.deleted_at is not None,
     }
 
 
-async def aget_thread_context(thread_id: int) -> dict[str, Any]:
+async def aget_thread_context(
+    thread_id: int, user_id: int | None = None
+) -> dict[str, Any]:
     """Async version of get_thread_context."""
-    return await sync_to_async(get_thread_context, thread_sensitive=False)(thread_id)
+    return await sync_to_async(get_thread_context, thread_sensitive=False)(
+        thread_id, user_id
+    )
 
 
 def get_thread_messages(

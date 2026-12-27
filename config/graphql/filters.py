@@ -52,6 +52,10 @@ def _visible(filterset: django_filters.FilterSet, model: type[Model]) -> QuerySe
     return BaseService.filter_visible(model, getattr(filterset.request, "user", None))
 
 
+class TextInFilter(django_filters.BaseInFilter, django_filters.CharFilter):
+    """A filter that takes a list of texts."""
+
+
 class GremlinEngineFilter(django_filters.FilterSet):
     class Meta:
         model = GremlinEngine
@@ -136,9 +140,22 @@ class AnalysisFilter(django_filters.FilterSet):
     def filter_by_search_text(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
+        analyzers = _visible(self, Analyzer).filter(
+            Q(description__icontains=value) | Q(manifest__metadata__id__icontains=value)
+        )
+        return queryset.filter(analyzer__in=analyzers)
+
+    #####################################################################
+    # Filter by the tasks that analyzers run
+    analyzer__task_name__in = TextInFilter(method="filter_by_task_names")
+
+    def filter_by_task_names(
+        self, queryset: QuerySet, name: str, value: Any
+    ) -> QuerySet:
+        if not value:
+            return queryset
         return queryset.filter(
-            Q(analyzer__description__icontains=value)
-            | Q(analyzer__manifest__metadata__id__icontains=value)
+            analyzer__in=_visible(self, Analyzer).filter(task_name__in=value)
         )
 
     class Meta:
@@ -148,7 +165,6 @@ class AnalysisFilter(django_filters.FilterSet):
             "analysis_started": ["gte", "lte"],
             "analysis_completed": ["gte", "lte"],
             "status": ["exact"],
-            "analyzer__task_name": ["in"],
         }
 
 
@@ -476,18 +492,12 @@ class AnnotationFilter(django_filters.FilterSet):
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
         analyzer_ids = value.split(",")
+        matches = Q(
+            analysis__analyzer__in=_visible(self, Analyzer).filter(pk__in=analyzer_ids)
+        )
         if MANUAL_ANNOTATION_SENTINEL in analyzer_ids:
-            analyzer_ids = filter(
-                lambda analyzer_id: analyzer_id != MANUAL_ANNOTATION_SENTINEL,
-                analyzer_ids,
-            )
-            return queryset.filter(
-                Q(analysis__isnull=True) | Q(analysis__analyzer_id__in=analyzer_ids)
-            )
-        elif len(analyzer_ids) > 0:
-            return queryset.filter(analysis__analyzer_id__in=analyzer_ids)
-        else:
-            return queryset
+            matches |= Q(analysis__isnull=True)
+        return queryset.filter(matches)
 
     order_by = OrderingFilter(fields=(("modified", "modified"),))
 
@@ -608,7 +618,8 @@ class AssignmentFilter(django_filters.FilterSet):
 
     class Meta:
         model = Assignment
-        fields = {"assignor__email": ["exact"], "assignee__email": ["exact"]}
+        # No emails: they are for the person alone, and a match would confirm one.
+        fields: dict = {}
 
 
 class ExportFilter(django_filters.FilterSet):

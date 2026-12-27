@@ -777,8 +777,6 @@ export type QueryAssignmentsArgs = {
   after?: InputMaybe<Scalars["String"]>;
   first?: InputMaybe<Scalars["Int"]>;
   last?: InputMaybe<Scalars["Int"]>;
-  assignor_Email?: InputMaybe<Scalars["String"]>;
-  assignee_Email?: InputMaybe<Scalars["String"]>;
   documentId?: InputMaybe<Scalars["String"]>;
 };
 

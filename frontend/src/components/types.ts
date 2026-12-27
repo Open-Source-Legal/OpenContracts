@@ -73,11 +73,12 @@ export type EditMode = "EDIT" | "VIEW" | "CREATE";
 export interface CRUDProps {
   mode: EditMode;
   modelName: string;
-  hasFile: boolean;
-  fileField: string;
-  fileLabel: string;
-  fileIsImage: boolean;
-  acceptedFileTypes: string;
+  /** Leave these out for a form without a file. */
+  hasFile?: boolean;
+  fileField?: string;
+  fileLabel?: string;
+  fileIsImage?: boolean;
+  acceptedFileTypes?: string;
 }
 
 // Define a more flexible prop type for property widgets

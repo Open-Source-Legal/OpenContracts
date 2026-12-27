@@ -54,6 +54,7 @@ from opencontractserver.constants.extracts import MAX_FULL_DATACELL_LIST_LIMIT
 from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.notifications.models import Notification
+from opencontractserver.shared.services.authorization.labels import unscreened_labels
 from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
@@ -65,6 +66,17 @@ from opencontractserver.shared.services.authorization.sources import (
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
+
+
+def _diagnostics(row, info, field: str) -> str | None:
+    """Logs name files and hosts, so not everyone who reads the results gets them.
+
+    The log of a cell also holds its prompt and the text it was looked up in.
+    """
+    user = info.context.user
+    if not (is_creator(user, row) or site_admin(user)):
+        return None
+    return coerce_str(getattr(row, field))
 
 
 def _get_datacell_qs(extract, user) -> Any:
@@ -109,7 +121,7 @@ def _resolve_AnalyzerType_full_label_list(root, info):
 
     Port of AnalyzerType.resolve_full_label_list
     """
-    return root.annotation_labels.all()
+    return unscreened_labels(info.context.user, root)
 
 
 @strawberry.type(name="AnalyzerType")
@@ -1847,7 +1859,7 @@ class DatacellType(Node):
 
     @strawberry.field(name="stacktrace")
     def stacktrace(self, info: strawberry.Info) -> str | None:
-        return coerce_str(getattr(self, "stacktrace", None))
+        return _diagnostics(self, info, "stacktrace")
 
     approved_by: None | (
         Annotated[UserType, strawberry.lazy("config.graphql.user_types")]
@@ -1864,7 +1876,7 @@ class DatacellType(Node):
         description="Captured LLM message history for debugging extraction issues",
     )
     def llm_call_log(self, info: strawberry.Info) -> str | None:
-        return coerce_str(getattr(self, "llm_call_log", None))
+        return _diagnostics(self, info, "llm_call_log")
 
     @strawberry.field(name="rows")
     def rows(
@@ -1960,14 +1972,6 @@ def _resolve_AnalysisType_full_annotation_list(root, info, document_id=None):
     return AnalysisService.get_analysis_annotations(
         root, info.context.user, document_id=document_pk
     )
-
-
-def _diagnostics(analysis, info, field: str) -> str | None:
-    """Logs name files and hosts, so not everyone who reads the results gets them."""
-    user = info.context.user
-    if not (is_creator(user, analysis) or site_admin(user)):
-        return None
-    return coerce_str(getattr(analysis, field))
 
 
 @strawberry.type(name="AnalysisType")

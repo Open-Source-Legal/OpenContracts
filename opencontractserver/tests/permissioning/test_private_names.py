@@ -143,7 +143,7 @@ class LoginNameTests(NamesTestCase):
         self.thread.lock(self.owner)
         self.thread.pin(self.owner)
 
-        context = get_thread_context(self.thread.pk)
+        context = get_thread_context(self.thread.pk, self.colleague.pk)
         self.assertEqual(context["creator_username"], self.colleague.slug)
         self.assertEqual(context["locked_by_username"], self.owner.slug)
         self.assertEqual(context["pinned_by_username"], self.owner.slug)

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from django.core.exceptions import PermissionDenied
 from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
@@ -312,7 +313,7 @@ class AuthorityPackService:
                 getattr(user, "id", None),
             )
             return ServiceResult.failure(CONCURRENT_INSTALL_MESSAGE)
-        except (CommandError, OSError, UnicodeError) as exc:
+        except (CommandError, OSError, UnicodeError, PermissionDenied) as exc:
             return ServiceResult.failure(str(exc))
 
         # Post-commit, exactly like the relink inside ``_install_plan``: the

@@ -1451,7 +1451,6 @@ export interface UpdateDocumentInputs {
   id: string;
   title?: string;
   description?: string;
-  pdfFile?: string;
   customMeta?: Record<string, any>;
   slug?: string;
 }
@@ -1464,7 +1463,6 @@ export interface UpdateDocumentOutputs {
 export const UPDATE_DOCUMENT = gql`
   mutation (
     $id: String!
-    $pdfFile: String
     $customMeta: GenericScalar
     $description: String
     $title: String
@@ -1472,7 +1470,6 @@ export const UPDATE_DOCUMENT = gql`
   ) {
     updateDocument(
       id: $id
-      pdfFile: $pdfFile
       customMeta: $customMeta
       description: $description
       title: $title

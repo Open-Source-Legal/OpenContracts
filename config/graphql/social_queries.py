@@ -1102,8 +1102,13 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
         # Reconstruct GraphQL types from cached primitives
         badge_distribution = []
         if cached.get("badge_distribution"):
-            badge_ids = [b["badge_id"] for b in cached["badge_distribution"]]
-            badges_by_id = Badge.objects.in_bulk(badge_ids) if badge_ids else {}
+            # A grant can end, or a wall go up, while the numbers are cached.
+            awards = BadgeService.get_visible_user_badges(
+                user, request=info.context
+            ).filter(badge_id__in=[b["badge_id"] for b in cached["badge_distribution"]])
+            badges_by_id = Badge.objects.filter(
+                pk__in=awards.order_by().values("badge_id")
+            ).in_bulk()
             badge_distribution = [
                 BadgeDistributionType(
                     badge=badges_by_id[b["badge_id"]],

@@ -29,6 +29,16 @@ def supplied_by_label_set(user, label_set_id):
     return Q(included_in_labelset__in=sets) & fence(AnnotationLabel, user)
 
 
+def unscreened_labels(user, source):
+    """The labels of a label set or an analyzer, without those behind a wall.
+
+    Reading either shows its labels. A wall around a label takes that one away.
+    """
+    from opencontractserver.annotations.models import AnnotationLabel
+
+    return source.annotation_labels.filter(fence(AnnotationLabel, user))
+
+
 def shown_label_sets(user):
     """The IDs of the label sets that public corpuses show to ``user``."""
     from opencontractserver.corpuses.models import Corpus

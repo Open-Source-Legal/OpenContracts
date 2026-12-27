@@ -60,7 +60,7 @@ class TestGetThreadContext(TestCase):
 
     def test_returns_thread_metadata(self):
         """Test that thread metadata is returned correctly."""
-        result = get_thread_context(self.thread.id)
+        result = get_thread_context(self.thread.id, self.user.id)
 
         self.assertEqual(result["id"], self.thread.id)
         self.assertEqual(result["title"], "Test Thread")
@@ -78,7 +78,7 @@ class TestGetThreadContext(TestCase):
     def test_returns_lock_info_when_locked(self):
         """Test that lock info is included when thread is locked."""
         self.thread.lock(self.user, reason="Test lock")
-        result = get_thread_context(self.thread.id)
+        result = get_thread_context(self.thread.id, self.user.id)
 
         self.assertTrue(result["is_locked"])
         self.assertIsNotNone(result["locked_at"])
@@ -87,7 +87,7 @@ class TestGetThreadContext(TestCase):
     def test_returns_pin_info_when_pinned(self):
         """Test that pin info is included when thread is pinned."""
         self.thread.pin(self.user, reason="Test pin")
-        result = get_thread_context(self.thread.id)
+        result = get_thread_context(self.thread.id, self.user.id)
 
         self.assertTrue(result["is_pinned"])
         self.assertIsNotNone(result["pinned_at"])
@@ -109,7 +109,7 @@ class TestGetThreadContext(TestCase):
             creator=self.user,
         )
 
-        result = get_thread_context(self.thread.id)
+        result = get_thread_context(self.thread.id, self.user.id)
         self.assertEqual(result["message_count"], 2)
 
     def test_raises_for_nonexistent_thread(self):
@@ -126,7 +126,7 @@ class TestGetThreadContext(TestCase):
             chat_with_corpus=self.corpus,
             creator=self.user,
         )
-        result = get_thread_context(thread_no_desc.id)
+        result = get_thread_context(thread_no_desc.id, self.user.id)
         self.assertEqual(result["description"], "")
 
 

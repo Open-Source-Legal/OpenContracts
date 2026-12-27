@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 
 from django.db.models import QuerySet
+from django.utils import timezone
 
 from opencontractserver.extracts.models import Column, Datacell
 from opencontractserver.shared.services import BaseService
@@ -23,6 +24,33 @@ class MetadataService(BaseService):
     - Batch fetching metadata for multiple documents (N+1 fix)
     - Any query that needs permission-aware metadata access
     """
+
+    @staticmethod
+    def values(**lookups) -> QuerySet[Datacell]:
+        """The cells that hold metadata.
+
+        An extract can run on the metadata schema too. Its cells have the same
+        columns, but belong to the extract and are read and changed with it.
+        """
+        return Datacell.objects.filter(extract__isnull=True, **lookups)
+
+    @staticmethod
+    def set_value(user, document, column, value) -> tuple[Datacell, bool]:
+        """Write one metadata value. Returns its cell and whether that is new.
+
+        Checks no rights: see ``check_metadata_mutation_permission``.
+        """
+        return Datacell.objects.update_or_create(
+            document=document,
+            column=column,
+            extract=None,
+            defaults={
+                "data": {"value": value},
+                "data_definition": column.output_type,
+                "creator": user,
+                "completed": timezone.now(),
+            },
+        )
 
     @classmethod
     def _compute_effective_permissions(
@@ -93,7 +121,7 @@ class MetadataService(BaseService):
             if not hasattr(corpus, "metadata_schema") or not corpus.metadata_schema:
                 return Datacell.objects.none()
 
-            qs = Datacell.objects.filter(
+            qs = cls.values(
                 document_id=document_id,
                 column__fieldset=corpus.metadata_schema,
             )
@@ -175,7 +203,7 @@ class MetadataService(BaseService):
             result[doc_id] = []
 
         # Single query for all datacells with related data
-        qs = Datacell.objects.filter(
+        qs = cls.values(
             document_id__in=readable_doc_ids,
             column__fieldset=schema,
         )
@@ -247,7 +275,7 @@ class MetadataService(BaseService):
         column_ids = [c.id for c in columns]
 
         # Get filled datacells - use column_ids to avoid passing queryset
-        filled_datacells = Datacell.objects.filter(
+        filled_datacells = cls.values(
             document_id=document_id, column_id__in=column_ids
         ).exclude(data__value__isnull=True)
 
@@ -373,9 +401,7 @@ class MetadataService(BaseService):
 
         Returns the created/updated ``Datacell``.
         """
-        from django.utils import timezone
-
-        from opencontractserver.extracts.models import Datacell, Fieldset
+        from opencontractserver.extracts.models import Fieldset
         from opencontractserver.types.enums import PermissionTypes
         from opencontractserver.utils.permissioning import (
             set_permissions_for_obj_to_user,
@@ -420,15 +446,5 @@ class MetadataService(BaseService):
                 user, column, [PermissionTypes.CRUD], is_new=True
             )
 
-        datacell, _created = Datacell.objects.update_or_create(
-            document=document,
-            column=column,
-            extract=None,
-            defaults={
-                "data": {"value": value},
-                "data_definition": column.output_type,
-                "creator": user,
-                "completed": timezone.now(),
-            },
-        )
+        datacell, _created = cls.set_value(user, document, column, value)
         return datacell
