@@ -32,6 +32,7 @@ from typing import Annotated
 import strawberry
 from django.contrib.auth import authenticate as _dj_authenticate
 from django.middleware.csrf import rotate_token as _rotate_token
+from django.utils import timezone
 
 from config.graphql._util import strip_unset
 from config.graphql.core.auth import require_authenticated
@@ -290,8 +291,10 @@ def _mutate_AcceptCookieConsent(payload_cls, root, info, **kwargs):
     require_authenticated(info)
 
     user = info.context.user
-    user.has_accepted_cookies = True
-    user.save()
+    user.cookie_consent_accepted = True
+    user.cookie_consent_date = timezone.now()
+    # update_fields also refuses a name that is not a field of the model.
+    user.save(update_fields=["cookie_consent_accepted", "cookie_consent_date"])
     return payload_cls(ok=True)
 
 
@@ -309,8 +312,8 @@ def _mutate_DismissGettingStarted(payload_cls, root, info, **kwargs):
     require_authenticated(info)
 
     user = info.context.user
-    user.has_dismissed_getting_started = True
-    user.save()
+    user.dismissed_getting_started = True
+    user.save(update_fields=["dismissed_getting_started"])
     return payload_cls(ok=True, message="Getting started dismissed")
 
 
