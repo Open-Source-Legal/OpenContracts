@@ -88,7 +88,7 @@
     "remark-parse": "^11.0.0",
     "remark-rehype": "^11.1.1",
     "styled-components": "^6.7.0",
-    "stylis": "^4.0.0",
+    "stylis": "^4.4.0",
     "tiptap-markdown": "^0.9.0",
     "typescript": "^7.1.2",
     "unified": "^11.0.5",
