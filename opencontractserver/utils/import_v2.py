@@ -539,13 +539,15 @@ def import_metadata_schema(
                     )
                 existing = None
 
-            kept_columns: dict[tuple[str, str | None], int] = {}
+            columns = metadata_schema.get("columns", []) or []
             if existing is not None:
                 own = existing.columns.filter(is_manual_entry=True).order_by("-pk")
-                kept_columns = {
-                    (column.name, column.data_type): column.pk for column in own
-                }
-                fieldset = existing
+                pks = {(column.name, column.data_type): column.pk for column in own}
+                for col in columns:
+                    kept = pks.get((col.get("name", ""), col.get("data_type")))
+                    if kept is not None and col.get("id") is not None:
+                        column_map[str(col["id"])] = kept
+                columns = []
             else:
                 fieldset = Fieldset.objects.create(
                     name=metadata_schema.get("fieldset_name", "Metadata"),
@@ -557,13 +559,7 @@ def import_metadata_schema(
                     user_obj, fieldset, [PermissionTypes.CRUD]
                 )
 
-            for col in metadata_schema.get("columns", []) or []:
-                old_id = col.get("id")
-                if existing is not None:
-                    kept = kept_columns.get((col.get("name", ""), col.get("data_type")))
-                    if kept is not None and old_id is not None:
-                        column_map[str(old_id)] = kept
-                    continue
+            for col in columns:
                 new_column = Column.objects.create(
                     name=col.get("name", ""),
                     fieldset=fieldset,
@@ -585,6 +581,7 @@ def import_metadata_schema(
                 set_permissions_for_obj_to_user(
                     user_obj, new_column, [PermissionTypes.CRUD]
                 )
+                old_id = col.get("id")
                 if old_id is not None:
                     column_map[str(old_id)] = new_column.pk
 
