@@ -13,14 +13,17 @@ from opencontractserver.corpuses.models import Corpus, CorpusCategory
 from opencontractserver.corpuses.services import CorpusService, CorpusVisibilityService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract
-from opencontractserver.shared.fields import PDFBase64File
 from opencontractserver.shared.services.authorization.annotations import can_use_label
 
 User = get_user_model()
 
 
 class DocumentSerializer(serializers.ModelSerializer):
-    pdf_file = PDFBase64File(required=False)
+    """What ``updateDocument`` changes. Never the file.
+
+    Its hash, text layer and annotations belong to the file, so another file is a
+    new version (``corpuses.py::can_replace_document``).
+    """
 
     class Meta:
         model = Document
@@ -30,7 +33,6 @@ class DocumentSerializer(serializers.ModelSerializer):
             "description",
             "slug",
             "custom_meta",
-            "pdf_file",
         ]
         read_only_fields = ["id"]
 

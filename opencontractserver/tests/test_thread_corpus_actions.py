@@ -100,7 +100,7 @@ class TestModerationTools(TestCase):
 
     def test_get_thread_context_returns_metadata(self):
         """get_thread_context should return thread metadata."""
-        context = get_thread_context(self.thread.id)
+        context = get_thread_context(self.thread.id, self.user.id)
 
         self.assertEqual(context["id"], self.thread.id)
         self.assertEqual(context["title"], "Test Thread")
@@ -169,7 +169,7 @@ class TestModerationTools(TestCase):
         msg._skip_signals = True
         msg.save()
 
-        content = get_message_content(msg.id)
+        content = get_message_content(msg.id, self.user.id)
 
         self.assertEqual(content["id"], msg.id)
         self.assertEqual(content["content"], "Test content")

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import strawberry
 from django.contrib.auth import get_user_model
 
+from config.graphql._util import coerce_str
 from config.graphql.core.pages import answer_for_page
 from opencontractserver.shared.grant_cache import model_permission_grants
 from opencontractserver.shared.request_memo import request_memo
@@ -22,6 +23,10 @@ from opencontractserver.shared.services.authorization.annotations import (
     row_rights,
 )
 from opencontractserver.shared.services.authorization.policies import takes_grants
+from opencontractserver.shared.services.authorization.roles import (
+    is_creator,
+    site_admin,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -43,6 +48,18 @@ def get_anonymous_user_id(info: Any) -> int | None:
         except Exception:
             memo["id"] = None
     return memo["id"]
+
+
+def resolve_diagnostics(row: Any, info: Any, field: str) -> str | None:
+    """A log or traceback of ``row``, for whoever it belongs to and site administrators.
+
+    Logs name files and hosts, so not everyone who reads the row gets them. The log of
+    a cell also holds its prompt and the text it was looked up in.
+    """
+    user = info.context.user
+    if not (is_creator(user, row) or site_admin(user)):
+        return None
+    return coerce_str(getattr(row, field))
 
 
 def resolve_my_permissions(instance: Any, info: Any) -> list[str]:

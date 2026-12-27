@@ -47,6 +47,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     can_extend_labels,
     import_destinations,
 )
+from opencontractserver.shared.services.authorization.labels import offered_labels
 from opencontractserver.types.dicts import (
     OpenContractsAnnotatedDocumentImportType,
 )
@@ -131,7 +132,7 @@ def import_document_to_corpus(
         known: dict[str, dict[str, AnnotationLabel]] = {
             kind: {
                 label.text: label
-                for label in corpus_obj.label_set.annotation_labels.filter(
+                for label in offered_labels(user_obj, corpus_obj).filter(
                     label_type=kind
                 )
             }

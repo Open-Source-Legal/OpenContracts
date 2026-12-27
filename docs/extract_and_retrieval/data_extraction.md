@@ -268,6 +268,7 @@ For debugging extraction issues, datacells capture the LLM conversation history.
 - **`llm_call_log`**: Text field storing the complete message history from the extraction agent
 - Useful for diagnosing unexpected extraction results
 - Captured during `doc_extract_query_task` execution
+- Shown to whoever ran the extract and to site administrators, because it repeats the prompts of the schema
 
 ## Performance Optimization
 

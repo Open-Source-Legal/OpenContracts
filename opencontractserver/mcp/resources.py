@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 from django.contrib.auth.models import AnonymousUser
 
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.labels import unscreened_labels
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.files import read_field_file_text
 
@@ -43,7 +44,7 @@ def get_corpus_resource(
         corpus.label_set, user, PermissionTypes.READ
     ):
         labels = []
-        for label in corpus.label_set.annotation_labels.all()[:20]:  # Limit labels
+        for label in unscreened_labels(user, corpus.label_set)[:20]:  # Limit labels
             labels.append(
                 {
                     "text": label.text,

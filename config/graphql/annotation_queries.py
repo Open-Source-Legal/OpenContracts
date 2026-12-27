@@ -64,6 +64,7 @@ from config.graphql.core.relay import (
 )
 from config.graphql.filters import LabelFilter, LabelsetFilter, RelationshipFilter
 from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
+from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.annotations.models import (
     Annotation,
     AnnotationLabel,
@@ -749,21 +750,18 @@ def _resolve_Query_annotations(
     analyzer_ids = kwargs.get("created_with_analyzer_id")
     if analyzer_ids:
         analyzer_id_list = analyzer_ids.split(",")
+        # An annotation does not tell which private analyzer made it.
+        analyzers = BaseService.filter_visible(Analyzer, info.context.user).filter(
+            pk__in=[
+                from_global_id(value)[1]
+                for value in analyzer_id_list
+                if value != MANUAL_ANNOTATION_SENTINEL
+            ]
+        )
+        matches = Q(analysis__analyzer__in=analyzers)
         if MANUAL_ANNOTATION_SENTINEL in analyzer_id_list:
-            analyzer_id_list = [
-                id for id in analyzer_id_list if id != MANUAL_ANNOTATION_SENTINEL
-            ]
-            analyzer_pks = [
-                int(from_global_id(id)[1])
-                for id in analyzer_id_list
-                if id != MANUAL_ANNOTATION_SENTINEL
-            ]
-            queryset = queryset.filter(
-                Q(analysis__isnull=True) | Q(analysis__analyzer_id__in=analyzer_pks)
-            )
-        elif len(analyzer_id_list) > 0:
-            analyzer_pks = [int(from_global_id(id)[1]) for id in analyzer_id_list]
-            queryset = queryset.filter(analysis__analyzer_id__in=analyzer_pks)
+            matches |= Q(analysis__isnull=True)
+        queryset = queryset.filter(matches)
 
     # Filter by raw_text
     raw_text = kwargs.get("raw_text_contains")

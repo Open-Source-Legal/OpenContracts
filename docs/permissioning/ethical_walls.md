@@ -132,7 +132,11 @@ condition. The expected behaviour of each surface is in
 
 **Not covered:**
 
-- **Totals.** Corpus and folder document counts include walled documents.
+- **Totals.** Corpus and folder document counts include walled documents, and the counts
+  of a label set include walled labels.
+- **A label on something that the person can read.** A wall around one label takes it out
+  of every list of its set or analyzer, and nobody behind the wall can put it on
+  anything. Annotations that carry it still show it, also in an export.
 - **A bulk upload without a corpus.** It goes to the uploader's personal corpus, but does
   not name it. The ingestion lists show its file name and owner, also when that corpus is
   behind a wall.

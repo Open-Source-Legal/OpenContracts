@@ -523,9 +523,6 @@ def m_update_document(
         str | None, strawberry.argument(name="description")
     ] = strawberry.UNSET,
     id: Annotated[str, strawberry.argument(name="id")] = strawberry.UNSET,
-    pdf_file: Annotated[
-        str | None, strawberry.argument(name="pdfFile")
-    ] = strawberry.UNSET,
     slug: Annotated[str | None, strawberry.argument(name="slug")] = strawberry.UNSET,
     title: Annotated[str | None, strawberry.argument(name="title")] = strawberry.UNSET,
 ) -> UpdateDocument | None:
@@ -534,7 +531,6 @@ def m_update_document(
             "custom_meta": custom_meta,
             "description": description,
             "id": id,
-            "pdf_file": pdf_file,
             "slug": slug,
             "title": title,
         }

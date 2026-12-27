@@ -1,35 +1,8 @@
 import json
-import logging
 from typing import Any, Optional
 
 from django.db.models import JSONField as DbJSONField
 from django.forms.fields import InvalidJSONInput, JSONField
-from drf_extra_fields.fields import Base64FileField
-from filetype import filetype
-
-# Logging setup
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-
-
-# Field to accept base64-encoded file strings for PDF only as a field on our serializers
-class PDFBase64File(Base64FileField):
-
-    ALLOWED_TYPES = ("pdf",)
-
-    def get_file_extension(self, filename: str, decoded_file: bytes) -> Optional[str]:
-
-        # Check file type
-        kind = filetype.guess(decoded_file)
-        if kind is None:
-            logger.warning("Could not determine valid filetype")
-            return None
-        elif kind.mime != "application/pdf":
-            logger.warning(f"Not a PDF: {kind.mime}")
-            return None
-        else:
-            return "pdf"
-
 
 # Needed to override the default JSONField due to some undesired validation behavior where an empty dict throws a
 # validation error for JSONField.

@@ -120,7 +120,8 @@ after closing, and how to repair data from old releases.
 corpus, and UPDATE on the document or having created its first version
 (`corpuses.py::can_replace_document`). Restoring also takes READ on the old version. The
 new version belongs to the creator of the first one and keeps its grants. The person who
-added it is recorded on its path.
+added it is recorded on its path. Editing a document (`updateDocument`) cannot exchange
+its file.
 
 **Trashing and purging** a document take DELETE on the corpus. Restoring it takes UPDATE
 on the corpus and READ on the document itself. The trash lists only documents with READ
@@ -208,7 +209,9 @@ So with `allow_comments`, everyone who is signed in can comment in a public corp
 Adding a label takes UPDATE on the label set. The same goes for agents, imports and
 worker uploads, except for the labels of built-in features
 ([`corpuses/services/labels.py`](../../opencontractserver/corpuses/services/labels.py)).
-The label selector also takes UPDATE on the corpus.
+The label selector also takes UPDATE on the corpus. If the set has the label already, but
+not for this person, nothing is added twice: they get the same refusal as for a label that
+they may not add (`corpuses.py::unavailable_labels`).
 
 New corpuses use the default label set, which everyone sees. The first label that it
 lacks gives the corpus a set of its own (`Corpus.ensure_labels_and_labelset`), which
@@ -221,9 +224,15 @@ and UPDATE on the corpus give the same on the set
 of an imported or forked corpus does so too. Rights on the set itself count as well. Any
 other private set needs a grant of its own, also from people who can read a corpus that
 uses it. Whoever may annotate in a corpus can use the labels of its set without such a
-grant (`annotations.py::can_use_label`). Labels that are later added to or removed from
-the default set don't change the sets that started from it. A label itself is shared, so a new name or color shows
-everywhere.
+grant (`annotations.py::can_use_label`).
+
+An export or fork takes along the labels that its rows carry. It adds the unused labels of
+the set for whoever may annotate in the corpus or read the set, and for anyone else those
+that they can read on their own. Unused labels behind an ethical wall stay out
+(`labels.py::offered_labels`). An `ANALYSES_ONLY` export adds no unused labels at all.
+
+Labels that are later added to or removed from the default set don't change the sets that
+started from it. A label itself is shared, so a new name or color shows everywhere.
 
 Renaming or deleting a label is for its creator, and only if they may change every label
 set and row that carries it
@@ -243,11 +252,15 @@ set and row that carries it
   On a document outside a corpus, READ is enough, and the results are private.
 - The enrichment tier that calls a language model takes a superuser
   (`enrichment/services/authority_permissions.py::may_use_llm_tier`).
-- An analysis shows its analyzer to people who can read that too.
+- An analysis shows its analyzer, and an extract its schema, to people who can read that
+  too. Filters and agent tools follow the same rule, so they cannot confirm a guess.
 - Correcting, approving or rejecting a cell takes UPDATE on the extract and READ on the
   document itself (`ExtractService.editable_datacells`).
-- The traceback and import log of an analysis are for whoever ran it and for site
-  administrators. A callback token works once, for the submitted documents only.
+- Tracebacks and logs are for whoever the row belongs to and for site administrators:
+  those of analyses, cells, documents and corpus actions
+  (`config/graphql/core/permissions.py::resolve_diagnostics`). The short error message of
+  a document stays visible to its readers.
+- A callback token works once, for the submitted documents only.
 
 **Schemas.** An extraction schema (`Fieldset`) and its columns have rights of their own,
 and the schema supplies its columns. A column changes with its schema. A metadata schema
@@ -258,6 +271,9 @@ the corpus changes them, whoever created them (`sources.py::can_change_column`).
 Changing them takes READ on the document itself and UPDATE (or DELETE) on the corpus,
 through GraphQL and through an agent (`corpuses.py::document_record_error`). Who wrote
 the earlier versions of a summary makes no difference. Each version names its author.
+The cells of an extract never count as metadata, not even if it uses the metadata schema
+(`MetadataService.values`). A field that an extract uses cannot be deleted, because its
+results would go with it.
 
 **Corpus actions.** Reading one takes rights of its own and READ on the corpus. Creating
 one takes READ and CRUD on the corpus, and for all corpuses also a superuser. Its
@@ -326,7 +342,8 @@ object. See [`mention_permissioning_spec.md`](mention_permissioning_spec.md).
   for a corpus also takes READ on that corpus, and so does the badge itself, even a
   public one.
 - Notifications are for their recipient, assignments for the people involved. A
-  notification names a corpus only if its recipient can read that corpus.
+  notification names a corpus only if its recipient can read that corpus. So does what
+  an agent reads about a thread.
 - Exports belong to their creator and can be shared. Imports cannot be shared.
 
 ## Research reports

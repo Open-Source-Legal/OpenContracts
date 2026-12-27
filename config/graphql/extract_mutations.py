@@ -1924,6 +1924,8 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
 
     Port of DeleteMetadataColumn.mutate
     """
+    from opencontractserver.extracts.services import MetadataService
+
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
@@ -1956,6 +1958,12 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
         if not column.is_manual_entry:
             return payload_cls(
                 ok=False, message="Only manual entry columns can be deleted"
+            )
+        # Whoever may edit the corpus has no say over the results of an extract.
+        if MetadataService.is_used_by_extract(column):
+            return payload_cls(
+                ok=False,
+                message="An extract uses this field, so it cannot be deleted.",
             )
 
         column.delete()
@@ -2012,16 +2020,7 @@ def _mutate_SetMetadataValue(
         document = Document.objects.get(pk=local_doc_id)
 
         # Find or create datacell
-        datacell, created = Datacell.objects.update_or_create(
-            document=document,
-            column=column,
-            defaults={
-                "data": {"value": value},
-                "data_definition": column.output_type,
-                "creator": user,
-                "completed": timezone.now(),
-            },
-        )
+        datacell, created = MetadataService.set_value(user, document, column, value)
 
         if created:
             set_permissions_for_obj_to_user(
@@ -2104,7 +2103,7 @@ def _mutate_DeleteMetadataValue(
         document = Document.objects.get(pk=local_doc_id)
 
         # Find and delete the datacell
-        datacell = Datacell.objects.get(document=document, column=column)
+        datacell = MetadataService.values().get(document=document, column=column)
         datacell.delete()
 
         return payload_cls(ok=True, message="Metadata value deleted successfully")

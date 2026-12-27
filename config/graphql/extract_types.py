@@ -48,15 +48,15 @@ from config.graphql.core.relay import (
     visible_model_queryset,
 )
 from config.graphql.core.scalars import GenericScalar
-from config.graphql.filters import AnnotationFilter
+from config.graphql.filters import AnnotationFilter, CorpusActionFilter
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.constants.extracts import MAX_FULL_DATACELL_LIST_LIMIT
-from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
+from opencontractserver.corpuses.models import CorpusActionExecution
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.notifications.models import Notification
-from opencontractserver.shared.services.authorization.roles import (
-    is_creator,
-    site_admin,
+from opencontractserver.shared.services.authorization.labels import (
+    unscreened_labels,
+    without_walled_labels,
 )
 from opencontractserver.shared.services.authorization.sources import (
     analysis_details,
@@ -109,7 +109,7 @@ def _resolve_AnalyzerType_full_label_list(root, info):
 
     Port of AnalyzerType.resolve_full_label_list
     """
-    return root.annotation_labels.all()
+    return unscreened_labels(info.context.user, root)
 
 
 @strawberry.type(name="AnalyzerType")
@@ -123,7 +123,10 @@ class AnalyzerType(Node):
     )
     created: datetime.datetime = strawberry.field(name="created", default=None)
     modified: datetime.datetime = strawberry.field(name="modified", default=None)
-    manifest: GenericScalar | None = strawberry.field(name="manifest", default=None)
+
+    @strawberry.field(name="manifest")
+    def manifest(self, info: strawberry.Info) -> GenericScalar | None:
+        return without_walled_labels(info.context.user, self)
 
     @strawberry.field(name="description")
     def description(self, info: strawberry.Info) -> str:
@@ -235,20 +238,7 @@ class AnalyzerType(Node):
             info=info,
             args=kwargs,
             node_type_name="CorpusActionType",
-            filterset_class=filterset_factory(
-                CorpusAction,
-                fields={
-                    "id": ["exact"],
-                    "name": ["exact", "icontains", "istartswith"],
-                    "corpus__id": ["exact"],
-                    "fieldset__id": ["exact"],
-                    "analyzer__id": ["exact"],
-                    "agent_config__id": ["exact"],
-                    "trigger": ["exact"],
-                    "creator__id": ["exact"],
-                    "source_template__id": ["exact"],
-                },
-            ),
+            filterset_class=setup_filterset(CorpusActionFilter),
             filter_args={
                 "id": "id",
                 "name": "name",
@@ -1384,20 +1374,7 @@ class FieldsetType(Node):
             info=info,
             args=kwargs,
             node_type_name="CorpusActionType",
-            filterset_class=filterset_factory(
-                CorpusAction,
-                fields={
-                    "id": ["exact"],
-                    "name": ["exact", "icontains", "istartswith"],
-                    "corpus__id": ["exact"],
-                    "fieldset__id": ["exact"],
-                    "analyzer__id": ["exact"],
-                    "agent_config__id": ["exact"],
-                    "trigger": ["exact"],
-                    "creator__id": ["exact"],
-                    "source_template__id": ["exact"],
-                },
-            ),
+            filterset_class=setup_filterset(CorpusActionFilter),
             filter_args={
                 "id": "id",
                 "name": "name",
@@ -1847,7 +1824,7 @@ class DatacellType(Node):
 
     @strawberry.field(name="stacktrace")
     def stacktrace(self, info: strawberry.Info) -> str | None:
-        return coerce_str(getattr(self, "stacktrace", None))
+        return core_permissions.resolve_diagnostics(self, info, "stacktrace")
 
     approved_by: None | (
         Annotated[UserType, strawberry.lazy("config.graphql.user_types")]
@@ -1864,7 +1841,7 @@ class DatacellType(Node):
         description="Captured LLM message history for debugging extraction issues",
     )
     def llm_call_log(self, info: strawberry.Info) -> str | None:
-        return coerce_str(getattr(self, "llm_call_log", None))
+        return core_permissions.resolve_diagnostics(self, info, "llm_call_log")
 
     @strawberry.field(name="rows")
     def rows(
@@ -1962,14 +1939,6 @@ def _resolve_AnalysisType_full_annotation_list(root, info, document_id=None):
     )
 
 
-def _diagnostics(analysis, info, field: str) -> str | None:
-    """Logs name files and hosts, so not everyone who reads the results gets them."""
-    user = info.context.user
-    if not (is_creator(user, analysis) or site_admin(user)):
-        return None
-    return coerce_str(getattr(analysis, field))
-
-
 @strawberry.type(name="AnalysisType")
 class AnalysisType(Node):
     user_lock: None | (
@@ -2008,7 +1977,7 @@ class AnalysisType(Node):
 
     @strawberry.field(name="importLog")
     def import_log(self, info: strawberry.Info) -> str | None:
-        return _diagnostics(self, info, "import_log")
+        return core_permissions.resolve_diagnostics(self, info, "import_log")
 
     @strawberry.field(name="analyzedDocuments")
     def analyzed_documents(
@@ -2055,7 +2024,7 @@ class AnalysisType(Node):
 
     @strawberry.field(name="errorTraceback")
     def error_traceback(self, info: strawberry.Info) -> str | None:
-        return _diagnostics(self, info, "error_traceback")
+        return core_permissions.resolve_diagnostics(self, info, "error_traceback")
 
     @strawberry.field(name="resultMessage")
     def result_message(self, info: strawberry.Info) -> str | None:

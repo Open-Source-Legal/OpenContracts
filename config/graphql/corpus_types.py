@@ -50,11 +50,11 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.custom_resolvers import requests_doc_type_labels
-from config.graphql.filters import AnnotationFilter
+from config.graphql.filters import AnnotationFilter, CorpusActionFilter
 from opencontractserver.agents.models import AgentConfiguration
+from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.corpuses.models import (
     Corpus,
-    CorpusAction,
     CorpusActionExecution,
     CorpusCategory,
     CorpusEngagementMetrics,
@@ -215,10 +215,12 @@ def _resolve_CorpusType_documents(root, info, **kwargs):
 def _resolve_CorpusType_applied_analyzer_ids(root, info):
     from opencontractserver.analyzer.services import AnalysisService
 
-    analyses = AnalysisService.get_visible_analyses(
-        info.context.user, corpus_id=root.pk
+    user = info.context.user
+    analyses = AnalysisService.get_visible_analyses(user, corpus_id=root.pk)
+    applied = BaseService.filter_visible(Analyzer, user).filter(
+        pk__in=analyses.order_by().values("analyzer_id")
     )
-    return list(analyses.order_by().values_list("analyzer_id", flat=True).distinct())
+    return list(applied.order_by("pk").values_list("pk", flat=True))
 
 
 def _resolve_CorpusType_description_revisions(root, info):
@@ -809,20 +811,7 @@ class CorpusType(Node):
             info=info,
             args=kwargs,
             node_type_name="CorpusActionType",
-            filterset_class=filterset_factory(
-                CorpusAction,
-                fields={
-                    "id": ["exact"],
-                    "name": ["exact", "icontains", "istartswith"],
-                    "corpus__id": ["exact"],
-                    "fieldset__id": ["exact"],
-                    "analyzer__id": ["exact"],
-                    "agent_config__id": ["exact"],
-                    "trigger": ["exact"],
-                    "creator__id": ["exact"],
-                    "source_template__id": ["exact"],
-                },
-            ),
+            filterset_class=setup_filterset(CorpusActionFilter),
             filter_args={
                 "id": "id",
                 "name": "name",

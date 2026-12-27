@@ -58,8 +58,7 @@ CHECKED_AFTER_LOOKUP = {
     ],
     "opencontractserver/mcp/tools.py::search_corpus": ["Document by id"],
     # The ids come from a count of the awards this person can see.
-    f"{_GRAPHQL}/social_queries.py::_resolve_Query_community_stats": ["Badge by id"]
-    * 2,
+    f"{_GRAPHQL}/social_queries.py::_resolve_Query_community_stats": ["Badge by id"],
     # Whether a task of this installation is registered, for its administrators.
     "opencontractserver/analyzer/admin_views.py::get_available_analyzers": [
         "Analyzer by id"

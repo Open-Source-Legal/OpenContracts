@@ -8258,7 +8258,7 @@ type Query {
     """The ID of the object"""
     id: ID!
   ): UserExportType
-  assignments(offset: Int, before: String, after: String, first: Int, last: Int, assignor_Email: String, assignee_Email: String, documentId: String): AssignmentTypeConnection
+  assignments(offset: Int, before: String, after: String, first: Int, last: Int, documentId: String): AssignmentTypeConnection
   assignment(
     """The ID of the object"""
     id: ID!
@@ -9529,7 +9529,7 @@ type Mutation {
     """Title of the document."""
     title: String!
   ): UploadDocument
-  updateDocument(customMeta: GenericScalar, description: String, id: String!, pdfFile: String, slug: String, title: String): UpdateDocument
+  updateDocument(customMeta: GenericScalar, description: String, id: String!, slug: String, title: String): UpdateDocument
 
   """
   Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.

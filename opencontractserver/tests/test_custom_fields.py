@@ -2,31 +2,7 @@ from django.core.exceptions import ValidationError
 from django.forms import Form
 from django.test import TestCase
 
-from opencontractserver.shared.fields import (
-    NullableJSONField,
-    PDFBase64File,
-    UTF8JSONFormField,
-)
-
-
-class PDFBase64FileTests(TestCase):
-    def setUp(self):
-        self.field = PDFBase64File()
-
-    def test_valid_pdf_file(self):
-        pdf_content = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n"
-        result = self.field.get_file_extension("test.pdf", pdf_content)
-        self.assertEqual(result, "pdf")
-
-    def test_invalid_file_type(self):
-        txt_content = b"This is not a PDF file"
-        result = self.field.get_file_extension("test.txt", txt_content)
-        self.assertIsNone(result)
-
-    def test_non_pdf_file(self):
-        jpg_content = b"\xff\xd8\xff\xe0\x00\x10JFIF"
-        result = self.field.get_file_extension("test.jpg", jpg_content)
-        self.assertIsNone(result)
+from opencontractserver.shared.fields import NullableJSONField, UTF8JSONFormField
 
 
 class UTF8JSONFormFieldTests(TestCase):

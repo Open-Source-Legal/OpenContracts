@@ -207,12 +207,11 @@ class DocumentMutationTestCase(TestCase):
         doc_id = to_global_id("DocumentType", document.id)
 
         mutation = """
-            mutation UpdateDocument($id: String!, $title: String, $description: String, $pdfFile: String) {
+            mutation UpdateDocument($id: String!, $title: String, $description: String) {
                 updateDocument(
                     id: $id,
                     title: $title,
-                    description: $description,
-                    pdfFile: $pdfFile
+                    description: $description
                 ) {
                     ok
                     message
@@ -235,20 +234,6 @@ class DocumentMutationTestCase(TestCase):
         self.assertTrue(result["data"]["updateDocument"]["ok"])
         self.assertEqual(document.title, "Updated Title")
         self.assertEqual(document.description, "Updated Description")
-
-        # Update PDF file
-        pdf_content = b"%PDF-1.5\n%\xe2\xe3\xcf\xd3\n"
-        new_pdf_base64 = base_64_encode_bytes(pdf_content)
-
-        variables = {
-            "id": str(doc_id),
-            "pdfFile": new_pdf_base64,
-        }
-        result = self.graphene_client.execute(mutation, variables=variables)
-
-        self.assertIsNone(result.get("errors"))
-        self.assertTrue(result["data"]["updateDocument"]["ok"])
-        # You might want to add more assertions here to check if the PDF file was actually updated
 
     def test_delete_document_mutation(self):
         # First, create a document

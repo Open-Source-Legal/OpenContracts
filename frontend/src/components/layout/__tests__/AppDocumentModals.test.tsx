@@ -218,6 +218,17 @@ describe("AppDocumentModals", () => {
     expect(editProps?.onSubmit).toBe(handleUpdateDocument);
   });
 
+  it("shows the PDF in the VIEW modal and offers no other one in the EDIT modal", () => {
+    render(<AppDocumentModals handleUpdateDocument={handleUpdateDocument} />);
+
+    const editProps = crudModalCalls.find((c) => c.mode === "EDIT");
+    const viewProps = crudModalCalls.find((c) => c.mode === "VIEW");
+    expect(editProps?.hasFile).toBeUndefined();
+    expect(editProps?.fileField).toBeUndefined();
+    expect(viewProps?.hasFile).toBe(true);
+    expect(viewProps?.fileField).toBe("pdfFile");
+  });
+
   it("invoking the EDIT modal onClose clears editingDocument", () => {
     act(() => {
       editingDocument(documentFixture());

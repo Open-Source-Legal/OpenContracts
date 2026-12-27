@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import PermissionDenied
 from django.core.management.base import BaseCommand, CommandError
 
 from opencontractserver.enrichment.services.authority_pack_service import (
@@ -84,12 +85,15 @@ class Command(AuthorityPackService, BaseCommand):
             self._report_preflight(plan)
             return
 
-        result = AuthorityPackService.install_path(
-            Path(options["path"]),
-            creator=creator,
-            make_public=options["public"],
-            relink=not options["no_relink"],
-        )
+        try:
+            result = AuthorityPackService.install_path(
+                Path(options["path"]),
+                creator=creator,
+                make_public=options["public"],
+                relink=not options["no_relink"],
+            )
+        except PermissionDenied as exc:
+            raise CommandError(str(exc)) from exc
         if result.taxonomy_summary is not None:
             namespaces = result.taxonomy_summary["namespaces"]
             equivalences = result.taxonomy_summary["equivalences"]

@@ -701,7 +701,7 @@ class CorpusActionExecutionType(Node):
         description="Full traceback for debugging (truncated to 10KB)",
     )
     def error_traceback(self, info: strawberry.Info) -> str:
-        return coerce_str(getattr(self, "error_traceback", None))
+        return core_permissions.resolve_diagnostics(self, info, "error_traceback") or ""
 
     @strawberry.field(name="executionMetadata")
     def execution_metadata(self, info: strawberry.Info) -> JSONString | None:

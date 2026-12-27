@@ -68,11 +68,6 @@ export const AppDocumentModals: React.FC<AppDocumentModalsProps> = ({
         modelName="document"
         onSubmit={handleUpdateDocument}
         onClose={() => editingDocument(null)}
-        acceptedFileTypes="pdf"
-        hasFile={true}
-        fileField="pdfFile"
-        fileLabel="PDF File"
-        fileIsImage={false}
         validate={validateTitleAndDescription}
         renderForm={(formData, onChange, disabled) => (
           <DocumentFormFields

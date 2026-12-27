@@ -90,6 +90,10 @@ def mark_extract_complete(extract_id):
     # Create extract completion notification (Issue #624)
     try:
         if extract.creator:
+            # Someone else who may edit the extract can choose its schema.
+            fieldset = BaseService.get_or_none(
+                Fieldset, extract.fieldset_id, extract.creator
+            )
             notification = Notification.objects.create(
                 recipient=extract.creator,
                 notification_type=NotificationTypeChoices.EXTRACT_COMPLETE,
@@ -97,9 +101,7 @@ def mark_extract_complete(extract_id):
                     "extract_id": extract.id,
                     "extract_name": extract.name,
                     "document_count": extract.documents.count(),
-                    "fieldset_name": (
-                        extract.fieldset.name if extract.fieldset else None
-                    ),
+                    "fieldset_name": fieldset.name if fieldset else None,
                 },
             )
             broadcast_notification_via_websocket(notification)

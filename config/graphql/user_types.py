@@ -46,12 +46,12 @@ from config.graphql.core.relay import (
     visible_model_queryset,
 )
 from config.graphql.core.scalars import JSONString
-from config.graphql.filters import AnnotationFilter
+from config.graphql.filters import AnnotationFilter, CorpusActionFilter
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
 from opencontractserver.constants.auth import (  # noqa: E402
     OAUTH_SUB_DISPLAY_SUFFIX_LENGTH,
 )
-from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
+from opencontractserver.corpuses.models import CorpusActionExecution
 from opencontractserver.feedback.models import UserFeedback
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.base import BaseService  # noqa: E402
@@ -1536,20 +1536,7 @@ class UserType(Node):
             info=info,
             args=kwargs,
             node_type_name="CorpusActionType",
-            filterset_class=filterset_factory(
-                CorpusAction,
-                fields={
-                    "id": ["exact"],
-                    "name": ["exact", "icontains", "istartswith"],
-                    "corpus__id": ["exact"],
-                    "fieldset__id": ["exact"],
-                    "analyzer__id": ["exact"],
-                    "agent_config__id": ["exact"],
-                    "trigger": ["exact"],
-                    "creator__id": ["exact"],
-                    "source_template__id": ["exact"],
-                },
-            ),
+            filterset_class=setup_filterset(CorpusActionFilter),
             filter_args={
                 "id": "id",
                 "name": "name",
@@ -1647,20 +1634,7 @@ class UserType(Node):
             info=info,
             args=kwargs,
             node_type_name="CorpusActionType",
-            filterset_class=filterset_factory(
-                CorpusAction,
-                fields={
-                    "id": ["exact"],
-                    "name": ["exact", "icontains", "istartswith"],
-                    "corpus__id": ["exact"],
-                    "fieldset__id": ["exact"],
-                    "analyzer__id": ["exact"],
-                    "agent_config__id": ["exact"],
-                    "trigger": ["exact"],
-                    "creator__id": ["exact"],
-                    "source_template__id": ["exact"],
-                },
-            ),
+            filterset_class=setup_filterset(CorpusActionFilter),
             filter_args={
                 "id": "id",
                 "name": "name",

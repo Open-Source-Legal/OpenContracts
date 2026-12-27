@@ -1188,14 +1188,14 @@ async def _run_agent_thread_action_async(
     )
 
     # Gather thread context for prompt assembly
-    thread_context = await aget_thread_context(conversation_id)
+    thread_context = await aget_thread_context(conversation_id, user_id)
     thread_context["id"] = conversation_id
     recent_messages = await aget_thread_messages(conversation_id, limit=10)
 
     # Resolve message content if this is a NEW_MESSAGE trigger
     msg_content = None
     if message_id and message:
-        msg_content = await aget_message_content(message_id)
+        msg_content = await aget_message_content(message_id, user_id)
 
     # Resolve tools (Suggestion 5: defaults when none specified)
     tools = _resolve_action_tools(action, action.trigger)

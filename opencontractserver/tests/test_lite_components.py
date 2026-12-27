@@ -615,6 +615,7 @@ NON_SEEDING_DATA_MIGRATIONS = frozenset("""
     documents.0043_add_file_converter_support
     documents.0045_worker_copy_processing_status
     documents.0047_one_corpus_per_document
+    extracts.0032_metadata_out_of_extract_cells
     notifications.0007_notification_analysis_idempotency_constraint
     notifications.0009_drop_moderator_username
     users.0002_setup_permissions_group

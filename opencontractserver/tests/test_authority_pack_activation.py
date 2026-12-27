@@ -24,8 +24,10 @@ from django.test import TransactionTestCase, override_settings
 from opencontractserver.annotations.models import (
     AuthorityPackActivation,
     AuthorityPackArtifact,
+    LabelSet,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
 from opencontractserver.enrichment.services.authority_pack_artifacts import (
     materialize_artifact,
 )
@@ -152,6 +154,44 @@ class PackActivationTests(TransactionTestCase):
         return AuthorityPackService.install_path(
             self.source, creator=self.admin, make_public=public, relink=False
         )
+
+    def test_publishing_does_not_open_a_label_set_of_someone_else(self):
+        """The service and the command report the refusal and write nothing."""
+        self.write_pack("v1", approved=True)
+        self.install()
+        corpus = Corpus.objects.get(slug="managed-pack-corpus")
+        corpus.label_set = LabelSet.objects.create(title="House", creator=self.regular)
+        corpus.save()
+        self.write_pack("v2", approved=True)
+        plan = AuthorityPackService.preflight(self.admin, "managed_pack")
+        assert plan is not None
+
+        result = AuthorityPackService.install(
+            self.admin,
+            pack_id="managed_pack",
+            expected_fingerprint=plan.fingerprint,
+            publish=True,
+            relink=False,
+        )
+        self.assertFalse(result.ok)
+        self.assertIn("label set", result.error)
+        with self.assertRaisesMessage(CommandError, "label set"):
+            call_command(
+                "load_authority_pack",
+                path=str(self.source),
+                creator=self.admin.username,
+                public=True,
+                no_relink=True,
+            )
+        corpus.refresh_from_db()
+        self.assertFalse(corpus.is_public)
+        texts = [
+            document.txt_extract_file.read().decode()
+            for document in Document.objects.filter(path_records__corpus=corpus)
+        ]
+        self.assertTrue(texts)
+        self.assertFalse([text for text in texts if "Body v2" in text])
+        self.assertEqual(self.snapshot()[0], "v1")
 
     def snapshot(self):
         plans = AuthorityPackService.catalog(self.admin)
