@@ -101,6 +101,15 @@ def can_use_label(user, corpus, label_pk):
         return False
 
 
+def _copies_outside(allowed: Q):
+    """Of a row that all copies of a document share: the copies not in ``allowed``."""
+    from opencontractserver.documents.models import Document
+
+    return Document.objects.filter(
+        structural_annotation_set_id=OuterRef("structural_set_id")
+    ).exclude(allowed)
+
+
 def label_reaches_beyond(user, label, action):
     """Whether ``action`` on a label also acts on something the user may not touch.
 
@@ -141,9 +150,7 @@ def label_reaches_beyond(user, label, action):
         paths = DocumentPath.objects.filter(
             document_id=OuterRef("pk"), corpus__in=corpuses.without_tree_fields()
         )
-        foreign_copies = Document.objects.filter(
-            structural_annotation_set_id=OuterRef("structural_set_id")
-        ).exclude(Q(pk__in=documents) | Exists(paths))
+        foreign_copies = _copies_outside(Q(pk__in=documents) | Q(Exists(paths)))
         own |= in_corpus | (Q(structural_set__isnull=False) & ~Exists(foreign_copies))
         own_links |= in_corpus
     return any(
@@ -584,15 +591,17 @@ def browse_relationships(rows, user):
 def readable_feedback(model, user):
     """Its own rights, or READ on the annotation. Keep that lookup correlated.
 
-    All copies of a file share its parser output. Reading one copy through a corpus
-    must not show what people wrote about another.
+    All copies of a file share its parser output, and a review of that does not say on
+    which copy it was written. So it shows only to people with READ on each of them.
     """
     from opencontractserver.annotations.models import Annotation
+    from opencontractserver.documents.models import Document
 
-    from .standard import readable
+    from .standard import readable, readable_rows
 
+    document = readable_rows(Document, user).filter(pk=OuterRef("pk"))
     annotation = Annotation.objects.visible_to_user(user).filter(
-        Q(document__isnull=False) | shared_structure(user),
+        Q(document__isnull=False) | ~Exists(_copies_outside(Q(Exists(document)))),
         pk=OuterRef("commented_annotation_id"),
     )
     return readable(model, user) | Exists(annotation)

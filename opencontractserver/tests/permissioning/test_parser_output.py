@@ -159,6 +159,71 @@ class ParserOutputTests(NamesTestCase):
                     self.assertEqual(listed.filter(pk=review.pk).exists(), reads)
                     self.assertEqual(review.user_can(user, P.READ), reads)
 
+    def test_a_review_on_the_set_takes_read_on_every_copy(self):
+        """It does not say on which copy it was written, and the upload is one too."""
+        heading = self.rows["Annotation on the set"]
+        partner = User.objects.create_user("partner")
+        grant(partner, self.lease, [P.READ])
+        review = UserFeedback.objects.create(
+            commented_annotation=heading,
+            creator=User.objects.create_superuser("reviewer"),
+            comment="Weak on the renewal terms",
+        )
+
+        def assert_read_by(*readers):
+            for user in (self.counsel, partner, self.colleague, self.outsider):
+                with self.subTest(user=user.username, readers=len(readers)):
+                    reads = user in readers
+                    listed = UserFeedback.objects.visible_to_user(user)
+                    self.assertEqual(listed.filter(pk=review.pk).exists(), reads)
+                    self.assertEqual(review.user_can(user, P.READ), reads)
+
+        assert_read_by(self.counsel)
+        upload = self.lease.source_document
+        assert upload is not None
+        grant(partner, upload, [P.READ])
+        assert_read_by(self.counsel, partner)
+        copy = Document.objects.create(
+            title="Copy of the outsider",
+            creator=self.outsider,
+            structural_annotation_set=self.lease.structural_annotation_set,
+        )
+        # Each of them still reads the heading, in the copy that they have.
+        assert_read_by()
+        for user in (self.counsel, partner, self.outsider):
+            self.assertTrue(heading.user_can(user, P.READ))
+        grant(partner, copy, [P.READ])
+        assert_read_by(partner)
+        grant(self.outsider, review, [P.READ])
+        assert_read_by(partner, self.outsider)
+
+    def test_the_api_counts_only_the_reviews_that_it_shows(self):
+        for shape in ("on the set", "on the document"):
+            UserFeedback.objects.create(
+                commented_annotation=self.rows[f"Annotation {shape}"],
+                creator=self.counsel,
+                comment=shape,
+            )
+        data = execute_as(
+            self.colleague,
+            """query ($corpus: ID!) {
+                corpusStats(corpusId: $corpus) { totalComments }
+                annotations(corpusId: $corpus, structural: true) { edges { node {
+                    feedbackCount
+                    userFeedback { edges { node { comment } } }
+                } } }
+            }""",
+            corpus=to_global_id("CorpusType", self.corpus.pk),
+        )
+        rows = [edge["node"] for edge in data["annotations"]["edges"]]
+        shown = [
+            [edge["node"]["comment"] for edge in row["userFeedback"]["edges"]]
+            for row in rows
+        ]
+        self.assertCountEqual(shown, [[], ["on the document"]])
+        self.assertEqual([row["feedbackCount"] for row in rows], [*map(len, shown)])
+        self.assertEqual(data["corpusStats"]["totalComments"], 1)
+
     def test_reading_is_all_that_a_corpus_gives(self):
         grant(self.colleague, self.corpus, [P.CRUD])
         for name, row in self.rows.items():
