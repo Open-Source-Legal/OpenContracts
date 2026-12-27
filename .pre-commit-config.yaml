@@ -117,7 +117,7 @@ repos:
           - django-redis==7.0.0
           - django-filter==26.2
           - django-storages[boto3,google]==1.14.6
-          - django-tree-queries[admin]==0.29.0
+          - django-tree-queries[admin]==0.32.0
           - django-cte==5.0.1
           - django-walls==0.2.0
           - django-celery-beat==2.9.0
@@ -160,10 +160,10 @@ repos:
           # The shared data model types. Match requirements/base.txt.
           - contract-data-model==0.1.1
           # Match requirements/analyzers/claude_highlighter.txt (#2273).
-          - anthropic>=1.17.0,<2
+          - anthropic>=2.24.0,<3
           - spacy
           # Match the tokenizer compatibility pin in requirements/base.txt.
-          - preshed==3.0.15
+          - preshed==3.0.16
           - tokenizers>=0.21,<0.23
           - posthog==7.91.2
           # Range matches requirements/base.txt's runtime pin exactly.

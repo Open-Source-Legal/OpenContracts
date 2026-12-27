@@ -1,0 +1,1 @@
+- **Three mypy pre-commit hook pins re-synced with `requirements/`** (`.pre-commit-config.yaml`): `anthropic` (`>=2.24.0,<3`), `preshed` (`3.0.16`) and `django-tree-queries` (`0.32.0`) now agree with it; some other hook pins still differ. Dependabot does not update `additional_dependencies`, so the hook had been type-checking against different versions than the ones installed.
