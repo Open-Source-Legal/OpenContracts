@@ -341,8 +341,7 @@ does not create a second persistence system.
 
 PNG sources are not extracted here. Their text comes from the ingestion
 pipeline (`AuthoritySourceRecord.defers_text_extraction`), so the install needs
-a file converter enabled, such as the Gotenberg converter, and an OCR-capable
-PDF parser.
+a file converter (Gotenberg by default) and an OCR-capable PDF parser.
 
 `authority_type` continues to use the core `ALL_AUTHORITY_TYPES` vocabulary.
 Domain-specific distinctions belong in `instrument_type` and

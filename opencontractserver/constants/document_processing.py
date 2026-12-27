@@ -57,6 +57,10 @@ GOTENBERG_CONVERTER_REQUEST_TIMEOUT_SECONDS = 300
 # it is intentionally NOT published to the host (would collide with the
 # frontend dev server's 3000 mapping).
 DEFAULT_GOTENBERG_SERVICE_URL = "http://gotenberg:3000"
+GOTENBERG_CONVERTER_PATH = (
+    "opencontractserver.pipeline.file_converters."
+    "gotenberg_converter.GotenbergFileConverter"
+)
 
 # File types that are stored as txt_extract_file (plain text, no parsing needed).
 # Shared between versioning.py and corpus models.py — single source of truth.

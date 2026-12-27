@@ -17,6 +17,7 @@ from opencontractserver.constants.document_processing import (
     DEFAULT_MAX_CORPUS_MANIFEST_SIZE_BYTES,
     DEFAULT_MAX_CORPUS_REINGEST_SOURCE_BYTES,
     DOCLING_PARSER_REQUEST_TIMEOUT_SECONDS,
+    GOTENBERG_CONVERTER_PATH,
     GOTENBERG_CONVERTER_REQUEST_TIMEOUT_SECONDS,
 )
 from opencontractserver.constants.document_processing import (
@@ -1566,13 +1567,14 @@ PARSER_KWARGS = {
 #   ENABLED_COMPONENTS = ["opencontractserver.pipeline.parsers.docling_parser_rest.DoclingParser"]
 ENABLED_COMPONENTS: list[str] = []
 
-# Optional pre-parse file converter (BaseFileConverter class path). When set,
-# uploads whose extension is in the converter's enabled set are converted to
-# PDF at the head of the ingest chain and then parsed by the normal PDF
-# pipeline. Empty string (the default) disables the conversion step — enable
-# it here or in the admin System Settings UI, e.g.:
-#   DEFAULT_FILE_CONVERTER=opencontractserver.pipeline.file_converters.gotenberg_converter.GotenbergFileConverter  # noqa: E501
-DEFAULT_FILE_CONVERTER = env.str("DEFAULT_FILE_CONVERTER", default="")
+# Pre-parse file converter (BaseFileConverter class path). Uploads whose
+# extension is in the converter's enabled set are converted to PDF at the head
+# of the ingest chain and then parsed by the normal PDF pipeline. Defaults to
+# Gotenberg, which local.yml and production.yml run. Set the env var to an empty
+# string to disable conversion on an install without the service.
+DEFAULT_FILE_CONVERTER = env.str(
+    "DEFAULT_FILE_CONVERTER", default=GOTENBERG_CONVERTER_PATH
+)
 
 # Analyzers
 # ------------------------------------------------------------------------------

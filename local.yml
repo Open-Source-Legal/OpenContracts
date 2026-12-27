@@ -241,10 +241,9 @@ services:
     mem_limit: 6g
     restart: unless-stopped
 
-  # Powers the optional pre-parse file-to-PDF converter
-  # (GotenbergFileConverter). Enable it by setting the converter in the admin
-  # System Settings UI (or DEFAULT_FILE_CONVERTER env var). No host port
-  # mapping: gotenberg listens on 3000 internally (would collide with the
+  # Powers the default pre-parse file-to-PDF converter
+  # (GotenbergFileConverter), the default converter on a fresh install. No host
+  # port mapping: gotenberg listens on 3000 internally (would collide with the
   # frontend dev server's 3000), and django/celeryworker reach it over the
   # docker bridge at http://gotenberg:3000. No healthcheck: the stock image
   # ships neither curl nor python (matching docling/docxodus, dependents use

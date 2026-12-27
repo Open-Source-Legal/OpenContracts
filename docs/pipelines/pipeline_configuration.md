@@ -184,9 +184,11 @@ a single install-wide setting (`PipelineSettings.default_file_converter`),
 **not** file-type-scoped like the Parser/Thumbnailer columns above — there is
 one converter selection for the whole install.
 
-**Disabled by default.** A fresh install accepts only the three core formats
-(PDF, TXT, DOCX) until you configure a converter. OpenContracts ships one
-implementation out of the box, `GotenbergFileConverter`, which delegates to a
+**Gotenberg is enabled by default** on a fresh install. The lite profile is the
+exception: it has no Gotenberg service, so conversion stays off unless you set
+`DEFAULT_FILE_CONVERTER`. An install created before this default keeps its
+stored choice. OpenContracts ships one implementation out of the box,
+`GotenbergFileConverter`, which delegates to a
 [Gotenberg](https://github.com/gotenberg/gotenberg) service's LibreOffice
 route. See [File Converters](pipeline_overview.md#file-converters) in the
 Pipeline Architecture doc for the full extension-eligibility and security
@@ -202,19 +204,17 @@ anything at the compose level. It has no published host port (it's reachable
 only on the docker bridge at `http://gotenberg:3000`, avoiding a collision
 with the frontend dev server's own port 3000) and `django`/`celeryworker`
 declare it as an optional dependency (`required: false`), so the stack still
-starts normally if the container is ever removed. Until a converter is
-selected in `PipelineSettings`, the container simply sits idle — no requests
-are ever sent to it.
+starts normally if the container is ever removed. If you remove it, also
+disable conversion, or ingest of convertible formats fails.
 
-**Enabling conversion is therefore purely a `PipelineSettings` change**, made
-either through the admin UI at runtime or via an environment variable at
-first boot.
+**Changing the converter is purely a `PipelineSettings` change**, made either
+through the admin UI at runtime or via an environment variable at first boot.
 
 ### Enabling via the Admin UI (runtime, no restart)
 
 1. Log in as a superuser and navigate to **Admin → Pipeline Configuration**.
    The **File Converter** row lives in the Filetype Defaults panel, below
-   **Default Embedder**. A fresh install shows it disabled:
+   **Default Embedder**. With conversion off it shows as disabled:
 
    ![File Converter row — disabled](../assets/images/screenshots/auto/admin--pipeline-settings--file-converter-disabled.png)
 
@@ -239,7 +239,7 @@ are not reprocessed.
 Repeat the same flow and pick **None (conversion disabled)** in the picker,
 then **Save**. This writes an empty string to `default_file_converter`,
 which the backend treats as "conversion off" — uploads outside the three
-core formats are rejected again, exactly like a fresh install.
+core formats are rejected.
 
 ### Enabling/disabling via environment variable
 
@@ -252,11 +252,11 @@ above):
 ```bash
 # .envs/.local/.django or .envs/.production/.django
 
-# Enable Gotenberg-powered conversion for non-core formats:
-DEFAULT_FILE_CONVERTER=opencontractserver.pipeline.file_converters.gotenberg_converter.GotenbergFileConverter
+# Unset: Gotenberg is selected (except on lite). Set empty to disable:
+DEFAULT_FILE_CONVERTER=
 
-# Leave unset (or empty) to keep conversion disabled — the default.
-# DEFAULT_FILE_CONVERTER=
+# Or select a converter explicitly (needed to opt in on lite):
+# DEFAULT_FILE_CONVERTER=opencontractserver.pipeline.file_converters.gotenberg_converter.GotenbergFileConverter
 ```
 
 This only takes effect on first migration of a fresh `PipelineSettings`

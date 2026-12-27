@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from opencontractserver.annotations.models import AuthorityRelationship
+from opencontractserver.constants.document_processing import GOTENBERG_CONVERTER_PATH
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import (
     Document,
@@ -732,10 +733,7 @@ class AuthorityPngPipelineInvariantTests(TestCase):
         self.addCleanup(PipelineSettings.clear_cache)
         self.user = User.objects.create_user(username="authority-png", password="x")
         settings = PipelineSettings.get_instance(use_cache=False)
-        settings.default_file_converter = (
-            "opencontractserver.pipeline.file_converters."
-            "gotenberg_converter.GotenbergFileConverter"
-        )
+        settings.default_file_converter = GOTENBERG_CONVERTER_PATH
         settings.save()
 
     def test_bootstrapped_png_is_converted_to_pdf(self):

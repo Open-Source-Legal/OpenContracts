@@ -14,17 +14,19 @@ Tests for the pre-parse file converter pipeline component family:
 """
 
 import hashlib
+import importlib
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from requests.exceptions import ConnectionError, HTTPError, Timeout
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.constants.document_processing import (
+    GOTENBERG_CONVERTER_PATH,
     OCTET_STREAM_MIME_TYPE,
     PDF_MIME_TYPE,
     TEXT_MIMETYPES,
@@ -61,10 +63,6 @@ from opencontractserver.pipeline.utils import (
 
 User = get_user_model()
 
-GOTENBERG_CONVERTER_PATH = (
-    "opencontractserver.pipeline.file_converters."
-    "gotenberg_converter.GotenbergFileConverter"
-)
 
 # Patch target: the request is made by Doc Chipper's Gotenberg client.
 GOTENBERG_REQUESTS_POST = "doc_chipper.converters.gotenberg_converter.requests.post"
@@ -472,6 +470,17 @@ class ConverterResolutionTestCase(TestCase):
 
     def setUp(self):
         PipelineSettings.clear_cache()
+
+    def test_deployment_default_is_gotenberg(self):
+        """base.py turns conversion on; a fresh singleton picks it up."""
+        deployed = importlib.import_module("config.settings.base")
+        self.assertEqual(deployed.DEFAULT_FILE_CONVERTER, GOTENBERG_CONVERTER_PATH)
+
+        PipelineSettings.objects.all().delete()
+        PipelineSettings.clear_cache()
+        with override_settings(DEFAULT_FILE_CONVERTER=deployed.DEFAULT_FILE_CONVERTER):
+            converter_class = get_default_file_converter_class()
+        self.assertIs(converter_class, GotenbergFileConverter)
 
     def test_default_is_disabled(self):
         instance = PipelineSettings.get_instance(use_cache=False)

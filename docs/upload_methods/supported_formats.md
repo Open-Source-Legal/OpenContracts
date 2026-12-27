@@ -28,15 +28,13 @@ backward compatibility.
 
 Everything outside the core formats above — legacy Microsoft Office, Apple
 iWork, OpenDocument, WordPerfect, raster/vector images, HTML, and more — has
-**no native parser**. These formats can instead be uploaded once an
-administrator enables a **file converter**: an optional pre-parse step that
+**no native parser**. These formats are handled by a **file converter**: an optional pre-parse step that
 turns the upload into a PDF, which then flows through the normal PDF
 pipeline (Docling parsing, thumbnailing, embedding) like any other PDF.
 
-**This is off by default.** A fresh install accepts only the three core
-formats above until a converter is configured — see
-[Enabling/Disabling Gotenberg Conversion](../pipelines/pipeline_configuration.md#file-converters-gotenberg)
-for the walkthrough.
+**Gotenberg is enabled by default**, except on the lite profile and on installs
+created before it became the default — see
+[Enabling/Disabling Gotenberg Conversion](../pipelines/pipeline_configuration.md#file-converters-gotenberg).
 
 OpenContracts ships one converter implementation, `GotenbergFileConverter`,
 which delegates to a [Gotenberg](https://github.com/gotenberg/gotenberg)
