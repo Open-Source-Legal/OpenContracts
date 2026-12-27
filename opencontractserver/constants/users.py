@@ -20,6 +20,10 @@ HANDLE_SUFFIX_MAX = 9999
 # to succeed; bound prevents pathological loops.
 HANDLE_INSERT_RETRY_ATTEMPTS = 5
 
+# Random bytes in an installation's salt for hashed client addresses. It is stored
+# as hex, so the column is twice as long.
+TELEMETRY_IP_SALT_BYTES = 32
+
 AUTOMATION_CREDENTIAL_DEFAULT_DAYS = 30
 AUTOMATION_CREDENTIAL_PAGE_SIZE = 20
 AUTOMATION_CREDENTIAL_MAX_PAGE_SIZE = 100

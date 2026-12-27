@@ -5,7 +5,8 @@ Provides telemetry tracking for MCP (Model Context Protocol) tool and resource u
 Tracks usage statistics without capturing query content or outputs for privacy.
 
 Privacy notes:
-- IP addresses are hashed with a secret salt before being stored
+- IP addresses are hashed with a secret salt before being stored. Each
+  installation has a random one of its own (``Installation.telemetry_ip_salt``)
 - Raw IP addresses are never sent to PostHog or stored
 - Only the truncated hash is used as a client identifier
 - Events never name the corpus, document or user they are about. Slugs are made
@@ -19,7 +20,11 @@ import logging
 from collections.abc import Generator, MutableMapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
 from typing import Any
+
+from asgiref.sync import sync_to_async
+from django.conf import settings
 
 from config.telemetry import arecord_event, record_event
 
@@ -52,7 +57,9 @@ def set_request_context(
     Set the request context for MCP telemetry.
 
     Should be called at the start of each MCP request handler to capture
-    request metadata that will be included in telemetry events.
+    request metadata that will be included in telemetry events. The first
+    client IP reads the salt from the database, so async handlers call
+    ``aset_request_context``.
 
     Args:
         client_ip: The client's IP address (will be hashed for privacy)
@@ -70,6 +77,16 @@ def set_request_context(
             "user_agent": truncated_ua,
         }
     )
+
+
+async def aset_request_context(
+    client_ip: str | None = None,
+    transport: str = "unknown",
+    user_agent: str | None = None,
+) -> None:
+    """Async version of ``set_request_context``, for ASGI handlers."""
+    # sync_to_async hands context variables set in the thread back to the caller.
+    await sync_to_async(set_request_context)(client_ip, transport, user_agent)
 
 
 def clear_request_context() -> None:
@@ -100,23 +117,38 @@ def isolated_telemetry_context() -> Generator[None]:
         clear_request_context()
 
 
-def _hash_ip(ip: str) -> str:
+@lru_cache(maxsize=1)
+def _installation_ip_salt() -> str:
+    """This installation's own salt, read once per process.
+
+    A failed read raises and is not remembered, so the next request tries again.
+    """
+    from opencontractserver.users.models import Installation
+
+    return Installation.get().telemetry_ip_salt
+
+
+def _hash_ip(ip: str) -> str | None:
     """
     Hash an IP address for privacy using a secret salt.
 
     Uses SHA-256 with a secret salt to create a one-way hash that allows
     tracking unique clients without storing actual IP addresses. The salt
-    prevents rainbow table attacks (IPv4 only has ~4 billion addresses).
+    prevents rainbow table attacks (IPv4 only has ~4 billion addresses), so it
+    must never be a value that others know.
 
     Args:
         ip: The IP address to hash
 
     Returns:
-        First IP_HASH_LENGTH characters of the hex-encoded SHA-256 hash
+        First IP_HASH_LENGTH characters of the hex-encoded SHA-256 hash, or None
+        when the salt cannot be read: the event is then sent without a hash
     """
-    from django.conf import settings
-
-    salt = getattr(settings, "TELEMETRY_IP_SALT", "default-salt")
+    try:
+        salt = settings.TELEMETRY_IP_SALT or _installation_ip_salt()
+    except Exception as e:
+        logger.warning(f"Failed to get the salt for client addresses: {e}")
+        return None
     return hashlib.sha256(f"{salt}:{ip}".encode()).hexdigest()[:IP_HASH_LENGTH]
 
 

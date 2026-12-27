@@ -45,9 +45,10 @@ All events include:
 - User identities, emails, or personal information
 - Extracted data or annotations
 - Query contents or search terms
-- IP addresses of the people who use your installation. MCP events have a salted
-  hash instead: set `TELEMETRY_IP_SALT` to a secret of your own, because a hash
-  made with the default salt, which is public, can be traced back to the address
+- IP addresses of the people who use your installation. MCP events have a hash
+  instead, made with a random salt that each installation has in its own database
+  (`Installation.telemetry_ip_salt`). Without that salt, which is never sent, a
+  hash cannot be traced back to the address
 
 PostHog sees the address your server sends from and can derive a rough location from it.
 
@@ -60,7 +61,7 @@ Backend telemetry is controlled by environment variables in your Django settings
 | `TELEMETRY_ENABLED` | `True`; `False` in the lite profile and the desktop app | Master switch for backend telemetry |
 | `POSTHOG_API_KEY` | (set) | PostHog project API key |
 | `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog API endpoint |
-| `TELEMETRY_IP_SALT` | A public default | Secret for hashing the addresses of MCP clients |
+| `TELEMETRY_IP_SALT` | Empty: the installation's own random salt | A secret of your own for hashing the addresses of MCP clients |
 
 ## Disabling Telemetry
 

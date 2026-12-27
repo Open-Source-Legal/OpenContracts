@@ -1,4 +1,5 @@
 import logging
+import secrets
 import uuid
 from typing import Any, ClassVar, Optional
 
@@ -20,6 +21,7 @@ from walls.models import GroupObjectPermissionBase, UserObjectPermissionBase
 
 from opencontractserver.constants.users import (
     HANDLE_INSERT_RETRY_ATTEMPTS,
+    TELEMETRY_IP_SALT_BYTES,
     USER_HANDLE_MAX_LENGTH,
 )
 from opencontractserver.shared.db_utils import table_has_column
@@ -674,6 +676,10 @@ class Auth0APIToken(django.db.models.Model):
     auth0_Response = django.db.models.TextField("Last Response from Auth0")
 
 
+def generate_telemetry_ip_salt() -> str:
+    return secrets.token_hex(TELEMETRY_IP_SALT_BYTES)
+
+
 class Installation(django.db.models.Model):
     """
     Singleton model to track installation-specific information for telemetry.
@@ -688,6 +694,15 @@ class Installation(django.db.models.Model):
     )
     created = django.db.models.DateTimeField(
         "Installation Date", default=timezone.now, editable=False
+    )
+    telemetry_ip_salt = django.db.models.CharField(
+        max_length=TELEMETRY_IP_SALT_BYTES * 2,
+        default=generate_telemetry_ip_salt,
+        editable=False,
+        help_text=(
+            "Random secret for hashing client addresses in usage statistics. "
+            "Unlike the id, it is never sent."
+        ),
     )
 
     class Meta:

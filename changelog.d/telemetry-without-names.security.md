@@ -6,5 +6,4 @@
   kind of resource or `/mcp/corpus` (`opencontractserver/mcp/telemetry.py`,
   `opencontractserver/mcp/server.py::MCP_SCOPED_PATH`), so dashboards can no longer
   be split by corpus or document. Events that were already sent are not changed.
-- `docs/telemetry/Backend.md` now lists every backend event, and says to set
-  `TELEMETRY_IP_SALT`: the default is public.
+- `docs/telemetry/Backend.md` now lists every backend event.

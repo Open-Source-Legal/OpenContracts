@@ -1923,11 +1923,9 @@ POSTHOG_API_KEY = env.str(
     "POSTHOG_API_KEY", default="phc_wsTXvOFv6QLDMOA3yLl16awF4DTgILi4MSVLwhwyDeJ"
 )
 POSTHOG_HOST = env.str("POSTHOG_HOST", default="https://us.i.posthog.com")
-# Secret salt for IP hashing - prevents rainbow table attacks on hashed IPs
-# Generate a unique salt for your deployment: python -c "import secrets; print(secrets.token_hex(32))"
-TELEMETRY_IP_SALT = env.str(
-    "TELEMETRY_IP_SALT", default="opencontracts-default-ip-salt-change-in-production"
-)
+# Secret salt for hashing the IP addresses of MCP clients. Empty: the random one that
+# each installation has in its database (``Installation.telemetry_ip_salt``).
+TELEMETRY_IP_SALT = env.str("TELEMETRY_IP_SALT", default="")
 MODE = "LOCAL"
 
 # MCP Server Configuration

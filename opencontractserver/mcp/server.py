@@ -100,6 +100,7 @@ from .telemetry import (
     arecord_mcp_request,
     arecord_mcp_resource_read,
     arecord_mcp_tool_call,
+    aset_request_context,
     clear_request_context,
     get_user_agent_from_scope,
     set_request_context,
@@ -2344,7 +2345,7 @@ def create_mcp_asgi_app() -> ASGIApp:
             # Set telemetry context for this request
             client_ip = get_client_ip_from_scope(scope)
             user_agent = get_user_agent_from_scope(scope)
-            set_request_context(
+            await aset_request_context(
                 client_ip=client_ip,
                 transport="streamable_http_scoped",
                 user_agent=user_agent,
@@ -2450,7 +2451,7 @@ def create_mcp_asgi_app() -> ASGIApp:
             # Set telemetry context for this request
             client_ip = get_client_ip_from_scope(scope)
             user_agent = get_user_agent_from_scope(scope)
-            set_request_context(
+            await aset_request_context(
                 client_ip=client_ip,
                 transport="streamable_http_authed" if authed else "streamable_http",
                 user_agent=user_agent,
@@ -2502,7 +2503,7 @@ def create_mcp_asgi_app() -> ASGIApp:
             # Set telemetry context for this request
             client_ip = get_client_ip_from_scope(scope)
             user_agent = get_user_agent_from_scope(scope)
-            set_request_context(
+            await aset_request_context(
                 client_ip=client_ip,
                 transport="sse",
                 user_agent=user_agent,
