@@ -1346,6 +1346,23 @@ def _import_corpus(
                 doc_hash_to_corpus_doc[doc_filename] = corpus_doc
                 doc_filename_to_corpus_doc[doc_filename] = corpus_doc
 
+        # An authority pack adds columns to the metadata schema. Before the archive's
+        # is in, they would pass for a schema of the corpus. A pack can also refuse
+        # the import, which takes that schema back and arms nothing below.
+        with transaction.atomic():
+            if is_v2:
+                import_metadata_schema(
+                    cast("dict[str, Any] | None", data_json.get("metadata_schema")),
+                    corpus_obj,
+                    user_obj,
+                    doc_ref_to_doc=doc_hash_to_corpus_doc,
+                )
+            _reconcile_imported_authority_metadata(
+                corpus=corpus_obj,
+                documents=imported_corpus_docs,
+                user_obj=user_obj,
+            )
+
         # ===== Reingest mode: arm the relationship fan-in =====
         # All docs are enumerated; flip the coordination row to READY (recording
         # the run's actual pending-row count for observability) and attempt
@@ -1459,16 +1476,6 @@ def _import_corpus(
                     ),
                 )
 
-            # Import manual metadata schema (if present)
-            metadata_schema = v2_data.get("metadata_schema")
-            if metadata_schema:
-                import_metadata_schema(
-                    cast("dict[str, Any]", metadata_schema),
-                    corpus_obj,
-                    user_obj,
-                    doc_ref_to_doc=doc_hash_to_corpus_doc,
-                )
-
             # Import conversations (if present)
             if "conversations" in v2_data:
                 conversations = v2_data.get("conversations", [])
@@ -1500,14 +1507,6 @@ def _import_corpus(
             # is harmless (idempotent update).
             if take_article:
                 refresh_description_cache_for_corpus(corpus_obj.id)
-
-        # Only now, because this adds columns to the metadata schema. Before, they
-        # would pass for a schema of the corpus, and the archive's be left out.
-        _reconcile_imported_authority_metadata(
-            corpus=corpus_obj,
-            documents=imported_corpus_docs,
-            user_obj=user_obj,
-        )
 
         if take_article:
             _describe(corpus_obj, data_json["corpus"].get("description"))

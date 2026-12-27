@@ -7,7 +7,7 @@ from django.test import TestCase
 
 from opencontractserver.annotations.models import AuthorityNamespace
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, PendingCorpusImport
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2_from_bytes
@@ -127,11 +127,8 @@ class MetadataImportTests(TestCase):
             [("Tenant", {"value": "Acme"}, "Lease")],
         )
 
-    def test_a_pack_corpus_without_a_schema_takes_the_one_of_the_archive(self):
-        """The import adds typed columns to such a corpus, but not before it looked.
-
-        Those take over what the archive has no value for.
-        """
+    def add_lease_of_a_pack(self, **custom_meta) -> tuple[Any, Document]:
+        """Its administrator and, in the source corpus, a document for the target."""
         admin = User.objects.create_superuser(username="librarian")
         set_permissions_for_obj_to_user(
             admin, self.target, [P.READ, P.CREATE, P.UPDATE]
@@ -146,18 +143,36 @@ class MetadataImportTests(TestCase):
             document=Document.objects.create(
                 title="Lease",
                 creator=self.editor,
-                custom_meta={
-                    "canonical_key": "lease:1",
-                    "status": "in force",
-                    "publisher": "Registry",
-                    "version_label": "first",
-                },
+                custom_meta={"canonical_key": "lease:1", **custom_meta},
                 txt_extract_file=ContentFile(b"lease", "lease.txt"),
                 pdf_file=ContentFile(_MINIMAL_PDF_BYTES, "lease.pdf"),
                 pawls_parse_file=ContentFile(b"[]", "lease.json"),
             ),
             user=self.editor,
         )[0]
+        return admin, lease
+
+    def test_what_a_pack_refuses_leaves_no_schema_and_no_work_behind(self):
+        admin, _ = self.add_lease_of_a_pack(relationships="not a list")
+        with build_corpus_v2_zip(self.source.pk, self.editor) as archive:
+            imported = import_corpus_v2_from_bytes(
+                archive, admin.pk, self.target.pk, reingest_and_remap=True
+            )
+        self.assertIsNone(imported)
+        self.assertFalse(Fieldset.objects.filter(corpus=self.target).exists())
+        self.assertEqual(
+            PendingCorpusImport.objects.get().status,
+            PendingCorpusImport.Status.ENUMERATING,
+        )
+
+    def test_a_pack_corpus_without_a_schema_takes_the_one_of_the_archive(self):
+        """The import adds typed columns to such a corpus, but not before it looked.
+
+        Those take over what the archive has no value for.
+        """
+        admin, lease = self.add_lease_of_a_pack(
+            status="in force", publisher="Registry", version_label="first"
+        )
         for name, value in (
             ("Tenant", "Acme"),
             ("status", "repealed"),
