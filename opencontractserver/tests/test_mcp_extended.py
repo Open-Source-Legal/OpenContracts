@@ -269,6 +269,7 @@ class TestTelemetryRecording(TestCase):
         self.assertNotIn("user_agent", props)
 
 
+@override_settings(TELEMETRY_IP_SALT="test-salt")
 class TestAsyncTelemetryRecording(TestCase):
     """Tests for async telemetry event recording functions."""
 

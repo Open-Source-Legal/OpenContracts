@@ -2592,6 +2592,7 @@ class MCPTelemetryTest(TestCase):
             self.assertNotIn("$ip", properties)
 
 
+@override_settings(TELEMETRY_IP_SALT="test-salt")
 class MCPTelemetryIntegrationTest(TestCase):
     """Integration tests for MCP telemetry in server handlers."""
 

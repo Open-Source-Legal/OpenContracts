@@ -30,6 +30,7 @@ def hashed_with(salt: str) -> str:
     return digest[: telemetry.IP_HASH_LENGTH]
 
 
+@override_settings(TELEMETRY_IP_SALT="")
 class ClientAddressSaltTest(_ScopedEndpointClient, TransactionTestCase):
     def setUp(self):
         owner = get_user_model().objects.create_user(
