@@ -23,7 +23,8 @@ left out, without a hint that they exist.
 - A document that you can READ only through its corpus is offered in the threads and
   chats of that corpus, not elsewhere: outside the corpus the link would not open.
 - The server names the corpus that a link leads through (`DocumentType.linkCorpus`). It
-  names none if the slug of the document means an older one there.
+  names none if the slug of the document means an older one there. Such a document is
+  offered only to people with READ on it, because no other link opens it.
 - Superusers follow the same rules. [Ethical walls](ethical_walls.md) apply to all kinds
   but people.
 - Visitors get nothing, except that the query for notes gives them public ones.

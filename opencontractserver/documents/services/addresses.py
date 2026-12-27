@@ -3,7 +3,7 @@
 from collections.abc import Iterable
 from typing import Any, Optional
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
@@ -11,6 +11,7 @@ from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.corpuses import (
     covered_paths,
     filed_documents,
+    readable_paths,
 )
 
 
@@ -89,6 +90,21 @@ class DocumentAddressService(BaseService):
             (row.corpus_id, str(row.document.slug)): row.document
             for row in rows.select_related("document").order_by("-document_id")
         }
+
+    @classmethod
+    def openable_in(cls, user: Any, corpus_id: int) -> QuerySet[DocumentPath]:
+        """Live paths of a corpus to the documents that some address opens.
+
+        Where the slug of a document means an older one, it takes READ on itself.
+        """
+        paths = readable_paths(user, corpus_id)
+        older = paths.filter(
+            document__slug=OuterRef("document__slug"),
+            document_id__lt=OuterRef("document_id"),
+        )
+        return paths.filter(
+            ~Exists(older) | Q(document__in=cls.filter_visible(Document, user))
+        )
 
     @classmethod
     def corpuses_leading_to(

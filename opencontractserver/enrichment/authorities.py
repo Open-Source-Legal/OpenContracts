@@ -973,10 +973,11 @@ class AuthorityCorpusBootstrapper:
         }
         present: set[str] = set()
         if only_missing:
+            cells = MetadataService.values(
+                document=document, column__fieldset__corpus=corpus
+            ).values_list("column__name", "data")
             present.update(
-                MetadataService.values(
-                    document=document, column__fieldset__corpus=corpus
-                ).values_list("column__name", flat=True)
+                name for name, data in cells if (data or {}).get("value") is not None
             )
         for name, data_type in typed_fields.items():
             value = metadata.get(name)

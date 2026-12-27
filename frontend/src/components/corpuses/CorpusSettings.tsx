@@ -498,8 +498,9 @@ export const CorpusSettings: React.FC<CorpusSettingsProps> = ({ corpus }) => {
         <Modal open={!!actionToDelete} onClose={() => setActionToDelete(null)}>
           <ModalHeader>Confirm Delete</ModalHeader>
           <ModalBody>
-            Are you sure you want to delete this action? Its run history is
-            deleted with it. This cannot be undone.
+            Are you sure you want to delete this action? Its run history and the
+            agent results stored with it are deleted, too. This cannot be
+            undone.
           </ModalBody>
           <ModalFooter>
             <Button variant="secondary" onClick={() => setActionToDelete(null)}>

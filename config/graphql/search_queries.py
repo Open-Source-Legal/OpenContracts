@@ -54,8 +54,8 @@ from opencontractserver.constants.annotations import (
 from opencontractserver.constants.search import ANNOTATION_TEXT_FIELDS
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.documents.services import DocumentAddressService
 from opencontractserver.shared.db_portability import full_text_q
-from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.mentions import (
     mentionable_corpuses,
     mentionable_documents,
@@ -171,11 +171,8 @@ def _resolve_Query_search_documents_for_mention(
         _, corpus_pk = from_global_id(corpus_id)
         # Without READ on the corpus there is nothing here, so nobody can use
         # this to learn where a document is filed.
-        qs = qs.filter(
-            id__in=readable_paths(info.context.user, int(corpus_pk)).values(
-                "document_id"
-            )
-        )
+        openable = DocumentAddressService.openable_in(info.context.user, int(corpus_pk))
+        qs = qs.filter(id__in=openable.values("document_id"))
 
     # Note: corpus field exists in model but not in current DB schema for select_related
     # Documents use Many-to-Many relationship via Corpus.documents instead

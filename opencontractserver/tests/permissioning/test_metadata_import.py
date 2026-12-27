@@ -158,7 +158,11 @@ class MetadataImportTests(TestCase):
             ),
             user=self.editor,
         )[0]
-        for name, value in (("Tenant", "Acme"), ("status", "repealed")):
+        for name, value in (
+            ("Tenant", "Acme"),
+            ("status", "repealed"),
+            ("publisher", None),
+        ):
             Datacell.objects.create(
                 column=self.add_column(self.source.metadata_schema, name),
                 document=lease,

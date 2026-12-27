@@ -539,16 +539,26 @@ class DocumentMentionPermissionTestCase(TestCase):
         )
         self.assertEqual(self._offered(creator, corpus), [])
 
-    def test_the_menu_names_the_corpus_that_a_link_leads_through(self):
-        """A slug is unique per creator. In a corpus it means the older document."""
+    def test_the_menu_leaves_out_what_no_link_opens(self):
+        """The corpus opens the older document, and the newer one is private."""
+        editor = User.objects.create_user(username="corpus_editor")
         corpus = Corpus.objects.create(title="Deal", creator=self.owner)
-        older, newer = (
-            Document.objects.create(
-                title="Side letter", slug="side-letter", creator=creator
-            )
-            for creator in (self.outsider, self.owner)
+        set_permissions_for_obj_to_user(
+            editor, corpus, [PermissionTypes.READ, PermissionTypes.UPDATE]
         )
-        for document in (older, newer):
+        older, newer = self._share_a_slug(corpus)
+        self.assertEqual(self._offered(editor, corpus), [older.title])
+        set_permissions_for_obj_to_user(editor, newer, [PermissionTypes.READ])
+        self.assertCountEqual(self._offered(editor, corpus), [older.title, newer.title])
+
+    def _share_a_slug(self, corpus):
+        documents = [
+            Document.objects.create(
+                title=f"Side letter {number}", slug="side-letter", creator=creator
+            )
+            for number, creator in enumerate((self.outsider, self.owner))
+        ]
+        for document in documents:
             DocumentPath.objects.create(
                 document=document,
                 corpus=corpus,
@@ -557,6 +567,12 @@ class DocumentMentionPermissionTestCase(TestCase):
                 is_current=True,
                 creator=self.owner,
             )
+        return documents
+
+    def test_the_menu_names_the_corpus_that_a_link_leads_through(self):
+        """A slug is unique per creator. In a corpus it means the older document."""
+        corpus = Corpus.objects.create(title="Deal", creator=self.owner)
+        older, newer = self._share_a_slug(corpus)
 
         for scope in (corpus, None):
             with self.subTest(scope=scope), CaptureQueriesContext(connection) as sql:
