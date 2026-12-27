@@ -48,12 +48,6 @@ python-docx
 openpyxl
 python-pptx
 
-# Test-only — OCR pipeline used by tests/test_pdf_redaction.py to verify the
-# docling-parser microservice's OCR behavior. Production OCR runs in the
-# docling-parser container, so this is not needed in base.txt.
-# ------------------------------------------------------------------------------
-pytesseract
-
 # Not directly required, pinned by Snyk to avoid a vulnerability
 # ------------------------------------------------------------------------------
 django==5.2.20  # https://www.djangoproject.com/

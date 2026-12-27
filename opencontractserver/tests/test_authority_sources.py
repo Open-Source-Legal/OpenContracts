@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import io
+import shutil
 import sys
 import zipfile
 from datetime import datetime
 from typing import Any
+from unittest import skipUnless
 from unittest.mock import MagicMock, patch
 
 from django.test import SimpleTestCase
@@ -841,6 +843,22 @@ class AuthorityAttachmentExtractionTests(SimpleTestCase):
         buffer = io.BytesIO()
         Image.new("RGB", (10, 10), color="white").save(buffer, format="PNG")
         return buffer.getvalue()
+
+    @skipUnless(shutil.which("tesseract"), "tesseract system binary required")
+    def test_png_ocr_reads_rendered_text(self):
+        from PIL import Image, ImageDraw, ImageFont
+
+        image = Image.new("RGB", (900, 160), color="white")
+        ImageDraw.Draw(image).text(
+            (30, 40),
+            "Section 101 Definitions",
+            fill="black",
+            font=ImageFont.load_default(size=56),
+        )
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        text = extract_authority_text(buffer.getvalue(), "image/png")
+        self.assertIn("Section 101 Definitions", text)
 
     def test_png_ocr_extracts_text_via_pytesseract(self):
         png_bytes = self._tiny_png()

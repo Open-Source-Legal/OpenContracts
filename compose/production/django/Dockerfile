@@ -105,6 +105,7 @@ RUN groupadd --system django \
 #                        not need a Dockerfile change. Drop if image size
 #                        ever needs the ~5 MB.
 #   poppler-utils      : pdf2image (pdftoppm/pdftocairo)
+#   tesseract-ocr{,-eng}: pytesseract (OCR of PNG authority sources)
 #   libgl1, libsm6,    : opencv-python-headless transitive runtime deps
 #   libxext6,            (libGL, libSM, libXext, gthread-2.0, libgomp).
 #   libglib2.0-0,        On slim-bookworm none of these are present in the
@@ -113,6 +114,8 @@ RUN apt-get update && apt-get install --no-install-recommends -y \
       libpq5 \
       gettext \
       poppler-utils \
+      tesseract-ocr \
+      tesseract-ocr-eng \
       libgl1 \
       libglib2.0-0 \
       libgomp1 \
@@ -133,6 +136,10 @@ RUN pip install --upgrade pip \
 # dependency that we forgot to install above (the failure mode is silent at
 # build time but immediate at first request).
 RUN python -c "import cv2; print(f'cv2 {cv2.__version__} import OK')"
+
+# Smoke test: OCR needs both the pytesseract package and the tesseract program
+# with its English data. Without them PNG authority sources fail at request time.
+RUN python -c "import pytesseract; assert 'eng' in pytesseract.get_languages(); print('tesseract OCR OK')"
 
 # Smoke test: spaCy models load. The wheels were installed alongside other
 # dependencies via the build-stage wheel cache (see the pinned-URL `wget`
