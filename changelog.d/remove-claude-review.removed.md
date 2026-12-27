@@ -1,0 +1,1 @@
+- **Automatic Claude pull request review** (`.github/workflows/claude-code-review.yml`). The `claude-review` check no longer runs on pull requests, so it stops spending the shared subscription behind `CLAUDE_CODE_OAUTH_TOKEN`. The on-demand `@claude` workflow (`.github/workflows/claude.yml`) is unchanged.
