@@ -16,6 +16,7 @@ from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from celery.result import allow_join_result
 from django.apps import apps
 from django.contrib.auth.models import AnonymousUser
 from django.core.cache import cache
@@ -1105,7 +1106,10 @@ class ConcurrentPublicationTests(TransactionTestCase):
             finally:
                 connection.close()
 
+        # An eager task sets a Celery flag for the whole process and puts it back.
+        # Two at once can leave it set, and later tests could not wait for a result.
         with (
+            allow_join_result(),
             patch.object(AuthorityCorpusBootstrapper, "bootstrap", write_and_wait),
             ThreadPoolExecutor(2) as pool,
         ):
