@@ -723,6 +723,7 @@ class AuthorityCorpusBootstrapper:
             "application/xml": ".xml",
             "text/plain": ".txt",
             "text/markdown": ".md",
+            "image/png": ".png",
         }.get(record.mime_type, "")
         stable_name = sanitize_corpus_filename(
             f"{record.canonical_key}--{record.source_identifier}{extension}"
@@ -787,7 +788,10 @@ class AuthorityCorpusBootstrapper:
         # verification. Preserve that text on binary/HTML records so the normal
         # corpus search path can use it immediately while retaining original
         # source bytes as the versioned artifact.
-        extracted_text = record.text if record.mime_type not in TEXT_MIMETYPES else None
+        # Deferred records have no text yet; the ingestion pipeline produces it.
+        extracted_text = None
+        if record.mime_type not in TEXT_MIMETYPES and not record.defers_text_extraction:
+            extracted_text = record.text
         if extracted_text:
             encoded_text = extracted_text.encode("utf-8")
             extracted_hash = hashlib.sha256(encoded_text).hexdigest()

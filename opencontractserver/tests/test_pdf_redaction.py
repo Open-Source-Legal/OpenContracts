@@ -28,8 +28,9 @@ from opencontractserver.types.dicts import (
 
 logger = logging.getLogger(__name__)
 
-# OCR-backed tests require both the ``pytesseract`` Python binding
-# (``requirements/base.txt``) and the ``tesseract`` system binary (installed in
+# OCR-backed tests require both the ``pytesseract`` Python binding (now a
+# test-only dependency in ``requirements/local.txt`` since the dependency
+# audit) and the ``tesseract`` system binary (installed in
 # ``compose/local/django/Dockerfile`` and used by ``test.yml``). Outside the
 # Docker test environment one or both may be absent, in which case the OCR
 # tests skip cleanly instead of raising ``ImportError``.

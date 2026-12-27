@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
@@ -10,7 +11,11 @@ from django.test import TestCase
 
 from opencontractserver.annotations.models import AuthorityRelationship
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+    PipelineSettings,
+)
 from opencontractserver.documents.versioning import delete_document, import_document
 from opencontractserver.enrichment.authorities import bootstrap_authority_corpus
 from opencontractserver.enrichment.authority_sources import (
@@ -25,6 +30,7 @@ from opencontractserver.enrichment.services.authority_relationship_service impor
     AuthorityRelationshipService,
 )
 from opencontractserver.extracts.models import Datacell
+from opencontractserver.tasks.doc_tasks import convert_document_to_pdf
 
 User = get_user_model()
 
@@ -716,3 +722,68 @@ class AuthorityRelationshipInvariantTests(TestCase):
                 target_key="target-law:4",
                 source="unowned",
             )
+
+
+class AuthorityPngPipelineInvariantTests(TestCase):
+    """A PNG source reaches the converter instead of being OCR'd inline."""
+
+    def setUp(self) -> None:
+        PipelineSettings.clear_cache()
+        self.addCleanup(PipelineSettings.clear_cache)
+        self.user = User.objects.create_user(username="authority-png", password="x")
+        settings = PipelineSettings.get_instance(use_cache=False)
+        settings.default_file_converter = (
+            "opencontractserver.pipeline.file_converters."
+            "gotenberg_converter.GotenbergFileConverter"
+        )
+        settings.save()
+
+    def test_bootstrapped_png_is_converted_to_pdf(self):
+        png_bytes = b"\x89PNG\r\n\x1a\nscanned page"
+        record = AuthoritySourceRecord(
+            canonical_key="test-rule:png",
+            title="Scanned Rule",
+            source_url="https://example.gov/scans/42",
+            source_identifier="scan-42",
+            publisher="Example Authority",
+            jurisdiction="us-test",
+            authority_type="regulation",
+            instrument_type=InstrumentType.REGULATION,
+            issued_date=None,
+            effective_from=None,
+            effective_until=None,
+            status=SourceStatus.CURRENT,
+            authority_weight=AuthorityWeight.CONTROLLING,
+            parent_key=None,
+            version_label=None,
+            content=png_bytes,
+            mime_type="image/png",
+            corpus_slug="authority-png",
+            rights_status=RightsStatus.PUBLIC_DOMAIN,
+        )
+
+        result = bootstrap_authority_corpus(
+            creator_id=self.user.pk,
+            corpus_title="Authority PNG",
+            corpus_slug="authority-png",
+            sections=[record],
+            relationship_origin="test-provider",
+            relink=False,
+        )
+        document = Document.objects.get(pk=result["document_ids"][0])
+        self.assertEqual(document.file_type, "image/png")
+        self.assertTrue(document.pdf_file.name.endswith(".png"))
+        self.assertFalse(document.txt_extract_file)
+
+        with patch(
+            "doc_chipper.converters.gotenberg_converter.requests.post",
+            return_value=MagicMock(content=b"%PDF-1.4 converted"),
+        ):
+            outcome = convert_document_to_pdf.apply(
+                kwargs={"user_id": self.user.pk, "doc_id": document.pk}
+            ).get()
+
+        self.assertEqual(outcome["status"], "converted")
+        document.refresh_from_db()
+        self.assertEqual(document.file_type, "application/pdf")
+        self.assertEqual(document.original_file_type, "image/png")

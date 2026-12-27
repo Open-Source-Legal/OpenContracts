@@ -50,9 +50,6 @@ drf-extra-fields==3.7.0  # https://github.com/Hipo/drf-extra-fields
 pypdf>=7.4.2,<8  # https://github.com/py-pdf/pypdf
 plasmapdf==0.2.2  # https://github.com/Jsv4/plasmapdf
 pdf2image>=1.17.1
-# OCR for PNG authority sources (enrichment/authority_sources.py). Needs the
-# ``tesseract`` program: the local and production Dockerfiles install it.
-pytesseract==0.3.13  # https://github.com/madmaze/pytesseract
 openai>=3.74.1,<4  # https://github.com/openai/openai-python
 # Bumping pydantic-ai is a deliberate decision: this codebase relies on the
 # precedence rule that ``instructions=`` (not ``system_prompt=``) is the only
