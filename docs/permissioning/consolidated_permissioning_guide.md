@@ -229,7 +229,7 @@ grant (`annotations.py::can_use_label`).
 An export or fork takes along the labels that its rows carry. It adds the unused labels of
 the set for whoever may annotate in the corpus or read the set, and for anyone else those
 that they can read on their own. Unused labels behind an ethical wall stay out
-(`labels.py::offered_labels`).
+(`labels.py::offered_labels`). An `ANALYSES_ONLY` export adds no unused labels at all.
 
 Labels that are later added to or removed from the default set don't change the sets that
 started from it. A label itself is shared, so a new name or color shows everywhere.
