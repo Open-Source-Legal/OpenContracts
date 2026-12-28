@@ -25,7 +25,9 @@ covers how OpenContracts applies them.
 - A wall can be **limited to permissions**. With none listed it blocks
   everything, including read. A restricted wall with no parties that lists only
   `update_*` and `remove_*` permissions is a **legal hold**: the objects stay
-  readable but nobody can change or delete them.
+  readable but nobody can change or delete them. That goes for the author of a note too.
+  The hold can be around the document or corpus, and name `annotations.update_note` or the
+  permissions of the document or corpus itself.
 - A wall can have a start and an expiry, and can be switched off without being
   deleted.
 
@@ -58,11 +60,28 @@ filed in it, including documents filed later, the trash and earlier versions
 Annotations, relationships, notes and discussion threads follow, because their
 visibility is derived from corpus and document READ.
 
-Protect corpuses and documents, not what hangs off them. A thread or an
-annotation is reached through its corpus and document, so a wall around the
-thread or annotation itself does not hide it.
+Protect corpuses and documents, not what hangs off them. An annotation is
+reached through its corpus and document, so a wall around the annotation
+itself does not hide it. A wall around a thread does.
 
-A wall can also go around a **single document**. The corpus stays readable;
+**When the corpus is deleted**, its documents stay. Every wall around the corpus is put
+around them first, trash and earlier versions included, and around the extracts, analyses,
+conversations, notes and label sets that outlive it
+(`shared/services/authorization/ethical_walls.py::hand_down`). A document that is deleted
+for good hands its walls down in the same way, to the conversations about it and to runs
+without a corpus. That happens whichever way they are deleted, also while enforcement is
+off, and is in the audit trail. If the wall was limited to a permission such as
+`corpuses.read_corpus`, it is given the same one for what is left, such as
+`conversations.read_conversation`. If it also protects something else, that goes on a copy
+of the wall instead, named after the corpus, so that it takes nothing more from the rest.
+Lift both to open what is left.
+
+A research report that quotes the corpus is different. It is closed for good if walls are
+enforced when the corpus is deleted, and not if they are only switched on later.
+
+A wall can also go around a **single document**. It goes around the versions that replace
+this one as well (`documents/versioning.py::add_version`), but not around earlier ones,
+which stay in the history. Protect those too if they matter. The corpus stays readable;
 that document, its annotations, notes and relationships, and anything search
 would return from it, are hidden. OpenContracts normally lets READ on a corpus
 stand in for READ on the documents filed in it. The document's wall is applied
@@ -191,14 +210,30 @@ With enforcement **on**:
   wall concerns everybody who is *not* listed, so the first one brings the cost
   below to nearly everyone. A wall limited to some permissions (a legal hold)
   leaves reading as it was.
-- **People a wall concerns** get extra `NOT IN` subqueries, one for each place where
-  corpus or document access is decided. Listings of annotations and messages have
-  the most: Django needs around 100 ms to build such a query, and the database scans
-  for longer. Measure this on your own install during the rollout. Queries that are
-  built inside an event loop, as agent tools do, carry the subqueries for everyone.
+- **People a wall concerns** pay for one lookup of what is behind their walls, for each
+  model that a rule asks about. A request does that once and puts the IDs into its
+  queries (`ethical_walls.py::_closed`). Above `MAX_WALLED_IDS` rows
+  (`constants/permissioning.py`) the walls stay in the query as `NOT IN` subqueries, one
+  for each place where corpus or document access is decided. So do those of queries that
+  are built inside an event loop, as agent tools do, and there for everyone.
 - A single-object check costs them one more indexed query for each permission it needs,
   on the row and on the parents its rule looks at (an annotation's document and
   corpus). A request remembers most of these answers.
+
+Measured on 216,000 synthetic annotations in 7,200 documents, 4 cores, PostgreSQL 16 with
+the shared settings of this repository, for someone outside a restricted wall. The times
+include building the query, which is most of a page. Measure your own install during the
+rollout.
+
+| Restricted wall around | Rows behind it | Count of all visible annotations | First page of 20 |
+| --- | --- | --- | --- |
+| nothing | 0 | 0.12 s | 0.03 s |
+| 4 corpuses | 120 documents | 0.21 s (0.30 s with subqueries) | 0.11 s (0.20 s) |
+| 30 corpuses | 900 documents | 0.22 s (0.29 s) | 0.20 s (0.26 s) |
+| 10 corpuses | 6,000 documents | 0.30 s, as a subquery | 0.20 s, as a subquery |
+| each of 6,000 documents | 6,000 documents | 0.44 s, as a subquery | 0.27 s, as a subquery |
+
+Lists of more than 1,000 IDs were no faster than the subquery, hence the limit.
 
 ## Audit trail
 

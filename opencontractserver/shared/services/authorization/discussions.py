@@ -1,18 +1,24 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
 from opencontractserver.shared.user_can_mixin import is_deactivated
+from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .roles import site_admin
 
 # Lookups to the matter a conversation is about, from it and from its messages.
 _ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
-_MESSAGE_ABOUT = {kind: f"conversation__{path}" for kind, path in _ABOUT.items()}
+_MESSAGE_ABOUT = {
+    "conversation": "conversation",
+    **{kind: f"conversation__{path}" for kind, path in _ABOUT.items()},
+}
 
 
 def walled_off(user, conversation) -> bool:
-    """An ethical wall stands between ``user`` and what this is about."""
-    return ethical_walls.scope_walled(user, conversation, **_ABOUT)
+    """An ethical wall stands between ``user`` and this, or what it is about."""
+    return ethical_walls.walled(
+        user, conversation, P.READ
+    ) or ethical_walls.scope_walled(user, conversation, **_ABOUT)
 
 
 def can_moderate(conversation, user, action: str | None = None) -> bool:
@@ -92,8 +98,6 @@ def readers(conversation, user_ids):
     from django.contrib.auth import get_user_model
     from django.contrib.auth.models import AnonymousUser
 
-    from opencontractserver.types.enums import PermissionTypes as P
-
     users = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
     if conversation.user_can(AnonymousUser(), P.READ):
         # What a visitor may read every account may, unless a wall names it.
@@ -123,7 +127,8 @@ def conversations(rows, user):
     if getattr(user, "is_authenticated", False):
         allowed |= Q(conversation_type=Kind.CHAT) & direct
     # A conversation about a walled-off matter goes with it, own or not.
-    fence = ethical_walls.scope_fence(user, **_ABOUT)
+    fence = ethical_walls.fence(rows.model, user)
+    fence &= ethical_walls.scope_fence(user, **_ABOUT)
     return rows.filter(allowed, fence).order_by("-created")
 
 
@@ -142,7 +147,6 @@ def messages(rows, user):
     from django.db.models import Q
 
     from opencontractserver.conversations.models import Conversation
-    from opencontractserver.types.enums import PermissionTypes as P
 
     from .standard import grant_ids
 

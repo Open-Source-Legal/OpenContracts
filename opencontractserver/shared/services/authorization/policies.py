@@ -593,7 +593,7 @@ def load_for_checks(rows, user, actions):
         return
     model = type(rows[0])
     policy = policy_for(model)
-    if policy.grants:
+    if policy.grants or policy.own_rights:
         look_up_walls(user, rows, actions)
     if user.is_authenticated and takes_grants(model):
         load_permission_prefetches(rows, user)

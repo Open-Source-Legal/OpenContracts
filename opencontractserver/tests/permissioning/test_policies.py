@@ -552,7 +552,6 @@ class WallReachTests(PolicyCase):
     LEFT_OUT = {
         "agents.AgentConfiguration": "its rule asks the corpus",
         "annotations.Embedding": "numbers only",
-        "annotations.Note": "its rule asks for the wall",
         "conversations.ConversationVote": "a vote says nothing about the matter",
         "conversations.MessageVote": "a vote says nothing about the matter",
         "corpuses.Corpus": "the matter itself",

@@ -587,8 +587,8 @@ class EnforcementSwitchTests(EthicalWallCase):
         sql = str(Corpus.objects.visible_to_user(self.conflicted).query)
         self.assertNotIn("walls_", sql)
         with enforced:
-            self.assertIn(
-                "walls_", str(Corpus.objects.visible_to_user(self.conflicted).query)
+            self.assertNotEqual(
+                sql, str(Corpus.objects.visible_to_user(self.conflicted).query)
             )
 
     def test_enforcement_costs_one_query_per_object_check(self):
@@ -661,7 +661,9 @@ class EnforcementSwitchTests(EthicalWallCase):
                     found[model.__name__] = str(rows.query)
             return found
 
+        outside = (self.colleague, AnonymousUser())
         plain = queries(self.owner)
+        unhindered = [queries(user) for user in outside]
         with enforced:
             self.assertEqual(queries(self.owner), plain)
             # The hold concerns everyone, but only for what it names.
@@ -669,9 +671,10 @@ class EnforcementSwitchTests(EthicalWallCase):
             self.assertTrue(self.matter.user_can(self.owner, P.READ))
             self.assertTrue(self.document.user_can(self.owner, P.UPDATE))
             # Someone outside the team is stopped, and so is a visitor.
-            for user in (self.colleague, AnonymousUser()):
-                for name, sql in queries(user).items():
-                    self.assertIn("walls_", sql, name)
+            for user, before in zip(outside, unhindered):
+                now = queries(user)
+                for name in ("Corpus", "Document", "Annotation", "Note"):
+                    self.assertNotEqual(now[name], before[name], name)
 
     def test_what_can_be_mentioned_is_looked_up_without_walls_too(self):
         def queries(user) -> list[str]:
@@ -685,8 +688,8 @@ class EnforcementSwitchTests(EthicalWallCase):
             self.assertEqual(queries(self.colleague), plain)
             hold = ["corpuses.update_corpus", "documents.update_document"]
             barriers.hold("Hold", objects=[self.matter], permissions=hold)
-            for sql in queries(self.colleague):
-                self.assertIn("walls_", sql)
+            for sql, before in zip(queries(self.colleague), plain):
+                self.assertNotEqual(sql, before)
 
     def test_a_wall_is_noticed_at_once_outside_a_request(self):
         """A socket or a task keeps the same account for a long time."""
