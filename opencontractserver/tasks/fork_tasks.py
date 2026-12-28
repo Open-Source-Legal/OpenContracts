@@ -57,6 +57,7 @@ User = get_user_model()
 @celery_app.task(
     autoretry_for=(Exception,),
     retry_backoff=FORK_WALLS_RETRY_SECONDS,
+    retry_jitter=False,
     max_retries=FORK_WALLS_MAX_RETRIES,
 )
 def copy_fork_walls(copies: dict[str, dict[Any, Any]]) -> None:
@@ -428,6 +429,7 @@ def fork_corpus(
             copy_fork_walls(copied)
         except Exception:
             # The fork is complete. Marked as failed, it would be made a second time.
+            # It is only if the task cannot be queued: then nobody looks for them again.
             logger.exception(
                 "fork_corpus(shell=%s): will look for new walls around corpus %s again",
                 new_corpus_id,

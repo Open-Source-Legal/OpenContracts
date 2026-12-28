@@ -252,14 +252,15 @@ class Exported:
 
 
 def document_refs(
-    documents: Iterable[Document], names: Mapping[int, str]
+    filed: Iterable[Document], names: Mapping[int, str]
 ) -> dict[int, str]:
     """How an archive names each of its documents, by their IDs.
 
     ``names`` has the names of their files in the archive, which are unique. The hash is
-    stable across systems, but two of ``documents`` can have the same.
+    stable across systems, but two of them can have the same. ``filed`` has the document
+    of each path: to an import, a hash with two paths is one of two documents.
     """
-    documents = list(documents)
+    documents = list(filed)
     hashes = Counter(document.pdf_file_hash for document in documents)
     return {
         document.pk: (

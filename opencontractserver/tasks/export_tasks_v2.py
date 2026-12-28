@@ -244,7 +244,8 @@ def build_corpus_v2_zip(
         "document"
     )
 
-    documents = [dp.document for dp in active_doc_paths]
+    filed = [dp.document for dp in active_doc_paths]
+    documents = list(dict.fromkeys(filed))  # One can have two paths.
 
     # Read the spool threshold at call time so ``@override_settings`` in
     # tests (and any runtime settings change) actually takes effect.
@@ -314,7 +315,7 @@ def build_corpus_v2_zip(
         annotated_docs[doc_filename] = doc_export_data
         exported.documents[doc.pk] = doc_filename
 
-    refs = document_refs(documents, exported.documents)
+    refs = document_refs(filed, exported.documents)
 
     source_document_collisions = set(publisher_source_sidecars).intersection(
         annotated_docs

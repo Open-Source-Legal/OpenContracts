@@ -97,6 +97,11 @@ def can_use_resource(user, resource, corpus_id, *, global_action=False):
     return resource.user_can(user, P.READ)
 
 
+def applies_to(action, corpus_id):
+    """Whether ``action`` works on this corpus: its own, or any if it is for all."""
+    return action.run_on_all_corpuses or action.corpus_id == corpus_id
+
+
 def configuration_allowed(action):
     """Automation is delegated by the installer, even when another user triggers it."""
     owner = action.creator
@@ -346,7 +351,7 @@ def claim_agent_job(
             )
         else:
             allowed = (
-                (target.pk == action.corpus_id or action.run_on_all_corpuses)
+                applies_to(action, target.pk)
                 and (execution is None or execution.trigger == action.trigger)
                 and configuration_allowed(action)
             )

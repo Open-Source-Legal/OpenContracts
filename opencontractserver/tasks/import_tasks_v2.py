@@ -540,6 +540,10 @@ def _describe(corpus: Corpus, description: str | None) -> None:
         )
 
 
+def _is_live(path_data: Mapping[str, Any]) -> bool:
+    return path_data.get("is_current", True) and not path_data.get("is_deleted", False)
+
+
 def _is_article(doc_data: Mapping[str, Any]) -> bool:
     return (
         doc_data.get("title") == CAML_ARTICLE_TITLE
@@ -1313,6 +1317,19 @@ def _import_corpus(
         # import side, so callers (DocumentPath reconstruction, metadata
         # schema, conversations) only need this one map.
         doc_hash_to_corpus_doc: dict[str, Document] = {}
+        article: Document | None = None
+        # Somebody can file the article of another corpus as an ordinary document.
+        one_article = sum(map(_is_article, data_json["annotated_docs"].values())) == 1
+        # How many documents have a reference as their hash or as the name of their file,
+        # also of those that are not imported.
+        meant = Counter(
+            ref
+            for name, doc_data in data_json["annotated_docs"].items()
+            for ref in {name, doc_data.get("pdf_file_hash")}
+        )
+        # A hash with two paths: an older archive lost a document that shared its file.
+        paths = cast("dict[str, Any]", data_json).get("document_paths") or []
+        filed = Counter(path.get("document_ref") for path in paths if _is_live(path))
         # Strict filename -> corpus_doc map (no hash keys mixed in).  Used
         # by CAML README rewriting where mixing in hash keys would risk a
         # filename / hash string collision silently mapping to the wrong doc.
@@ -1350,6 +1367,8 @@ def _import_corpus(
             )
 
             if corpus_doc:
+                if one_article and _is_article(doc_data):
+                    article = corpus_doc
                 imported_corpus_docs.append(corpus_doc)
                 if identity_target_path is not None:
                     preserve_path_doc_ids.add(corpus_doc.pk)
@@ -1357,7 +1376,11 @@ def _import_corpus(
                 # Build hash mapping for DocumentPath reconstruction
                 # by the hash in the archive. The export of a PDF changes its bytes,
                 # so one that is parsed again has another hash now.
-                doc_hash = doc_data.get("pdf_file_hash", corpus_doc.pdf_file_hash)
+                doc_hash = doc_data.get("pdf_file_hash")
+                if "pdf_file_hash" not in doc_data:
+                    doc_hash = corpus_doc.pdf_file_hash
+                    if doc_hash != doc_filename:  # It is counted already.
+                        meant[doc_hash] += 1
                 if doc_hash:
                     doc_hash_to_corpus_doc[doc_hash] = corpus_doc
                 # Also map by filename, for one without a hash of its own. See
@@ -1367,13 +1390,17 @@ def _import_corpus(
 
         # Older archives name a document by its hash also if another one has the same.
         # What is about it does not go to one that only may be the right one.
-        hashes = Counter(
-            doc_data.get("pdf_file_hash")
-            for doc_data in data_json["annotated_docs"].values()
-        )
         doc_by_ref: dict[str, Document | None] = {
             **doc_hash_to_corpus_doc,
-            **{each: None for each, number in hashes.items() if each and number > 1},
+            **{
+                each: None
+                for each in meant.keys() | filed.keys()
+                if each
+                and (
+                    meant[each] > 1
+                    or (filed[each] > 1 and each not in data_json["annotated_docs"])
+                )
+            },
         }
 
         # An authority pack adds columns to the metadata schema. Before the archive's
@@ -1455,11 +1482,12 @@ def _import_corpus(
                 _reconstruct_document_paths(
                     document_paths_data,
                     corpus_obj,
-                    doc_hash_to_corpus_doc,
+                    doc_by_ref,
                     folders_data,
                     folder_export_id_to_obj,
                     source_name_map,
                     preserve_path_doc_ids=preserve_path_doc_ids,
+                    article=article,
                 )
 
             # Import relationships (corpus-level, non-structural).
@@ -1509,6 +1537,16 @@ def _import_corpus(
             # Import conversations (if present)
             if "conversations" in v2_data:
                 conversations = v2_data.get("conversations", [])
+                documents = v2_data["annotated_docs"].values()
+                if any("pdf_file_hash" not in each for each in documents):
+                    # A hash that a thread names can be that of any of them.
+                    named = [
+                        each.get("chat_with_document_hash") for each in conversations
+                    ]
+                    doc_by_ref = {
+                        **{each: None for each in named if each},
+                        **doc_by_ref,
+                    }
                 messages = v2_data.get("messages", [])
                 votes = v2_data.get("message_votes", [])
                 import_conversations(
@@ -1769,11 +1807,12 @@ def _build_folder_path_lookup(
 def _reconstruct_document_paths(
     document_paths_data: list[DocumentPathExport],
     corpus_obj: Corpus,
-    doc_hash_to_corpus_doc: dict[str, Document],
+    doc_hash_to_corpus_doc: Mapping[str, Document | None],
     folders_data: list[CorpusFolderExport],
     folder_export_id_to_obj: dict[str, CorpusFolder],
     source_name_map: dict[str, IngestionSource] | None = None,
     preserve_path_doc_ids: set[int] | None = None,
+    article: Document | None = None,
 ) -> None:
     """
     Update DocumentPaths created by corpus.add_document() to match the exported
@@ -1786,8 +1825,8 @@ def _reconstruct_document_paths(
     Args:
         document_paths_data: List of exported DocumentPath dicts.
         corpus_obj: The target corpus.
-        doc_hash_to_corpus_doc: Mapping of document_ref (hash or old ID) to
-            the imported corpus-isolated Document.
+        doc_hash_to_corpus_doc: Mapping of document_ref (hash or name of the file) to the
+            imported corpus-isolated Document. ``None`` stands for several.
         folders_data: Folder dicts from the export — used to learn whichever
             path convention the exporter used so ``document_paths.folder_path``
             resolves regardless of canonical vs. third-party formatting.
@@ -1798,6 +1837,8 @@ def _reconstruct_document_paths(
         preserve_path_doc_ids: Documents matched to an existing target path by
             canonical identity. Their path, folder, and version come from the
             target version tree; only lineage fields are restored from export.
+        article: The article of the archive, if it is imported and there is only one. It
+            has its path even if its reference stands for several documents.
     """
     from opencontractserver.documents.models import DocumentPath
 
@@ -1811,17 +1852,20 @@ def _reconstruct_document_paths(
     live_paths = DocumentPath.objects.live(corpus=corpus_obj)
     path_by_doc_id = {
         p.document_id: p
-        for p in live_paths.filter(document__in=doc_hash_to_corpus_doc.values())
+        for p in live_paths.filter(
+            document__in=filter(None, doc_hash_to_corpus_doc.values())
+        )
     }
     taken_paths = set(live_paths.values_list("path", flat=True))
 
     for path_data in document_paths_data:
-        # Only reconstruct current, non-deleted paths
-        if not path_data.get("is_current", True) or path_data.get("is_deleted", False):
+        if not _is_live(path_data):
             continue
 
         doc_ref = path_data.get("document_ref")
         corpus_doc = doc_hash_to_corpus_doc.get(doc_ref)
+        if corpus_doc is None and path_data.get("path") == CAML_ARTICLE_TITLE:
+            corpus_doc = article
         if not corpus_doc:
             logger.debug(
                 "DocumentPath reconstruction: no matching doc for ref %s", doc_ref
