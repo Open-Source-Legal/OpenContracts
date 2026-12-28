@@ -10,21 +10,39 @@ from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import TestCase
 
+from opencontractserver.constants.document_processing import CAML_ARTICLE_TITLE
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
+from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.corpuses.services.description_cache import (
+    refresh_description_cache_for_corpus,
+)
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.extracts.models import Column, Datacell, Fieldset
+from opencontractserver.extracts.services import MetadataService
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2_from_bytes
 from opencontractserver.tests._corpus_fixture import _MINIMAL_PDF_BYTES
 
 
 class OlderArchiveTests(TestCase):
-    """The corpus has two documents, each in a folder and with a public thread."""
+    """Each document of the corpus has a folder, a public thread and a metadata value."""
 
     def setUp(self):
         self.user = get_user_model().objects.create_user("owner", is_usage_capped=False)
         self.source = Corpus.objects.create(title="Source", creator=self.user)
-        for number, title in enumerate(("Lease", "Offer")):
+        self.column = Column.objects.create(
+            name="Kind",
+            fieldset=Fieldset.objects.create(
+                name="Kinds", corpus=self.source, creator=self.user
+            ),
+            output_type="str",
+            data_type="STRING",
+            is_manual_entry=True,
+            creator=self.user,
+        )
+        self.documents = {}
+        for number, title in enumerate(("Lease", "Offer", "Will")):
             original = Document.objects.create(
                 title=title, creator=self.user, pdf_file_hash=str(number) * 64
             )
@@ -35,6 +53,8 @@ class OlderArchiveTests(TestCase):
             document, _, _ = self.source.add_document(
                 document=original, user=self.user, folder=folder
             )
+            self.documents[title] = document
+            MetadataService.set_value(self.user, document, self.column, title)
             Conversation.objects.create(
                 title=f"About {title}",
                 creator=self.user,
@@ -44,7 +64,9 @@ class OlderArchiveTests(TestCase):
                 chat_with_document=document,
             )
 
-    def import_with(self, edit: Callable[[dict[str, Any]], None]) -> Corpus:
+    def import_with(
+        self, edit: Callable[[dict[str, Any]], None], target: Corpus | None = None
+    ) -> Corpus:
         """Import an archive of the corpus after ``edit`` has changed its data."""
         changed = io.BytesIO()
         with (
@@ -62,7 +84,9 @@ class OlderArchiveTests(TestCase):
                     content = json.dumps(data).encode()
                 after.writestr(name, content)
         changed.seek(0)
-        pk = import_corpus_v2_from_bytes(changed, self.user.pk, None)
+        pk = import_corpus_v2_from_bytes(
+            changed, self.user.pk, target.pk if target else None
+        )
         return Corpus.objects.get(pk=pk)
 
     def threads(self, corpus: Corpus) -> dict[str, tuple[Any, ...]]:
@@ -83,16 +107,57 @@ class OlderArchiveTests(TestCase):
         paths = DocumentPath.objects.live(corpus=corpus)
         return dict(paths.values_list("document__title", "folder__name"))
 
-    def test_an_archive_as_it_is_made_now(self):
-        corpus = self.import_with(lambda data: None)
-        titles = ("Lease", "Offer")
+    def values(self, corpus: Corpus) -> dict[str, Any]:
+        """The metadata value of each document that has one."""
+        cells = Datacell.objects.filter(document__path_records__corpus=corpus)
+        return {
+            title: data["value"]
+            for title, data in cells.values_list("document__title", "data")
+        }
+
+    def write_article(self, corpus: Corpus):
+        assert CorpusService.update_description(self.user, corpus, "# About").ok
+        refresh_description_cache_for_corpus(corpus.pk)
+
+    @staticmethod
+    def give_hash(data: dict[str, Any], *titles: str):
+        """Name these documents by the same hash everywhere, as older archives do."""
+        shared = "a" * 64
+        names = {
+            data["annotated_docs"][name]["pdf_file_hash"] or name: name
+            for name in data["annotated_docs"]
+            if data["annotated_docs"][name]["title"] in titles
+        }
+        for ref, name in names.items():
+            data["annotated_docs"][name]["pdf_file_hash"] = shared
+            for rows, key in (
+                (data["document_paths"], "document_ref"),
+                (data["conversations"], "chat_with_document_hash"),
+                (data["metadata_schema"]["datacells"], "document_ref"),
+            ):
+                for row in rows:
+                    if row[key] in (ref, name):
+                        row[key] = shared
+
+    def assert_unclear(self, corpus: Corpus, *titles: str):
+        """What is about these is on no document. The rest is where it belongs."""
+        clear = {"Lease", "Offer", "Will"} - {*titles}
+        about: dict[str, tuple[Any, ...]] = {
+            title: (corpus.title, title, True) for title in clear
+        }
+        about.update({title: (None, None, False) for title in titles})
         self.assertEqual(
             self.threads(corpus),
-            {f"About {title}": ("Source", title, True) for title in titles},
+            {f"About {title}": expected for title, expected in about.items()},
         )
-        self.assertEqual(
-            self.folders(corpus), {title: f"Folder of {title}" for title in titles}
-        )
+        self.assertEqual(self.values(corpus), {title: title for title in clear})
+        folders = self.folders(corpus)
+        for title in {"Lease", "Offer", "Will"} & folders.keys():
+            folder = f"Folder of {title}" if title in clear else None
+            self.assertEqual(folders[title], folder)
+
+    def test_an_archive_as_it_is_made_now(self):
+        self.assert_unclear(self.import_with(lambda data: None))
 
     def test_documents_without_the_hash_that_their_threads_name(self):
         """The threads are kept, but for nobody else than the importer."""
@@ -102,25 +167,65 @@ class OlderArchiveTests(TestCase):
                 del document["pdf_file_hash"]
 
         corpus = self.import_with(drop_hashes)
-        private = (None, None, False)
-        self.assertEqual(
-            self.threads(corpus), {"About Lease": private, "About Offer": private}
-        )
+        self.assertEqual(set(self.threads(corpus).values()), {(None, None, False)})
 
     def test_two_documents_with_the_same_hash(self):
-        """Neither gets the thread or the folder of the other one."""
+        """Neither gets the thread, the value or the folder of the other one."""
+        corpus = self.import_with(lambda data: self.give_hash(data, "Lease", "Offer"))
+        self.assert_unclear(corpus, "Lease", "Offer")
 
-        def same_hash(data):
-            for document in data["annotated_docs"].values():
-                document["pdf_file_hash"] = "a" * 64
-            for path in data["document_paths"]:
-                path["document_ref"] = "a" * 64
-            for thread in data["conversations"]:
-                thread["chat_with_document_hash"] = "a" * 64
+    def test_one_of_two_documents_that_shared_their_file(self):
+        """The archive lost the other one, but still says where it was."""
 
-        corpus = self.import_with(same_hash)
-        private = (None, None, False)
-        self.assertEqual(
-            self.threads(corpus), {"About Lease": private, "About Offer": private}
+        def lose_one(data):
+            self.give_hash(data, "Lease", "Offer")
+            documents = data["annotated_docs"]
+            for name in [n for n in documents if documents[n]["title"] == "Lease"]:
+                del documents[name]
+
+        corpus = self.import_with(lose_one)
+        self.assert_unclear(corpus, "Lease", "Offer")
+        self.assertEqual(set(self.folders(corpus)), {"Offer", "Will"})
+
+    def test_an_article_with_the_hash_of_a_document(self):
+        """Its path tells it apart, so the corpus keeps its description."""
+        self.write_article(self.source)
+        corpus = self.import_with(
+            lambda data: self.give_hash(data, "Lease", CAML_ARTICLE_TITLE)
         )
-        self.assertEqual(self.folders(corpus), {"Lease": None, "Offer": None})
+        self.assert_unclear(corpus, "Lease")
+        paths = DocumentPath.objects.live(corpus=corpus, path=CAML_ARTICLE_TITLE)
+        self.assertEqual(paths.get().document.title, CAML_ARTICLE_TITLE)
+        refresh_description_cache_for_corpus(corpus.pk)
+        corpus.refresh_from_db()
+        self.assertEqual(corpus.description, "About")
+
+    def test_a_document_with_the_hash_of_an_article_that_is_left_out(self):
+        """The corpus keeps its own article, but the thread can be about the other one."""
+        target = Corpus.objects.create(title="Target", creator=self.user)
+        for corpus in (self.source, target):
+            self.write_article(corpus)
+        self.import_with(
+            lambda data: self.give_hash(data, "Lease", CAML_ARTICLE_TITLE), target
+        )
+        self.assert_unclear(target, "Lease")
+
+    def test_a_document_with_two_paths(self):
+        """It is one document in the archive, and what is about it stays with it."""
+        DocumentPath.objects.create(
+            document=self.documents["Lease"],
+            corpus=self.source,
+            path="/documents/Second",
+            version_number=1,
+            is_current=True,
+            is_deleted=False,
+            creator=self.user,
+        )
+        corpus = self.import_with(lambda data: None)
+        self.assertEqual(DocumentPath.objects.live(corpus=corpus).count(), 3)
+        about = {title: ("Source", title, True) for title in self.documents}
+        self.assertEqual(
+            self.threads(corpus),
+            {f"About {title}": expected for title, expected in about.items()},
+        )
+        self.assertEqual(self.values(corpus), {title: title for title in about})

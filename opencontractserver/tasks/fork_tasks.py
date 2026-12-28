@@ -429,21 +429,13 @@ def fork_corpus(
             copy_fork_walls(copied)
         except Exception:
             # The fork is complete. Marked as failed, it would be made a second time.
+            # It is only if the task cannot be queued: then nobody looks for them again.
             logger.exception(
                 "fork_corpus(shell=%s): will look for new walls around corpus %s again",
                 new_corpus_id,
                 source_pk,
             )
-            try:
-                copy_fork_walls.apply_async(
-                    [copied], countdown=FORK_WALLS_RETRY_SECONDS
-                )
-            except Exception:
-                logger.exception(
-                    "fork_corpus(shell=%s): compare its walls with those of corpus %s",
-                    new_corpus_id,
-                    source_pk,
-                )
+            copy_fork_walls.apply_async([copied], countdown=FORK_WALLS_RETRY_SECONDS)
 
         logger.info("fork_corpus succeeded for shell %s", new_corpus_id)
         return new_corpus.id

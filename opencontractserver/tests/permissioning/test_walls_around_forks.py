@@ -254,17 +254,16 @@ class WallsAroundForksTests(EthicalWallCase):
         self.assert_reach(self.conflicted, fork, False)
 
     def test_new_walls_can_neither_be_copied_nor_left_to_a_task(self):
-        """The database and the broker are gone, but the fork is there and complete."""
-        barriers.screen("Acme", parties=[self.conflicted], objects=[self.matter])
+        """Nobody would look for them again, so the fork does not pass for complete."""
+        shell = CorpusService.create_fork(self.colleague, self.matter)
+        args = [str(shell.pk), [], "", [], [], [], str(self.colleague.pk)]
         with (
             patch.object(copy_fork_walls, "run", side_effect=[None, OperationalError]),
             patch.object(copy_fork_walls, "apply_async", side_effect=ConnectionError),
-            self.assertLogs("opencontractserver.tasks.fork_tasks", "ERROR") as logs,
         ):
-            fork = self.fork()
-        self.assertEqual(len(logs.records), 2)
-        self.assertFalse(fork.error)
-        self.assertEqual(self.listed(self.stranger, fork), {"[FORK] Complaint"})
+            self.assertIsNone(fork_corpus.apply(args=args).get())
+        shell.refresh_from_db()
+        self.assertTrue(shell.error)
 
     def test_a_document_of_the_same_publication_is_added_meanwhile(self):
         """The fork has a copy of its own, and says nothing about the source on this."""
