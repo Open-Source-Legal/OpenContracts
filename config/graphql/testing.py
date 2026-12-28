@@ -13,7 +13,7 @@ from typing import Any
 
 from django.test import TestCase
 
-from opencontractserver.shared.request_memo import answering
+from opencontractserver.shared.request_memo import answering, forget_memos
 
 
 class Client:
@@ -41,6 +41,8 @@ class Client:
         if ctx is None:
             ctx = self.context_value
         with answering(ctx):  # ``CurrentRequestMiddleware`` does this over HTTP.
+            # Each call is a request of its own, whoever reuses the context.
+            forget_memos()
             result = self.schema.execute_sync(
                 query,
                 variable_values=variables if variables is not None else variable_values,

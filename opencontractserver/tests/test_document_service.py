@@ -32,7 +32,6 @@ from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.tests.fixtures import SAMPLE_PDF_FILE_ONE_PATH
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
 
@@ -90,12 +89,6 @@ class TestServiceSplit_DocumentServiceSurface(TestCase):
     def test_document_service_exposes_validate_file_type(self):
         self.assertTrue(hasattr(DocumentService, "validate_file_type"))
 
-    def test_document_service_exposes_get_document_by_id(self):
-        self.assertTrue(hasattr(DocumentService, "get_document_by_id"))
-
-    def test_document_service_exposes_set_document_permissions(self):
-        self.assertTrue(hasattr(DocumentService, "set_document_permissions"))
-
 
 class TestServiceSplit_CorpusServicesSurface(TestCase):
     """
@@ -110,8 +103,6 @@ class TestServiceSplit_CorpusServicesSurface(TestCase):
         for name in (
             "get_corpus_documents",
             "get_corpus_document_by_slug",
-            "get_corpus_document_by_id",
-            "is_document_in_corpus",
         ):
             self.assertTrue(
                 hasattr(CorpusDocumentService, name),
@@ -130,7 +121,6 @@ class TestServiceSplit_CorpusServicesSurface(TestCase):
             (
                 CorpusDocumentService,
                 (
-                    "upload_document_to_corpus",
                     "add_document_to_corpus",
                     "remove_document_from_corpus",
                 ),
@@ -397,130 +387,3 @@ class TestDocumentService_CreateDocument(TestCase):
         )
         self.assertIsNotNone(doc2)
         self.assertEqual(err2, "")
-
-
-class TestDocumentService_GetDocumentById_IDORSafety(TestCase):
-    """
-    SCENARIO: ``get_document_by_id`` IDOR semantics.
-
-    BUSINESS RULE: Three accept paths (owner / public / explicit READ
-    grant) and two deny paths (no access / nonexistent) must all return
-    indistinguishable shape (``None`` for both denies) so an attacker
-    can't probe document existence via error timing.
-    """
-
-    def setUp(self):
-        self.owner = User.objects.create_user(
-            username="owner", email="o@test.com", password="test"
-        )
-        self.outsider = User.objects.create_user(
-            username="outsider", email="x@test.com", password="test"
-        )
-        self.grantee = User.objects.create_user(
-            username="grantee", email="g@test.com", password="test"
-        )
-        self.private_doc = Document.objects.create(
-            creator=self.owner, title="private", description="", custom_meta={}
-        )
-        self.public_doc = Document.objects.create(
-            creator=self.owner,
-            title="public",
-            description="",
-            custom_meta={},
-            is_public=True,
-        )
-        set_permissions_for_obj_to_user(
-            self.grantee, self.private_doc, [PermissionTypes.READ]
-        )
-
-    def test_owner_sees_their_private_document(self):
-        got = DocumentService.get_document_by_id(self.owner, self.private_doc.id)
-        self.assertEqual(got, self.private_doc)
-
-    def test_anyone_sees_public_document(self):
-        got = DocumentService.get_document_by_id(self.outsider, self.public_doc.id)
-        self.assertEqual(got, self.public_doc)
-
-    def test_explicit_read_grantee_sees_private_document(self):
-        got = DocumentService.get_document_by_id(self.grantee, self.private_doc.id)
-        self.assertEqual(got, self.private_doc)
-
-    def test_outsider_cannot_see_private_document(self):
-        self.assertIsNone(
-            DocumentService.get_document_by_id(self.outsider, self.private_doc.id)
-        )
-
-    def test_nonexistent_id_returns_none_same_as_no_access(self):
-        # Indistinguishable from the outsider case above — IDOR-safe.
-        self.assertIsNone(DocumentService.get_document_by_id(self.outsider, 999_999))
-
-
-class TestDocumentService_SetDocumentPermissions(TestCase):
-    """
-    SCENARIO: ``set_document_permissions`` authorization + side effects.
-
-    BUSINESS RULE: Only the document creator or a user holding the
-    ``PERMISSION`` codename may grant permissions to a third party.
-    Anyone else gets ``(False, "Permission denied: ...")``. Unhandled
-    exceptions in the grant call are caught and returned as
-    ``(False, "Error setting permissions: ...")`` so resolvers don't
-    crash on guardian misconfiguration.
-    """
-
-    def setUp(self):
-        self.owner = User.objects.create_user(
-            username="owner", email="o@test.com", password="test"
-        )
-        self.deputy = User.objects.create_user(
-            username="deputy", email="d@test.com", password="test"
-        )
-        self.target = User.objects.create_user(
-            username="target", email="t@test.com", password="test"
-        )
-        self.stranger = User.objects.create_user(
-            username="stranger", email="s@test.com", password="test"
-        )
-        self.doc = Document.objects.create(
-            creator=self.owner, title="doc", description="", custom_meta={}
-        )
-        # Give deputy the PERMISSION codename — they should be able to
-        # grant READ to target even though they aren't the creator.
-        set_permissions_for_obj_to_user(
-            self.deputy, self.doc, [PermissionTypes.READ, PermissionTypes.PERMISSION]
-        )
-
-    def test_owner_can_grant_read_to_target(self):
-        ok, err = DocumentService.set_document_permissions(
-            self.owner, self.doc, self.target, [PermissionTypes.READ]
-        )
-        self.assertTrue(ok, f"unexpected failure: {err}")
-        self.assertEqual(err, "")
-        self.assertTrue(self.doc.user_can(self.target, PermissionTypes.READ))
-
-    def test_permission_codename_holder_can_grant(self):
-        ok, err = DocumentService.set_document_permissions(
-            self.deputy, self.doc, self.target, [PermissionTypes.READ]
-        )
-        self.assertTrue(ok, f"unexpected failure: {err}")
-        self.assertEqual(err, "")
-
-    def test_stranger_is_denied_with_explicit_message(self):
-        ok, err = DocumentService.set_document_permissions(
-            self.stranger, self.doc, self.target, [PermissionTypes.READ]
-        )
-        self.assertFalse(ok)
-        self.assertIn("Permission denied", err)
-
-    def test_grant_call_exception_is_caught_and_returned(self):
-        # Simulate a guardian-side blow-up during assign_perm to exercise
-        # the ``except Exception`` branch — the service must return a
-        # generic message rather than crash up the stack.
-        with patch(
-            "opencontractserver.documents.document_service.set_permissions_for_obj_to_user",
-            side_effect=RuntimeError("guardian misconfigured"),
-        ):
-            ok, err = DocumentService.set_document_permissions(
-                self.owner, self.doc, self.target, [PermissionTypes.READ]
-            )
-        self.assertFalse(ok)
-        self.assertIn("Error setting permissions", err)

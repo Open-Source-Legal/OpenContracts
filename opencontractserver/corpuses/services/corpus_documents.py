@@ -62,7 +62,7 @@ class CorpusDocumentService(BaseService):
         Used as a low-level post-condition inside service methods that
         have already enforced READ. The leading underscore marks the
         method as service-internal — new resolvers should reach for
-        ``get_corpus_document_by_id`` (which gates corpus READ for you)
+        ``get_corpus_documents`` (which gates corpus READ for you)
         instead.
 
         Args:
@@ -268,71 +268,6 @@ class CorpusDocumentService(BaseService):
         ).get(slug=slug)
 
     @classmethod
-    def get_corpus_document_by_id(
-        cls,
-        user: UserOrAnonymous,
-        corpus: Corpus,
-        document_id: int,
-        include_deleted: bool = False,
-    ) -> Document:
-        """
-        Single corpus-scoped document lookup by primary key.
-
-        Args:
-            user: Requesting user
-            corpus: Corpus to look up in
-            document_id: Document primary key
-            include_deleted: Whether to consider soft-deleted documents
-
-        Returns:
-            The matching Document.
-
-        Raises:
-            Document.DoesNotExist: If the document is not in the corpus,
-                the user lacks corpus READ, or no document matches. The
-                same exception fires for all three cases — IDOR-safe.
-        """
-        return cls.get_corpus_documents(
-            user=user,
-            corpus=corpus,
-            include_deleted=include_deleted,
-        ).get(pk=document_id)
-
-    @classmethod
-    def is_document_in_corpus(
-        cls,
-        user: UserOrAnonymous,
-        corpus: Corpus,
-        document_id: int,
-        include_deleted: bool = False,
-    ) -> bool:
-        """
-        Corpus-membership check that also enforces corpus READ.
-
-        Returns ``False`` when the user lacks READ — no information leak
-        about whether the document exists.
-
-        Args:
-            user: Requesting user
-            corpus: Corpus to check membership in
-            document_id: Document primary key
-            include_deleted: Whether to consider soft-deleted documents
-
-        Returns:
-            True if the document is in the corpus and the user has READ;
-            False otherwise.
-        """
-        return (
-            cls.get_corpus_documents(
-                user=user,
-                corpus=corpus,
-                include_deleted=include_deleted,
-            )
-            .filter(pk=document_id)
-            .exists()
-        )
-
-    @classmethod
     def get_corpus_caml_articles(
         cls,
         user: UserOrAnonymous,
@@ -374,99 +309,6 @@ class CorpusDocumentService(BaseService):
         return cls.get_corpus_documents(user, corpus, include_caml=True).filter(
             title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE
         )
-
-    @classmethod
-    def upload_document_to_corpus(
-        cls,
-        user: User,
-        corpus: Corpus,
-        file_bytes: bytes,
-        filename: str,
-        title: str,
-        description: str = "",
-        folder: CorpusFolder | None = None,
-        custom_meta: dict | None = None,
-        is_public: bool = False,
-        slug: str | None = None,
-    ) -> tuple[Document | None, str, str]:
-        """
-        Upload a document to a corpus.
-
-        This method ensures consistent versioning behavior by:
-        1. First creating a standalone document in the system
-        2. Then adding that document to the corpus (creating a corpus-isolated copy)
-
-        This approach ensures documents have identical versioning behavior regardless
-        of whether they were uploaded directly to a corpus or added later.
-
-        Args:
-            user: Uploading user
-            corpus: Target corpus
-            file_bytes: Raw file bytes
-            filename: Original filename
-            title: Document title
-            description: Document description
-            folder: Optional folder to place document in
-            custom_meta: Optional custom metadata dict
-            is_public: Whether document should be public
-            slug: Optional URL slug
-
-        Returns:
-            (corpus_document, status, error_message) where:
-            - corpus_document: The corpus-isolated document
-            - status: 'added' or 'already_exists'
-            - error_message: Empty if successful
-
-        Permissions:
-            Requires corpus UPDATE permission
-        """
-        from opencontractserver.documents.document_service import DocumentService
-
-        # Check corpus write permission first
-        if not access.can_change_contents(user, corpus):
-            return (
-                None,
-                "",
-                "Permission denied: You do not have write access to this corpus",
-            )
-
-        # Step 1: Create standalone document first
-        standalone_doc, create_error = DocumentService.create_document(
-            user=user,
-            file_bytes=file_bytes,
-            filename=filename,
-            title=title,
-            description=description,
-            custom_meta=custom_meta,
-            is_public=is_public,
-            slug=slug,
-        )
-
-        if not standalone_doc:
-            return None, "", create_error
-
-        # Step 2: Add to corpus (creates isolated copy with proper versioning)
-        corpus_doc, status, add_error = cls.add_document_to_corpus(
-            user=user,
-            document=standalone_doc,
-            corpus=corpus,
-            folder=folder,
-        )
-
-        if not corpus_doc:
-            # If adding to corpus failed, we still have the standalone doc
-            logger.warning(
-                f"Document {standalone_doc.id} created but failed to add to corpus: {add_error}"
-            )
-            return None, "", add_error
-
-        logger.info(
-            f"Uploaded document to corpus {corpus.id} "
-            f"(standalone={standalone_doc.id}, corpus_doc={corpus_doc.id}, "
-            f"status={status}, folder={folder.id if folder else None}) by user {user.id}"
-        )
-
-        return corpus_doc, status, ""
 
     @classmethod
     def add_document_to_corpus(

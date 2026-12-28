@@ -285,13 +285,6 @@ class TestCorpusDocumentServiceStandalone(TestCase):
         docs = CorpusDocumentService.get_corpus_documents(self.owner, self.corpus)
         self.assertIn(self.document.id, {d.id for d in docs})
 
-    def test_is_document_in_corpus_directly(self):
-        self.assertTrue(
-            CorpusDocumentService.is_document_in_corpus(
-                self.owner, self.corpus, self.document.id
-            )
-        )
-
     def test_membership_helper_directly(self):
         self.assertTrue(
             CorpusDocumentService._check_document_in_corpus(self.document, self.corpus)

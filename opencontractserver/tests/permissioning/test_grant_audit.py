@@ -35,7 +35,6 @@ from opencontractserver.corpuses.services import (
     FolderCRUDService,
 )
 from opencontractserver.document_imports.services import _resolve_corpus_for_edit
-from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.documents.services import DocumentVersionService
 from opencontractserver.documents.versioning import import_document
@@ -272,13 +271,6 @@ class WhatIsRecordedTests(GrantAuditCase):
                     system_instructions="",
                     scope="CORPUS",
                     corpus=self.corpus,
-                ),
-            ),
-            (
-                document,
-                P.PERMISSION,
-                lambda: DocumentService.set_document_permissions(
-                    self.partner, document, self.partner, [P.ALL]
                 ),
             ),
             (

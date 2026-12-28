@@ -82,7 +82,7 @@ def _load_doc_text_sync(document_id: int, corpus_id: int) -> _DocTextResult:
     # Data-linkage check only — authorization is gated upstream by the agent
     # tool framework (see docstring above). Uses the internal helper to skip
     # the deprecation warning; user-context callers should go through
-    # CorpusDocumentService.is_document_in_corpus instead.
+    # CorpusDocumentService.get_corpus_documents instead.
     if not corpus._get_active_documents().filter(pk=document_id).exists():
         raise ValueError(
             f"Document id={document_id} is not linked to corpus id={corpus_id}."

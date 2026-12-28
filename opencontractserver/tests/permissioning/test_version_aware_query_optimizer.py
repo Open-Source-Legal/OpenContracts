@@ -7,7 +7,9 @@ and deletion status in the dual-tree architecture.
 import logging
 
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
 from opencontractserver.annotations.services import AnnotationService
@@ -457,45 +459,35 @@ class TestVersionAwareAnnotationService(TestCase):
         logger.info("✓ Cross-corpus documents maintain independent states")
 
     def test_version_aware_performance(self):
-        """Test that version-aware queries maintain good performance."""
-        import time
-
-        # Create 20 versions of a document with annotations
-        for i in range(20):
+        """The cost of the current version does not grow with the versions before it."""
+        costs = []
+        for number in range(1, 21):
             doc, _, _ = import_document(
                 corpus=self.corpus,
                 path="/perf_test.pdf",
-                content=f"Version {i+1}".encode(),
+                content=f"Version {number}".encode(),
                 user=self.user,
             )
-            # Grant user permissions on each document version
             set_permissions_for_obj_to_user(
                 self.user, doc, [PermissionTypes.READ, PermissionTypes.UPDATE]
             )
-
-            # Add 5 annotations per version
             for j in range(5):
                 Annotation.objects.create(
                     document=doc,
                     corpus=self.corpus,
                     annotation_label=self.label,
-                    raw_text=f"V{i+1} Anno {j+1}",
+                    raw_text=f"V{number} Anno {j + 1}",
                     creator=self.user,
                 )
-
-        # Time the query for current version
-        start = time.time()
-        result = AnnotationService.get_document_annotations(
-            document_id=doc.id, user=self.user, corpus_id=self.corpus.id
-        )
-        count = result.count()
-        duration = time.time() - start
-
-        # Should only return annotations for current version (5 annotations)
-        self.assertEqual(count, 5)
-        # Should be fast (< 100ms)
-        self.assertLess(duration, 0.1, f"Query took {duration:.3f}s, expected < 0.1s")
-
-        logger.info(
-            f"✓ Version-aware query performance: {duration:.3f}s for {count} results"
-        )
+            if number in (2, 20):
+                with CaptureQueriesContext(connection) as queries:
+                    result = AnnotationService.get_document_annotations(
+                        document_id=doc.pk, user=self.user, corpus_id=self.corpus.pk
+                    )
+                    rows = list(result)
+                self.assertEqual(
+                    {row.raw_text for row in rows},
+                    {f"V{number} Anno {j + 1}" for j in range(5)},
+                )
+                costs.append(len(queries))
+        self.assertEqual(costs[0], costs[1])

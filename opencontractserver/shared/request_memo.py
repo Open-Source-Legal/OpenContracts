@@ -38,8 +38,10 @@ def forget_memos() -> None:
     """Whoever changes rights calls this, so that later answers are up to date.
 
     Changes of grants and group membership do it by themselves (``grant_cache``), and
-    so does every GraphQL mutation before it shows its result. A change that is rolled
-    back, or made by a task, does not reach the memos of the request around it.
+    so does every GraphQL mutation before it shows its result. Code that changes a public
+    flag, a creator or a wall and then checks again in the same request has to call it. A
+    change that is rolled back, or made by a task, does not reach the memos of the request
+    around it.
     """
     getattr(current_scope(), _ATTRIBUTE, {}).clear()
 

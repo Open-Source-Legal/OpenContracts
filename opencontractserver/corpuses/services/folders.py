@@ -131,7 +131,6 @@ class FolderCRUDService(BaseService):
           * 1 SQL query for the folder list (already done by
             :meth:`get_visible_folders`)
           * 1 ``GROUP BY folder_id`` query for direct document counts
-            (mirrors :meth:`get_folder_tree` line 167-176)
           * O(N) Python passes for path resolution and descendant-count
             roll-up (no DB)
 
@@ -146,8 +145,7 @@ class FolderCRUDService(BaseService):
 
         Permissions: identical to :meth:`get_visible_folders` (corpus READ).
         The folder-document counts intentionally count every
-        ``DocumentPath`` row in the corpus (matching
-        :meth:`get_folder_tree`'s contract), so a user who can READ the
+        ``DocumentPath`` row in the corpus, so a user who can READ the
         corpus but lacks per-document READ on every document still sees
         the corpus-wide structural total. Per-user document-visibility
         filtering would require an extra subquery on every call and is
@@ -162,9 +160,7 @@ class FolderCRUDService(BaseService):
         if not folders:
             return folders
 
-        # Direct doc counts via one GROUP BY (matches the existing batched
-        # pattern in get_folder_tree() so the two helpers stay query-shape
-        # equivalent).
+        # Direct doc counts via one GROUP BY.
         direct_counts_by_folder_id: dict[int | None, int] = {
             row["folder_id"]: row["count"]
             for row in DocumentPath.objects.live(corpus_id=corpus_id)
@@ -275,97 +271,6 @@ class FolderCRUDService(BaseService):
             return None
 
         return folder
-
-    @classmethod
-    def get_folder_tree(
-        cls,
-        user: User,
-        corpus_id: int,
-    ) -> list[dict]:
-        """
-        Get full folder tree for corpus as nested dictionary structure.
-
-        Optimized to use a single query and build tree in Python.
-
-        Args:
-            user: Requesting user
-            corpus_id: ID of corpus to get tree for
-
-        Returns:
-            List of root folder dicts with nested children:
-            [
-                {
-                    "id": 1,
-                    "name": "Contracts",
-                    "path": "/Contracts",
-                    "documentCount": 5,
-                    "children": [...]
-                }
-            ]
-        """
-        from django.db.models import Count
-
-        from opencontractserver.documents.models import DocumentPath
-
-        folders = list(cls.get_visible_folders(user, corpus_id))
-
-        # Bulk-aggregate direct document counts per folder in a single GROUP BY
-        # query instead of one COUNT per folder (was the N+1 flagged for
-        # follow-up on PR #1685).
-        doc_count_rows = (
-            DocumentPath.objects.live(corpus_id=corpus_id)
-            .values("folder_id")
-            .annotate(count=Count("id"))
-        )
-        doc_counts: dict[int | None, int] = {
-            row["folder_id"]: row["count"] for row in doc_count_rows
-        }
-
-        # Build per-folder dict; defer ``path`` until the parent map is fully
-        # populated so we can walk parent_id chains in Python and avoid the
-        # recursive CTE that ``CorpusFolder.get_path()`` would otherwise run
-        # per node.
-        folder_dict: dict[int, dict] = {}
-        for folder in folders:
-            folder_dict[folder.id] = {
-                "id": folder.id,
-                "name": folder.name,
-                "path": "",
-                "documentCount": doc_counts.get(folder.id, 0),
-                "parentId": folder.parent_id,
-                "children": [],
-            }
-
-        # Resolve paths by walking parent ids — O(depth) per folder, fully in
-        # memory, no DB hits. Memoise so deep trees still cost O(N) overall.
-        path_cache: dict[int, str] = {}
-
-        def _resolve_path(folder_id: int) -> str:
-            cached = path_cache.get(folder_id)
-            if cached is not None:
-                return cached
-            entry = folder_dict[folder_id]
-            parent_id = entry["parentId"]
-            if parent_id and parent_id in folder_dict:
-                path = f"{_resolve_path(parent_id)}/{entry['name']}"
-            else:
-                path = entry["name"]
-            path_cache[folder_id] = path
-            return path
-
-        for folder_id, folder_data in folder_dict.items():
-            folder_data["path"] = _resolve_path(folder_id)
-
-        # Build tree structure
-        roots: list[dict] = []
-        for folder_id, folder_data in folder_dict.items():
-            parent_id = folder_data.get("parentId")
-            if parent_id and parent_id in folder_dict:
-                folder_dict[parent_id]["children"].append(folder_data)
-            else:
-                roots.append(folder_data)
-
-        return roots
 
     @classmethod
     def create_folder(

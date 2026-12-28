@@ -121,7 +121,7 @@ own; a plain list field has to return `as_page(queryset)`.
 ### When the generic helpers aren't enough
 
 If a dedicated per-app service method exists that matches your
-operation semantically (e.g. `CorpusDocumentService.get_corpus_document_by_id`,
+operation semantically (e.g. `CorpusDocumentService.get_corpus_document_by_slug`,
 `ConversationService.get_threads_for_corpus`, `AnnotationService.get_document_annotations`),
 prefer it — it may layer prefetches, request-scoped caching, or extra
 domain logic on top of the generic `BaseService.*` call. The per-app
@@ -184,13 +184,13 @@ which gives the arguments. Refused reads are not.
 | App | Service module | Key methods |
 |-----|----------------|-------------|
 | `corpuses` | `services/corpus_service.py` (`CorpusService`) | `get_by_slug` (the one lookup by corpus slug, with an optional creator slug; a corpus slug alone can match several corpora), `delete_corpus`, `set_visibility`, `update_description`, `grant_creator_permissions` |
-| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_id`/`by_slug`, `is_document_in_corpus`, doc add/remove |
+| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_slug`, doc add/remove |
 | `corpuses` | `services/corpus_groups.py` (`CorpusGroupService`) | `list_visible_groups`, `get_group_by_id`/`get_group_by_ref` (IDOR-safe, pk or slug), `get_group_corpora_visible_to_user` (call-time member-corpus gate for `search_across_corpora`), group CRUD |
-| `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, `get_folder_tree`, folder CRUD |
+| `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, folder CRUD |
 | `corpuses` | `services/folder_documents.py` (`FolderDocumentService`) | `move_document_to_folder`, `get_document_folder` |
 | `corpuses` | `services/lifecycle.py` (`DocumentLifecycleService`) | `get_deleted_documents`, `soft_delete_document`, `restore_document`, `permanently_delete_document`, `empty_trash` |
 | `corpuses` | `services/paths.py` (`CorpusPathService`) | `DocumentPath` disambiguation internals |
-| `documents` | `document_service.py` (`DocumentService`) | `get_document_by_id`, `create_document`, `set_document_permissions`, `check_user_upload_quota`, `validate_file_type` |
+| `documents` | `document_service.py` (`DocumentService`) | `create_document`, `check_user_upload_quota`, `validate_file_type` |
 | `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions` |
 | `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone) |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission` |

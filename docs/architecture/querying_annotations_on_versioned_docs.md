@@ -242,7 +242,6 @@ def get_annotations_at_time(corpus_id, path, timestamp):
 - [ ] Add version-aware query methods
 - [ ] Update `get_document_annotations` to check `is_current`
 - [ ] Add corpus path deletion checks
-- [ ] Create `get_annotations_for_path` method
 
 ### 2. Vector Store Updates
 - [ ] Filter base queryset to current documents

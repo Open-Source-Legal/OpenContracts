@@ -289,7 +289,7 @@ class AuthorityFrontierServiceSeedTests(TestCase):
 
 
 class AuthorityFrontierServiceDequeueMarkTests(TestCase):
-    """Tests for dequeue_for_provider and mark."""
+    """Tests for dequeue_queued and mark."""
 
     def _make_row(self, key, provider, state="queued", mention_count=5):
         return AuthorityFrontier.objects.create(
@@ -299,57 +299,6 @@ class AuthorityFrontierServiceDequeueMarkTests(TestCase):
             provider=provider,
             mention_count=mention_count,
         )
-
-    def test_dequeue_returns_queued_rows_for_provider(self):
-        p = "USCodeAuthoritySourceProvider"
-        self._make_row("usc-15:78j", provider=p, mention_count=10)
-        self._make_row("usc-15:78m", provider=p, mention_count=5)
-        self._make_row("usc-17:77j", provider="OtherProvider")
-        rows = AuthorityFrontierService.dequeue_for_provider(p, limit=10)
-        keys = [r.canonical_key for r in rows]
-        self.assertIn("usc-15:78j", keys)
-        self.assertIn("usc-15:78m", keys)
-        self.assertNotIn("usc-17:77j", keys)
-
-    def test_dequeue_ordered_by_mention_count_desc(self):
-        p = "TestProvider"
-        self._make_row("usc-15:1", provider=p, mention_count=3)
-        self._make_row("usc-15:2", provider=p, mention_count=20)
-        self._make_row("usc-15:3", provider=p, mention_count=10)
-        rows = AuthorityFrontierService.dequeue_for_provider(p, limit=10)
-        counts = [r.mention_count for r in rows]
-        self.assertEqual(counts, sorted(counts, reverse=True))
-
-    def test_dequeue_respects_limit(self):
-        p = "LimitProvider"
-        for i in range(5):
-            self._make_row(f"usc-15:{i+100}", provider=p)
-        rows = AuthorityFrontierService.dequeue_for_provider(p, limit=3)
-        self.assertEqual(len(rows), 3)
-
-    def test_dequeue_for_provider_excludes_unprovidered_rows(self):
-        """A freshly-seeded row (provider=None) must NOT match a provider dequeue.
-
-        The normal seed path leaves ``provider`` unset until discovery stamps it,
-        so ``dequeue_for_provider`` (used for crash recovery of already-stamped
-        rows) must skip these — the most common production state. Without this the
-        method would silently re-dispatch un-routed rows. (Issue #2020 finding 11.)
-        """
-        p = "USCodeAuthoritySourceProvider"
-        AuthorityFrontier.objects.create(
-            canonical_key="usc-15:78j-noprov",
-            authority="usc-15",
-            discovery_state=C.DISCOVERY_STATE_QUEUED,
-            provider=None,
-            mention_count=10,
-        )
-        # A correctly-stamped row for the same provider should still appear.
-        self._make_row("usc-15:78m-prov", provider=p, mention_count=5)
-
-        rows = AuthorityFrontierService.dequeue_for_provider(p, limit=10)
-        keys = [r.canonical_key for r in rows]
-        self.assertIn("usc-15:78m-prov", keys)
-        self.assertNotIn("usc-15:78j-noprov", keys)
 
     def test_dequeue_queued_can_be_scoped_to_crawl_keys(self):
         """Corpus crawl dequeue must not claim unrelated global frontier rows."""

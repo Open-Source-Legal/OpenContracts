@@ -59,13 +59,6 @@ class DocumentService:
             user, file_bytes, filename, title,
         )
 
-        # Document lookup
-        doc = DocumentService.get_document_by_id(user, document_id)
-
-        # Permission management
-        ok, error = DocumentService.set_document_permissions(
-            user, document, target_user, [PermissionTypes.READ],
-        )
     """
 
     # =========================================================================
@@ -201,8 +194,8 @@ class DocumentService:
             (document, error_message) - document is None if creation fails
 
         Note:
-            For corpus imports with deduplication, use
-            ``CorpusDocumentService.upload_document_to_corpus()`` instead.
+            To put it into a corpus, ``CorpusDocumentService.add_document_to_corpus``
+            follows.
         """
         from django.core.files.base import ContentFile
 
@@ -282,30 +275,6 @@ class DocumentService:
     # DOCUMENT LOOKUP
     # =========================================================================
 
-    @classmethod
-    def get_document_by_id(
-        cls,
-        user: User,
-        document_id: int,
-    ) -> Document | None:
-        """
-        Get a document by ID if user has access.
-
-        Args:
-            user: Requesting user
-            document_id: Document ID
-
-        Returns:
-            Document if found and accessible, None otherwise
-
-        Note:
-            Returns same error (None) whether document doesn't exist or
-            user doesn't have access (IDOR protection).
-        """
-        from opencontractserver.documents.models import Document
-
-        return BaseService.get_or_none(Document, document_id, user)
-
     # =========================================================================
     # DOCUMENT PERMISSIONS
     # =========================================================================
@@ -375,48 +344,3 @@ class DocumentService:
                 "This document cannot be deleted. It is filed in a corpus, or a "
                 "later version of it has to stay."
             )
-
-    @classmethod
-    def set_document_permissions(
-        cls,
-        user: User,
-        document: Document,
-        target_user: User,
-        permissions: list[PermissionTypes],
-    ) -> tuple[bool, str]:
-        """
-        Set permissions for a document.
-
-        Args:
-            user: User setting permissions (must be owner or have permission control)
-            document: Document to set permissions on
-            target_user: User to grant permissions to
-            permissions: List of PermissionTypes to grant
-
-        Returns:
-            (success, error_message)
-
-        Permissions:
-            Requires document ownership or PERMISSION permission
-        """
-        # Single centralised PERMISSION check.
-        if BaseService.require_permission(document, user, PermissionTypes.PERMISSION):
-            return (
-                False,
-                "Permission denied: Cannot modify permissions for this document",
-            )
-
-        try:
-            set_permissions_for_obj_to_user(
-                target_user,
-                document,
-                permissions,
-            )
-            logger.info(
-                f"Set permissions {permissions} on document {document.id} "
-                f"for user {target_user.id} by user {user.id}"
-            )
-            return True, ""
-        except Exception as e:
-            logger.exception(f"Error setting document permissions: {e}")
-            return False, f"Error setting permissions: {e}"
