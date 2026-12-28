@@ -292,7 +292,7 @@ async def _check_target_permissions(
         row = model.objects.filter(pk=pk).first()
         thread = getattr(row, "conversation", row)
         if thread is None or user is None or not thread.can_moderate(user, action):
-            if row is not None:
+            if row is not None and action is not None:  # Else it is about reading.
                 log_denial(user, row, PermissionTypes.UPDATE)
             raise PermissionError("Only a moderator of the thread can do this")
 

@@ -267,10 +267,14 @@ class DocumentRelationshipService(BaseService):
         Returns:
             DocumentRelationship object or None if not found/not accessible
         """
+        from opencontractserver.documents.models import DocumentRelationship
+
         rows = cls.get_visible_relationships(user, request=request)
         if action == PermissionTypes.READ:
             return rows.filter(pk=relationship_id).first()
-        return one_of(rows, relationship_id, user, action)
+        # Nobody changes one whose documents have left the corpus.
+        current = cls.current_endpoints(DocumentRelationship.objects.all())
+        return one_of(rows, relationship_id, user, action, among=current)
 
     @classmethod
     def user_has_permission(

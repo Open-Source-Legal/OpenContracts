@@ -57,6 +57,9 @@ def authored(user, row, action) -> bool:
     return allowed
 
 
-def own_row(rows, pk, user, action, *, admins=False):
-    """The row of ``owned_rows`` with this ID, before a write. ``None`` if there is none."""
-    return one_of(owned_rows(rows, user, admins=admins), pk, user, action)
+def own_row(rows, pk, user, action, *, admins=False, among=None):
+    """The row of ``owned_rows`` with this ID, before a write. ``None`` if there is none.
+
+    ``among`` is for ``log_attempt``.
+    """
+    return one_of(owned_rows(rows, user, admins=admins), pk, user, action, among=among)

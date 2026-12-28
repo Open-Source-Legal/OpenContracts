@@ -55,10 +55,16 @@ class ExtractService(BaseService):
             column_id,
             user,
             PermissionTypes.UPDATE,
-            # Metadata schemas are changed through their corpus.
-            among=Column.objects.filter(fieldset__corpus__isnull=True),
+            among=ExtractService._schema_columns(),
             required=True,
         )
+
+    @staticmethod
+    def _schema_columns() -> QuerySet:
+        """The others belong to a metadata schema, which is changed in its corpus."""
+        from opencontractserver.extracts.models import Column
+
+        return Column.objects.filter(fieldset__corpus__isnull=True)
 
     @staticmethod
     def _editable(user) -> QuerySet:
@@ -86,11 +92,14 @@ class ExtractService(BaseService):
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":
         """Changing membership requires a readable, open extract and UPDATE."""
+        from opencontractserver.extracts.models import Extract
+
         extract = one_of(
             cls._editable(user).select_related("corpus"),
             extract_id,
             user,
             PermissionTypes.UPDATE,
+            among=Extract.objects.filter(finished__isnull=True),
         )
         if extract is None:
             raise PermissionError("Extract not found or access denied.")
@@ -112,7 +121,9 @@ class ExtractService(BaseService):
             # The lock keeps an extract from adding a value after the check.
             columns = Column.objects.select_for_update(of=("self",))
             columns = columns.filter(fieldset__in=editable_fieldsets(user))
-            column = own_row(columns, column_pk, user, delete)
+            column = own_row(
+                columns, column_pk, user, delete, among=cls._schema_columns()
+            )
             if column is None:
                 return ServiceResult.failure("Column not found or access denied.")
             if column_reaches_beyond(user, column):

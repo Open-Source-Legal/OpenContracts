@@ -24,6 +24,7 @@ from django.test import (
 )
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from walls import barriers
 from walls.models import AuditEvent
 
@@ -35,6 +36,7 @@ from config.websocket.consumers.unified_agent_conversation import (
 )
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
+from opencontractserver.annotations.services.label_service import LabelService
 from opencontractserver.constants.permissioning import (
     MAX_REFUSALS_AT_ONCE,
     WRITE_REFUSED,
@@ -50,8 +52,16 @@ from opencontractserver.corpuses.models import (
     CorpusFolder,
 )
 from opencontractserver.corpuses.services.paths import CorpusPathService
-from opencontractserver.documents.models import Document, IngestionSource
+from opencontractserver.documents.models import (
+    Document,
+    DocumentRelationship,
+    IngestionSource,
+)
+from opencontractserver.documents.services.relationships import (
+    DocumentRelationshipService,
+)
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.extracts.services.extract_service import ExtractService
 from opencontractserver.shared.refusals import Refusals, stored_afterwards
 from opencontractserver.shared.services.authorization import log_attempt, log_denial
 from opencontractserver.shared.services.authorization.annotations import (
@@ -134,6 +144,11 @@ class WhatIsRecordedTests(RefusalCase):
         self.assertTrue(BaseService.require_permission(private, self.reader, P.READ))
         self.assertFalse(BaseService.user_has(self.corpus, self.reader, P.UPDATE))
         self.assertIsNone(BaseService.get_or_none(Corpus, private.pk, self.reader))
+        with self.assertLogs(ACCESS_LOG, "INFO"):
+            pks = [private.pk]
+            self.assertIsNone(
+                BaseService.get_all_or_none(Corpus, pks, self.reader, P.READ)
+            )
         self.assertEqual(
             BaseService.require_permission(self.corpus, self.owner, P.UPDATE), ""
         )
@@ -846,6 +861,59 @@ class FiltersTests(RefusalCase):
         update = 'mutation ($id: ID!) { updateColumn(id: $id, name: "x") { ok } }'
         column_id = to_global_id("ColumnType", column.pk)
         self.assertEqual(self.refused(update, by=self.owner, id=column_id), [])
+
+    def test_what_nobody_can_change_is_not_refused(self):
+        """Neither its owner could, so the reader is not refused for want of a right."""
+        by_owner = {"creator": self.owner}
+        label = AnnotationLabel.objects.create(
+            text="L", is_public=True, read_only=True, **by_owner
+        )
+        changed = LabelService.require_change(self.reader, label.pk, P.UPDATE)
+        self.assertEqual(changed.error, LabelService.NOT_FOUND)
+        self.assertFalse(LabelService.delete_labels(self.reader, [label.pk]).ok)
+
+        Extract.objects.filter(pk=self.extract.pk).update(finished=timezone.now())
+        with self.assertRaises(PermissionError):
+            ExtractService.editable_for_documents(self.reader, self.extract.pk)
+
+        metadata = Fieldset.objects.create(name="M", corpus=self.corpus, **by_owner)
+        column = Column.objects.create(
+            name="C", fieldset=metadata, output_type="str", **by_owner
+        )
+        self.assertFalse(ExtractService.delete_column(self.owner, column.pk).ok)
+
+        other, _, _ = self.corpus.add_document(
+            document=Document.objects.create(title="Other", **by_owner),
+            user=self.owner,
+        )
+        link = DocumentRelationship.objects.create(
+            source_document=self.document,
+            target_document=other,
+            corpus=self.corpus,
+            relationship_type="NOTES",
+            **by_owner,
+        )
+        self.corpus.remove_document(document=other, user=self.owner)
+        self.assertIsNone(
+            DocumentRelationshipService.get_relationship_by_id(
+                self.owner, link.pk, action=P.DELETE
+            )
+        )
+        self.assertEqual(self.refusals(), [])
+
+    def test_a_later_version_that_keeps_an_earlier_one(self):
+        """The hold is on the last version, and the first was asked for."""
+        first = Document.objects.create(title="v1", creator=self.owner)
+        last = Document.objects.create(title="v2", creator=self.owner, parent=first)
+        barriers.hold("Hold", objects=[last], permissions=["documents.remove_document"])
+        query = """mutation ($id: String!) {
+            deleteMultipleDocuments(documentIdsToDelete: [$id]) { ok }
+        }"""
+        with override_settings(WALLS_ENFORCE_WALLS=True):
+            recorded = self.refused(
+                query, by=self.owner, id=to_global_id("DocumentType", first.pk)
+            )
+        self.assertEqual(recorded, [("remove_document", "document", str(last.pk))])
 
     def test_what_is_not_there_was_not_refused(self):
         query = 'mutation ($id: ID!) { updateColumn(id: $id, name: "x") { ok } }'

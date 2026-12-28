@@ -356,10 +356,10 @@ class DocumentService:
                 for pk, row in held.items()
                 if not BaseService.require_deletable(row, user)
             }
-            if asked - held.keys():
+            if (asked | made_from.keys()) - held.keys():
                 # One that is filed or locked is no question of rights.
                 free = set(without_tree_walk(rows).values_list("pk", flat=True))
-                for pk in (asked & free) - held.keys():
+                for pk in free - held.keys():
                     log_attempt(user, Document, pk, PermissionTypes.DELETE)
             staying = (asked | made_from.keys()) - allowed
             unchecked = list(staying)

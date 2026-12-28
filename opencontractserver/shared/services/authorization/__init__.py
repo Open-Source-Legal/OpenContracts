@@ -137,6 +137,13 @@ def lookup_all(manager, pks, user, permission):
         return None
     if found == wanted:
         return rows
+    if permission == PermissionTypes.READ:
+        user_id = getattr(user, "pk", user)
+        read = codename(manager.model, permission)
+        for pk in wanted - found:
+            refusals.write_line(user_id, permission.value, manager.model, pk)
+            refusals.not_found(user_id, manager.model, pk, read)
+        return None
     for pk in wanted - found:
         log_attempt(user, manager.model, pk, permission)
     return None
