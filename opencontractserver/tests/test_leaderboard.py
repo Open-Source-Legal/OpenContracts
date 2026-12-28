@@ -13,6 +13,8 @@ from django.test import TestCase
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
+from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.annotations.models import Annotation
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.conversations.models import (
     ChatMessage,
@@ -20,6 +22,8 @@ from opencontractserver.conversations.models import (
     UserReputation,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.tests.helpers import execute_as
 from opencontractserver.utils.ids import to_global_id
 
 User = get_user_model()
@@ -455,6 +459,76 @@ class LeaderboardQueryTestCase(TestCase):
         self.assertEqual(leaderboard["corpusId"], corpus_global_id)
         # Should only show users who contributed to this corpus
         self.assertGreaterEqual(len(leaderboard["entries"]), 2)
+
+    def test_annotations_are_counted_for_one_corpus(self):
+        """What the viewer can list in that corpus counts, and nothing else."""
+        elsewhere = Corpus.objects.create(title="Elsewhere", creator=self.user1)
+        trash = {"is_deleted": True}
+        for corpus, creator, number, state in (
+            (self.corpus, self.user1, 3, {}),
+            (self.corpus, self.user2, 2, {}),
+            (self.corpus, self.user1, 4, trash),
+            (elsewhere, self.user1, 5, {}),
+        ):
+            document = Document.objects.create(title="Doc", creator=creator)
+            DocumentPath.objects.create(
+                document=document,
+                corpus=corpus,
+                creator=creator,
+                path=f"/{document.pk}",
+                version_number=1,
+                **state,
+            )
+            for _ in range(number):
+                Annotation.objects.create(
+                    document=document, corpus=corpus, creator=creator
+                )
+        # Private to the analysis that made it, so only its creator counts it.
+        analyzer = Analyzer.objects.create(
+            id="counted", creator=self.user2, task_name="not.used"
+        )
+        Annotation.objects.create(
+            document=Document.objects.get(
+                path_records__corpus=self.corpus, creator=self.user2
+            ),
+            corpus=self.corpus,
+            creator=self.user3,
+            created_by_analysis=Analysis.objects.create(
+                analyzer=analyzer, creator=self.user2, analyzed_corpus=self.corpus
+            ),
+        )
+
+        query = """
+            query ($corpusId: ID) {
+                communityStats(corpusId: $corpusId) { totalAnnotations }
+                leaderboard(metric: ANNOTATIONS, corpusId: $corpusId) {
+                    entries { rank score annotationCount user { slug } }
+                }
+            }
+        """
+
+        def ask(viewer, corpus):
+            data = execute_as(
+                viewer, query, corpusId=corpus and to_global_id("CorpusType", corpus.pk)
+            )
+            entries = data["leaderboard"]["entries"]
+            self.assertTrue(all(e["score"] == e["annotationCount"] for e in entries))
+            return (
+                data["communityStats"]["totalAnnotations"],
+                [(e["rank"], e["user"]["slug"], e["score"]) for e in entries],
+            )
+
+        first, second, third = self.user1.slug, self.user2.slug, self.user3.slug
+        self.assertEqual(
+            ask(self.user1, self.corpus), (5, [(1, first, 3), (2, second, 2)])
+        )
+        self.assertEqual(
+            ask(self.user2, self.corpus),
+            (6, [(1, first, 3), (2, second, 2), (3, third, 1)]),
+        )
+        self.assertEqual(ask(self.user1, elsewhere), (5, [(1, first, 5)]))
+        # Without a corpus, all that the viewer can read.
+        self.assertEqual(ask(self.user1, None)[0], 10)
 
     def test_community_stats_cache_hit_returns_same_data(self):
         """Test that a cached response returns the same data as a fresh query."""

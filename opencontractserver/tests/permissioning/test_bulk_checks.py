@@ -6,6 +6,7 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
+from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, Note, Relationship
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import (
@@ -196,6 +197,116 @@ class MyPermissionsTests(BulkCheckCase):
         nodes, _ = self.ask(CORPUSES, self.colleague, 10)
         (rights,) = (n["myPermissions"] for n in nodes if n["title"] == "Matter")
         self.assertEqual(rights, ["read_corpus"])
+
+
+class ManyDocumentsTests(BulkCheckCase):
+    """Rows in as many documents. Each used to look its document up by itself."""
+
+    PAGE = 50
+
+    def cost(self, ask, model, rows, action=None):
+        user = User.objects.get(pk=self.editor.pk)
+        rows = model.objects.filter(pk__in=[row.pk for row in rows])
+        with CaptureQueriesContext(connection) as queries:
+            if ask == "rights":
+                answers = {
+                    pk for pk, held in BaseService.rights(rows, user).items() if held
+                }
+            else:
+                answers = {row.pk for row in BaseService.allowed(rows, user, action)}
+        return answers, len(queries)
+
+    def test_fifty_rows_take_the_queries_of_five(self):
+        for model in (Annotation, Relationship, Note):
+            rows = list(model.objects.order_by("pk"))
+            self.assertEqual(len({row.document_id for row in rows}), self.PAGE)
+            for ask, action in (
+                ("rights", None),
+                ("allowed", P.UPDATE),
+                ("allowed", P.DELETE),
+            ):
+                with self.subTest(model=model.__name__, ask=ask, action=action):
+                    few, small = self.cost(ask, model, rows[:5], action)
+                    many, large = self.cost(ask, model, rows, action)
+                    self.assertEqual(len(few), 5)
+                    # The editor may read the last document, but not change it.
+                    unchanged = 0 if ask == "rights" else 1
+                    self.assertEqual(len(many), self.PAGE - unchanged)
+                    self.assertEqual(small, large)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_nor_do_more_rows_take_more_behind_walls(self):
+        """The rule for annotations asks both parents for more than was asked of it."""
+        frozen = ["documents.update_document", "documents.remove_document"]
+        barriers.hold("Hold", objects=[self.documents[0]], permissions=frozen)
+        barriers.screen("Memo", objects=[self.documents[1]], parties=[self.editor])
+        Corpus.objects.filter(pk=self.corpus.pk).update(allow_comments=True)
+        for model in (Annotation, Relationship):
+            rows = list(model.objects.order_by("pk"))
+            for action, closed in ((P.UPDATE, 2), (P.CRUD, 2), (P.COMMENT, 1)):
+                with self.subTest(model=model.__name__, action=action):
+                    self.cost("allowed", model, rows[:1], action)  # Warm the caches.
+                    few, small = self.cost("allowed", model, rows[:5], action)
+                    many, large = self.cost("allowed", model, rows, action)
+                    self.assertEqual(small, large)
+                    # The last document is not the editor's to change.
+                    self.assertEqual(len(few), 5 - closed)
+                    self.assertEqual(len(many), self.PAGE - closed - 1)
+                    self.assertNotIn(rows[1].pk, many)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_nor_when_a_wall_names_a_right_to_the_analysis_behind_each(self):
+        analyzer = Analyzer.objects.create(
+            id="bulk", task_name="not.used", creator=self.owner
+        )
+        rows = list(Annotation.objects.order_by("pk"))
+        for row in rows:
+            row.created_by_analysis = Analysis.objects.create(
+                analyzer=analyzer, analyzed_corpus=self.corpus, creator=self.editor
+            )
+        Annotation.objects.bulk_update(rows, ["created_by_analysis"])
+        held = rows[0].created_by_analysis
+        barriers.hold("Hold", objects=[held], permissions=["analyzer.publish_analysis"])
+
+        def wall_lookups(number: int) -> int:
+            with CaptureQueriesContext(connection) as queries:
+                held = BaseService.rights(rows[:number], self.editor)
+            self.assertTrue(all(held.values()))
+            return sum("walls_" in query["sql"] for query in queries)
+
+        self.assertEqual(wall_lookups(5), wall_lookups(self.PAGE))
+
+    def test_an_outdated_parent_on_a_row_does_not_decide(self):
+        row = Annotation.objects.select_related("document", "corpus").first()
+        assert row is not None and row.corpus is not None and row.document is not None
+        set_permissions_for_obj_to_user(self.colleague, row.document, [P.READ])
+        for stored in (True, False):
+            Corpus.objects.filter(pk=self.corpus.pk).update(allow_comments=stored)
+            row.corpus.allow_comments = not stored
+            held = BaseService.rights([row], self.colleague)[row.pk]
+            self.assertEqual(P.COMMENT in held, stored)
+            self.assertEqual(row.user_can(self.colleague, P.COMMENT), stored)
+
+    def test_the_answers_are_those_of_a_single_check(self):
+        for model in (Annotation, Relationship):
+            rows = model.objects.all()
+            for user in (self.owner, self.colleague, self.editor, AnonymousUser()):
+                held = BaseService.rights(rows, user)
+                for action in (P.READ, P.UPDATE, P.DELETE, P.COMMENT):
+                    with self.subTest(
+                        model=model.__name__, user=str(user), action=action
+                    ):
+                        one_by_one = {
+                            row.pk
+                            for row in rows
+                            if type(row).objects.get(pk=row.pk).user_can(user, action)
+                        }
+                        listed = BaseService.allowed(rows, user, action)
+                        self.assertEqual({row.pk for row in listed}, one_by_one)
+                        self.assertEqual(
+                            {pk for pk, may in held.items() if action in may},
+                            one_by_one,
+                        )
 
 
 class ExtractDocumentCountTests(BulkCheckCase):

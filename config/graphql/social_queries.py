@@ -57,6 +57,8 @@ from config.graphql.social_types import (
     LeaderboardType,
 )
 from opencontractserver.agents.models import AgentConfiguration
+from opencontractserver.annotations.models import Annotation
+from opencontractserver.annotations.services import AnnotationService
 from opencontractserver.badges.criteria_registry import BadgeCriteriaRegistry
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.badges.services import BadgeService
@@ -780,6 +782,13 @@ def q_global_leaderboard(
     return _resolve_Query_global_leaderboard(None, info, **kwargs)
 
 
+def _visible_annotations(user, corpus_pk: int | None):
+    """The annotations that count for ``user``: in one corpus, or anywhere."""
+    if corpus_pk is None:
+        return BaseService.filter_visible(Annotation, user)
+    return AnnotationService.get_corpus_annotations(corpus_pk, user)
+
+
 def _resolve_Query_leaderboard(
     root, info, metric, scope="all_time", corpus_id=None, limit=25
 ):
@@ -806,8 +815,6 @@ def _resolve_Query_leaderboard(
     from django.contrib.auth import get_user_model
     from django.db.models import Count
     from django.utils import timezone
-
-    from opencontractserver.annotations.models import Annotation
 
     User = get_user_model()
 
@@ -952,16 +959,12 @@ def _resolve_Query_leaderboard(
 
     elif metric == "annotations":
         # Count annotations created per user (visibility via service layer).
-        annotation_query = BaseService.filter_visible(
-            Annotation, info.context.user
+        annotation_query = _visible_annotations(
+            info.context.user, corpus_django_pk
         ).filter(creator__in=users)
 
         if cutoff_date:
             annotation_query = annotation_query.filter(created__gte=cutoff_date)
-        if corpus_django_pk:
-            annotation_query = annotation_query.filter(
-                document__corpus__id=corpus_django_pk
-            )
 
         user_annotation_counts = (
             annotation_query.values("creator")
@@ -1071,8 +1074,6 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     from django.db.models import Count
     from django.utils import timezone
 
-    from opencontractserver.annotations.models import Annotation
-
     User = get_user_model()
     user = info.context.user
 
@@ -1176,12 +1177,7 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     total_threads = thread_query.count()
 
     # Total annotations
-    annotation_query = BaseService.filter_visible(Annotation, user)
-    if corpus_django_pk:
-        annotation_query = annotation_query.filter(
-            document__corpus__id=corpus_django_pk
-        )
-    total_annotations = annotation_query.count()
+    total_annotations = _visible_annotations(user, corpus_django_pk).count()
 
     # Total badges awarded
     badge_query = BadgeService.get_visible_user_badges(user, request=info.context)
