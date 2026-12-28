@@ -42,6 +42,7 @@ from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.analyzer.services.analysis_lifecycle_service import (
     AnalysisLifecycleService,
 )
+from opencontractserver.annotations.models import AuthorityFrontier
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.enrichment import constants as C
@@ -49,12 +50,13 @@ from opencontractserver.enrichment.services import EnrichmentService
 from opencontractserver.enrichment.services.authority_permissions import (
     DENIED,
     LLM_TIER_DENIED,
-    is_authority_admin,
+    administers_authorities,
     may_use_llm_tier,
 )
 from opencontractserver.enrichment.services.crawl_authorities_service import (
     CrawlAuthoritiesService,
 )
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -476,7 +478,7 @@ def _mutate_RunAuthorityDiscoveryMutation(payload_cls, root, info, frontier_ids)
     # @login_required — inlined (see _mutate_RunCorpusEnrichmentMutation).
     require_authenticated(info)
     user = info.context.user
-    if not is_authority_admin(user):
+    if not administers_authorities(user, AuthorityFrontier, PermissionTypes.UPDATE):
         # Same opaque message whether the rows exist or the user lacks
         # access — the frontier is superuser-only, no existence oracle.
         return payload_cls(ok=False, message=DENIED, count=0)

@@ -46,7 +46,7 @@ from opencontractserver.documents.models import (
     IngestionSource,
     IngestionSourceCategory,
 )
-from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.utils.ids import from_global_id
 from opencontractserver.utils.permissioning import (
     PermissionTypes,
@@ -220,9 +220,10 @@ def _mutate_UpdateIngestionSourceMutation(payload_cls, root, info, id, **kwargs)
         # Intentionally scoped to creator even for superusers: ingestion
         # sources may hold credential references, so admin cross-user
         # management is out of scope.
-        try:
-            source = owned_rows(IngestionSource.objects.all(), user).get(pk=pk)
-        except IngestionSource.DoesNotExist:
+        source = own_row(
+            IngestionSource.objects.all(), pk, user, PermissionTypes.UPDATE
+        )
+        if source is None:
             return payload_cls(
                 ok=False,
                 message=_NOT_FOUND_MSG,
@@ -312,9 +313,10 @@ def _mutate_DeleteIngestionSourceMutation(payload_cls, root, info, id):
 
         # Intentionally scoped to creator even for superusers — see
         # UpdateIngestionSourceMutation for rationale.
-        try:
-            source = owned_rows(IngestionSource.objects.all(), user).get(pk=pk)
-        except IngestionSource.DoesNotExist:
+        source = own_row(
+            IngestionSource.objects.all(), pk, user, PermissionTypes.DELETE
+        )
+        if source is None:
             return payload_cls(
                 ok=False,
                 message=_NOT_FOUND_MSG,

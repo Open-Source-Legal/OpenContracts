@@ -55,6 +55,7 @@ from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
+from opencontractserver.shared.services.authorization import log_attempt
 from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
@@ -239,6 +240,8 @@ def _resolve_corpus_for_access_token(
     if requested_corpus_id is not None:
         requested_pk = _resolve_pk(requested_corpus_id)
         if str(requested_pk) != str(access_token.corpus_id):
+            worker = access_token.worker_account.user_id
+            log_attempt(worker, Corpus, requested_pk, PermissionTypes.UPDATE)
             return None, CORPUS_NOT_FOUND_MSG
     # ``corpus`` is a non-null CASCADE FK, so a live token always has one — this
     # guard is defensive, but it keeps the documented ``(None, message)`` failure

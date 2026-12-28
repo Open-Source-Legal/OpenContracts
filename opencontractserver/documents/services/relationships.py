@@ -34,6 +34,7 @@ from django.db.models import (
 
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization import one_of
 from opencontractserver.shared.services.authorization.links import (
     document_link_writable,
 )
@@ -251,6 +252,7 @@ class DocumentRelationshipService(BaseService):
         user,
         relationship_id: int,
         *,
+        action: PermissionTypes = PermissionTypes.READ,
         request: Optional[Any] = None,
     ) -> Optional["DocumentRelationship"]:
         """
@@ -259,19 +261,16 @@ class DocumentRelationshipService(BaseService):
         Args:
             user: The requesting user
             relationship_id: The relationship ID
+            action: What it is looked up for, for the audit trail
             request: Optional request object for request-level caching
 
         Returns:
             DocumentRelationship object or None if not found/not accessible
         """
-        from django.core.exceptions import ObjectDoesNotExist
-
-        try:
-            return cls.get_visible_relationships(user, request=request).get(
-                id=relationship_id
-            )
-        except ObjectDoesNotExist:
-            return None
+        rows = cls.get_visible_relationships(user, request=request)
+        if action == PermissionTypes.READ:
+            return rows.filter(pk=relationship_id).first()
+        return one_of(rows, relationship_id, user, action)
 
     @classmethod
     def user_has_permission(
@@ -296,9 +295,9 @@ class DocumentRelationshipService(BaseService):
                 Tier-2 request-scoped permission cache applies.
 
         Returns:
-            True if user has permission, False otherwise
+            True if user has permission, False otherwise. A refusal is recorded.
         """
         action = PermissionTypes.__members__.get(permission_type.upper())
-        return action is not None and cls.user_has(
+        return action is not None and not cls.require_permission(
             doc_relationship, user, action, request=request
         )

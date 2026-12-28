@@ -46,7 +46,8 @@ from config.graphql.pipeline_types import (
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.pipeline.base.settings_schema import get_secret_settings
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import administers
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.logging import restore_redacted
 
 # All pipeline mutations use RateLimits.WRITE_LIGHT (30 requests/minute).
@@ -504,7 +505,7 @@ def _mutate_UpdatePipelineSettingsMutation(
     user = info.context.user
 
     # SECURITY: Only superusers can update pipeline settings
-    if not site_admin(user):
+    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
         return payload_cls(
             ok=False,
             message="Only superusers can update pipeline settings.",
@@ -1132,7 +1133,7 @@ def _mutate_ResetPipelineSettingsMutation(payload_cls, root, info):
     user = info.context.user
 
     # SECURITY: Only superusers can reset pipeline settings
-    if not site_admin(user):
+    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
         return payload_cls(
             ok=False,
             message="Only superusers can reset pipeline settings.",
@@ -1199,7 +1200,7 @@ def _mutate_UpdateComponentSecretsMutation(
     user = info.context.user
 
     # SECURITY: Only superusers can update secrets
-    if not site_admin(user):
+    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
         return payload_cls(
             ok=False,
             message="Only superusers can update component secrets.",
@@ -1315,7 +1316,7 @@ def _mutate_DeleteComponentSecretsMutation(payload_cls, root, info, component_pa
     user = info.context.user
 
     # SECURITY: Only superusers can delete secrets
-    if not site_admin(user):
+    if not administers(user, PipelineSettings, PermissionTypes.DELETE):
         return payload_cls(
             ok=False,
             message="Only superusers can delete component secrets.",
@@ -1387,7 +1388,7 @@ def _mutate_UpdateToolSecretsMutation(
 
     user = info.context.user
 
-    if not site_admin(user):
+    if not administers(user, PipelineSettings, PermissionTypes.UPDATE):
         return payload_cls(
             ok=False,
             message="Only superusers can update tool secrets.",
@@ -1554,7 +1555,7 @@ def _mutate_DeleteToolSecretsMutation(payload_cls, root, info, tool_key):
 
     user = info.context.user
 
-    if not site_admin(user):
+    if not administers(user, PipelineSettings, PermissionTypes.DELETE):
         return payload_cls(
             ok=False,
             message="Only superusers can delete tool secrets.",

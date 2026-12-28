@@ -42,12 +42,14 @@ from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.data import mappings as _mappings
 from opencontractserver.enrichment.services.authority_permissions import (
     DENIED,
+    administers_authorities,
     is_authority_admin,
 )
 from opencontractserver.enrichment.services.corpus_reference_service import (
     CorpusReferenceService,
 )
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 MANUAL = "manual"
 
@@ -245,7 +247,9 @@ class AuthorityNamespaceService(BaseService):
         source_root_url: str | None = None,
         license: str | None = None,
     ) -> NamespaceResult:
-        if not is_authority_admin(user):
+        if not administers_authorities(
+            user, AuthorityNamespace, PermissionTypes.CREATE
+        ):
             return NamespaceResult(False, DENIED)
         prefix = (prefix or "").strip()
         display_name = (display_name or "").strip()
@@ -286,7 +290,9 @@ class AuthorityNamespaceService(BaseService):
     def update(cls, user, *, pk, **partial: Any) -> NamespaceResult:
         """Edit a namespace. Stamps ``source="manual"`` so the loader leaves it
         alone thereafter (a curator override wins over the shipped baseline)."""
-        if not is_authority_admin(user):
+        if not administers_authorities(
+            user, AuthorityNamespace, PermissionTypes.UPDATE, pk=pk
+        ):
             return NamespaceResult(False, DENIED)
         ns = AuthorityNamespace.objects.filter(pk=pk).first()
         if ns is None:
@@ -348,7 +354,9 @@ class AuthorityNamespaceService(BaseService):
         drives extraction and leave those rows dangling). The error carries the
         counts so the operator knows what to clear first.
         """
-        if not is_authority_admin(user):
+        if not administers_authorities(
+            user, AuthorityNamespace, PermissionTypes.DELETE, pk=pk
+        ):
             return NamespaceResult(False, DENIED)
         ns = AuthorityNamespace.objects.filter(pk=pk).first()
         if ns is None:

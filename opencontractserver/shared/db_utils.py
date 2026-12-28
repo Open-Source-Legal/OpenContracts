@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from functools import lru_cache
 
 from django.db import connection
@@ -16,6 +17,15 @@ def without_tree_walk(rows: QuerySet) -> QuerySet:
     if not hasattr(rows, "without_tree_fields"):
         return rows
     return rows.all().without_tree_fields()  # It changes the queryset itself.
+
+
+def in_event_loop() -> bool:
+    """Whether this runs inside an event loop, where Django refuses any query."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
 
 
 @lru_cache(maxsize=128)

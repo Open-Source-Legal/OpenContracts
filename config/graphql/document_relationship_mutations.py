@@ -347,6 +347,7 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
             doc_relationship = DocumentRelationshipService.get_relationship_by_id(
                 user=info.context.user,
                 relationship_id=int(doc_rel_pk),
+                action=PermissionTypes.UPDATE,
                 request=info.context,
             )
 
@@ -554,6 +555,7 @@ def _mutate_DeleteDocumentRelationship(payload_cls, root, info, **kwargs):
             doc_relationship = DocumentRelationshipService.get_relationship_by_id(
                 user=info.context.user,
                 relationship_id=int(doc_rel_pk),
+                action=PermissionTypes.DELETE,
                 request=info.context,
             )
 

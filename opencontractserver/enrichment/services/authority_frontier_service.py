@@ -19,12 +19,14 @@ from opencontractserver.annotations.models import AuthorityFrontier
 from opencontractserver.enrichment import constants as C
 from opencontractserver.enrichment.services.authority_permissions import (
     DENIED,
+    administers_authorities,
     is_authority_admin,
 )
 from opencontractserver.enrichment.services.corpus_reference_service import (
     CorpusReferenceService,
 )
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.pipeline.base.base_authority_discovery_provider import (
@@ -710,7 +712,7 @@ class AuthorityFrontierService(BaseService):
     @classmethod
     def delete_rows(cls, user, *, pks: list[int]) -> FrontierActionResult:
         """Delete frontier rows (superuser-gated bulk action)."""
-        if not is_authority_admin(user):
+        if not administers_authorities(user, AuthorityFrontier, PermissionTypes.DELETE):
             return FrontierActionResult(False, DENIED)
         deleted, _ = AuthorityFrontier.objects.filter(pk__in=pks).delete()
         return FrontierActionResult(True, count=deleted)

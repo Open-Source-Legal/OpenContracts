@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.types.enums import LabelType, PermissionTypes
 
-from . import _MALFORMED_KEY, ethical_walls, log_denial
+from . import _MALFORMED_KEY, ethical_walls, log_attempt, log_denial, one_of
 from .roles import site_admin
 
 PUBLICATION_BLOCKED = (
@@ -206,13 +206,19 @@ def document_record_error(user, corpus_id, document_id, action, *, request=None)
     readable = Document.objects.visible_to_user(user)
     try:
         contents = documents_in_corpus(readable, user, corpus_id)
+        filed = Document.objects.filter(
+            pk__in=active_paths(corpus_id).values("document_id")
+        )
         found = contents.filter(pk=document_id).exists()
+        if not found:
+            log_attempt(user, Document, document_id, action, among=filed)
     except _MALFORMED_KEY:
         found = False
     if not found:
         return "Document not found or not accessible"
     kept = ethical_walls.walled_rows(Document, user, action)
     if kept.filter(pk=document_id).exists():
+        log_attempt(user, Document, document_id, action)
         return f"You don't have {action.value} permission on this document"
     corpus = Corpus.objects.get(pk=corpus_id)
     if not _allowed(user, corpus, action, request):
@@ -330,6 +336,12 @@ def import_destinations(user, *, annotated=False):
     return rows
 
 
+def import_destination(user, corpus_id, *, annotated=False):
+    """One of them, or ``Corpus.DoesNotExist``."""
+    rows = import_destinations(user, annotated=annotated)
+    return one_of(rows, corpus_id, user, PermissionTypes.UPDATE, required=True)
+
+
 def annotated_import_target(user, corpus_id, data):
     """Authorize the document, its annotations and any additions to the label set."""
     from opencontractserver.annotations.models import (
@@ -337,16 +349,9 @@ def annotated_import_target(user, corpus_id, data):
         TOKEN_LABEL,
     )
 
-    try:
-        corpus = (
-            import_destinations(user, annotated=True)
-            .filter(pk=corpus_id, label_set__isnull=False)
-            .select_related("label_set")
-            .first()
-        )
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if corpus is None:
+    rows = import_destinations(user, annotated=True).select_related("label_set")
+    corpus = one_of(rows, corpus_id, user, PermissionTypes.UPDATE)
+    if corpus is None or corpus.label_set is None:
         return None
 
     # Existing vocabulary is available through the corpus. Extending a

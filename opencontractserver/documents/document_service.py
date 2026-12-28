@@ -28,6 +28,7 @@ from django.db.models import Exists, OuterRef, Q, QuerySet
 
 from opencontractserver.constants.document_processing import OCTET_STREAM_MIME_TYPE
 from opencontractserver.pipeline.registry import get_allowed_mime_types
+from opencontractserver.shared.services.authorization import log_attempt
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -346,13 +347,20 @@ class DocumentService:
                 Q(user_lock__isnull=True) | Q(user_lock_id=user.pk),
                 pk__in=asked | made_from.keys(),
             )
-            rows = BaseService.allowed(rows, user, PermissionTypes.DELETE)
+            granted = BaseService.allowed(rows, user, PermissionTypes.DELETE)
             # Held until the delete, so that none is filed or locked in between.
+            locked = without_tree_walk(granted).select_for_update(of=("self",))
+            held = {row.pk: row for row in locked}
             allowed = {
-                row.pk
-                for row in without_tree_walk(rows).select_for_update(of=("self",))
+                pk
+                for pk, row in held.items()
                 if not BaseService.require_deletable(row, user)
             }
+            if asked - held.keys():
+                # One that is filed or locked is no question of rights.
+                free = set(without_tree_walk(rows).values_list("pk", flat=True))
+                for pk in (asked & free) - held.keys():
+                    log_attempt(user, Document, pk, PermissionTypes.DELETE)
             staying = (asked | made_from.keys()) - allowed
             unchecked = list(staying)
             while unchecked:

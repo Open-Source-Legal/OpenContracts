@@ -13,10 +13,11 @@ from typing import Any
 from django.db import transaction
 
 from opencontractserver.annotations.models import AnnotationLabel
+from opencontractserver.shared.services.authorization import log_attempt
 from opencontractserver.shared.services.authorization.annotations import (
     label_reaches_beyond,
 )
-from opencontractserver.shared.services.authorization.roles import is_creator
+from opencontractserver.shared.services.authorization.roles import authored
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -44,7 +45,7 @@ class LabelService(BaseService):
         Only its creator is told why a label they own cannot be changed.
         """
         label = cls.get_or_none(AnnotationLabel, label_id, user, request=request)
-        if label is None or not is_creator(user, label):
+        if label is None or not authored(user, label, action):
             return ServiceResult.failure(cls.NOT_FOUND)
         if label.read_only:
             return ServiceResult.failure(cls.READ_ONLY % action.value.lower())
@@ -68,6 +69,8 @@ class LabelService(BaseService):
                 .values_list("pk", flat=True)
             )
             if len(ids) != len(wanted):
+                for label_id in wanted - set(ids):
+                    log_attempt(user, AnnotationLabel, label_id, PermissionTypes.DELETE)
                 return ServiceResult.failure(cls.NOT_FOUND)
             labels = []
             for label_id in ids:

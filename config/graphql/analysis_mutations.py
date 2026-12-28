@@ -34,15 +34,17 @@ import strawberry
 from django.conf import settings
 
 from config.graphql._util import strip_unset
-from config.graphql.core.auth import require_authenticated, user_passes_test
+from config.graphql.core.auth import PermissionDenied, require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from config.telemetry import record_event
+from opencontractserver.analyzer.models import Analysis
 from opencontractserver.analyzer.services import AnalysisLifecycleService
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import administers
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -233,7 +235,14 @@ def _mutate_MakeAnalysisPublic(payload_cls, root, info, analysis_id):
     # inner function ``mutate`` also keeps the rate limiter's default
     # cache group ("mutate", the decorated function's name) identical to
     # the graphene deployment.
-    @user_passes_test(site_admin)
+    if not administers(
+        info.context.user,
+        Analysis,
+        PermissionTypes.PERMISSION,
+        pk=from_global_id(analysis_id)[1],
+    ):
+        raise PermissionDenied()
+
     @graphql_ratelimit(rate=RateLimits.ADMIN_OPERATION)
     def mutate(root, info, analysis_id):
 

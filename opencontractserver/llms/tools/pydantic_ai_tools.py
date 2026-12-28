@@ -39,6 +39,7 @@ from opencontractserver.llms.exceptions import (
 from opencontractserver.llms.history_processors import InRunShrinkEvent
 from opencontractserver.llms.tools.tool_factory import CoreTool
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.corpus_actions import RunScope
 from opencontractserver.types.enums import PermissionTypes
 
@@ -291,6 +292,8 @@ async def _check_target_permissions(
         row = model.objects.filter(pk=pk).first()
         thread = getattr(row, "conversation", row)
         if thread is None or user is None or not thread.can_moderate(user, action):
+            if row is not None:
+                log_denial(user, row, PermissionTypes.UPDATE)
             raise PermissionError("Only a moderator of the thread can do this")
 
     if parameters.get("include_deleted") and parameters.get("thread_id"):

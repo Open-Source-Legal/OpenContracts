@@ -21,6 +21,7 @@ from config.graphql.core.auth import require_authenticated
 from config.ratelimit.decorators import graphql_ratelimit
 from config.ratelimit.rates import RateLimits
 from opencontractserver.constants.permissioning import REFERENCE_NOT_FOUND
+from opencontractserver.shared import refusals
 from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
@@ -34,11 +35,18 @@ logger = logging.getLogger(__name__)
 
 
 class ForgetAccess(FieldExtension):
-    """After a mutation, its payload and the next mutation look everything up again."""
+    """After a mutation, its payload and the next mutation look everything up again.
+
+    If it was refused, the audit trail gets what it did not find because the person cannot
+    read it.
+    """
 
     def resolve(self, next_: Any, source: Any, info: Any, **kwargs: Any) -> Any:
         try:
-            return next_(source, info, **kwargs)
+            with refusals.writing() as write:
+                result = next_(source, info, **kwargs)
+                write.is_refused = getattr(result, "ok", True) is False
+            return result
         finally:
             forget_memos(info.context)
 

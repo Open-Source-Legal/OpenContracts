@@ -49,8 +49,9 @@ the person when READ on the document itself is refused. It names walls and group
 treat it as confidential.
 
 Most refused changes are logged at INFO with IDs that fit the command:
-`Access denied: user=7 action=UPDATE object=corpuses.Corpus:12`. Refused reads are not
-logged, and neither are refusals inside some services, so a missing line proves nothing.
+`Access denied: user=7 action=UPDATE object=corpuses.Corpus:12`. They are also in the
+[audit trail](ethical_walls.md#audit-trail), which says what is left out. Refused reads
+are in neither.
 
 ## Actions
 

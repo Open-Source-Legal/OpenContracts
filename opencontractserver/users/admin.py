@@ -2,12 +2,16 @@ from django.contrib import admin
 from django.contrib.auth import admin as auth_admin
 from django.contrib.auth import get_user_model
 from django.utils.translation import gettext_lazy as _
+from walls.models import AuditEvent
 
-from opencontractserver.shared.admin import GuardedModelAdmin
+from opencontractserver.shared.admin import AuditEventAdmin, GuardedModelAdmin
 from opencontractserver.users.forms import UserChangeForm, UserCreationForm
 from opencontractserver.users.models import Assignment, UserExport, UserImport
 
 User = get_user_model()
+
+admin.site.unregister(AuditEvent)
+admin.site.register(AuditEvent, AuditEventAdmin)
 
 
 @admin.register(User)

@@ -14,9 +14,13 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import (
+    administers,
+    site_admin,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from django.db.models import QuerySet
@@ -93,7 +97,7 @@ class WorkerAccountService(BaseService):
         """
         from opencontractserver.worker_uploads.models import WorkerAccount
 
-        if not site_admin(user):
+        if not administers(user, WorkerAccount, PermissionTypes.CREATE):
             return ServiceResult.failure(cls._SUPERUSER_ONLY_MSG)
 
         try:
@@ -129,7 +133,8 @@ class WorkerAccountService(BaseService):
         """
         from opencontractserver.worker_uploads.models import WorkerAccount
 
-        if not site_admin(user):
+        update = PermissionTypes.UPDATE
+        if not administers(user, WorkerAccount, update, pk=worker_account_id):
             return ServiceResult.failure(cls._SUPERUSER_ONLY_MSG)
 
         try:

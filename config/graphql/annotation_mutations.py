@@ -74,7 +74,7 @@ from opencontractserver.shared.services.authorization.annotations import (
     valid_endpoints,
 )
 from opencontractserver.shared.services.authorization.corpuses import can_ensure_label
-from opencontractserver.shared.services.authorization.roles import is_creator
+from opencontractserver.shared.services.authorization.roles import authored
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import LabelType, PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -1802,7 +1802,7 @@ def _mutate_UpdateNote(payload_cls, root, info, note_id, new_content, title=None
             return payload_cls(ok=False, message=not_found_msg, obj=None, version=None)
 
         # Only the creator may edit a note (visibility != edit rights)
-        if not is_creator(user, note):
+        if not authored(user, note, PermissionTypes.UPDATE):
             return payload_cls(
                 ok=False,
                 message=not_found_msg,

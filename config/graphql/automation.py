@@ -22,7 +22,7 @@ from graphql.execution.values import (
     get_argument_values,
     get_variable_values,
 )
-from graphql.language import FragmentDefinitionNode
+from graphql.language import FragmentDefinitionNode, OperationType
 from rest_framework.exceptions import PermissionDenied
 from strawberry.extensions import SchemaExtension
 
@@ -33,6 +33,7 @@ from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.users.services.automation_credentials import (
     DENIED,
     Scope,
+    log_out_of_scope,
     require_scope,
 )
 
@@ -262,6 +263,8 @@ class AutomationScopeExtension(SchemaExtension):
                     try:
                         _check_operation(user, schema, document, operation, variables)
                     except PermissionDenied:
+                        if operation.operation == OperationType.MUTATION:
+                            log_out_of_scope(user)
                         context.result = ExecutionResult(
                             data=None, errors=[GraphQLError(DENIED)]
                         )

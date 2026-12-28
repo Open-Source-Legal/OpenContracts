@@ -28,15 +28,6 @@ CHECKED_AFTER_LOOKUP = {
     f"{_GRAPHQL}/conversation_queries.py::_resolve_Query_moderation_metrics": [
         "Corpus by id"
     ],
-    f"{_GRAPHQL}/corpus_folder_mutations.py::_mutate_UpdateCorpusFolderMutation": [
-        "CorpusFolder by id"
-    ],
-    f"{_GRAPHQL}/corpus_folder_mutations.py::_mutate_MoveCorpusFolderMutation": [
-        "CorpusFolder by id"
-    ],
-    f"{_GRAPHQL}/corpus_folder_mutations.py::_mutate_DeleteCorpusFolderMutation": [
-        "CorpusFolder by id"
-    ],
     f"{_GRAPHQL}/corpus_mutations.py::_mutate_CreateCorpusMutation": ["Corpus by id"],
     f"{_GRAPHQL}/extract_mutations.py::_mutate_SetMetadataValue": ["Document by id"],
     f"{_GRAPHQL}/extract_mutations.py::_mutate_DeleteMetadataValue": ["Document by id"],

@@ -32,7 +32,7 @@ from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.services.authorization.ethical_walls import walled
-from opencontractserver.shared.services.authorization.roles import is_creator
+from opencontractserver.shared.services.authorization.roles import authored, is_creator
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
 )
@@ -137,8 +137,9 @@ class CorpusService(BaseService):
 
         A wall or a legal hold stops the creator too.
         """
-        return is_creator(user, corpus) and not cls.require_permission(
-            corpus, user, PermissionTypes.UPDATE
+        change = PermissionTypes.UPDATE
+        return authored(user, corpus, change) and not cls.require_permission(
+            corpus, user, change
         )
 
     @classmethod

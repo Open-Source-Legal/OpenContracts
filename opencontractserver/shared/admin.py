@@ -1,12 +1,16 @@
 """Walls admin rules and forms, with the shared grant-write lifetime."""
 
+from django.contrib import admin
 from walls.admin import (
     AdminGroupObjectPermissionsForm,
     AdminUserObjectPermissionsForm,
 )
+from walls.admin import AuditEventAdmin as WallsAuditEventAdmin
 from walls.admin import GuardedModelAdmin as WallsGuardedModelAdmin
 from walls.forms import BaseObjectPermissionsForm
+from walls.models import AuditEvent
 
+from opencontractserver.constants.permissioning import WRITE_REFUSED
 from opencontractserver.shared.grant_cache import permission_grant_change
 
 
@@ -41,3 +45,21 @@ class GuardedModelAdmin(WallsGuardedModelAdmin):
 
     def get_obj_perms_manage_group_form(self, request):
         return _GroupPermissionsForm
+
+
+class _AuditActionFilter(admin.SimpleListFilter):
+    title = "action"
+    parameter_name = "action"
+
+    def lookups(self, request, model_admin):
+        return [*AuditEvent.Action.choices, (WRITE_REFUSED, "Write refused")]
+
+    def queryset(self, request, queryset):
+        return queryset.filter(action=self.value()) if self.value() else queryset
+
+
+class AuditEventAdmin(WallsAuditEventAdmin):
+    """The audit trail, with the refused writes that this application adds to it."""
+
+    def get_list_filter(self, request):
+        return [_AuditActionFilter, "content_type"]

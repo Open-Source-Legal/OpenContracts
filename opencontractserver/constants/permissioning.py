@@ -58,3 +58,9 @@ REFERENCE_NOT_FOUND = "Resource not found or access denied."
 # A request looks up the rows behind a wall once and lists their IDs in its queries.
 # Above this number the walls stay a subquery: see docs/permissioning/ethical_walls.md.
 MAX_WALLED_IDS = 1000
+
+WRITE_REFUSED = "write_refused"
+"""``walls.AuditEvent.action`` of a refused write. The library has no action for it."""
+
+MAX_REFUSALS_AT_ONCE = 100
+"""How many different refused writes one request can leave in the audit trail."""
