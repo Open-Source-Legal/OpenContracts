@@ -132,7 +132,7 @@ class LazyConnectionTests(TestCase):
             User.objects.create_user(username=name, password="x")
         users = User.objects.filter(username__in="abc").order_by("username")
 
-        with self.assertNumQueries(1):
+        with self.assertNumQueries(0):
             page = resolve_connection_from_iterable(users, {"first": 2})
         with self.assertNumQueries(1):
             names = [edge.node.username for edge in page.edges]

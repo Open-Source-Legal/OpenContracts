@@ -751,9 +751,9 @@ class TestCorpusQueryEfficiency(TestCase):
         # First run to warm up any caches
         self.graphene_client.execute(query)
 
-        # Connection count, page with document/annotation counts, category prefetch.
-        # Direct and group READ grants are subqueries in the first two statements.
-        with self.assertNumQueries(3):
+        # Page with document/annotation counts, category prefetch. Direct and group
+        # READ grants are subqueries in the first. Nothing asks for ``totalCount``.
+        with self.assertNumQueries(2):
             result = self.graphene_client.execute(query)
 
         self.assertIsNone(

@@ -26,9 +26,10 @@ from typing import Any, Callable, Optional
 import django.db.models
 import strawberry
 from django.core.exceptions import ValidationError
-from django.db.models import Count, Manager, QuerySet
+from django.db.models import BigIntegerField, Count, Manager, QuerySet
 
 from config.graphql.core.pages import answer_for_page, as_page, is_listed
+from opencontractserver.shared.QuerySets import CachedCountQuerySetMixin
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.utils.ids import (
     cursor_to_offset,
@@ -282,6 +283,12 @@ class PageInfo:
     )
 
 
+def _count(iterable: Any) -> int:
+    if isinstance(iterable, QuerySet):
+        return iterable.count()
+    return len(iterable) if iterable is not None else 0
+
+
 class ConnectionValue:
     """Runtime value returned by connection resolvers.
 
@@ -290,21 +297,25 @@ class ConnectionValue:
     default (getattr) resolution, and the ``totalCount`` / page-aware
     resolvers read ``iterable`` / ``length``.
 
-    Either value may be a zero-argument callable, which runs on first read. A
-    query that selects only ``totalCount`` then never loads the rows.
+    Edges and page info may be a zero-argument callable, which runs on first read,
+    and so does the count if no length is given. A query that selects only
+    ``totalCount`` then never loads the rows, and one that does not select it never
+    counts them.
     """
 
-    __slots__ = ("_edges", "_page_info", "iterable", "length")
+    __slots__ = ("_edges", "_page_info", "iterable", "_length")
 
     def __init__(
         self,
         edges: list[EdgeValue] | Callable[[], list[EdgeValue]],
         page_info: PageInfo | Callable[[], PageInfo],
+        length: int | None = None,
+        iterable: Any = None,
     ) -> None:
         self._edges = edges
         self._page_info = page_info
-        self.iterable: Any = None
-        self.length: int | None = None
+        self._length = length
+        self.iterable = iterable
 
     @property
     def edges(self) -> list[EdgeValue]:
@@ -318,6 +329,20 @@ class ConnectionValue:
             self._page_info = self._page_info()
         return self._page_info
 
+    @property
+    def length(self) -> int:
+        """How many rows there are on all pages together. Counts them on first read."""
+        if self._length is None:
+            self._length = _count(self.iterable)
+        return self._length
+
+    @property
+    def is_counted(self) -> bool:
+        return self._length is not None
+
+    def set_length(self, length: int) -> None:
+        self._length = length
+
 
 class EdgeValue:
     __slots__ = ("node", "cursor")
@@ -329,12 +354,7 @@ class EdgeValue:
 
 def _resolve_total_count(root: ConnectionValue, info: strawberry.Info) -> int:
     """Port of ``config.graphql.base.CountableConnection.resolve_total_count``."""
-    if root.length is not None:
-        return root.length
-    iterable = root.iterable
-    if isinstance(iterable, QuerySet):
-        return iterable.count()
-    return len(iterable) if iterable is not None else 0
+    return root.length
 
 
 def _resolve_current_page(root: ConnectionValue, info: strawberry.Info) -> int:
@@ -441,6 +461,48 @@ def _lacks_order(iterable: Any) -> bool:
     )
 
 
+def _page_from_the_front(rows: QuerySet, start: int, size: int) -> ConnectionValue:
+    """``size`` rows from ``start`` on, without counting all of them.
+
+    The query asks for one row more, which tells whether another page follows. If none
+    does, this is the end of the list, and its length needs no query either.
+    """
+    if start < 0:
+        raise ValueError("Negative indexing is not supported.")
+    follows = False
+
+    def load_edges() -> list[EdgeValue]:
+        nonlocal follows
+        # A cursor can name any number, also one that is too large for the database.
+        if start + size + 1 > BigIntegerField.MAX_BIGINT:
+            return []
+        counted = connection.is_counted and not isinstance(
+            rows, CachedCountQuerySetMixin
+        )
+        if counted and connection.length <= start:
+            return []
+        found = list(rows[start : start + size + 1])
+        follows = len(found) > size
+        if not follows and not connection.is_counted and (found or start == 0):
+            connection.set_length(start + len(found))
+        return [
+            EdgeValue(node=value, cursor=offset_to_cursor(start + index))
+            for index, value in enumerate(as_page(found[:size]))
+        ]
+
+    def build_page_info() -> PageInfo:
+        edges = connection.edges
+        return PageInfo(
+            start_cursor=edges[0].cursor if edges else None,
+            end_cursor=edges[-1].cursor if edges else None,
+            has_previous_page=False,
+            has_next_page=follows,
+        )
+
+    connection = ConnectionValue(load_edges, build_page_info, iterable=rows)
+    return connection
+
+
 def resolve_connection_from_iterable(
     iterable: Any,
     args: dict[str, Any],
@@ -449,7 +511,9 @@ def resolve_connection_from_iterable(
 ) -> ConnectionValue:
     """Port of ``DjangoConnectionField.resolve_connection``.
 
-    ``count`` replaces the count query when the caller knows the length.
+    ``count`` replaces the count query when the caller knows the length. Otherwise only
+    ``totalCount`` and the arguments ``last`` and ``before`` count the rows of a query. A
+    page from the front does without.
     """
     args = dict(args)
 
@@ -464,23 +528,38 @@ def resolve_connection_from_iterable(
 
     iterable = maybe_queryset(iterable)
 
-    if count is not None:
-        array_length = count()
-    elif isinstance(iterable, QuerySet):
-        array_length = iterable.count()
-    else:
-        array_length = len(iterable)
-
-    slice_start = min(
-        get_offset_with_default(args.get("after"), -1) + 1,
-        array_length,
-    )
     if (
         max_limit is not None
         and args.get("first", None) is None
         and args.get("last", None) is None
     ):
         args["first"] = max_limit
+    first, last = args.get("first"), args.get("last")
+    if isinstance(first, int) and first < 0:
+        raise ValueError("Argument 'first' must be a non-negative integer.")
+    if isinstance(last, int) and last < 0:
+        raise ValueError("Argument 'last' must be a non-negative integer.")
+
+    if _lacks_order(iterable):
+        # Pages of an unordered query can repeat or skip rows.
+        iterable = iterable.order_by("pk")
+
+    if (
+        isinstance(iterable, QuerySet)
+        and not is_loaded(iterable)
+        and count is None
+        and isinstance(first, int)
+        and last is None
+        and not args.get("before")
+    ):
+        start = get_offset_with_default(args.get("after"), -1) + 1
+        return _page_from_the_front(iterable, start, first)
+
+    array_length = _count(iterable) if count is None else count()
+    slice_start = min(
+        get_offset_with_default(args.get("after"), -1) + 1,
+        array_length,
+    )
 
     # Compute the requested window before evaluating a queryset. Preserve
     # cursor bounds and directional page flags from the existing API.
@@ -495,19 +574,12 @@ def resolve_connection_from_iterable(
     if 0 <= before_offset < array_length:
         end_offset = min(end_offset, before_offset)
 
-    first, last = args.get("first"), args.get("last")
     if isinstance(first, int):
-        if first < 0:
-            raise ValueError("Argument 'first' must be a non-negative integer.")
         end_offset = min(end_offset, start_offset + first)
     if isinstance(last, int):
-        if last < 0:
-            raise ValueError("Argument 'last' must be a non-negative integer.")
         start_offset = max(start_offset, end_offset - last)
-
-    if _lacks_order(iterable):
-        # Pages of an unordered query can repeat or skip rows.
-        iterable = iterable.order_by("pk")
+    # Nothing lies between a cursor and one ahead of it.
+    end_offset = max(end_offset, start_offset)
 
     window = iterable[slice_start:][
         start_offset - slice_start : end_offset - slice_start
@@ -530,9 +602,7 @@ def resolve_connection_from_iterable(
             and end_offset < (before_offset if before else array_length),
         )
 
-    connection = ConnectionValue(load_edges, build_page_info)
-    connection.iterable = iterable
-    connection.length = array_length
+    connection = ConnectionValue(load_edges, build_page_info, array_length, iterable)
     return connection
 
 
