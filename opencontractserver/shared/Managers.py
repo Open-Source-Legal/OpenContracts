@@ -9,10 +9,6 @@ from django.db import IntegrityError
 from django.db.models import Manager, Model, Prefetch, Q, QuerySet
 
 from opencontractserver.constants.search import DIM_TO_FIELD_MAP
-from opencontractserver.shared.prefetch_attrs import (
-    permission_prefetches,
-    track_permission_prefetches,
-)
 from opencontractserver.shared.QuerySets import (
     AnnotationQuerySet,
     DocumentQuerySet,
@@ -44,19 +40,11 @@ def _apply_document_prefetches(
 ) -> QuerySet:
     """Load with documents what nearly every use of them reads.
 
-    That is a few joins and the user's own grants, which land on each instance
-    (``shared/prefetch_attrs.py``) for ``user_can`` and ``myPermissions``. Whoever
-    lists annotations, relationships or notes with the documents loads them there.
-    ``with_doc_label_annotations`` adds the ``DOC_TYPE_LABEL`` annotations, the
-    badges of a document list.
+    That is a few joins. Whoever lists annotations, relationships or notes with the
+    documents loads them there. ``with_doc_label_annotations`` adds the
+    ``DOC_TYPE_LABEL`` annotations, the badges of a document list.
     """
     queryset = queryset.select_related("creator", "user_lock", "parent")
-
-    if user and not user.is_anonymous:
-        from opencontractserver.documents.models import Document
-
-        queryset = queryset.prefetch_related(*permission_prefetches(Document, user))
-        queryset = track_permission_prefetches(queryset, user.id)
 
     if with_doc_label_annotations:
         from opencontractserver.annotations.models import DOC_TYPE_LABEL, Annotation

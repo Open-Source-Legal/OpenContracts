@@ -13,6 +13,7 @@ from django.db.models import Exists, OuterRef
 from walls import barriers
 
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.grant_cache import grant_table
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
     resolve_user_for_user_can,
@@ -23,7 +24,7 @@ from .actions import ALL, CRUD, VERBS
 from .corpuses import covered_paths
 from .labels import is_shown_by_public_corpus
 from .policies import can, policy_for
-from .standard import grant_table, readable_rows
+from .standard import readable_rows
 
 
 @dataclass(frozen=True)

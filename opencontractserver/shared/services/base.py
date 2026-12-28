@@ -102,7 +102,7 @@ class BaseService:
         return allowed(rows, user, permission)
 
     @staticmethod
-    def rights(rows: Any, user: Any) -> dict[Any, set[Any]]:
+    def rights(rows: Any, user: Any) -> dict[Any, frozenset[Any]]:
         """Everything ``user`` may do with each of the loaded ``rows``, by ID."""
         from opencontractserver.shared.services.authorization.policies import rights
 

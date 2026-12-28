@@ -8,7 +8,7 @@ from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, Whe
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
 from opencontractserver.shared.QuerySets import is_live
-from opencontractserver.shared.request_memo import current_scope, deciding, request_memo
+from opencontractserver.shared.request_memo import deciding, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls, log_attempt
@@ -240,6 +240,7 @@ def creation_parents(
     return path.document, path.corpus
 
 
+@deciding()
 def parent_rights(
     user,
     document_id,
@@ -290,7 +291,7 @@ def parent_rights(
         comment = read if corpus and corpus.allow_comments else both(P.COMMENT)
         return Rights(read, both(P.CREATE), both(P.UPDATE), both(P.DELETE), comment)
 
-    if current_scope() is None or not include_group_permissions:
+    if not include_group_permissions:
         return compute()
     key = (user.pk, document_id, corpus_id)
     cache = request_memo("annotation rights")

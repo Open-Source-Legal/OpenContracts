@@ -1,25 +1,32 @@
-"""Grant-set memoization shared by instance and request permission checks."""
+"""The grants on single objects, remembered while a request is answered.
+
+They are kept with everything else that access checks remember (``request_memo``), with
+one entry for a person and a row. So nothing is remembered outside a request or a decision,
+and nothing hangs on the rows. ``load_grants`` looks up many rows at once.
+
+An entry says when it was read (``GrantSnapshot``). Whoever writes grants does it in
+``permission_grant_change``. A change of group membership or of a permission calls
+``invalidate_actor_grants``. Either makes older entries useless wherever they are held, also
+in requests that other threads are answering. An entry that was read from grants that are
+not committed is useless once they are rolled back.
+"""
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from copy import copy
-from functools import wraps
-from typing import Any, NamedTuple, TypeVar, cast
+from typing import Any, NamedTuple
 from weakref import WeakValueDictionary
 
+from django.apps import apps
 from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db.models import BooleanField, Model, Value
 
-from opencontractserver.constants.permissioning import (
-    INSTANCE_PERMS_CACHE_ATTR,
-    MODEL_PERMS_CACHE_ATTR,
-)
 from opencontractserver.shared.audit_actor import naming_the_actor
-from opencontractserver.shared.request_memo import forget_memos
-
-_Collector = TypeVar("_Collector", bound=Callable[..., set[str]])
+from opencontractserver.shared.request_memo import forget_memos, request_memo
 
 
 class _RevisionState(NamedTuple):
@@ -66,14 +73,13 @@ def grant_revision(instance, user_id):
     """Share a revision while cached snapshots or a pending write need it."""
     if getattr(instance, "pk", None) is None:
         return None
-    key = (
-        getattr(getattr(instance, "_state", None), "db", None) or DEFAULT_DB_ALIAS,
-        instance._meta.app_label,
-        instance._meta.model_name,
-        instance.pk,
-        user_id,
-    )
-    return _revision(key)
+    return _revision((*_place(instance), user_id))
+
+
+def _place(instance) -> tuple[Any, ...]:
+    """Which row of which database ``instance`` is, however often it was loaded."""
+    using = getattr(getattr(instance, "_state", None), "db", None) or DEFAULT_DB_ALIAS
+    return (using, instance._meta.label_lower, instance.pk)
 
 
 def invalidate_actor_grants(user_ids, *, using):
@@ -135,9 +141,8 @@ def _read_context(connection):
 class GrantSnapshot:
     """Connection, transaction and grant revisions observed before a read.
 
-    Prefetch consumers may reuse committed rows across connections. Grant-set
-    caches keep their existing connection-local hit rule. Neither permits an
-    uncommitted snapshot to cross connections.
+    It is of use on its own connection only, so grants that are not committed never
+    reach another one.
     """
 
     def __init__(self, connection, revision=None, *, user_id=None):
@@ -152,14 +157,12 @@ class GrantSnapshot:
             revisions.append(_revision((connection.alias, user_id)))
         self.revisions = [(item, item.state) for item in revisions]
 
-    def valid(self, connection, *, allow_committed=False):
+    def valid(self, connection):
         connection.validate_no_broken_transaction()
         marker = self.transaction
         if marker is not None and not marker.valid():
             return False
-        if self.connection is not connection and not (
-            allow_committed and (marker is None or marker.committed)
-        ):
+        if self.connection is not connection:
             return False
         # A writer's own final reads stay warm after commit. Other connections
         # may have read the old committed rows while this write was pending.
@@ -173,123 +176,118 @@ class GrantSnapshot:
         return True
 
 
-class PermissionGrantCache(dict):
-    """Shared instance/request storage; values remain immutable granted sets."""
+class _Held(NamedTuple):
+    """Codenames of the permissions that somebody holds on one row."""
 
-    def __init__(self):
-        super().__init__()
-        self._lock = threading.Lock()
-        self._contexts: dict[Any, GrantSnapshot] = {}
-        self._generation = 0
-
-    def get_or_compute(
-        self, key, compute, *, using=None, revision=None, user_id=None
-    ) -> set[str]:
-        connection = transaction.get_connection(using)
-        with self._lock:
-            value = self.get(key)
-            context = self._contexts.get(key)
-            if value is not None and context is not None and context.valid(connection):
-                return set(value)
-            self.pop(key, None)
-            self._contexts.pop(key, None)
-            generation = self._generation
-        snapshot = GrantSnapshot(connection, revision, user_id=user_id)
-        # ORM work stays outside the cache lock. A simultaneous invalidation
-        # makes this result ineligible for reuse, even if the cache was empty.
-        granted = compute()
-        with self._lock:
-            if generation == self._generation and snapshot.valid(connection):
-                self[key] = frozenset(granted)
-                self._contexts[key] = snapshot
-        return granted
-
-    def discard_where(self, matches):
-        with self._lock:
-            self._generation += 1
-            for key in [key for key in self if matches(key)]:
-                del self[key]
-                self._contexts.pop(key, None)
-
-    def drop_for_user(self, user_id):
-        self.discard_where(lambda key: key[0] == user_id)
-
-    def clear(self):
-        self.discard_where(lambda key: True)
+    read: GrantSnapshot
+    own: frozenset[str]
+    # Including those that come through a group.
+    all: frozenset[str]
 
 
-def model_permission_grants(user):
-    """Collect backend model grants with the same transaction/actor lifetime.
-
-    The copy drops backend caches through PermissionStateMixin. Computing on a
-    separate User avoids sharing Django's mutable caches between connections.
-    """
-    cache = getattr(user, MODEL_PERMS_CACHE_ATTR, None)
-    if cache is None:
-        cache = user.__dict__.setdefault(MODEL_PERMS_CACHE_ATTR, PermissionGrantCache())
-    user_id = getattr(user, "id", None)
-    return cache.get_or_compute(
-        (user_id, user.is_active, user.is_superuser),
-        lambda: copy(user).get_all_permissions(),
-        using=getattr(getattr(user, "_state", None), "db", None),
-        user_id=user_id,
-    )
+def grant_table(model: type[Model], *, groups: bool = False) -> Any:
+    """The model that stores grants on ``model``. Some models have none."""
+    name = model._meta.model_name
+    if name is None:
+        raise RuntimeError(f"Concrete manager invoked on abstract model {model}")
+    kind = "group" if groups else "user"
+    try:
+        return apps.get_model(model._meta.app_label, f"{name}{kind}objectpermission")
+    except (LookupError, ImportError):
+        return None
 
 
-def cached_permission_grants(collect: _Collector) -> _Collector:
-    """Memoize an instance's grant collector using the shared transaction rules."""
+def granted_codenames(user, instance, *, include_groups: bool = True) -> frozenset[str]:
+    """The permissions that ``user`` was granted on ``instance``. At most one query."""
+    if user.id is None:  # A visitor without an account.
+        return frozenset()
+    held = _held([instance], user)[instance.pk]
+    return held.all if include_groups else held.own
 
-    @wraps(collect)
-    def cached(user, instance, include_group_permissions=True):
-        user_id = getattr(user, "id", None)
-        if user_id is None or not getattr(user, "is_authenticated", False):
-            return collect(user, instance, include_group_permissions)
-        cache = getattr(instance, INSTANCE_PERMS_CACHE_ATTR, None)
-        if cache is None:
-            cache = instance.__dict__.setdefault(
-                INSTANCE_PERMS_CACHE_ATTR, PermissionGrantCache()
+
+def load_grants(rows: Iterable[Model], user: Any) -> None:
+    """Remember the grants of ``user`` on loaded ``rows`` of one model, in one query."""
+    _held(list(rows), user)
+
+
+def _held(rows: list[Any], user: Any) -> dict[Any, _Held]:
+    memo = request_memo("grants")
+    held: dict[Any, _Held] = {}
+    unknown = []
+    connection = transaction.get_connection(rows[0]._state.db) if rows else None
+    for row in rows:
+        known = memo.get((*_place(row), user.id))
+        if known is not None and known.read.valid(connection):
+            held[row.pk] = known
+        elif row.pk not in held:
+            unknown.append(row)
+    if unknown:
+        # Taken before the query. A change of rights during it makes them invalid.
+        reads = {
+            row.pk: GrantSnapshot(
+                connection, grant_revision(row, user.id), user_id=user.id
             )
-        elif not isinstance(cache, PermissionGrantCache):
-            # Legacy dictionaries have no transaction provenance; re-read them.
-            cache = PermissionGrantCache()
-            setattr(instance, INSTANCE_PERMS_CACHE_ATTR, cache)
-        try:
-            return cache.get_or_compute(
-                (user_id, bool(include_group_permissions)),
-                lambda: collect(user, instance, include_group_permissions),
-                using=getattr(getattr(instance, "_state", None), "db", None),
-                revision=grant_revision(instance, user_id),
-                user_id=user_id if include_group_permissions else None,
+            for row in unknown
+        }
+        own, every = _query(unknown, user)
+        for row in unknown:
+            held[row.pk] = memo[(*_place(row), user.id)] = _Held(
+                reads[row.pk], frozenset(own[_key(row)]), frozenset(every[_key(row)])
             )
-        except Exception:
-            if (
-                not cache
-                and getattr(instance, INSTANCE_PERMS_CACHE_ATTR, None) is cache
-            ):
-                delattr(instance, INSTANCE_PERMS_CACHE_ATTR)
-            raise
-
-    return cast(_Collector, cached)
+    return held
 
 
-def invalidate_permission_grants(instance, user_id):
-    """Expire held snapshots now and foreign connection reads again on commit."""
-    from opencontractserver.shared.prefetch_attrs import discard_permission_prefetch
+def _key(row: Any) -> Any:
+    """Its ID as the database returns it. An instance can be built with a string."""
+    return row._meta.pk.to_python(row.pk)
 
+
+def _query(rows: list[Any], user: Any) -> tuple[Any, Any]:
+    """The codenames by row: the user's own, and all of them."""
+    model, using = type(rows[0]), rows[0]._state.db
+    pks = [row.pk for row in rows]
+
+    def grants(groups: bool, **holder: Any) -> Any:
+        table = grant_table(model, groups=groups)._default_manager.using(using)
+        return (
+            table.filter(content_object_id__in=pks, **holder)
+            .annotate(is_own=Value(not groups, output_field=BooleanField()))
+            .values_list("content_object_id", "permission__codename", "is_own")
+        )
+
+    own: defaultdict[Any, set[str]] = defaultdict(set)
+    every: defaultdict[Any, set[str]] = defaultdict(set)
+    direct = grants(False, user_id=user.id)
+    by_group = grants(True, group_id__in=user.groups.values("pk"))
+    for pk, codename, is_own in direct.union(by_group):
+        every[pk].add(codename)
+        if is_own:
+            own[pk].add(codename)
+    return own, every
+
+
+def model_permission_grants(user) -> frozenset[str]:
+    """The permissions on whole models that ``user`` holds, as ``app.codename``."""
+    memo = request_memo("grants on models")
+    # The account itself can be switched off, or changed to a superuser.
+    key = (user.pk, user.is_active, user.is_superuser)
+    # A visitor is no row of a database.
+    using = getattr(getattr(user, "_state", None), "db", None)
+    connection = transaction.get_connection(using)
+    known = memo.get(key)
+    if known is None or not known[0].valid(connection):
+        read = GrantSnapshot(connection, user_id=user.pk)
+        # A copy, because Django stores the answer on the user it is asked about.
+        known = memo[key] = (read, frozenset(copy(user).get_all_permissions()))
+    return known[1]
+
+
+def invalidate_permission_grants(instance, user_id) -> None:
+    """Forget what is remembered about the grants of one person on one row."""
     revision = grant_revision(instance, user_id)
     if revision is not None:
         revision.invalidate(transaction.get_connection(instance._state.db))
-    discard_permission_prefetch(instance, user_id)
-    cache = getattr(instance, INSTANCE_PERMS_CACHE_ATTR, None)
-    if isinstance(cache, PermissionGrantCache):
-        cache.drop_for_user(user_id)
-    elif cache is not None:
-        for key in [key for key in cache if key[0] == user_id]:
-            cache.pop(key, None)
     forget_memos()
-    from opencontractserver.utils.permission_optimizer import get_request_optimizer
-
-    get_request_optimizer().invalidate(user_id=user_id, instance=instance)
 
 
 @contextmanager
@@ -305,6 +303,5 @@ def permission_grant_change(instance, user_id=None, *, groups=False):
         yield
         if groups:
             invalidate_actor_grants((None,), using=using)
-            forget_memos()
         else:
             invalidate_permission_grants(instance, user_id)

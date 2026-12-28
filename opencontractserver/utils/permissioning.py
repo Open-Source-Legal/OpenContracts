@@ -7,22 +7,16 @@ from typing import TYPE_CHECKING, Any
 import django
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
-from django.db import transaction  # noqa: F401 - preserve the existing module alias
 from walls import audit
 from walls.ctypes import get_content_type
 from walls.shortcuts import assign_perms, remove_perms
 from walls.utils import get_identity
 
 from opencontractserver.shared.audit_actor import naming_the_actor
-from opencontractserver.shared.grant_cache import (  # noqa: F401 - legacy import alias
-    PermissionGrantCache as _InstancePermsCache,
-)
 from opencontractserver.shared.grant_cache import (
-    cached_permission_grants,
+    grant_table,
+    granted_codenames,
     permission_grant_change,
-)
-from opencontractserver.shared.prefetch_attrs import (
-    permission_prefetch,
 )
 from opencontractserver.shared.request_memo import forget_memos
 from opencontractserver.shared.services.authorization.actions import (
@@ -58,10 +52,9 @@ def set_permissions_for_obj_to_user(
         is_new: The object was just created, so there are no grants to lock and
             read. Saves two queries.
 
-    Django membership/model-permission edits and Walls admin forms share
-    this cache lifetime. Raw Walls or through-table writes, caller-supplied
-    prefetch attributes, and creator/public fields retain explicit invalidation
-    duties: ``grant_cache.permission_grant_change``, or load the row again.
+    A request that remembers the old grants forgets them. So it does after changes of
+    group membership and in the Walls admin forms. Whoever writes to the grant tables in
+    another way does it in ``grant_cache.permission_grant_change``.
     """
 
     from opencontractserver.shared.services.authorization.policies import takes_grants
@@ -136,30 +129,6 @@ def copy_grants(source: django.db.models.Model, target: django.db.models.Model) 
     forget_memos()
 
 
-def _granted_codenames(
-    user: UserModel | AnonymousUser, instance: Any, include_groups: bool
-) -> set[str]:
-    """The grants ``user`` holds on ``instance``, from its prefetch or in one query."""
-    name = instance._meta.model_name
-    own = permission_prefetch(instance, user.id)
-    by_group = permission_prefetch(instance, user.id, groups=True)
-    if own is not None and (by_group is not None or not include_groups):
-        rows = [*own, *by_group] if include_groups else own
-        return {row.permission.codename for row in rows}
-
-    held = getattr(instance, f"{name}userobjectpermission_set").filter(user_id=user.id)
-    codenames = held.values_list("permission__codename", flat=True)
-    if include_groups:
-        by_group = getattr(instance, f"{name}groupobjectpermission_set").filter(
-            group_id__in=user.groups.values("pk")
-        )
-        codenames = codenames.union(
-            by_group.values_list("permission__codename", flat=True)
-        )
-    return set(codenames)
-
-
-@cached_permission_grants
 def get_users_permissions_for_obj(
     user: UserModel | AnonymousUser,
     instance: django.db.models.Model,
@@ -169,13 +138,15 @@ def get_users_permissions_for_obj(
     The permission codenames ``user`` has on ``instance``, READ included when the
     row is public. Superusers get no more than anyone else.
 
-    Remembered on the instance for its lifetime. ``set_permissions_for_obj_to_user``
-    drops the entry; ``refresh_from_db`` does not (``INSTANCE_PERMS_CACHE_ATTR``).
+    A request looks its grants up once (``shared/grant_cache.py``).
     """
     name = instance._meta.model_name
     public = {f"read_{name}"} if getattr(instance, "is_public", False) else set()
-    if hasattr(instance, f"{name}userobjectpermission_set"):
-        return public | _granted_codenames(user, instance, include_group_permissions)
+    if grant_table(type(instance)) is not None:
+        granted = granted_codenames(
+            user, instance, include_groups=include_group_permissions
+        )
+        return public | granted
     # A model without grant tables, such as AnnotationLabel: its creator may do all.
     # A visitor has no id, and some models have no creator.
     if user.id is not None and getattr(instance, "creator_id", None) == user.id:

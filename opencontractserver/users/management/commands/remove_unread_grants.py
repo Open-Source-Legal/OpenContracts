@@ -16,11 +16,11 @@ from django.db.models import QuerySet
 from walls.models import GroupObjectPermission, UserObjectPermission
 
 from opencontractserver.constants.permissioning import UNREAD_GRANT_BATCH_SIZE
+from opencontractserver.shared.grant_cache import grant_table
 from opencontractserver.shared.services.authorization.policies import (
     POLICIES,
     takes_grants,
 )
-from opencontractserver.shared.services.authorization.standard import grant_table
 
 
 def unread_grants() -> Iterator[tuple[str, QuerySet]]:

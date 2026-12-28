@@ -39,7 +39,7 @@ from config.graphql.annotation_version_review import AnnotationVersionState
 from config.graphql.base_types import build_flat_tree
 from config.graphql.core import permissions as core_permissions
 from config.graphql.core.filtering import setup_filterset
-from config.graphql.core.pages import answer_for_page, as_page
+from config.graphql.core.pages import answer_for_page, as_page, is_listed
 from config.graphql.core.permissions import get_anonymous_user_id
 from config.graphql.core.relay import (
     Node,
@@ -129,6 +129,27 @@ def _corpus_of_parser_output(root, info):
     )
 
 
+def _list_loaded_documents(rows):
+    """Documents that came along with a page of annotations are a page as well.
+
+    Fields of theirs, such as ``canViewHistory``, are then answered for all of them. Those
+    of parser output are a page of their own, because only they carry
+    ``viewed_corpus_id``. The same document can be among the others.
+    """
+    own, parsed = [], []
+    for row in rows:
+        if row.document_id:
+            if row._meta.get_field("document").is_cached(row):
+                own.append(row.document)
+        elif row._meta.get_field("structural_set").is_cached(row):
+            loaded = getattr(row.structural_set, "_prefetched_objects_cache", {})
+            if "documents" in loaded:
+                parsed.extend(row.structural_set.documents.all()[:1])
+    as_page(own)
+    as_page(parsed)
+    return {}
+
+
 def _resolve_AnnotationType_document(root, info):
     """Return the document, resolving via structural_set for structural annotations.
 
@@ -143,6 +164,8 @@ def _resolve_AnnotationType_document(root, info):
     from opencontractserver.annotations.services import AnnotationService
 
     user = info.context.user
+    if is_listed(root):
+        answer_for_page(root, info, "documents listed", _list_loaded_documents)
 
     if root.document_id:
         # Non-structural annotation: the document is its own parent. The

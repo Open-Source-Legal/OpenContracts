@@ -21,7 +21,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.db.models import Prefetch, prefetch_related_objects
 
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.prefetch_attrs import load_permission_prefetches
+from opencontractserver.shared.grant_cache import grant_table, load_grants
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
@@ -42,7 +42,7 @@ from . import (
 from .actions import INHERITED, VERBS, components
 from .ethical_walls import look_up_walls
 from .roles import is_creator, owned_rows, site_admin
-from .standard import authorized, can_access, grant_table, readable, readable_tree
+from .standard import authorized, can_access, readable, readable_tree
 
 
 class Policy(NamedTuple):
@@ -546,7 +546,7 @@ def allowed(rows, user, action):
 
 
 @deciding()
-def rights(rows: Iterable[Any], user) -> dict[Any, set[P]]:
+def rights(rows: Iterable[Any], user) -> dict[Any, frozenset[P]]:
     """What ``user`` may do with each of ``rows``, loaded rows of one model, by ID.
 
     The answers are those of ``can``, and the number of queries does not grow with
@@ -555,7 +555,7 @@ def rights(rows: Iterable[Any], user) -> dict[Any, set[P]]:
     """
     rows = list(rows)
     actor = resolve_user_for_user_can(user)
-    held: dict[Any, set[P]] = {row.pk: set() for row in rows}
+    held: dict[Any, frozenset[P]] = {row.pk: frozenset() for row in rows}
     if actor is None or is_deactivated(actor) or not rows:
         return held
     model = type(rows[0])
@@ -566,8 +566,8 @@ def rights(rows: Iterable[Any], user) -> dict[Any, set[P]]:
     changes = [action for action in VERBS if action != P.READ]
     load_for_checks(shown, actor, changes)
     for row in shown:
-        held[row.pk] = {P.READ}
-        held[row.pk].update(a for a in changes if _decide(policy, actor, row, a))
+        allowed_changes = (a for a in changes if _decide(policy, actor, row, a))
+        held[row.pk] = frozenset((P.READ, *allowed_changes))
     return held
 
 
@@ -594,7 +594,7 @@ def load_for_checks(rows, user, actions):
     if policy.grants or policy.own_rights:
         look_up_walls(user, rows, actions)
     if user.is_authenticated and takes_grants(model):
-        load_permission_prefetches(rows, user)
+        load_grants(rows, user)
     if policy.can in (can_access, _by_own_rights):
         return
     inherits = policy.can is _by_both_parents
