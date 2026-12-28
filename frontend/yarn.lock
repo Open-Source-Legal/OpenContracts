@@ -3882,10 +3882,10 @@ jose@^6.0.8, jose@^6.2.18:
   resolved "https://registry.yarnpkg.com/jose/-/jose-6.3.0.tgz#2dfa63a74d88131f4a0ff1db641422e7fd733d74"
   integrity sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg==
 
-jotai@^3.0.1, jotai@^3.1.0:
-  version "3.1.0"
-  resolved "https://registry.yarnpkg.com/jotai/-/jotai-3.1.0.tgz#e6b52a458c48fad449663ed81ea44c9f51af615f"
-  integrity sha512-WF8XycAynX1HqDuJuyG8RVqN/oXhXB6ZAbBXkvFt32zlpdlUMZT7I2jRbDqCOP42QCYmuBUiCfpWGl39o1sTfg==
+jotai@^3.0.1, jotai@^3.1.1:
+  version "3.1.1"
+  resolved "https://registry.yarnpkg.com/jotai/-/jotai-3.1.1.tgz#f879d0a81ed0b17f0ef159c40b337d506e938ca4"
+  integrity sha512-OZATUSwNk0hUXpfLyJ8MfWB+nV0a6KeYMTbPKgycteYXB7RzS4wChhJdYM1ZSAxc3s65gK1EIi5gZMhUZdHMWw==
 
 "js-tokens@^3.0.0 || ^4.0.0", js-tokens@^4.0.0:
   version "4.0.0"
