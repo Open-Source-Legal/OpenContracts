@@ -23,7 +23,7 @@ from .corpuses import (
 from .roles import is_creator, site_admin
 
 # Lookups from an annotation, relationship or note to what it belongs to.
-_PARENTS = {"corpus": "corpus", "document": "document"}
+PARENTS = {"corpus": "corpus", "document": "document"}
 
 
 class Rights(NamedTuple):
@@ -44,22 +44,12 @@ class Rights(NamedTuple):
         return allows(granted, action, all_actions=INHERITED)
 
 
-def _parents_by_id(model, context):
+def _by_id(model, context):
     return request_memo(context, f"{model.__name__} by id")
 
 
-def remember_parents(parents, context):
-    """Let ``document_for_request`` and ``corpus_for_request`` find loaded rows.
-
-    ``parents`` are rows of one model, each of which a check would look up by itself.
-    """
-    if parents:
-        memo = _parents_by_id(type(parents[0]), context)
-        memo.update({parent.pk: parent for parent in parents})
-
-
 def _fetch(rows, pk, context):
-    cache = _parents_by_id(rows.model, context)
+    cache = _by_id(rows.model, context)
     if pk not in cache:
         try:
             cache[pk] = rows.get(pk=pk)
@@ -68,20 +58,40 @@ def _fetch(rows, pk, context):
     return cache[pk]
 
 
-def document_for_request(document_id, context):
+def _documents():
     from opencontractserver.documents.models import Document
 
-    return _fetch(
-        Document.objects.select_related("structural_annotation_set"),
-        document_id,
-        context,
-    )
+    return Document.objects.select_related("structural_annotation_set")
+
+
+def _corpuses():
+    from opencontractserver.corpuses.models import Corpus
+
+    return without_tree_walk(Corpus.objects.all())
+
+
+def document_for_request(document_id, context):
+    return _fetch(_documents(), document_id, context)
 
 
 def corpus_for_request(corpus_id, context):
-    from opencontractserver.corpuses.models import Corpus
+    return _fetch(_corpuses(), corpus_id, context)
 
-    return _fetch(without_tree_walk(Corpus.objects.all()), corpus_id, context)
+
+def parents_for_request(rows, field, context):
+    """What the two functions above find for all ``rows``, in one query.
+
+    ``field`` is "document" or "corpus". A parent that a row carries is not used: it
+    may have been loaded before the last change.
+    """
+    parents = {"document": _documents, "corpus": _corpuses}[field]()
+    cache = _by_id(parents.model, context)
+    wanted = {getattr(row, f"{field}_id") for row in rows} - {None}
+    missing = wanted - cache.keys()
+    if missing:
+        cache.update(dict.fromkeys(missing))
+        cache.update({parent.pk: parent for parent in parents.filter(pk__in=missing)})
+    return [cache[pk] for pk in wanted]
 
 
 def creation_paths(user, corpus_pk):
@@ -389,6 +399,12 @@ def load_for_flags(rows, user, context):
     """Load once what ``row_rights`` would look up for each of ``rows``."""
     from .policies import load_for_checks
 
+    for name in PARENTS:
+        # Most pages have just been loaded along with these.
+        field = type(rows[0])._meta.get_field(name)
+        carried = [getattr(row, name) for row in rows if field.is_cached(row)]
+        found = {parent.pk: parent for parent in carried if parent is not None}
+        _by_id(field.related_model, context).update(found)
     with deciding(context):
         load_for_checks(rows, user, INHERITED)
     request_memo(context, "documents shown now").update(_shown_now(rows))
@@ -409,7 +425,7 @@ def repairable(user, action) -> Q:
     )
     return (
         Q(structural=True)
-        & ethical_walls.scope_fence(user, action, **_PARENTS)
+        & ethical_walls.scope_fence(user, action, **PARENTS)
         & ~Q(structural_set__in=walled.values("structural_annotation_set"))
     )
 
@@ -417,7 +433,7 @@ def repairable(user, action) -> Q:
 def repairs_structure(user, row, action, *, request=None) -> bool:
     if not (row.structural and site_admin(user)):
         return False
-    parents = (type(row)._meta.get_field(name) for name in _PARENTS)
+    parents = (type(row)._meta.get_field(name) for name in PARENTS)
     if not any(
         ethical_walls.applies(user, parent.related_model, action) for parent in parents
     ):
@@ -636,7 +652,7 @@ def readable_notes(user, *, include_groups=True):
     allowed = readable_parents(user, include_groups=include_groups)
     if getattr(user, "is_authenticated", False):
         # Authors keep their own notes, but not inside a walled-off matter.
-        allowed |= Q(creator=user) & ethical_walls.scope_fence(user, **_PARENTS)
+        allowed |= Q(creator=user) & ethical_walls.scope_fence(user, **PARENTS)
     else:
         allowed &= Q(is_public=True)
     return allowed
@@ -657,7 +673,7 @@ def can_access_note(
     if user is None:
         return False
     if user.is_authenticated and is_creator(user, note):
-        return not ethical_walls.scope_walled(user, note, **_PARENTS)
+        return not ethical_walls.scope_walled(user, note, **PARENTS)
     if action == P.READ:
         return (
             type(note)

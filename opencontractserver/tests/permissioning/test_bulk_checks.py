@@ -233,6 +233,37 @@ class ManyDocumentsTests(BulkCheckCase):
                     self.assertEqual(len(many), self.PAGE - unchanged)
                     self.assertEqual(small, large)
 
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_nor_do_more_rows_take_more_behind_walls(self):
+        """The rule for annotations asks both parents for more than was asked of it."""
+        frozen = ["documents.update_document", "documents.remove_document"]
+        barriers.hold("Hold", objects=[self.documents[0]], permissions=frozen)
+        barriers.screen("Memo", objects=[self.documents[1]], parties=[self.editor])
+        for model in (Annotation, Relationship):
+            rows = list(model.objects.order_by("pk"))
+            for action, closed in ((P.UPDATE, 2), (P.CRUD, 2), (P.COMMENT, 1)):
+                with self.subTest(model=model.__name__, action=action):
+                    self.cost("allowed", model, rows[:1], action)  # Warm the caches.
+                    few, small = self.cost("allowed", model, rows[:5], action)
+                    many, large = self.cost("allowed", model, rows, action)
+                    self.assertEqual(small, large)
+                    if action != P.COMMENT:
+                        # The last document is not the editor's to change.
+                        self.assertEqual(len(few), 5 - closed)
+                        self.assertEqual(len(many), self.PAGE - closed - 1)
+                    self.assertNotIn(rows[1].pk, many)
+
+    def test_an_outdated_parent_on_a_row_does_not_decide(self):
+        row = Annotation.objects.select_related("document", "corpus").first()
+        assert row is not None and row.corpus is not None and row.document is not None
+        set_permissions_for_obj_to_user(self.colleague, row.document, [P.READ])
+        for stored in (True, False):
+            Corpus.objects.filter(pk=self.corpus.pk).update(allow_comments=stored)
+            row.corpus.allow_comments = not stored
+            held = BaseService.rights([row], self.colleague)[row.pk]
+            self.assertEqual(P.COMMENT in held, stored)
+            self.assertEqual(row.user_can(self.colleague, P.COMMENT), stored)
+
     def test_the_answers_are_those_of_a_single_check(self):
         for model in (Annotation, Relationship):
             rows = model.objects.all()

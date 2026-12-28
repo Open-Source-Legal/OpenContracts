@@ -39,7 +39,7 @@ from . import (
     links,
     sources,
 )
-from .actions import VERBS, components
+from .actions import INHERITED, VERBS, components
 from .ethical_walls import look_up_walls
 from .roles import is_creator, owned_rows, site_admin
 from .standard import authorized, can_access, grant_table, readable, readable_tree
@@ -85,6 +85,8 @@ def _listed_or(change):
 
 # READ is whatever the list shows. The row's own rights decide on the rest.
 _by_own_rights = _listed_or(can_access)
+# The document and the corpus of the row decide on the rest.
+_by_both_parents = _listed_or(annotations.can_change_row)
 
 
 def _nobody(user, row, action, **options):
@@ -201,7 +203,7 @@ POLICIES: dict[str, Policy] = {
         f"{_INHERITED} Corpus READ is enough to read it. One made by a private "
         "analysis or extract also needs access to that. Structure is read-only.",
         annotations.browse_annotations,
-        _listed_or(annotations.can_change_row),
+        _by_both_parents,
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
         grants=False,
     ),
@@ -235,7 +237,7 @@ POLICIES: dict[str, Policy] = {
         f"{_INHERITED} One made by a private analysis or extract also needs "
         "access to that. Structure is read-only.",
         annotations.browse_relationships,
-        _listed_or(annotations.can_change_row),
+        _by_both_parents,
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
         grants=False,
     ),
@@ -597,11 +599,15 @@ def load_for_checks(rows, user, actions):
         load_permission_prefetches(rows, user)
     if policy.can in (can_access, _by_own_rights):
         return
+    inherits = policy.can is _by_both_parents
+    if inherits:
+        actions = INHERITED  # Its rule asks the parents for all of them at once.
     for field in policy.parents:
-        related = model._meta.get_field(field).related_model
-        parents = without_tree_walk(related._base_manager.all())
-        prefetch_related_objects(rows, Prefetch(field, queryset=parents))
-        found = [getattr(row, field) for row in rows]
-        loaded = [parent for parent in found if parent is not None]
-        annotations.remember_parents(loaded, current_scope())
-        load_for_checks(loaded, user, actions)
+        if inherits and field in annotations.PARENTS:
+            loaded = annotations.parents_for_request(rows, field, current_scope())
+        else:
+            related = model._meta.get_field(field).related_model
+            parents = without_tree_walk(related._base_manager.all())
+            prefetch_related_objects(rows, Prefetch(field, queryset=parents))
+            loaded = [getattr(row, field) for row in rows]
+        load_for_checks([row for row in loaded if row is not None], user, actions)
