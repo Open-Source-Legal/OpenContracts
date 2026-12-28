@@ -21,5 +21,10 @@
     "electron-builder": "26.18.0",
     "graceful-fs": "4.2.12",
     "playwright-core": "1.66.1"
+  },
+  "overrides": {
+    "minimatch@>=7": "^11.0.10",
+    "node-gyp": "^13.2.0",
+    "tar": "^8.0.2"
   }
 }

@@ -7,4 +7,7 @@ requests
 sentence-transformers[openvino]==6.3.0
 optimum-intel[openvino]==2.4.1
 # Optimum Intel 2.4.1 requires Transformers <5.16.
+# GHSA-p9cj-vqc4-6qf6 is fixed in 5.25, which that rules out. It is a flaw of the
+# `transformers serve` command, whose dependencies (the `serving` extra) are not
+# installed here: do not add them before this pin reaches 5.25.
 transformers==5.15.1
