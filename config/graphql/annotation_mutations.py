@@ -1795,7 +1795,9 @@ def _mutate_UpdateNote(payload_cls, root, info, note_id, new_content, title=None
 
         # Service-layer IDOR-safe fetch so unauthorized IDs hit the same
         # branch as truly-missing IDs.
-        note = BaseService.get_or_none(Note, note_pk, user, request=info.context)
+        note = BaseService.get_or_none(
+            Note, note_pk, user, PermissionTypes.UPDATE, request=info.context
+        )
         if note is None:
             return payload_cls(ok=False, message=not_found_msg, obj=None, version=None)
 

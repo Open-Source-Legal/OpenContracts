@@ -22,12 +22,15 @@ See ``docs/permissioning/ethical_walls.md``.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from typing import Any
 
 from django.apps import apps
-from django.db.models import Model, Q, QuerySet
+from django.contrib.auth.models import Permission
+from django.db.models import SET_NULL, Model, Q, QuerySet
 from walls import barriers
 
+from opencontractserver.constants.permissioning import MAX_WALLED_IDS
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
@@ -100,7 +103,7 @@ def fence(model: type[Model], user: Any, action: P = P.READ) -> Q:
     """
     if not applies(user, model, action):
         return Q()
-    return ~barriers.blocked_any_q(user, model, _codenames(model, action))
+    return ~_among(_closed(user, model, action))
 
 
 def walled(user: Any, instance: Model, permission: P, *, request: Any = None) -> bool:
@@ -147,12 +150,43 @@ def _walled(
     return [memo[*place, pk] for pk in pks]
 
 
+def _closed(user: Any, model: type[Model], action: P) -> tuple[int, ...] | QuerySet:
+    """The IDs of the ``model`` rows that a wall keeps ``user`` from.
+
+    A request looks them up once, where every list and every rule used to repeat the
+    subquery. More than ``MAX_WALLED_IDS`` stay a subquery, and so do those of a query
+    that is built where nothing is remembered or no query can run.
+    """
+    names = _codenames(model, action)
+    scope = current_scope()
+    memo = request_memo(scope, "closed rows")
+    # Permissions that no wall names share one answer, as in ``_walled``.
+    named = names & (_taken_away(user) or names)
+    key = (_person(user), model._meta.label_lower, named)
+    if memo.get(key) is not None:
+        return memo[key]
+    blocked = barriers.blocked_any_q(user, model, names)
+    rows = without_tree_walk(model._base_manager.filter(blocked)).values("pk")
+    if key in memo or scope is None or _in_event_loop():
+        return rows
+    found = rows.order_by().values_list("pk", flat=True)[: MAX_WALLED_IDS + 1]
+    memo[key] = ids = tuple(found)
+    if len(ids) > MAX_WALLED_IDS:
+        memo[key] = None
+        return rows
+    return ids
+
+
+def _among(ids: tuple[int, ...] | QuerySet, lookup: str = "pk") -> Q:
+    return Q(**{f"{lookup}__in": ids})
+
+
 def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
     """The rows of ``model`` that a wall keeps ``user`` from reading, or changing."""
     if not applies(user, model, action):
         return model._base_manager.none()
-    blocked = barriers.blocked_any_q(user, model, _codenames(model, action))
-    return without_tree_walk(model._base_manager.filter(blocked))
+    closed = _among(_closed(user, model, action))
+    return without_tree_walk(model._base_manager.filter(closed))
 
 
 def scope_fence(
@@ -163,8 +197,9 @@ def scope_fence(
     corpus: str | None = None,
     document: str | None = None,
     label_set: str | None = None,
+    conversation: str | None = None,
 ) -> Q:
-    """``Q`` matching rows whose corpus, document and label set are not walled off.
+    """``Q`` matching rows whose corpus, document and so on are not walled off.
 
     Each argument is the lookup from the row being filtered to that parent. Use
     this where a rule lets a user see a row without asking whether they may still
@@ -173,26 +208,36 @@ def scope_fence(
     """
     outside = Q()
     from opencontractserver.annotations.models import LabelSet
+    from opencontractserver.conversations.models import Conversation
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
 
-    parents = ((corpus, Corpus), (document, Document), (label_set, LabelSet))
+    parents = (
+        (corpus, Corpus),
+        (document, Document),
+        (label_set, LabelSet),
+        (conversation, Conversation),
+    )
     for lookup, model in parents:
         if lookup is not None and applies(user, model, action):
-            walled = walled_rows(model, user, action)
-            outside &= ~Q(**{f"{lookup}__in": walled.values("pk")})
+            outside &= ~_among(_closed(user, model, action), lookup)
     return outside
 
 
-def scope_walled(user: Any, row: Model, **lookups: str) -> bool:
+def scope_walled(user: Any, row: Model, action: P = P.READ, /, **fields: str) -> bool:
     """Whether the corpus or document ``row`` belongs to is walled off.
 
-    The single-object form of :func:`scope_fence`, with the same lookups.
+    The single-object form of :func:`scope_fence`, for foreign keys of ``row`` itself. A
+    request remembers the answers, and ``look_up_walls`` of the parents loads them.
     """
-    outside = scope_fence(user, **lookups)
-    if not outside:
-        return False
-    return not type(row)._base_manager.filter(outside, pk=row.pk).exists()
+    for name in fields.values():
+        field: Any = type(row)._meta.get_field(name)
+        pk = getattr(row, field.attname)
+        if pk is None:
+            continue
+        if _walled(user, field.related_model, [pk], action, None)[0]:
+            return True
+    return False
 
 
 # Rows that keep rights of their own (their creator, grants, a public flag) though
@@ -200,11 +245,9 @@ def scope_walled(user: Any, row: Model, **lookups: str) -> bool:
 _ABOUT_A_MATTER = {
     "agents.AgentActionResult": {"corpus": "corpus_action__corpus"},
     "analyzer.Analysis": {"corpus": "analyzed_corpus"},
-    "conversations.ChatMessage": {
-        "corpus": "conversation__chat_with_corpus",
-        "document": "conversation__chat_with_document",
-    },
+    "conversations.ChatMessage": {"conversation": "conversation"},
     "annotations.LabelSet": {"corpus": "corpus"},
+    "annotations.Note": {"corpus": "corpus", "document": "document"},
     "badges.Badge": {"corpus": "corpus"},
     "conversations.Conversation": {
         "corpus": "chat_with_corpus",
@@ -222,6 +265,13 @@ _ABOUT_A_MATTER = {
         "corpus": "commented_annotation__corpus",
         "document": "commented_annotation__document",
     },
+}
+
+
+# The rules of these take READ on that matter, but for: the same action, or nothing.
+_ASKED_OF_THE_MATTER: dict[str, tuple[P, ...]] = {
+    "annotations.Note": tuple(VERBS),
+    "annotations.LabelSet": (),
 }
 
 
@@ -245,14 +295,18 @@ def register_cascades() -> None:
     A run without a corpus is about its documents, so a wall around one of them
     closes it. In a corpus the wall covers that document's results only.
     """
+    from opencontractserver.conversations.models import Conversation
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document, DocumentPath
 
     def documents_in(corpus_pks: Any) -> Q:
-        return Q(
-            pk__in=DocumentPath.objects.filter(corpus_id__in=corpus_pks).values(
-                "document_id"
-            )
+        filed = DocumentPath.objects.filter(corpus_id__in=corpus_pks)
+        # The memory of a corpus is a document that is filed nowhere.
+        memories = Corpus._base_manager.filter(
+            pk__in=corpus_pks, memory_document__isnull=False
+        )
+        return Q(pk__in=filed.values("document_id")) | Q(
+            pk__in=memories.values("memory_document_id")
         )
 
     def run_about(model: type[Model], corpus: str, documents: str) -> Any:
@@ -263,7 +317,11 @@ def register_cascades() -> None:
         return runs
 
     barriers.register_cascade(Document, Corpus, via=documents_in)
-    parents: dict[str, type[Model]] = {"corpus": Corpus, "document": Document}
+    parents: dict[str, type[Model]] = {
+        "corpus": Corpus,
+        "document": Document,
+        "conversation": Conversation,
+    }
     for label, lookups in _ABOUT_A_MATTER.items():
         for parent, lookup in lookups.items():
             barriers.register_cascade(
@@ -274,3 +332,91 @@ def register_cascades() -> None:
         barriers.register_cascade(
             model, Document, via=run_about(model, corpus, documents)
         )
+
+
+def hand_down(parent: Model) -> None:
+    """Put the walls around ``parent`` around what outlives it. Before it is deleted.
+
+    ``parent`` is a corpus or a document. These rows were behind its walls through a link
+    that goes with it: the documents of a corpus with all versions, runs, conversations,
+    notes and label sets. Whether walls are enforced now makes no difference, as when a
+    wall goes up.
+    """
+    from opencontractserver.corpuses.models import Corpus
+    from opencontractserver.documents.models import Document
+
+    reach = [parent]
+    if isinstance(parent, Document):  # It is behind the walls of its corpuses too.
+        reach.extend(Corpus._base_manager.filter(document_paths__document=parent))
+    walls = _walls_around(reach)
+    if not walls:
+        return
+    documents = Document._base_manager.none()
+    if isinstance(parent, Corpus):
+        filed = Q(path_records__corpus=parent) | Q(memory_for_corpus=parent)
+        documents = Document._base_manager.filter(filed).distinct()
+    left = [documents]
+    for label, lookups in _ABOUT_A_MATTER.items():
+        model = apps.get_model(label)
+        lookup = lookups.get(parent._meta.model_name or "", "")
+        if "__" in lookup or not lookup:
+            continue  # It goes with the row in between.
+        if model._meta.get_field(lookup).remote_field.on_delete is not SET_NULL:
+            continue
+        rows = model._base_manager.filter(**{lookup: parent})
+        if rows.exists():
+            left.append(rows)
+            _name_alike(walls, type(parent), model)
+    if isinstance(parent, Document):
+        for label, (corpus, runs_on) in _RUNS.items():
+            alone = {f"{corpus}__isnull": True, runs_on: parent}
+            left.append(apps.get_model(label)._base_manager.filter(**alone))
+    for wall in walls:
+        wall.protect(*left)
+
+
+def _name_alike(walls: list[Any], parent: type[Model], child: type[Model]) -> None:
+    """Let ``walls`` go on taking from ``child`` what its rule asked of ``parent``.
+
+    A wall that is limited to ``read_corpus`` hid the conversations about the corpus,
+    because reading one takes that. Now it has to name ``read_conversation``.
+    """
+    from walls.ctypes import get_content_type
+
+    asked = _ASKED_OF_THE_MATTER.get(child._meta.label, (P.READ,))
+    alike = {
+        f"{VERBS[action]}_{parent._meta.model_name}": (
+            f"{VERBS[action]}_{child._meta.model_name}"
+        )
+        for action in asked
+    }
+    own = Permission.objects.filter(content_type=get_content_type(child))
+    for wall in walls:
+        named = wall.permissions.filter(
+            content_type=get_content_type(parent), codename__in=alike
+        )
+        names = [
+            alike[codename] for codename in named.values_list("codename", flat=True)
+        ]
+        if names:
+            wall.permissions.add(*own.filter(codename__in=names))
+
+
+def _walls_around(rows: Iterable[Model]) -> list[Any]:
+    """The walls that name one of ``rows`` of any models, in force or not."""
+    from walls.ctypes import get_content_type
+    from walls.models import Wall
+
+    named = Q(pk__in=[])
+    for row in rows:
+        named |= Q(
+            protected_objects__content_type=get_content_type(row),
+            protected_objects__object_pk=str(row.pk),
+        )
+    return list(Wall.objects.filter(named).distinct())
+
+
+def pass_on_walls(sources: Iterable[Model], target: Model) -> None:
+    """Put the walls around ``sources`` around ``target``, which takes their place."""
+    for wall in _walls_around(sources):
+        wall.protect(target)

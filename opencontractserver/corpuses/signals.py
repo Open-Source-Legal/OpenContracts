@@ -32,8 +32,10 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
-from django.db.models.signals import post_delete, post_save
+from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
+
+from opencontractserver.shared.services.authorization.ethical_walls import hand_down
 
 if TYPE_CHECKING:
     from opencontractserver.conversations.models import ChatMessage, Conversation
@@ -237,6 +239,13 @@ def trigger_corpus_actions_on_message_creation(
 # The work is deferred to a Celery task via ``transaction.on_commit`` so the
 # corpus row (and its creator-permission grant) is durable first. The task is
 # fire-and-forget — branding never blocks corpus creation.
+
+
+@receiver(pre_delete, sender="corpuses.Corpus")
+@receiver(pre_delete, sender="documents.Document")
+def keep_walls_up(sender, instance, **kwargs) -> None:
+    """Whatever deletes a matter, what was about it stays behind its ethical walls."""
+    hand_down(instance)
 
 
 @receiver(post_save, sender="corpuses.Corpus")

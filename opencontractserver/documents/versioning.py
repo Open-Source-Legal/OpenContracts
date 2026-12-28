@@ -43,7 +43,11 @@ from opencontractserver.shared.services.authorization.corpuses import (
     can_replace_document,
     version_tree_owner_id,
 )
-from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    hand_down,
+    pass_on_walls,
+    walled,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -287,7 +291,7 @@ def add_version(
     ``current_path`` locked and ``can_replace_document`` checked.
 
     The new version is still the document it replaces: it belongs to the creator
-    of the first version and keeps the grants, and only the path node records
+    of the first version and keeps the grants and walls, and only the path node records
     ``user``. It is public because its corpus is, or because the caller asked for
     it; the flag of the version it replaces was a decision about other content.
     """
@@ -306,6 +310,9 @@ def add_version(
         creator_id=version_tree_owner_id(old_doc),
     )
     copy_grants(old_doc, new_doc)
+    # Of every version: this one may have the content of any of them.
+    versions = Document.objects.filter(version_tree_id=old_doc.version_tree_id)
+    pass_on_walls(versions.exclude(pk=new_doc.pk), new_doc)
 
     current_path.is_current = False
     current_path.save(update_fields=["is_current"])
@@ -1177,17 +1184,21 @@ def permanently_delete_document(
         annotation_count = user_annotations_qs.delete()[0]
         logger.debug("Deleted %s user Annotation records", annotation_count)
 
+        # The document itself goes if no other corpus has any reference to it (Rule
+        # Q1 extended). Its walls are found through the corpus, so while it has a path.
+        is_last = not has_references_in_other_corpuses(document, corpus)
+        if is_last:
+            hand_down(document)
+
         # Step 6: Delete all DocumentPath records for this document in corpus
         DocumentPath.objects.filter(id__in=path_ids).delete()
         logger.debug("Deleted %s DocumentPath records", len(path_ids))
 
-        # Step 7: Check if document should be deleted (Rule Q1 extended).
-        # Document can be deleted if no other corpus has any reference to it.
-        # The Document.delete() call cascades to remaining corpus-scoped
+        # Step 7: Delete the document. The Document.delete() call cascades to remaining corpus-scoped
         # objects (notes, datacells, agent results, embeddings) and fires
         # the structural-set GC signal which drops the shared
         # StructuralAnnotationSet iff no other Document references it.
-        if not has_references_in_other_corpuses(document, corpus):
+        if is_last:
             doc_id = document.id
             doc_title = document.title
             document.delete()

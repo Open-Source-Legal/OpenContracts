@@ -234,6 +234,22 @@ class ManyDocumentsTests(BulkCheckCase):
                     self.assertEqual(len(many), self.PAGE - unchanged)
                     self.assertEqual(small, large)
 
+    def test_nor_do_the_own_notes_of_an_author_behind_a_hold(self):
+        """Authorship needs no parent, but a hold on one still counts."""
+        Note.objects.update(creator=self.editor)
+        notes = list(Note.objects.order_by("pk"))
+        frozen = ["documents.update_document", "annotations.remove_note"]
+        barriers.hold("Hold", objects=self.documents[:3], permissions=frozen)
+        with override_settings(WALLS_ENFORCE_WALLS=True):
+            few, small = self.cost("rights", Note, notes[:5])
+            many, large = self.cost("rights", Note, notes)
+            held = BaseService.rights(notes, self.editor)
+        self.assertEqual((len(few), len(many)), (5, self.PAGE))
+        self.assertLessEqual(large, small)
+        for number, note in enumerate(notes):
+            changes = held[note.pk] & {P.UPDATE, P.DELETE}
+            self.assertEqual(changes, set() if number < 3 else {P.UPDATE, P.DELETE})
+
     @override_settings(WALLS_ENFORCE_WALLS=True)
     def test_nor_do_more_rows_take_more_behind_walls(self):
         """The rule for annotations asks both parents for more than was asked of it."""

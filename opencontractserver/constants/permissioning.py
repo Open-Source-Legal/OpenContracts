@@ -54,3 +54,7 @@ UNREAD_GRANT_BATCH_SIZE = 10_000
 
 REFERENCE_NOT_FOUND = "Resource not found or access denied."
 """One answer for a referenced row that is missing and one that is private."""
+
+# A request looks up the rows behind a wall once and lists their IDs in its queries.
+# Above this number the walls stay a subquery: see docs/permissioning/ethical_walls.md.
+MAX_WALLED_IDS = 1000

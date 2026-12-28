@@ -649,13 +649,15 @@ def readable_parents(user, *, include_groups=True):
 
 
 def readable_notes(user, *, include_groups=True):
+    from opencontractserver.annotations.models import Note
+
     allowed = readable_parents(user, include_groups=include_groups)
     if getattr(user, "is_authenticated", False):
         # Authors keep their own notes, but not inside a walled-off matter.
         allowed |= Q(creator=user) & ethical_walls.scope_fence(user, **PARENTS)
     else:
         allowed &= Q(is_public=True)
-    return allowed
+    return allowed & ethical_walls.fence(Note, user)
 
 
 def note_revisions(rows, user):
@@ -672,8 +674,11 @@ def can_access_note(
     user = resolve_user_for_user_can(user)
     if user is None:
         return False
+    if ethical_walls.walled(user, note, action, request=request):
+        return False
     if user.is_authenticated and is_creator(user, note):
-        return not ethical_walls.scope_walled(user, note, **PARENTS)
+        # A legal hold on the document or corpus leaves READ, and nothing else.
+        return not ethical_walls.scope_walled(user, note, action, **PARENTS)
     if action == P.READ:
         return (
             type(note)
