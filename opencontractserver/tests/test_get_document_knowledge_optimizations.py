@@ -410,62 +410,6 @@ class GetDocumentAnnotationsBranchTests(TestCase):
         self.assertEqual(qs.count(), 0)
 
 
-class GetAnnotationsForPathTests(TestCase):
-    """
-    Cover ``get_annotations_for_path`` — the corpus-scoped path lookup.
-    The unhappy paths (missing path, specific version) are not exercised
-    elsewhere.
-    """
-
-    owner: User
-    corpus: Corpus
-    document: Document
-
-    @classmethod
-    def setUpTestData(cls) -> None:
-        cls.owner = UserModel.objects.create_superuser(
-            username="path_owner", email="p@test.com", password="x"
-        )
-        cls.corpus = Corpus.objects.create(title="Path Corpus", creator=cls.owner)
-        cls.document = Document.objects.create(title="Path Doc", creator=cls.owner)
-        DocumentPath.objects.create(
-            document=cls.document,
-            corpus=cls.corpus,
-            path="/contracts/active.pdf",
-            is_current=True,
-            is_deleted=False,
-            version_number=2,
-            creator=cls.owner,
-        )
-
-    def test_resolves_current_version(self) -> None:
-        qs = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.pk,
-            path="/contracts/active.pdf",
-            user=self.owner,
-        )
-        # Returns a queryset (no annotations on this doc but the call must
-        # not raise and must return ``.none()``-compatible queryset).
-        self.assertEqual(qs.count(), 0)
-
-    def test_returns_empty_for_unknown_path(self) -> None:
-        qs = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.pk,
-            path="/contracts/missing.pdf",
-            user=self.owner,
-        )
-        self.assertEqual(qs.count(), 0)
-
-    def test_returns_empty_when_specific_version_missing(self) -> None:
-        qs = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.pk,
-            path="/contracts/active.pdf",
-            user=self.owner,
-            version=99,
-        )
-        self.assertEqual(qs.count(), 0)
-
-
 class RequestCachedFetcherTests(TestCase):
     """
     Direct coverage for ``_get_document_for_request`` and

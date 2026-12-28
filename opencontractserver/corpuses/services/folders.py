@@ -943,33 +943,6 @@ class FolderCRUDService(BaseService):
         return "/" + folder.get_path()
 
     @classmethod
-    def search_folders(
-        cls,
-        user: User,
-        corpus_id: int,
-        query: str,
-        *,
-        request: Any = None,
-    ) -> QuerySet[CorpusFolder]:
-        """
-        Search folders by name within a corpus.
-
-        Args:
-            user: Requesting user
-            corpus_id: ID of corpus to search in
-            query: Search query string
-
-        Returns:
-            QuerySet of matching folders
-        """
-        folders = cls.get_visible_folders(user, corpus_id, request=request)
-
-        if not query.strip():
-            return folders
-
-        return folders.filter(name__icontains=query.strip())
-
-    @classmethod
     def create_folder_structure_from_paths(
         cls,
         user: User,

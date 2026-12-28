@@ -295,11 +295,6 @@ class ResearchReportService(BaseService):
         )
 
     @classmethod
-    def mark_progress(cls, report: ResearchReport) -> None:
-        report.last_progress_at = timezone.now()
-        report.save(update_fields=["last_progress_at", "modified"])
-
-    @classmethod
     def mark_completed(
         cls,
         report: ResearchReport,

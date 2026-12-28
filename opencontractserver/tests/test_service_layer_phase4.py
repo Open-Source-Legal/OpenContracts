@@ -123,9 +123,6 @@ class TestPhase4RequestThreadingConvention(SimpleTestCase):
         # (service, method name) pairs whose public surface threads ``request``.
         request_threaded_methods = [
             (DocumentActionsService, "get_document_actions"),
-            (DocumentActionsService, "get_corpus_actions_for_corpus"),
-            (DocumentActionsService, "get_extracts_for_document"),
-            (DocumentActionsService, "get_analysis_rows_for_document"),
             (DocumentRelationshipService, "get_relationship_counts_by_document"),
             (DocumentRelationshipService, "get_visible_relationships"),
             (DocumentRelationshipService, "get_relationships_for_document"),
@@ -136,10 +133,8 @@ class TestPhase4RequestThreadingConvention(SimpleTestCase):
             (ConversationService, "get_corpus_conversation_counts"),
             (UserService, "get_visible_users"),
             (UserService, "check_user_visibility"),
-            (UserService, "get_users_for_mention"),
             (BadgeService, "get_visible_user_badges"),
             (BadgeService, "check_user_badge_visibility"),
-            (BadgeService, "get_badges_for_user"),
         ]
 
         for service, method_name in request_threaded_methods:

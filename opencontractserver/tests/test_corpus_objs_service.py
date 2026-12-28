@@ -2545,33 +2545,6 @@ class TestEdgeCases_EmptyOperations(TestCase):
             title="Test Corpus", creator=self.owner, is_public=False
         )
 
-    def test_search_folders_with_empty_query_returns_all(self):
-        """Searching with empty string returns all folders."""
-        FolderCRUDService.create_folder(
-            user=self.owner, corpus=self.corpus, name="Folder 1"
-        )
-        FolderCRUDService.create_folder(
-            user=self.owner, corpus=self.corpus, name="Folder 2"
-        )
-
-        results = FolderCRUDService.search_folders(
-            user=self.owner, corpus_id=self.corpus.id, query=""
-        )
-
-        self.assertEqual(results.count(), 2)
-
-    def test_search_folders_with_whitespace_query_returns_all(self):
-        """Searching with whitespace-only returns all folders."""
-        FolderCRUDService.create_folder(
-            user=self.owner, corpus=self.corpus, name="Folder"
-        )
-
-        results = FolderCRUDService.search_folders(
-            user=self.owner, corpus_id=self.corpus.id, query="   "
-        )
-
-        self.assertEqual(results.count(), 1)
-
     def test_get_folder_tree_for_empty_corpus(self):
         """Getting folder tree for corpus with no folders returns empty list."""
         tree = FolderCRUDService.get_folder_tree(

@@ -16,8 +16,6 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 
 from typing import Any, Optional
 
-from django.db.models import QuerySet
-
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotations import parent_rights
 
@@ -87,97 +85,6 @@ class DocumentActionsService(BaseService):
         result["analysis_rows"] = list(cls._analysis_rows(user, document_id, corpus_id))
 
         return result
-
-    @classmethod
-    def get_corpus_actions_for_corpus(
-        cls,
-        user,
-        corpus_id: int,
-        *,
-        request: Optional[Any] = None,
-    ) -> QuerySet:
-        """
-        Get all corpus actions for a corpus with permission filtering.
-
-        Args:
-            user: The requesting user
-            corpus_id: The corpus ID
-            request: Optional request object threaded into ``user_can`` so the
-                Tier-2 request-scoped permission cache applies.
-
-        Returns:
-            QuerySet of CorpusAction objects
-        """
-        from opencontractserver.corpuses.models import Corpus, CorpusAction
-
-        if cls.get_or_none(Corpus, corpus_id, user, request=request) is None:
-            return CorpusAction.objects.none()
-        return cls.filter_visible(CorpusAction, user).filter(corpus_id=corpus_id)
-
-    @classmethod
-    def get_extracts_for_document(
-        cls,
-        user,
-        document_id: int,
-        corpus_id: Optional[int] = None,
-        *,
-        request: Optional[Any] = None,
-    ) -> QuerySet:
-        """
-        Get extracts that include a specific document.
-
-        Args:
-            user: The requesting user
-            document_id: The document ID
-            corpus_id: Optional corpus to filter by
-            request: Optional request object threaded into ``user_can`` and the
-                extract optimizer so the Tier-2 permission cache applies.
-
-        Returns:
-            QuerySet of Extract objects
-        """
-        from opencontractserver.extracts.models import Extract
-        from opencontractserver.extracts.services import ExtractService
-
-        if not parent_rights(user, document_id, corpus_id, request).read:
-            return Extract.objects.none()
-
-        # Get visible extracts
-        visible_extracts = ExtractService.get_visible_extracts(
-            user, corpus_id=corpus_id, context=request
-        )
-
-        # Filter to those that include this document
-        return visible_extracts.filter(documents=document_id)
-
-    @classmethod
-    def get_analysis_rows_for_document(
-        cls,
-        user,
-        document_id: int,
-        corpus_id: Optional[int] = None,
-        *,
-        request: Optional[Any] = None,
-    ) -> QuerySet:
-        """
-        Get analysis rows for a specific document.
-
-        Args:
-            user: The requesting user
-            document_id: The document ID
-            corpus_id: Optional corpus to filter by
-            request: Optional request object threaded into ``user_can`` and the
-                analysis optimizer so the Tier-2 permission cache applies.
-
-        Returns:
-            QuerySet of DocumentAnalysisRow objects
-        """
-        from opencontractserver.documents.models import DocumentAnalysisRow
-
-        if not parent_rights(user, document_id, corpus_id, request).read:
-            return DocumentAnalysisRow.objects.none()
-
-        return cls._analysis_rows(user, document_id, corpus_id)
 
     @staticmethod
     def _analysis_rows(user, document_id, corpus_id):

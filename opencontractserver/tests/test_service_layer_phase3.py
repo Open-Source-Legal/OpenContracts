@@ -71,7 +71,6 @@ class Phase3ServiceRelocationTests(SimpleTestCase):
 
         for method in (
             "get_document_annotations",
-            "get_annotations_for_path",
             "get_corpus_annotations",
             "get_extract_annotation_summary",
         ):

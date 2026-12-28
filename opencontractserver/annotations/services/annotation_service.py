@@ -1,7 +1,7 @@
 """Annotation queries with inherited parent rights and independent source privacy."""
 
 from collections.abc import Iterable
-from typing import Any, Optional, cast
+from typing import Any, Optional
 
 from django.db.models import (
     Count,
@@ -165,59 +165,6 @@ class AnnotationService(BaseService):
         )
 
         return qs
-
-    @classmethod
-    def get_annotations_for_path(
-        cls, corpus_id: int, path: str, user, version: Optional[int] = None, **kwargs
-    ) -> QuerySet:
-        """
-        Get annotations for document at a specific path (defaults to current version).
-        This is the recommended method for corpus-scoped annotation queries.
-
-        Args:
-            corpus_id: The corpus ID
-            path: The document path in the corpus
-            user: The requesting user
-            version: Optional specific version number (defaults to current)
-            **kwargs: Additional arguments passed to get_document_annotations
-
-        Returns:
-            QuerySet of annotations for the document at this path
-        """
-        from opencontractserver.annotations.models import Annotation
-        from opencontractserver.documents.models import DocumentPath
-
-        # Find the document at this path
-        path_query = DocumentPath.objects.filter(corpus_id=corpus_id, path=path)
-
-        if version is not None:
-            # Specific version requested
-            path_query = path_query.filter(version_number=version)
-        else:
-            # Default to current, non-deleted
-            path_query = path_query.live()
-
-        try:
-            document_path = path_query.get()
-        except DocumentPath.DoesNotExist:
-            # Path doesn't exist or is deleted
-            return Annotation.objects.none()
-        except (
-            DocumentPath.MultipleObjectsReturned
-        ):  # pragma: no cover -- defensive; uniqueness constraints prevent this
-            # Shouldn't happen with constraints. first() is non-None when
-            # MultipleObjectsReturned was raised (≥2 rows); cast narrows
-            # DocumentPath | None → DocumentPath for mypy.
-            document_path = cast("DocumentPath", path_query.first())
-
-        # Use existing method with resolved document_id
-        return cls.get_document_annotations(
-            document_id=document_path.document_id,
-            user=user,
-            corpus_id=corpus_id,
-            check_current_version=False,  # Already checked via path
-            **kwargs,
-        )
 
     @classmethod
     def get_extract_annotation_summary(

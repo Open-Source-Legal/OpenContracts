@@ -216,119 +216,6 @@ class TestVersionAwareAnnotationService(TestCase):
             "The document's own corpus still reads its superseded annotations",
         )
 
-    def test_path_based_queries_return_current_by_default(self):
-        """Test that path-based queries return current version by default."""
-        # Create version history
-        doc_v1, _, _ = import_document(
-            corpus=self.corpus,
-            path="/contract.pdf",
-            content=b"Version 1",
-            user=self.user,
-        )
-        set_permissions_for_obj_to_user(
-            self.user, doc_v1, [PermissionTypes.READ, PermissionTypes.UPDATE]
-        )
-
-        Annotation.objects.create(
-            document=doc_v1,
-            corpus=self.corpus,
-            annotation_label=self.label,
-            raw_text="V1 clause",
-            creator=self.user,
-        )
-
-        doc_v2, _, _ = import_document(
-            corpus=self.corpus,
-            path="/contract.pdf",
-            content=b"Version 2",
-            user=self.user,
-        )
-        set_permissions_for_obj_to_user(
-            self.user, doc_v2, [PermissionTypes.READ, PermissionTypes.UPDATE]
-        )
-
-        anno_v2 = Annotation.objects.create(
-            document=doc_v2,
-            corpus=self.corpus,
-            annotation_label=self.label,
-            raw_text="V2 clause",
-            creator=self.user,
-        )
-
-        # Path-based query should return current version
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id, path="/contract.pdf", user=self.user
-        )
-
-        anno_ids = list(result.values_list("id", flat=True))
-        self.assertEqual(len(anno_ids), 1)
-        self.assertEqual(anno_ids[0], anno_v2.id)
-
-        logger.info("✓ Path-based queries return current version by default")
-
-    def test_path_queries_can_request_specific_version(self):
-        """Test that path queries can request specific version numbers."""
-        # Create multiple versions
-        doc_v1, _, _ = import_document(
-            corpus=self.corpus,
-            path="/evolving.pdf",
-            content=b"Version 1",
-            user=self.user,
-        )
-        set_permissions_for_obj_to_user(
-            self.user, doc_v1, [PermissionTypes.READ, PermissionTypes.UPDATE]
-        )
-
-        anno_v1 = Annotation.objects.create(
-            document=doc_v1,
-            corpus=self.corpus,
-            annotation_label=self.label,
-            raw_text="Version 1 content",
-            creator=self.user,
-        )
-
-        doc_v2, _, _ = import_document(
-            corpus=self.corpus,
-            path="/evolving.pdf",
-            content=b"Version 2",
-            user=self.user,
-        )
-        set_permissions_for_obj_to_user(
-            self.user, doc_v2, [PermissionTypes.READ, PermissionTypes.UPDATE]
-        )
-
-        anno_v2 = Annotation.objects.create(
-            document=doc_v2,
-            corpus=self.corpus,
-            annotation_label=self.label,
-            raw_text="Version 2 content",
-            creator=self.user,
-        )
-
-        # Request specific version 1
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id,
-            path="/evolving.pdf",
-            user=self.user,
-            version=1,  # Request version 1 explicitly
-        )
-
-        self.assertEqual(result.count(), 1)
-        self.assertEqual(result[0].id, anno_v1.id)
-
-        # Request specific version 2
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id,
-            path="/evolving.pdf",
-            user=self.user,
-            version=2,  # Request version 2 explicitly
-        )
-
-        self.assertEqual(result.count(), 1)
-        self.assertEqual(result[0].id, anno_v2.id)
-
-        logger.info("✓ Can request specific versions via path queries")
-
     def test_deleted_documents_are_excluded(self):
         """Test that deleted documents are properly excluded from queries."""
         # Import document
@@ -351,8 +238,8 @@ class TestVersionAwareAnnotationService(TestCase):
         )
 
         # Query before delete - should find annotation
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id, path="/deleteme.pdf", user=self.user
+        result = AnnotationService.get_document_annotations(
+            document_id=doc.id, user=self.user, corpus_id=self.corpus.id
         )
         self.assertEqual(result.count(), 1)
 
@@ -360,14 +247,6 @@ class TestVersionAwareAnnotationService(TestCase):
         delete_document(self.corpus, "/deleteme.pdf", self.user)
 
         # Query after delete - should return empty
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id, path="/deleteme.pdf", user=self.user
-        )
-        self.assertEqual(
-            result.count(), 0, "Deleted document should not return annotations"
-        )
-
-        # Direct query with version checking should also return empty
         result = AnnotationService.get_document_annotations(
             document_id=doc.id,
             user=self.user,
@@ -420,20 +299,13 @@ class TestVersionAwareAnnotationService(TestCase):
             user=self.user,
         )
 
-        # Query at new path - should find annotation
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id, path="/new/location.pdf", user=self.user
+        result = AnnotationService.get_document_annotations(
+            document_id=doc.id, user=self.user, corpus_id=self.corpus.id
         )
         self.assertEqual(result.count(), 1)
         self.assertEqual(result[0].id, anno.id)
 
-        # Query at old path - should return empty
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id, path="/original/location.pdf", user=self.user
-        )
-        self.assertEqual(result.count(), 0, "Old path should not return annotations")
-
-        logger.info("✓ Moved documents maintain annotations at new path")
+        logger.info("✓ Moved documents maintain annotations")
 
     def test_structural_annotations_follow_document_versions(self):
         """Test that structural annotations are version-specific."""
@@ -570,36 +442,25 @@ class TestVersionAwareAnnotationService(TestCase):
         self.assertTrue(doc.is_current)
 
         # Query in corpus 1 - should return empty (deleted)
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id, path="/shared.pdf", user=self.user
+        result = AnnotationService.get_document_annotations(
+            document_id=doc.id, user=self.user, corpus_id=self.corpus.id
         )
         self.assertEqual(result.count(), 0)
 
         # Query in corpus 2 - should return annotations (not deleted)
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=corpus2.id, path="/shared.pdf", user=self.user
+        result = AnnotationService.get_document_annotations(
+            document_id=doc2.id, user=self.user, corpus_id=corpus2.id
         )
         self.assertEqual(result.count(), 1)
         self.assertEqual(result[0].id, anno2.id)
 
         logger.info("✓ Cross-corpus documents maintain independent states")
 
-    def test_nonexistent_path_returns_empty(self):
-        """Test that querying nonexistent paths returns empty queryset."""
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id, path="/nonexistent.pdf", user=self.user
-        )
-        self.assertEqual(result.count(), 0)
-        self.assertIsNotNone(result)  # Should be empty queryset, not None
-
-        logger.info("✓ Nonexistent paths return empty queryset")
-
     def test_version_aware_performance(self):
         """Test that version-aware queries maintain good performance."""
         import time
 
         # Create 20 versions of a document with annotations
-        doc = None
         for i in range(20):
             doc, _, _ = import_document(
                 corpus=self.corpus,
@@ -624,8 +485,8 @@ class TestVersionAwareAnnotationService(TestCase):
 
         # Time the query for current version
         start = time.time()
-        result = AnnotationService.get_annotations_for_path(
-            corpus_id=self.corpus.id, path="/perf_test.pdf", user=self.user
+        result = AnnotationService.get_document_annotations(
+            document_id=doc.id, user=self.user, corpus_id=self.corpus.id
         )
         count = result.count()
         duration = time.time() - start

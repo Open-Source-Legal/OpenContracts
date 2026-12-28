@@ -1,7 +1,7 @@
 """User service — permission-aware user queries with profile privacy filtering.
 
 ``UserService`` centralises user-visibility logic: corpus-membership-based
-privacy filtering for profiles, plus mention-autocomplete convenience helpers.
+privacy filtering for profiles.
 
 Visibility model:
 - Own profile: always visible
@@ -26,7 +26,7 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 from typing import TYPE_CHECKING, Any, Optional, Union
 
 from django.contrib.auth.models import AnonymousUser
-from django.db.models import Q, QuerySet
+from django.db.models import QuerySet
 
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services import BaseService
@@ -122,51 +122,3 @@ class UserService(BaseService):
                 .exists()
             )
         return answers[key]
-
-    @classmethod
-    def get_users_for_mention(
-        cls,
-        requesting_user: RequestingUser,
-        text_search: Optional[str] = None,
-        corpus_id: Optional[int] = None,
-        limit: int = 20,
-        *,
-        request: Optional[Any] = None,
-    ) -> QuerySet:
-        """
-        Get users for @ mention autocomplete.
-
-        This is a convenience method that combines visibility filtering with search.
-
-        Args:
-            requesting_user: The user making the request
-            text_search: Optional text to filter by username or email
-            corpus_id: Optional corpus to scope visibility
-            limit: Maximum number of results to return
-            request: Accepted for service-layer API consistency (see class docstring).
-
-        Returns:
-            QuerySet of User objects matching the search criteria
-        """
-        from django.contrib.auth.models import AnonymousUser
-
-        # Anonymous users cannot mention
-        if requesting_user is None or isinstance(requesting_user, AnonymousUser):
-            from django.contrib.auth import get_user_model
-
-            User = get_user_model()
-            return User.objects.none()
-
-        # Get visible users
-        qs = cls.get_visible_users(
-            requesting_user, corpus_id=corpus_id, request=request
-        )
-
-        # Apply text search if provided
-        if text_search:
-            qs = qs.filter(
-                Q(username__icontains=text_search) | Q(email__icontains=text_search)
-            )
-
-        # Order by username and limit results
-        return qs.order_by("username")[:limit]
