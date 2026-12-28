@@ -284,8 +284,8 @@ class AnalysisLifecycleService(BaseService):
             return False
         if action is not None and action.disabled:
             return False
-        # The action of an agent has none, and the agent chose this one.
-        if action is not None and action.analyzer_id is not None:
+        # An agent chooses the analyzer itself. Any other action names it.
+        if action is not None and not action.is_agent_action:
             return action.analyzer_id == analyzer.pk and configuration_allowed(action)
         return can_use_resource(user, analyzer, corpus.pk) and (
             site_admin(user) or cls.user_has(corpus, user, PermissionTypes.UPDATE)
@@ -333,7 +333,7 @@ class AnalysisLifecycleService(BaseService):
             return cls.refuse_run(analysis)
         if cls.documents_to_run(analysis, [document_id]):
             return ""
-        cls.record_outcome(analysis, error_message=cls.DOCUMENTS_REFUSED)
+        cls.record_outcome(analysis, cls.DOCUMENTS_REFUSED, passed=False)
         return cls.DOCUMENTS_REFUSED
 
     @classmethod
@@ -392,15 +392,16 @@ class AnalysisLifecycleService(BaseService):
         return reason
 
     @classmethod
-    def record_outcome(cls, analysis: Analysis, **fields: Any) -> None:
+    def record_outcome(cls, analysis: Analysis, message: str, *, passed: bool) -> None:
         """Store the message of one document's job, unless the run was refused.
 
         The jobs of the other documents write to the same row, and each has a copy of
-        it from before.
+        it from before. A job that passed does not hide that another one failed.
         """
+        field = "result_message" if passed else "error_message"
         type(analysis)._base_manager.filter(pk=analysis.pk).exclude(
             status=JobStatus.FAILED.value
-        ).update(modified=timezone.now(), **fields)
+        ).update(modified=timezone.now(), **{field: message})
 
     @classmethod
     def deletable(

@@ -20,4 +20,6 @@
   (`AnalysisLifecycleService.end_executions`). The documents of an analysis are listed when it starts, not
   when it ends, so the ones that it leaves out stay out.
 - The job of one document no longer overwrites what other jobs of the same analysis stored
-  meanwhile (`AnalysisLifecycleService.record_outcome`).
+  meanwhile (`AnalysisLifecycleService.record_outcome`), and one that works no longer
+  clears the error of another. A finished run of a built-in analyzer has the status
+  `COMPLETED`. It stayed `CREATED`.

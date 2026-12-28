@@ -23,6 +23,7 @@ from opencontractserver.documents.models import (
     DocumentPath,
 )
 from opencontractserver.enrichment.services import EnrichmentService
+from opencontractserver.extracts.models import Fieldset
 from opencontractserver.llms.tools.core_tools.extracts_and_analyzers import (
     start_analysis,
 )
@@ -259,6 +260,16 @@ class AnalyzerJobTests(QueuedJobCase):
         self.assertEqual(self.results(analysis), 1)
         self.assertEqual(list(analysis.analyzed_documents.all()), [other])
 
+    def test_a_document_that_works_does_not_hide_one_that_does_not(self):
+        analysis = Analysis.objects.create(
+            analyzer=self.analyzer, analyzed_corpus=self.corpus, creator=self.editor
+        )
+        for message, passed in (("No text", False), ("All is well", True)):
+            AnalysisLifecycleService.record_outcome(analysis, message, passed=passed)
+        analysis.refresh_from_db()
+        self.assertEqual(analysis.error_message, "No text")
+        self.assertEqual(analysis.result_message, "All is well")
+
     def test_a_job_that_ends_later_does_not_hide_a_refusal(self):
         """It has a copy of the analysis from before the refusal."""
 
@@ -416,6 +427,7 @@ class AnalyzerJobTests(QueuedJobCase):
         send.assert_not_called()
         analysis.refresh_from_db()
         self.assertIsNotNone(analysis.analysis_completed)
+        self.assertEqual(analysis.status, JobStatus.COMPLETED.value)
 
     def test_a_callback_that_an_earlier_version_queued_still_ends_the_run(self):
         analysis = Analysis.objects.create(
@@ -437,8 +449,10 @@ class AnalyzerJobTests(QueuedJobCase):
     def test_the_run_of_an_action_stops_when_it_gets_another_analyzer(self):
         """The one who caused it could still start the old analyzer themselves."""
         action = self.labelling_action()
+        schema = Fieldset.objects.create(name="Terms", creator=self.owner)
         for changes in (
             {"analyzer": EnrichmentService.get_or_create_analyzer(self.owner.pk)},
+            {"analyzer": None, "fieldset": schema},
             {"disabled": True},
         ):
             with self.subTest(changes=changes):
@@ -451,7 +465,7 @@ class AnalyzerJobTests(QueuedJobCase):
                 self.work_through(waiting)
                 self.assert_refused(Analysis.objects.latest("pk"))
                 CorpusAction.objects.filter(pk=action.pk).update(
-                    analyzer=self.analyzer, disabled=False
+                    analyzer=self.analyzer, fieldset=None, disabled=False
                 )
 
     def test_an_action_on_the_whole_corpus_ends_with_its_run(self):

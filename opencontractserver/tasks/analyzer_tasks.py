@@ -13,6 +13,7 @@ from opencontractserver.types.dicts import (
     AnalyzerManifest,
     OpenContractsGeneratedCorpusPythonType,
 )
+from opencontractserver.types.enums import JobStatus
 
 # Excellent django logging guidance here: https://docs.python.org/3/howto/logging-cookbook.html
 from opencontractserver.utils.analyzer import (
@@ -118,6 +119,8 @@ def mark_analysis_complete(analysis_id: str | int, doc_ids: Any = None) -> None:
     """
     analysis = Analysis.objects.get(pk=analysis_id)
     analysis.analysis_completed = timezone.now()
+    if analysis.status != JobStatus.FAILED.value:
+        analysis.status = JobStatus.COMPLETED.value
     analysis.save()
     if doc_ids is not None:
         done = DocumentAnalysisRow.objects.filter(analysis=analysis)

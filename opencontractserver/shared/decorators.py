@@ -177,13 +177,10 @@ def doc_analyzer_task(
                         "Fourth element of the return value must be true/false"
                     )
 
-                # Update Analysis with the returned message (and clear any previous error) if analysis is available
                 if analysis:
                     # If the task did not pass, treat the message as an error
                     AnalysisLifecycleService.record_outcome(
-                        analysis,
-                        error_message=None if task_pass else message,
-                        result_message=message if task_pass else None,
+                        analysis, message, passed=task_pass
                     )
 
                 # If task is false, skip further processing
@@ -356,7 +353,7 @@ def doc_analyzer_task(
                 logger.info(f"Error in doc_analyzer_task for doc_id {doc_id}: {str(e)}")
                 if analysis:
                     AnalysisLifecycleService.record_outcome(
-                        analysis, error_message=str(e), result_message=None
+                        analysis, str(e), passed=False
                     )
 
                 # Return a 5-element tuple (with the error in the last position)
