@@ -24,6 +24,7 @@ from opencontractserver.constants.document_processing import (
 )
 from opencontractserver.shared.services.authorization import log_denial, one_of
 from opencontractserver.shared.services.authorization.corpus_actions import (
+    applies_to,
     can_use_resource,
     configuration_allowed,
 )
@@ -282,7 +283,9 @@ class AnalysisLifecycleService(BaseService):
             return can_use_resource(user, analyzer, None)
         if not cls.is_readable(Corpus, corpus.pk, user):
             return False
-        if action is not None and action.disabled:
+        if action is not None and (
+            action.disabled or not applies_to(action, corpus.pk)
+        ):
             return False
         # An agent chooses the analyzer itself. Any other action names it.
         if action is not None and not action.is_agent_action:

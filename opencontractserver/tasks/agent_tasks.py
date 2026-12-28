@@ -27,6 +27,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.shared.services.authorization.corpus_actions import (
     RunScope,
+    applies_to,
     claim_agent_job,
     runnable_tools,
     tools_needing_approval,
@@ -880,7 +881,7 @@ async def _run_agent_corpus_action_async(
     if target_corpus_id != action.corpus_id:
         from opencontractserver.corpuses.models import Corpus
 
-        if not action.run_on_all_corpuses:
+        if not applies_to(action, target_corpus_id):
             raise PermissionError("Action is outside the authorized corpus.")
         # Use the triggering corpus for the prompt and tools. The action
         # instance is local to this invocation and is never saved.
@@ -1171,9 +1172,7 @@ async def _run_agent_thread_action_async(
         id=conversation_id
     )
     target = conversation.chat_with_corpus
-    if target is None or (
-        target.pk != action.corpus_id and not action.run_on_all_corpuses
-    ):
+    if target is None or not applies_to(action, target.pk):
         raise PermissionError("Thread is outside the authorized corpus.")
 
     message = None

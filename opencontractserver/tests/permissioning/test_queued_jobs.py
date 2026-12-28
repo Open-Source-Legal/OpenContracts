@@ -468,6 +468,30 @@ class AnalyzerJobTests(QueuedJobCase):
                     analyzer=self.analyzer, fieldset=None, disabled=False
                 )
 
+    def test_the_run_of_an_action_stops_when_it_is_for_another_corpus_only(self):
+        """An administrator made it for all corpuses, and then only for its own."""
+        action = self.labelling_action()
+        admin = User.objects.create_superuser(username="installer", password="pw")
+        elsewhere = Corpus.objects.create(title="Elsewhere", creator=admin)
+        for for_all, results in ((True, 1), (False, 0)):
+            with self.subTest(for_all=for_all):
+                CorpusAction.objects.filter(pk=action.pk).update(
+                    creator=admin, corpus=elsewhere, run_on_all_corpuses=True
+                )
+                waiting = self.queue(
+                    lambda: process_corpus_action(
+                        self.corpus.pk, [self.document.pk], self.owner.pk, None
+                    )
+                )
+                CorpusAction.objects.filter(pk=action.pk).update(
+                    run_on_all_corpuses=for_all
+                )
+                self.work_through(waiting)
+                analysis = Analysis.objects.latest("pk")
+                self.assertEqual(self.results(analysis), results)
+                if not for_all:
+                    self.assert_refused(analysis)
+
     def test_an_action_on_the_whole_corpus_ends_with_its_run(self):
         action = self.labelling_action()
         for task, status in (
