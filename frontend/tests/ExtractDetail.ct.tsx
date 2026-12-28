@@ -20,6 +20,7 @@ import { ExtractDetailTestWrapper } from "./ExtractDetailTestWrapper";
 import { docScreenshot } from "./utils/docScreenshot";
 import {
   buildExtractDetailMocks,
+  buildRefusedColumnDelete,
   makeMockExtract,
   makeMockColumn,
   makeMockDocument,
@@ -461,6 +462,32 @@ test.describe("ExtractDetail — modals", () => {
       page.getByText(/Are you sure you want to delete this column/i)
     ).toBeVisible({ timeout: 10_000 });
 
+    await component.unmount();
+  });
+});
+
+test.describe("ExtractDetail — refused column delete", () => {
+  test("says why and keeps the column", async ({ mount, page }) => {
+    const reason =
+      "This column has values in an extract that you cannot delete.";
+    const extract = makeMockExtract();
+    const component = await mount(
+      <ExtractDetailTestWrapper
+        extract={extract}
+        mocks={[
+          buildRefusedColumnDelete(reason),
+          ...buildExtractDetailMocks({ extract, columns: [makeMockColumn()] }),
+        ]}
+      />
+    );
+
+    await page.getByRole("tab", { name: "Schema" }).click();
+    await page.getByLabel(/Delete column/i).click();
+    await page.getByRole("button", { name: "Yes" }).click();
+
+    await expect(page.getByText(reason)).toBeVisible();
+    await expect(page.getByText("Column deleted.")).toHaveCount(0);
+    await expect(page.getByLabel(/Delete column/i)).toHaveCount(1);
     await component.unmount();
   });
 });

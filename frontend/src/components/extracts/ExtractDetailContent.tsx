@@ -416,6 +416,10 @@ export const ExtractDetailContent = forwardRef<
     RequestDeleteColumnInputType
   >(REQUEST_DELETE_COLUMN, {
     onCompleted: (data) => {
+      if (!data.deleteColumn.ok) {
+        toast.error(data.deleteColumn.message);
+        return;
+      }
       setColumns((prev) =>
         prev.filter((c) => c.id !== data.deleteColumn.deletedId)
       );

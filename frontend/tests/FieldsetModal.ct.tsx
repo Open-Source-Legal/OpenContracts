@@ -18,6 +18,7 @@ import { test, expect } from "./utils/coverage";
 import { docScreenshot } from "./utils/docScreenshot";
 import { FieldsetModalTestWrapper } from "./FieldsetModalTestWrapper";
 import {
+  buildDeleteColumnMock,
   buildGetFieldsetMock,
   DEFAULT_EXTRACT_TASK_NAME,
 } from "./FieldsetModalMocks";
@@ -257,6 +258,33 @@ test.describe("FieldsetModal — column management", () => {
       )
     ).toBeVisible();
   });
+
+  for (const ok of [true, false]) {
+    test(`${
+      ok ? "removes" : "keeps"
+    } a saved column when the server says ok: ${ok}`, async ({
+      mount,
+      page,
+    }) => {
+      const message = "This column has values you cannot delete.";
+      await mount(
+        <FieldsetModalTestWrapper
+          mode="edit"
+          existingFieldset={existingFieldset}
+          mocks={[
+            ...editModeMocks,
+            buildDeleteColumnMock(existingColumn.id, ok, message),
+          ]}
+        />
+      );
+      await expect(page.getByText("Columns (1)")).toBeVisible();
+      await page.getByRole("button", { name: "Delete column" }).click();
+
+      const said = ok ? "Column deleted successfully" : message;
+      await expect(page.getByText(said)).toBeVisible();
+      await expect(page.getByText(`Columns (${ok ? 0 : 1})`)).toBeVisible();
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------

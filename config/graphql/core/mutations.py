@@ -234,8 +234,9 @@ def drf_deletion(
 ) -> Any:
     """Port of ``DRFDeletion.mutate`` — errors intentionally propagate raw.
 
-    ``delete(user, obj)`` takes the place of ``obj.delete()`` for a model whose
-    deletion takes other rows with it. It raises if one of those has to stay.
+    Refused if something that has to stay would go too. ``delete(user, obj)`` takes
+    the place of ``obj.delete()`` for a model with rules of its own about that. It
+    raises if it refuses.
     """
     require_authenticated(info)
     # See ``drf_mutation``: pin the shared ``"mutate"`` rate bucket rather than
@@ -292,6 +293,9 @@ def _drf_deletion_body(
         raise PermissionError(permission_error)
 
     if delete is None:
+        kept = BaseService.require_deletable(obj, info.context.user)
+        if kept:
+            raise PermissionError(kept)
         obj.delete()
     else:
         delete(info.context.user, obj)

@@ -74,6 +74,15 @@ permission-limited wall cascades for the child's own permissions. A held
 document can still be moved to a corpus's trash, which changes the corpus. It
 cannot be deleted from there.
 
+A hold that lists `documents.remove_document` also keeps what else is recorded about the
+document. An analysis, extract, column, corpus action or corpus cannot be deleted while
+that would delete a result, metadata value, summary, path or relationship of a held
+document, or the note that a run was given it
+(`shared/services/authorization/deletion.py::reaches_a_hold`). Nor can another
+document that is linked to it. The same goes for anyone whom a screen keeps from the
+document. A citation belongs to the text that cites, so it keeps nothing. Deletions that
+the system makes by itself and those in the Django admin are not checked.
+
 People cannot trash or move a document that they are walled off from. Emptying the
 corpus, or deleting a folder with its contents, still trashes it with the rest. It can
 be restored.

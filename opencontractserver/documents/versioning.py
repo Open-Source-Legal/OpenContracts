@@ -44,6 +44,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     version_tree_owner_id,
 )
 from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -1095,6 +1096,9 @@ def permanently_delete_document(
     # on the document itself stands whatever the corpus allows.
     if walled(user, document, PermissionTypes.DELETE):
         return False, "You do not have permission to delete this document"
+    # Its relationships go with it, and the document at the other end can be on hold.
+    if kept := BaseService.require_deletable(document, user):
+        return False, kept
 
     with transaction.atomic():
         # Step 1: Verify document is currently soft-deleted in this corpus

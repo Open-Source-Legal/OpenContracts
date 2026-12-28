@@ -2,6 +2,7 @@
 // plugin only accepts React components as exports from *TestWrapper files.
 import React, { useState } from "react";
 import { MockedProvider, MockedResponse } from "@apollo/client/testing";
+import { ToastContainer } from "react-toastify";
 import { FieldsetModal } from "../src/components/widgets/modals/FieldsetModal";
 import { GET_REGISTERED_EXTRACT_TASKS } from "../src/graphql/queries";
 import { FieldsetType } from "../src/types/graphql-api";
@@ -69,6 +70,7 @@ export const FieldsetModalTestWrapper: React.FC<WrapperProps> = ({
         >
           {successPayload}
         </span>
+        <ToastContainer />
       </div>
     </MockedProvider>
   );

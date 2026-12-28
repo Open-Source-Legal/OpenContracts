@@ -2,10 +2,20 @@
 
 from typing import TYPE_CHECKING, Any, Optional
 
+from django.db import transaction
 from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.sources import extract_details
+from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization.deletion import (
+    column_reaches_beyond,
+)
+from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.shared.services.authorization.sources import (
+    editable_fieldsets,
+    extract_details,
+)
+from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -55,6 +65,36 @@ class ExtractService(BaseService):
         if extract.finished is not None:
             raise ValueError("A finished extract cannot be edited.")
         return extract
+
+    @classmethod
+    def delete_column(cls, user, column_pk) -> ServiceResult[None]:
+        """Delete a column of an extraction schema. For its author only.
+
+        Its values go with it, in every extract that uses the schema. So nobody may
+        delete a column with values that they could not delete otherwise.
+        """
+        from opencontractserver.extracts.models import Column
+
+        with transaction.atomic():
+            # The lock keeps an extract from adding a value after the check.
+            column = (
+                owned_rows(Column.objects.all(), user)
+                .filter(pk=column_pk, fieldset__in=editable_fieldsets(user))
+                .select_for_update(of=("self",))
+                .first()
+            )
+            if column is None:
+                return ServiceResult.failure("Column not found or access denied.")
+            if column_reaches_beyond(user, column):
+                log_denial(user, column, PermissionTypes.DELETE)
+                return ServiceResult.failure(
+                    "This column has values in an extract that you cannot delete."
+                )
+            if kept := cls.require_deletable(column, user):
+                return ServiceResult.failure(kept)
+            cls.log_action("Deleted", column, user)
+            column.delete()
+        return ServiceResult.success(None)
 
     @classmethod
     def check_extract_permission(

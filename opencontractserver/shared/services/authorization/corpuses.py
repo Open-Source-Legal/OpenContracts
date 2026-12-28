@@ -195,7 +195,8 @@ def document_record_error(user, corpus_id, document_id, action, *, request=None)
 
     That is its metadata values and its summary. They belong to the corpus, so
     writing takes ``action`` there, and READ on the document itself. Owning the
-    document or having written the last value gives no right of its own.
+    document or having written the last value gives no right of its own. A legal
+    hold on the document covers them.
     """
     from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import Document
@@ -210,6 +211,9 @@ def document_record_error(user, corpus_id, document_id, action, *, request=None)
         found = False
     if not found:
         return "Document not found or not accessible"
+    kept = ethical_walls.walled_rows(Document, user, action)
+    if kept.filter(pk=document_id).exists():
+        return f"You don't have {action.value} permission on this document"
     corpus = Corpus.objects.get(pk=corpus_id)
     if not _allowed(user, corpus, action, request):
         return f"You don't have {action.value} permission on this corpus"
