@@ -2,12 +2,13 @@
 
 from unittest.mock import AsyncMock, patch
 
-from django.contrib.auth.models import AnonymousUser
+from django.contrib.auth.models import AnonymousUser, Group
 from django.db import connection, transaction
 from django.db.models import QuerySet
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from walls import barriers
+from walls.shortcuts import assign_perm
 
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.conversations.models import (
@@ -18,6 +19,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.services import CorpusService
 from opencontractserver.documents.models import Document
 from opencontractserver.llms.agents.core_agents import FinalEvent
 from opencontractserver.mcp.tools import list_threads
@@ -25,6 +27,7 @@ from opencontractserver.notifications.models import Notification
 from opencontractserver.shared.services.authorization.discussions import (
     moderation_history,
 )
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.agent_tasks import generate_agent_response
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
@@ -594,6 +597,226 @@ class DeletionTests(DiscussionCase):
             {thread["id"]: thread["message_count"] for thread in listed},
             {str(self.thread.pk): 1, str(empty.pk): 0},
         )
+
+
+class FormerMemberTests(DiscussionCase):
+    """Having started a thread does not keep the corpus open."""
+
+    def setUp(self):
+        super().setUp()
+        self.thread = self.discussion(self.member, "thread")
+        # Starting one through the API stores these.
+        grant(self.member, self.thread, [P.CRUD])
+        self.post = self.say(self.thread, self.member, "Our floor is 2M")
+        self.reply = self.say(self.thread, self.owner, "Then we walk away")
+
+    def leave(self):
+        grant(self.member, self.corpus, [])
+
+    def sees(self, row, user=None) -> bool:
+        user = user or self.member
+        listed = type(row).objects.visible_to_user(user).filter(pk=row.pk).exists()
+        self.assertEqual(row.user_can(user, P.READ), listed)
+        return listed
+
+    def titles(self):
+        query = "{ conversations { edges { node { title } } } }"
+        edges = execute_as(self.member, query)["conversations"]["edges"]
+        return [edge["node"]["title"] for edge in edges]
+
+    def test_the_thread_goes_with_the_corpus(self):
+        self.assertTrue(self.sees(self.thread))
+        self.assertTrue(self.sees(self.reply))
+        self.assertEqual(self.titles(), ["Strategy"])
+        self.leave()
+        later = self.say(self.thread, self.owner, "New terms")
+        for row in (self.thread, self.reply, later):
+            self.assertFalse(self.sees(row))
+        self.assertEqual(self.titles(), [])
+        # One's own words remain, and the thread is there for everyone else.
+        self.assertTrue(self.sees(self.post))
+        self.assertTrue(self.sees(self.thread, self.owner))
+        # Coming back opens it again.
+        grant(self.member, self.corpus, [P.READ])
+        self.assertTrue(self.sees(self.thread))
+        self.assertTrue(self.sees(later))
+
+    def test_neither_do_they_moderate_or_write_in_it(self):
+        self.leave()
+        for action in ("lock", "pin", "soft_delete_thread"):
+            with self.subTest(action):
+                self.assertFalse(self.thread.can_moderate(self.member, action))
+                refused = ConversationService.moderate(
+                    self.member, self.thread.pk, action
+                )
+                self.assertFalse(refused.ok)
+        self.assertFalse(self.thread.user_can(self.member, P.DELETE))
+        said = ConversationService.post_message(
+            self.member, "Hi", conversation_id=self.thread.pk
+        )
+        self.assertFalse(said.ok)
+        self.thread.refresh_from_db()
+        self.assertFalse(self.thread.is_locked)
+        self.assertIsNone(self.thread.deleted_at)
+
+    def test_nor_read_what_was_done_in_it(self):
+        action = self.thread.lock(self.owner)
+        self.assertTrue(self.sees(action))
+        self.leave()
+        self.assertFalse(self.sees(action))
+        self.assertTrue(self.sees(action, self.owner))
+
+    def test_the_document_counts_as_well(self):
+        document = Document.objects.create(title="Memo", creator=self.owner)
+        grant(self.member, document, [P.READ])
+        thread = Conversation.objects.create(
+            title="About it",
+            creator=self.member,
+            chat_with_document=document,
+            conversation_type="thread",
+        )
+        self.assertTrue(self.sees(thread))
+        self.assertTrue(thread.can_moderate(self.member, "lock"))
+        grant(self.member, document, [])
+        self.assertFalse(self.sees(thread))
+        self.assertFalse(thread.can_moderate(self.member, "lock"))
+
+    def test_what_has_nothing_to_do_with_the_corpus_stays(self):
+        self.leave()
+        chat = self.discussion(self.member, "chat")
+        alone = Conversation.objects.create(
+            title="Ideas", creator=self.member, conversation_type="thread"
+        )
+        for row in (chat, alone):
+            self.assertTrue(self.sees(row))
+            self.assertTrue(row.can_moderate(self.member, "lock"))
+
+    def test_a_public_thread_is_no_longer_theirs_to_run(self):
+        Conversation.objects.filter(pk=self.thread.pk).update(is_public=True)
+        self.thread.refresh_from_db()
+        self.assertTrue(self.thread.can_moderate(self.member, "lock"))
+        self.assertTrue(self.thread.user_can(self.member, P.DELETE))
+        self.leave()
+        self.assertTrue(self.sees(self.thread))
+        self.assertFalse(self.thread.can_moderate(self.member, "lock"))
+        for action in (P.UPDATE, P.DELETE):
+            self.assertFalse(self.thread.user_can(self.member, action))
+            self.assertNotIn(
+                action, BaseService.rights([self.thread], self.member)[self.thread.pk]
+            )
+
+    def test_it_stays_closed_when_the_matter_is_deleted(self):
+        """The link to the corpus goes, and with it what closed the thread."""
+        document = Document.objects.create(title="Memo", creator=self.owner)
+        grant(self.member, document, [P.READ])
+        about_it = Conversation.objects.create(
+            title="About it",
+            creator=self.member,
+            chat_with_document=document,
+            conversation_type="thread",
+        )
+        self.leave()
+        grant(self.member, document, [])
+        self.assertTrue(CorpusService.delete_corpus(self.owner, self.corpus).ok)
+        document.delete()
+        for thread in (self.thread, about_it):
+            thread.refresh_from_db()
+            self.assertIsNone(thread.chat_with_corpus or thread.chat_with_document)
+            self.assertFalse(self.sees(thread))
+            self.assertFalse(thread.can_moderate(self.member, "restore_thread"))
+        self.assertFalse(self.sees(self.reply))
+        self.assertTrue(self.sees(self.post))
+
+    def test_a_thread_about_a_document_in_the_corpus(self):
+        """They keep the document, but the thread was about the matter as well."""
+        document, _, _ = self.corpus.add_document(
+            document=Document.objects.create(title="Memo", creator=self.owner),
+            user=self.owner,
+        )
+        grant(self.member, document, [P.READ])
+        thread, other = (
+            Conversation.objects.create(
+                title="About it",
+                creator=creator,
+                chat_with_document=document,
+                chat_with_corpus=self.corpus,
+                conversation_type="thread",
+            )
+            for creator in (self.member, self.owner)
+        )
+        self.leave()
+        self.assertTrue(CorpusService.delete_corpus(self.owner, self.corpus).ok)
+        for _ in range(2):  # With the document, and when that is deleted as well.
+            thread.refresh_from_db()
+            other.refresh_from_db()
+            self.assertFalse(self.sees(thread))
+            self.assertFalse(thread.can_moderate(self.member, "lock"))
+            self.assertTrue(self.sees(other, self.owner))
+            Document.objects.filter(pk=document.pk).delete()
+
+    def test_the_document_of_a_thread_goes_and_the_corpus_stays(self):
+        """Then the thread is about the corpus, for them as for everyone else."""
+        document = Document.objects.create(title="Memo", creator=self.owner)
+        Conversation.objects.filter(pk=self.thread.pk).update(
+            chat_with_document=document
+        )
+        self.thread.refresh_from_db()
+        self.assertFalse(self.sees(self.thread))
+        document.delete()
+        self.thread.refresh_from_db()
+        self.assertTrue(self.sees(self.thread))
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_a_wall_closes_it_only_as_long_as_it_stands(self):
+        wall = barriers.screen("Acme", parties=[self.member], objects=[self.corpus])
+        self.assertTrue(CorpusService.delete_corpus(self.owner, self.corpus).ok)
+        self.thread.refresh_from_db()
+        self.assertFalse(self.sees(self.thread))
+        wall.delete()
+        self.assertTrue(self.sees(self.thread))
+
+    def test_a_member_keeps_it_when_the_corpus_is_deleted(self):
+        self.assertTrue(CorpusService.delete_corpus(self.owner, self.corpus).ok)
+        self.thread.refresh_from_db()
+        self.assertTrue(self.sees(self.thread))
+        self.assertTrue(self.thread.can_moderate(self.member, "lock"))
+
+    def test_they_get_no_news_of_it(self):
+        """The reason of a moderator can say what the matter is about."""
+        for stays in (True, False):
+            with self.subTest(stays=stays):
+                Notification.objects.all().delete()
+                if not stays:
+                    self.leave()
+                self.thread.lock(self.owner, "They settled at 3M")
+                self.reply.conversation.refresh_from_db()
+                self.post.soft_delete_message(self.owner, "They settled at 3M")
+                self.thread.soft_delete_thread(self.owner, "They settled at 3M")
+                told = Notification.objects.filter(recipient=self.member)
+                self.assertEqual(told.count(), 3 if stays else 0)
+                self.thread.restore_thread(self.owner)
+                self.post.restore_message(self.owner)
+                self.thread.unlock(self.owner)
+
+    def test_a_group_can_open_it_to_them(self):
+        """Only the grant that comes with starting a thread does not count."""
+        group = Group.objects.create(name="Reviewers")
+        group.user_set.add(self.member)
+        self.leave()
+        self.assertFalse(self.sees(self.thread))
+        assign_perm("read_conversation", group, self.thread)
+        self.assertTrue(self.sees(self.thread))
+
+    def test_somebody_else_keeps_a_thread_that_was_shared_with_them(self):
+        guest = User.objects.create_user(username="guest")
+        grant(guest, self.thread, [P.READ])
+        self.assertTrue(self.sees(self.thread, guest))
+
+    def test_whoever_deleted_their_thread_can_bring_it_back(self):
+        self.thread.soft_delete_thread(self.member)
+        self.assertTrue(self.thread.can_moderate(self.member, "restore_thread"))
+        self.leave()
+        self.assertFalse(self.thread.can_moderate(self.member, "restore_thread"))
 
 
 class LinkPreviewTests(DiscussionCase):

@@ -907,4 +907,5 @@ class DormantCostTests(EthicalWallCase):
         thread = Conversation.objects.get(pk=self.thread.pk)
         with self.assertNumQueries(0):
             self.assertTrue(note.user_can(self.owner, P.UPDATE))
+        with self.assertNumQueries(1):  # Which of their threads they have lost.
             self.assertTrue(thread.can_moderate(self.owner))

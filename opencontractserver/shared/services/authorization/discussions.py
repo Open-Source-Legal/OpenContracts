@@ -10,12 +10,13 @@ from opencontractserver.conversations.models import CorpusModerator
 from opencontractserver.conversations.models import ModeratorPermissionChoices as Power
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .roles import site_admin
-from .standard import grant_ids, readable, readable_rows
+from .standard import can_access, grant_ids, readable, readable_rows
 
 # Lookups to the matter a conversation is about, from it and from its messages.
 _ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
@@ -32,13 +33,68 @@ def walled_off(user, conversation) -> bool:
     ) or ethical_walls.scope_walled(user, conversation, **_ABOUT)
 
 
+def _open_matter(user) -> Q:
+    """Conversations about a corpus and a document that ``user`` can read, or one of them.
+
+    One that was about a corpus as well stays closed to a creator who had lost that.
+    """
+    corpus = Q(chat_with_corpus__in=readable_rows(Corpus, user))
+    document = Q(chat_with_document__in=readable_rows(Document, user))
+    return (
+        (corpus & Q(chat_with_document__isnull=True))
+        | (document & Q(chat_with_corpus__isnull=True))
+        | (corpus & document)
+    ) & ~Q(creator_id=getattr(user, "pk", None), closed_to_creator=True)
+
+
+def _without_matter() -> Q:
+    """What it was about is deleted, and was open to the creator until then."""
+    return Q(
+        chat_with_corpus__isnull=True,
+        chat_with_document__isnull=True,
+        closed_to_creator=False,
+    )
+
+
+def lost_threads(user) -> set[int]:
+    """IDs of the threads ``user`` started about a matter that is closed to them now.
+
+    Deleted threads are among them. A request looks them up once.
+    """
+    memo = request_memo("threads about lost matters")
+    if user.pk not in memo:
+        started = Conversation.all_objects.filter(
+            creator=user, conversation_type=Kind.THREAD
+        )
+        kept = started.filter(_open_matter(user) | _without_matter())
+        lost = started.exclude(pk__in=kept.values("pk"))
+        memo[user.pk] = set(lost.values_list("pk", flat=True))
+    return memo[user.pk]
+
+
+def _started(conversation, user) -> bool:
+    """Whoever started a thread has a say in it as long as its matter is open to them."""
+    return conversation.creator_id == user.pk and conversation.pk not in lost_threads(
+        user
+    )
+
+
+def can_change(user, conversation, action, **options):
+    """Any action but READ. Authorship counts as in ``_started``."""
+    if conversation.creator_id == getattr(user, "pk", None) and not _started(
+        conversation, user
+    ):
+        return False
+    return can_access(user, conversation, action, **options)
+
+
 def can_moderate(conversation, user, action: str | None = None) -> bool:
     """Whoever started a conversation moderates it, and so do those over its context."""
     if not getattr(user, "is_authenticated", False) or is_deactivated(user):
         return False
     if walled_off(user, conversation):
         return False
-    return conversation.creator_id == user.pk or _moderates_context(
+    return _started(conversation, user) or _moderates_context(
         conversation, user, action
     )
 
@@ -106,22 +162,35 @@ def readers(conversation, user_ids):
 
 
 def conversations(rows, user):
-    """Only threads inherit their context. Chats require independent access."""
+    """Only threads inherit their matter. Chats require independent access.
+
+    A thread belongs to its matter. Having started it opens it only along with that, so
+    whoever loses the corpus also loses what others go on writing there.
+    """
     direct = readable(rows.model, user)
-    corpus = Q(chat_with_corpus__in=readable_rows(Corpus, user))
-    document = Q(chat_with_document__in=readable_rows(Document, user))
-    context = (
-        (corpus & Q(chat_with_document__isnull=True))
-        | (document & Q(chat_with_corpus__isnull=True))
-        | (corpus & document)
-    )
-    allowed = Q(conversation_type=Kind.THREAD) & (direct | context)
-    if getattr(user, "is_authenticated", False):
+    signed_in = getattr(user, "is_authenticated", False)
+    own = direct
+    if signed_in:
+        # A direct grant to the creator does not count. It comes with starting a thread.
+        own &= (
+            ~Q(creator=user)
+            | Q(is_public=True)
+            | _without_matter()
+            | Q(pk__in=grant_ids(rows.model, user, groups=True))
+        )
+    allowed = Q(conversation_type=Kind.THREAD) & (own | _open_matter(user))
+    if signed_in:
         allowed |= Q(conversation_type=Kind.CHAT) & direct
     # A conversation about a walled-off matter goes with it, own or not.
     fence = ethical_walls.fence(rows.model, user)
     fence &= ethical_walls.scope_fence(user, **_ABOUT)
     return rows.filter(allowed, fence).order_by("-created")
+
+
+def reaches(user, conversation) -> bool:
+    """Whether ``user`` can read it, or could until it was deleted."""
+    rows = Conversation.all_objects.filter(pk=conversation.pk)
+    return conversations(rows, user).exists()
 
 
 def postable(rows, user):
@@ -172,7 +241,7 @@ def moderation_actions(rows, user):
     if site_admin(user):
         return rows
     return rows.filter(
-        Q(conversation__creator=user)
+        Q(conversation__creator=user) & ~Q(conversation__in=lost_threads(user))
         | Q(conversation__conversation_type=Kind.THREAD)
         & (
             Q(conversation__chat_with_corpus__creator=user)

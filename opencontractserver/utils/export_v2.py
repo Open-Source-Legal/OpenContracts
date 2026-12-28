@@ -27,7 +27,7 @@ from django.db.models import Q
 from opencontractserver.annotations.compact_json import compact_annotation_json
 from opencontractserver.annotations.models import Relationship
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import IngestionSource
+from opencontractserver.documents.models import Document, IngestionSource
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.shared.services.authorization.annotations import export_rows
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
@@ -238,6 +238,19 @@ def _export_paths(corpus, user):
     )
 
 
+def document_ref(document: Document) -> str:
+    """How an archive names a document. The import side keeps all of these forms.
+
+    The hash is stable across systems. The others are the names that
+    ``build_document_export`` gives its file in the archive.
+    """
+    if document.pdf_file_hash:
+        return document.pdf_file_hash
+    if document.pdf_file and document.pdf_file.name:
+        return os.path.basename(document.pdf_file.name)
+    return f"document_{document.pk}.placeholder"
+
+
 def package_document_paths(corpus: Corpus, *, user) -> list[DocumentPathExport]:
     """
     Package DocumentPath version trees for export.
@@ -276,23 +289,8 @@ def package_document_paths(corpus: Corpus, *, user) -> list[DocumentPathExport]:
             # Get parent version number
             parent_version_number = versions.get(doc_path.parent_id)
 
-            # Use document hash as primary reference (stable across systems).
-            # Fall back to the filename (basename of pdf_file), which matches
-            # the key used in annotated_docs and is available on both the
-            # export and import sides.
-            document_ref: str
-            if doc_path.document.pdf_file_hash:
-                document_ref = doc_path.document.pdf_file_hash
-            elif doc_path.document.pdf_file and doc_path.document.pdf_file.name:
-                document_ref = os.path.basename(doc_path.document.pdf_file.name)
-            else:
-                # Mirror ``build_document_export``'s synthesized filename
-                # so the import-side map (keyed by hash OR zip filename)
-                # finds this entry on the way back.
-                document_ref = f"document_{doc_path.document.id}.placeholder"
-
             entry: DocumentPathExport = {
-                "document_ref": document_ref,
+                "document_ref": document_ref(doc_path.document),
                 "folder_path": folder_path,
                 "path": doc_path.path,
                 "version_number": doc_path.version_number,
@@ -472,11 +470,10 @@ def package_conversations(
                         if conv.chat_with_document_id
                         else None
                     ),
-                    # Document hash for cross-system re-linking
+                    # For cross-system re-linking. A document can have no hash.
                     "chat_with_document_hash": (
-                        conv.chat_with_document.pdf_file_hash
+                        document_ref(conv.chat_with_document)
                         if conv.chat_with_document
-                        and conv.chat_with_document.pdf_file_hash
                         else None
                     ),
                     # Reference to corpus (always present for corpus-level)

@@ -501,8 +501,6 @@ class PolicyAgreementTests(PolicyCase):
                 "annotations.note",
                 "annotations.noterevision",
                 "conversations.chatmessage",
-                "conversations.conversation",
-                "conversations.moderationaction",
                 "feedback.userfeedback",
             },
         )
@@ -815,10 +813,10 @@ class PartOfACorpusTests(PolicyCase):
         recorded = self.former_rows["conversations.corpusmoderator"]
         self.assert_allowed(recorded, P.UPDATE, "owner")
         action = self.former_rows["conversations.moderationaction"]
-        self.assert_allowed(action, P.READ, "owner", "former", "stranger", "superuser")
+        self.assert_allowed(action, P.READ, "owner", "stranger", "superuser")
         # Moderators without any power left keep the history, one by one as in the list.
         CorpusModerator.objects.filter(pk=appointment.pk).update(permissions=[])
-        self.assert_allowed(action, P.READ, "owner", "former", "stranger", "superuser")
+        self.assert_allowed(action, P.READ, "owner", "stranger", "superuser")
         self.assert_allowed(action, P.UPDATE)
         # Nobody but its owner looks into a chat, whoever moderates the corpus.
         Conversation.objects.filter(pk=action.conversation_id).update(

@@ -349,7 +349,7 @@ can reference. On import, existing sets with the same hash are reused (deduplica
 | `created` | string | yes | ISO 8601 timestamp |
 | `modified` | string | yes | ISO 8601 timestamp |
 | `chat_with_document_id` | string\|null | no | Export-local doc ID (corpus-level if null) |
-| `chat_with_document_hash` | string\|null | no | Document file hash for cross-system linking |
+| `chat_with_document_hash` | string\|null | no | The document, named as in `document_ref`: by file hash, or by file name if it has none. An import skips the conversation if the archive has no such document |
 | `chat_with_corpus` | bool | yes | Whether this is a corpus-level conversation |
 
 ### ChatMessageExport (`messages.*`) — Optional

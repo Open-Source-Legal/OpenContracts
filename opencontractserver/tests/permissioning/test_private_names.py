@@ -95,6 +95,7 @@ class LoginNameTests(NamesTestCase):
             conversation_type=ConversationTypeChoices.THREAD,
             creator=self.colleague,
         )
+        grant(self.colleague, self.corpus, [P.READ])
 
     def test_a_notification_names_the_actor_by_slug(self):
         with (

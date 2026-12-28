@@ -29,7 +29,7 @@ from django.contrib.auth.models import Permission
 from django.db.models import SET_NULL, Model, Q, QuerySet
 from walls import barriers
 from walls.ctypes import get_content_type
-from walls.models import Wall
+from walls.models import Wall, WallObject
 
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.constants.permissioning import MAX_WALLED_IDS
@@ -422,7 +422,23 @@ def _walls_around(rows: Iterable[Model]) -> list[Any]:
     return list(Wall.objects.filter(named).distinct())
 
 
-def pass_on_walls(sources: Iterable[Model], target: Model) -> None:
-    """Put the walls around ``sources`` around ``target``, which takes their place."""
+def pass_on_walls(
+    sources: Iterable[Model], target: Model, *, copied: bool = False
+) -> None:
+    """Put the walls around ``sources`` around ``target``, which takes their place.
+
+    With ``copied`` it stands next to them. Then a wall that only forbids changes, such
+    as a legal hold, stays where it is: what has to be kept is the original.
+    """
     for wall in _walls_around(sources):
-        wall.protect(target)
+        named = wall.permissions.values_list("codename", flat=True)
+        # One around a corpus can name READ of what is in it, such as its documents.
+        hides = not named or any(name.startswith(f"{VERBS[P.READ]}_") for name in named)
+        if hides or not copied:
+            wall.protect(target)
+
+
+def with_own_walls(rows: QuerySet) -> QuerySet:
+    """Those of ``rows`` that a wall names, in force or not."""
+    named = WallObject.objects.filter(content_type=get_content_type(rows.model))
+    return rows.filter(pk__in=list(named.values_list("object_pk", flat=True)))

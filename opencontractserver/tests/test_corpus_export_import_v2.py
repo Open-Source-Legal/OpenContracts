@@ -2546,6 +2546,37 @@ class TestConversationExportEnhancements(TestCase):
         self.assertIsNone(parent.parent_message)
         self.assertEqual(child.parent_message_id, parent.id)
 
+    def test_conversations_whose_document_has_no_hash_or_is_missing(self):
+        document = Document.objects.create(title="Memo", creator=self.user)
+
+        def imported(document_id, name, known):
+            """Import a public thread about the corpus and one of its documents."""
+            before = set(Conversation.objects.values_list("pk", flat=True))
+            data = {
+                "id": "1",
+                "title": "About it",
+                "conversation_type": "thread",
+                "is_public": True,
+                "chat_with_corpus": True,
+                "chat_with_document_id": document_id,
+                "chat_with_document_hash": name,
+            }
+            import_conversations([data], [], [], self.corpus, self.user, known)
+            return Conversation.objects.exclude(pk__in=before).first()
+
+        known = {"document_5.placeholder": document, "abc": document}
+        # The last one comes from an archive that did not name such documents.
+        for name in ("document_5.placeholder", "abc", None):
+            thread = imported("5", name, known)
+            self.assertEqual(thread.chat_with_document, document)
+            self.assertEqual(thread.chat_with_corpus, self.corpus)
+        # Readers of the corpus do not get a thread that was about a document as well.
+        self.assertIsNone(imported("5", "memo.pdf", known))
+        private = imported("7", None, known)
+        self.assertIsNone(private.chat_with_corpus)
+        self.assertIsNone(private.chat_with_document)
+        self.assertFalse(private.is_public)
+
     def test_conversation_import_description_and_flags(self):
         """Verify description, is_locked, is_pinned survive import."""
         conversations_data = [

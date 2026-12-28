@@ -21,13 +21,16 @@ addition to the V2 schema flows through to fork automatically.
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
+from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 
 from config import celery_app
+from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.document_processing import (
     CAML_ARTICLE_TITLE,
@@ -36,6 +39,10 @@ from opencontractserver.constants.document_processing import (
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    pass_on_walls,
+    with_own_walls,
+)
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2_from_bytes
 
@@ -43,6 +50,69 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
 User = get_user_model()
+
+
+def _with_own_walls(source_pk: int) -> list[Any]:
+    """The documents, conversations and labels of the source that a wall names."""
+    documents = DocumentPath.objects.live(corpus_id=source_pk).values("document_id")
+    about = Q(chat_with_corpus=source_pk) | Q(chat_with_document__in=documents)
+    rows: tuple[QuerySet, ...] = (
+        Document.objects.filter(pk__in=documents),
+        Conversation.objects.filter(about),
+        LabelSet.objects.filter(used_by_corpus=source_pk),
+        AnnotationLabel.objects.filter(included_in_labelset__used_by_corpus=source_pk),
+    )
+    return [row for each in rows for row in with_own_walls(each)]
+
+
+def _copy_walls(sources: list[Any], fork: Corpus, document_ids: list[int]) -> None:
+    """Put the walls around single ``sources`` around their copies in ``fork``.
+
+    An archive does not say which row a copy was made from. Documents are recognized by
+    their content, or by the title if one of them has no hash, conversations by the title
+    and the time, and labels by the text and type. If several sources look the same, the
+    walls of all of them count.
+    """
+    if not sources:
+        return
+    alike: defaultdict[tuple[Any, ...], list[Any]] = defaultdict(list)
+    for source in sources:
+        if isinstance(source, Document):
+            alike["title", source.title].append(source)
+            alike["hash", source.pdf_file_hash].append(source)
+        elif isinstance(source, Conversation):
+            alike["conversation", source.title, source.created_at].append(source)
+        elif isinstance(source, AnnotationLabel):
+            alike["label", source.text, source.label_type].append(source)
+        else:
+            alike[("label set",)].append(source)
+
+    for copy in Document.objects.filter(pk__in=document_ids):
+        found = alike.get(("title", copy.title), [])
+        if copy.pdf_file_hash:
+            found = [source for source in found if not source.pdf_file_hash]
+            found += alike.get(("hash", copy.pdf_file_hash), [])
+        if found:
+            pass_on_walls(found, copy, copied=True)
+    others: list[tuple[tuple[Any, ...], Any]] = [
+        (("conversation", row.title, row.created_at), row)
+        for row in _conversations_of(fork)
+    ]
+    if fork.label_set is not None:
+        others.append((("label set",), fork.label_set))
+        others += [
+            (("label", label.text, label.label_type), label)
+            for label in fork.label_set.annotation_labels.all()
+        ]
+    for key, row in others:
+        if key in alike:
+            pass_on_walls(alike[key], row, copied=True)
+
+
+def _conversations_of(fork: Corpus) -> QuerySet[Conversation]:
+    return Conversation.objects.filter(
+        Q(chat_with_corpus=fork) | Q(chat_with_document__path_records__corpus=fork)
+    ).distinct()
 
 
 @celery_app.task()
@@ -140,6 +210,9 @@ def fork_corpus(
     requested_embedder: str | None = shell.preferred_embedder or None
 
     try:
+        # Kept in memory, because the source can be deleted while it is copied.
+        walled = _with_own_walls(source_pk)
+
         # Build the export ZIP outside the write transaction.  It only
         # reads from the DB (and constructs a spooled ZIP buffer), so it
         # doesn't need to share scope with the import's writes — keeping
@@ -190,11 +263,15 @@ def fork_corpus(
             ) as zip_bytes,
             transaction.atomic(),
         ):
+            # Only these are touched below. Somebody may have filed a document of their
+            # own in the shell, and it shares its files with the one in their library.
+            copies: list[int] = []
             imported_id = import_corpus_v2_from_bytes(
                 zip_source=zip_bytes,
                 user_id=int(user_id),
                 seed_corpus_id=int(new_corpus_id),
                 adopt_settings=True,
+                added=copies,
             )
             if imported_id is None:
                 raise RuntimeError(
@@ -205,6 +282,10 @@ def fork_corpus(
             # preferred_embedder + label_set with the source's values.
             # Re-apply fork semantics on top.
             new_corpus = Corpus.objects.get(pk=imported_id)
+
+            # ``create_fork`` did this too, and a wall can have gone up since.
+            pass_on_walls(Corpus.objects.filter(pk=source_pk), new_corpus, copied=True)
+            _copy_walls([*walled, *_with_own_walls(source_pk)], new_corpus, copies)
 
             # Fork-prefix semantics:  Always prepend the prefix unconditionally
             # so that multi-generation forks stack the prefix
@@ -230,9 +311,7 @@ def fork_corpus(
 
             # A public conversation can be read without access to its corpus.
             Conversation.objects.filter(
-                Q(chat_with_corpus=new_corpus)
-                | Q(chat_with_document__path_records__corpus=new_corpus),
-                is_public=True,
+                pk__in=_conversations_of(new_corpus).values("pk"), is_public=True
             ).update(is_public=False)
 
             # LabelSet title prefix — matches historical fork behavior.
@@ -299,9 +378,9 @@ def fork_corpus(
             # must not be deleted.
             orphaned_blob_paths: list[str] = []
 
-            for dp in DocumentPath.objects.live(corpus=new_corpus).select_related(
-                "document"
-            ):
+            for dp in DocumentPath.objects.live(
+                corpus=new_corpus, document__in=copies
+            ).select_related("document"):
                 doc = dp.document
                 doc_updates: list[str] = []
 

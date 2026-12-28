@@ -59,6 +59,7 @@ from opencontractserver.documents.models import (
     PendingDocumentAnnotations,
 )
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.types.dicts import (
     CorpusFolderExport,
     DocumentPathExport,
@@ -310,6 +311,7 @@ def import_corpus_v2_from_bytes(
     seed_corpus_id: int | None,
     reingest_and_remap: bool = False,
     adopt_settings: bool = False,
+    added: list[int] | None = None,
 ) -> int | None:
     """
     Run the V2 corpus import against an in-memory or file-like ZIP source.
@@ -329,6 +331,8 @@ def import_corpus_v2_from_bytes(
             creating a new one (used by fork to import into a shell).
         adopt_settings: Whether that corpus was made for this import, as the
             shell of a fork is. See :func:`_import_corpus`.
+        added: Takes the IDs of the documents that the import adds to the corpus.
+            People can add others to it at the same time.
 
     Returns:
         Corpus ID on success, ``None`` on failure.
@@ -375,6 +379,7 @@ def import_corpus_v2_from_bytes(
                 version,
                 reingest_and_remap=reingest_and_remap,
                 adopt_settings=adopt_settings,
+                added=added,
             )
 
     except Exception:
@@ -554,6 +559,7 @@ def _import_document_with_annotations(
     reingest_and_remap: bool = False,
     import_run_id: uuid.UUID | None = None,
     identity_target_path: DocumentPath | None = None,
+    originals: list[int] | None = None,
 ) -> tuple[Document | None, dict[str | int, int]]:
     """
     Import a single document into a corpus, handling:
@@ -579,6 +585,7 @@ def _import_document_with_annotations(
             to re-anchor. The export's structural layer is dropped.
         import_run_id: Run id stamped on the deferred row (reingest mode), used
             by the relationship fan-in to group the run's deferred work.
+        originals: Takes the ID of the standalone document, if one is created.
 
     Returns:
         Tuple of (corpus_doc, annot_id_map) where corpus_doc is the
@@ -788,6 +795,8 @@ def _import_document_with_annotations(
                     doc_filename=doc_filename,
                     user_obj=user_obj,
                 )
+                if originals is not None:
+                    originals.append(doc_obj.pk)
                 _attach_publisher_original_file(doc_obj, publisher_source)
 
                 # Attach structural annotation set if present
@@ -1173,6 +1182,7 @@ def _import_corpus(
     version: str = "1.0",
     reingest_and_remap: bool = False,
     adopt_settings: bool = False,
+    added: list[int] | None = None,
 ) -> int | None:
     """
     Unified import handler for both V1 and V2 formats.
@@ -1302,6 +1312,7 @@ def _import_corpus(
         # filename / hash string collision silently mapping to the wrong doc.
         doc_filename_to_corpus_doc: dict[str, Document] = {}
         imported_corpus_docs: list[Document] = []
+        originals: list[int] = []
         preserve_path_doc_ids: set[int] = set()
 
         for doc_filename, doc_data in data_json["annotated_docs"].items():
@@ -1330,6 +1341,7 @@ def _import_corpus(
                 reingest_and_remap=reingest_and_remap,
                 import_run_id=import_run_id,
                 identity_target_path=identity_target_path,
+                originals=originals,
             )
 
             if corpus_doc:
@@ -1508,9 +1520,22 @@ def _import_corpus(
             if take_article:
                 refresh_description_cache_for_corpus(corpus_obj.id)
 
+        if adopt_settings:
+            # Nobody asked for a second copy of each document, for a fork or for an
+            # archive that becomes a corpus. It would be in the library of whoever did
+            # this, out of reach of the walls around the corpus.
+            mine = owned_rows(Document.objects.all(), user_obj)
+            mine.filter(pk__in=originals).delete()
+
         if take_article:
             _describe(corpus_obj, data_json["corpus"].get("description"))
 
+        if added is not None:
+            added.extend(
+                document.pk
+                for document in imported_corpus_docs
+                if document.pk not in preserve_path_doc_ids
+            )
         logger.info("Import completed successfully for corpus %s", corpus_obj.id)
         return corpus_obj.id
 

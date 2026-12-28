@@ -661,8 +661,9 @@ def import_conversations(
         votes_data: List of vote dicts
         corpus: Target Corpus instance
         user_obj: User performing import
-        doc_hash_to_doc: Optional mapping of document hash strings to imported
-            Document instances, used to re-link document-level conversations.
+        doc_hash_to_doc: Optional mapping of document hashes and file names to
+            imported Document instances, used to re-link document-level
+            conversations.
     """
     from opencontractserver.conversations.models import (
         ChatMessage,
@@ -684,6 +685,19 @@ def import_conversations(
             doc_hash = conv_data.get("chat_with_document_hash")
             if doc_hash_to_doc and doc_hash:
                 chat_with_document = doc_hash_to_doc.get(doc_hash)
+            is_public = conv_data.get("is_public", False)
+            if chat_with_document is None and doc_hash:
+                # Without its document, more people could read it than before.
+                logger.warning("Skipped a conversation: its document is not here")
+                continue
+            old_id = conv_data.get("chat_with_document_id")
+            if chat_with_document is None and old_id:
+                # Older archives do not name a document that has no hash.
+                chat_with_document = (doc_hash_to_doc or {}).get(
+                    f"document_{old_id}.placeholder"
+                )
+                if chat_with_document is None:  # So nobody but the importer reads it.
+                    chat_with_corpus, is_public = None, False
 
             conv = Conversation.objects.create(
                 chat_with_corpus=chat_with_corpus,
@@ -691,7 +705,7 @@ def import_conversations(
                 title=conv_data.get("title", ""),
                 description=conv_data.get("description", ""),
                 conversation_type=conv_data.get("conversation_type", "chat"),
-                is_public=conv_data.get("is_public", False),
+                is_public=is_public,
                 is_locked=conv_data.get("is_locked", False),
                 is_pinned=conv_data.get("is_pinned", False),
                 creator=user_obj,

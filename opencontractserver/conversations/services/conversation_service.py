@@ -8,6 +8,7 @@ import logging
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.db import transaction
 from django.db.models import QuerySet
@@ -27,7 +28,10 @@ from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
 )
-from opencontractserver.shared.services.authorization.standard import shared_beyond
+from opencontractserver.shared.services.authorization.standard import (
+    readable_but_for_walls,
+    shared_beyond,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.mention_parser import (
     link_message_to_resources,
@@ -275,6 +279,30 @@ class ConversationService(BaseService):
             return message
         log_denial(user, message, PermissionTypes.UPDATE)
         return None
+
+    @staticmethod
+    def keep_closed(matter: Any) -> None:
+        """Before ``matter`` is deleted: threads closed to their creator stay closed.
+
+        They lose the link to the corpus or document, and with it the reason. A thread
+        about both follows its corpus, whatever happens to the document. Walls do not
+        count, because they go around the threads instead (``hand_down``).
+        """
+        from opencontractserver.conversations.models import Conversation
+        from opencontractserver.corpuses.models import Corpus
+
+        if isinstance(matter, Corpus):
+            threads = Conversation.all_objects.filter(chat_with_corpus=matter)
+        else:
+            threads = Conversation.all_objects.filter(
+                chat_with_document=matter, chat_with_corpus__isnull=True
+            )
+        this = type(matter).objects.filter(pk=matter.pk)
+        people = get_user_model().objects.filter(pk__in=threads.values("creator"))
+        for creator in people:
+            is_open = this.filter(readable_but_for_walls(type(matter), creator))
+            if not is_open.exists():
+                threads.filter(creator=creator).update(closed_to_creator=True)
 
     @classmethod
     def moderate(
