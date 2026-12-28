@@ -146,6 +146,7 @@ Each entry is keyed by the document filename (which must match a file in the ZIP
 | `labelled_text` | Annotation[] | yes | | List of text annotations |
 | `relationships` | Relationship[] | | | Document-scoped relationships (V1 style, within a single doc) |
 | `file_type` | string\|null | | yes | MIME type (e.g. `"application/pdf"`, `"text/plain"`) |
+| `pdf_file_hash` | string\|null | | yes | SHA-256 of the file. `document_ref` and `chat_with_document_hash` name the document by it, so give the hash that they use, even if the bytes in the archive have another one |
 | `structural_set_hash` | string\|null | | yes | Content hash referencing a key in `structural_annotation_sets` |
 
 ### PAWLs Format (`pawls_file_content`)

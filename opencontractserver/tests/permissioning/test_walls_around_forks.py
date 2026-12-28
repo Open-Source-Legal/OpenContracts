@@ -18,7 +18,7 @@ from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.extracts.services import MetadataService
 from opencontractserver.shared.services.authorization.ethical_walls import copy_walls
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
-from opencontractserver.tasks.fork_tasks import fork_corpus
+from opencontractserver.tasks.fork_tasks import copy_fork_walls, fork_corpus
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning.test_ethical_walls import (
     EthicalWallCase,
@@ -252,6 +252,19 @@ class WallsAroundForksTests(EthicalWallCase):
         self.assertEqual(len(rounds), 3)
         self.assertFalse(fork.error)
         self.assert_reach(self.conflicted, fork, False)
+
+    def test_new_walls_can_neither_be_copied_nor_left_to_a_task(self):
+        """The database and the broker are gone, but the fork is there and complete."""
+        barriers.screen("Acme", parties=[self.conflicted], objects=[self.matter])
+        with (
+            patch.object(copy_fork_walls, "run", side_effect=[None, OperationalError]),
+            patch.object(copy_fork_walls, "apply_async", side_effect=ConnectionError),
+            self.assertLogs("opencontractserver.tasks.fork_tasks", "ERROR") as logs,
+        ):
+            fork = self.fork()
+        self.assertEqual(len(logs.records), 2)
+        self.assertFalse(fork.error)
+        self.assertEqual(self.listed(self.stranger, fork), {"[FORK] Complaint"})
 
     def test_a_document_of_the_same_publication_is_added_meanwhile(self):
         """The fork has a copy of its own, and says nothing about the source on this."""

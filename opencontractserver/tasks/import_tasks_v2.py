@@ -1313,6 +1313,7 @@ def _import_corpus(
         # import side, so callers (DocumentPath reconstruction, metadata
         # schema, conversations) only need this one map.
         doc_hash_to_corpus_doc: dict[str, Document] = {}
+        hashes: Counter[str | None] = Counter()
         # Strict filename -> corpus_doc map (no hash keys mixed in).  Used
         # by CAML README rewriting where mixing in hash keys would risk a
         # filename / hash string collision silently mapping to the wrong doc.
@@ -1349,6 +1350,10 @@ def _import_corpus(
                 imported=imported,
             )
 
+            doc_hash = doc_data.get(
+                "pdf_file_hash", corpus_doc.pdf_file_hash if corpus_doc else None
+            )
+            hashes[doc_hash] += 1
             if corpus_doc:
                 imported_corpus_docs.append(corpus_doc)
                 if identity_target_path is not None:
@@ -1357,7 +1362,6 @@ def _import_corpus(
                 # Build hash mapping for DocumentPath reconstruction
                 # by the hash in the archive. The export of a PDF changes its bytes,
                 # so one that is parsed again has another hash now.
-                doc_hash = doc_data.get("pdf_file_hash", corpus_doc.pdf_file_hash)
                 if doc_hash:
                     doc_hash_to_corpus_doc[doc_hash] = corpus_doc
                 # Also map by filename, for one without a hash of its own. See
@@ -1367,10 +1371,6 @@ def _import_corpus(
 
         # Older archives name a document by its hash also if another one has the same.
         # What is about it does not go to one that only may be the right one.
-        hashes = Counter(
-            doc_data.get("pdf_file_hash")
-            for doc_data in data_json["annotated_docs"].values()
-        )
         doc_by_ref: dict[str, Document | None] = {
             **doc_hash_to_corpus_doc,
             **{each: None for each, number in hashes.items() if each and number > 1},
@@ -1455,7 +1455,7 @@ def _import_corpus(
                 _reconstruct_document_paths(
                     document_paths_data,
                     corpus_obj,
-                    doc_hash_to_corpus_doc,
+                    doc_by_ref,
                     folders_data,
                     folder_export_id_to_obj,
                     source_name_map,
@@ -1509,6 +1509,16 @@ def _import_corpus(
             # Import conversations (if present)
             if "conversations" in v2_data:
                 conversations = v2_data.get("conversations", [])
+                documents = v2_data["annotated_docs"].values()
+                if any("pdf_file_hash" not in each for each in documents):
+                    # A hash that a thread names can be that of any of them.
+                    named = [
+                        each.get("chat_with_document_hash") for each in conversations
+                    ]
+                    doc_by_ref = {
+                        **{each: None for each in named if each},
+                        **doc_by_ref,
+                    }
                 messages = v2_data.get("messages", [])
                 votes = v2_data.get("message_votes", [])
                 import_conversations(
@@ -1769,7 +1779,7 @@ def _build_folder_path_lookup(
 def _reconstruct_document_paths(
     document_paths_data: list[DocumentPathExport],
     corpus_obj: Corpus,
-    doc_hash_to_corpus_doc: dict[str, Document],
+    doc_hash_to_corpus_doc: Mapping[str, Document | None],
     folders_data: list[CorpusFolderExport],
     folder_export_id_to_obj: dict[str, CorpusFolder],
     source_name_map: dict[str, IngestionSource] | None = None,
@@ -1786,8 +1796,8 @@ def _reconstruct_document_paths(
     Args:
         document_paths_data: List of exported DocumentPath dicts.
         corpus_obj: The target corpus.
-        doc_hash_to_corpus_doc: Mapping of document_ref (hash or old ID) to
-            the imported corpus-isolated Document.
+        doc_hash_to_corpus_doc: Mapping of document_ref (hash or name of the file) to the
+            imported corpus-isolated Document. ``None`` stands for several.
         folders_data: Folder dicts from the export — used to learn whichever
             path convention the exporter used so ``document_paths.folder_path``
             resolves regardless of canonical vs. third-party formatting.
@@ -1811,7 +1821,9 @@ def _reconstruct_document_paths(
     live_paths = DocumentPath.objects.live(corpus=corpus_obj)
     path_by_doc_id = {
         p.document_id: p
-        for p in live_paths.filter(document__in=doc_hash_to_corpus_doc.values())
+        for p in live_paths.filter(
+            document__in=filter(None, doc_hash_to_corpus_doc.values())
+        )
     }
     taken_paths = set(live_paths.values_list("path", flat=True))
 

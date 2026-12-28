@@ -57,6 +57,7 @@ User = get_user_model()
 @celery_app.task(
     autoretry_for=(Exception,),
     retry_backoff=FORK_WALLS_RETRY_SECONDS,
+    retry_jitter=False,
     max_retries=FORK_WALLS_MAX_RETRIES,
 )
 def copy_fork_walls(copies: dict[str, dict[Any, Any]]) -> None:
@@ -433,7 +434,16 @@ def fork_corpus(
                 new_corpus_id,
                 source_pk,
             )
-            copy_fork_walls.apply_async([copied], countdown=FORK_WALLS_RETRY_SECONDS)
+            try:
+                copy_fork_walls.apply_async(
+                    [copied], countdown=FORK_WALLS_RETRY_SECONDS
+                )
+            except Exception:
+                logger.exception(
+                    "fork_corpus(shell=%s): compare its walls with those of corpus %s",
+                    new_corpus_id,
+                    source_pk,
+                )
 
         logger.info("fork_corpus succeeded for shell %s", new_corpus_id)
         return new_corpus.id
