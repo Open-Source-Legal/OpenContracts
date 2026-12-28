@@ -2,8 +2,8 @@
   share the copy with someone who is screened from it. The fork, and the copies of
   documents, conversations and labels that have a wall of their own, are now behind the
   same walls as the source. A legal hold stays with the original
-  (`CorpusService.create_fork`, `tasks/fork_tasks.py::_copy_walls`,
-  `ethical_walls.py::pass_on_walls`). Forks that already exist are not changed.
+  (`CorpusService.create_fork`, `tasks/fork_tasks.py::fork_corpus`,
+  `ethical_walls.py::copy_walls`). Forks that already exist are not changed.
 - Forking a corpus, or importing an archive as a new one, left a second copy of each
   document in the library of whoever did it, outside of any corpus. It is gone when the
   corpus is ready.

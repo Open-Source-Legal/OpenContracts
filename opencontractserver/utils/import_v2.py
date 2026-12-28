@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -52,6 +53,23 @@ from opencontractserver.utils.compact_pawls import compact_pawls_pages
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
+
+
+@dataclass
+class Imported:
+    """What an import made, by the names that the archive has for the originals.
+
+    It is filled along the way. So it also has what stays although a later step failed,
+    and nothing that people put into the corpus in the meantime.
+    """
+
+    # The name of a file in the archive, and the ID of the document in the corpus.
+    documents: dict[str, int] = field(default_factory=dict)
+    # The others by the ID that the original had.
+    conversations: dict[str, int] = field(default_factory=dict)
+    labels: dict[str, int] = field(default_factory=dict)
+    # IDs of the standalone documents that the ones in the corpus were copied from.
+    standalone: list[int] = field(default_factory=list)
 
 
 def import_structural_annotation_set(
@@ -645,6 +663,7 @@ def import_conversations(
     corpus: Corpus,
     user_obj: UserModel,
     doc_hash_to_doc: dict | None = None,
+    imported: Imported | None = None,
 ) -> None:
     """
     Import conversations, messages, and votes.
@@ -664,6 +683,7 @@ def import_conversations(
         doc_hash_to_doc: Optional mapping of document hashes and file names to
             imported Document instances, used to re-link document-level
             conversations.
+        imported: Takes the IDs of the conversations.
     """
     from opencontractserver.conversations.models import (
         ChatMessage,
@@ -726,6 +746,8 @@ def import_conversations(
                 Conversation.all_objects.filter(pk=conv.pk).update(**timestamp_updates)
 
             conv_map[conv_data["id"]] = conv
+            if imported is not None:
+                imported.conversations[conv_data["id"]] = conv.pk
             logger.info(f"Created conversation: {conv.title}")
 
         # Build message ID mapping — two passes:

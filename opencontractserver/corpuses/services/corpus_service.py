@@ -32,7 +32,7 @@ from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.services.authorization.ethical_walls import (
-    pass_on_walls,
+    copy_walls,
     walled,
 )
 from opencontractserver.shared.services.authorization.roles import authored, is_creator
@@ -552,7 +552,7 @@ class CorpusService(BaseService):
         with transaction.atomic():
             fork.save()
             # Nobody gets around a wall by reading a copy.
-            pass_on_walls([source], fork, copied=True)
+            copy_walls(Corpus, {source.pk: fork.pk})
             set_permissions_for_obj_to_user(user, fork, [PermissionTypes.CRUD])
         return fork
 

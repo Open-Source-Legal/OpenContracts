@@ -81,7 +81,7 @@ enforced when the corpus is deleted, and not if they are only switched on later.
 
 **A fork** is behind the walls of its source (`CorpusService.create_fork`), and so are the
 copies of documents, conversations, labels and the label set that have a wall of their own
-(`tasks/fork_tasks.py::_copy_walls`). It is the same wall, so lifting it opens both. A wall
+(`ethical_walls.py::copy_walls`). It is the same wall, so lifting it opens both. A wall
 that forbids no reading, such as a legal hold, stays with the source: whoever works on the
 copy may change it, and what has to be kept is the original. Taking the source off the wall
 leaves the fork on it, and a wall that goes up around the source later does not reach the

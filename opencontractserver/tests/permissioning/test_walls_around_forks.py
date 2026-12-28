@@ -11,7 +11,7 @@ from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService, CorpusService
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization.ethical_walls import pass_on_walls
+from opencontractserver.shared.services.authorization.ethical_walls import copy_walls
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.fork_tasks import fork_corpus
 from opencontractserver.tests.helpers import execute_as
@@ -171,6 +171,30 @@ class WallsAroundForksTests(EthicalWallCase):
         self.assertEqual(self.listed(self.conflicted, fork), set())
         self.assertEqual(len(self.listed(self.stranger, fork)), 1)
 
+    def test_a_document_gets_another_title_while_the_fork_is_made(self):
+        """Without a hash, nothing else shows what the copy was made from."""
+        Document.objects.filter(pk=self.document.pk).update(pdf_file_hash=None)
+
+        def rename():
+            Document.objects.filter(pk=self.document.pk).update(title="Renamed")
+            barriers.screen("Memo", parties=[self.conflicted], objects=[self.document])
+
+        fork = self.fork(rename)
+        self.assertEqual(self.listed(self.conflicted, fork), set())
+        self.assertEqual(self.listed(self.stranger, fork), {"[FORK] Complaint"})
+
+    def test_documents_that_the_import_takes_for_versions_of_one(self):
+        """The second one replaces the first, and has a wall of its own."""
+        for title in ("First", "Second"):
+            document = Document.objects.create(
+                title=title, creator=self.owner, custom_meta={"canonical_key": "usc-1"}
+            )
+            second, _, _ = self.matter.add_document(document=document, user=self.owner)
+        barriers.screen("Second", parties=[self.conflicted], objects=[second])
+        fork = self.fork()
+        self.assertNotIn("[FORK] Second", self.listed(self.conflicted, fork))
+        self.assertIn("[FORK] Second", self.listed(self.stranger, fork))
+
     def test_a_document_whose_annotations_cannot_be_imported(self):
         """The import goes on without them, and the document is in the fork."""
         barriers.screen("Memo", parties=[self.conflicted], objects=[self.document])
@@ -325,7 +349,7 @@ class WallsAroundForksTests(EthicalWallCase):
                     objects=[source],
                     permissions=named,
                 )
-                pass_on_walls([source], target, copied=True)
+                copy_walls(Corpus, {source.pk: target.pk})
                 around = Wall.objects.protecting(target).filter(pk=wall.pk).exists()
                 self.assertEqual(around, copied)
 
