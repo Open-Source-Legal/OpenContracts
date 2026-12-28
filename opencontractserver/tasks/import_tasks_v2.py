@@ -1313,8 +1313,6 @@ def _import_corpus(
         # import side, so callers (DocumentPath reconstruction, metadata
         # schema, conversations) only need this one map.
         doc_hash_to_corpus_doc: dict[str, Document] = {}
-        # Hashes of several documents. Older archives name one by such a hash as well.
-        ambiguous_hashes: set[str] = set()
         # Strict filename -> corpus_doc map (no hash keys mixed in).  Used
         # by CAML README rewriting where mixing in hash keys would risk a
         # filename / hash string collision silently mapping to the wrong doc.
@@ -1357,20 +1355,25 @@ def _import_corpus(
                     preserve_path_doc_ids.add(corpus_doc.pk)
                 all_annot_id_maps.update(annot_id_map)
                 # Build hash mapping for DocumentPath reconstruction
-                if doc_hash := corpus_doc.pdf_file_hash:
-                    same = doc_hash_to_corpus_doc.setdefault(doc_hash, corpus_doc)
-                    if same.pk != corpus_doc.pk:
-                        ambiguous_hashes.add(doc_hash)
+                # by the hash in the archive. The export of a PDF changes its bytes,
+                # so one that is parsed again has another hash now.
+                doc_hash = doc_data.get("pdf_file_hash", corpus_doc.pdf_file_hash)
+                if doc_hash:
                     doc_hash_to_corpus_doc[doc_hash] = corpus_doc
                 # Also map by filename, for one without a hash of its own. See
                 # ``export_v2.py::document_refs``.
                 doc_hash_to_corpus_doc[doc_filename] = corpus_doc
                 doc_filename_to_corpus_doc[doc_filename] = corpus_doc
 
-        # What is about a document does not go to one that only may be the right one.
+        # Older archives name a document by its hash also if another one has the same.
+        # What is about it does not go to one that only may be the right one.
+        hashes = Counter(
+            doc_data.get("pdf_file_hash")
+            for doc_data in data_json["annotated_docs"].values()
+        )
         doc_by_ref: dict[str, Document | None] = {
             **doc_hash_to_corpus_doc,
-            **dict.fromkeys(ambiguous_hashes),
+            **{each: None for each, number in hashes.items() if each and number > 1},
         }
 
         # An authority pack adds columns to the metadata schema. Before the archive's

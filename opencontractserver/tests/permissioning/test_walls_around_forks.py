@@ -1,9 +1,11 @@
 """A fork of a corpus is behind the ethical walls of its source."""
 
+import json
 from itertools import product
 from unittest.mock import patch
 
 from django.core.files.base import ContentFile
+from django.db import OperationalError
 from walls import barriers
 from walls.models import Wall
 
@@ -227,22 +229,27 @@ class WallsAroundForksTests(EthicalWallCase):
             fork = self.fork()
         self.assert_reach(self.conflicted, fork, False)
 
-    def test_new_walls_cannot_be_looked_up_when_the_fork_is_there(self):
-        """It is ready, so it is not marked as failed and made again."""
-        barriers.screen("Acme", parties=[self.conflicted], objects=[self.matter])
-        calls = []
+    def test_new_walls_cannot_be_copied_when_the_fork_is_there(self):
+        """It is ready, so it is not marked as failed and made again. Its walls follow."""
+        rounds = []
 
         def copy_or_fail(model, copies):
-            if model in calls:
-                raise RuntimeError("The database is gone.")
-            calls.append(model)
-            copy_walls(model, copies)
+            if model is Corpus:
+                rounds.append(copies)
+                if len(rounds) == 2:
+                    barriers.screen(
+                        "Late", parties=[self.conflicted], objects=[self.matter]
+                    )
+                    raise OperationalError("The connection is gone.")
+            # Celery sends the IDs of the originals as text.
+            copy_walls(model, json.loads(json.dumps(copies)))
 
         with (
             patch("opencontractserver.tasks.fork_tasks.copy_walls", copy_or_fail),
             self.assertLogs("opencontractserver.tasks.fork_tasks", "ERROR"),
         ):
             fork = self.fork()
+        self.assertEqual(len(rounds), 3)
         self.assertFalse(fork.error)
         self.assert_reach(self.conflicted, fork, False)
 
@@ -284,14 +291,17 @@ class WallsAroundForksTests(EthicalWallCase):
             self.listed(self.stranger, fork), {*open_ones, "[FORK] Second"}
         )
 
-    def twins(self, *, share_a_file: bool) -> tuple[Corpus, list[Document]]:
+    def twins(
+        self, *, share_a_file: bool, hashed: bool = True
+    ) -> tuple[Corpus, list[Document]]:
         """Two documents with the same content in a new matter."""
         matter = Corpus.objects.create(title="Twins", creator=self.owner)
         originals = []
         for _ in range(1 if share_a_file else 2):
             original = Document.objects.create(title="Offer", creator=self.owner)
             original.pdf_file.save("offer.pdf", ContentFile(b"%PDF-1"))
-            original.update_pdf_hash()
+            if hashed:
+                original.update_pdf_hash()
             originals.append(original)
         twins = [
             matter.add_document(document=original, user=self.owner)[0]
@@ -304,9 +314,14 @@ class WallsAroundForksTests(EthicalWallCase):
 
     def test_what_is_about_one_of_two_documents_with_the_same_content(self):
         """Nothing about the walled one goes to the copy of the other one."""
-        for share_a_file, walled in product((True, False), (0, 1)):
-            with self.subTest(share_a_file=share_a_file, walled=walled):
-                matter, twins = self.twins(share_a_file=share_a_file)
+        kinds = (
+            {"share_a_file": True},
+            {"share_a_file": True, "hashed": False},
+            {"share_a_file": False},
+        )
+        for kind, walled in product(kinds, (0, 1)):
+            with self.subTest(**kind, walled=walled):
+                matter, twins = self.twins(**kind)
                 fields = Fieldset.objects.create(
                     name="Deal", creator=self.owner, corpus=matter
                 )

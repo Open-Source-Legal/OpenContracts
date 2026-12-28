@@ -42,6 +42,7 @@ from opencontractserver.annotations.models import (
     Relationship,
     StructuralAnnotationSet,
 )
+from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus, TemporaryFileHandle
 from opencontractserver.documents.models import (
     Document,
@@ -49,6 +50,8 @@ from opencontractserver.documents.models import (
     PendingCorpusImport,
     PendingDocumentAnnotations,
 )
+from opencontractserver.extracts.models import Column, Datacell, Fieldset
+from opencontractserver.extracts.services import MetadataService
 from opencontractserver.tasks.doc_tasks import (
     _maybe_finalize_corpus_import,
     finalize_corpus_import_relationships,
@@ -1004,12 +1007,14 @@ class TestReingestRemapEndToEnd(TransactionTestCase):
             rel.target_annotations.set([self.ann_b])
             set_permissions_for_obj_to_user(self.user, rel, [PermissionTypes.ALL])
 
-    def _export_and_stage(self) -> TemporaryFileHandle:
+    def _export_and_stage(
+        self, include_conversations: bool = False
+    ) -> TemporaryFileHandle:
         export = UserExport.objects.create(backend_lock=True, creator=self.user)
         package_corpus_export_v2(
             export_id=export.id,
             corpus_pk=self.corpus.id,
-            include_conversations=False,
+            include_conversations=include_conversations,
         )
         export.refresh_from_db()
         temp_file = TemporaryFileHandle.objects.create()
@@ -1077,6 +1082,49 @@ class TestReingestRemapEndToEnd(TransactionTestCase):
         src = rel.source_annotations.get()
         tgt = rel.target_annotations.get()
         self.assertNotEqual(src.document_id, tgt.document_id)
+
+    def test_what_is_about_a_document_stays_with_it(self):
+        """The archive names it by the hash that it had, and the new bytes have another."""
+        from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2
+
+        document = self.ann_b.document
+        document.update_pdf_hash()  # The fixture has a made-up one.
+        fieldset = Fieldset.objects.create(
+            name="Deal", corpus=self.corpus, creator=self.user
+        )
+        column = Column.objects.create(
+            name="Price",
+            fieldset=fieldset,
+            output_type="str",
+            data_type="STRING",
+            is_manual_entry=True,
+            creator=self.user,
+        )
+        MetadataService.set_value(self.user, document, column, "2M")
+        DocumentPath.objects.filter(document=document).update(path="/signed/two.pdf")
+        Conversation.objects.create(
+            title="About it",
+            creator=self.user,
+            conversation_type="thread",
+            chat_with_corpus=self.corpus,
+            chat_with_document=document,
+        )
+        self._set_pdf_parser()
+        imported_id = import_corpus_v2(
+            temporary_file_handle_id=self._export_and_stage(True).id,
+            user_id=self.user.id,
+            seed_corpus_id=None,
+            reingest_and_remap=True,
+        )
+        copy = Document.objects.get(
+            path_records__corpus_id=imported_id, title=document.title
+        )
+        self.assertNotEqual(copy.pdf_file_hash, document.pdf_file_hash)
+        thread = Conversation.objects.get(chat_with_corpus_id=imported_id)
+        self.assertEqual(thread.chat_with_document, copy)
+        (cell,) = Datacell.objects.filter(document=copy)
+        self.assertEqual(cell.data, {"value": "2M"})
+        self.assertEqual(copy.path_records.get().path, "/signed/two.pdf")
 
     def _build_sourceless_corpus_and_stage(self) -> TemporaryFileHandle:
         """Stage an export of a corpus whose docs have **no preserved source**.

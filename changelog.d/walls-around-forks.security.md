@@ -20,9 +20,13 @@
   and the metadata of both, also if the other one is behind a wall. If they shared their
   file, as two copies of one document do, the archive or fork had only one of them. Every
   document now has a file name of its own in the archive, and is named by it if its hash is
-  not unique (`utils/export_v2.py::document_refs`). A thread from an older archive that
-  fits several documents becomes a private one of whoever imports it, and a metadata value
-  is left out.
+  not unique (`utils/export_v2.py::document_refs`). In an older archive that has several
+  documents with the same hash, a thread about one of them becomes a private one of whoever
+  imports it, and a metadata value is left out.
+- An import that parses the documents again, which is the default for an upload, lost the
+  link between a PDF and its threads, its metadata and its place in the folders, because the
+  bytes of a PDF change in the export. It now goes by the hash in the archive
+  (`tasks/import_tasks_v2.py::_import_corpus`).
 - An archive that is imported as a new corpus keeps all its documents, also if two have the
   same `canonical_key`. Only an import into a corpus in use takes the second for a new
   version (`tasks/import_tasks_v2.py::_canonical_identity_target_path`).

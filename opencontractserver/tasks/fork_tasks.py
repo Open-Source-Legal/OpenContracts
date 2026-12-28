@@ -23,14 +23,18 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.db import transaction
-from django.db.models import Model
 
 from config import celery_app
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
-from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
+from opencontractserver.constants.corpus_forking import (
+    FORK_TITLE_PREFIX,
+    FORK_WALLS_MAX_RETRIES,
+    FORK_WALLS_RETRY_SECONDS,
+)
 from opencontractserver.constants.document_processing import (
     CAML_ARTICLE_TITLE,
     MARKDOWN_MIME_TYPE,
@@ -48,6 +52,20 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
 
 User = get_user_model()
+
+
+@celery_app.task(
+    autoretry_for=(Exception,),
+    retry_backoff=FORK_WALLS_RETRY_SECONDS,
+    max_retries=FORK_WALLS_MAX_RETRIES,
+)
+def copy_fork_walls(copies: dict[str, dict[Any, Any]]) -> None:
+    """Put the walls around what a fork was made from around the fork.
+
+    ``copies`` has, by the label of the model, what ``copy_walls`` takes.
+    """
+    for label, pks in copies.items():
+        copy_walls(apps.get_model(label), pks)
 
 
 @celery_app.task()
@@ -222,15 +240,14 @@ def fork_corpus(
                 for pk, name in exported.documents.items()
                 if name in copies.documents
             }
-            copied: tuple[tuple[type[Model], dict[Any, Any]], ...] = (
-                (Corpus, {source_pk: new_corpus.pk}),
-                (Document, copied_documents),
-                (Conversation, copies.conversations),
-                (LabelSet, {exported.label_set: new_corpus.label_set_id}),
-                (AnnotationLabel, copies.labels),
-            )
-            for model, pks in copied:
-                copy_walls(model, pks)
+            copied: dict[str, dict[Any, Any]] = {
+                Corpus._meta.label: {source_pk: new_corpus.pk},
+                Document._meta.label: copied_documents,
+                Conversation._meta.label: copies.conversations,
+                LabelSet._meta.label: {exported.label_set: new_corpus.label_set_id},
+                AnnotationLabel._meta.label: copies.labels,
+            }
+            copy_fork_walls(copied)
 
             # Fork-prefix semantics:  Always prepend the prefix unconditionally
             # so that multi-generation forks stack the prefix
@@ -408,15 +425,15 @@ def fork_corpus(
 
         try:
             # Again, for a wall that went up just before the fork was there to be seen.
-            for model, pks in copied:
-                copy_walls(model, pks)
+            copy_fork_walls(copied)
         except Exception:
             # The fork is complete. Marked as failed, it would be made a second time.
             logger.exception(
-                "fork_corpus(shell=%s): could not look for new walls around corpus %s",
+                "fork_corpus(shell=%s): will look for new walls around corpus %s again",
                 new_corpus_id,
                 source_pk,
             )
+            copy_fork_walls.apply_async([copied], countdown=FORK_WALLS_RETRY_SECONDS)
 
         logger.info("fork_corpus succeeded for shell %s", new_corpus_id)
         return new_corpus.id

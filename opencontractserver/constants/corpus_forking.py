@@ -10,3 +10,8 @@ one place. Tests assert on this constant rather than the raw literal.
 # Always added unconditionally — stacking across generations (``[FORK] [FORK] X``)
 # is the historical contract used by snapshot comparisons.
 FORK_TITLE_PREFIX = "[FORK] "
+
+# If the walls around the source cannot be copied to a fork that people can already see,
+# the wait before the next try, which doubles each time, and the number of tries.
+FORK_WALLS_RETRY_SECONDS = 30
+FORK_WALLS_MAX_RETRIES = 6
