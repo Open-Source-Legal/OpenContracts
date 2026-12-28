@@ -21,7 +21,6 @@ See ``docs/permissioning/ethical_walls.md``.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterable
 from typing import Any
 
@@ -31,7 +30,7 @@ from django.db.models import SET_NULL, Model, Q, QuerySet
 from walls import barriers
 
 from opencontractserver.constants.permissioning import MAX_WALLED_IDS
-from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.db_utils import in_event_loop, without_tree_walk
 from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -61,7 +60,7 @@ def _taken_away(user: Any, request: Any = None) -> frozenset[str | None] | None:
     memo = request_memo(scope, "ethical walls of a user")
     key = _person(user)
     if key not in memo:
-        if scope is None or _in_event_loop():
+        if scope is None or in_event_loop():
             return None
         walls = barriers.applicable_walls(user).order_by()
         names = walls.values_list("permissions__codename", flat=True)
@@ -72,14 +71,6 @@ def _taken_away(user: Any, request: Any = None) -> frozenset[str | None] | None:
 def _person(user: Any) -> tuple[bool, Any]:
     """A visitor can be on a screen, under the "Anonymous" account. Nobody cannot."""
     return user is None, getattr(user, "pk", None)
-
-
-def _in_event_loop() -> bool:
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return False
-    return True
 
 
 def applies(user: Any, model: type[Model], action: P = P.READ) -> bool:
@@ -167,7 +158,7 @@ def _closed(user: Any, model: type[Model], action: P) -> tuple[int, ...] | Query
         return memo[key]
     blocked = barriers.blocked_any_q(user, model, names)
     rows = without_tree_walk(model._base_manager.filter(blocked)).values("pk")
-    if key in memo or scope is None or _in_event_loop():
+    if key in memo or scope is None or in_event_loop():
         return rows
     found = rows.order_by().values_list("pk", flat=True)[: MAX_WALLED_IDS + 1]
     memo[key] = ids = tuple(found)

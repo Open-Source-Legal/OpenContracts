@@ -272,6 +272,7 @@ class ConversationService(BaseService):
         if walled_off(user, conversation) or not (
             site_admin(user) or cls.can_read(user, conversation, request=request)
         ):
+            log_denial(user, message, PermissionTypes.UPDATE)
             return None
         # Nobody reads a deleted message, so its author is recognized here.
         if (
@@ -280,6 +281,7 @@ class ConversationService(BaseService):
             or conversation.can_moderate(user, "edit_message")
         ):
             return message
+        log_denial(user, message, PermissionTypes.UPDATE)
         return None
 
     @classmethod
@@ -305,7 +307,10 @@ class ConversationService(BaseService):
         )
         with transaction.atomic():
             conversation = rows.select_for_update().filter(pk=conversation_id).first()
-            if conversation is None or not conversation.can_moderate(user, action):
+            if conversation is None:
+                return ServiceResult.failure(cls.NOT_FOUND)
+            if not conversation.can_moderate(user, action):
+                log_denial(user, conversation, PermissionTypes.UPDATE)
                 return ServiceResult.failure(cls.NOT_FOUND)
             # Asked of ``all_objects`` so a removed or restored thread still counts.
             readable = conversations(
@@ -383,7 +388,10 @@ class ConversationService(BaseService):
             return ServiceResult.failure(cls.ACTION_NOT_FOUND)
         about = action.message or action.conversation
         thread = about.conversation if isinstance(about, ChatMessage) else about
-        if about is None or not thread.can_moderate(user):
+        if about is None:
+            return ServiceResult.failure(cls.ACTION_NOT_FOUND)
+        if not thread.can_moderate(user):
+            log_denial(user, about, PermissionTypes.UPDATE)
             return ServiceResult.failure(cls.ACTION_NOT_FOUND)
         if action.action_type not in cls._INVERSE:
             return ServiceResult.failure(
@@ -391,6 +399,7 @@ class ConversationService(BaseService):
             )
         inverse, method = cls._INVERSE[action.action_type]
         if not can_undo(action, thread, user, method):
+            log_denial(user, about, PermissionTypes.UPDATE)
             return ServiceResult.failure(
                 "You don't have permission to rollback this action"
             )

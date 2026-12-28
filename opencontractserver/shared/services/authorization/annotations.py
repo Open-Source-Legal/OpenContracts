@@ -11,7 +11,7 @@ from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.request_memo import deciding, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import ethical_walls
+from . import ethical_walls, log_attempt
 from .actions import INHERITED, allows
 from .corpuses import (
     active_paths,
@@ -219,7 +219,12 @@ def creation_parents(
     *,
     request=None,
 ):
-    """Load both authorized parents in one query, without document fan-outs."""
+    """Load both authorized parents in one query, without document fan-outs.
+
+    A refusal is recorded on the document, whichever of the two is the reason.
+    """
+    from opencontractserver.documents.models import Document
+
     try:
         path = (
             creation_paths(user, corpus_pk)
@@ -229,7 +234,12 @@ def creation_parents(
         )
     except (ValueError, TypeError, OverflowError):
         return None
-    return (path.document, path.corpus) if path is not None else None
+    if path is None:
+        filed = active_paths(corpus_pk).values("document_id")
+        among = Document.objects.filter(pk__in=filed)
+        log_attempt(user, Document, document_pk, P.CREATE, among=among)
+        return None
+    return path.document, path.corpus
 
 
 def parent_rights(

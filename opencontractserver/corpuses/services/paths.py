@@ -155,7 +155,7 @@ class CorpusPathService(BaseService):
         return {
             row.path
             for row in rows.select_related("document")
-            if can_replace_document(user, row)
+            if can_replace_document(user, row, attempt=False)
         }
 
     @classmethod
@@ -234,7 +234,7 @@ class CorpusPathService(BaseService):
                 document__title=title,
             )
             for row in numbered.select_related("document").order_by("pk"):
-                if can_replace_document(user, row):
+                if can_replace_document(user, row, attempt=False):
                     return row.path
         return path
 

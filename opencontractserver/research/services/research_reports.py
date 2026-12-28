@@ -52,7 +52,8 @@ from opencontractserver.research.constants import (
     RESEARCH_WORKSPACE_FOLDER,
 )
 from opencontractserver.research.models import ResearchReport
-from opencontractserver.shared.services.authorization.roles import is_creator
+from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization.roles import authored
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus, PermissionTypes
 
@@ -1347,12 +1348,13 @@ class ResearchReportService(BaseService):
     @classmethod
     def get_to_cancel(cls, user: Any, report_id: int) -> ResearchReport | None:
         """The user's own report, also when they can no longer read it."""
-        return ResearchReport.objects.filter(pk=report_id, creator=user).first()
+        own = ResearchReport.objects.filter(creator=user)
+        return one_of(own, report_id, user, PermissionTypes.UPDATE)
 
     @classmethod
     def request_cancel(cls, user: Any, report: ResearchReport) -> None:
         """Flip ``cancel_requested``. The running loop polls and exits."""
-        if not is_creator(user, report):
+        if not authored(user, report, PermissionTypes.UPDATE):
             raise PermissionError("Only the creator can cancel a research report.")
         if report.is_terminal:
             return

@@ -256,13 +256,37 @@ migrations and the personal corpus of a new account. In a script, wrap the chang
 `with walls.audit.actor(user):`.
 
 Creating an object grants its creator rights, so a large import or extract adds several
-rows for each document or cell. Nothing deletes old entries. Set
-`WALLS_AUDIT_GRANTS=false` to record changes of walls only.
+rows for each document or cell. Nothing deletes old entries. `WALLS_AUDIT_GRANTS=false`
+leaves grants out, and `AUDIT_REFUSED_WRITES=false` refused writes. Changes of walls are
+always recorded.
 
-A **refused** change is not in this table. Code that refuses one asks
-`BaseService.require_permission`, which writes a line
-`Access denied: user=… action=… object=…` to the application log, with IDs only. Looking
-up something that the user cannot see is "not found", and that is not logged.
+**A refused write** is there too, with the action `write_refused`: who tried, the
+permission it takes and the object, or no object for what concerns none, such as creating
+one. Code that refuses a write asks one of these, which end in `log_denial` or
+`log_attempt` in `shared/services/authorization/__init__.py`:
+
+| To check | Use |
+| --- | --- |
+| a row at hand | `BaseService.require_permission` |
+| for one row among those the person may change | `one_of` |
+| what stays with site administrators or authors | `roles.py::administers`, `authored`, `own_row` |
+
+- Nothing is stored before the answer is out (`shared/refusals.py`). So an entry survives
+  a rollback, and `one_of` and `own_row` answer with the same queries whether or not
+  somebody else's object exists. Sockets store after each message or agent turn, tasks at their end, and scripts at once.
+- `read_…` as the permission says that the person could not even read what they wanted to
+  use or change, for instance because of a wall. A lookup by READ that finds nothing is
+  recorded only if it belongs to a GraphQL mutation, and that mutation fails.
+- `use_automationcredential` says that a credential lacks the scope for a write.
+- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries. A line in the log says how
+  many more there were.
+- **Not recorded:** refused reads, visitors, what the interface asks to show or hide a
+  button, objects in a state that nobody could change them in (filed, locked, deleted),
+  refusals of the Django admin site, and what an agent tool or REST call does not find.
+
+Most refused changes also write a line `Access denied: user=… action=… object=…` to the
+application log, visitors included. It has IDs only. If a person asked for a row that they
+may not change, the line is there even if no such row exists.
 
 ## Settings
 
@@ -271,3 +295,4 @@ up something that the user cannot see is "not found", and that is not logged.
 | `WALLS_ENFORCE_WALLS` | `false` | Apply walls. |
 | `WALLS_SUPERUSER_BYPASSES_WALLS` | `false` | Exempt superusers. |
 | `WALLS_AUDIT_GRANTS` | `true` | Also audit grants and revocations. |
+| `AUDIT_REFUSED_WRITES` | `true` | Also audit refused writes. |

@@ -22,9 +22,11 @@ from opencontractserver.annotations.models import AuthorityKeyEquivalence
 from opencontractserver.enrichment.data import mappings as _mappings
 from opencontractserver.enrichment.services.authority_permissions import (
     DENIED,
+    administers_authorities,
     is_authority_admin,
 )
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 
 # ``DENIED`` is the shared opaque denial (re-exported here for existing importers
 # of ``authority_mapping_service.DENIED``).
@@ -74,7 +76,9 @@ class AuthorityKeyEquivalenceService(BaseService):
     def create(
         cls, user, *, from_key: str, to_key: str, note: str | None = None
     ) -> MappingResult:
-        if not is_authority_admin(user):
+        if not administers_authorities(
+            user, AuthorityKeyEquivalence, PermissionTypes.CREATE
+        ):
             return MappingResult(False, DENIED)
         from_key = (from_key or "").strip()
         to_key = (to_key or "").strip()
@@ -108,7 +112,9 @@ class AuthorityKeyEquivalenceService(BaseService):
         to_key: str | None = None,
         note: str | None = None,
     ) -> MappingResult:
-        if not is_authority_admin(user):
+        if not administers_authorities(
+            user, AuthorityKeyEquivalence, PermissionTypes.UPDATE, pk=pk
+        ):
             return MappingResult(False, DENIED)
         obj = AuthorityKeyEquivalence.objects.filter(pk=pk).first()
         if obj is None:
@@ -142,7 +148,9 @@ class AuthorityKeyEquivalenceService(BaseService):
 
     @classmethod
     def delete(cls, user, *, pk) -> MappingResult:
-        if not is_authority_admin(user):
+        if not administers_authorities(
+            user, AuthorityKeyEquivalence, PermissionTypes.DELETE, pk=pk
+        ):
             return MappingResult(False, DENIED)
         obj = AuthorityKeyEquivalence.objects.filter(pk=pk).first()
         if obj is None:

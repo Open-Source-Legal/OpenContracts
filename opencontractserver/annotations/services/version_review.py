@@ -31,6 +31,7 @@ from opencontractserver.constants.annotations import UNSPACED_SCRIPT_RANGES
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.services.authorization import one_of
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -425,7 +426,13 @@ class AnnotationVersionReviewService(BaseService):
 
     @classmethod
     def _lock_review(cls, user, annotation_id, target_document_id):
-        annotation = cls._human_visible(user).filter(pk=annotation_id).first()
+        annotation = one_of(
+            cls._human_visible(user),
+            annotation_id,
+            user,
+            PermissionTypes.UPDATE,
+            among=cls.human_annotations(Annotation.objects.all()),
+        )
         if annotation is None:
             raise PermissionDenied("Annotation is unavailable.")
         document, corpus = cls._scope(user, target_document_id, annotation.corpus_id)

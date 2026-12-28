@@ -13,10 +13,11 @@ from typing import Any
 from django.db import transaction
 
 from opencontractserver.annotations.models import AnnotationLabel
+from opencontractserver.shared.services.authorization import log_attempt
 from opencontractserver.shared.services.authorization.annotations import (
     label_reaches_beyond,
 )
-from opencontractserver.shared.services.authorization.roles import is_creator
+from opencontractserver.shared.services.authorization.roles import authored, is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -44,10 +45,14 @@ class LabelService(BaseService):
         Only its creator is told why a label they own cannot be changed.
         """
         label = cls.get_or_none(AnnotationLabel, label_id, user, request=request)
-        if label is None or not is_creator(user, label):
+        if label is None:
             return ServiceResult.failure(cls.NOT_FOUND)
-        if label.read_only:
+        if label.read_only:  # Nobody changes it, so this is not for the audit trail.
+            if not is_creator(user, label):
+                return ServiceResult.failure(cls.NOT_FOUND)
             return ServiceResult.failure(cls.READ_ONLY % action.value.lower())
+        if not authored(user, label, action):
+            return ServiceResult.failure(cls.NOT_FOUND)
         if label_reaches_beyond(user, label, action):
             return ServiceResult.failure(cls.IN_USE)
         return ServiceResult.success(label)
@@ -68,6 +73,10 @@ class LabelService(BaseService):
                 .values_list("pk", flat=True)
             )
             if len(ids) != len(wanted):
+                delete = PermissionTypes.DELETE
+                open_ones = AnnotationLabel.objects.filter(read_only=False)
+                for pk in wanted - set(ids):
+                    log_attempt(user, AnnotationLabel, pk, delete, among=open_ones)
                 return ServiceResult.failure(cls.NOT_FOUND)
             labels = []
             for label_id in ids:

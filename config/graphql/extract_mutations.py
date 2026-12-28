@@ -49,8 +49,8 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
+from opencontractserver.shared.services.authorization import one_of
 from opencontractserver.shared.services.authorization.sources import (
-    editable_fieldsets,
     extract_details,
 )
 from opencontractserver.shared.services.base import BaseService
@@ -547,7 +547,7 @@ def _mutate_UpdateFieldset(payload_cls, root, info, id, name=None, description=N
 
     try:
         user = info.context.user
-        fieldset = editable_fieldsets(user).filter(pk=from_global_id(id)[1]).first()
+        fieldset = ExtractService.editable_fieldset(user, from_global_id(id)[1])
         if fieldset is None:
             return payload_cls(ok=False, message=not_found_msg)
 
@@ -601,10 +601,8 @@ def _mutate_CreateColumn(
     if {query, match_text} == {None}:
         raise ValueError("One of `query` or `match_text` must be provided.")
 
-    fieldset = (
-        editable_fieldsets(info.context.user)
-        .filter(pk=from_global_id(fieldset_id)[1])
-        .first()
+    fieldset = ExtractService.editable_fieldset(
+        info.context.user, from_global_id(fieldset_id)[1]
     )
     if fieldset is None:
         return payload_cls(
@@ -713,9 +711,7 @@ def _mutate_UpdateColumnMutation(
 
     try:
         pk = from_global_id(id)[1]
-        obj = Column.objects.filter(
-            fieldset__in=editable_fieldsets(info.context.user)
-        ).get(pk=pk)
+        obj = ExtractService.editable_column(info.context.user, pk)
 
         if task_name is not None:
             obj.task_name = _extract_task(task_name, info.context.user)
@@ -1127,14 +1123,14 @@ def _mutate_StartExtract(payload_cls, root, info, extract_id):
 
     # Start celery task to process extract
     pk = from_global_id(extract_id)[1]
-    extract = (
-        extract_details(info.context.user)
-        .filter(
-            pk=pk,
+    extract = one_of(
+        extract_details(info.context.user).filter(
             creator=info.context.user,
             fieldset__in=BaseService.filter_visible(Fieldset, info.context.user),
-        )
-        .first()
+        ),
+        pk,
+        info.context.user,
+        PermissionTypes.UPDATE,
     )
     if extract is None:
         return payload_cls(
@@ -1210,9 +1206,10 @@ def _mutate_UpdateExtractMutation(
     except Exception:
         return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
 
-    extract = extract_details(user).filter(pk=extract_pk).first()
+    update = PermissionTypes.UPDATE
+    extract = one_of(extract_details(user), extract_pk, user, update)
     if extract is None or BaseService.require_permission(
-        extract, user, PermissionTypes.UPDATE, request=info.context
+        extract, user, update, request=info.context
     ):
         return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
 
@@ -1466,7 +1463,7 @@ def _mutate_ApproveDatacell(payload_cls, root, info, datacell_id):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
+        obj = ExtractService.editable_datacell(info.context.user, pk)
         obj.approved_by = info.context.user
         obj.rejected_by = None
         obj.save(update_fields=["approved_by", "rejected_by", "modified"])
@@ -1508,7 +1505,7 @@ def _mutate_RejectDatacell(payload_cls, root, info, datacell_id):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
+        obj = ExtractService.editable_datacell(info.context.user, pk)
         obj.rejected_by = info.context.user
         obj.approved_by = None
         obj.save(update_fields=["approved_by", "rejected_by", "modified"])
@@ -1548,7 +1545,7 @@ def _mutate_EditDatacell(payload_cls, root, info, datacell_id, edited_data):
 
     try:
         pk = from_global_id(datacell_id)[1]
-        obj = ExtractService.editable_datacells(info.context.user).get(pk=pk)
+        obj = ExtractService.editable_datacell(info.context.user, pk)
         obj.corrected_data = edited_data
         obj.save(update_fields=["corrected_data", "modified"])
 

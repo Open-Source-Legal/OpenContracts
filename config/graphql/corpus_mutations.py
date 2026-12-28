@@ -65,10 +65,7 @@ from opencontractserver.shared.services.authorization import (
     corpus_actions as action_access,
 )
 from opencontractserver.shared.services.authorization.corpuses import active_paths
-from opencontractserver.shared.services.authorization.roles import (
-    is_creator,
-    site_admin,
-)
+from opencontractserver.shared.services.authorization.roles import administers, authored
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks import fork_corpus
 from opencontractserver.types.enums import PermissionTypes
@@ -1246,7 +1243,9 @@ def _mutate_CreateCorpusAction(
                 obj=None,
             )
 
-        if run_on_all_corpuses and not site_admin(user):
+        if run_on_all_corpuses and not administers(
+            user, CorpusAction, PermissionTypes.CREATE
+        ):
             return payload_cls(
                 ok=False,
                 message="Only site administrators can configure actions for all corpuses.",
@@ -1668,7 +1667,7 @@ def _mutate_UpdateCorpusAction(
             raise CorpusAction.DoesNotExist
 
         # Check if user is the creator
-        if not is_creator(user, corpus_action):
+        if not authored(user, corpus_action, PermissionTypes.UPDATE):
             return payload_cls(
                 ok=False,
                 message="You can only update your own corpus actions",
@@ -1680,7 +1679,9 @@ def _mutate_UpdateCorpusAction(
             if run_on_all_corpuses is None
             else run_on_all_corpuses
         )
-        if global_action and not site_admin(user):
+        if global_action and not administers(
+            user, corpus_action, PermissionTypes.UPDATE
+        ):
             return payload_cls(
                 ok=False,
                 message="Only site administrators can configure actions for all corpuses.",
@@ -1934,17 +1935,17 @@ def _mutate_RunCorpusAction(
 
     Port of RunCorpusAction.mutate
     """
-    # @user_passes_test(site_admin) (graphql_jwt) —
-    # inlined; see _mutate_StartCorpusFork for why decorators can't be
-    # applied to mutate stubs directly.
-    if not site_admin(info.context.user):
+    if not administers(
+        info.context.user,
+        CorpusAction,
+        PermissionTypes.UPDATE,
+        pk=from_global_id(corpus_action_id)[1],
+    ):
         raise PermissionDenied()
 
     # @graphql_ratelimit on an inner ``mutate`` — see _mutate_SetCorpusVisibility.
     @graphql_ratelimit(rate=RateLimits.ADMIN_OPERATION)
     def mutate(root, info, corpus_action_id: str, document_id: str):
-        from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
-
         from opencontractserver.corpuses.models import CorpusActionExecution
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
         from opencontractserver.utils.ids import from_global_id
@@ -1954,11 +1955,6 @@ def _mutate_RunCorpusAction(
         # Decode Relay global IDs to database PKs
         _, action_pk = from_global_id(corpus_action_id)
         _, doc_pk = from_global_id(document_id)
-
-        if not site_admin(user):
-            raise DjangoPermissionDenied(
-                "RunCorpusAction requires superuser privileges."
-            )
 
         action = BaseService.get_or_none(
             CorpusAction, action_pk, user, request=info.context

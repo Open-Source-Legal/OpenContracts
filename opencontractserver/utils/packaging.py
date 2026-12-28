@@ -225,11 +225,11 @@ def unpack_corpus_from_export(
 
         if corpus_id is not None:
             from opencontractserver.shared.services.authorization.corpuses import (
-                import_destinations,
+                import_destination,
             )
 
             actor = User.objects.get(pk=user) if isinstance(user, int) else user
-            corpus = import_destinations(actor, annotated=True).get(pk=corpus_id)
+            corpus = import_destination(actor, corpus_id, annotated=True)
             # Its documents are embedded already. reEmbedCorpus changes that.
             if corpus.has_documents():
                 v2_fields.pop("preferred_embedder", None)

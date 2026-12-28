@@ -43,7 +43,9 @@ from config.graphql.worker_types import (
     CorpusAccessTokenCreatedType,
     WorkerAccountType,
 )
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import administers
+from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.worker_uploads.models import WorkerAccount
 from opencontractserver.worker_uploads.services import (
     CorpusAccessTokenService,
     WorkerAccountService,
@@ -122,8 +124,7 @@ register_type(
 
 def _mutate_CreateWorkerAccount(payload_cls, root, info, name, description=""):
     """Port of CreateWorkerAccount.mutate"""
-    # @user_passes_test(site_admin) — inlined.
-    if not site_admin(info.context.user):
+    if not administers(info.context.user, WorkerAccount, PermissionTypes.CREATE):
         raise PermissionDenied()
 
     result = WorkerAccountService.create_worker_account(
@@ -162,8 +163,9 @@ def m_create_worker_account(
 
 def _mutate_DeactivateWorkerAccount(payload_cls, root, info, worker_account_id):
     """Port of DeactivateWorkerAccount.mutate"""
-    # @user_passes_test(site_admin) — inlined.
-    if not site_admin(info.context.user):
+    if not administers(
+        info.context.user, WorkerAccount, PermissionTypes.UPDATE, pk=worker_account_id
+    ):
         raise PermissionDenied()
 
     result = WorkerAccountService.set_active(
@@ -191,8 +193,9 @@ def m_deactivate_worker_account(
 
 def _mutate_ReactivateWorkerAccount(payload_cls, root, info, worker_account_id):
     """Port of ReactivateWorkerAccount.mutate"""
-    # @user_passes_test(site_admin) — inlined.
-    if not site_admin(info.context.user):
+    if not administers(
+        info.context.user, WorkerAccount, PermissionTypes.UPDATE, pk=worker_account_id
+    ):
         raise PermissionDenied()
 
     result = WorkerAccountService.set_active(

@@ -44,6 +44,7 @@ from config.websocket.middleware import (
 )
 from opencontractserver.constants.auth import WS_AUTH_REFRESH_GRACE_SECONDS
 from opencontractserver.shared.audit_actor import acting_as
+from opencontractserver.shared.refusals import stored_afterwards
 
 logger = logging.getLogger(__name__)
 
@@ -149,7 +150,8 @@ class AuthHandshakeMixin:
             ):
                 return
         with acting_as(self.current_user):
-            await super().dispatch(message)  # type: ignore[misc]
+            async with stored_afterwards():
+                await super().dispatch(message)  # type: ignore[misc]
 
     async def ensure_authorized(self, *, allow_recent: bool = False) -> bool:
         """Fail closed on expiry, deactivation, or resource revocation."""

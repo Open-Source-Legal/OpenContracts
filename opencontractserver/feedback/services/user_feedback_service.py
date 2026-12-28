@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 from django.db import transaction
 from django.db.models import Prefetch, Value
 
+from opencontractserver.shared.services.authorization import one_of
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -130,9 +131,9 @@ class UserFeedbackService(BaseService):
         from opencontractserver.annotations.models import Annotation
         from opencontractserver.feedback.models import UserFeedback
 
-        try:
-            annotation = cls.filter_visible(Annotation, user).get(pk=annotation_pk)
-        except Annotation.DoesNotExist:
+        readable = cls.filter_visible(Annotation, user)
+        annotation = one_of(readable, annotation_pk, user, PermissionTypes.COMMENT)
+        if annotation is None:
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
         if cls.require_permission(

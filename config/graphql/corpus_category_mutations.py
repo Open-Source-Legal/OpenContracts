@@ -38,8 +38,10 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
+from opencontractserver.corpuses.models import CorpusCategory
 from opencontractserver.corpuses.services import CorpusCategoryService
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import administers
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 logger = logging.getLogger(__name__)
@@ -139,7 +141,7 @@ def _mutate_CreateCorpusCategory(
     ):
         user = info.context.user
 
-        if not site_admin(user):
+        if not administers(user, CorpusCategory, PermissionTypes.CREATE):
             return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE, obj=None)
 
         result = CorpusCategoryService.create_category(
@@ -241,10 +243,12 @@ def _mutate_UpdateCorpusCategory(
     ):
         user = info.context.user
 
-        if not site_admin(user):
+        category_pk = _resolve_category_pk(id)
+        if not administers(
+            user, CorpusCategory, PermissionTypes.UPDATE, pk=category_pk
+        ):
             return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE, obj=None)
 
-        category_pk = _resolve_category_pk(id)
         if category_pk is None:
             return payload_cls(ok=False, message=NOT_FOUND_MESSAGE, obj=None)
 
@@ -319,10 +323,12 @@ def _mutate_DeleteCorpusCategory(payload_cls, root, info, id):
     def mutate(root, info, id):
         user = info.context.user
 
-        if not site_admin(user):
+        category_pk = _resolve_category_pk(id)
+        if not administers(
+            user, CorpusCategory, PermissionTypes.DELETE, pk=category_pk
+        ):
             return payload_cls(ok=False, message=NOT_SUPERUSER_MESSAGE)
 
-        category_pk = _resolve_category_pk(id)
         if category_pk is None:
             return payload_cls(ok=False, message=NOT_FOUND_MESSAGE)
 

@@ -30,6 +30,7 @@ from opencontractserver.constants.agent_memory import (
     MEMORY_HISTORY_LIMIT,
     MEMORY_MAX_LENGTH,
 )
+from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -125,7 +126,10 @@ class CorpusMemoryService(BaseService):
         block is kept, and one pasted in with the text is dropped.
         """
         memory = cls.get_memory(user, corpus_pk, personal=personal, request=request)
-        if memory is None or not memory.can_edit:
+        if memory is None:
+            return ServiceResult.failure(NOT_EDITABLE)
+        if not memory.can_edit:
+            log_denial(user, memory.corpus, PermissionTypes.CRUD)
             return ServiceResult.failure(NOT_EDITABLE)
         # Before any other refusal, or the person would not learn of the change
         # and could overwrite it with their next try.

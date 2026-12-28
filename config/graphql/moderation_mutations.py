@@ -44,7 +44,8 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.shared.services.authorization.roles import own_row
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.services import UserService
 from opencontractserver.utils.ids import from_global_id
 
@@ -409,9 +410,10 @@ def _mutate_AddModeratorMutation(
 
             # Same error whether the corpus is missing, walled off or not theirs.
             corpus_pk = from_global_id(corpus_id)[1]
-            try:
-                corpus = owned_rows(Corpus.objects.all(), user).get(pk=corpus_pk)
-            except Corpus.DoesNotExist:
+            corpus = own_row(
+                Corpus.objects.all(), corpus_pk, user, PermissionTypes.PERMISSION
+            )
+            if corpus is None:
                 return AddModeratorMutation(ok=False, message="Corpus not found")
 
             # Same error for a private profile and a deactivated account.
@@ -500,9 +502,10 @@ def _mutate_RemoveModeratorMutation(payload_cls, root, info, corpus_id, user_id)
 
             # Same error whether the corpus is missing, walled off or not theirs.
             corpus_pk = from_global_id(corpus_id)[1]
-            try:
-                corpus = owned_rows(Corpus.objects.all(), user).get(pk=corpus_pk)
-            except Corpus.DoesNotExist:
+            corpus = own_row(
+                Corpus.objects.all(), corpus_pk, user, PermissionTypes.PERMISSION
+            )
+            if corpus is None:
                 return RemoveModeratorMutation(ok=False, message="Corpus not found")
 
             # Remove moderator
@@ -564,9 +567,10 @@ def _mutate_UpdateModeratorPermissionsMutation(
 
             # Same error whether the corpus is missing, walled off or not theirs.
             corpus_pk = from_global_id(corpus_id)[1]
-            try:
-                corpus = owned_rows(Corpus.objects.all(), user).get(pk=corpus_pk)
-            except Corpus.DoesNotExist:
+            corpus = own_row(
+                Corpus.objects.all(), corpus_pk, user, PermissionTypes.PERMISSION
+            )
+            if corpus is None:
                 return UpdateModeratorPermissionsMutation(
                     ok=False, message="Corpus not found"
                 )

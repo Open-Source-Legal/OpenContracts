@@ -45,7 +45,7 @@ from opencontractserver.shared.services.authorization.corpuses import (
     annotated_import_target,
     can_ensure_label,
     can_extend_labels,
-    import_destinations,
+    import_destination,
 )
 from opencontractserver.shared.services.authorization.labels import offered_labels
 from opencontractserver.types.dicts import (
@@ -263,7 +263,7 @@ def process_documents_zip(
         # Check for corpus if needed
         corpus_obj = None
         if corpus_id is not None:
-            corpus_obj = import_destinations(user_obj).get(id=corpus_id)
+            corpus_obj = import_destination(user_obj, corpus_id)
             if make_public:
                 error, make_public = _publication(user_obj, corpus_obj)
                 if error:
@@ -809,7 +809,7 @@ def import_zip_with_folder_structure(
             id=temporary_file_handle_id
         )
         user_obj = User.objects.get(id=user_id, is_active=True)
-        corpus_obj = import_destinations(user_obj).get(id=corpus_id)
+        corpus_obj = import_destination(user_obj, corpus_id)
         if make_public:
             error, make_public = _publication(user_obj, corpus_obj)
             if error:

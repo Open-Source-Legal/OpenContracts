@@ -78,6 +78,7 @@ from opencontractserver.llms.tools.delegation_tools import (
     filter_by_scope,
 )
 from opencontractserver.llms.types import AgentFramework
+from opencontractserver.shared.refusals import stored_afterwards
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import primary_key
@@ -588,16 +589,18 @@ class UnifiedAgentConsumer(AuthHandshakeMixin, AsyncWebsocketConsumer):
             # minutes ago if it had to wait.
             if behind_other_frames and not await self.ensure_authorized():
                 return
-            try:
-                if await self._may_write():
-                    await turn()
-                else:
-                    await self._send_safe(
-                        msg_type="SYNC_CONTENT",
-                        data={"error": ConversationService.LOCKED},
-                    )
-            except Exception as e:
-                await self._report_frame_error(e)
+            # It can outlive the message, and what ``dispatch`` stores of it.
+            async with stored_afterwards():
+                try:
+                    if await self._may_write():
+                        await turn()
+                    else:
+                        await self._send_safe(
+                            msg_type="SYNC_CONTENT",
+                            data={"error": ConversationService.LOCKED},
+                        )
+                except Exception as e:
+                    await self._report_frame_error(e)
 
     async def _may_write(self) -> bool:
         """Whether the user can still write in the conversation of this socket.

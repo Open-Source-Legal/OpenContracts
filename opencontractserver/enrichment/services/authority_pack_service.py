@@ -22,6 +22,7 @@ from django.core.management.base import CommandError
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 
+from opencontractserver.annotations.models import AuthorityNamespace
 from opencontractserver.constants.authority_packs import MAX_AUTHORITY_PACK_ERROR_LENGTH
 from opencontractserver.enrichment.authorities import (
     bootstrap_authority_corpus,
@@ -40,6 +41,7 @@ from opencontractserver.enrichment.services.authority_pack_config import (
 )
 from opencontractserver.enrichment.services.authority_permissions import (
     DENIED,
+    administers_authorities,
     is_authority_admin,
 )
 from opencontractserver.enrichment.services.authority_source_hosts import (
@@ -48,6 +50,7 @@ from opencontractserver.enrichment.services.authority_source_hosts import (
 from opencontractserver.pipeline.registry import authority_pack_dirs
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.types.enums import PermissionTypes
 
 logger = logging.getLogger(__name__)
 
@@ -285,7 +288,9 @@ class AuthorityPackService:
         archive, URL, or manifest.  The expected fingerprint closes the gap
         between a UI preflight and the write.
         """
-        if not is_authority_admin(user):
+        if not administers_authorities(
+            user, AuthorityNamespace, PermissionTypes.CREATE
+        ):
             return ServiceResult.failure(DENIED)
         try:
             pack_dir = cls._resolve_catalog_pack(pack_id)
@@ -350,7 +355,9 @@ class AuthorityPackService:
         expected_fingerprint: str | None = None,
     ) -> AuthorityPackInstallResult:
         """Operator-facing path adapter retained for the management command."""
-        if not is_authority_admin(creator):
+        if not administers_authorities(
+            creator, AuthorityNamespace, PermissionTypes.CREATE
+        ):
             raise CommandError(DENIED)
         plan = cls.preflight_path(Path(pack_dir).resolve(), creator=creator)
         if (
@@ -503,7 +510,9 @@ class AuthorityPackService:
         make_public: bool,
         relink: bool,
     ) -> AuthorityPackInstallResult:
-        if not is_authority_admin(creator):
+        if not administers_authorities(
+            creator, AuthorityNamespace, PermissionTypes.CREATE
+        ):
             raise CommandError(DENIED)
         if (make_public or plan.public_count) and not plan.can_publish:
             raise CommandError(

@@ -19,10 +19,12 @@ from opencontractserver.constants.users import (
     AUTOMATION_CREDENTIAL_MAX_PAGE_SIZE,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.services.authorization import log_denial, one_of
 from opencontractserver.shared.services.authorization.roles import (
     owned_rows,
     site_admin,
 )
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import AutomationCredential
 from opencontractserver.utils.ids import from_global_id
 
@@ -123,6 +125,14 @@ def _managed_credentials(actor):
 
 def _require_issuance(actor, *, user_id, scopes, corpus_ids):
     """Interactive callers may only obtain secrets for their own account."""
+    try:
+        _check_issuance(actor, user_id=user_id, scopes=scopes, corpus_ids=corpus_ids)
+    except PermissionDenied:
+        log_denial(actor, AutomationCredential, PermissionTypes.CREATE)
+        raise
+
+
+def _check_issuance(actor, *, user_id, scopes, corpus_ids):
     if user_id != actor.pk:
         raise PermissionDenied(DENIED)
     if site_admin(actor):
@@ -185,6 +195,7 @@ def mint_for_user(actor, *, user_id, all_corpuses, corpus_ids, expires_days, **k
     require_management(actor)
     # Retain the optional ID for existing API clients, never as a principal selector.
     if user_id is not None and str(user_id) != str(actor.pk):
+        log_denial(actor, AutomationCredential, PermissionTypes.CREATE)
         raise PermissionDenied(DENIED)
     if (all_corpuses and corpus_ids is not None) or (
         not all_corpuses and not corpus_ids
@@ -277,6 +288,10 @@ def _validate(credential):
         raise AuthenticationFailed(INVALID)
 
 
+def _credential(rows, credential_id, actor):
+    return one_of(rows, credential_id, actor, PermissionTypes.UPDATE, required=True)
+
+
 @transaction.atomic
 def rotate(credential_id, *, actor=None):
     if actor is not None:
@@ -286,7 +301,7 @@ def rotate(credential_id, *, actor=None):
     ).select_related("user")
     if actor is not None:
         queryset = queryset.filter(user_id=actor.pk)
-    credential = queryset.get(pk=credential_id)
+    credential = _credential(queryset, credential_id, actor)
     _validate(credential)
     if actor is not None:
         _require_issuance(
@@ -309,7 +324,7 @@ def revoke(credential_id, *, actor=None):
     queryset = AutomationCredential.objects.select_for_update()
     if actor is not None and not site_admin(actor):
         queryset = queryset.filter(user_id=actor.pk)
-    credential = queryset.get(pk=credential_id)
+    credential = _credential(queryset, credential_id, actor)
     if credential.revoked_at is None:
         credential.revoked_at = timezone.now()
         credential.save(update_fields=["revoked_at"])
@@ -351,8 +366,21 @@ def require_scope(user, scope, corpus_id=None):
         raise PermissionDenied(DENIED)
 
 
+def log_out_of_scope(user):
+    """A write that the credential of ``user`` is not for. Its scopes are its rights."""
+    log_denial(user, user.automation_credential, "use")
+
+
 def require_import(user, kind, metadata):
     """Same capability checks for direct imports and every chunked stage."""
+    try:
+        _check_import(user, kind, metadata)
+    except PermissionDenied:
+        log_out_of_scope(user)
+        raise
+
+
+def _check_import(user, kind, metadata):
     target = (
         metadata.get("corpus_id")
         if kind in ("zip_to_corpus", "corpus_export")

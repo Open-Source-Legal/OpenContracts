@@ -19,7 +19,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from opencontractserver.shared.services.authorization.corpus_actions import (
@@ -41,6 +43,16 @@ def is_authority_admin(user: Any) -> bool:
     law-librarian role later.
     """
     return bool(user and getattr(user, "is_authenticated", False) and site_admin(user))
+
+
+def administers_authorities(
+    user: Any, subject: Any, action: PermissionTypes, *, pk: Any = None
+) -> bool:
+    """``is_authority_admin`` before a write. The other arguments are for ``log_denial``."""
+    allowed = is_authority_admin(user)
+    if not allowed:
+        log_denial(user, subject, action, pk=pk)
+    return allowed
 
 
 def may_use_llm_tier(

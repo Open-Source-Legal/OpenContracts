@@ -42,7 +42,7 @@ from config.graphql.core.scalars import JSONString
 from config.graphql.ratelimits import RateLimits, graphql_ratelimit
 from opencontractserver.badges.models import Badge, UserBadge
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import administers
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
@@ -171,7 +171,7 @@ def _mutate_CreateBadgeMutation(
                         message="Corpus not found",
                         badge=None,
                     )
-            elif not site_admin(user):
+            elif not administers(user, Badge, PermissionTypes.CREATE):
                 raise GraphQLError("You must be a superuser to create global badges.")
 
             # Validate criteria_config before attempting to create
@@ -598,7 +598,7 @@ def _mutate_AwardBadgeMutation(
                         message="Badge not found",
                         user_badge=None,
                     )
-            elif not site_admin(awarder):
+            elif not administers(awarder, badge, PermissionTypes.UPDATE):
                 return AwardBadgeMutation(
                     ok=False,
                     message="Badge not found",
@@ -720,7 +720,7 @@ def _mutate_RevokeBadgeMutation(payload_cls, root, info, user_badge_id):
                         ok=False,
                         message="User badge not found",
                     )
-            elif not site_admin(user):
+            elif not administers(user, badge, PermissionTypes.UPDATE):
                 return RevokeBadgeMutation(
                     ok=False,
                     message="User badge not found",

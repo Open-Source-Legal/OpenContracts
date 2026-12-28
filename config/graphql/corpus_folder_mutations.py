@@ -49,11 +49,27 @@ from opencontractserver.corpuses.services import (
     FolderDocumentService,
 )
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization.standard import readable_rows
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
+
+
+def _folder_to_change(user, folder_id, action):
+    """A folder of a corpus that the user can read. Raises ``DoesNotExist``."""
+    return one_of(
+        CorpusFolder.objects.select_related("corpus").filter(
+            corpus__in=readable_rows(Corpus, user)
+        ),
+        int(from_global_id(folder_id)[1]),
+        user,
+        action,
+        required=True,
+    )
 
 
 @strawberry.type(
@@ -335,15 +351,7 @@ def _mutate_UpdateCorpusFolderMutation(
         user = info.context.user
 
         try:
-            folder_pk = from_global_id(folder_id)[1]
-            folder = CorpusFolder.objects.select_related("corpus").get(pk=folder_pk)
-            # Verify user can see the parent corpus to prevent IDOR
-            if (
-                not BaseService.filter_visible(Corpus, user)
-                .filter(pk=folder.corpus_id)
-                .exists()
-            ):
-                raise CorpusFolder.DoesNotExist
+            folder = _folder_to_change(user, folder_id, PermissionTypes.UPDATE)
 
             # Delegate to service - handles permission checks, validation, update
             success, error = FolderCRUDService.update_folder(
@@ -456,15 +464,7 @@ def _mutate_MoveCorpusFolderMutation(
         user = info.context.user
 
         try:
-            folder_pk = from_global_id(folder_id)[1]
-            folder = CorpusFolder.objects.select_related("corpus").get(pk=folder_pk)
-            # Verify user can see the parent corpus
-            if (
-                not BaseService.filter_visible(Corpus, user)
-                .filter(pk=folder.corpus_id)
-                .exists()
-            ):
-                raise CorpusFolder.DoesNotExist
+            folder = _folder_to_change(user, folder_id, PermissionTypes.UPDATE)
 
             # Get new parent if provided (scoped to same corpus)
             new_parent = None
@@ -551,15 +551,7 @@ def _mutate_DeleteCorpusFolderMutation(
         user = info.context.user
 
         try:
-            folder_pk = from_global_id(folder_id)[1]
-            folder = CorpusFolder.objects.select_related("corpus").get(pk=folder_pk)
-            # Verify user can see the parent corpus
-            if (
-                not BaseService.filter_visible(Corpus, user)
-                .filter(pk=folder.corpus_id)
-                .exists()
-            ):
-                raise CorpusFolder.DoesNotExist
+            folder = _folder_to_change(user, folder_id, PermissionTypes.DELETE)
 
             # Delegate to service - handles permission checks, cleanup, deletion
             success, error = FolderCRUDService.delete_folder(

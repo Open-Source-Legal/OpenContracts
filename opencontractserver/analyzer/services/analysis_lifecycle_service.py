@@ -22,6 +22,7 @@ from opencontractserver.analyzer.services.run_input import vetted_run_input
 from opencontractserver.constants.document_processing import (
     MAX_PROCESSING_ERROR_LENGTH,
 )
+from opencontractserver.shared.services.authorization import log_denial, one_of
 from opencontractserver.shared.services.authorization.corpus_actions import (
     can_use_resource,
     configuration_allowed,
@@ -31,7 +32,10 @@ from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
 )
 from opencontractserver.shared.services.authorization.ethical_walls import walled
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import (
+    administers,
+    site_admin,
+)
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
 )
@@ -128,12 +132,13 @@ class AnalysisLifecycleService(BaseService):
         """
         from opencontractserver.analyzer.models import Analysis
 
-        if not site_admin(user):
+        publish = PermissionTypes.PERMISSION
+        if not administers(user, Analysis, publish, pk=analysis_pk):
             return ServiceResult.failure("Only superusers can make analyses public.")
         analysis = cls.get_or_none(Analysis, analysis_pk, user, request=request)
-        if analysis is None or walled(
-            user, analysis, PermissionTypes.PERMISSION, request=request
-        ):
+        if analysis is None or walled(user, analysis, publish, request=request):
+            if analysis is not None:
+                log_denial(user, analysis, publish)
             return ServiceResult.failure(
                 "Analysis not found or you don't have permission to publish it."
             )
@@ -214,13 +219,15 @@ class AnalysisLifecycleService(BaseService):
         not_found_msg = "Resource not found or you do not have permission."
 
         if document_pk is not None:
-            if not cls.filter_visible(Document, user).filter(pk=document_pk).exists():
+            readable = cls.filter_visible(Document, user)
+            if one_of(readable, document_pk, user, PermissionTypes.READ) is None:
                 return ServiceResult.failure(not_found_msg)
 
         if corpus_pk is not None:
             # Single fetch: reuse the row for the UPDATE permission test instead
             # of an .exists() probe followed by a second .get() for the same pk.
-            corpus_obj = cls.filter_visible(Corpus, user).filter(pk=corpus_pk).first()
+            corpora = cls.filter_visible(Corpus, user)
+            corpus_obj = one_of(corpora, corpus_pk, user, PermissionTypes.UPDATE)
             if corpus_obj is None:
                 return ServiceResult.failure(not_found_msg)
             if not site_admin(user) and cls.require_permission(

@@ -466,14 +466,14 @@ def _setup_corpus_and_labels(
         Tuple of (corpus_obj, label_set, label_lookup, doc_label_lookup)
     """
     from opencontractserver.shared.services.authorization.corpuses import (
-        import_destinations,
+        import_destination,
     )
 
     corpus_obj: Corpus | None = None
     if seed_corpus_id is not None:
-        destinations = import_destinations(user_obj, annotated=True)
-        corpus_obj = destinations.filter(pk=seed_corpus_id).first()
-        if corpus_obj is None:
+        try:
+            corpus_obj = import_destination(user_obj, seed_corpus_id, annotated=True)
+        except Corpus.DoesNotExist:
             raise PermissionError("Corpus not found or permission denied.")
 
     if corpus_obj is None or not keep_settings:

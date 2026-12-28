@@ -14,9 +14,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization.roles import own_row, owned_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -107,8 +109,13 @@ class CorpusAccessTokenService(BaseService):
         # nonexistent corpus_id and a corpus_id the caller doesn't own
         # collapse onto the same response. Matches ``list_for_corpus`` /
         # ``revoke_token`` IDOR-safe pattern.
-        corpora = owned_rows(Corpus.objects.all(), user, admins=True)
-        corpus = corpora.filter(id=corpus_id).first()
+        corpus = own_row(
+            Corpus.objects.all(),
+            corpus_id,
+            user,
+            PermissionTypes.PERMISSION,
+            admins=True,
+        )
         if corpus is None:
             return ServiceResult.failure("Not found or permission denied.")
 
@@ -146,11 +153,8 @@ class CorpusAccessTokenService(BaseService):
         from opencontractserver.worker_uploads.models import CorpusAccessToken
 
         corpora = owned_rows(Corpus.objects.all(), user, admins=True)
-        token = (
-            CorpusAccessToken.objects.select_related("corpus")
-            .filter(id=token_id, corpus__in=corpora)
-            .first()
-        )
+        tokens = CorpusAccessToken.objects.filter(corpus__in=corpora)
+        token = one_of(tokens, token_id, user, PermissionTypes.UPDATE)
         if token is None:
             return ServiceResult.failure("Not found or permission denied.")
 

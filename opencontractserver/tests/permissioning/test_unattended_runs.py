@@ -9,11 +9,13 @@ from django.contrib.auth.models import AnonymousUser
 from django.test import SimpleTestCase, TestCase, TransactionTestCase
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
+from walls.models import AuditEvent
 
 from opencontractserver.agents.models import AgentActionResult, AgentConfiguration
 from opencontractserver.agents.services import AgentConfigurationService
 from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
+from opencontractserver.constants.permissioning import WRITE_REFUSED
 from opencontractserver.constants.tools import MODERATION_TOOL_ACTIONS
 from opencontractserver.conversations.models import (
     ChatMessage,
@@ -376,6 +378,8 @@ class ToolTargetTests(TransactionTestCase):
         arguments = {"thread_id": self.thread.pk, "include_deleted": True}
         with self.assertRaisesRegex(PermissionError, "moderator"):
             self.call("get_thread_messages", reader, arguments)
+        # They wanted to read, so this is not for the audit trail.
+        self.assertFalse(AuditEvent.objects.filter(action=WRITE_REFUSED).exists())
         self.assertEqual(
             self.call("get_thread_messages", reader, {"thread_id": self.thread.pk}), []
         )

@@ -6,11 +6,11 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, QuerySet
 
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import log_denial, one_of
 from opencontractserver.shared.services.authorization.deletion import (
     column_reaches_beyond,
 )
-from opencontractserver.shared.services.authorization.roles import owned_rows
+from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.shared.services.authorization.sources import (
     editable_fieldsets,
     extract_details,
@@ -19,7 +19,7 @@ from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
-    from opencontractserver.extracts.models import Extract
+    from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 
 
 class ExtractService(BaseService):
@@ -33,6 +33,40 @@ class ExtractService(BaseService):
     """
 
     @staticmethod
+    def editable_fieldset(user, fieldset_id) -> "Fieldset | None":
+        """An extraction schema that the user may change."""
+        from opencontractserver.extracts.models import Fieldset
+
+        return one_of(
+            editable_fieldsets(user),
+            fieldset_id,
+            user,
+            PermissionTypes.UPDATE,
+            among=Fieldset.objects.filter(corpus__isnull=True),
+        )
+
+    @staticmethod
+    def editable_column(user, column_id) -> "Column":
+        """A column of such a schema. Raises ``Column.DoesNotExist``."""
+        from opencontractserver.extracts.models import Column
+
+        return one_of(
+            Column.objects.filter(fieldset__in=editable_fieldsets(user)),
+            column_id,
+            user,
+            PermissionTypes.UPDATE,
+            among=ExtractService._schema_columns(),
+            required=True,
+        )
+
+    @staticmethod
+    def _schema_columns() -> QuerySet:
+        """The others belong to a metadata schema, which is changed in its corpus."""
+        from opencontractserver.extracts.models import Column
+
+        return Column.objects.filter(fieldset__corpus__isnull=True)
+
+    @staticmethod
     def _editable(user) -> QuerySet:
         """Extracts the user can read and UPDATE."""
         from opencontractserver.extracts.models import Extract
@@ -40,25 +74,40 @@ class ExtractService(BaseService):
         return BaseService.allowed(Extract.objects.all(), user, PermissionTypes.UPDATE)
 
     @classmethod
-    def editable_datacells(cls, user) -> QuerySet:
-        """Cells the user may approve, reject or correct.
+    def editable_datacell(cls, user, datacell_id) -> "Datacell":
+        """A cell the user may approve, reject or correct.
 
         That takes UPDATE on the extract, as its creator or through a grant, and
-        READ on the document.
+        READ on the document. Raises ``Datacell.DoesNotExist``.
         """
         from opencontractserver.documents.models import Document
         from opencontractserver.extracts.models import Datacell
 
-        return Datacell.objects.filter(
+        rows = Datacell.objects.filter(
             extract__in=cls._editable(user),
             document__in=cls.filter_visible(Document, user),
+        )
+        return one_of(
+            rows,
+            datacell_id,
+            user,
+            PermissionTypes.UPDATE,
+            # Metadata values belong to no extract. They are set through their corpus.
+            among=Datacell.objects.filter(extract__isnull=False),
+            required=True,
         )
 
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":
         """Changing membership requires a readable, open extract and UPDATE."""
-        extract = (
-            cls._editable(user).filter(pk=extract_id).select_related("corpus").first()
+        from opencontractserver.extracts.models import Extract
+
+        extract = one_of(
+            cls._editable(user).select_related("corpus"),
+            extract_id,
+            user,
+            PermissionTypes.UPDATE,
+            among=Extract.objects.filter(finished__isnull=True),
         )
         if extract is None:
             raise PermissionError("Extract not found or access denied.")
@@ -75,18 +124,18 @@ class ExtractService(BaseService):
         """
         from opencontractserver.extracts.models import Column
 
+        delete = PermissionTypes.DELETE
         with transaction.atomic():
             # The lock keeps an extract from adding a value after the check.
-            column = (
-                owned_rows(Column.objects.all(), user)
-                .filter(pk=column_pk, fieldset__in=editable_fieldsets(user))
-                .select_for_update(of=("self",))
-                .first()
+            columns = Column.objects.select_for_update(of=("self",))
+            columns = columns.filter(fieldset__in=editable_fieldsets(user))
+            column = own_row(
+                columns, column_pk, user, delete, among=cls._schema_columns()
             )
             if column is None:
                 return ServiceResult.failure("Column not found or access denied.")
             if column_reaches_beyond(user, column):
-                log_denial(user, column, PermissionTypes.DELETE)
+                log_denial(user, column, delete)
                 return ServiceResult.failure(
                     "This column has values in an extract that you cannot delete."
                 )

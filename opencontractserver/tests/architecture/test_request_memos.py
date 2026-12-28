@@ -33,6 +33,7 @@ ELSEWHERE = {
     # Here a request or context is not the one being answered.
     "config/graphql/automation.py",
     "opencontractserver/pipeline/base/base_authority_source_provider.py",
+    "opencontractserver/shared/refusals.py",
     "opencontractserver/utils/safe_http.py",
     # The memos themselves.
     "opencontractserver/shared/request_memo.py",
