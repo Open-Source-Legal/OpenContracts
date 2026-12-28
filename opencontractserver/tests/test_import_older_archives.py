@@ -489,6 +489,23 @@ class OlderArchiveTests(TestCase):
         )
         self.assert_only_the_article_left_out(target)
 
+    def test_a_document_with_the_canonical_key_of_the_own_article(self):
+        """An import versions the document that has its key, but never the article."""
+        self.write_article(self.source)
+        self.file_readme()
+        Document.objects.filter(
+            path_records__corpus=self.source, path_records__path=README_PATH
+        ).update(custom_meta={"canonical_key": "usc:1"})
+        for reingest in (False, True):
+            with self.subTest(reingest=reingest):
+                Conversation.objects.exclude(chat_with_corpus=self.source).delete()
+                target = self.make_target()
+                Document.objects.filter(path_records__corpus=target).update(
+                    custom_meta={"canonical_key": "usc:1"}
+                )
+                self.import_with(lambda data: None, target, reingest=reingest)
+                self.assert_only_the_article_left_out(target)
+
     def test_an_article_and_a_document_with_the_same_text(self):
         """Two generated ones can be alike. An archive then names them by their files."""
         self.write_article(self.source)

@@ -1077,7 +1077,8 @@ def _canonical_identity_target_path(
     publisher title in a later sideloaded artifact.  Title-derived paths are
     therefore only a fallback.  This lookup is enabled only for a targeted
     import and fails closed on ambiguity rather than versioning an arbitrary
-    duplicate.
+    duplicate. It never finds the article of the corpus, which an import does not
+    replace.
     """
 
     if not targeted_import:
@@ -1097,6 +1098,7 @@ def _canonical_identity_target_path(
             corpus=corpus,
             document__custom_meta__canonical_key=canonical_key.strip(),
         )
+        .exclude(path=CAML_ARTICLE_TITLE)
         .order_by("pk")[:2]
     )
     if len(matches) > 1:
