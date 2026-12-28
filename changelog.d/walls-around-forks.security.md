@@ -16,3 +16,13 @@
   by their file (`utils/export_v2.py::document_ref`). An import skips a conversation whose
   document is not in the archive. One from an older archive that does not name its document
   becomes a private one of whoever imports it.
+- Of two documents with the same content, the one that was imported last got the threads
+  and the metadata of both, also if the other one is behind a wall. If they shared their
+  file, as two copies of one document do, the archive or fork had only one of them. Every
+  document now has a file name of its own in the archive, and is named by it if its hash is
+  not unique (`utils/export_v2.py::document_refs`). A thread from an older archive that
+  fits several documents becomes a private one of whoever imports it, and a metadata value
+  is left out.
+- An archive that is imported as a new corpus keeps all its documents, also if two have the
+  same `canonical_key`. Only an import into a corpus in use takes the second for a new
+  version (`tasks/import_tasks_v2.py::_canonical_identity_target_path`).

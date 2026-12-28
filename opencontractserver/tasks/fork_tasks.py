@@ -218,8 +218,9 @@ def fork_corpus(
             new_corpus = Corpus.objects.get(pk=imported_id)
 
             copied_documents = {
-                exported.documents[name]: copy
-                for name, copy in copies.documents.items()
+                pk: copies.documents[name]
+                for pk, name in exported.documents.items()
+                if name in copies.documents
             }
             copied: tuple[tuple[type[Model], dict[Any, Any]], ...] = (
                 (Corpus, {source_pk: new_corpus.pk}),
@@ -405,9 +406,17 @@ def fork_corpus(
                     orphan_count,
                 )
 
-        # Again, for a wall that went up just before the fork was there to be seen.
-        for model, pks in copied:
-            copy_walls(model, pks)
+        try:
+            # Again, for a wall that went up just before the fork was there to be seen.
+            for model, pks in copied:
+                copy_walls(model, pks)
+        except Exception:
+            # The fork is complete. Marked as failed, it would be made a second time.
+            logger.exception(
+                "fork_corpus(shell=%s): could not look for new walls around corpus %s",
+                new_corpus_id,
+                source_pk,
+            )
 
         logger.info("fork_corpus succeeded for shell %s", new_corpus_id)
         return new_corpus.id

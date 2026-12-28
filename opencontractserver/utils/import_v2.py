@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -506,7 +507,7 @@ def import_metadata_schema(
     metadata_schema: dict | None,
     corpus: Corpus,
     user_obj: UserModel,
-    doc_ref_to_doc: dict[str, Document] | None = None,
+    doc_ref_to_doc: Mapping[str, Document | None] | None = None,
 ) -> dict[str, int]:
     """
     Import a corpus's manual metadata schema (Fieldset + manual Columns + Datacells).
@@ -662,7 +663,7 @@ def import_conversations(
     votes_data: list,
     corpus: Corpus,
     user_obj: UserModel,
-    doc_hash_to_doc: dict | None = None,
+    doc_hash_to_doc: Mapping[str, Document | None] | None = None,
     imported: Imported | None = None,
 ) -> None:
     """
@@ -682,7 +683,7 @@ def import_conversations(
         user_obj: User performing import
         doc_hash_to_doc: Optional mapping of document hashes and file names to
             imported Document instances, used to re-link document-level
-            conversations.
+            conversations. ``None`` stands for several documents.
         imported: Takes the IDs of the conversations.
     """
     from opencontractserver.conversations.models import (
@@ -703,19 +704,19 @@ def import_conversations(
             )
             chat_with_document = None
             doc_hash = conv_data.get("chat_with_document_hash")
-            if doc_hash_to_doc and doc_hash:
-                chat_with_document = doc_hash_to_doc.get(doc_hash)
+            doc_by_ref = doc_hash_to_doc or {}
+            if doc_hash:
+                chat_with_document = doc_by_ref.get(doc_hash)
             is_public = conv_data.get("is_public", False)
-            if chat_with_document is None and doc_hash:
+            if doc_hash and doc_hash not in doc_by_ref:
                 # Without its document, more people could read it than before.
                 logger.warning("Skipped a conversation: its document is not here")
                 continue
             old_id = conv_data.get("chat_with_document_id")
-            if chat_with_document is None and old_id:
-                # Older archives do not name a document that has no hash.
-                chat_with_document = (doc_hash_to_doc or {}).get(
-                    f"document_{old_id}.placeholder"
-                )
+            if chat_with_document is None and (old_id or doc_hash):
+                # Older archives do not name a document that has no hash, or give it a
+                # name that fits several.
+                chat_with_document = doc_by_ref.get(f"document_{old_id}.placeholder")
                 if chat_with_document is None:  # So nobody but the importer reads it.
                     chat_with_corpus, is_public = None, False
 

@@ -1,5 +1,6 @@
 """A fork of a corpus is behind the ethical walls of its source."""
 
+from itertools import product
 from unittest.mock import patch
 
 from django.core.files.base import ContentFile
@@ -11,6 +12,8 @@ from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService, CorpusService
 from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Column, Datacell, Fieldset
+from opencontractserver.extracts.services import MetadataService
 from opencontractserver.shared.services.authorization.ethical_walls import copy_walls
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.fork_tasks import fork_corpus
@@ -28,8 +31,13 @@ from opencontractserver.utils.permissioning import set_permissions_for_obj_to_us
 class WallsAroundForksTests(EthicalWallCase):
     """``colleague`` forks the matter and shares the fork with ``conflicted``."""
 
-    def fork(self, meanwhile=lambda: None, before=lambda shell: None) -> Corpus:
-        shell = CorpusService.create_fork(self.colleague, self.matter)
+    def fork(
+        self,
+        meanwhile=lambda: None,
+        before=lambda shell: None,
+        source: Corpus | None = None,
+    ) -> Corpus:
+        shell = CorpusService.create_fork(self.colleague, source or self.matter)
         before(shell)
 
         def export(**kwargs):
@@ -219,25 +227,50 @@ class WallsAroundForksTests(EthicalWallCase):
             fork = self.fork()
         self.assert_reach(self.conflicted, fork, False)
 
-    def test_the_metadata_of_a_document_that_was_added_meanwhile(self):
-        """The import only updates those of a document with the same key and content."""
+    def test_new_walls_cannot_be_looked_up_when_the_fork_is_there(self):
+        """It is ready, so it is not marked as failed and made again."""
+        barriers.screen("Acme", parties=[self.conflicted], objects=[self.matter])
+        calls = []
+
+        def copy_or_fail(model, copies):
+            if model in calls:
+                raise RuntimeError("The database is gone.")
+            calls.append(model)
+            copy_walls(model, copies)
+
+        with (
+            patch("opencontractserver.tasks.fork_tasks.copy_walls", copy_or_fail),
+            self.assertLogs("opencontractserver.tasks.fork_tasks", "ERROR"),
+        ):
+            fork = self.fork()
+        self.assertFalse(fork.error)
+        self.assert_reach(self.conflicted, fork, False)
+
+    def test_a_document_of_the_same_publication_is_added_meanwhile(self):
+        """The fork has a copy of its own, and says nothing about the source on this."""
         meta = {"canonical_key": "usc-1"}
-        Document.objects.filter(pk=self.document.pk).update(custom_meta=meta)
+        Document.objects.filter(pk=self.document.pk).update(
+            custom_meta={**meta, "client": "Secret"}
+        )
+        barriers.screen("Memo", parties=[self.conflicted], objects=[self.document])
         mine = Document.objects.create(
-            title="Mine", creator=self.colleague, custom_meta={**meta, "note": "x"}
+            title="Mine", creator=self.colleague, custom_meta=meta
         )
         mine.txt_extract_file.save("mine.txt", ContentFile(b"Mine"))
         with self.captureOnCommitCallbacks(execute=True):
-            self.fork(
+            fork = self.fork(
                 before=lambda shell: shell.add_document(
                     document=mine, user=self.colleague
                 )
             )
         mine.refresh_from_db()
         self.assertEqual(mine.txt_extract_file.read(), b"Mine")
+        (linked,) = CorpusDocumentService.get_corpus_documents(self.conflicted, fork)
+        self.assertEqual((linked.title, linked.custom_meta), ("Mine", meta))
+        self.assertEqual(self.listed(self.stranger, fork), {"Mine", "[FORK] Complaint"})
 
-    def test_documents_that_the_import_takes_for_versions_of_one(self):
-        """The second one replaces the first, and has a wall of its own."""
+    def test_two_documents_of_the_same_publication(self):
+        """An import into a corpus in use would take the second for a new version."""
         for title in ("First", "Second"):
             document = Document.objects.create(
                 title=title, creator=self.owner, custom_meta={"canonical_key": "usc-1"}
@@ -245,8 +278,97 @@ class WallsAroundForksTests(EthicalWallCase):
             second, _, _ = self.matter.add_document(document=document, user=self.owner)
         barriers.screen("Second", parties=[self.conflicted], objects=[second])
         fork = self.fork()
-        self.assertNotIn("[FORK] Second", self.listed(self.conflicted, fork))
-        self.assertIn("[FORK] Second", self.listed(self.stranger, fork))
+        open_ones = {"[FORK] Complaint", "[FORK] First"}
+        self.assertEqual(self.listed(self.conflicted, fork), open_ones)
+        self.assertEqual(
+            self.listed(self.stranger, fork), {*open_ones, "[FORK] Second"}
+        )
+
+    def twins(self, *, share_a_file: bool) -> tuple[Corpus, list[Document]]:
+        """Two documents with the same content in a new matter."""
+        matter = Corpus.objects.create(title="Twins", creator=self.owner)
+        originals = []
+        for _ in range(1 if share_a_file else 2):
+            original = Document.objects.create(title="Offer", creator=self.owner)
+            original.pdf_file.save("offer.pdf", ContentFile(b"%PDF-1"))
+            original.update_pdf_hash()
+            originals.append(original)
+        twins = [
+            matter.add_document(document=original, user=self.owner)[0]
+            for original in (originals[0], originals[-1])
+        ]
+        for row in (matter, *twins):
+            set_permissions_for_obj_to_user(self.colleague, row, [P.CRUD])
+        self.assertEqual(twins[0].pdf_file_hash, twins[1].pdf_file_hash)
+        return matter, twins
+
+    def test_what_is_about_one_of_two_documents_with_the_same_content(self):
+        """Nothing about the walled one goes to the copy of the other one."""
+        for share_a_file, walled in product((True, False), (0, 1)):
+            with self.subTest(share_a_file=share_a_file, walled=walled):
+                matter, twins = self.twins(share_a_file=share_a_file)
+                fields = Fieldset.objects.create(
+                    name="Deal", creator=self.owner, corpus=matter
+                )
+                column = Column.objects.create(
+                    name="Price",
+                    fieldset=fields,
+                    output_type="str",
+                    data_type="STRING",
+                    is_manual_entry=True,
+                    creator=self.owner,
+                )
+                for twin in twins:
+                    twin.title = "Walled" if twin == twins[walled] else "Plain"
+                    twin.save()
+                    Conversation.objects.create(
+                        title=f"About {twin.title}",
+                        creator=self.owner,
+                        conversation_type="thread",
+                        chat_with_corpus=matter,
+                        chat_with_document=twin,
+                    )
+                    MetadataService.set_value(self.owner, twin, column, twin.title)
+                barriers.screen(
+                    f"Wall {matter.pk}",
+                    parties=[self.conflicted],
+                    objects=[twins[walled]],
+                )
+                fork = self.fork(source=matter)
+                self.assertEqual(self.listed(self.conflicted, fork), {"[FORK] Plain"})
+                about = {}
+                for copy in fork._get_active_documents():
+                    (thread,) = Conversation.objects.filter(chat_with_document=copy)
+                    (cell,) = Datacell.objects.filter(document=copy)
+                    about[copy.title] = (thread.title, cell.data)
+                expected = {
+                    f"[FORK] {title}": (f"About {title}", {"value": title})
+                    for title in ("Walled", "Plain")
+                }
+                self.assertEqual(about, expected)
+
+    def test_an_older_archive_names_both_by_the_same_hash(self):
+        """It does not say which one a thread is about, so only the importer gets it."""
+        matter, twins = self.twins(share_a_file=False)
+        Conversation.objects.create(
+            title="About one",
+            creator=self.owner,
+            is_public=True,
+            conversation_type="thread",
+            chat_with_corpus=matter,
+            chat_with_document=twins[0],
+        )
+        with patch(
+            "opencontractserver.tasks.export_tasks_v2.document_refs",
+            lambda documents, names: {doc.pk: doc.pdf_file_hash for doc in documents},
+        ):
+            fork = self.fork(source=matter)
+        self.assertEqual(len(self.listed(self.conflicted, fork)), 1)
+        (thread,) = Conversation.objects.filter(
+            title="About one", creator=self.colleague
+        )
+        self.assertIsNone(thread.chat_with_document)
+        self.assert_reach(self.conflicted, thread, False)
 
     def test_a_document_whose_annotations_cannot_be_imported(self):
         """The import goes on without them, and the document is in the fork."""

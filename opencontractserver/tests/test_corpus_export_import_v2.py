@@ -2564,7 +2564,8 @@ class TestConversationExportEnhancements(TestCase):
             import_conversations([data], [], [], self.corpus, self.user, known)
             return Conversation.objects.exclude(pk__in=before).first()
 
-        known = {"document_5.placeholder": document, "abc": document}
+        # Several documents in the archive have the hash "twice".
+        known = {"document_5.placeholder": document, "abc": document, "twice": None}
         # The last one comes from an archive that did not name such documents.
         for name in ("document_5.placeholder", "abc", None):
             thread = imported("5", name, known)
@@ -2572,10 +2573,11 @@ class TestConversationExportEnhancements(TestCase):
             self.assertEqual(thread.chat_with_corpus, self.corpus)
         # Readers of the corpus do not get a thread that was about a document as well.
         self.assertIsNone(imported("5", "memo.pdf", known))
-        private = imported("7", None, known)
-        self.assertIsNone(private.chat_with_corpus)
-        self.assertIsNone(private.chat_with_document)
-        self.assertFalse(private.is_public)
+        for name in (None, "twice"):
+            private = imported("7", name, known)
+            self.assertIsNone(private.chat_with_corpus)
+            self.assertIsNone(private.chat_with_document)
+            self.assertFalse(private.is_public)
 
     def test_conversation_import_description_and_flags(self):
         """Verify description, is_locked, is_pinned survive import."""

@@ -725,12 +725,6 @@ def _import_document_with_annotations(
                     skip_if_unchanged=True,
                     record_metadata_event=True,
                 )
-                # Else it is a document that was in the corpus already.
-                if (
-                    status in {"created", "updated"}
-                    or corpus_doc.pk in imported.documents.values()
-                ):
-                    imported.documents[doc_filename] = corpus_doc.pk
                 if status == "created":
                     set_permissions_for_obj_to_user(
                         user_obj, corpus_doc, [PermissionTypes.ALL], is_new=True
@@ -744,6 +738,7 @@ def _import_document_with_annotations(
                     incoming_meta=incoming_meta,
                 )
                 if status in {"created", "updated"}:
+                    imported.documents[doc_filename] = corpus_doc.pk
                     corpus_doc.pawls_parse_file = ContentFile(
                         json.dumps(
                             compact_pawls_pages(doc_data["pawls_file_content"])
@@ -1318,6 +1313,8 @@ def _import_corpus(
         # import side, so callers (DocumentPath reconstruction, metadata
         # schema, conversations) only need this one map.
         doc_hash_to_corpus_doc: dict[str, Document] = {}
+        # Hashes of several documents. Older archives name one by such a hash as well.
+        ambiguous_hashes: set[str] = set()
         # Strict filename -> corpus_doc map (no hash keys mixed in).  Used
         # by CAML README rewriting where mixing in hash keys would risk a
         # filename / hash string collision silently mapping to the wrong doc.
@@ -1333,7 +1330,7 @@ def _import_corpus(
             identity_target_path = _canonical_identity_target_path(
                 corpus=corpus_obj,
                 doc_data=cast("dict[str, Any]", doc_data),
-                targeted_import=seed_corpus_id is not None,
+                targeted_import=keep_settings,
             )
             if identity_target_path is not None and BaseService.require_permission(
                 identity_target_path.document, user_obj, PermissionTypes.UPDATE
@@ -1360,13 +1357,21 @@ def _import_corpus(
                     preserve_path_doc_ids.add(corpus_doc.pk)
                 all_annot_id_maps.update(annot_id_map)
                 # Build hash mapping for DocumentPath reconstruction
-                if corpus_doc.pdf_file_hash:
-                    doc_hash_to_corpus_doc[corpus_doc.pdf_file_hash] = corpus_doc
-                # Also map by filename (fallback when hash is unavailable).
-                # The export side uses the same filename as its fallback
-                # document_ref in package_document_paths().
+                if doc_hash := corpus_doc.pdf_file_hash:
+                    same = doc_hash_to_corpus_doc.setdefault(doc_hash, corpus_doc)
+                    if same.pk != corpus_doc.pk:
+                        ambiguous_hashes.add(doc_hash)
+                    doc_hash_to_corpus_doc[doc_hash] = corpus_doc
+                # Also map by filename, for one without a hash of its own. See
+                # ``export_v2.py::document_refs``.
                 doc_hash_to_corpus_doc[doc_filename] = corpus_doc
                 doc_filename_to_corpus_doc[doc_filename] = corpus_doc
+
+        # What is about a document does not go to one that only may be the right one.
+        doc_by_ref: dict[str, Document | None] = {
+            **doc_hash_to_corpus_doc,
+            **dict.fromkeys(ambiguous_hashes),
+        }
 
         # An authority pack adds columns to the metadata schema. Before the archive's
         # is in, they would pass for a schema of the corpus. A pack can also refuse
@@ -1377,7 +1382,7 @@ def _import_corpus(
                     cast("dict[str, Any] | None", data_json.get("metadata_schema")),
                     corpus_obj,
                     user_obj,
-                    doc_ref_to_doc=doc_hash_to_corpus_doc,
+                    doc_ref_to_doc=doc_by_ref,
                 )
             _reconcile_imported_authority_metadata(
                 corpus=corpus_obj,
@@ -1509,7 +1514,7 @@ def _import_corpus(
                     votes,
                     corpus_obj,
                     user_obj,
-                    doc_hash_to_doc=doc_hash_to_corpus_doc,
+                    doc_hash_to_doc=doc_by_ref,
                     imported=imported,
                 )
 
