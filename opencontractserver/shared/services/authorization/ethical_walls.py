@@ -347,7 +347,8 @@ def hand_down(parent: Model) -> None:
 
     reach = [parent]
     if isinstance(parent, Document):  # It is behind the walls of its corpuses too.
-        reach.extend(Corpus._base_manager.filter(document_paths__document=parent))
+        filed_in = Q(document_paths__document=parent) | Q(memory_document=parent)
+        reach.extend(Corpus._base_manager.filter(filed_in).distinct())
     walls = _walls_around(reach)
     if not walls:
         return
@@ -356,6 +357,7 @@ def hand_down(parent: Model) -> None:
         filed = Q(path_records__corpus=parent) | Q(memory_for_corpus=parent)
         documents = Document._base_manager.filter(filed).distinct()
     left = [documents]
+    naming: dict[Any, Any] = {}
     for label, lookups in _ABOUT_A_MATTER.items():
         model = apps.get_model(label)
         lookup = lookups.get(parent._meta.model_name or "", "")
@@ -366,7 +368,12 @@ def hand_down(parent: Model) -> None:
         rows = model._base_manager.filter(**{lookup: parent})
         if rows.exists():
             left.append(rows)
-            _name_alike(walls, type(parent), model)
+            for wall in walls:
+                if names := _named_alike(wall, type(parent), model):
+                    if wall.pk not in naming:
+                        naming[wall.pk] = _wall_to_name_more(wall, parent)
+                    naming[wall.pk].permissions.add(*names)
+                    naming[wall.pk].protect(rows)
     if isinstance(parent, Document):
         for label, (corpus, runs_on) in _RUNS.items():
             alone = {f"{corpus}__isnull": True, runs_on: parent}
@@ -375,8 +382,34 @@ def hand_down(parent: Model) -> None:
         wall.protect(*left)
 
 
-def _name_alike(walls: list[Any], parent: type[Model], child: type[Model]) -> None:
-    """Let ``walls`` go on taking from ``child`` what its rule asked of ``parent``.
+def _wall_to_name_more(wall: Any, parent: Model) -> Any:
+    """``wall`` if ``parent`` is all that it protects, or else a copy of it.
+
+    It may protect other matters, and must not take more from those.
+    """
+    from walls.ctypes import get_content_type
+    from walls.models import Wall
+
+    this = {"content_type": get_content_type(parent), "object_pk": str(parent.pk)}
+    if not wall.protected_objects.exclude(**this).exists():
+        return wall
+    copy = Wall.objects.create(
+        name=f"{wall.name[:200]} ({parent._meta.verbose_name} {parent.pk})",
+        kind=wall.kind,
+        reason=wall.reason,
+        reference=wall.reference,
+        is_active=wall.is_active,
+        starts_at=wall.starts_at,
+        expires_at=wall.expires_at,
+        created_by=wall.created_by,
+    )
+    parties = wall.parties.select_related("user", "group")
+    copy.add_parties(*(party.user or party.group for party in parties))
+    return copy
+
+
+def _named_alike(wall: Any, parent: type[Model], child: type[Model]) -> Any:
+    """What ``wall`` has to name besides to go on taking from ``child`` what it took.
 
     A wall that is limited to ``read_corpus`` hid the conversations about the corpus,
     because reading one takes that. Now it has to name ``read_conversation``.
@@ -390,16 +423,14 @@ def _name_alike(walls: list[Any], parent: type[Model], child: type[Model]) -> No
         )
         for action in asked
     }
+    named = wall.permissions.filter(
+        content_type=get_content_type(parent), codename__in=alike
+    )
+    names = [alike[codename] for codename in named.values_list("codename", flat=True)]
     own = Permission.objects.filter(content_type=get_content_type(child))
-    for wall in walls:
-        named = wall.permissions.filter(
-            content_type=get_content_type(parent), codename__in=alike
-        )
-        names = [
-            alike[codename] for codename in named.values_list("codename", flat=True)
-        ]
-        if names:
-            wall.permissions.add(*own.filter(codename__in=names))
+    return list(
+        own.filter(codename__in=names).exclude(pk__in=wall.permissions.values("pk"))
+    )
 
 
 def _walls_around(rows: Iterable[Model]) -> list[Any]:

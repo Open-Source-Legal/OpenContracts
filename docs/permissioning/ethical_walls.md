@@ -72,7 +72,9 @@ for good hands its walls down in the same way, to the conversations about it and
 without a corpus. That happens whichever way they are deleted, also while enforcement is
 off, and is in the audit trail. If the wall was limited to a permission such as
 `corpuses.read_corpus`, it is given the same one for what is left, such as
-`conversations.read_conversation`.
+`conversations.read_conversation`. If it also protects something else, that goes on a copy
+of the wall instead, named after the corpus, so that it takes nothing more from the rest.
+Lift both to open what is left.
 
 A research report that quotes the corpus is different. It is closed for good if walls are
 enforced when the corpus is deleted, and not if they are only switched on later.

@@ -193,6 +193,45 @@ class WallsAfterDeletionTests(SurvivorCase):
                 self.assertEqual(self.what_i_may(), before)
                 transaction.set_rollback(True)
 
+    def test_a_wall_takes_nothing_more_from_the_other_matters_behind_it(self):
+        """What it has to name for one goes on a wall of its own."""
+        other = Document.objects.create(title="Other", creator=self.owner)
+        set_permissions_for_obj_to_user(self.conflicted, other, [P.READ])
+        about_other = Conversation.objects.create(
+            title="About it", chat_with_document=other, creator=self.conflicted
+        )
+        wall = barriers.screen(
+            "Screen",
+            parties=[self.conflicted],
+            objects=[self.matter, other],
+            permissions=["corpuses.read_corpus", "documents.update_document"],
+            reference="M-1",
+        )
+        self.assertTrue(self.sees(self.conflicted, about_other))
+        before = self.what_i_may()
+        named = set(wall.permissions.values_list("codename", flat=True))
+        self.delete_the_matter()
+        self.assertEqual(self.what_i_may(), before)
+        self.assertTrue(self.sees(self.conflicted, about_other))
+        self.assertEqual(
+            set(wall.permissions.values_list("codename", flat=True)), named
+        )
+        copy = Wall.objects.exclude(pk=wall.pk).get()
+        self.assertEqual((copy.kind, copy.reference), (wall.kind, "M-1"))
+        self.assertIn("Screen (corpus", copy.name)
+
+    def test_the_memory_of_a_corpus_is_deleted_alone(self):
+        """It belongs to the corpus without a path in it."""
+        memory = Document.objects.create(title="Memory", creator=self.owner)
+        Corpus.objects.filter(pk=self.matter.pk).update(memory_document=memory)
+        chat = Conversation.objects.create(
+            title="About it", chat_with_document=memory, creator=self.conflicted
+        )
+        barriers.screen("Acme", parties=[self.conflicted], objects=[self.matter])
+        self.assertFalse(self.sees(self.conflicted, chat))
+        memory.delete()
+        self.assertFalse(self.sees(self.conflicted, chat))
+
     def what_i_may(self) -> dict[str, list[P]]:
         found = {}
         for name, row in self.mine.items():
