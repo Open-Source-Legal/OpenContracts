@@ -33,6 +33,7 @@ from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
+from opencontractserver.shared.services.authorization.discussions import reaches
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import JobStatus
 
@@ -555,6 +556,11 @@ def create_moderation_notification(
 
     # Don't notify if moderator is acting on their own content
     if recipient == action.moderator:
+        return
+
+    # The reason can tell what goes on in a matter that they have lost since.
+    thread = action.message.conversation if action.message else action.conversation
+    if thread is not None and not reaches(recipient, thread):
         return
 
     try:

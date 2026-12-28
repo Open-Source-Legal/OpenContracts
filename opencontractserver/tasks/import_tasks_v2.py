@@ -59,6 +59,7 @@ from opencontractserver.documents.models import (
     PendingDocumentAnnotations,
 )
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.types.dicts import (
     CorpusFolderExport,
     DocumentPathExport,
@@ -71,6 +72,7 @@ from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.celery_tasks import discards_archive
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 from opencontractserver.utils.import_v2 import (
+    Imported,
     import_agent_config,
     import_conversations,
     import_corpus_folders,
@@ -310,6 +312,7 @@ def import_corpus_v2_from_bytes(
     seed_corpus_id: int | None,
     reingest_and_remap: bool = False,
     adopt_settings: bool = False,
+    imported: Imported | None = None,
 ) -> int | None:
     """
     Run the V2 corpus import against an in-memory or file-like ZIP source.
@@ -329,6 +332,7 @@ def import_corpus_v2_from_bytes(
             creating a new one (used by fork to import into a shell).
         adopt_settings: Whether that corpus was made for this import, as the
             shell of a fork is. See :func:`_import_corpus`.
+        imported: Takes the IDs of what the import makes.
 
     Returns:
         Corpus ID on success, ``None`` on failure.
@@ -375,6 +379,7 @@ def import_corpus_v2_from_bytes(
                 version,
                 reingest_and_remap=reingest_and_remap,
                 adopt_settings=adopt_settings,
+                imported=imported,
             )
 
     except Exception:
@@ -554,6 +559,7 @@ def _import_document_with_annotations(
     reingest_and_remap: bool = False,
     import_run_id: uuid.UUID | None = None,
     identity_target_path: DocumentPath | None = None,
+    imported: Imported | None = None,
 ) -> tuple[Document | None, dict[str | int, int]]:
     """
     Import a single document into a corpus, handling:
@@ -579,6 +585,7 @@ def _import_document_with_annotations(
             to re-anchor. The export's structural layer is dropped.
         import_run_id: Run id stamped on the deferred row (reingest mode), used
             by the relationship fan-in to group the run's deferred work.
+        imported: Takes the IDs of the document in the corpus and of the standalone one.
 
     Returns:
         Tuple of (corpus_doc, annot_id_map) where corpus_doc is the
@@ -586,6 +593,8 @@ def _import_document_with_annotations(
         to new PKs. In reingest mode annotations are created asynchronously, so
         the returned map is always empty. Returns (None, {}) on failure.
     """
+    if imported is None:
+        imported = Imported()
     publisher_source = _read_publisher_source_payload(
         import_zip,
         doc_filename,
@@ -729,6 +738,7 @@ def _import_document_with_annotations(
                     incoming_meta=incoming_meta,
                 )
                 if status in {"created", "updated"}:
+                    imported.documents[doc_filename] = corpus_doc.pk
                     corpus_doc.pawls_parse_file = ContentFile(
                         json.dumps(
                             compact_pawls_pages(doc_data["pawls_file_content"])
@@ -788,6 +798,7 @@ def _import_document_with_annotations(
                     doc_filename=doc_filename,
                     user_obj=user_obj,
                 )
+                imported.standalone.append(doc_obj.pk)
                 _attach_publisher_original_file(doc_obj, publisher_source)
 
                 # Attach structural annotation set if present
@@ -799,6 +810,7 @@ def _import_document_with_annotations(
                 corpus_doc, _status, _doc_path = corpus_obj.add_document(
                     document=doc_obj, user=user_obj
                 )
+                imported.documents[doc_filename] = corpus_doc.pk
 
             # Import annotations onto the corpus copy using shared helper
             annot_id_map, _doc_labels_count = import_doc_annotations(
@@ -1173,6 +1185,7 @@ def _import_corpus(
     version: str = "1.0",
     reingest_and_remap: bool = False,
     adopt_settings: bool = False,
+    imported: Imported | None = None,
 ) -> int | None:
     """
     Unified import handler for both V1 and V2 formats.
@@ -1220,6 +1233,9 @@ def _import_corpus(
         corpus_obj, _, label_lookup, doc_label_lookup = _setup_corpus_and_labels(
             data_json, user_obj, seed_corpus_id, keep_settings
         )
+        if imported is None:
+            imported = Imported()
+        imported.labels.update({pk: label.pk for pk, label in label_lookup.items()})
         # The article is the front page of a corpus and the source of its
         # description. Both go by its title, so a second article could take over.
         take_article = not (keep_settings and _describes_itself(corpus_obj))
@@ -1312,7 +1328,7 @@ def _import_corpus(
             identity_target_path = _canonical_identity_target_path(
                 corpus=corpus_obj,
                 doc_data=cast("dict[str, Any]", doc_data),
-                targeted_import=seed_corpus_id is not None,
+                targeted_import=keep_settings,
             )
             if identity_target_path is not None and BaseService.require_permission(
                 identity_target_path.document, user_obj, PermissionTypes.UPDATE
@@ -1330,6 +1346,7 @@ def _import_corpus(
                 reingest_and_remap=reingest_and_remap,
                 import_run_id=import_run_id,
                 identity_target_path=identity_target_path,
+                imported=imported,
             )
 
             if corpus_doc:
@@ -1338,13 +1355,26 @@ def _import_corpus(
                     preserve_path_doc_ids.add(corpus_doc.pk)
                 all_annot_id_maps.update(annot_id_map)
                 # Build hash mapping for DocumentPath reconstruction
-                if corpus_doc.pdf_file_hash:
-                    doc_hash_to_corpus_doc[corpus_doc.pdf_file_hash] = corpus_doc
-                # Also map by filename (fallback when hash is unavailable).
-                # The export side uses the same filename as its fallback
-                # document_ref in package_document_paths().
+                # by the hash in the archive. The export of a PDF changes its bytes,
+                # so one that is parsed again has another hash now.
+                doc_hash = doc_data.get("pdf_file_hash", corpus_doc.pdf_file_hash)
+                if doc_hash:
+                    doc_hash_to_corpus_doc[doc_hash] = corpus_doc
+                # Also map by filename, for one without a hash of its own. See
+                # ``export_v2.py::document_refs``.
                 doc_hash_to_corpus_doc[doc_filename] = corpus_doc
                 doc_filename_to_corpus_doc[doc_filename] = corpus_doc
+
+        # Older archives name a document by its hash also if another one has the same.
+        # What is about it does not go to one that only may be the right one.
+        hashes = Counter(
+            doc_data.get("pdf_file_hash")
+            for doc_data in data_json["annotated_docs"].values()
+        )
+        doc_by_ref: dict[str, Document | None] = {
+            **doc_hash_to_corpus_doc,
+            **{each: None for each, number in hashes.items() if each and number > 1},
+        }
 
         # An authority pack adds columns to the metadata schema. Before the archive's
         # is in, they would pass for a schema of the corpus. A pack can also refuse
@@ -1355,7 +1385,7 @@ def _import_corpus(
                     cast("dict[str, Any] | None", data_json.get("metadata_schema")),
                     corpus_obj,
                     user_obj,
-                    doc_ref_to_doc=doc_hash_to_corpus_doc,
+                    doc_ref_to_doc=doc_by_ref,
                 )
             _reconcile_imported_authority_metadata(
                 corpus=corpus_obj,
@@ -1487,7 +1517,8 @@ def _import_corpus(
                     votes,
                     corpus_obj,
                     user_obj,
-                    doc_hash_to_doc=doc_hash_to_corpus_doc,
+                    doc_hash_to_doc=doc_by_ref,
+                    imported=imported,
                 )
 
             # Refresh description cache deterministically.
@@ -1507,6 +1538,13 @@ def _import_corpus(
             # is harmless (idempotent update).
             if take_article:
                 refresh_description_cache_for_corpus(corpus_obj.id)
+
+        if adopt_settings:
+            # Nobody asked for a second copy of each document, for a fork or for an
+            # archive that becomes a corpus. It would be in the library of whoever did
+            # this, out of reach of the walls around the corpus.
+            mine = owned_rows(Document.objects.all(), user_obj)
+            mine.filter(pk__in=imported.standalone).delete()
 
         if take_article:
             _describe(corpus_obj, data_json["corpus"].get("description"))

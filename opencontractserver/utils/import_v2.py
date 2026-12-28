@@ -18,6 +18,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -52,6 +54,23 @@ from opencontractserver.utils.compact_pawls import compact_pawls_pages
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.DEBUG)
+
+
+@dataclass
+class Imported:
+    """What an import made, by the names that the archive has for the originals.
+
+    It is filled along the way. So it also has what stays although a later step failed,
+    and nothing that people put into the corpus in the meantime.
+    """
+
+    # The name of a file in the archive, and the ID of the document in the corpus.
+    documents: dict[str, int] = field(default_factory=dict)
+    # The others by the ID that the original had.
+    conversations: dict[str, int] = field(default_factory=dict)
+    labels: dict[str, int] = field(default_factory=dict)
+    # IDs of the standalone documents that the ones in the corpus were copied from.
+    standalone: list[int] = field(default_factory=list)
 
 
 def import_structural_annotation_set(
@@ -488,7 +507,7 @@ def import_metadata_schema(
     metadata_schema: dict | None,
     corpus: Corpus,
     user_obj: UserModel,
-    doc_ref_to_doc: dict[str, Document] | None = None,
+    doc_ref_to_doc: Mapping[str, Document | None] | None = None,
 ) -> dict[str, int]:
     """
     Import a corpus's manual metadata schema (Fieldset + manual Columns + Datacells).
@@ -644,7 +663,8 @@ def import_conversations(
     votes_data: list,
     corpus: Corpus,
     user_obj: UserModel,
-    doc_hash_to_doc: dict | None = None,
+    doc_hash_to_doc: Mapping[str, Document | None] | None = None,
+    imported: Imported | None = None,
 ) -> None:
     """
     Import conversations, messages, and votes.
@@ -661,8 +681,10 @@ def import_conversations(
         votes_data: List of vote dicts
         corpus: Target Corpus instance
         user_obj: User performing import
-        doc_hash_to_doc: Optional mapping of document hash strings to imported
-            Document instances, used to re-link document-level conversations.
+        doc_hash_to_doc: Optional mapping of document hashes and file names to
+            imported Document instances, used to re-link document-level
+            conversations. ``None`` stands for several documents.
+        imported: Takes the IDs of the conversations.
     """
     from opencontractserver.conversations.models import (
         ChatMessage,
@@ -682,8 +704,21 @@ def import_conversations(
             )
             chat_with_document = None
             doc_hash = conv_data.get("chat_with_document_hash")
-            if doc_hash_to_doc and doc_hash:
-                chat_with_document = doc_hash_to_doc.get(doc_hash)
+            doc_by_ref = doc_hash_to_doc or {}
+            if doc_hash:
+                chat_with_document = doc_by_ref.get(doc_hash)
+            is_public = conv_data.get("is_public", False)
+            if doc_hash and doc_hash not in doc_by_ref:
+                # Without its document, more people could read it than before.
+                logger.warning("Skipped a conversation: its document is not here")
+                continue
+            old_id = conv_data.get("chat_with_document_id")
+            if chat_with_document is None and (old_id or doc_hash):
+                # Older archives do not name a document that has no hash, or give it a
+                # name that fits several.
+                chat_with_document = doc_by_ref.get(f"document_{old_id}.placeholder")
+                if chat_with_document is None:  # So nobody but the importer reads it.
+                    chat_with_corpus, is_public = None, False
 
             conv = Conversation.objects.create(
                 chat_with_corpus=chat_with_corpus,
@@ -691,7 +726,7 @@ def import_conversations(
                 title=conv_data.get("title", ""),
                 description=conv_data.get("description", ""),
                 conversation_type=conv_data.get("conversation_type", "chat"),
-                is_public=conv_data.get("is_public", False),
+                is_public=is_public,
                 is_locked=conv_data.get("is_locked", False),
                 is_pinned=conv_data.get("is_pinned", False),
                 creator=user_obj,
@@ -712,6 +747,8 @@ def import_conversations(
                 Conversation.all_objects.filter(pk=conv.pk).update(**timestamp_updates)
 
             conv_map[conv_data["id"]] = conv
+            if imported is not None:
+                imported.conversations[conv_data["id"]] = conv.pk
             logger.info(f"Created conversation: {conv.title}")
 
         # Build message ID mapping — two passes:

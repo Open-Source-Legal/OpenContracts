@@ -373,6 +373,14 @@ class Conversation(BaseOCModel, HasEmbeddingMixin):
     objects = ConversationManager()  # type: ignore[misc]  # Default manager with vector search support
     all_objects = models.Manager()  # Access all objects including soft-deleted
 
+    closed_to_creator = django.db.models.BooleanField(
+        default=False,
+        help_text=(
+            "The corpus or document that this thread was about was closed to its "
+            "creator when it was deleted, so the thread stays closed to them."
+        ),
+    )
+
     class Meta:
         constraints = [
             # For CHAT type: enforce mutual exclusivity (at least one must be NULL)

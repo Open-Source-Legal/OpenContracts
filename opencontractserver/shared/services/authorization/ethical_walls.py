@@ -21,7 +21,8 @@ See ``docs/permissioning/ethical_walls.md``.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from django.apps import apps
@@ -29,7 +30,7 @@ from django.contrib.auth.models import Permission
 from django.db.models import SET_NULL, Model, Q, QuerySet
 from walls import barriers
 from walls.ctypes import get_content_type
-from walls.models import Wall
+from walls.models import Wall, WallObject
 
 from opencontractserver.annotations.models import LabelSet
 from opencontractserver.constants.permissioning import MAX_WALLED_IDS
@@ -426,3 +427,23 @@ def pass_on_walls(sources: Iterable[Model], target: Model) -> None:
     """Put the walls around ``sources`` around ``target``, which takes their place."""
     for wall in _walls_around(sources):
         wall.protect(target)
+
+
+def copy_walls(model: type[Model], copies: Mapping[Any, Any]) -> None:
+    """Put the walls around rows of ``model`` around their copies as well.
+
+    ``copies`` has the ID of each copy by that of its original, which may be deleted by
+    now. A wall that forbids no reading, such as a legal hold, stays where it is: what has
+    to be kept is the original.
+    """
+    by_key = {str(original): copy for original, copy in copies.items()}
+    behind: defaultdict[Any, set[Any]] = defaultdict(set)
+    for each in WallObject.objects.filter(
+        content_type=get_content_type(model), object_pk__in=by_key
+    ).select_related("wall"):
+        behind[each.wall].add(by_key[each.object_pk])
+    for wall, pks in behind.items():
+        named = wall.permissions.values_list("codename", flat=True)
+        # One around a corpus can name READ of what is in it, such as its documents.
+        if not named or any(name.startswith(f"{VERBS[P.READ]}_") for name in named):
+            wall.protect(model._base_manager.filter(pk__in=pks))

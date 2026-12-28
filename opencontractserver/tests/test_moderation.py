@@ -23,6 +23,8 @@ from opencontractserver.conversations.models import (
     ModeratorPermissionChoices,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.types.enums import PermissionTypes
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
 User = get_user_model()
 
@@ -1388,6 +1390,11 @@ class ResolveModerationActionAuthGateTest(TestCase):
 
         self.client = Client(schema)
 
+    def _let_read(self, matter) -> None:
+        set_permissions_for_obj_to_user(
+            self.thread_creator, matter, [PermissionTypes.READ]
+        )
+
     def _query(self, action_pk: int, user) -> dict:
         from opencontractserver.utils.ids import to_global_id
 
@@ -1429,7 +1436,10 @@ class ResolveModerationActionAuthGateTest(TestCase):
         self._assert_visible(self.corpus_action.pk, self.corpus_moderator)
 
     def test_thread_creator_sees_corpus_action(self):
-        # Conversation creator gets moderation rights independent of corpus.
+        # Only while they can read it: having started the thread does not keep
+        # the corpus open.
+        self._assert_hidden(self.corpus_action.pk, self.thread_creator)
+        self._let_read(self.corpus)
         self._assert_visible(self.corpus_action.pk, self.thread_creator)
 
     def test_unrelated_user_cannot_see_corpus_action(self):
@@ -1444,6 +1454,8 @@ class ResolveModerationActionAuthGateTest(TestCase):
         self._assert_visible(self.doc_only_action.pk, self.doc_owner)
 
     def test_thread_creator_sees_doc_only_action(self):
+        self._assert_hidden(self.doc_only_action.pk, self.thread_creator)
+        self._let_read(self.document)
         self._assert_visible(self.doc_only_action.pk, self.thread_creator)
 
     def test_superuser_sees_doc_only_action(self):

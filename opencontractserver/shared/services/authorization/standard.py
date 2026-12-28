@@ -142,6 +142,11 @@ def readable(model, user, *, include_groups=True):
     return authorized(model, user, P.READ, include_groups=include_groups)
 
 
+def readable_but_for_walls(model, user):
+    """For what outlives a deleted row. The walls around that row are handed down."""
+    return _own_rights(model, user, P.READ, True)
+
+
 def authorized_rows(model, user, action, *, include_groups=True):
     """Rows of ``model`` that allow ``action``, in no order. Usually a subquery."""
     allowed = authorized(model, user, action, include_groups=include_groups)

@@ -52,6 +52,8 @@ from opencontractserver.types.enums import AnnotationFilterMode
 from opencontractserver.users.services.exports import UserExportService
 from opencontractserver.utils.etl import build_document_export, build_label_lookups
 from opencontractserver.utils.export_v2 import (
+    Exported,
+    document_refs,
     package_action_trail,
     package_agent_config,
     package_conversations,
@@ -190,6 +192,7 @@ def build_corpus_v2_zip(
     action_trail_limit: int = 1000,
     analysis_pk_list: list[int] | None = None,
     annotation_filter_mode: AnnotationFilterMode = AnnotationFilterMode.CORPUS_LABELSET_ONLY,
+    exported: Exported | None = None,
 ) -> IO[bytes]:
     """
     Build a V2 corpus export ZIP and return its bytes via a spooled buffer.
@@ -214,6 +217,7 @@ def build_corpus_v2_zip(
         include_conversations, include_action_trail, action_trail_limit,
         analysis_pk_list, annotation_filter_mode: same semantics as
             ``package_corpus_export_v2``.
+        exported: Takes the IDs of what is in the archive.
 
     Returns:
         A seekable binary file-like buffer positioned at offset 0, ready
@@ -223,6 +227,9 @@ def build_corpus_v2_zip(
         RuntimeError: if corpus or label set packaging fails.
     """
     corpus = BaseService.filter_visible(Corpus, user_for_visibility).get(pk=corpus_pk)
+    if exported is None:
+        exported = Exported()
+    exported.label_set = corpus.label_set_id
 
     # Build label lookups (V1 compatibility)
     label_lookups = build_label_lookups(
@@ -237,7 +244,6 @@ def build_corpus_v2_zip(
         "document"
     )
 
-    document_ids = [dp.document_id for dp in active_doc_paths]
     documents = [dp.document for dp in active_doc_paths]
 
     # Read the spool threshold at call time so ``@override_settings`` in
@@ -273,6 +279,9 @@ def build_corpus_v2_zip(
         if not doc_filename or not doc_export_data:
             logger.warning("Skipping document %s - export failed", doc.id)
             continue
+        while doc_filename in annotated_docs:
+            # Copies of one document share its file, and its name.
+            doc_filename = f"{doc.pk}_{doc_filename}"
 
         if doc.structural_annotation_set:
             doc_export_data["structural_set_hash"] = (
@@ -303,6 +312,9 @@ def build_corpus_v2_zip(
             publisher_source_sidecars[source_member] = source_bytes
 
         annotated_docs[doc_filename] = doc_export_data
+        exported.documents[doc.pk] = doc_filename
+
+    refs = document_refs(documents, exported.documents)
 
     source_document_collisions = set(publisher_source_sidecars).intersection(
         annotated_docs
@@ -348,7 +360,9 @@ def build_corpus_v2_zip(
     folders_export = package_corpus_folders(corpus)
 
     # ===== PART 5: DocumentPath trees + ingestion sources =====
-    document_paths_export = package_document_paths(corpus, user=user_for_visibility)
+    document_paths_export = package_document_paths(
+        corpus, user=user_for_visibility, refs=refs
+    )
     ingestion_sources_export = package_ingestion_sources(
         corpus, user=user_for_visibility
     )
@@ -381,7 +395,9 @@ def build_corpus_v2_zip(
     # top-level fields: the Readme.CAML Document rides in ``annotated_docs``
     # like every other Document, and revisions are version-tree siblings —
     # see spec §4.8 of the Canonical-CAML refactor.
-    metadata_schema_export = package_metadata_schema(corpus, user=user_for_visibility)
+    metadata_schema_export = package_metadata_schema(
+        corpus, user=user_for_visibility, refs=refs
+    )
 
     # ===== PART 10: Conversations (optional) =====
     conversations_export: list[ConversationExport] = []
@@ -392,8 +408,9 @@ def build_corpus_v2_zip(
         logger.info("Including conversations in export")
         conversations_export, messages_export, votes_export = package_conversations(
             corpus,
-            document_ids=document_ids,
+            document_ids=list(refs),
             user=user_for_visibility,
+            refs=refs,
         )
 
     # ===== PART 11: Action trail (optional) =====

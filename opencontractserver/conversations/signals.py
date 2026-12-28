@@ -2,10 +2,11 @@
 Signal handlers for the conversations app.
 
 Handles automatic updates of denormalized vote counts and user reputation
-when votes are created, updated, or deleted.
+when votes are created, updated, or deleted. Keeps threads closed to creators who had
+lost the corpus or document when it is deleted.
 """
 
-from django.db.models.signals import post_delete, post_save
+from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
 from opencontractserver.conversations.models import (
@@ -13,6 +14,14 @@ from opencontractserver.conversations.models import (
     UserReputation,
     VoteType,
 )
+
+
+@receiver(pre_delete, sender="corpuses.Corpus")
+@receiver(pre_delete, sender="documents.Document")
+def keep_threads_closed(sender, instance, **kwargs):
+    from opencontractserver.conversations.services import ConversationService
+
+    ConversationService.keep_closed(instance)
 
 
 @receiver(post_save, sender=MessageVote)

@@ -31,7 +31,10 @@ from django.utils import timezone
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
-from opencontractserver.shared.services.authorization.ethical_walls import walled
+from opencontractserver.shared.services.authorization.ethical_walls import (
+    copy_walls,
+    walled,
+)
 from opencontractserver.shared.services.authorization.roles import authored, is_creator
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
@@ -515,7 +518,8 @@ class CorpusService(BaseService):
 
         The fork takes over the source's settings, not its standing: it starts
         private, with no votes, no lock, and none of the rows that belong to
-        the source alone. Its owner publishes it like any other corpus.
+        the source alone. Its owner publishes it like any other corpus. The people
+        whom an ethical wall keeps from the source are kept from the fork.
         Callers MUST have already gated READ on ``source``.
         """
         from opencontractserver.agents.models import AgentConfiguration
@@ -545,8 +549,11 @@ class CorpusService(BaseService):
             fork.preferred_embedder = preferred_embedder
         # Shown as loading until ``fork_corpus`` has copied the contents.
         fork.backend_lock = True
-        fork.save()
-        set_permissions_for_obj_to_user(user, fork, [PermissionTypes.CRUD])
+        with transaction.atomic():
+            fork.save()
+            # Nobody gets around a wall by reading a copy.
+            copy_walls(Corpus, {source.pk: fork.pk})
+            set_permissions_for_obj_to_user(user, fork, [PermissionTypes.CRUD])
         return fork
 
     @classmethod

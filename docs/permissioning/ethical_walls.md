@@ -79,6 +79,14 @@ Lift both to open what is left.
 A research report that quotes the corpus is different. It is closed for good if walls are
 enforced when the corpus is deleted, and not if they are only switched on later.
 
+**A fork** is behind the walls of its source (`CorpusService.create_fork`), and so are the
+copies of documents, conversations, labels and the label set that have a wall of their own
+(`ethical_walls.py::copy_walls`). It is the same wall, so lifting it opens both. A wall
+that forbids no reading, such as a legal hold, stays with the source: whoever works on the
+copy may change it, and what has to be kept is the original. Taking the source off the wall
+leaves the fork on it, and a wall that goes up around the source later does not reach the
+fork.
+
 A wall can also go around a **single document**. It goes around the versions that replace
 this one as well (`documents/versioning.py::add_version`), but not around earlier ones,
 which stay in the history. Protect those too if they matter. The corpus stays readable;
@@ -180,8 +188,10 @@ condition. The expected behaviour of each surface is in
 - **Votes.** They say nothing about its content.
 - **Feedback on a structural annotation.** Only superusers can leave it, and the
   annotation can be shared by copies of a file in several matters.
-- **Copies made before the wall went up.** Exports, downloaded files,
+- **Copies made before the wall went up.** Forks, exports, downloaded files,
   notifications already sent, and anything a user saved elsewhere.
+- **A document that someone adds to another corpus.** That makes a copy without the wall,
+  neither its own nor that of the corpus it comes from.
 - **The `myPermissions` field** reports stored grants. A walled object is not
   returned in the first place, so this only matters to code that fetches an
   object some other way.

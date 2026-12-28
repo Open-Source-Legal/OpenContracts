@@ -313,8 +313,15 @@ runs](../architecture/llms/README.md#unattended-runs).
 | | Chat | Thread |
 | --- | --- | --- |
 | For | one person and an agent | everyone who works on the matter |
-| Read | creator, grants; the public flag opens it to everyone signed in | also whoever can read the corpus **and** the document itself, as far as it is about them |
+| Read | creator, grants; the public flag opens it to everyone signed in | whoever can read the corpus **and** the document itself, as far as it is about them, and whoever it was shared with |
 | Write in it | whoever is signed in and can read it, unless it is locked | the same |
+
+A thread belongs to the matter and not to whoever started it. If they lose the corpus or
+the document, they lose the thread as well, with what others go on writing in it. They can
+still read their own messages. The grant that comes with starting a thread does not count
+then, but a grant to one of their groups does, for reading. If the corpus is deleted
+later, the thread stays closed to them (`Conversation.closed_to_creator`), and stays open
+to a creator who had access until then.
 
 Sharing a chat therefore lets people write in it. `discussions.py::postable` is that rule.
 GraphQL and MCP write through `ConversationService.post_message` and `edit_message`, which
@@ -329,12 +336,13 @@ Editing a message takes READ on the conversation, and CRUD on the message or own
 conversation or, for a thread, its corpus or document. Moderators cannot edit messages, and
 nobody edits the answer of an agent.
 
-**Moderating a thread** is for superusers, its creator, the owner of its corpus or
-document, and a `CorpusModerator` with the power for that action (`lock_threads`,
+**Moderating a thread** is for superusers, its creator while what it is about is open to
+them, the owner of its corpus or document, and a `CorpusModerator` with the power for that action (`lock_threads`,
 `pin_threads`, `delete_threads`, `delete_messages`). UPDATE on the corpus is not enough.
 Moderating is not a way to read: a moderator without READ gets the outcome only.
 Whoever deletes someone else's thread or message leaves a `ModerationAction`, whichever
-mutation or tool they use, and its author is notified. An author who takes back their own
+mutation or tool they use, and its author is notified, if they can still read the thread.
+An author who takes back their own
 with `deleteConversation` or `deleteMessage` leaves none (`ConversationService.delete`).
 Undoing an action takes the power to do the opposite, and it must be the latest of its kind
 on that thread or message (`ConversationService.roll_back`). Having started the thread is

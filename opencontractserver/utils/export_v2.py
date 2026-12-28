@@ -20,6 +20,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import cast
 
 from django.db.models import Q
@@ -27,7 +30,7 @@ from django.db.models import Q
 from opencontractserver.annotations.compact_json import compact_annotation_json
 from opencontractserver.annotations.models import Relationship
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import IngestionSource
+from opencontractserver.documents.models import Document, IngestionSource
 from opencontractserver.extracts.models import Datacell
 from opencontractserver.shared.services.authorization.annotations import export_rows
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
@@ -238,7 +241,55 @@ def _export_paths(corpus, user):
     )
 
 
-def package_document_paths(corpus: Corpus, *, user) -> list[DocumentPathExport]:
+@dataclass
+class Exported:
+    """IDs of the originals in an archive, where that itself does not have them."""
+
+    # Each with the name of its file in the archive, which no other one has.
+    documents: dict[int, str] = field(default_factory=dict)
+    # Also if whoever exports cannot read it, and the archive only has its labels.
+    label_set: int | None = None
+
+
+def document_refs(
+    documents: Iterable[Document], names: Mapping[int, str]
+) -> dict[int, str]:
+    """How an archive names each of its documents, by their IDs.
+
+    ``names`` has the names of their files in the archive, which are unique. The hash is
+    stable across systems, but two of ``documents`` can have the same.
+    """
+    documents = list(documents)
+    hashes = Counter(document.pdf_file_hash for document in documents)
+    return {
+        document.pk: (
+            document.pdf_file_hash
+            if document.pdf_file_hash and hashes[document.pdf_file_hash] == 1
+            else names[document.pk]
+        )
+        for document in documents
+        if document.pk in names
+    }
+
+
+def document_ref(document: Document, refs: Mapping[int, str] | None = None) -> str:
+    """How an archive names a document. The import side keeps all of these forms.
+
+    One that is in the archive has the name that ``document_refs`` gave it. Any other one,
+    such as an earlier version, has its hash or the name that its file would have.
+    """
+    if refs and document.pk in refs:
+        return refs[document.pk]
+    if document.pdf_file_hash:
+        return document.pdf_file_hash
+    if document.pdf_file and document.pdf_file.name:
+        return os.path.basename(document.pdf_file.name)
+    return f"document_{document.pk}.placeholder"
+
+
+def package_document_paths(
+    corpus: Corpus, *, user, refs: Mapping[int, str] | None = None
+) -> list[DocumentPathExport]:
     """
     Package DocumentPath version trees for export.
 
@@ -247,6 +298,8 @@ def package_document_paths(corpus: Corpus, *, user) -> list[DocumentPathExport]:
 
     Args:
         corpus: Corpus instance
+        refs: The documents in the archive, see ``document_refs``. A live path of any
+            other one is left out.
 
     Returns:
         List of DocumentPathExport dicts
@@ -268,6 +321,9 @@ def package_document_paths(corpus: Corpus, *, user) -> list[DocumentPathExport]:
             ).values_list("pk", "name")
         )
         for doc_path in all_paths:
+            live = doc_path.is_current and not doc_path.is_deleted
+            if refs is not None and live and doc_path.document_id not in refs:
+                continue
             # Get folder path if assigned
             folder_path = None
             if doc_path.folder:
@@ -276,23 +332,8 @@ def package_document_paths(corpus: Corpus, *, user) -> list[DocumentPathExport]:
             # Get parent version number
             parent_version_number = versions.get(doc_path.parent_id)
 
-            # Use document hash as primary reference (stable across systems).
-            # Fall back to the filename (basename of pdf_file), which matches
-            # the key used in annotated_docs and is available on both the
-            # export and import sides.
-            document_ref: str
-            if doc_path.document.pdf_file_hash:
-                document_ref = doc_path.document.pdf_file_hash
-            elif doc_path.document.pdf_file and doc_path.document.pdf_file.name:
-                document_ref = os.path.basename(doc_path.document.pdf_file.name)
-            else:
-                # Mirror ``build_document_export``'s synthesized filename
-                # so the import-side map (keyed by hash OR zip filename)
-                # finds this entry on the way back.
-                document_ref = f"document_{doc_path.document.id}.placeholder"
-
             entry: DocumentPathExport = {
-                "document_ref": document_ref,
+                "document_ref": document_ref(doc_path.document, refs),
                 "folder_path": folder_path,
                 "path": doc_path.path,
                 "version_number": doc_path.version_number,
@@ -407,6 +448,7 @@ def package_conversations(
     document_ids: list[int] | None = None,
     *,
     user,
+    refs: Mapping[int, str] | None = None,
 ) -> tuple[list, list, list]:
     """
     Package conversations, messages, and votes for export (optional).
@@ -419,6 +461,7 @@ def package_conversations(
         document_ids: List of document IDs in the corpus (for doc-level
             conversations). If None, will be computed from active DocumentPaths.
         user: The exporting user.
+        refs: How the archive names its documents, see ``document_refs``.
 
     Returns:
         Tuple of (conversations, messages, message_votes)
@@ -472,11 +515,10 @@ def package_conversations(
                         if conv.chat_with_document_id
                         else None
                     ),
-                    # Document hash for cross-system re-linking
+                    # For cross-system re-linking. A document can have no hash.
                     "chat_with_document_hash": (
-                        conv.chat_with_document.pdf_file_hash
+                        document_ref(conv.chat_with_document, refs)
                         if conv.chat_with_document
-                        and conv.chat_with_document.pdf_file_hash
                         else None
                     ),
                     # Reference to corpus (always present for corpus-level)
@@ -529,7 +571,9 @@ def package_conversations(
     return conversations_export, messages_export, votes_export
 
 
-def package_metadata_schema(corpus: Corpus, *, user) -> MetadataSchemaExport | None:
+def package_metadata_schema(
+    corpus: Corpus, *, user, refs: Mapping[int, str] | None = None
+) -> MetadataSchemaExport | None:
     """
     Package a corpus's manual-metadata schema for export.
 
@@ -540,10 +584,9 @@ def package_metadata_schema(corpus: Corpus, *, user) -> MetadataSchemaExport | N
     columns, and every user-entered datacell (``extract__isnull=True``)
     for those columns on the active documents that ``user`` can read.
 
-    Document references in the datacells match the ``document_ref`` field
-    on :func:`package_document_paths` (document hash when available,
-    otherwise zip filename) so the importer can re-link via the same
-    lookup map.
+    The datacells name their documents like :func:`package_document_paths`, so the
+    importer can re-link via the same lookup map. ``refs`` has those in the archive,
+    see :func:`document_refs`. Values of any other one are left out.
     """
     fieldset = getattr(corpus, "metadata_schema", None)
     if not fieldset:
@@ -578,22 +621,12 @@ def package_metadata_schema(corpus: Corpus, *, user) -> MetadataSchemaExport | N
         for c in columns_qs
     ]
 
-    # Build doc_id -> document_ref the same way package_document_paths does
-    # so importers can use one lookup map for both.
     active_doc_paths = readable_paths(user, corpus.pk).select_related("document")
-
-    doc_ref_by_id: dict[int, str] = {}
-    for dp in active_doc_paths:
-        doc = dp.document
-        if doc.pdf_file_hash:
-            doc_ref_by_id[doc.id] = doc.pdf_file_hash
-        elif doc.pdf_file and doc.pdf_file.name:
-            doc_ref_by_id[doc.id] = os.path.basename(doc.pdf_file.name)
-        else:
-            # Mirror build_document_export's synthesized filename for
-            # docs without files so the import-side doc_hash_to_corpus_doc
-            # lookup (keyed by hash OR filename) finds us.
-            doc_ref_by_id[doc.id] = f"document_{doc.id}.placeholder"
+    if refs is not None:
+        active_doc_paths = active_doc_paths.filter(document_id__in=refs)
+    doc_ref_by_id = {
+        path.document_id: document_ref(path.document, refs) for path in active_doc_paths
+    }
 
     column_ids = [c.pk for c in columns_qs]
     datacells_qs = Datacell.objects.filter(

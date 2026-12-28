@@ -87,6 +87,8 @@ def _listed_or(change):
 
 # READ is whatever the list shows. The row's own rights decide on the rest.
 _by_own_rights = _listed_or(can_access)
+# So do they on a conversation, but having started it counts less.
+_as_its_creator_or_shared = _listed_or(discussions.can_change)
 # The document and the corpus of the row decide on the rest.
 _by_both_parents = _listed_or(annotations.can_change_row)
 
@@ -285,12 +287,12 @@ POLICIES: dict[str, Policy] = {
         own_rights=True,
     ),
     "conversations.conversation": Policy(
-        "A chat is private to its creator and grants. A thread is also open to "
-        "whoever can read the corpus and the document it is about. The public flag "
-        "opens a chat only to people who are signed in. A deleted one is closed to "
-        "everyone.",
+        "A chat is private to its creator and grants. A thread is for whoever can read "
+        "the corpus and the document it is about, its creator included, and for those "
+        "it was shared with. The public flag opens a chat only to people who are signed "
+        "in. A deleted one is closed to everyone.",
         discussions.conversations,
-        _by_own_rights,
+        _as_its_creator_or_shared,
         parents=("chat_with_corpus", "chat_with_document"),
         own_rights=True,
     ),
@@ -611,7 +613,7 @@ def load_for_checks(rows, user, actions):
         look_up_walls(user, rows, actions)
     if user.is_authenticated and takes_grants(model):
         load_grants(rows, user)
-    if policy.can in (can_access, _by_own_rights):
+    if policy.can in (can_access, _by_own_rights, _as_its_creator_or_shared):
         return
     inherits = policy.can is _by_both_parents
     for field in policy.parents:
