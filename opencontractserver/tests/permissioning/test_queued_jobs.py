@@ -87,6 +87,8 @@ class QueuedJobCase(RunCase):
 
     def setUp(self):
         super().setUp()
+        # A migration makes an analyzer of every task, also of the ones above.
+        Analyzer.objects.filter(task_name__startswith=f"{__name__}.").delete()
         self.editor = User.objects.create_user(username="editor")
         self.allow(P.READ, P.UPDATE)
         set_permissions_for_obj_to_user(self.editor, self.document, [P.READ])
