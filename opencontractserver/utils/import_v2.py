@@ -721,9 +721,10 @@ def import_conversations(
                 continue
             old_id = conv_data.get("chat_with_document_id")
             if chat_with_document is None and (old_id or doc_hash):
-                # Older archives do not name a document that has no hash, or give it a
-                # name that fits several.
-                chat_with_document = doc_by_ref.get(f"document_{old_id}.placeholder")
+                if not doc_hash:  # Older archives do not name one that has none.
+                    chat_with_document = doc_by_ref.get(
+                        f"document_{old_id}.placeholder"
+                    )
                 if chat_with_document is None:  # So nobody but the importer reads it.
                     chat_with_corpus, is_public = None, False
 

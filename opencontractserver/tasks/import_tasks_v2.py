@@ -1379,7 +1379,8 @@ def _import_corpus(
                 doc_hash = doc_data.get("pdf_file_hash")
                 if "pdf_file_hash" not in doc_data:
                     doc_hash = corpus_doc.pdf_file_hash
-                    meant[doc_hash] += 1
+                    if doc_hash != doc_filename:  # It is counted already.
+                        meant[doc_hash] += 1
                 if doc_hash:
                     doc_hash_to_corpus_doc[doc_hash] = corpus_doc
                 # Also map by filename, for one without a hash of its own. See

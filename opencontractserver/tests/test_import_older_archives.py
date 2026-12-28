@@ -1,5 +1,6 @@
 """Archives that do not say for sure which document something is about."""
 
+import hashlib
 import io
 import json
 import zipfile
@@ -68,9 +69,17 @@ class OlderArchiveTests(TestCase):
             )
 
     def import_with(
-        self, edit: Callable[[dict[str, Any]], None], target: Corpus | None = None
+        self,
+        edit: Callable[[dict[str, Any]], None],
+        target: Corpus | None = None,
+        name_file: Callable[[str, bytes], str | None] = lambda title, content: None,
+        reingest: bool = False,
     ) -> Corpus:
-        """Import an archive of the corpus after ``edit`` has changed its data."""
+        """Import an archive of the corpus after ``edit`` has changed its data.
+
+        ``name_file`` can give the file of a document another name, by the title of the
+        document and what is in the file.
+        """
         changed = io.BytesIO()
         with (
             build_corpus_v2_zip(
@@ -79,16 +88,25 @@ class OlderArchiveTests(TestCase):
             zipfile.ZipFile(archive) as before,
             zipfile.ZipFile(changed, "w") as after,
         ):
-            for name in before.namelist():
-                content = before.read(name)
-                if name == "data.json":
-                    data = json.loads(content)
-                    edit(data)
-                    content = json.dumps(data).encode()
-                after.writestr(name, content)
+            data = json.loads(before.read("data.json"))
+            documents = data["annotated_docs"]
+            renamed = {
+                name: name_file(document["title"], before.read(name)) or name
+                for name, document in documents.items()
+            }
+            data["annotated_docs"] = {
+                renamed[name]: document for name, document in documents.items()
+            }
+            edit(data)
+            after.writestr("data.json", json.dumps(data))
+            for name in set(before.namelist()) - {"data.json"}:
+                after.writestr(renamed.get(name, name), before.read(name))
         changed.seek(0)
         pk = import_corpus_v2_from_bytes(
-            changed, self.user.pk, target.pk if target else None
+            changed,
+            self.user.pk,
+            target.pk if target else None,
+            reingest_and_remap=reingest,
         )
         return Corpus.objects.get(pk=pk)
 
@@ -171,6 +189,44 @@ class OlderArchiveTests(TestCase):
 
         corpus = self.import_with(drop_hashes)
         self.assertEqual(set(self.threads(corpus).values()), {(None, None, False)})
+
+    def test_a_file_with_the_number_of_a_document_that_is_missing(self):
+        """The thread names a hash that is not there, so the number proves nothing."""
+
+        def leave_out_the_lease(data):
+            documents = data["annotated_docs"]
+            (lease,) = (n for n in documents if documents[n]["title"] == "Lease")
+            del documents[lease]
+            for document in documents.values():
+                del document["pdf_file_hash"]
+
+        number = self.documents["Lease"].pk
+        corpus = self.import_with(
+            leave_out_the_lease,
+            name_file=lambda title, content: (
+                f"document_{number}.placeholder" if title == "Offer" else None
+            ),
+        )
+        self.assertEqual(self.threads(corpus)["About Lease"], (None, None, False))
+
+    def test_a_file_that_is_named_by_its_own_hash(self):
+        """It is one document by both names, also if the archive leaves out the hash."""
+
+        def leave_out_the_hash(data):
+            documents = data["annotated_docs"]
+            (name,) = (n for n in documents if documents[n]["title"] == "Lease")
+            self.give_hash(data, "Lease")
+            data.update(json.loads(json.dumps(data).replace("a" * 64, name)))
+            del data["annotated_docs"][name]["pdf_file_hash"]
+
+        corpus = self.import_with(
+            leave_out_the_hash,
+            name_file=lambda title, content: (
+                hashlib.sha256(content).hexdigest() if title == "Lease" else None
+            ),
+            reingest=True,  # Only then the import finds the hash out itself.
+        )
+        self.assert_unclear(corpus)
 
     def test_two_documents_with_the_same_hash(self):
         """Neither gets the thread, the value or the folder of the other one."""
