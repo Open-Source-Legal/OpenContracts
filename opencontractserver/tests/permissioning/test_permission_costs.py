@@ -19,6 +19,7 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.request_memo import answering, request_memo
 from opencontractserver.shared.services.authorization.standard import (
+    get_users_permissions_for_obj,
     is_locked_by_other,
     readable_rows,
 )
@@ -27,7 +28,6 @@ from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
-from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 
 class PermissionCostTests(TestCase):

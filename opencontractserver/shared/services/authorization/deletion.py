@@ -11,6 +11,9 @@ from django.apps import apps
 from django.db.models import CASCADE, Q
 from django.db.models.deletion import get_candidate_relations_to_delete
 
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Datacell, Extract
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -49,8 +52,6 @@ def cascade_of(label: str):
     name the document or the corpus that the child is about, with their models. A field
     that leads to the deleted row itself is left out: the right to delete it covers that.
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
 
     def matters(child, lookup):
         left_out = {lookup, *_POINTERS.get(child._meta.label, ())}
@@ -95,8 +96,6 @@ def column_reaches_beyond(user, column) -> bool:
 
     Theirs are those that they may delete one by one, or along with the extract.
     """
-    from opencontractserver.extracts.models import Datacell, Extract
-
     theirs = Q(pk__in=allowed(Datacell.objects.all(), user, P.DELETE)) | Q(
         extract__in=allowed(Extract.objects.all(), user, P.DELETE)
     )

@@ -18,8 +18,10 @@ from django.db import transaction
 from django.test import TestCase
 
 from opencontractserver.annotations.models import TOKEN_LABEL, AnnotationLabel, LabelSet
+from opencontractserver.shared.services.authorization.standard import (
+    get_users_permissions_for_obj,
+)
 from opencontractserver.types.enums import PermissionTypes
-from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
@@ -331,7 +333,7 @@ class CreatorBasedPermissionsPublicObjectTestCase(TestCase):
 
         permissions = get_users_permissions_for_obj(
             user=self.user2,
-            instance=mock_instance,  # type: ignore[arg-type]
+            instance=mock_instance,
         )
 
         # Should have read permission due to is_public=True
@@ -362,7 +364,7 @@ class CreatorBasedPermissionsPublicObjectTestCase(TestCase):
 
         permissions = get_users_permissions_for_obj(
             user=self.user2,
-            instance=mock_instance,  # type: ignore[arg-type]
+            instance=mock_instance,
         )
 
         # Should have no permissions

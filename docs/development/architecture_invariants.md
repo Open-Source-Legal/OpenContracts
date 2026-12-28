@@ -233,6 +233,9 @@ lists the modules that hand out the role or pick an account for seeds.
 
 Each of these files in `opencontractserver/tests/architecture/` explains its rule:
 
+- `test_authorization_imports.py`: the modules in `shared/services/authorization/` import
+  at the top of the file, and each of them can be the first that is imported. No model
+  imports them, so there is no cycle to hide.
 - `test_celery_task_registration.py`: every Celery task registers on a fresh worker.
 - `test_first_party_pins.py`: first-party packages are pinned to one release.
 - `test_frontend_graphql_documents.py`: every GraphQL query of the frontend is valid.

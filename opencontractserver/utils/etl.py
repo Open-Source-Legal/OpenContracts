@@ -28,12 +28,14 @@ from opencontractserver.annotations.models import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment.services import CorpusReferenceService
-from opencontractserver.shared.services.authorization.annotations import corpus_rows
+from opencontractserver.shared.services.authorization.annotations import (
+    corpus_rows,
+    export_rows,
+)
 from opencontractserver.shared.services.authorization.corpuses import (
     documents_in_corpus,
 )
 from opencontractserver.shared.services.authorization.labels import offered_labels
-from opencontractserver.shared.services.authorization.sources import export_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,

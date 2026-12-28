@@ -17,8 +17,11 @@ A missing object and a forbidden object both produce an empty scope, so a
 caller cannot probe for IDs.
 """
 
+from django.contrib.auth.models import AnonymousUser
 from django.db.models import Exists, OuterRef, Q
 
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.request_memo import deciding
 
 from . import ethical_walls
@@ -35,8 +38,6 @@ def source_documents(user, *, corpus_id=None, document_id=None, history=False):
     exact version, such as an extract, and for recovery, and it always needs
     the document's own grant. No user-facing search sets it.
     """
-    from opencontractserver.documents.models import Document, DocumentPath
-
     documents = Document.objects.all()
     if not history:
         documents = documents.filter(is_current=True)
@@ -61,8 +62,6 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
     The result has no joins and no DISTINCT, so a vector index can order it
     and stop at the requested number of rows.
     """
-    from django.contrib.auth.models import AnonymousUser
-
     user = AnonymousUser() if user is None else user
     documents = source_documents(
         user, corpus_id=corpus_id, document_id=document_id, history=history
@@ -99,9 +98,6 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
 
 def _in_own_corpus(user, documents, history):
     """A corpus-bound hit needs a supporting copy in that same corpus."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import DocumentPath
-
     paths = covered_paths(user, OuterRef("corpus_id"))
     if history:
         paths = DocumentPath.objects.filter(

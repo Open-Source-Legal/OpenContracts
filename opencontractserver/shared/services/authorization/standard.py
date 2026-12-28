@@ -1,17 +1,20 @@
 """Default object access. The public flag contributes READ only.
 
+A public corpus shows its label set, and the labels in it, to its readers.
+
 Ethical walls, when enforced, override every rule in this module.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, OuterRef, Q
 
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.grant_cache import grant_table
+from opencontractserver.shared.grant_cache import grant_table, granted_codenames
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
     resolve_user_for_user_can,
@@ -20,7 +23,6 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .actions import VERBS, allows, from_codenames
-from .labels import is_shown_by_public_corpus, shown_by_public_corpus
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
@@ -52,6 +54,42 @@ def shared_beyond(row, user_id) -> bool:
     return people.exclude(user_id=user_id).exists() or groups.exists()
 
 
+def shown_label_sets(user):
+    """The IDs of the label sets that public corpuses show to ``user``."""
+    corpuses = Corpus.objects.filter(
+        ethical_walls.fence(Corpus, user),
+        ethical_walls.scope_fence(user, label_set="label_set"),
+        is_public=True,
+        label_set__isnull=False,
+    )
+    return without_tree_walk(corpuses).values_list("label_set_id", flat=True)
+
+
+def shown_by_public_corpus(model, user):
+    """The condition for label sets or labels that are shown. None for other models."""
+    if model._meta.app_label != "annotations":
+        return None
+    if model._meta.model_name == "labelset":
+        return Exists(shown_label_sets(user).filter(label_set_id=OuterRef("pk")))
+    if model._meta.model_name == "annotationlabel":
+        memberships = model.included_in_labelsets.through.objects
+        return Exists(
+            memberships.filter(
+                annotationlabel_id=OuterRef("pk"),
+                labelset_id__in=shown_label_sets(user),
+            )
+        )
+    return None
+
+
+def is_shown_by_public_corpus(user, instance):
+    """The same rule for one loaded row."""
+    shown = shown_by_public_corpus(type(instance), user)
+    if shown is None or instance.pk is None:
+        return False
+    return type(instance)._base_manager.filter(Q(shown), pk=instance.pk).exists()
+
+
 def _without_grants(user, action):
     public = Q(is_public=True) if action == P.READ else Q(pk__in=[])
     return (
@@ -65,7 +103,7 @@ def authorized(model, user, action, *, include_groups=True):
     """Match creator or explicit grants for one action. Only READ can be public.
 
     Nobody changes what they cannot read, so any other action takes READ as well.
-    A public corpus also shows its label set (see ``labels``).
+    A public corpus also shows its label set (``shown_by_public_corpus``).
     An ethical wall overrides all of them (see ``ethical_walls.fence``), and a
     deactivated account has none.
     """
@@ -122,8 +160,6 @@ def can_access(
     include_group_permissions: bool = True,
 ) -> bool:
     """Evaluate a loaded object without losing the query-free creator and public paths."""
-    from opencontractserver.utils.permissioning import get_users_permissions_for_obj
-
     user = resolve_user_for_user_can(user_val)
     if user is None or is_deactivated(user):
         return False
@@ -153,23 +189,27 @@ def can_access(
     return readable or is_shown_by_public_corpus(user, instance)
 
 
+def get_users_permissions_for_obj(user, instance, include_group_permissions=True):
+    """The permission codenames ``user`` has on ``instance``, READ included when the
+    row is public. Superusers get no more than anyone else.
+
+    A request looks its grants up once (``shared/grant_cache.py``).
+    """
+    name = instance._meta.model_name
+    public = {f"read_{name}"} if getattr(instance, "is_public", False) else set()
+    if grant_table(type(instance)) is not None:
+        granted = granted_codenames(
+            user, instance, include_groups=include_group_permissions
+        )
+        return public | granted
+    # A model without grant tables, such as AnnotationLabel: its creator may do all.
+    # A visitor has no id, and some models have no creator.
+    if user.id is not None and getattr(instance, "creator_id", None) == user.id:
+        return {f"{verb}_{name}" for verb in ("create", "read", "update", "remove")}
+    return public
+
+
 def is_locked_by_other(user, instance):
     """A row someone else is working on cannot be edited or deleted."""
     holder_id = getattr(instance, "user_lock_id", None)
     return holder_id is not None and holder_id != getattr(user, "id", None)
-
-
-def is_published(instance):
-    """Legacy publication is a grant to the configured default group."""
-    from django.conf import settings
-    from walls.shortcuts import get_groups_with_perms
-
-    from .policies import POLICIES
-
-    policy = POLICIES.get(instance._meta.label_lower)
-    if policy is not None and not policy.grants:
-        return False
-
-    # Walls returns a queryset when attach_perms is false.
-    groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))
-    return groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1

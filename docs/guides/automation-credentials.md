@@ -94,7 +94,7 @@ Corpus-export archives can carry public objects, so importing them requires
 specified) or `corpus:create` (new destination). Pack installation additionally
 requires `corpus:create` and `corpus:configure`, plus `corpus:publish` when
 publishing. Authority privileges are still decided centrally by
-`enrichment/services/authority_permissions.py::is_authority_admin`.
+`shared/services/authorization/roles.py::is_authority_admin`.
 
 GraphQL's exact operation and metadata-selection allowlists live in
 `config/graphql/automation.py`. Unlisted roots, arbitrary nested relationships,

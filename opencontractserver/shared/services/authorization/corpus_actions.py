@@ -4,19 +4,35 @@ import logging
 from collections.abc import Iterable
 from dataclasses import dataclass
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 
+from opencontractserver.annotations.models import Annotation, Note
 from opencontractserver.constants.tools import (
     ACTOR_SCOPED_TOOLS,
     CORPUS_CREATING_TOOLS,
 )
+from opencontractserver.conversations.models import (
+    ChatMessage,
+    Conversation,
+    ConversationTypeChoices,
+)
+from opencontractserver.corpuses.models import (
+    Corpus,
+    CorpusAction,
+    CorpusActionExecution,
+    CorpusActionTrigger,
+)
+from opencontractserver.documents.models import Document
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import components
 from .corpuses import active_paths
 from .ethical_walls import fence, walled
+from .retrieval import retrievable
 from .roles import site_admin
+from .sources import source_visible
 from .standard import authorized_rows, can_access, readable, readable_rows
 
 logger = logging.getLogger(__name__)
@@ -28,8 +44,6 @@ def can_manage(user, corpus):
 
 def _by_own_rights(model, user):
     """READ on the action itself and on its corpus."""
-    from opencontractserver.corpuses.models import Corpus
-
     return readable(model, user) & Q(corpus__in=readable_rows(Corpus, user))
 
 
@@ -43,8 +57,6 @@ def setups_shown(rows, user):
 
 def actions_shown(rows, user):
     """By rights of their own and READ on the corpus, and to whoever may delete them."""
-    from opencontractserver.corpuses.models import Corpus
-
     deletable = Q(corpus__in=authorized_rows(Corpus, user, P.UPDATE))
     if not site_admin(user):
         deletable &= Q(run_on_all_corpuses=False)
@@ -134,8 +146,6 @@ class RunScope:
     @property
     def installer(self):
         """The person whose instructions the run follows."""
-        from django.contrib.auth import get_user_model
-
         return get_user_model().objects.get(pk=self.installer_id)
 
     @property
@@ -149,20 +159,6 @@ class RunScope:
         return self.is_installers_own or name not in ACTOR_SCOPED_TOOLS
 
     def _rows(self, model):
-        from django.contrib.auth import get_user_model
-
-        from opencontractserver.annotations.models import Annotation, Note
-        from opencontractserver.conversations.models import (
-            ChatMessage,
-            Conversation,
-            ConversationTypeChoices,
-        )
-        from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document
-
-        from .retrieval import retrievable
-        from .sources import source_visible
-
         documents = active_paths(self.corpus_id).values("document_id")
         # A thread about a document has a narrower audience than its corpus.
         threads = Conversation.objects.filter(
@@ -198,8 +194,6 @@ class RunScope:
 
     def filter_hits(self, hits: list[dict]) -> list[dict]:
         """Drop the annotation hits outside the scope. A search asks the actor only."""
-        from opencontractserver.annotations.models import Annotation
-
         found = self._found(Annotation, [hit["annotation_id"] for hit in hits])
         return [hit for hit in hits if hit["annotation_id"] in found]
 
@@ -207,6 +201,7 @@ class RunScope:
 def tools_needing_approval(names):
     """Those of ``names`` that stop for a person: marked so in the registry, or not in
     it at all, like the tools that an agent brings itself."""
+    # Here and below: the tools import ``RunScope`` from this module.
     from opencontractserver.llms.tools.tool_registry import (
         TOOLS_REQUIRING_APPROVAL,
         get_tool_names,
@@ -241,8 +236,6 @@ def runnable_tools(action, names):
 
 
 def triggered_actions(corpus_id, trigger):
-    from opencontractserver.corpuses.models import CorpusAction, CorpusActionTrigger
-
     rows = CorpusAction.objects.filter(
         Q(run_on_all_corpuses=False, corpus_id=corpus_id) | Q(run_on_all_corpuses=True),
         disabled=False,
@@ -271,12 +264,6 @@ def triggered_actions(corpus_id, trigger):
 
 
 def thread_in_scope(user, corpus_id, conversation_id, message_id=None):
-    from opencontractserver.conversations.models import (
-        ChatMessage,
-        Conversation,
-        ConversationTypeChoices,
-    )
-
     thread = (
         Conversation.objects.visible_to_user(user)
         .filter(
@@ -317,15 +304,6 @@ def claim_agent_job(
     retries may restart a failed attempt, but duplicate deliveries must not
     restart running, completed or skipped executions.
     """
-    from django.contrib.auth import get_user_model
-
-    from opencontractserver.corpuses.models import (
-        CorpusAction,
-        CorpusActionExecution,
-        CorpusActionTrigger,
-    )
-    from opencontractserver.documents.models import Document
-
     execution = None
     if execution_id is not None:
         execution = (

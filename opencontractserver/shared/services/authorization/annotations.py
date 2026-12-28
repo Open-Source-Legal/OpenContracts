@@ -5,10 +5,25 @@ from typing import NamedTuple
 from django.db import transaction
 from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, When
 
+from opencontractserver.annotations.models import (
+    Annotation,
+    AnnotationLabel,
+    LabelSet,
+    Note,
+    Relationship,
+)
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import (
+    Document,
+    DocumentPath,
+    DocumentRelationship,
+)
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.request_memo import deciding, request_memo
+from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
+from opencontractserver.types.enums import AnnotationFilterMode
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls, log_attempt
@@ -17,10 +32,15 @@ from .corpuses import (
     active_paths,
     covered_by_row_corpus,
     covered_paths,
+    documents_in_corpus,
     reachable_paths,
     shown_in,
+    without_deleted_documents,
 )
+from .labels import label_sets, supplied_by_label_set
 from .roles import is_creator, site_admin
+from .sources import analysis_details, source_visible, visible_analyses_for
+from .standard import authorized_rows, readable, readable_rows
 
 # Lookups from an annotation, relationship or note to what it belongs to.
 PARENTS = {"corpus": "corpus", "document": "document"}
@@ -59,14 +79,10 @@ def _fetch(rows, pk):
 
 
 def _documents():
-    from opencontractserver.documents.models import Document
-
     return Document.objects.select_related("structural_annotation_set")
 
 
 def _corpuses():
-    from opencontractserver.corpuses.models import Corpus
-
     return without_tree_walk(Corpus.objects.all())
 
 
@@ -96,11 +112,6 @@ def parents_for_request(rows, field):
 
 def creation_paths(user, corpus_pk):
     """Annotation creation requires independent document READ and corpus READ + CREATE."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document, DocumentPath
-
-    from .standard import authorized_rows, readable_rows
-
     if not getattr(user, "is_authenticated", False):
         return DocumentPath.objects.none()
     return active_paths(corpus_pk).filter(
@@ -111,11 +122,6 @@ def creation_paths(user, corpus_pk):
 
 def can_use_label(user, corpus, label_pk):
     """Allow a readable label or one supplied by the authorized corpus."""
-    from opencontractserver.annotations.models import AnnotationLabel
-
-    from .labels import supplied_by_label_set
-    from .standard import readable
-
     allowed = readable(AnnotationLabel, user)
     if corpus is not None and corpus.label_set_id is not None:
         allowed |= supplied_by_label_set(user, corpus.label_set_id)
@@ -127,8 +133,6 @@ def can_use_label(user, corpus, label_pk):
 
 def _copies_outside(allowed: Q):
     """Of a row that all copies of a document share: the copies not in ``allowed``."""
-    from opencontractserver.documents.models import Document
-
     return Document.objects.filter(
         structural_annotation_set_id=OuterRef("structural_set_id")
     ).exclude(allowed)
@@ -143,22 +147,6 @@ def label_reaches_beyond(user, label, action):
     corpus that copy is in. Deleting a label deletes the row, so it takes the
     same rights as deleting that row.
     """
-    from opencontractserver.annotations.models import (
-        Annotation,
-        LabelSet,
-        Relationship,
-    )
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import (
-        Document,
-        DocumentPath,
-        DocumentRelationship,
-    )
-
-    from .labels import label_sets
-    from .sources import source_visible
-    from .standard import authorized_rows
-
     editable = LabelSet.objects.filter(label_sets(user, P.UPDATE))
     if label.included_in_labelsets.exclude(pk__in=editable.values("pk")).exists():
         return True
@@ -201,8 +189,6 @@ def _about(document) -> Q:
 
 def valid_endpoints(user, document, corpus, ids):
     """A relationship may link visible annotations in its own document scope."""
-    from opencontractserver.annotations.models import Annotation
-
     if document is None or corpus is None:
         return False
     ids = set(ids)
@@ -221,8 +207,6 @@ def creation_parents(
 
     A refusal is recorded on the document, whichever of the two is the reason.
     """
-    from opencontractserver.documents.models import Document
-
     try:
         path = (
             creation_paths(user, corpus_pk)
@@ -318,8 +302,6 @@ def project_rights(user, read, create, update, delete, comment, *, live=True):
     its past, which nobody changes.
     """
 
-    from .sources import source_visible
-
     def write_flag(action, parents_allow):
         if not live:
             return Value(False)
@@ -400,18 +382,14 @@ def _shown_now(rows) -> dict:
     return {pair: pair in found for pair in pairs}
 
 
-def load_for_flags(rows, user):
-    """Load once what ``row_rights`` would look up for each of ``rows``."""
-    from .policies import load_for_checks
-
+def remember_page(rows):
+    """Load once what a page of rows asks about itself, and keep what came with it."""
     for name in PARENTS:
         # Most pages have just been loaded along with these.
         field = type(rows[0])._meta.get_field(name)
         carried = [getattr(row, name) for row in rows if field.is_cached(row)]
         found = {parent.pk: parent for parent in carried if parent is not None}
         _by_id(field.related_model).update(found)
-    with deciding():
-        load_for_checks(rows, user, INHERITED)
     request_memo("documents shown now").update(_shown_now(rows))
 
 
@@ -421,8 +399,6 @@ def repairable(user, action) -> Q:
     It shows in every copy of its document, so a wall around one of them stops the
     correction. A legal hold does the same.
     """
-    from opencontractserver.documents.models import Document
-
     if not site_admin(user):
         return Q(pk__in=[])
     walled = ethical_walls.walled_rows(Document, user, action).filter(
@@ -488,15 +464,9 @@ def document_rows(
     model, document, corpus_id, user, *, structural=None, analysis_id=None
 ):
     """Scope annotations and relationships to one document and its structural set."""
-    from .sources import source_visible, visible_analyses_for
-
     if ethical_walls.walled(user, document, P.READ):
         return model.objects.none()
     if corpus_id is None:
-        from opencontractserver.corpuses.models import Corpus
-
-        from .standard import readable_rows
-
         scope = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
         scope &= Q(structural=True)
     else:
@@ -511,11 +481,6 @@ def document_rows(
 
 def corpus_rows(model, user, corpus_id):
     """What is on the live documents of this corpus, for whoever can read it."""
-    from opencontractserver.documents.models import Document
-
-    from .corpuses import documents_in_corpus
-    from .sources import source_visible
-
     documents = documents_in_corpus(Document.objects.all(), user, corpus_id)
     on_document = Q(document_id__in=documents) | Q(
         structural=True,
@@ -530,12 +495,6 @@ def attached_corpus_annotations(user, corpus_id):
 
     A row that a person made outside of any corpus takes READ on the document itself.
     """
-    from opencontractserver.annotations.models import Annotation
-    from opencontractserver.documents.models import Document
-
-    from .sources import source_visible
-    from .standard import readable_rows
-
     return Annotation.objects.filter(
         ethical_walls.scope_fence(user, document="document"),
         shown_in(corpus_id)
@@ -551,10 +510,6 @@ def attached_corpus_annotations(user, corpus_id):
 
 def shared_structure(user):
     """Parser output that all copies of a document share, where one can be read."""
-    from opencontractserver.documents.models import Document
-
-    from .standard import readable_rows
-
     copies = readable_rows(Document, user).filter(
         structural_annotation_set_id=OuterRef("structural_set_id")
     )
@@ -580,13 +535,6 @@ def structure_in_a_corpus(user):
 
 def browse_annotations(rows, user):
     """Global browse uses correlated EXISTS to keep one result per row without DISTINCT."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
-    from .corpuses import without_deleted_documents
-    from .sources import source_visible
-    from .standard import readable_rows
-
     documents = readable_rows(Document, user)
     direct = Q(Exists(documents.filter(pk=OuterRef("document_id"))))
     structure = shared_structure(user) | structure_in_a_corpus(user)
@@ -602,12 +550,6 @@ def browse_annotations(rows, user):
 
 
 def browse_relationships(rows, user):
-    from opencontractserver.corpuses.models import Corpus
-
-    from .corpuses import without_deleted_documents
-    from .sources import source_visible
-    from .standard import readable_rows
-
     corpus = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
     return without_deleted_documents(rows).filter(
         readable_parents(user)
@@ -623,11 +565,6 @@ def readable_feedback(model, user):
     All copies of a file share its parser output, and a review of that does not say on
     which copy it was written. So it shows only to people with READ on each of them.
     """
-    from opencontractserver.annotations.models import Annotation
-    from opencontractserver.documents.models import Document
-
-    from .standard import readable, readable_rows
-
     document = readable_rows(Document, user).filter(pk=OuterRef("pk"))
     annotation = Annotation.objects.visible_to_user(user).filter(
         Q(document__isnull=False) | ~Exists(_copies_outside(Q(Exists(document)))),
@@ -638,10 +575,6 @@ def readable_feedback(model, user):
 
 def readable_parents(user, *, include_groups=True):
     """A relationship requires current access to both parents."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
-    from .standard import readable_rows
 
     def visible(model):
         return readable_rows(model, user, include_groups=include_groups)
@@ -652,8 +585,6 @@ def readable_parents(user, *, include_groups=True):
 
 
 def readable_notes(user, *, include_groups=True):
-    from opencontractserver.annotations.models import Note
-
     allowed = readable_parents(user, include_groups=include_groups)
     if getattr(user, "is_authenticated", False):
         # Authors keep their own notes, but not inside a walled-off matter.
@@ -664,14 +595,10 @@ def readable_notes(user, *, include_groups=True):
 
 
 def note_revisions(rows, user):
-    from opencontractserver.annotations.models import Note
-
     return rows.filter(note__in=Note.objects.filter(readable_notes(user)))
 
 
 def can_access_note(user, note, action, *, include_group_permissions=True):
-    from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
-
     user = resolve_user_for_user_can(user)
     if user is None:
         return False
@@ -703,3 +630,21 @@ def can_access_note(user, note, action, *, include_group_permissions=True):
         for parent in (note.document, note.corpus)
         if parent is not None
     )
+
+
+def export_rows(model, user, corpus_id, analysis_ids, mode):
+    """Select labels and their rows from the same live, source-visible scope."""
+    mode = AnnotationFilterMode(mode)
+    rows = corpus_rows(model, user, corpus_id).filter(corpus_id=corpus_id)
+    manual = Q(analysis__isnull=True)
+    if mode == AnnotationFilterMode.CORPUS_LABELSET_ONLY:
+        return rows.filter(manual)
+
+    # The analysis field selects a mode independently of created_by_analysis,
+    # which controls source privacy even for annotations in manual mode.
+    selected = Q(
+        analysis__in=analysis_details(user, corpus_id).filter(pk__in=analysis_ids or [])
+    )
+    if mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES:
+        selected |= manual
+    return rows.filter(selected)

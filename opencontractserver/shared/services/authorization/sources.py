@@ -2,6 +2,10 @@
 
 from django.db.models import Q
 
+from opencontractserver.analyzer.models import Analysis
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Datacell, Extract, Fieldset
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .roles import is_creator
@@ -9,14 +13,10 @@ from .standard import authorized_rows, can_access, readable, readable_rows
 
 
 def visible_analyses_for(user, action=P.READ):
-    from opencontractserver.analyzer.models import Analysis
-
     return authorized_rows(Analysis, user, action)
 
 
 def visible_extracts_for(user, action=P.READ):
-    from opencontractserver.extracts.models import Extract
-
     if getattr(user, "is_anonymous", True):
         return Extract.objects.none()
     return authorized_rows(Extract, user, action)
@@ -24,8 +24,6 @@ def visible_extracts_for(user, action=P.READ):
 
 def source_details(rows, user, corpus_field, corpus_id=None):
     """Also require READ on the parent corpus when there is one."""
-    from opencontractserver.corpuses.models import Corpus
-
     corpuses = readable_rows(Corpus, user)
     parent = Q(**{f"{corpus_field}__in": corpuses})
     if corpus_id is not None:
@@ -58,16 +56,11 @@ def fieldsets(rows, user):
 
 def editable_fieldsets(user):
     """Extraction schemas that ``user`` may change. A corpus manages its metadata schema."""
-    from opencontractserver.extracts.models import Fieldset
-
     return authorized_rows(Fieldset, user, P.UPDATE).filter(corpus__isnull=True)
 
 
 def columns(rows, user):
     """A schema supplies its columns, and a corpus its metadata fields."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.extracts.models import Fieldset
-
     return rows.filter(
         Q(fieldset__in=fieldsets(Fieldset.objects.all(), user))
         | Q(
@@ -107,32 +100,8 @@ def analysis_details(user, corpus_id=None):
     )
 
 
-def export_rows(model, user, corpus_id, analysis_ids, mode):
-    """Select labels and their rows from the same live, source-visible scope."""
-    from opencontractserver.types.enums import AnnotationFilterMode
-
-    from .annotations import corpus_rows
-
-    mode = AnnotationFilterMode(mode)
-    rows = corpus_rows(model, user, corpus_id).filter(corpus_id=corpus_id)
-    manual = Q(analysis__isnull=True)
-    if mode == AnnotationFilterMode.CORPUS_LABELSET_ONLY:
-        return rows.filter(manual)
-
-    # The analysis field selects a mode independently of created_by_analysis,
-    # which controls source privacy even for annotations in manual mode.
-    selected = Q(
-        analysis__in=analysis_details(user, corpus_id).filter(pk__in=analysis_ids or [])
-    )
-    if mode == AnnotationFilterMode.CORPUS_LABELSET_PLUS_ANALYSES:
-        selected |= manual
-    return rows.filter(selected)
-
-
 def analysis_rows(rows, user, *, corpus_id=None):
     """Rows expose their non-null document and the output of exactly one source."""
-    from opencontractserver.documents.models import Document
-
     return rows.filter(
         Q(analysis__in=analysis_details(user, corpus_id), extract__isnull=True)
         | Q(extract__in=extract_details(user, corpus_id), analysis__isnull=True),
@@ -142,9 +111,6 @@ def analysis_rows(rows, user, *, corpus_id=None):
 
 def datacell_details(rows, user):
     """Standalone cells expose a non-null document, plus a source or metadata schema."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
     manual = Q(extract__isnull=True) & (
         Q(column__fieldset__corpus__isnull=True)
         | Q(column__fieldset__corpus__in=readable_rows(Corpus, user))
@@ -157,8 +123,6 @@ def datacell_details(rows, user):
 
 
 def extract_annotation_ids(user, extract_id, document_id):
-    from opencontractserver.extracts.models import Datacell
-
     return Datacell.objects.filter(
         extract__in=extract_details(user).filter(pk=extract_id), document_id=document_id
     ).values_list("sources__id", flat=True)

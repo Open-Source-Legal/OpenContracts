@@ -15,10 +15,12 @@ rows that the user can read before the first page.
 """
 
 from collections.abc import Callable, Iterable
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
+from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
-from django.db.models import Prefetch, prefetch_related_objects
+from django.db.models import Prefetch, QuerySet, prefetch_related_objects
+from walls.shortcuts import get_groups_with_perms
 
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import grant_table, load_grants
@@ -41,7 +43,7 @@ from . import (
 )
 from .actions import INHERITED, VERBS, components
 from .ethical_walls import look_up_walls
-from .roles import is_creator, owned_rows, site_admin
+from .roles import is_authority_admin, is_creator, owned_rows, site_admin
 from .standard import authorized, can_access, readable, readable_tree
 
 
@@ -132,10 +134,6 @@ def _administered(user, row, action, **options):
 
 
 def _authority_registry(rows, user):
-    from opencontractserver.enrichment.services.authority_permissions import (
-        is_authority_admin,
-    )
-
     return rows if is_authority_admin(user) else rows.none()
 
 
@@ -483,6 +481,17 @@ def takes_grants(model) -> bool:
     return policy_for(model).grants and grant_table(model) is not None
 
 
+def is_published(instance):
+    """Legacy publication is a grant to the configured default group."""
+    policy = POLICIES.get(instance._meta.label_lower)
+    if policy is not None and not policy.grants:
+        return False
+
+    # Walls returns a queryset when attach_perms is false.
+    groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))
+    return groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1
+
+
 @deciding()
 def visible(rows, user):
     """The ``rows`` that ``user`` may read. An unknown user is a visitor.
@@ -579,6 +588,13 @@ def _decide(policy, actor, row, action) -> bool:
         action,
         include_group_permissions=True,
     )
+
+
+def load_for_flags(rows, user):
+    """Load once what ``annotations.row_rights`` would look up for each of ``rows``."""
+    annotations.remember_page(rows)
+    with deciding():
+        load_for_checks(rows, user, INHERITED)
 
 
 def load_for_checks(rows, user, actions):

@@ -19,6 +19,9 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization.standard import (
+    get_users_permissions_for_obj,
+)
 from opencontractserver.tasks.permissioning_tasks import (
     make_analysis_public_task,
     make_corpus_public_task,
@@ -28,7 +31,6 @@ from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
-    get_users_permissions_for_obj,
     set_permissions_for_obj_to_user,
 )
 

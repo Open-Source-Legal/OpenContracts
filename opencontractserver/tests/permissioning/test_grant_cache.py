@@ -27,9 +27,11 @@ from opencontractserver.shared.grant_cache import (
     model_permission_grants,
 )
 from opencontractserver.shared.request_memo import answering
+from opencontractserver.shared.services.authorization.standard import (
+    get_users_permissions_for_obj,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import (
-    get_users_permissions_for_obj,
     set_permissions_for_obj_to_user,
 )
 

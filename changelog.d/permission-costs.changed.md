@@ -1,4 +1,4 @@
-- Permission checks do less work (`utils/permissioning.py::get_users_permissions_for_obj`,
+- Permission checks do less work (`authorization/standard.py::get_users_permissions_for_obj`,
   `shared/services/authorization/`):
   - The first check on an object reads its direct and group grants in 1 query. It
     took 6, and 26 for someone in five groups.

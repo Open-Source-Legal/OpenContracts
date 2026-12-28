@@ -1,9 +1,21 @@
 """Special discovery rules. These scopes never confer mutation rights."""
 
-from django.db.models import Q
+from django.contrib.auth import get_user_model
+from django.db.models import Exists, OuterRef, Q
 
+from opencontractserver.analyzer.models import Analysis
+from opencontractserver.conversations.models import Conversation
+from opencontractserver.corpuses.models import Corpus, CorpusUserObjectPermission
+from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Extract
 from opencontractserver.shared.db_portability import ArraySubquery
 from opencontractserver.shared.db_utils import without_tree_walk
+
+from .corpuses import covered_paths
+from .ethical_walls import scope_fence, walled_rows
+from .roles import site_admin
+from .sources import visible_analyses_for, visible_extracts_for
+from .standard import readable_rows
 
 
 def for_recipient(rows, user):
@@ -16,14 +28,6 @@ def for_recipient(rows, user):
 
 def sources_out_of_reach(user):
     """What closes a report that quotes it, by the field that records the quote."""
-    from opencontractserver.analyzer.models import Analysis
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-    from opencontractserver.extracts.models import Extract
-
-    from .ethical_walls import walled_rows
-    from .sources import visible_analyses_for, visible_extracts_for
-    from .standard import readable_rows
 
     def hidden(model, readable):
         return without_tree_walk(
@@ -47,10 +51,6 @@ def personal_reports(rows, user):
     analysis or extract that a cited annotation came from. The run records these
     as it works, and ``ResearchReportService.keep_closed`` covers deletion.
     """
-    from opencontractserver.corpuses.models import Corpus
-
-    from .standard import readable_rows
-
     if not getattr(user, "is_authenticated", False):
         return rows.none()
     return rows.filter(
@@ -65,10 +65,6 @@ def personal_reports(rows, user):
 
 
 def active_agents(rows, user):
-    from opencontractserver.corpuses.models import Corpus
-
-    from .standard import readable_rows
-
     visible = Q(scope="GLOBAL")
     if getattr(user, "is_authenticated", False):
         visible |= Q(scope="CORPUS", corpus__in=readable_rows(Corpus, user))
@@ -81,16 +77,6 @@ def agent_results(rows, user):
     A run can answer a thread with a narrower audience than its corpus, and an
     installation-wide action runs on documents of other corpuses.
     """
-    from django.db.models import Exists, OuterRef
-
-    from opencontractserver.conversations.models import Conversation
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
-    from .corpuses import covered_paths
-    from .ethical_walls import scope_fence
-    from .standard import readable_rows
-
     member = covered_paths(user, OuterRef("corpus_action__corpus_id")).filter(
         document_id=OuterRef("document_id")
     )
@@ -114,10 +100,6 @@ def agent_results(rows, user):
 
 def parts_of_a_corpus(rows, user):
     """Folders and posters are read with their corpus, whoever created them."""
-    from opencontractserver.corpuses.models import Corpus
-
-    from .standard import readable_rows
-
     return rows.filter(corpus__in=readable_rows(Corpus, user))
 
 
@@ -135,10 +117,6 @@ _CONTRIBUTES = ("create_corpus", "update_corpus", "remove_corpus")
 
 def profiles(user, corpus_id=None, include_self=True):
     """Private profiles require a shared corpus with direct contribution rights."""
-    from django.contrib.auth import get_user_model
-
-    from opencontractserver.corpuses.models import Corpus, CorpusUserObjectPermission
-
     rows = get_user_model().objects.filter(is_active=True)
     public = Q(is_profile_public=True)
     if not getattr(user, "is_authenticated", False):
@@ -172,10 +150,6 @@ def profiles(user, corpus_id=None, include_self=True):
 
 def reputations(rows, user):
     """A score is shown with the profile, and one earned in a corpus with that corpus."""
-    from opencontractserver.corpuses.models import Corpus
-
-    from .standard import readable_rows
-
     return rows.filter(
         Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user)),
         user__in=profiles(user),
@@ -184,10 +158,6 @@ def reputations(rows, user):
 
 def awards(rows, user):
     """Shown like a score, and a badge that belongs to a corpus with that corpus too."""
-    from opencontractserver.corpuses.models import Corpus
-
-    from .standard import readable_rows
-
     return reputations(rows, user).filter(
         Q(badge__corpus__isnull=True) | Q(badge__corpus__in=readable_rows(Corpus, user))
     )
@@ -195,8 +165,6 @@ def awards(rows, user):
 
 def assignments(rows, user):
     """The legacy assignment directory includes both sides of each assignment."""
-    from .roles import site_admin
-
     if not getattr(user, "is_authenticated", False):
         return rows.none()
     if site_admin(user):

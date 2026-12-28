@@ -10,9 +10,11 @@ from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentAnalysisRow
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
+from opencontractserver.shared.services.authorization.standard import (
+    get_users_permissions_for_obj,
+)
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import (
-    get_users_permissions_for_obj,
     set_permissions_for_obj_to_user,
 )
 

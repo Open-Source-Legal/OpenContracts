@@ -969,7 +969,7 @@ class GrantsOfAPageTest(TestCase):
         public — a public document is readable by anyone, regardless of
         explicit guardian rows.
         """
-        from opencontractserver.utils.permissioning import (
+        from opencontractserver.shared.services.authorization.standard import (
             get_users_permissions_for_obj,
         )
 
