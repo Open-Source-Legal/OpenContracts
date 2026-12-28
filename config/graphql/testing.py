@@ -13,6 +13,8 @@ from typing import Any
 
 from django.test import TestCase
 
+from opencontractserver.shared.request_memo import answering, forget_memos
+
 
 class Client:
     """Synchronous GraphQL test client (graphene-test-compatible API)."""
@@ -36,12 +38,17 @@ class Client:
         # so existing tests written against ``graphene.test.Client`` keep
         # working unchanged.
         ctx = context_value if context_value is not None else context
-        result = self.schema.execute_sync(
-            query,
-            variable_values=variables if variables is not None else variable_values,
-            context_value=(ctx if ctx is not None else self.context_value),
-            operation_name=operation_name,
-        )
+        if ctx is None:
+            ctx = self.context_value
+        with answering(ctx):  # ``CurrentRequestMiddleware`` does this over HTTP.
+            # Each call is a request of its own, whoever reuses the context.
+            forget_memos()
+            result = self.schema.execute_sync(
+                query,
+                variable_values=variables if variables is not None else variable_values,
+                context_value=ctx,
+                operation_name=operation_name,
+            )
         formatted: dict = {}
         if result.errors:
             formatted["errors"] = [error.formatted for error in result.errors]

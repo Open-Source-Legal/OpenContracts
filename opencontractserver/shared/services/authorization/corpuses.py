@@ -169,28 +169,28 @@ def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
     )
 
 
-def _allowed(user, row, action, request, attempt=True):
+def _allowed(user, row, action, attempt=True):
     """A check that leaves a record of a refusal, as lookups do.
 
     ``attempt=False`` only asks, for instance to show or hide a button.
     """
-    allowed = row.user_can(user, action, request=request)
+    allowed = row.user_can(user, action)
     if attempt and not allowed:
         log_denial(user, row, action)
     return allowed
 
 
-def can_read_contents(user, corpus, *, request=None):
+def can_read_contents(user, corpus):
     """List or view folders, files and their history."""
-    return _allowed(user, corpus, PermissionTypes.READ, request)
+    return _allowed(user, corpus, PermissionTypes.READ)
 
 
-def can_change_contents(user, corpus, *, request=None):
+def can_change_contents(user, corpus):
     """Add, move, rename or restore a folder or file."""
-    return _allowed(user, corpus, PermissionTypes.UPDATE, request)
+    return _allowed(user, corpus, PermissionTypes.UPDATE)
 
 
-def document_record_error(user, corpus_id, document_id, action, *, request=None):
+def document_record_error(user, corpus_id, document_id, action):
     """Why ``user`` may not write what a corpus keeps about a document, or ``""``.
 
     That is its metadata values and its summary. They belong to the corpus, so
@@ -221,12 +221,12 @@ def document_record_error(user, corpus_id, document_id, action, *, request=None)
         log_attempt(user, Document, document_id, action)
         return f"You don't have {action.value} permission on this document"
     corpus = Corpus.objects.get(pk=corpus_id)
-    if not _allowed(user, corpus, action, request):
+    if not _allowed(user, corpus, action):
         return f"You don't have {action.value} permission on this corpus"
     return ""
 
 
-def can_replace_document(user, path, *, request=None, attempt=True):
+def can_replace_document(user, path, *, attempt=True):
     """Put a new version at ``path``: by upload, or by restoring an earlier one.
 
     Changing the corpus is checked separately, by ``can_change_contents``. The
@@ -238,10 +238,10 @@ def can_replace_document(user, path, *, request=None, attempt=True):
     if (
         user.is_authenticated
         and version_tree_owner_id(document) == user.pk
-        and not ethical_walls.walled(user, document, update, request=request)
+        and not ethical_walls.walled(user, document, update)
     ):
         return True
-    return _allowed(user, document, update, request, attempt)
+    return _allowed(user, document, update, attempt)
 
 
 def version_tree_owner_id(document):
@@ -269,11 +269,11 @@ def has_labels_of_its_own(corpus):
     return label_set.corpus_id == corpus.pk and not others.exists()
 
 
-def can_extend_labels(user, corpus, *, request=None, attempt=True):
+def can_extend_labels(user, corpus, *, attempt=True):
     """Adding to the label set edits the set. A corpus that has yet to get one is edited."""
     label_set = corpus.label_set
     target = corpus if label_set is None or label_set.is_default else label_set
-    return _allowed(user, target, PermissionTypes.UPDATE, request, attempt)
+    return _allowed(user, target, PermissionTypes.UPDATE, attempt)
 
 
 def find_labels(corpus, wanted):
@@ -291,7 +291,7 @@ def find_labels(corpus, wanted):
     return {pair: label for pair, label in found.items() if pair in wanted}
 
 
-def unavailable_labels(user_val, corpus, wanted, *, request=None):
+def unavailable_labels(user_val, corpus, wanted):
     """Which of ``wanted`` this user may not put on anything in ``corpus``.
 
     Existing vocabulary can be used without editing the label set. Not so a label
@@ -303,11 +303,9 @@ def unavailable_labels(user_val, corpus, wanted, *, request=None):
     user = resolve_user_for_user_can(user_val)
     known = find_labels(corpus, wanted)
     missing = wanted - set(known)
-    if missing and can_extend_labels(user, corpus, request=request):
+    if missing and can_extend_labels(user, corpus):
         missing = set()
-    if known and ethical_walls.walled(
-        user, corpus.label_set, PermissionTypes.READ, request=request
-    ):
+    if known and ethical_walls.walled(user, corpus.label_set, PermissionTypes.READ):
         return missing | set(known)
     walled = ethical_walls.walled_rows(AnnotationLabel, user).filter(
         pk__in=[label.pk for label in known.values()]
@@ -316,10 +314,10 @@ def unavailable_labels(user_val, corpus, wanted, *, request=None):
     return missing | {pair for pair, label in known.items() if label.pk in hidden}
 
 
-def can_ensure_label(user, corpus, text, kind, *, request=None):
+def can_ensure_label(user, corpus, text, kind):
     """``unavailable_labels`` for one label. ``kind`` is its type."""
     wanted = {(LabelType(kind).value, text)}
-    return not unavailable_labels(user, corpus, wanted, request=request)
+    return not unavailable_labels(user, corpus, wanted)
 
 
 def import_destinations(user, *, annotated=False):
@@ -364,9 +362,9 @@ def annotated_import_target(user, corpus_id, data):
     return None if unavailable_labels(user, corpus, wanted) else corpus
 
 
-def can_delete_contents(user, corpus, *, request=None):
+def can_delete_contents(user, corpus):
     """Delete folders or files, including permanent deletion and emptying trash."""
-    return _allowed(user, corpus, PermissionTypes.DELETE, request)
+    return _allowed(user, corpus, PermissionTypes.DELETE)
 
 
 def can_view_moderators(user, corpus):

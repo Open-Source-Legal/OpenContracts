@@ -16,7 +16,7 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from django.db import IntegrityError, transaction
 
@@ -50,8 +50,6 @@ class FolderDocumentService(BaseService):
         document: Document,
         corpus: Corpus,
         folder: CorpusFolder | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Move single document to folder, creating a new DocumentPath history node.
@@ -86,7 +84,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_change_contents(user, corpus):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -184,8 +182,6 @@ class FolderDocumentService(BaseService):
         document: Document,
         corpus: Corpus,
         new_name: str,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str, str | None, bool]:
         """Rename a document's file within a corpus (change the filename only).
 
@@ -235,7 +231,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.shared.utils import sanitize_corpus_filename
 
         # Permission check
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_change_contents(user, corpus):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -323,8 +319,6 @@ class FolderDocumentService(BaseService):
         document_ids: list[int],
         corpus: Corpus,
         folder: CorpusFolder | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[int, str]:
         """
         Bulk move documents to folder, creating DocumentPath history nodes.
@@ -379,7 +373,7 @@ class FolderDocumentService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_change_contents(user, corpus):
             return 0, "Permission denied: You do not have write access to this corpus"
 
         # Validate folder belongs to corpus
@@ -544,8 +538,6 @@ class FolderDocumentService(BaseService):
         user: User,
         document: Document,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> CorpusFolder | None:
         """
         Get the current folder for a document in a corpus.
@@ -560,7 +552,7 @@ class FolderDocumentService(BaseService):
         """
         from opencontractserver.documents.models import DocumentPath
 
-        if not access.can_read_contents(user, corpus, request=request):
+        if not access.can_read_contents(user, corpus):
             return None
 
         # Use ``.first()`` rather than ``.get()``: no DB constraint guarantees a

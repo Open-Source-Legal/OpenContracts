@@ -654,7 +654,7 @@ def _resolve_Query_moderation_action(root, info, id, **kwargs):
     user = info.context.user
     pk = from_global_id(id)[1]
 
-    return BaseService.get_or_none(ModerationAction, pk, user, request=info.context)
+    return BaseService.get_or_none(ModerationAction, pk, user)
 
 
 def q_moderation_action(

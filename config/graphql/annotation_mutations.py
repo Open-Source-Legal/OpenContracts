@@ -195,7 +195,7 @@ def _create_geographic_annotation(
     if not raw_text or not raw_text.strip():
         return False, "raw_text must not be empty", None
 
-    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
+    parents = creation_parents(user, corpus_pk, document_pk)
     if parents is None:
         return False, _ANNOTATION_PARENT_NOT_FOUND_MSG, None
     document, corpus = parents
@@ -210,9 +210,7 @@ def _create_geographic_annotation(
         geocode_label_type
     ]
 
-    if not can_ensure_label(
-        user, corpus, label_text, annotation_type.value, request=info.context
-    ):
+    if not can_ensure_label(user, corpus, label_text, annotation_type.value):
         return False, _ANNOTATION_PARENT_NOT_FOUND_MSG, None
 
     annotation_data = build_geocoded_annotation_data(
@@ -243,7 +241,7 @@ def _create_geographic_annotation(
         # convention forbids users from editing them later (only
         # superusers can — see ``AnnotationManager.user_can`` Phase B).
         if not label.read_only and BaseService.user_has(
-            label, user, PermissionTypes.UPDATE, request=info.context
+            label, user, PermissionTypes.UPDATE
         ):
             label.read_only = True
             label.save(update_fields=["read_only"])
@@ -549,7 +547,7 @@ def _mutate_AddAnnotation(
                 ok=False, annotation=None, message=_format_link_url_error(exc)
             )
 
-    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
+    parents = creation_parents(user, corpus_pk, document_pk)
     if parents is None or not can_use_label(user, parents[1], label_pk):
         return payload_cls(
             ok=False,
@@ -686,7 +684,7 @@ def _mutate_AddUrlAnnotation(
             ok=False, annotation=None, message=_format_link_url_error(exc)
         )
 
-    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
+    parents = creation_parents(user, corpus_pk, document_pk)
     if parents is None:
         return payload_cls(
             ok=False,
@@ -695,9 +693,7 @@ def _mutate_AddUrlAnnotation(
         )
     document, corpus = parents
 
-    if not can_ensure_label(
-        user, corpus, OC_URL_LABEL, annotation_type.value, request=info.context
-    ):
+    if not can_ensure_label(user, corpus, OC_URL_LABEL, annotation_type.value):
         return payload_cls(
             ok=False, annotation=None, message=_ANNOTATION_PARENT_NOT_FOUND_MSG
         )
@@ -1101,9 +1097,7 @@ def _mutate_RemoveAnnotation(payload_cls, root, info, annotation_id):
 
         # IDOR-safe fetch via the service layer — unified error message
         # for not found and not permitted prevents enumeration.
-        annotation_obj = BaseService.get_or_none(
-            Annotation, annotation_pk, user, request=info.context
-        )
+        annotation_obj = BaseService.get_or_none(Annotation, annotation_pk, user)
         if annotation_obj is None:
             return payload_cls(
                 ok=False,
@@ -1114,9 +1108,7 @@ def _mutate_RemoveAnnotation(payload_cls, root, info, annotation_id):
         # service helper delegates to the manager which understands
         # privacy-aware permissions for annotations created by analyses
         # or extracts.
-        if BaseService.require_permission(
-            annotation_obj, user, PermissionTypes.DELETE, request=info.context
-        ):
+        if BaseService.require_permission(annotation_obj, user, PermissionTypes.DELETE):
             return payload_cls(
                 ok=False,
                 message="Annotation not found or you do not have permission to access it",
@@ -1207,7 +1199,7 @@ def _mutate_AddDocTypeAnnotation(
 
     user = info.context.user
 
-    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
+    parents = creation_parents(user, corpus_pk, document_pk)
     if parents is None or not can_use_label(user, parents[1], annotation_label_pk):
         return payload_cls(
             ok=False,
@@ -1287,7 +1279,6 @@ def _mutate_ApproveAnnotation(payload_cls, root, info, annotation_id, comment=No
         info.context.user,
         annotation_pk,
         comment=comment,
-        request=info.context,
     )
     if not result.ok:
         return payload_cls(ok=False, user_feedback=None, message=result.error)
@@ -1330,7 +1321,6 @@ def _mutate_RejectAnnotation(payload_cls, root, info, annotation_id, comment=Non
         info.context.user,
         annotation_pk,
         comment=comment,
-        request=info.context,
     )
     if not result.ok:
         return payload_cls(ok=False, user_feedback=None, message=result.error)
@@ -1402,7 +1392,7 @@ def _mutate_AddRelationship(
         # undecodable input AND ``ValueError`` from the ``int()`` cast.
         return payload_cls(ok=False, relationship=None, message=not_found_msg)
 
-    parents = creation_parents(user, corpus_pk, document_pk, request=info.context)
+    parents = creation_parents(user, corpus_pk, document_pk)
     if parents is None or not can_use_label(user, parents[1], relationship_label_pk):
         return payload_cls(ok=False, relationship=None, message=not_found_msg)
 
@@ -1500,9 +1490,7 @@ def _mutate_RemoveRelationship(payload_cls, root, info, relationship_id):
         relationship_pk = from_global_id(relationship_id)[1]
 
         # IDOR-safe fetch via the service layer.
-        relationship_obj = BaseService.get_or_none(
-            Relationship, relationship_pk, user, request=info.context
-        )
+        relationship_obj = BaseService.get_or_none(Relationship, relationship_pk, user)
         if relationship_obj is None:
             return payload_cls(
                 ok=False,
@@ -1514,7 +1502,6 @@ def _mutate_RemoveRelationship(payload_cls, root, info, relationship_id):
             relationship_obj,
             user,
             PermissionTypes.DELETE,
-            request=info.context,
         ):
             return payload_cls(
                 ok=False,
@@ -1595,11 +1582,9 @@ def _mutate_UpdateRelationship(
     not_found_msg = "Relationship not found or you do not have permission to access it"
     try:
         relationship_pk = from_global_id(relationship_id)[1]
-        relationship = BaseService.get_or_none(
-            Relationship, relationship_pk, user, request=info.context
-        )
+        relationship = BaseService.get_or_none(Relationship, relationship_pk, user)
         if relationship is None or BaseService.require_permission(
-            relationship, user, PermissionTypes.UPDATE, request=info.context
+            relationship, user, PermissionTypes.UPDATE
         ):
             return payload_cls(
                 ok=False,
@@ -1718,9 +1703,7 @@ def _mutate_UpdateRelations(payload_cls, root, info, relationships):
         except (AttributeError, TypeError, ValueError, OverflowError):
             return payload_cls(ok=False, message=not_found_msg)
 
-        relationship = BaseService.get_or_none(
-            Relationship, pk, user, request=info.context
-        )
+        relationship = BaseService.get_or_none(Relationship, pk, user)
         # UPDATE cannot move a relationship to a different permission scope.
         # Validate the entire batch before changing the first row.
         if (
@@ -1728,7 +1711,7 @@ def _mutate_UpdateRelations(payload_cls, root, info, relationships):
             or relationship.document_id != document_pk
             or relationship.corpus_id != corpus_pk
             or BaseService.require_permission(
-                relationship, user, PermissionTypes.UPDATE, request=info.context
+                relationship, user, PermissionTypes.UPDATE
             )
             or (
                 label_pk != relationship.relationship_label_id
@@ -1795,9 +1778,7 @@ def _mutate_UpdateNote(payload_cls, root, info, note_id, new_content, title=None
 
         # Service-layer IDOR-safe fetch so unauthorized IDs hit the same
         # branch as truly-missing IDs.
-        note = BaseService.get_or_none(
-            Note, note_pk, user, PermissionTypes.UPDATE, request=info.context
-        )
+        note = BaseService.get_or_none(Note, note_pk, user, PermissionTypes.UPDATE)
         if note is None:
             return payload_cls(ok=False, message=not_found_msg, obj=None, version=None)
 
@@ -1910,11 +1891,9 @@ def _mutate_CreateNote(
                 raise Corpus.DoesNotExist
             document, corpus = parents
         else:
-            document = BaseService.get_or_none(
-                Document, document_pk, user, request=info.context
-            )
+            document = BaseService.get_or_none(Document, document_pk, user)
             if document is None or BaseService.require_permission(
-                document, user, PermissionTypes.CREATE, request=info.context
+                document, user, PermissionTypes.CREATE
             ):
                 raise Document.DoesNotExist
             corpus = None
@@ -1930,9 +1909,7 @@ def _mutate_CreateNote(
         # Handle optional parent note with IDOR-safe service-layer fetch.
         if parent_id:
             parent_pk = from_global_id(parent_id)[1]
-            parent_note = BaseService.get_or_none(
-                Note, parent_pk, user, request=info.context
-            )
+            parent_note = BaseService.get_or_none(Note, parent_pk, user)
             if (
                 parent_note is None
                 or parent_note.document_id != document.pk

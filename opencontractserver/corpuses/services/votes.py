@@ -91,7 +91,6 @@ class CorpusVoteService(BaseService):
         *,
         session_key: str | None = None,
         ip_address: str | None = None,
-        request: Any = None,
     ) -> ServiceResult[CorpusVote]:
         """Create or update ``user``'s vote on the given corpus.
 
@@ -115,7 +114,7 @@ class CorpusVoteService(BaseService):
 
         # IDOR-safe READ gate — same denial text whether the corpus
         # doesn't exist, the user can't see it, or the pk is malformed.
-        corpus = cls.get_or_none(Corpus, corpus_pk, user, request=request)
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return ServiceResult.failure(_CORPUS_NOT_FOUND_MSG)
 
@@ -183,7 +182,6 @@ class CorpusVoteService(BaseService):
         corpus_pk: Any,
         *,
         session_key: str | None = None,
-        request: Any = None,
     ) -> ServiceResult[bool]:
         """Remove the caller's vote on a corpus (if any).
 
@@ -195,7 +193,7 @@ class CorpusVoteService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus, CorpusVote
 
-        corpus = cls.get_or_none(Corpus, corpus_pk, user, request=request)
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             return ServiceResult.failure(_CORPUS_NOT_FOUND_MSG)
 

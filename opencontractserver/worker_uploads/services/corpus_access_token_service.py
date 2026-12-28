@@ -40,7 +40,6 @@ class CorpusAccessTokenService(BaseService):
         corpus_id: Any,
         *,
         is_active: bool | None = None,
-        request: Any = None,
     ) -> ServiceResult[QuerySet]:
         """Return the corpus's access tokens, annotated for the resolver.
 
@@ -85,7 +84,6 @@ class CorpusAccessTokenService(BaseService):
         expires_at: datetime | None = None,
         rate_limit_per_minute: int = 0,
         can_push_authority_sections: bool = False,
-        request: Any = None,
     ) -> ServiceResult[tuple[CorpusAccessToken, str]]:
         """Issue a new corpus-scoped access token.
 
@@ -139,8 +137,6 @@ class CorpusAccessTokenService(BaseService):
         cls,
         user: Any,
         token_id: Any,
-        *,
-        request: Any = None,
     ) -> ServiceResult[None]:
         """Revoke (deactivate) a corpus access token.
 

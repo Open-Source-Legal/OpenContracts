@@ -1509,24 +1509,6 @@ class TestFolderHierarchy_NestedFolders(TestCase):
         self.assertEqual(child_in_a.name, child_in_b.name)
         self.assertNotEqual(child_in_a.parent, child_in_b.parent)
 
-    def test_get_folder_tree_returns_nested_structure(self):
-        """get_folder_tree() returns properly nested structure."""
-        parent, _ = FolderCRUDService.create_folder(
-            user=self.owner, corpus=self.corpus, name="Root Folder"
-        )
-        child, _ = FolderCRUDService.create_folder(
-            user=self.owner, corpus=self.corpus, name="Child Folder", parent=parent
-        )
-
-        tree = FolderCRUDService.get_folder_tree(
-            user=self.owner, corpus_id=self.corpus.id
-        )
-
-        self.assertEqual(len(tree), 1)  # One root folder
-        self.assertEqual(tree[0]["name"], "Root Folder")
-        self.assertEqual(len(tree[0]["children"]), 1)
-        self.assertEqual(tree[0]["children"][0]["name"], "Child Folder")
-
 
 class TestFolderHierarchy_MovePreventsCircularReferences(TestCase):
     """
@@ -2528,57 +2510,6 @@ class TestEdgeCases_UploadQuota(TestCase):
 
         self.assertTrue(can_upload)
         self.assertEqual(error, "")
-
-
-class TestEdgeCases_EmptyOperations(TestCase):
-    """
-    SCENARIO: Operations with empty inputs should handle gracefully.
-
-    BUSINESS RULE: Empty inputs should not crash, return appropriate results.
-    """
-
-    def setUp(self):
-        self.owner = User.objects.create_user(
-            username="owner", email="owner@test.com", password="test"
-        )
-        self.corpus = Corpus.objects.create(
-            title="Test Corpus", creator=self.owner, is_public=False
-        )
-
-    def test_search_folders_with_empty_query_returns_all(self):
-        """Searching with empty string returns all folders."""
-        FolderCRUDService.create_folder(
-            user=self.owner, corpus=self.corpus, name="Folder 1"
-        )
-        FolderCRUDService.create_folder(
-            user=self.owner, corpus=self.corpus, name="Folder 2"
-        )
-
-        results = FolderCRUDService.search_folders(
-            user=self.owner, corpus_id=self.corpus.id, query=""
-        )
-
-        self.assertEqual(results.count(), 2)
-
-    def test_search_folders_with_whitespace_query_returns_all(self):
-        """Searching with whitespace-only returns all folders."""
-        FolderCRUDService.create_folder(
-            user=self.owner, corpus=self.corpus, name="Folder"
-        )
-
-        results = FolderCRUDService.search_folders(
-            user=self.owner, corpus_id=self.corpus.id, query="   "
-        )
-
-        self.assertEqual(results.count(), 1)
-
-    def test_get_folder_tree_for_empty_corpus(self):
-        """Getting folder tree for corpus with no folders returns empty list."""
-        tree = FolderCRUDService.get_folder_tree(
-            user=self.owner, corpus_id=self.corpus.id
-        )
-
-        self.assertEqual(tree, [])
 
 
 # =============================================================================
@@ -5286,8 +5217,7 @@ class TestCoverageGapBulkMoveGetPathCallCount(_CorpusObjsServiceFolderTestBase):
 
 
 # =============================================================================
-# CONVENIENCE-METHOD COVERAGE — get_corpus_document_by_slug / _by_id /
-# is_document_in_corpus (the IDOR-safe gate the MCP review flagged)
+# CONVENIENCE-METHOD COVERAGE — get_corpus_document_by_slug
 # =============================================================================
 
 
@@ -5464,95 +5394,7 @@ class TestGetCorpusDocumentBySlug_GrantedAccess(CorpusObjsServiceTestBase):
         self.assertEqual(doc.pk, self.private_doc.pk)
 
 
-# =============================================================================
-# get_corpus_document_by_id
-# =============================================================================
-
-
-class TestGetCorpusDocumentById_HappyPath(CorpusObjsServiceTestBase):
-    def test_owner_can_lookup_by_id_in_public_corpus(self):
-        doc = CorpusDocumentService.get_corpus_document_by_id(
-            user=self.owner,
-            corpus=self.public_corpus,
-            document_id=self.public_doc.pk,
-        )
-        self.assertEqual(doc.pk, self.public_doc.pk)
-
-
-class TestGetCorpusDocumentById_IDORSafety(CorpusObjsServiceTestBase):
-    def test_anonymous_lookup_in_private_corpus_raises_doesnotexist(self):
-        with self.assertRaises(Document.DoesNotExist):
-            CorpusDocumentService.get_corpus_document_by_id(
-                user=self.anonymous,
-                corpus=self.private_corpus,
-                document_id=self.private_doc.pk,
-            )
-
-    def test_lookup_of_other_corpus_doc_raises_doesnotexist(self):
-        """
-        IDOR: Looking up the public doc's PK against the private corpus
-        must not return it. The doc exists, just not in this corpus.
-        """
-        with self.assertRaises(Document.DoesNotExist):
-            CorpusDocumentService.get_corpus_document_by_id(
-                user=self.owner,
-                corpus=self.private_corpus,
-                document_id=self.public_doc.pk,
-            )
-
-
-# =============================================================================
-# is_document_in_corpus
-# =============================================================================
-
-
-class TestIsDocumentInCorpus_Boolean(CorpusObjsServiceTestBase):
-    """
-    SCENARIO: Membership check that also enforces corpus READ.
-
-    BUSINESS RULE: Returns ``False`` for any failing condition — never
-    leaks the difference between "doc doesn't exist", "doc not in corpus",
-    and "user lacks corpus READ".
-    """
-
-    def test_returns_true_when_doc_is_in_corpus_and_user_has_read(self):
-        self.assertTrue(
-            CorpusDocumentService.is_document_in_corpus(
-                user=self.owner,
-                corpus=self.public_corpus,
-                document_id=self.public_doc.pk,
-            )
-        )
-
-    def test_returns_false_when_doc_is_in_different_corpus(self):
-        self.assertFalse(
-            CorpusDocumentService.is_document_in_corpus(
-                user=self.owner,
-                corpus=self.public_corpus,
-                document_id=self.private_doc.pk,
-            )
-        )
-
-    def test_returns_false_when_user_lacks_corpus_read(self):
-        self.assertFalse(
-            CorpusDocumentService.is_document_in_corpus(
-                user=self.anonymous,
-                corpus=self.private_corpus,
-                document_id=self.private_doc.pk,
-            )
-        )
-
-    def test_returns_false_when_doc_does_not_exist(self):
-        self.assertFalse(
-            CorpusDocumentService.is_document_in_corpus(
-                user=self.owner,
-                corpus=self.public_corpus,
-                document_id=99999999,
-            )
-        )
-
-
-class TestIsDocumentInCorpus_SoftDeleted(TestCase):
+class TestGetCorpusDocumentBySlug_SoftDeleted(TestCase):
     """
     SCENARIO: ``include_deleted`` flag controls whether soft-deleted
     documents count as members.
@@ -5599,25 +5441,11 @@ class TestIsDocumentInCorpus_SoftDeleted(TestCase):
             is_deleted=True,
         )
 
-    def test_default_excludes_soft_deleted(self):
-        """``include_deleted=False`` (default) hides soft-deleted docs."""
-        self.assertFalse(
-            CorpusDocumentService.is_document_in_corpus(
-                user=self.owner,
-                corpus=self.corpus,
-                document_id=self.doc.pk,
+    def test_lookup_by_slug_leaves_out_soft_deleted(self):
+        with self.assertRaises(Document.DoesNotExist):
+            CorpusDocumentService.get_corpus_document_by_slug(
+                user=self.owner, corpus=self.corpus, slug="deleted-slug"
             )
-        )
-
-    def test_include_deleted_surfaces_soft_deleted(self):
-        self.assertTrue(
-            CorpusDocumentService.is_document_in_corpus(
-                user=self.owner,
-                corpus=self.corpus,
-                document_id=self.doc.pk,
-                include_deleted=True,
-            )
-        )
 
     def test_lookup_by_slug_with_include_deleted(self):
         doc = CorpusDocumentService.get_corpus_document_by_slug(

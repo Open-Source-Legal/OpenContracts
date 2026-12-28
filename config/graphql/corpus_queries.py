@@ -416,9 +416,7 @@ def _resolve_Query_corpus_groups(root, info):
     """
     from opencontractserver.corpuses.services import CorpusGroupService
 
-    return CorpusGroupService.list_visible_groups(
-        info.context.user, request=info.context
-    )
+    return CorpusGroupService.list_visible_groups(info.context.user)
 
 
 def q_corpus_groups(
@@ -500,7 +498,6 @@ def _resolve_Query_corpus_folders(root, info, corpus_id):
     return FolderCRUDService.get_visible_folders_with_aggregates(
         user=info.context.user,
         corpus_id=int(corpus_pk),
-        request=info.context,
     )
 
 
@@ -536,7 +533,6 @@ def _resolve_Query_corpus_folder(root, info, id):
     return FolderCRUDService.get_folder_by_id(
         user=info.context.user,
         folder_id=int(folder_pk),
-        request=info.context,
     )
 
 
@@ -567,7 +563,6 @@ def _resolve_Query_deleted_documents_in_corpus(root, info, corpus_id):
     return DocumentLifecycleService.get_deleted_documents(
         user=info.context.user,
         corpus_id=int(corpus_pk),
-        request=info.context,
     )
 
 
@@ -614,9 +609,7 @@ def _resolve_Query_corpus_intelligence_setup_status(root, info, corpus_id):
         corpus_pk = int(from_global_id(corpus_id)[1])
     except Exception:
         return None
-    result = CorpusIntelligenceSetupService.status(
-        info.context.user, corpus_pk, request=info.context
-    )
+    result = CorpusIntelligenceSetupService.status(info.context.user, corpus_pk)
     return result.value if result.ok else None
 
 
@@ -700,9 +693,7 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
 
             from opencontractserver.annotations.services import AnnotationService
 
-            annotations = AnnotationService.get_corpus_annotations(
-                corpus.pk, user, context=info.context
-            )
+            annotations = AnnotationService.get_corpus_annotations(corpus.pk, user)
             total_annotations = annotations.count()
             total_comments = (
                 BaseService.filter_visible(UserFeedback, user)
@@ -712,26 +703,24 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
 
             # total_analyses: Uses hybrid permission model (analysis perm + corpus perm)
             total_analyses = AnalysisService.get_visible_analyses(
-                user, corpus_id=corpus.id, context=info.context
+                user, corpus_id=corpus.id
             ).count()
 
             # total_extracts: Uses hybrid permission model (extract perm + corpus perm)
             total_extracts = ExtractService.get_visible_extracts(
-                user, corpus_id=corpus.id, context=info.context
+                user, corpus_id=corpus.id
             ).count()
 
             # total_threads and total_chats: Use ConversationService
             # to execute visibility subqueries once instead of twice
             total_threads, total_chats = (
-                ConversationService.get_corpus_conversation_counts(
-                    user, corpus.id, request=info.context
-                )
+                ConversationService.get_corpus_conversation_counts(user, corpus.id)
             )
 
             # total_relationships: Uses DocumentRelationshipService
             # Relationships inherit from source_doc + target_doc + corpus
             total_relationships = DocumentRelationshipService.get_visible_relationships(
-                user, corpus_id=corpus.id, request=info.context
+                user, corpus_id=corpus.id
             ).count()
     except Exception as e:
         logger.error(f"Error in resolve_corpus_stats: {e}", exc_info=True)
@@ -797,10 +786,10 @@ def _resolve_Query_corpus_document_graph(root, info, corpus_id, limit=None):
 
     # Permission-filtered relationships (both endpoints visible) + degree.
     relationships = DocumentRelationshipService.get_visible_relationships(
-        user, corpus_id=corpus.id, request=info.context
+        user, corpus_id=corpus.id
     )
     degree_by_doc = DocumentRelationshipService.get_relationship_counts_by_document(
-        user, corpus_id=corpus.id, request=info.context
+        user, corpus_id=corpus.id
     )
 
     # Rank documents by degree and keep the top ``node_cap``. A document
@@ -1014,9 +1003,7 @@ def _resolve_Query_corpus_data_story(root, info, corpus_id):
     corpus_pk = from_global_id(corpus_id)[1]
     if not str(corpus_pk).isdigit():
         return None
-    story = CorpusDataStoryService.build(
-        info.context.user, int(corpus_pk), request=info.context
-    )
+    story = CorpusDataStoryService.build(info.context.user, int(corpus_pk))
     if story is None:
         return None
     return CorpusDataStoryType(
@@ -1058,9 +1045,7 @@ def _resolve_Query_artifact_by_slug(root, info, slug):
         ArtifactService,
     )
 
-    artifact = ArtifactService.get_by_slug(
-        info.context.user, slug, request=info.context
-    )
+    artifact = ArtifactService.get_by_slug(info.context.user, slug)
     return _artifact_to_type(artifact) if artifact is not None else None
 
 
@@ -1087,9 +1072,7 @@ def _resolve_Query_corpus_artifacts(root, info, corpus_id):
         return []
     return [
         _artifact_to_type(a)
-        for a in ArtifactService.list_for_corpus(
-            info.context.user, int(pk), request=info.context
-        )
+        for a in ArtifactService.list_for_corpus(info.context.user, int(pk))
     ]
 
 
@@ -1126,9 +1109,7 @@ def _resolve_Query_corpus_artifact_templates(root, info, corpus_id):
             eligible=t.eligible,
             reason=t.reason,
         )
-        for t in ArtifactService.templates_for_corpus(
-            info.context.user, int(pk), request=info.context
-        )
+        for t in ArtifactService.templates_for_corpus(info.context.user, int(pk))
     ]
 
 

@@ -16,7 +16,7 @@ centralization roadmap — see
 docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 from django.db.models import QuerySet
 
@@ -27,11 +27,7 @@ if TYPE_CHECKING:
 
 
 class BadgeService(BaseService):
-    """Permission-aware badge queries with profile privacy filtering.
-
-    All public methods accept an optional ``request`` kwarg for service-layer
-    API consistency (the standard ``BaseService`` convention).
-    """
+    """Permission-aware badge queries with profile privacy filtering."""
 
     @classmethod
     def get_visible_user_badges(
@@ -39,8 +35,6 @@ class BadgeService(BaseService):
         requesting_user,
         corpus_id: Optional[int] = None,
         user_id: Optional[int] = None,
-        *,
-        request: Optional[Any] = None,
     ) -> QuerySet:
         """
         Get user badge awards visible to requesting_user.
@@ -49,7 +43,6 @@ class BadgeService(BaseService):
             requesting_user: The user making the request
             corpus_id: Optional corpus to filter badges (for corpus-specific badges)
             user_id: Optional user ID to filter to a specific user's badges
-            request: Accepted for service-layer API consistency.
 
         Returns:
             QuerySet of UserBadge objects visible to the requesting user
@@ -61,7 +54,7 @@ class BadgeService(BaseService):
         if corpus_id:
             qs = qs.filter(
                 user__in=UserService.get_visible_users(
-                    requesting_user, corpus_id=corpus_id, request=request
+                    requesting_user, corpus_id=corpus_id
                 )
             )
 
@@ -74,7 +67,7 @@ class BadgeService(BaseService):
 
     @classmethod
     def check_user_badge_visibility(
-        cls, requesting_user, user_badge_id: int, *, request: Optional[Any] = None
+        cls, requesting_user, user_badge_id: int
     ) -> tuple[bool, Optional["UserBadge"]]:
         """
         Check if requesting_user can see a specific user_badge.
@@ -85,7 +78,6 @@ class BadgeService(BaseService):
         Args:
             requesting_user: The user making the request
             user_badge_id: The ID of the UserBadge to check
-            request: Accepted for service-layer API consistency.
 
         Returns:
             Tuple of (has_permission, user_badge_object)
@@ -95,53 +87,9 @@ class BadgeService(BaseService):
         from opencontractserver.badges.models import UserBadge
 
         try:
-            user_badge = cls.get_visible_user_badges(
-                requesting_user, request=request
-            ).get(id=user_badge_id)
+            user_badge = cls.get_visible_user_badges(requesting_user).get(
+                id=user_badge_id
+            )
             return True, user_badge
         except UserBadge.DoesNotExist:
             return False, None
-
-    @classmethod
-    def get_badges_for_user(
-        cls,
-        requesting_user,
-        target_user_id: int,
-        include_corpus_badges: bool = True,
-        *,
-        request: Optional[Any] = None,
-    ) -> QuerySet:
-        """
-        Get all visible badges for a specific user.
-
-        This is a convenience method for displaying a user's badge collection.
-
-        Args:
-            requesting_user: The user making the request
-            target_user_id: The ID of the user whose badges to retrieve
-            include_corpus_badges: Whether to include corpus-specific badges
-            request: Accepted for service-layer API consistency.
-
-        Returns:
-            QuerySet of UserBadge objects for the target user
-        """
-        from opencontractserver.users.services import UserService
-
-        # First check if the target user is visible
-        if not UserService.check_user_visibility(
-            requesting_user, target_user_id, request=request
-        ):
-            from opencontractserver.badges.models import UserBadge
-
-            return UserBadge.objects.none()
-
-        # Get badges for that user
-        qs = cls.get_visible_user_badges(
-            requesting_user, user_id=target_user_id, request=request
-        )
-
-        # Optionally filter out corpus-specific badges
-        if not include_corpus_badges:
-            qs = qs.filter(corpus__isnull=True)
-
-        return qs.order_by("-awarded_at")

@@ -6,18 +6,14 @@ composition inline (``agents``, ``analyzer`` lifecycle, ``notifications``,
 ``feedback``, ``worker_uploads``) now have per-app ``services/`` packages.
 
 These tests pin the *structure* of that migration — every new service is
-importable from its package, inherits ``BaseService``, and public methods
-thread ``request`` as a keyword-only argument so the Phase-4 convention is
-applied uniformly. The behavioural coverage lives in the per-app GraphQL /
-model tests those flows already had — they exercise the same surface, now
-wired through the services.
+importable from its package and inherits ``BaseService``. The behavioural
+coverage lives in the per-app GraphQL / model tests those flows already had —
+they exercise the same surface, now wired through the services.
 
 See ``docs/refactor_plans/2026-05-23-service-layer-phase5-gap-models-plan.md``.
 """
 
 from __future__ import annotations
-
-import inspect
 
 from django.test import SimpleTestCase
 
@@ -70,77 +66,6 @@ class TestPhase5ServicePackages(SimpleTestCase):
             WorkerDocumentUploadService,
         ):
             self.assertTrue(issubclass(service, BaseService))
-
-
-class TestPhase5RequestThreadingConvention(SimpleTestCase):
-    """SCENARIO: every Phase-5 public service method threads ``request`` keyword-only.
-
-    BUSINESS RULE: Phase 4 standardised request threading onto the
-    ``BaseService`` convention — ``request`` is an optional keyword-only
-    parameter. Phase 5 services adopt the same convention so a caller does
-    not have to remember which service uses which style.
-    """
-
-    def test_phase5_service_methods_accept_request_keyword_only(self):
-        from opencontractserver.agents.services import (
-            AgentActionResultService,
-            AgentConfigurationService,
-        )
-        from opencontractserver.analyzer.services import AnalysisLifecycleService
-        from opencontractserver.feedback.services import UserFeedbackService
-        from opencontractserver.notifications.services import NotificationService
-        from opencontractserver.worker_uploads.services import (
-            CorpusAccessTokenService,
-            WorkerAccountService,
-            WorkerDocumentUploadService,
-        )
-
-        request_threaded_methods = [
-            (AgentConfigurationService, "list_visible_agents"),
-            (AgentConfigurationService, "get_agent_by_id"),
-            (AgentConfigurationService, "create_agent"),
-            (AgentConfigurationService, "update_agent"),
-            (AgentConfigurationService, "delete_agent"),
-            (AgentActionResultService, "list_visible_results"),
-            (AnalysisLifecycleService, "make_public"),
-            (AnalysisLifecycleService, "start_document_analysis"),
-            (AnalysisLifecycleService, "delete_analysis"),
-            (NotificationService, "list_for_user"),
-            (NotificationService, "get_for_user"),
-            (NotificationService, "unread_count"),
-            (NotificationService, "mark_read"),
-            (NotificationService, "mark_unread"),
-            (NotificationService, "mark_all_read"),
-            (NotificationService, "delete_for_user"),
-            (UserFeedbackService, "approve_annotation"),
-            (UserFeedbackService, "reject_annotation"),
-            (WorkerAccountService, "list_visible_accounts"),
-            (WorkerAccountService, "create_worker_account"),
-            (WorkerAccountService, "set_active"),
-            (CorpusAccessTokenService, "list_for_corpus"),
-            (CorpusAccessTokenService, "create_token"),
-            (CorpusAccessTokenService, "revoke_token"),
-            (WorkerDocumentUploadService, "list_for_corpus"),
-        ]
-
-        for service, method_name in request_threaded_methods:
-            signature = inspect.signature(getattr(service, method_name))
-            with self.subTest(service=service.__name__, method=method_name):
-                self.assertIn(
-                    "request",
-                    signature.parameters,
-                    f"{service.__name__}.{method_name} must accept request",
-                )
-                parameter = signature.parameters["request"]
-                self.assertEqual(
-                    parameter.kind,
-                    inspect.Parameter.KEYWORD_ONLY,
-                    f"{service.__name__}.{method_name} request must be keyword-only",
-                )
-                self.assertIsNone(
-                    parameter.default,
-                    f"{service.__name__}.{method_name} request must default to None",
-                )
 
 
 class TestPhase5NotificationServiceSimpleOwnership(SimpleTestCase):

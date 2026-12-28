@@ -68,18 +68,14 @@ class ArtifactService(BaseService):
     # Visibility helper (corpus-as-gate)
     # ------------------------------------------------------------------
     @classmethod
-    def _corpus_readable(
-        cls, user: Any, corpus_id: int, *, request: Any = None
-    ) -> bool:
+    def _corpus_readable(cls, user: Any, corpus_id: int) -> bool:
         return BaseService.filter_visible(Corpus, user).filter(id=corpus_id).exists()
 
     # ------------------------------------------------------------------
     # Reads
     # ------------------------------------------------------------------
     @classmethod
-    def get_by_slug(
-        cls, user: Any, slug: str, *, request: Any = None
-    ) -> Artifact | None:
+    def get_by_slug(cls, user: Any, slug: str) -> Artifact | None:
         """Return the artifact for ``slug`` iff its corpus is READ-visible.
 
         Corpus-as-gate: a public corpus's artifact is visible to anonymous
@@ -94,19 +90,17 @@ class ArtifactService(BaseService):
         )
 
     @classmethod
-    def _editable(cls, user: Any, slug: str, *, request: Any = None) -> Artifact | None:
+    def _editable(cls, user: Any, slug: str) -> Artifact | None:
         """The artifact for ``slug`` iff ``user`` may change it. Hidden looks missing."""
-        artifact = cls.get_by_slug(user, slug, request=request)
+        artifact = cls.get_by_slug(user, slug)
         if artifact is None or cls.require_permission(
-            artifact, user, PermissionTypes.UPDATE, request=request
+            artifact, user, PermissionTypes.UPDATE
         ):
             return None
         return artifact
 
     @classmethod
-    def list_for_corpus(
-        cls, user: Any, corpus_id: int, *, request: Any = None
-    ) -> list[Artifact]:
+    def list_for_corpus(cls, user: Any, corpus_id: int) -> list[Artifact]:
         """All artifacts of a corpus the caller can read (corpus-as-gate)."""
         # ``_artifact_to_type`` dereferences ``corpus`` and ``creator`` on every
         # row, so prefetch both to avoid 2N follow-up queries.
@@ -121,18 +115,16 @@ class ArtifactService(BaseService):
     # Template eligibility (data-gated picker)
     # ------------------------------------------------------------------
     @classmethod
-    def templates_for_corpus(
-        cls, user: Any, corpus_id: int, *, request: Any = None
-    ) -> list[TemplateInfo]:
+    def templates_for_corpus(cls, user: Any, corpus_id: int) -> list[TemplateInfo]:
         """Which templates this corpus's data can actually fill."""
-        if not cls._corpus_readable(user, corpus_id, request=request):
+        if not cls._corpus_readable(user, corpus_id):
             return []
 
         from opencontractserver.corpuses.services.data_story import (
             CorpusDataStoryService,
         )
 
-        story = CorpusDataStoryService.build(user, corpus_id, request=request)
+        story = CorpusDataStoryService.build(user, corpus_id)
         dated = (
             sum(1 for p in story.profiles if p.effective_date)
             if story is not None
@@ -175,7 +167,6 @@ class ArtifactService(BaseService):
         subtitle: str = "",
         byline: str = "",
         config: dict | None = None,
-        request: Any = None,
     ) -> Artifact | None:
         """Create an artifact for a corpus the caller can read.
 
@@ -192,7 +183,7 @@ class ArtifactService(BaseService):
         known = {t["id"] for t in ARTIFACT_TEMPLATES}
         if template not in known:
             return None
-        if not cls._corpus_readable(user, corpus_id, request=request):
+        if not cls._corpus_readable(user, corpus_id):
             return None
         artifact = Artifact.objects.create(
             corpus_id=corpus_id,
@@ -219,10 +210,9 @@ class ArtifactService(BaseService):
         subtitle: str | None = None,
         byline: str | None = None,
         config: dict | None = None,
-        request: Any = None,
     ) -> Artifact | None:
         """Edit an artifact's captions."""
-        artifact = cls._editable(user, slug, request=request)
+        artifact = cls._editable(user, slug)
         if artifact is None:
             return None
         if title is not None:
@@ -247,8 +237,6 @@ class ArtifactService(BaseService):
         user: Any,
         slug: str,
         image_bytes: bytes,
-        *,
-        request: Any = None,
     ) -> Artifact | None:
         """Persist the rendered poster PNG for ``slug``, for whoever may change it.
 
@@ -264,7 +252,7 @@ class ArtifactService(BaseService):
         """
         from django.core.files.base import ContentFile
 
-        artifact = cls._editable(user, slug, request=request)
+        artifact = cls._editable(user, slug)
         if artifact is None:
             return None
         # The bytes are persisted as ``<slug>.png`` at a public media URL, so

@@ -34,21 +34,16 @@ class AgentConfigurationService(BaseService):
 
     Read access is encoded on the Tier-0 manager
     (``AgentConfiguration.objects.visible_to_user``); this service is the
-    canonical entry point for resolvers, threading ``request`` into the
-    permission cache and adding the standard ``select_related`` shape.
+    canonical entry point for resolvers and adds the standard
+    ``select_related`` shape.
     """
 
     @classmethod
     def list_visible_agents(
         cls,
         user: Any,
-        *,
-        request: Any = None,
     ) -> QuerySet:
-        """Return agents visible to ``user`` with the standard prefetch shape.
-
-        ``request`` is accepted for service-layer API consistency.
-        """
+        """Return agents visible to ``user`` with the standard prefetch shape."""
         from opencontractserver.agents.models import AgentConfiguration
 
         return cls.filter_visible(AgentConfiguration, user).select_related(
@@ -62,7 +57,6 @@ class AgentConfigurationService(BaseService):
         *,
         text_search: str | None = None,
         corpus_id: int | None = None,
-        request: Any = None,
     ) -> QuerySet:
         """Return active agents the user may @-mention, narrowed by filters.
 
@@ -100,8 +94,6 @@ class AgentConfigurationService(BaseService):
         cls,
         user: Any,
         slugs: list[str],
-        *,
-        request: Any = None,
     ) -> QuerySet:
         """Return the active agents (visible to ``user``) whose slug is in ``slugs``.
 
@@ -125,8 +117,6 @@ class AgentConfigurationService(BaseService):
         cls,
         user: Any,
         agent_pk: Any,
-        *,
-        request: Any = None,
     ) -> AgentConfiguration | None:
         """IDOR-safe single-agent lookup.
 
@@ -136,7 +126,7 @@ class AgentConfigurationService(BaseService):
         """
         from opencontractserver.agents.models import AgentConfiguration
 
-        return cls.get_or_none(AgentConfiguration, agent_pk, user, request=request)
+        return cls.get_or_none(AgentConfiguration, agent_pk, user)
 
     @classmethod
     def create_agent(
@@ -155,7 +145,6 @@ class AgentConfigurationService(BaseService):
         corpus: Corpus | None = None,
         is_public: bool = True,
         preferred_llm: str | None = None,
-        request: Any = None,
     ) -> ServiceResult[AgentConfiguration]:
         """Create a new agent configuration.
 
@@ -180,9 +169,7 @@ class AgentConfigurationService(BaseService):
                     "corpus_id is required for CORPUS scope agents."
                 )
             # Defence in depth: re-check CRUD on the corpus.
-            if cls.require_permission(
-                corpus, user, PermissionTypes.CRUD, request=request
-            ):
+            if cls.require_permission(corpus, user, PermissionTypes.CRUD):
                 return ServiceResult.failure("Corpus not found")
         else:  # GLOBAL
             # Superuser gate first — surfacing the canonical "must be
@@ -232,7 +219,7 @@ class AgentConfigurationService(BaseService):
             return ServiceResult.failure(str(exc))
 
         set_permissions_for_obj_to_user(
-            user, agent, [PermissionTypes.CRUD], is_new=True, request=request
+            user, agent, [PermissionTypes.CRUD], is_new=True
         )
         cls.log_action("Created", agent, user)
         return ServiceResult.success(agent)
@@ -255,7 +242,6 @@ class AgentConfigurationService(BaseService):
         is_public: bool | None = None,
         preferred_llm: str | None = None,
         clear_preferred_llm: bool = False,
-        request: Any = None,
     ) -> ServiceResult[AgentConfiguration]:
         """Update an agent configuration after CRUD-permission verification.
 
@@ -268,7 +254,6 @@ class AgentConfigurationService(BaseService):
             agent,
             user,
             PermissionTypes.CRUD,
-            request=request,
             error_message="Agent configuration not found",
         )
         if error:
@@ -323,8 +308,6 @@ class AgentConfigurationService(BaseService):
         cls,
         user: Any,
         agent: AgentConfiguration,
-        *,
-        request: Any = None,
     ) -> ServiceResult[None]:
         """Delete an agent configuration after CRUD-permission verification.
 
@@ -336,7 +319,6 @@ class AgentConfigurationService(BaseService):
             agent,
             user,
             PermissionTypes.CRUD,
-            request=request,
             error_message="Agent configuration not found",
         )
         if error:

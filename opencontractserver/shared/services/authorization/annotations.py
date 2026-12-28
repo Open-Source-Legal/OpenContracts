@@ -8,7 +8,7 @@ from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, Whe
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
 from opencontractserver.shared.QuerySets import is_live
-from opencontractserver.shared.request_memo import deciding, request_memo
+from opencontractserver.shared.request_memo import current_scope, deciding, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls, log_attempt
@@ -44,12 +44,12 @@ class Rights(NamedTuple):
         return allows(granted, action, all_actions=INHERITED)
 
 
-def _by_id(model, context):
-    return request_memo(context, f"{model.__name__} by id")
+def _by_id(model):
+    return request_memo(f"{model.__name__} by id")
 
 
-def _fetch(rows, pk, context):
-    cache = _by_id(rows.model, context)
+def _fetch(rows, pk):
+    cache = _by_id(rows.model)
     if pk not in cache:
         try:
             cache[pk] = rows.get(pk=pk)
@@ -70,22 +70,22 @@ def _corpuses():
     return without_tree_walk(Corpus.objects.all())
 
 
-def document_for_request(document_id, context):
-    return _fetch(_documents(), document_id, context)
+def document_for_request(document_id):
+    return _fetch(_documents(), document_id)
 
 
-def corpus_for_request(corpus_id, context):
-    return _fetch(_corpuses(), corpus_id, context)
+def corpus_for_request(corpus_id):
+    return _fetch(_corpuses(), corpus_id)
 
 
-def parents_for_request(rows, field, context):
+def parents_for_request(rows, field):
     """What the two functions above find for all ``rows``, in one query.
 
     ``field`` is "document" or "corpus". A parent that a row carries is not used: it
     may have been loaded before the last change.
     """
     parents = {"document": _documents, "corpus": _corpuses}[field]()
-    cache = _by_id(parents.model, context)
+    cache = _by_id(parents.model)
     wanted = {getattr(row, f"{field}_id") for row in rows} - {None}
     missing = wanted - cache.keys()
     if missing:
@@ -216,8 +216,6 @@ def creation_parents(
     user,
     corpus_pk: int | str,
     document_pk: int | str,
-    *,
-    request=None,
 ):
     """Load both authorized parents in one query, without document fan-outs.
 
@@ -246,7 +244,6 @@ def parent_rights(
     user,
     document_id,
     corpus_id=None,
-    context=None,
     *,
     include_group_permissions=True,
     filed=None,
@@ -257,12 +254,12 @@ def parent_rights(
     """
     if user is None:
         return Rights()
-    document = document_for_request(document_id, context)
+    document = document_for_request(document_id)
     if document is None:
         return Rights()
     corpus = None
     if corpus_id is not None:
-        corpus = corpus_for_request(corpus_id, context)
+        corpus = corpus_for_request(corpus_id)
         if corpus is None:
             return Rights()
 
@@ -270,7 +267,6 @@ def parent_rights(
         return obj.user_can(
             user,
             action,
-            request=context,
             include_group_permissions=include_group_permissions,
         )
 
@@ -281,7 +277,7 @@ def parent_rights(
         if filed is None:
             paths = covered_paths(user, corpus.pk).filter(document_id=document.pk)
             return Rights(read=paths.exists())
-        walled = ethical_walls.walled(user, document, P.READ, request=context)
+        walled = ethical_walls.walled(user, document, P.READ)
         return Rights(read=filed and not walled)
     if user.is_anonymous:
         return Rights(read=corpus is None or corpus.is_public)
@@ -294,10 +290,10 @@ def parent_rights(
         comment = read if corpus and corpus.allow_comments else both(P.COMMENT)
         return Rights(read, both(P.CREATE), both(P.UPDATE), both(P.DELETE), comment)
 
-    if context is None or not include_group_permissions:
+    if current_scope() is None or not include_group_permissions:
         return compute()
     key = (user.pk, document_id, corpus_id)
-    cache = request_memo(context, "annotation rights")
+    cache = request_memo("annotation rights")
     connection = transaction.get_connection(document._state.db)
     if key in cache:
         snapshots, rights = cache[key]
@@ -345,7 +341,7 @@ def project_rights(user, read, create, update, delete, comment, *, live=True):
     )
 
 
-def row_rights(row, user, context):
+def row_rights(row, user):
     """Effective grants for authorized rows returned without a queryset projection.
 
     This includes mutation payloads. Walls grants on an annotation do not
@@ -353,13 +349,11 @@ def row_rights(row, user, context):
     """
     if row.document_id is None and not row.structural:
         return Rights()
-    shows_now = _shows_now(row, context)
+    shows_now = _shows_now(row)
     parents = (
         Rights()
         if row.document_id is None
-        else parent_rights(
-            user, row.document_id, row.corpus_id, context, filed=shows_now
-        )
+        else parent_rights(user, row.document_id, row.corpus_id, filed=shows_now)
     )
     if row.document_id is None or (row.structural and row.corpus_id is None):
         # Whoever got this row can read its document, perhaps through a corpus that
@@ -369,7 +363,7 @@ def row_rights(row, user, context):
         return Rights(read=parents.read)
     if row.structural or row.created_by_analysis_id or row.created_by_extract_id:
         changes = {
-            verb: can_change_row(user, row, action, request=context)
+            verb: can_change_row(user, row, action)
             for verb, action in _ROW_ACTIONS.items()
             if row.structural or getattr(parents, verb)
         }
@@ -381,14 +375,14 @@ def row_rights(row, user, context):
 _ROW_ACTIONS = {"update": P.UPDATE, "delete": P.DELETE, "comment": P.COMMENT}
 
 
-def _shows_now(row, context) -> bool:
+def _shows_now(row) -> bool:
     """Whether the corpus of ``row`` still holds this version of its document.
 
     For flags only, so the request may remember it. A check asks again.
     """
     if row.document_id is None or row.corpus_id is None:
         return True
-    memo = request_memo(context, "documents shown now")
+    memo = request_memo("documents shown now")
     key = (row.document_id, row.corpus_id)
     if key not in memo:
         memo.update(_shown_now([row]))
@@ -405,7 +399,7 @@ def _shown_now(rows) -> dict:
     return {pair: pair in found for pair in pairs}
 
 
-def load_for_flags(rows, user, context):
+def load_for_flags(rows, user):
     """Load once what ``row_rights`` would look up for each of ``rows``."""
     from .policies import load_for_checks
 
@@ -414,10 +408,10 @@ def load_for_flags(rows, user, context):
         field = type(rows[0])._meta.get_field(name)
         carried = [getattr(row, name) for row in rows if field.is_cached(row)]
         found = {parent.pk: parent for parent in carried if parent is not None}
-        _by_id(field.related_model, context).update(found)
-    with deciding(context):
+        _by_id(field.related_model).update(found)
+    with deciding():
         load_for_checks(rows, user, INHERITED)
-    request_memo(context, "documents shown now").update(_shown_now(rows))
+    request_memo("documents shown now").update(_shown_now(rows))
 
 
 def repairable(user, action) -> Q:
@@ -440,7 +434,7 @@ def repairable(user, action) -> Q:
     )
 
 
-def repairs_structure(user, row, action, *, request=None) -> bool:
+def repairs_structure(user, row, action) -> bool:
     if not (row.structural and site_admin(user)):
         return False
     parents = (type(row)._meta.get_field(name) for name in PARENTS)
@@ -448,7 +442,7 @@ def repairs_structure(user, row, action, *, request=None) -> bool:
         ethical_walls.applies(user, parent.related_model, action) for parent in parents
     ):
         return True
-    memo = request_memo(request, "structure to repair")
+    memo = request_memo("structure to repair")
     place = (row.document_id, row.corpus_id, row.structural_set_id)
     key = (user.pk, *place, action.value)
     if key not in memo:
@@ -457,7 +451,7 @@ def repairs_structure(user, row, action, *, request=None) -> bool:
     return memo[key]
 
 
-def can_change_row(user, row, action, *, include_group_permissions=True, request=None):
+def can_change_row(user, row, action, *, include_group_permissions=True):
     """Any action but READ, on an annotation or a relationship.
 
     Authors remain subject to parent permissions, including after revocation.
@@ -465,7 +459,7 @@ def can_change_row(user, row, action, *, include_group_permissions=True, request
     if not user.is_authenticated:
         return False
     if row.structural:
-        return repairs_structure(user, row, action, request=request)
+        return repairs_structure(user, row, action)
     if row.creator_id != user.pk or action in (P.PUBLISH, P.PERMISSION):
         for field in ("created_by_analysis", "created_by_extract"):
             if getattr(row, field + "_id") is None:
@@ -474,18 +468,16 @@ def can_change_row(user, row, action, *, include_group_permissions=True, request
                 user,
                 action,
                 include_group_permissions=include_group_permissions,
-                request=request,
             ):
                 return False
     # Membership in the corpus supplies READ only, so nobody needs to look it up.
-    document = document_for_request(row.document_id, request)
-    if document is None or not document.user_can(user, P.READ, request=request):
+    document = document_for_request(row.document_id)
+    if document is None or not document.user_can(user, P.READ):
         return False
     rights = parent_rights(
         user,
         row.document_id,
         row.corpus_id,
-        request,
         include_group_permissions=include_group_permissions,
     )
     return rights.permits(action)
@@ -676,15 +668,13 @@ def note_revisions(rows, user):
     return rows.filter(note__in=Note.objects.filter(readable_notes(user)))
 
 
-def can_access_note(
-    user, note, action, *, include_group_permissions=True, request=None
-):
+def can_access_note(user, note, action, *, include_group_permissions=True):
     from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 
     user = resolve_user_for_user_can(user)
     if user is None:
         return False
-    if ethical_walls.walled(user, note, action, request=request):
+    if ethical_walls.walled(user, note, action):
         return False
     if user.is_authenticated and is_creator(user, note):
         # A legal hold on the document or corpus leaves READ, and nothing else.
@@ -708,7 +698,6 @@ def can_access_note(
             user,
             action,
             include_group_permissions=include_group_permissions,
-            request=request,
         )
         for parent in (note.document, note.corpus)
         if parent is not None

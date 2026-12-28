@@ -6,13 +6,12 @@ Ethical walls, when enforced, override every rule in this module.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from django.apps import apps
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.request_memo import current_scope
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
     resolve_user_for_user_can,
@@ -133,7 +132,6 @@ def can_access(
     permission: P,
     *,
     include_group_permissions: bool = True,
-    request: Any = None,
 ) -> bool:
     """Evaluate a loaded object without losing the query-free creator and public paths."""
     from opencontractserver.utils.permission_optimizer import get_request_optimizer
@@ -142,7 +140,7 @@ def can_access(
     if user is None or is_deactivated(user):
         return False
     # A wall beats the public flag, authorship and every grant.
-    if ethical_walls.walled(user, instance, permission, request=request):
+    if ethical_walls.walled(user, instance, permission):
         return False
     public = getattr(instance, "is_public", False)
     if permission == P.READ and public:
@@ -159,7 +157,7 @@ def can_access(
     if not signed_in:
         return False
 
-    names = get_request_optimizer(request or current_scope()).get_granted(
+    names = get_request_optimizer().get_granted(
         user, instance, include_group_permissions=include_group_permissions
     )
     granted = from_codenames(names, instance._meta.model_name)

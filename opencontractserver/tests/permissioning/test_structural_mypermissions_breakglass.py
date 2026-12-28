@@ -136,7 +136,7 @@ class StructuralMyPermissionsBreakGlassTestCase(TestCase):
             PermissionTypes.COMMENT,
         )
         for row in rows:
-            single = row_rights(type(row).objects.get(pk=row.pk), user, None)
+            single = row_rights(type(row).objects.get(pk=row.pk), user)
             with self.subTest(user=user.username, row=str(row)):
                 expected = [row.user_can(user, action) for action in actions]
                 self.assertEqual(

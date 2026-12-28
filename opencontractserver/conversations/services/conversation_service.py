@@ -78,15 +78,12 @@ class ConversationService(BaseService):
     # --- participation and moderation ---------------------------------------
 
     @classmethod
-    def can_read(
-        cls, user: Optional[Any], conversation: Any, *, request: Optional[Any] = None
-    ) -> bool:
+    def can_read(cls, user: Optional[Any], conversation: Any) -> bool:
         """Whether ``user`` can read this loaded conversation right now."""
         return cls.user_has(
             conversation,
             cls._normalize_user(user),
             PermissionTypes.READ,
-            request=request,
         )
 
     @staticmethod
@@ -125,7 +122,6 @@ class ConversationService(BaseService):
         *,
         conversation_id: Any = None,
         parent_id: Any = None,
-        request: Optional[Any] = None,
     ) -> "ServiceResult[SavedMessage]":
         """Write in a conversation as ``user``, or reply to the message ``parent_id``.
 
@@ -142,13 +138,11 @@ class ConversationService(BaseService):
             return ServiceResult.failure(error)
         parent = None
         if parent_id is not None:
-            parent = cls.get_or_none(ChatMessage, parent_id, user, request=request)
+            parent = cls.get_or_none(ChatMessage, parent_id, user)
             if parent is None or conversation_id not in (None, parent.conversation_id):
                 return ServiceResult.failure(cls.MESSAGE_NOT_FOUND)
             conversation_id = parent.conversation_id
-        conversation = cls.get_or_none(
-            Conversation, conversation_id, user, request=request
-        )
+        conversation = cls.get_or_none(Conversation, conversation_id, user)
         if conversation is None:
             return ServiceResult.failure(cls.NOT_FOUND)
 
@@ -163,14 +157,14 @@ class ConversationService(BaseService):
                 creator=user,
             )
             set_permissions_for_obj_to_user(
-                user, message, [PermissionTypes.CRUD], is_new=True, request=request
+                user, message, [PermissionTypes.CRUD], is_new=True
             )
             linked = cls._follow_mentions(user, message)
         return ServiceResult.success(SavedMessage(message, linked))
 
     @classmethod
     def edit_message(
-        cls, user: Any, message_id: Any, content: str, *, request: Optional[Any] = None
+        cls, user: Any, message_id: Any, content: str
     ) -> "ServiceResult[SavedMessage]":
         """Replace the text of a message, and with it what the message mentions.
 
@@ -183,7 +177,7 @@ class ConversationService(BaseService):
         error = cls.content_error(content)
         if error:
             return ServiceResult.failure(error)
-        message = cls.get_message_for_edit(user, message_id, request=request)
+        message = cls.get_message_for_edit(user, message_id)
         if message is None:
             return ServiceResult.failure(cls.MESSAGE_NOT_FOUND)
         if message.msg_type != MessageTypeChoices.HUMAN:
@@ -242,9 +236,7 @@ class ConversationService(BaseService):
         return True
 
     @classmethod
-    def get_message_for_edit(
-        cls, user: Any, message_id: Any, *, request: Optional[Any] = None
-    ) -> Any | None:
+    def get_message_for_edit(cls, user: Any, message_id: Any) -> Any | None:
         """Return a message ``user`` may edit, or ``None``.
 
         Editing takes part in the conversation, so it needs READ on it. An
@@ -270,14 +262,14 @@ class ConversationService(BaseService):
             return None
         conversation = message.conversation
         if walled_off(user, conversation) or not (
-            site_admin(user) or cls.can_read(user, conversation, request=request)
+            site_admin(user) or cls.can_read(user, conversation)
         ):
             log_denial(user, message, PermissionTypes.UPDATE)
             return None
         # Nobody reads a deleted message, so its author is recognized here.
         if (
             is_creator(user, message)
-            or cls.user_has(message, user, PermissionTypes.CRUD, request=request)
+            or cls.user_has(message, user, PermissionTypes.CRUD)
             or conversation.can_moderate(user, "edit_message")
         ):
             return message
@@ -320,9 +312,7 @@ class ConversationService(BaseService):
         return ServiceResult.success(conversation if readable else None)
 
     @classmethod
-    def delete(
-        cls, user: Any, model: Any, pk: Any, *, request: Optional[Any] = None
-    ) -> "ServiceResult[Any]":
+    def delete(cls, user: Any, model: Any, pk: Any) -> "ServiceResult[Any]":
         """Remove a ``Conversation`` or a ``ChatMessage``. The row itself stays.
 
         It takes READ, and DELETE on the row or the power to moderate the
@@ -336,7 +326,7 @@ class ConversationService(BaseService):
         )
 
         with transaction.atomic():
-            row = cls.get_or_none(model, pk, user, request=request)
+            row = cls.get_or_none(model, pk, user)
             # Of two people who delete it at once, the second finds it gone.
             row = row and model.objects.select_for_update().filter(pk=row.pk).first()
             if row is None:
@@ -348,7 +338,7 @@ class ConversationService(BaseService):
                 conversation, method = row.conversation, "soft_delete_message"
                 action_type = ModerationActionType.DELETE_MESSAGE
             if not (
-                cls.user_has(row, user, PermissionTypes.DELETE, request=request)
+                cls.user_has(row, user, PermissionTypes.DELETE)
                 or conversation.can_moderate(user, method)
             ):
                 log_denial(user, row, PermissionTypes.DELETE)
@@ -451,17 +441,13 @@ class ConversationService(BaseService):
         )
 
     @classmethod
-    def get_threads_for_corpus(
-        cls, user: Optional[Any], corpus_id: int, *, request: Optional[Any] = None
-    ) -> QuerySet:
+    def get_threads_for_corpus(cls, user: Optional[Any], corpus_id: int) -> QuerySet:
         """
         Get all visible THREAD conversations for a corpus.
 
         Args:
             user: The user to filter visibility for. None is treated as anonymous.
             corpus_id: The corpus ID to get threads for.
-            request: Accepted for service-layer API consistency; the visibility
-                subquery here is not request-cached.
 
         Returns:
             QuerySet of Conversation objects (THREAD type only) visible
@@ -484,7 +470,7 @@ class ConversationService(BaseService):
 
     @classmethod
     def get_corpus_conversation_counts(
-        cls, user: Optional[Any], corpus_id: int, *, request: Optional[Any] = None
+        cls, user: Optional[Any], corpus_id: int
     ) -> tuple[int, int]:
         """
         Get thread and chat counts for a corpus in a single visibility check.
@@ -492,7 +478,6 @@ class ConversationService(BaseService):
         Args:
             user: The user to filter visibility for. None is treated as anonymous.
             corpus_id: The corpus ID to get counts for.
-            request: Accepted for service-layer API consistency.
 
         Returns:
             Tuple of (thread_count, chat_count) for visible conversations.

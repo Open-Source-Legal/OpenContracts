@@ -82,9 +82,7 @@ class CorpusSerializer(serializers.ModelSerializer):
         corpus = self.instance
         if corpus is not None and corpus.is_public:
             request = self.context["request"]
-            error = CorpusVisibilityService.label_set_error(
-                request.user, corpus, value, request=request
-            )
+            error = CorpusVisibilityService.label_set_error(request.user, corpus, value)
             if error:
                 raise serializers.ValidationError(error)
         return value

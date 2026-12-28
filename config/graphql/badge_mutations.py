@@ -160,11 +160,9 @@ def _mutate_CreateBadgeMutation(
                 corpus_pk = from_global_id(corpus_id)[1]
                 # Service-layer IDOR-safe fetch + permission gate; both produce
                 # the same unified "Corpus not found" message.
-                corpus = BaseService.get_or_none(
-                    Corpus, corpus_pk, user, request=info.context
-                )
+                corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
                 if corpus is None or BaseService.require_permission(
-                    corpus, user, PermissionTypes.UPDATE, request=info.context
+                    corpus, user, PermissionTypes.UPDATE
                 ):
                     return CreateBadgeMutation(
                         ok=False,
@@ -342,7 +340,7 @@ def _mutate_UpdateBadgeMutation(
         try:
             badge_pk = from_global_id(badge_id)[1]
             # Service-layer IDOR-safe fetch.
-            badge = BaseService.get_or_none(Badge, badge_pk, user, request=info.context)
+            badge = BaseService.get_or_none(Badge, badge_pk, user)
             if badge is None:
                 return UpdateBadgeMutation(
                     ok=False,
@@ -350,9 +348,7 @@ def _mutate_UpdateBadgeMutation(
                     badge=None,
                 )
 
-            if BaseService.require_permission(
-                badge, user, PermissionTypes.UPDATE, request=info.context
-            ):
+            if BaseService.require_permission(badge, user, PermissionTypes.UPDATE):
                 return UpdateBadgeMutation(
                     ok=False,
                     message="Badge not found",
@@ -493,16 +489,14 @@ def _mutate_DeleteBadgeMutation(payload_cls, root, info, badge_id):
         try:
             badge_pk = from_global_id(badge_id)[1]
             # Service-layer IDOR-safe fetch.
-            badge = BaseService.get_or_none(Badge, badge_pk, user, request=info.context)
+            badge = BaseService.get_or_none(Badge, badge_pk, user)
             if badge is None:
                 return DeleteBadgeMutation(
                     ok=False,
                     message="Badge not found",
                 )
 
-            if BaseService.require_permission(
-                badge, user, PermissionTypes.DELETE, request=info.context
-            ):
+            if BaseService.require_permission(badge, user, PermissionTypes.DELETE):
                 return DeleteBadgeMutation(
                     ok=False,
                     message="Badge not found",
@@ -591,7 +585,6 @@ def _mutate_AwardBadgeMutation(
                     badge.corpus,
                     awarder,
                     PermissionTypes.CRUD,
-                    request=info.context,
                 ):
                     return AwardBadgeMutation(
                         ok=False,
@@ -714,7 +707,7 @@ def _mutate_RevokeBadgeMutation(payload_cls, root, info, user_badge_id):
             badge = user_badge.badge
             if badge.badge_type == "CORPUS" and badge.corpus:
                 if BaseService.require_permission(
-                    badge.corpus, user, PermissionTypes.CRUD, request=info.context
+                    badge.corpus, user, PermissionTypes.CRUD
                 ):
                     return RevokeBadgeMutation(
                         ok=False,

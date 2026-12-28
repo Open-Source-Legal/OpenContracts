@@ -519,9 +519,7 @@ class GremlinEngineType_WRITE(Node):
     @strawberry.field(name="apiKey")
     def api_key(self, info: strawberry.Info) -> str | None:
         # READ (including publication) never grants access to credentials.
-        if not BaseService.user_has(
-            self, info.context.user, PermissionTypes.UPDATE, request=info.context
-        ):
+        if not BaseService.user_has(self, info.context.user, PermissionTypes.UPDATE):
             return None
         return coerce_str(getattr(self, "api_key", None))
 
@@ -1206,7 +1204,7 @@ def _get_node_ExtractType(info, pk):
     from opencontractserver.extracts.services import ExtractService
 
     has_perm, extract = ExtractService.check_extract_permission(
-        info.context.user, int(pk), context=info.context
+        info.context.user, int(pk)
     )
     return extract if has_perm else None
 
@@ -2644,7 +2642,7 @@ def _get_node_AnalysisType(info, pk):
     from opencontractserver.analyzer.services import AnalysisService
 
     has_perm, analysis = AnalysisService.check_analysis_permission(
-        info.context.user, int(pk), context=info.context
+        info.context.user, int(pk)
     )
     return analysis if has_perm else None
 

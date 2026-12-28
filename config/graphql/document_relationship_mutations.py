@@ -162,7 +162,6 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
                 corpus,
                 info.context.user,
                 PermissionTypes.CREATE,
-                request=info.context,
             ):
                 return CreateDocumentRelationship(
                     ok=False,
@@ -178,7 +177,6 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
                 source_doc,
                 info.context.user,
                 PermissionTypes.CREATE,
-                request=info.context,
             ):
                 return CreateDocumentRelationship(
                     ok=False,
@@ -194,7 +192,6 @@ def _mutate_CreateDocumentRelationship(payload_cls, root, info, **kwargs):
                 target_doc,
                 info.context.user,
                 PermissionTypes.CREATE,
-                request=info.context,
             ):
                 return CreateDocumentRelationship(
                     ok=False,
@@ -348,7 +345,6 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
                 user=info.context.user,
                 relationship_id=int(doc_rel_pk),
                 action=PermissionTypes.UPDATE,
-                request=info.context,
             )
 
             # IDOR protection: same message for not found or not accessible
@@ -364,7 +360,6 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
                 info.context.user,
                 doc_relationship,
                 "UPDATE",
-                request=info.context,
             ):
                 return UpdateDocumentRelationship(
                     ok=False,
@@ -428,7 +423,6 @@ def _mutate_UpdateDocumentRelationship(payload_cls, root, info, **kwargs):
                         corpus,
                         info.context.user,
                         PermissionTypes.UPDATE,
-                        request=info.context,
                     ):
                         return UpdateDocumentRelationship(
                             ok=False,
@@ -556,7 +550,6 @@ def _mutate_DeleteDocumentRelationship(payload_cls, root, info, **kwargs):
                 user=info.context.user,
                 relationship_id=int(doc_rel_pk),
                 action=PermissionTypes.DELETE,
-                request=info.context,
             )
 
             # IDOR protection: same message for not found or not accessible
@@ -570,7 +563,6 @@ def _mutate_DeleteDocumentRelationship(payload_cls, root, info, **kwargs):
                 info.context.user,
                 doc_relationship,
                 "DELETE",
-                request=info.context,
             ):
                 return DeleteDocumentRelationship(
                     ok=False,
@@ -627,9 +619,9 @@ def _mutate_DeleteDocumentRelationships(payload_cls, root, info, **kwargs):
 
             # Fetch all relationships in a single query (fixes N+1)
             visible_relationships = (
-                DocumentRelationshipService.get_visible_relationships(
-                    user=user, request=info.context
-                ).filter(id__in=relationship_pks)
+                DocumentRelationshipService.get_visible_relationships(user=user).filter(
+                    id__in=relationship_pks
+                )
             )
 
             # Build a dict for O(1) lookup
@@ -651,7 +643,6 @@ def _mutate_DeleteDocumentRelationships(payload_cls, root, info, **kwargs):
                     user,
                     doc_relationship,
                     "DELETE",
-                    request=info.context,
                 ):
                     return DeleteDocumentRelationships(
                         ok=False,

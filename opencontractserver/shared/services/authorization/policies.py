@@ -22,7 +22,7 @@ from django.db.models import Prefetch, prefetch_related_objects
 
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.prefetch_attrs import load_permission_prefetches
-from opencontractserver.shared.request_memo import current_scope, deciding
+from opencontractserver.shared.request_memo import deciding
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
     resolve_user_for_user_can,
@@ -497,7 +497,7 @@ def visible(rows, user):
     return policy_for(rows.model).rows(rows, actor)
 
 
-def can(user, row, action, *, include_group_permissions=True, request=None) -> bool:
+def can(user, row, action, *, include_group_permissions=True) -> bool:
     """Whether ``user`` may do ``action`` to ``row``.
 
     An unknown user may do nothing, and neither may a deactivated account.
@@ -512,14 +512,13 @@ def can(user, row, action, *, include_group_permissions=True, request=None) -> b
     wanted = [action]
     if action != P.READ and policy.can is not can_access:  # That one asks for READ.
         wanted.append(P.READ)
-    with deciding(request):
+    with deciding():
         return all(
             policy.can(
                 actor,
                 row,
                 needed,
                 include_group_permissions=include_group_permissions,
-                request=request,
             )
             for needed in wanted
         )
@@ -579,7 +578,6 @@ def _decide(policy, actor, row, action) -> bool:
         row,
         action,
         include_group_permissions=True,
-        request=current_scope(),
     )
 
 
@@ -605,7 +603,7 @@ def load_for_checks(rows, user, actions):
         if inherits and field in annotations.PARENTS:
             # Whatever is asked of the row, its rule asks these for all of them.
             wanted = INHERITED
-            loaded = annotations.parents_for_request(rows, field, current_scope())
+            loaded = annotations.parents_for_request(rows, field)
         else:
             related = model._meta.get_field(field).related_model
             parents = without_tree_walk(related._base_manager.all())

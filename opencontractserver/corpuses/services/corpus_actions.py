@@ -63,8 +63,6 @@ class CorpusActionService(BaseService):
         cls,
         user: User,
         action_id: int,
-        *,
-        request: Any = None,
     ) -> ServiceResult[BatchRunSummary]:
         """Queue an agent action against every eligible document in its corpus."""
         # Local imports keep this module importable when the corpuses app is
@@ -76,7 +74,7 @@ class CorpusActionService(BaseService):
         except CorpusAction.DoesNotExist:
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
 
-        return cls.batch_run_action(user, action, request=request)
+        return cls.batch_run_action(user, action)
 
     @classmethod
     def batch_run_action(
@@ -84,7 +82,6 @@ class CorpusActionService(BaseService):
         user: User,
         action: CorpusAction,
         *,
-        request: Any = None,
         allow_partial: bool = False,
     ) -> ServiceResult[BatchRunSummary]:
         """Check the caller for both direct and template-driven runs.
@@ -105,7 +102,7 @@ class CorpusActionService(BaseService):
         )
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
 
-        if not can_start(user, action, request=request):
+        if not can_start(user, action):
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
         corpus = action.corpus
         if not action.is_agent_action:
@@ -125,7 +122,7 @@ class CorpusActionService(BaseService):
         with transaction.atomic():
             active_doc_ids = set(
                 CorpusDocumentService.get_corpus_documents_visible_to_user(
-                    user, corpus, request=request
+                    user, corpus
                 ).values_list("id", flat=True)
             )
             total_active = len(active_doc_ids)
@@ -213,8 +210,6 @@ class CorpusActionService(BaseService):
         user: User,
         corpus: Corpus,
         template: CorpusActionTemplate,
-        *,
-        request: Any = None,
     ) -> tuple[CorpusAction | None, bool]:
         """Clone ``template`` into ``corpus`` as a ``CorpusAction``, idempotently.
 
@@ -258,9 +253,7 @@ class CorpusActionService(BaseService):
                 False,
             )
 
-        set_permissions_for_obj_to_user(
-            user, action, [PermissionTypes.CRUD], request=request
-        )
+        set_permissions_for_obj_to_user(user, action, [PermissionTypes.CRUD])
         return action, True
 
     @classmethod

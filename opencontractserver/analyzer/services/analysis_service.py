@@ -9,7 +9,7 @@ Phase 3 of the service-layer centralization roadmap — see
 Behaviour is preserved exactly — this is a relocation, not a rewrite.
 """
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 from django.db.models import QuerySet
 
@@ -34,7 +34,7 @@ class AnalysisService(BaseService):
 
     @classmethod
     def check_analysis_permission(
-        cls, user, analysis_id: int, context: Optional[Any] = None
+        cls, user, analysis_id: int
     ) -> tuple[bool, Optional["Analysis"]]:
         """
         Check if user can access an analysis.
@@ -47,8 +47,6 @@ class AnalysisService(BaseService):
         Args:
             user: The requesting user
             analysis_id: The analysis ID to check
-            context: Optional GraphQL context (``info.context``) threaded into
-                ``user_can`` so Tier-2 request-scoped permission caching applies.
         """
         try:
             row = analysis_details(user).filter(pk=analysis_id).first()
@@ -61,7 +59,6 @@ class AnalysisService(BaseService):
         cls,
         user,
         corpus_id: Optional[int] = None,
-        context: Optional[Any] = None,
     ) -> QuerySet:
         """
         Get analyses visible to user based on:
@@ -71,8 +68,6 @@ class AnalysisService(BaseService):
         Args:
             user: The requesting user
             corpus_id: Optional corpus ID to scope the query
-            context: Optional GraphQL context (``info.context``) threaded into
-                ``user_can`` so Tier-2 request-scoped permission caching applies.
         """
         qs = analysis_details(user, corpus_id)
         qs = (

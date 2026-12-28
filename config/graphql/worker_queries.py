@@ -68,7 +68,6 @@ def _resolve_Query_worker_accounts(root, info, name_contains=None, is_active=Non
         user,
         name_contains=name_contains,
         is_active=is_active,
-        request=info.context,
     )
     is_superuser = site_admin(user)
 
@@ -118,7 +117,6 @@ def _resolve_Query_corpus_access_tokens(root, info, corpus_id, is_active=None):
         info.context.user,
         corpus_id,
         is_active=is_active,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)
@@ -182,7 +180,6 @@ def _resolve_Query_worker_document_uploads(
         status=status,
         limit=limit,
         offset=offset,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)

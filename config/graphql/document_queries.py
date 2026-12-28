@@ -288,7 +288,7 @@ def _resolve_Query_document(root, info, **kwargs):
         except (ValueError, TypeError, OverflowError):
             return None
 
-    memo = request_memo(info.context, "documents asked for")
+    memo = request_memo("documents asked for")
     key = (info.context.user.pk, document_id)
     if key in memo:
         return memo[key]
@@ -298,9 +298,7 @@ def _resolve_Query_document(root, info, **kwargs):
     # both not-found and not-visible. Historical behavior raised
     # DoesNotExist via ``.get(id=pk)``; we now consistently return None
     # so the resolver surfaces a nullable Document field.
-    document = BaseService.get_or_none(
-        Document, pk, info.context.user, request=info.context
-    )
+    document = BaseService.get_or_none(Document, pk, info.context.user)
 
     memo[key] = document
     return document
@@ -501,14 +499,12 @@ def _resolve_Query_document_relationships(root, info, **kwargs):
             user=user,
             document_id=doc_pk,
             corpus_id=corpus_pk,
-            request=info.context,
         )
     else:
         # Get all visible relationships with optional corpus filter
         queryset = DocumentRelationshipService.get_visible_relationships(
             user=user,
             corpus_id=corpus_pk,
-            request=info.context,
         )
 
     return queryset.distinct().order_by("-created")
@@ -637,7 +633,6 @@ def _resolve_Query_bulk_doc_relationships(root, info, document_id, **kwargs):
         user=user,
         document_id=doc_pk,
         corpus_id=corpus_pk,
-        request=info.context,
     )
 
     # Apply optional relationship_type filter
@@ -835,9 +830,7 @@ def _resolve_Query_ingestion_source(root, info, id, **kwargs):
             return None
     except (ValueError, TypeError):
         return None
-    return BaseService.get_or_none(
-        IngestionSource, pk, info.context.user, request=info.context
-    )
+    return BaseService.get_or_none(IngestionSource, pk, info.context.user)
 
 
 def q_ingestion_source(

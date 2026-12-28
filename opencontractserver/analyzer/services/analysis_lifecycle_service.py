@@ -56,9 +56,7 @@ class AnalysisLifecycleService(BaseService):
 
     Reads are owned by :class:`AnalysisService` (Phase 3); this service owns
     the mutating surface. The jobs it queues ask it again when they start, because
-    rights can go while a job waits. Every method takes an optional ``request`` kwarg so
-    permission checks share the Tier-2 cache when called from a GraphQL
-    resolver / mutation.
+    rights can go while a job waits.
     """
 
     # Statuses that count as "this analysis still has pending/in-flight work",
@@ -122,9 +120,7 @@ class AnalysisLifecycleService(BaseService):
     )
 
     @classmethod
-    def publishable(
-        cls, user: Any, analysis_pk: Any, *, request: Any = None
-    ) -> ServiceResult[Analysis]:
+    def publishable(cls, user: Any, analysis_pk: Any) -> ServiceResult[Analysis]:
         """The analysis, if ``user`` may make it public. **Superusers only.**
 
         They also need READ on it, and a wall stops them like anyone else. Asked
@@ -135,8 +131,8 @@ class AnalysisLifecycleService(BaseService):
         publish = PermissionTypes.PERMISSION
         if not administers(user, Analysis, publish, pk=analysis_pk):
             return ServiceResult.failure("Only superusers can make analyses public.")
-        analysis = cls.get_or_none(Analysis, analysis_pk, user, request=request)
-        if analysis is None or walled(user, analysis, publish, request=request):
+        analysis = cls.get_or_none(Analysis, analysis_pk, user)
+        if analysis is None or walled(user, analysis, publish):
             if analysis is not None:
                 log_denial(user, analysis, publish)
             return ServiceResult.failure(
@@ -149,8 +145,6 @@ class AnalysisLifecycleService(BaseService):
         cls,
         user: Any,
         analysis_pk: Any,
-        *,
-        request: Any = None,
     ) -> ServiceResult[str]:
         """Kick off the make-public task for an analysis (see ``publishable``).
 
@@ -161,7 +155,7 @@ class AnalysisLifecycleService(BaseService):
             make_analysis_public_task,
         )
 
-        analysis, error = cls.publishable(user, analysis_pk, request=request)
+        analysis, error = cls.publishable(user, analysis_pk)
         if analysis is None:
             return ServiceResult.failure(error)
 
@@ -183,7 +177,6 @@ class AnalysisLifecycleService(BaseService):
         document_pk: Any | None = None,
         corpus_pk: Any | None = None,
         analysis_input_data: dict[str, Any] | None = None,
-        request: Any = None,
     ) -> ServiceResult[Analysis]:
         """Start a document or corpus analysis using the specified analyzer.
 
@@ -231,7 +224,7 @@ class AnalysisLifecycleService(BaseService):
             if corpus_obj is None:
                 return ServiceResult.failure(not_found_msg)
             if not site_admin(user) and cls.require_permission(
-                corpus_obj, user, PermissionTypes.UPDATE, request=request
+                corpus_obj, user, PermissionTypes.UPDATE
             ):
                 return ServiceResult.failure(not_found_msg)
             if (
@@ -411,17 +404,13 @@ class AnalysisLifecycleService(BaseService):
         ).update(modified=timezone.now(), **{field: message})
 
     @classmethod
-    def deletable(
-        cls, user: Any, analysis_pk: Any, *, request: Any = None
-    ) -> ServiceResult[Analysis]:
+    def deletable(cls, user: Any, analysis_pk: Any) -> ServiceResult[Analysis]:
         """The analysis, if ``user`` may delete it. Asked again when the job runs.
 
         Performs four gates in order:
 
         1. IDOR-safe lookup (``cls.get_or_none``) — same response for
-           not-found and not-permitted. Routes through ``BaseService`` so
-           ``request`` is threaded into the Tier-2 permission cache; the
-           subsequent ``user_can`` call below reuses the cached entry.
+           not-found and not-permitted.
         2. ``user_lock`` check — the lock is observable state to anyone who
            can READ the analysis, so a distinct error is OK here. Backend
            locks (``user_lock`` set by another user) reject; the lock-holder
@@ -433,7 +422,7 @@ class AnalysisLifecycleService(BaseService):
         """
         from opencontractserver.analyzer.models import Analysis
 
-        analysis = cls.get_or_none(Analysis, analysis_pk, user, request=request)
+        analysis = cls.get_or_none(Analysis, analysis_pk, user)
         if analysis is None:
             return ServiceResult.failure(cls._DELETE_NOT_FOUND_MSG)
 
@@ -442,9 +431,7 @@ class AnalysisLifecycleService(BaseService):
                 "Specified object is locked by another user. Cannot be deleted."
             )
 
-        if cls.require_permission(
-            analysis, user, PermissionTypes.DELETE, request=request
-        ):
+        if cls.require_permission(analysis, user, PermissionTypes.DELETE):
             return ServiceResult.failure(cls._DELETE_NOT_FOUND_MSG)
 
         if kept := cls.require_deletable(analysis, user):
@@ -456,8 +443,6 @@ class AnalysisLifecycleService(BaseService):
         cls,
         user: Any,
         analysis_pk: Any,
-        *,
-        request: Any = None,
     ) -> ServiceResult[None]:
         """Delete an analysis (see ``deletable``), asynchronously.
 
@@ -466,7 +451,7 @@ class AnalysisLifecycleService(BaseService):
         """
         from opencontractserver.tasks import delete_analysis_and_annotations_task
 
-        analysis, error = cls.deletable(user, analysis_pk, request=request)
+        analysis, error = cls.deletable(user, analysis_pk)
         if analysis is None:
             return ServiceResult.failure(error)
 

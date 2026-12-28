@@ -45,8 +45,8 @@ from opencontractserver.shared.services.base import BaseService
 ```
 
 Checks share what they look up with the HTTP request being answered, without being
-told. `request=` on `get_or_none`, `require_permission` and `user_has` names it for code
-that runs without the middleware, such as a schema test. It never changes the answer.
+told. Nobody hands a request to a service. A test that runs without the middleware and
+wants the same uses `with request_memo.answering(request):`.
 
 ### Recipe 1 — `visible_to_user`
 
@@ -60,7 +60,7 @@ BaseService.filter_visible(Model, user)
 
 # ✅ IDOR-safe single-object fetch — returns None instead of raising;
 #    collapses not-found and permission-denied into one branch
-obj = BaseService.get_or_none(Model, pk, user, request=info.context)
+obj = BaseService.get_or_none(Model, pk, user)
 if obj is None:
     return MyMutation(ok=False, message="Not found")
 ```
@@ -80,9 +80,7 @@ if not obj.user_can(user, PermissionTypes.UPDATE):
     return MyMutation(ok=False, message="Denied")
 
 # ✅ Fail-fast gate — returns "" on grant, error string on denial
-error = BaseService.require_permission(
-    obj, user, PermissionTypes.UPDATE, request=info.context
-)
+error = BaseService.require_permission(obj, user, PermissionTypes.UPDATE)
 if error:
     return MyMutation(ok=False, message=error)
 ```
@@ -92,9 +90,7 @@ if error:
 can_edit = obj.user_can(user, PermissionTypes.UPDATE)
 
 # ✅ Boolean for UI-state fields (can_edit_summary, can_view_history, etc.)
-can_edit = BaseService.user_has(
-    obj, user, PermissionTypes.UPDATE, request=info.context
-)
+can_edit = BaseService.user_has(obj, user, PermissionTypes.UPDATE)
 ```
 
 `require_permission` is for resolvers that need to abort with an error
@@ -125,7 +121,7 @@ own; a plain list field has to return `as_page(queryset)`.
 ### When the generic helpers aren't enough
 
 If a dedicated per-app service method exists that matches your
-operation semantically (e.g. `CorpusDocumentService.get_corpus_document_by_id`,
+operation semantically (e.g. `CorpusDocumentService.get_corpus_document_by_slug`,
 `ConversationService.get_threads_for_corpus`, `AnnotationService.get_document_annotations`),
 prefer it — it may layer prefetches, request-scoped caching, or extra
 domain logic on top of the generic `BaseService.*` call. The per-app
@@ -150,10 +146,10 @@ operations that resolvers / tools used to inline against Tier 0:
 | `BaseService.filter_visible_qs(queryset, user, **kwargs)` | Same intent as `filter_visible`, but starts from an **existing queryset or related manager** — chains the queryset's own `visible_to_user` so the visibility predicate stays in the same `WHERE` expression tree as any prior `.filter(...)` clauses (no correlated `pk__in` subquery). Use this in `DjangoObjectType.get_queryset` overrides and reverse-relation field resolvers. Requires a model whose *queryset* carries `visible_to_user` (`PermissionManager`, `PermissionedTreeQuerySet`, per-app QuerySets); models that keep the bare `BaseVisibilityManager` (`UserExport`, `UserImport`, ...) fail closed with `TypeError` — use `filter_visible(Model, user).filter(pk__in=related.values("pk"))` for those (see `config/graphql/user_types.py::_filter_visible_transfers`). | `QuerySet` |
 | `BaseService.filter_retrievable(Model, user, *, corpus_id=None, document_id=None, history=False)` | The `Annotation` or `Relationship` rows a **search** may return. It finds what the caller can already list in that scope: the corpus view inside a corpus, the cross-corpus listing outside one. Start every retrieval from it and only narrow it. See [Retrieval scope](../permissioning/consolidated_permissioning_guide.md#retrieval-scope). | `QuerySet` |
 | `BaseService.retrieval_documents(user, *, corpus_id=None, document_id=None, history=False)` | The documents those rows come from, for resolving a shared structural hit to one copy. | `QuerySet` |
-| `BaseService.get_or_none(Model, pk, user, permission=None, *, request=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
+| `BaseService.get_or_none(Model, pk, user, permission=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
 | `BaseService.is_readable(Model, pk, user)` | Whether `get_or_none` would find the row, for checks that discard it. | `bool` |
-| `BaseService.require_permission(instance, user, permission, *, request=None, error_message=None)` | Fail-fast gate on a single object. Returns `""` on grant; a human-readable denial string otherwise — feed it straight into a `ServiceResult` / `ok=False` envelope. ⚠️ Truthy on **denial** (inverse of the legacy `if user_can(...)` idiom — see the in-method docstring). | `str` |
-| `BaseService.user_has(instance, user, permission, *, request=None)` | Boolean yes/no for UI-state fields (`can_edit_summary`, `can_create_labels`, etc.). | `bool` |
+| `BaseService.require_permission(instance, user, permission, *, error_message=None)` | Fail-fast gate on a single object. Returns `""` on grant; a human-readable denial string otherwise — feed it straight into a `ServiceResult` / `ok=False` envelope. ⚠️ Truthy on **denial** (inverse of the legacy `if user_can(...)` idiom — see the in-method docstring). | `str` |
+| `BaseService.user_has(instance, user, permission)` | Boolean yes/no for UI-state fields (`can_edit_summary`, `can_create_labels`, etc.). | `bool` |
 
 To check many rows, use `BaseService.allowed(rows, user, permission)` (the rows that
 allow it), `BaseService.rights(rows, user)` (everything, for each row) or
@@ -188,14 +184,14 @@ which gives the arguments. Refused reads are not.
 | App | Service module | Key methods |
 |-----|----------------|-------------|
 | `corpuses` | `services/corpus_service.py` (`CorpusService`) | `get_by_slug` (the one lookup by corpus slug, with an optional creator slug; a corpus slug alone can match several corpora), `delete_corpus`, `set_visibility`, `update_description`, `grant_creator_permissions` |
-| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_id`/`by_slug`, `is_document_in_corpus`, doc add/remove |
+| `corpuses` | `services/corpus_documents.py` (`CorpusDocumentService`) | `get_corpus_documents` (corpus-as-gate), `get_corpus_documents_visible_to_user` (MIN-perm), `get_corpus_document_by_slug`, doc add/remove |
 | `corpuses` | `services/corpus_groups.py` (`CorpusGroupService`) | `list_visible_groups`, `get_group_by_id`/`get_group_by_ref` (IDOR-safe, pk or slug), `get_group_corpora_visible_to_user` (call-time member-corpus gate for `search_across_corpora`), group CRUD |
-| `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, `get_folder_tree`, folder CRUD |
+| `corpuses` | `services/folders.py` (`FolderCRUDService`) | `get_visible_folders`, `get_folder_by_id`, folder CRUD |
 | `corpuses` | `services/folder_documents.py` (`FolderDocumentService`) | `move_document_to_folder`, `get_document_folder` |
 | `corpuses` | `services/lifecycle.py` (`DocumentLifecycleService`) | `get_deleted_documents`, `soft_delete_document`, `restore_document`, `permanently_delete_document`, `empty_trash` |
 | `corpuses` | `services/paths.py` (`CorpusPathService`) | `DocumentPath` disambiguation internals |
-| `documents` | `document_service.py` (`DocumentService`) | `get_document_by_id`, `create_document`, `set_document_permissions`, `check_user_upload_quota`, `validate_file_type` |
-| `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions`, `get_extracts_for_document`, `get_analysis_rows_for_document` |
+| `documents` | `document_service.py` (`DocumentService`) | `create_document`, `check_user_upload_quota`, `validate_file_type` |
+| `documents` | `services/actions.py` (`DocumentActionsService`) | `get_document_actions` |
 | `documents` | `services/addresses.py` (`DocumentAddressService`) | `resolve` (the one lookup by the slugs in a document's URL; never look a document up by its slug alone) |
 | `documents` | `services/relationships.py` (`DocumentRelationshipService`) | `get_visible_relationships`, `get_relationships_for_document`, `get_relationship_counts_by_document`, `user_has_permission` |
 | `documents` | `services/summaries.py` (`DocumentSummaryService`) | `revise` (the one way to write a summary for a user) |
@@ -208,8 +204,8 @@ which gives the arguments. Refused reads are not.
 | `extracts` | `services/extract_service.py` (`ExtractService`) | `check_extract_permission`, `get_visible_extracts`, `get_extract_datacells` |
 | `extracts` | `services/metadata.py` (`MetadataService`) | `get_corpus_metadata_columns`, `get_document_metadata`, `get_documents_metadata_batch`, `check_metadata_mutation_permission` |
 | `conversations` | `services/conversation_service.py` (`ConversationService`) | `get_threads_for_corpus`, `get_corpus_conversation_counts`, `can_read`, `filter_readers`, `get_message_for_edit`, `moderate` |
-| `users` | `services/user_service.py` (`UserService`) | `get_visible_users`, `check_user_visibility`, `get_users_for_mention` |
-| `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility`, `get_badges_for_user` |
+| `users` | `services/user_service.py` (`UserService`) | `get_visible_users`, `check_user_visibility` |
+| `badges` | `services/badge_service.py` (`BadgeService`) | `get_visible_user_badges`, `check_user_badge_visibility` |
 | `agents` | `services/agent_configuration_service.py` (`AgentConfigurationService`) | `list_visible_agents`, `search_mentionable_agents`, `get_active_agents_by_slugs`, `get_agent_by_id`, agent CRUD |
 | `agents` | `services/agent_action_result_service.py` (`AgentActionResultService`) | `list_visible_results` |
 | `agents` | `services/corpus_memory_service.py` (`CorpusMemoryService`) | `get_memory`, `edit_memory`, `list_history`, `can_edit_shared` |
@@ -272,7 +268,7 @@ single request collapse to one DB hit:
   on the GraphQL request as `request._permission_query_optimizer`, keyed by
   `(user_id, content_type_id, instance_pk, include_group_permissions)`.
   Every check uses the one of the request being answered
-  (`request_memo.py::current_scope`), or of the `request=` it is given.
+  (`request_memo.py::current_scope`).
 
 Invalidation: `set_permissions_for_obj_to_user`, the Walls admin forms and changes to
 group membership expire what was remembered, on every loaded copy in the process. Only

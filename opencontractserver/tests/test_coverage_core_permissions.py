@@ -29,6 +29,7 @@ from config.graphql.core.permissions import (
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
@@ -67,27 +68,23 @@ class GetAnonymousUserIdCoverageTestCase(TestCase):
         self.user = User.objects.create_user(username="ganon_user", password="pw")
 
     def test_a_request_asks_once_when_there_is_no_such_account(self):
-        ctx = _Ctx(self.user)
         with mock.patch(
             "config.graphql.core.permissions.User.get_anonymous",
             side_effect=RuntimeError("no anonymous user configured"),
-        ) as lookup:
+        ) as lookup, answering(_Ctx(self.user)):
             for _ in range(2):
-                self.assertIsNone(get_anonymous_user_id(_Info(ctx)))
+                self.assertIsNone(get_anonymous_user_id())
         lookup.assert_called_once()
 
-    def test_broken_lookup_on_frozen_context_does_not_raise(self):
-        ctx = _FrozenCtx(self.user)
+    def test_broken_lookup_outside_a_request_does_not_raise(self):
         with mock.patch(
             "config.graphql.core.permissions.User.get_anonymous",
             side_effect=RuntimeError("no anonymous user configured"),
         ):
-            result = get_anonymous_user_id(_Info(ctx))
-        self.assertIsNone(result)
+            self.assertIsNone(get_anonymous_user_id())
 
-    def test_successful_lookup_on_frozen_context_still_returns_id(self):
-        ctx = _FrozenCtx(self.user)
-        result = get_anonymous_user_id(_Info(ctx))
+    def test_successful_lookup_outside_a_request_still_returns_id(self):
+        result = get_anonymous_user_id()
         self.assertIsNotNone(result)
         self.assertEqual(result, User.get_anonymous().id)  # type: ignore[attr-defined]
 

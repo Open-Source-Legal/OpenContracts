@@ -43,6 +43,7 @@ from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -404,11 +405,9 @@ class PrivateCorpusNameTests(NamesTestCase):
         current = Annotation.objects.get(pk=stale.pk)
         self.assertIn(replacement.slug, current.link_url)
 
-        request = SimpleNamespace()
+        self.enterContext(answering(SimpleNamespace()))
         for mention in (stale, current, stale):
-            links = CorpusReferenceService.open_links(
-                [mention], self.colleague, request=request
-            )
+            links = CorpusReferenceService.open_links([mention], self.colleague)
             self.assertNotIn(stale.link_url, links.values())
             if mention is current:
                 self.assertEqual(links, {current.pk: current.link_url})
@@ -433,22 +432,18 @@ class PrivateCorpusNameTests(NamesTestCase):
         # Shared annotations have no single document to use for a deep link.
         with self.assertRaisesMessage(ValueError, "has no associated document"):
             create_markdown_link("annotation", plain.pk, self.owner.pk)
-        request = SimpleNamespace()
+        self.enterContext(answering(SimpleNamespace()))
         with self.assertNumQueries(1):
             self.assertEqual(
-                CorpusReferenceService.open_links(
-                    [plain], self.colleague, request=request
-                ),
+                CorpusReferenceService.open_links([plain], self.colleague),
                 {plain.pk: plain.link_url},
             )
             self.assertEqual(
-                CorpusReferenceService.open_links(
-                    [mention], self.colleague, request=request
-                ),
+                CorpusReferenceService.open_links([mention], self.colleague),
                 {},
             )
         self.assertEqual(
-            CorpusReferenceService.open_links([mention], self.owner, request=request),
+            CorpusReferenceService.open_links([mention], self.owner),
             {mention.pk: mention.link_url},
         )
 

@@ -618,28 +618,17 @@ class EnforcementSwitchTests(EthicalWallCase):
         self.assertNotIn("RECURSIVE", " ".join(lookups))
 
     def test_a_request_remembers_wall_checks(self):
-        request = RequestFactory().get("/")
-        with enforced:
+        with enforced, answering(RequestFactory().get("/")):
             self.assertEqual(
                 self.queries(
-                    lambda: ethical_walls.walled(
-                        self.conflicted, self.matter, P.READ, request=request
-                    )
+                    lambda: ethical_walls.walled(self.conflicted, self.matter, P.READ)
                 ),
                 2,  # Which walls concern this person, and is the matter behind one?
             )
             with self.assertNumQueries(0):
                 self.assertTrue(
-                    ethical_walls.walled(
-                        self.conflicted, self.matter, P.READ, request=request
-                    )
+                    ethical_walls.walled(self.conflicted, self.matter, P.READ)
                 )
-            # An object that cannot carry attributes simply is not cached on.
-            self.assertTrue(
-                ethical_walls.walled(
-                    self.conflicted, self.matter, P.READ, request=object()
-                )
-            )
 
     def test_nothing_changes_for_people_whom_no_wall_concerns(self):
         """One short lookup, and the queries are those of an install without walls."""
@@ -783,11 +772,9 @@ class EnforcementSwitchTests(EthicalWallCase):
         matter = Corpus.objects.get(pk=self.matter.pk)
         barriers.screen("S", parties=[visitor], objects=[matter])
         for order in ((None, AnonymousUser()), (AnonymousUser(), None)):
-            request = RequestFactory().get("/")
-            with enforced:
+            with enforced, answering(RequestFactory().get("/")):
                 answers = {
-                    user: ethical_walls.walled(user, matter, P.READ, request=request)
-                    for user in order
+                    user: ethical_walls.walled(user, matter, P.READ) for user in order
                 }
             self.assertEqual(answers, {None: False, order[order[0] is None]: True})
 

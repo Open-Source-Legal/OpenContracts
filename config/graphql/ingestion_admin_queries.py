@@ -137,7 +137,6 @@ def _resolve_Query_admin_document_ingestion(
         status=status,
         limit=limit,
         offset=offset,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)
@@ -226,7 +225,6 @@ def _resolve_Query_admin_worker_uploads(
         status=status,
         limit=limit,
         offset=offset,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)
@@ -322,7 +320,6 @@ def _resolve_Query_admin_corpus_imports(
         status=status,
         limit=limit,
         offset=offset,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)

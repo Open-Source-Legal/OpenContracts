@@ -118,9 +118,7 @@ def _mutate_StartResearchReport(
             message=(f"Prompt must be 1–{MAX_RESEARCH_PROMPT_CHARS} characters."),
             obj=None,
         )
-    corpus = BaseService.get_or_none(
-        Corpus, corpus_pk, info.context.user, request=info.context
-    )
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
     if corpus is None:
         return payload_cls(
             ok=False, message="Corpus not found or not visible.", obj=None
@@ -136,9 +134,7 @@ def _mutate_StartResearchReport(
 
         group_pk = _decode_global_pk(corpus_group_id)
         corpus_group = (
-            CorpusGroupService.get_group_by_id(
-                info.context.user, group_pk, request=info.context
-            )
+            CorpusGroupService.get_group_by_id(info.context.user, group_pk)
             if group_pk is not None
             else None
         )
@@ -155,7 +151,6 @@ def _mutate_StartResearchReport(
             title=title,
             max_steps=max_steps,
             corpus_group=corpus_group,
-            request=info.context,
         )
     except ConcurrentResearchInProgress as exc:
         return payload_cls(ok=False, message=str(exc), obj=None)
@@ -214,7 +209,7 @@ def _mutate_CancelResearchReport(payload_cls, root, info, id):
     return payload_cls(
         ok=True,
         message="Cancel requested.",
-        obj=BaseService.get_or_none(ResearchReport, pk, user, request=info.context),
+        obj=BaseService.get_or_none(ResearchReport, pk, user),
     )
 
 

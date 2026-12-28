@@ -40,7 +40,6 @@ class RelationshipService(BaseService):
         structural: Optional[bool] = None,
         extract_id: Optional[int] = None,
         strict_extract_mode: bool = False,
-        context=None,
     ) -> QuerySet:
         """
         Get relationships with optimized prefetching.
@@ -50,17 +49,16 @@ class RelationshipService(BaseService):
         1. Direct document relationships (document FK) - corpus-specific relationships
         2. Structural relationships via document's structural_annotation_set (structural_set FK) - shared relationships
 
-        ``context`` allows the request-level caches in
+        The request-level caches in
         ``AnnotationService._compute_effective_permissions`` /
-        ``_get_document_for_request`` to be shared with the annotation resolver
+        ``_get_document_for_request`` are shared with the annotation resolver
         in the same GraphQL operation.
         """
         from opencontractserver.annotations.models import Relationship
 
         # Use unified permission check from AnnotationService.
-        # Pass context so the result is cached for the rest of the request.
         rights = AnnotationService._compute_effective_permissions(
-            user, document_id, corpus_id, context=context
+            user, document_id, corpus_id
         )
 
         if not rights.read:
@@ -68,7 +66,7 @@ class RelationshipService(BaseService):
 
         # Fetch document via the request cache (same instance as the annotation
         # resolver uses, when both run in the same GraphQL request).
-        document = AnnotationService._get_document_for_request(document_id, context)
+        document = AnnotationService._get_document_for_request(document_id)
         if document is None:
             return Relationship.objects.none()
         # READ on both does not mean that the document is in the corpus.
@@ -98,7 +96,6 @@ class RelationshipService(BaseService):
             corpus_id=corpus_id,
             analysis_id=analysis_id,
             check_current_version=document.is_current,
-            context=context,
         )
         if pages:
             on_pages = visible_annotations.filter(page__in=pages)

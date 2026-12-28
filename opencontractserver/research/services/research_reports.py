@@ -105,15 +105,11 @@ class ResearchReportService(BaseService):
     # Kickoff
     # ------------------------------------------------------------------
     @classmethod
-    def require_scope(
-        cls, user: Any, corpus: Any, *, corpus_group: Any = None, request: Any = None
-    ) -> None:
+    def require_scope(cls, user: Any, corpus: Any, *, corpus_group: Any = None) -> None:
         """Require an active actor with access to the anchor corpus and group."""
         if user is None or not user.is_active:
             raise PermissionError("Research requester is inactive or missing")
-        error = cls.require_permission(
-            corpus, user, PermissionTypes.READ, request=request
-        )
+        error = cls.require_permission(corpus, user, PermissionTypes.READ)
         if error:
             raise PermissionError(error)
 
@@ -142,7 +138,6 @@ class ResearchReportService(BaseService):
         originating_message: Any = None,
         max_steps: int | None = None,
         corpus_group: Any = None,
-        request: Any = None,
     ) -> ResearchReport:
         """Create a QUEUED ResearchReport and enqueue the Celery task.
 
@@ -159,7 +154,7 @@ class ResearchReportService(BaseService):
                 the same ``(user, corpus)`` exists inside the configured
                 concurrency-guard window.
         """
-        cls.require_scope(user, corpus, corpus_group=corpus_group, request=request)
+        cls.require_scope(user, corpus, corpus_group=corpus_group)
 
         default_max_steps: int = getattr(
             settings, "DEEP_RESEARCH_DEFAULT_MAX_STEPS", DEFAULT_MAX_STEPS_FALLBACK
@@ -237,7 +232,6 @@ class ResearchReportService(BaseService):
         user: Any,
         corpus: Any,
         limit: int = 5,
-        request: Any = None,
     ) -> list[ResearchReport]:
         """Return the user's most recent reports for ``corpus`` (newest first).
 
@@ -293,11 +287,6 @@ class ResearchReportService(BaseService):
             started_at=started or timezone.now(),
             error_message="",
         )
-
-    @classmethod
-    def mark_progress(cls, report: ResearchReport) -> None:
-        report.last_progress_at = timezone.now()
-        report.save(update_fields=["last_progress_at", "modified"])
 
     @classmethod
     def mark_completed(

@@ -495,8 +495,8 @@ class TestDocumentActionsSuperuser(TestCase):
         )
 
 
-class TestGetCorpusActionsForCorpus(TestCase):
-    """Tests for get_corpus_actions_for_corpus method."""
+class TestCorpusActionsOfADocument(TestCase):
+    """Tests for the corpus actions that get_document_actions returns."""
 
     def setUp(self):
         """Create test scenario for corpus actions."""
@@ -530,6 +530,13 @@ class TestGetCorpusActionsForCorpus(TestCase):
             [PermissionTypes.READ],
         )
 
+        self.document, _, _ = self.corpus.add_document(
+            document=Document.objects.create(
+                title="Test Document", creator=self.owner, is_public=False
+            ),
+            user=self.owner,
+        )
+
         # Create fieldset and corpus action
         self.fieldset = Fieldset.objects.create(
             name="Test Fieldset",
@@ -550,10 +557,11 @@ class TestGetCorpusActionsForCorpus(TestCase):
         WHEN: Querying for corpus actions
         THEN: Actions should be visible
         """
-        actions = DocumentActionsService.get_corpus_actions_for_corpus(
+        actions = DocumentActionsService.get_document_actions(
             user=self.owner,
+            document_id=self.document.id,
             corpus_id=self.corpus.id,
-        )
+        )["corpus_actions"]
 
         self.assertIn(
             self.corpus_action,
@@ -574,10 +582,11 @@ class TestGetCorpusActionsForCorpus(TestCase):
             [PermissionTypes.READ],
         )
 
-        actions = DocumentActionsService.get_corpus_actions_for_corpus(
+        actions = DocumentActionsService.get_document_actions(
             user=self.reader,
+            document_id=self.document.id,
             corpus_id=self.corpus.id,
-        )
+        )["corpus_actions"]
 
         self.assertIn(
             self.corpus_action,
@@ -589,16 +598,17 @@ class TestGetCorpusActionsForCorpus(TestCase):
         """
         GIVEN: A user without corpus permission
         WHEN: Querying for corpus actions
-        THEN: Empty queryset should be returned
+        THEN: Empty list should be returned
         """
-        actions = DocumentActionsService.get_corpus_actions_for_corpus(
+        actions = DocumentActionsService.get_document_actions(
             user=self.outsider,
+            document_id=self.document.id,
             corpus_id=self.corpus.id,
-        )
+        )["corpus_actions"]
 
         self.assertEqual(
-            actions.count(),
-            0,
+            actions,
+            [],
             "Outsider should not see corpus actions",
         )
 
@@ -606,17 +616,18 @@ class TestGetCorpusActionsForCorpus(TestCase):
         """
         GIVEN: A non-existent corpus ID
         WHEN: Querying for corpus actions
-        THEN: Empty queryset should be returned
+        THEN: Empty list should be returned
         """
-        actions = DocumentActionsService.get_corpus_actions_for_corpus(
+        actions = DocumentActionsService.get_document_actions(
             user=self.owner,
+            document_id=self.document.id,
             corpus_id=999999,  # Non-existent
-        )
+        )["corpus_actions"]
 
         self.assertEqual(
-            actions.count(),
-            0,
-            "Non-existent corpus should return empty queryset",
+            actions,
+            [],
+            "Non-existent corpus should return an empty list",
         )
 
     def test_public_corpus_actions_visible_to_all(self):
@@ -636,10 +647,11 @@ class TestGetCorpusActionsForCorpus(TestCase):
             [PermissionTypes.READ],
         )
 
-        actions = DocumentActionsService.get_corpus_actions_for_corpus(
+        actions = DocumentActionsService.get_document_actions(
             user=self.outsider,
+            document_id=self.document.id,
             corpus_id=self.corpus.id,
-        )
+        )["corpus_actions"]
 
         self.assertIn(
             self.corpus_action,
@@ -648,8 +660,8 @@ class TestGetCorpusActionsForCorpus(TestCase):
         )
 
 
-class TestGetExtractsForDocument(TestCase):
-    """Tests for get_extracts_for_document method."""
+class TestExtractsOfADocument(TestCase):
+    """Tests for the extracts that get_document_actions returns."""
 
     def setUp(self):
         """Create test scenario for extracts."""
@@ -710,10 +722,10 @@ class TestGetExtractsForDocument(TestCase):
         WHEN: Querying for extracts that include the document
         THEN: Extracts should be visible
         """
-        extracts = DocumentActionsService.get_extracts_for_document(
+        extracts = DocumentActionsService.get_document_actions(
             user=self.owner,
             document_id=self.document.id,
-        )
+        )["extracts"]
 
         self.assertIn(
             self.extract,
@@ -739,11 +751,11 @@ class TestGetExtractsForDocument(TestCase):
             [PermissionTypes.READ],
         )
 
-        extracts = DocumentActionsService.get_extracts_for_document(
+        extracts = DocumentActionsService.get_document_actions(
             user=self.reader,
             document_id=self.document.id,
             corpus_id=self.corpus.id,
-        )
+        )["extracts"]
 
         self.assertIn(
             self.extract,
@@ -755,16 +767,16 @@ class TestGetExtractsForDocument(TestCase):
         """
         GIVEN: A user without document permission
         WHEN: Querying for extracts
-        THEN: Empty queryset should be returned
+        THEN: Empty list should be returned
         """
-        extracts = DocumentActionsService.get_extracts_for_document(
+        extracts = DocumentActionsService.get_document_actions(
             user=self.outsider,
             document_id=self.document.id,
-        )
+        )["extracts"]
 
         self.assertEqual(
-            extracts.count(),
-            0,
+            extracts,
+            [],
             "Outsider should not see extracts",
         )
 
@@ -772,22 +784,22 @@ class TestGetExtractsForDocument(TestCase):
         """
         GIVEN: A non-existent document ID
         WHEN: Querying for extracts
-        THEN: Empty queryset should be returned
+        THEN: Empty list should be returned
         """
-        extracts = DocumentActionsService.get_extracts_for_document(
+        extracts = DocumentActionsService.get_document_actions(
             user=self.owner,
             document_id=999999,  # Non-existent
-        )
+        )["extracts"]
 
         self.assertEqual(
-            extracts.count(),
-            0,
-            "Non-existent document should return empty queryset",
+            extracts,
+            [],
+            "Non-existent document should return an empty list",
         )
 
 
-class TestGetAnalysisRowsForDocument(TestCase):
-    """Tests for get_analysis_rows_for_document method."""
+class TestAnalysisRowsOfADocument(TestCase):
+    """Tests for the analysis rows that get_document_actions returns."""
 
     def setUp(self):
         """Create test scenario for analysis rows."""
@@ -857,10 +869,10 @@ class TestGetAnalysisRowsForDocument(TestCase):
         WHEN: Querying for analysis rows
         THEN: Analysis rows should be visible
         """
-        rows = DocumentActionsService.get_analysis_rows_for_document(
+        rows = DocumentActionsService.get_document_actions(
             user=self.owner,
             document_id=self.document.id,
-        )
+        )["analysis_rows"]
 
         self.assertIn(
             self.analysis_row,
@@ -886,11 +898,11 @@ class TestGetAnalysisRowsForDocument(TestCase):
             [PermissionTypes.READ],
         )
 
-        rows = DocumentActionsService.get_analysis_rows_for_document(
+        rows = DocumentActionsService.get_document_actions(
             user=self.reader,
             document_id=self.document.id,
             corpus_id=self.corpus.id,
-        )
+        )["analysis_rows"]
 
         self.assertIn(
             self.analysis_row,
@@ -902,16 +914,16 @@ class TestGetAnalysisRowsForDocument(TestCase):
         """
         GIVEN: A user without document permission
         WHEN: Querying for analysis rows
-        THEN: Empty queryset should be returned
+        THEN: Empty list should be returned
         """
-        rows = DocumentActionsService.get_analysis_rows_for_document(
+        rows = DocumentActionsService.get_document_actions(
             user=self.outsider,
             document_id=self.document.id,
-        )
+        )["analysis_rows"]
 
         self.assertEqual(
-            rows.count(),
-            0,
+            rows,
+            [],
             "Outsider should not see analysis rows",
         )
 
@@ -919,17 +931,17 @@ class TestGetAnalysisRowsForDocument(TestCase):
         """
         GIVEN: A non-existent document ID
         WHEN: Querying for analysis rows
-        THEN: Empty queryset should be returned
+        THEN: Empty list should be returned
         """
-        rows = DocumentActionsService.get_analysis_rows_for_document(
+        rows = DocumentActionsService.get_document_actions(
             user=self.owner,
             document_id=999999,  # Non-existent
-        )
+        )["analysis_rows"]
 
         self.assertEqual(
-            rows.count(),
-            0,
-            "Non-existent document should return empty queryset",
+            rows,
+            [],
+            "Non-existent document should return an empty list",
         )
 
     def test_analysis_rows_include_select_related(self):
@@ -938,16 +950,16 @@ class TestGetAnalysisRowsForDocument(TestCase):
         WHEN: Querying for analysis rows
         THEN: Related objects should be prefetched (analysis, analyzer)
         """
-        rows = DocumentActionsService.get_analysis_rows_for_document(
+        rows = DocumentActionsService.get_document_actions(
             user=self.owner,
             document_id=self.document.id,
-        )
+        )["analysis_rows"]
 
-        # Access related objects - should not trigger additional queries
-        for row in rows:
-            # These accesses should work without additional queries
-            self.assertIsNotNone(row.analysis)
-            self.assertIsNotNone(row.analysis.analyzer)
+        self.assertTrue(rows)
+        with self.assertNumQueries(0):
+            for row in rows:
+                self.assertIsNotNone(row.analysis)
+                self.assertIsNotNone(row.analysis.analyzer)
 
 
 class TestDocumentActionsNonexistentCorpus(TestCase):

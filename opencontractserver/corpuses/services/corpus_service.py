@@ -332,8 +332,6 @@ class CorpusService(BaseService):
         cls,
         user: User,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> ServiceResult[None]:
         """Delete a corpus after the personal / lock / permission checks.
 
@@ -368,7 +366,6 @@ class CorpusService(BaseService):
             corpus,
             user,
             PermissionTypes.DELETE,
-            request=request,
             error_message=(
                 "Corpus not found or you don't have permission to delete it."
             ),
@@ -378,7 +375,7 @@ class CorpusService(BaseService):
         memory = corpus.memory_document
         kept = cls.require_deletable(corpus, user)
         if not kept and memory is not None:
-            if walled(user, memory, PermissionTypes.DELETE, request=request):
+            if walled(user, memory, PermissionTypes.DELETE):
                 kept = "The shared memory of this corpus has to be kept."
         if kept:
             return ServiceResult.failure(kept)
@@ -422,8 +419,6 @@ class CorpusService(BaseService):
         user: User,
         corpus: Corpus,
         is_public: bool,
-        *,
-        request: Any = None,
     ) -> ServiceResult[str]:
         """Change a corpus's public/private visibility.
 
@@ -437,7 +432,6 @@ class CorpusService(BaseService):
             corpus,
             user,
             PermissionTypes.PERMISSION,
-            request=request,
             error_message="Corpus not found or you don't have permission",
         )
         if error:
@@ -476,7 +470,7 @@ class CorpusService(BaseService):
             if current is None:
                 return ServiceResult.failure(cls.BUSY)
             error = CorpusVisibilityService.label_set_error(
-                user, current, current.label_set, request=request
+                user, current, current.label_set
             )
             if error:
                 return ServiceResult.failure(error)
@@ -516,7 +510,6 @@ class CorpusService(BaseService):
         source: Corpus,
         *,
         preferred_embedder: str | None = None,
-        request: Any = None,
     ) -> Corpus:
         """Create the locked, empty corpus that ``fork_corpus`` then fills.
 
@@ -553,9 +546,7 @@ class CorpusService(BaseService):
         # Shown as loading until ``fork_corpus`` has copied the contents.
         fork.backend_lock = True
         fork.save()
-        set_permissions_for_obj_to_user(
-            user, fork, [PermissionTypes.CRUD], request=request
-        )
+        set_permissions_for_obj_to_user(user, fork, [PermissionTypes.CRUD])
         return fork
 
     @classmethod
@@ -663,8 +654,6 @@ class CorpusService(BaseService):
         cls,
         user: User,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> None:
         """Grant the creator full management rights over a new corpus.
 
@@ -679,6 +668,5 @@ class CorpusService(BaseService):
                 PermissionTypes.PUBLISH,
                 PermissionTypes.PERMISSION,
             ],
-            request=request,
         )
         cls.log_action("Granted creator permissions on", corpus, user)

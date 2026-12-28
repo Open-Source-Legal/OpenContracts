@@ -42,11 +42,10 @@ Tier 2 of the two-tier mitigation — the request lazily acquires one shared
 ``get_request_optimizer``.
 
 Non-HTTP staleness boundary: Tier 2 is *absent* (not stale) for callers
-outside the HTTP lifecycle — ``get_request_optimizer(None)`` returns a
+outside the HTTP lifecycle — ``get_request_optimizer()`` then returns a
 fresh one-shot optimizer that goes out of scope with the local block.
 Celery tasks, management commands, and signal handlers therefore rely
-on Tier 1 only; ``user_can(..., request=None)`` skips this tier
-entirely rather than reusing a stale dict from a previous task.
+on Tier 1 only, rather than reusing a stale dict from a previous task.
 """
 
 UNREAD_GRANT_BATCH_SIZE = 10_000

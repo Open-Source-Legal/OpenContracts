@@ -39,9 +39,9 @@ else:
     from config.graphql.core.scalars import GenericScalar
 
 
-def get_anonymous_user_id(info: Any) -> int | None:
+def get_anonymous_user_id() -> int | None:
     """The account of visitors. One lookup a request, also when there is none."""
-    memo = request_memo(info.context, "account of visitors")
+    memo = request_memo("account of visitors")
     if "id" not in memo:
         try:
             memo["id"] = User.get_anonymous().id  # type: ignore[attr-defined]
@@ -72,7 +72,7 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
     user = getattr(context, "user", None)
     if user is None:
         return []
-    if user.is_authenticated and user.id == get_anonymous_user_id(info):
+    if user.is_authenticated and user.id == get_anonymous_user_id():
         return []
     model_name = instance._meta.model_name
 
@@ -88,9 +88,9 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
             instance,
             info,
             "loaded for flags",
-            lambda rows: load_for_flags(rows, user, context) or {},
+            lambda rows: load_for_flags(rows, user) or {},
         )
-        flags = row_rights(instance, user, context)
+        flags = row_rights(instance, user)
         held = {action for action in INHERITED if flags.permits(action)}
     else:
         held = answer_for_page(
@@ -116,7 +116,7 @@ def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]
         grants is None
         or user is None
         or not user.is_authenticated
-        or user.pk == get_anonymous_user_id(info)
+        or user.pk == get_anonymous_user_id()
         or not hasattr(type(instance).objects, "user_can")
         or not BaseService.user_has(instance, user, PermissionTypes.PERMISSION)
     ):

@@ -89,7 +89,7 @@ def is_readable(manager, pk, user):
         return False
 
 
-def lookup(manager, pk, user, permission=None, *, request=None):
+def lookup(manager, pk, user, permission=None):
     """Keep missing and inaccessible keys indistinguishable. Writes need their own action.
 
     One row needs neither the walk over its whole tree nor the prefetches that
@@ -115,7 +115,7 @@ def lookup(manager, pk, user, permission=None, *, request=None):
         instance = without_tree_walk(manager.all()).get(pk=pk)
     except (manager.model.DoesNotExist, *_MALFORMED_KEY):
         return None
-    if manager.user_can(user, instance, permission, request=request):
+    if manager.user_can(user, instance, permission):
         return instance
     log_denial(user, instance, permission)
     return None

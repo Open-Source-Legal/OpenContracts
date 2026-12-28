@@ -205,9 +205,7 @@ def _mutate_CreateLabelset(
         obj.save()
 
         # Assign permissions for user to obj so it can be retrieved
-        set_permissions_for_obj_to_user(
-            user, obj, [PermissionTypes.CRUD], is_new=True, request=info.context
-        )
+        set_permissions_for_obj_to_user(user, obj, [PermissionTypes.CRUD], is_new=True)
 
         ok = True
         message = "Success"
@@ -387,7 +385,6 @@ def m_update_annotation_label(
         info.context.user,
         from_global_id(id)[1],
         PermissionTypes.UPDATE,
-        request=info.context,
     )
     if not result.ok:
         return UpdateLabelMutation(ok=False, message=result.error, obj_id=None)
@@ -412,7 +409,6 @@ def _delete_labels(payload_cls, info, label_ids):
         _, error = LabelService.delete_labels(
             info.context.user,
             [from_global_id(label_id)[1] for label_id in label_ids],
-            request=info.context,
         )
     except (TypeError, ValueError):
         error = LabelService.NOT_FOUND
@@ -488,7 +484,7 @@ def _mutate_CreateLabelForLabelsetMutation(
     # below layers the write permission on top via the service layer.
     labelset = BaseService.get_or_none(LabelSet, labelset_pk, info.context.user)
     if labelset is None or BaseService.require_permission(
-        labelset, info.context.user, PermissionTypes.UPDATE, request=info.context
+        labelset, info.context.user, PermissionTypes.UPDATE
     ):
         logger.warning(
             "CreateLabelForLabelsetMutation: labelset not found or "
@@ -587,7 +583,7 @@ def _mutate_RemoveLabelsFromLabelsetMutation(
     # Phase D rule (#1658): READ is a precondition for UPDATE.
     labelset = BaseService.get_or_none(LabelSet, labelset_pk, user)
     if labelset is None or BaseService.require_permission(
-        labelset, user, PermissionTypes.UPDATE, request=info.context
+        labelset, user, PermissionTypes.UPDATE
     ):
         logger.warning(
             "RemoveLabelsFromLabelsetMutation: labelset not found or "

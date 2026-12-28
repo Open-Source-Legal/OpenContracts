@@ -1,6 +1,6 @@
 """Extract result queries requiring source, parent and document access."""
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 from django.db import transaction
 from django.db.models import Exists, OuterRef, QuerySet
@@ -147,7 +147,7 @@ class ExtractService(BaseService):
 
     @classmethod
     def check_extract_permission(
-        cls, user, extract_id: int, context: Optional[Any] = None
+        cls, user, extract_id: int
     ) -> tuple[bool, Optional["Extract"]]:
         """
         Check if user can access an extract.
@@ -156,8 +156,6 @@ class ExtractService(BaseService):
         Args:
             user: The requesting user
             extract_id: The extract ID to check
-            context: Optional GraphQL context (``info.context``) threaded into
-                ``user_can`` so Tier-2 request-scoped permission caching applies.
         """
         try:
             row = extract_details(user).filter(pk=extract_id).first()
@@ -170,7 +168,6 @@ class ExtractService(BaseService):
         cls,
         user,
         corpus_id: Optional[int] = None,
-        context: Optional[Any] = None,
     ) -> QuerySet:
         """
         Get extracts visible to user based on:
@@ -180,8 +177,6 @@ class ExtractService(BaseService):
         Args:
             user: The requesting user
             corpus_id: Optional corpus ID to scope the query
-            context: Optional GraphQL context (``info.context``) threaded into
-                ``user_can`` so Tier-2 request-scoped permission caching applies.
         """
         from opencontractserver.extracts.models import Fieldset
 
@@ -262,9 +257,7 @@ class ExtractService(BaseService):
         )
 
     @classmethod
-    def filter_documents_in_scope(
-        cls, user, corpus, documents: QuerySet, *, request: Any = None
-    ) -> QuerySet:
+    def filter_documents_in_scope(cls, user, corpus, documents: QuerySet) -> QuerySet:
         """Narrow ``documents`` to those a cell run over ``corpus`` accepts.
 
         Use it wherever documents are added to an extract, so no row is stored
@@ -286,6 +279,6 @@ class ExtractService(BaseService):
             allowed = cls.filter_visible(Document, user)
         else:
             allowed = CorpusDocumentService.get_corpus_documents_visible_to_user(
-                user, corpus, include_caml=True, request=request
+                user, corpus, include_caml=True
             )
         return documents.filter(pk__in=allowed.values("pk"))

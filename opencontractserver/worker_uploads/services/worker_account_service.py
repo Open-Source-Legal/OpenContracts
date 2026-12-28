@@ -40,7 +40,6 @@ class WorkerAccountService(BaseService):
         *,
         name_contains: str | None = None,
         is_active: bool | None = None,
-        request: Any = None,
     ) -> QuerySet:
         """Return worker accounts visible to ``user``, annotated for the resolver.
 
@@ -83,7 +82,6 @@ class WorkerAccountService(BaseService):
         *,
         name: str,
         description: str = "",
-        request: Any = None,
     ) -> ServiceResult[WorkerAccount]:
         """Create a new worker account. **Superuser-only.**
 
@@ -119,7 +117,6 @@ class WorkerAccountService(BaseService):
         worker_account_id: Any,
         *,
         active: bool,
-        request: Any = None,
     ) -> ServiceResult[WorkerAccount]:
         """Activate or deactivate a worker account by id. **Superuser-only.**
 

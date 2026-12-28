@@ -241,10 +241,7 @@ def _mutate_RunCorpusEnrichmentMutation(
         # ``start_document_analysis`` re-checks visibility (and UPDATE) later;
         # that is intentional defence-in-depth, not redundant guarding — this
         # gate only proves the caller may observe the corpus's state at all.
-        if (
-            CorpusService.get_or_none(Corpus, corpus_pk, user, request=info.context)
-            is None
-        ):
+        if CorpusService.get_or_none(Corpus, corpus_pk, user) is None:
             return payload_cls(
                 ok=False,
                 partial=False,
@@ -357,7 +354,6 @@ def _mutate_RunCorpusEnrichmentMutation(
                     analyzer_pk=analyzer.pk,
                     corpus_pk=corpus_pk,
                     analysis_input_data=enrichment_input,
-                    request=info.context,
                 )
                 if not res.ok:
                     return payload_cls(
@@ -383,7 +379,6 @@ def _mutate_RunCorpusEnrichmentMutation(
                     analyzer_pk=analyzer.pk,
                     corpus_pk=corpus_pk,
                     analysis_input_data=bounds or None,
-                    request=info.context,
                 )
                 if not res.ok:
                     if created:

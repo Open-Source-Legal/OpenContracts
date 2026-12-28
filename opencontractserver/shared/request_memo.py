@@ -19,36 +19,35 @@ _ATTRIBUTE = "_access_memos"
 _current: ContextVar[Any] = ContextVar("access_check_scope", default=None)
 
 
-def request_memo(request: Any, name: str) -> dict[Any, Any]:
-    """The memo called ``name``, shared by all users of ``request``.
+def request_memo(name: str) -> dict[Any, Any]:
+    """The memo called ``name``, shared by all users of the current scope.
 
-    Keep the user in the key. Without a request the memo is empty and thrown away.
+    Keep the user in the key. Without a scope the memo is empty and thrown away.
     """
-    if request is None:
+    scope = current_scope()
+    if scope is None:
         return {}
-    memos = getattr(request, _ATTRIBUTE, None)
+    memos = getattr(scope, _ATTRIBUTE, None)
     if not isinstance(memos, dict):
         memos = {}
-        try:
-            setattr(request, _ATTRIBUTE, memos)
-        except AttributeError:  # An object that cannot carry attributes.
-            return {}
+        setattr(scope, _ATTRIBUTE, memos)
     return memos.setdefault(name, {})
 
 
-def forget_memos(request: Any = None) -> None:
+def forget_memos() -> None:
     """Whoever changes rights calls this, so that later answers are up to date.
 
     Changes of grants and group membership do it by themselves (``grant_cache``), and
-    so does every GraphQL mutation before it shows its result. A change that is rolled
-    back, or made by a task, does not reach the memos of the request around it.
+    so does every GraphQL mutation before it shows its result. Code that changes a public
+    flag, a creator or a wall and then checks again in the same request has to call it. A
+    change that is rolled back, or made by a task, does not reach the memos of the request
+    around it.
     """
-    for holder in (request, current_scope()):
-        getattr(holder, _ATTRIBUTE, {}).clear()
+    getattr(current_scope(), _ATTRIBUTE, {}).clear()
 
 
 def current_scope() -> Any:
-    """What access checks may remember things for, when nobody hands them a request.
+    """What access checks may remember things for.
 
     The HTTP request being answered, else the decision being made (``deciding``), else
     ``None``. Sockets and tasks can outlast a change of rights, so they get no more
@@ -67,12 +66,12 @@ def answering(request: Any) -> Iterator[None]:
 
 
 @contextmanager
-def deciding(request: Any = None) -> Iterator[None]:
+def deciding() -> Iterator[None]:
     """One list or check, however many rules it takes. Part of a request if there is one."""
     if _current.get() is not None:
         yield
         return
-    with answering(request or SimpleNamespace()):
+    with answering(SimpleNamespace()):
         yield
 
 

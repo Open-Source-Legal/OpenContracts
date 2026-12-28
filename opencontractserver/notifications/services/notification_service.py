@@ -48,8 +48,6 @@ class NotificationService(BaseService):
     def list_for_user(
         cls,
         user: Any,
-        *,
-        request: Any = None,
     ) -> QuerySet:
         """Return the user's notifications with the standard prefetch shape.
 
@@ -70,8 +68,6 @@ class NotificationService(BaseService):
         cls,
         user: Any,
         notification_pk: Any,
-        *,
-        request: Any = None,
     ) -> Notification | None:
         """IDOR-safe single-notification lookup.
 
@@ -86,8 +82,6 @@ class NotificationService(BaseService):
     def unread_count(
         cls,
         user: Any,
-        *,
-        request: Any = None,
     ) -> int:
         """Return the number of unread notifications for ``user`` (0 if anon)."""
         from opencontractserver.notifications.models import Notification
@@ -101,15 +95,13 @@ class NotificationService(BaseService):
         cls,
         user: Any,
         notification_pk: Any,
-        *,
-        request: Any = None,
     ) -> ServiceResult[Notification]:
         """Mark a single notification as read.
 
         Returns the unified IDOR-safe failure when the notification doesn't
         exist or belongs to another user.
         """
-        notification = cls.get_for_user(user, notification_pk, request=request)
+        notification = cls.get_for_user(user, notification_pk)
         if notification is None:
             return ServiceResult.failure(cls._NOT_FOUND_MSG)
         notification.mark_as_read()
@@ -121,15 +113,13 @@ class NotificationService(BaseService):
         cls,
         user: Any,
         notification_pk: Any,
-        *,
-        request: Any = None,
     ) -> ServiceResult[Notification]:
         """Mark a single notification as unread.
 
         Returns the unified IDOR-safe failure when the notification doesn't
         exist or belongs to another user.
         """
-        notification = cls.get_for_user(user, notification_pk, request=request)
+        notification = cls.get_for_user(user, notification_pk)
         if notification is None:
             return ServiceResult.failure(cls._NOT_FOUND_MSG)
         notification.mark_as_unread()
@@ -140,8 +130,6 @@ class NotificationService(BaseService):
     def mark_all_read(
         cls,
         user: Any,
-        *,
-        request: Any = None,
     ) -> ServiceResult[int]:
         """Mark all unread notifications for ``user`` as read.
 
@@ -160,15 +148,13 @@ class NotificationService(BaseService):
         cls,
         user: Any,
         notification_pk: Any,
-        *,
-        request: Any = None,
     ) -> ServiceResult[None]:
         """Delete a single notification.
 
         Returns the unified IDOR-safe failure when the notification doesn't
         exist or belongs to another user.
         """
-        notification = cls.get_for_user(user, notification_pk, request=request)
+        notification = cls.get_for_user(user, notification_pk)
         if notification is None:
             return ServiceResult.failure(cls._NOT_FOUND_MSG)
         cls.log_action("Deleted", notification, user)

@@ -752,7 +752,7 @@ def _visible_fk_targets(entry: TypeRegistryEntry, info: Any, pks: set) -> dict:
     assert entry.model is not None
     known: dict[Any, Any] = {}
     if entry.cache_fk:
-        cache = request_memo(info.context, "visible targets by type")
+        cache = request_memo("visible targets by type")
         viewer = getattr(info.context.user, "pk", None)
         known = cache.setdefault((entry.type_name, viewer), known)
     missing = pks - known.keys()
@@ -815,9 +815,7 @@ def resolve_visible_fk(
 
             return answer_for_page(root, info, (fk_id_attr, node_type_name), load)
         if entry.get_node is not None:
-            # Permission-aware hook (e.g. ``BaseService.get_or_none``), which
-            # engages the request-scoped permission cache when passed the
-            # request via ``info.context``.
+            # Permission-aware hook (e.g. ``BaseService.get_or_none``).
             return entry.get_node(info, fk_pk)
         return None
     except (ValidationError, ValueError, TypeError, OverflowError):

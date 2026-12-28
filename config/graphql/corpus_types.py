@@ -160,7 +160,7 @@ def _resolve_CorpusType_annotations(root, info, **kwargs):
     from opencontractserver.annotations.services import AnnotationService
 
     return AnnotationService.get_corpus_annotations(
-        root.pk, info.context.user, analysis_isnull=True, context=info.context
+        root.pk, info.context.user, analysis_isnull=True
     ).prefetch_related(
         AnnotationService.structural_document_prefetch(
             user=info.context.user, corpus_id=root.pk
@@ -176,7 +176,7 @@ def _resolve_CorpusType_all_annotation_summaries(root, info, **kwargs):
     from opencontractserver.annotations.services import AnnotationService
 
     annotation_set = AnnotationService.get_corpus_annotations(
-        root.pk, info.context.user, context=info.context
+        root.pk, info.context.user
     )
 
     if label_types and isinstance(label_types, list):
@@ -1746,9 +1746,7 @@ def _resolve_CorpusGroupType_corpora(root, info):
     from opencontractserver.corpuses.services import CorpusGroupService
 
     user = getattr(info.context, "user", None)
-    return CorpusGroupService.get_group_corpora_visible_to_user(
-        user, root, request=info.context
-    )
+    return CorpusGroupService.get_group_corpora_visible_to_user(user, root)
 
 
 @strawberry.type(
@@ -1985,7 +1983,7 @@ def _resolve_CorpusFolderType_my_permissions(root, info):
             return ["read_corpusfolder"]
         return []
 
-    memo = request_memo(context, "rights on folders")
+    memo = request_memo("rights on folders")
     key = (user.id, root.corpus_id)
     if key not in memo:
         corpus_perms = core_permissions.resolve_my_permissions(root.corpus, info)

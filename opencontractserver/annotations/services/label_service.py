@@ -36,15 +36,13 @@ class LabelService(BaseService):
         user: Any,
         label_id: Any,
         action: PermissionTypes,
-        *,
-        request: Any = None,
     ) -> ServiceResult[AnnotationLabel]:
         """Fetch a label the user may change with ``action`` (UPDATE or DELETE).
 
         A label that is missing, hidden, or somebody else's gives one error.
         Only its creator is told why a label they own cannot be changed.
         """
-        label = cls.get_or_none(AnnotationLabel, label_id, user, request=request)
+        label = cls.get_or_none(AnnotationLabel, label_id, user)
         if label is None:
             return ServiceResult.failure(cls.NOT_FOUND)
         if label.read_only:  # Nobody changes it, so this is not for the audit trail.
@@ -58,9 +56,7 @@ class LabelService(BaseService):
         return ServiceResult.success(label)
 
     @classmethod
-    def delete_labels(
-        cls, user: Any, label_ids: Iterable[Any], *, request: Any = None
-    ) -> ServiceResult[int]:
+    def delete_labels(cls, user: Any, label_ids: Iterable[Any]) -> ServiceResult[int]:
         """Delete every label in ``label_ids``, or none of them."""
         wanted = {int(label_id) for label_id in label_ids}
         with transaction.atomic():
@@ -80,9 +76,7 @@ class LabelService(BaseService):
                 return ServiceResult.failure(cls.NOT_FOUND)
             labels = []
             for label_id in ids:
-                result = cls.require_change(
-                    user, label_id, PermissionTypes.DELETE, request=request
-                )
+                result = cls.require_change(user, label_id, PermissionTypes.DELETE)
                 if result.value is None:
                     return ServiceResult.failure(result.error)
                 labels.append(result.value)

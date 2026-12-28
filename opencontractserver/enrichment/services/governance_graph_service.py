@@ -59,8 +59,6 @@ class GovernanceGraphService:
         user,
         corpus_pk: int,
         node_cap: int,
-        *,
-        request: Any = None,
     ) -> dict | None:
         """Return the graph as plain data, or ``None`` for an invisible corpus.
 
@@ -88,7 +86,7 @@ class GovernanceGraphService:
         )
         rel_rows = list(
             DocumentRelationshipService.get_visible_relationships(
-                user, corpus_id=corpus_pk, request=request
+                user, corpus_id=corpus_pk
             ).values_list("source_document_id", "target_document_id")
         )
         # Resolve canonical authority edges inside this request rather than

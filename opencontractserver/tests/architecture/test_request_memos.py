@@ -41,6 +41,20 @@ ELSEWHERE = {
     "opencontractserver/utils/permission_optimizer.py",
 }
 
+ACCESS_CHECKS = {
+    "opencontractserver/documents/document_service.py",
+    "opencontractserver/shared/Managers.py",
+    "opencontractserver/shared/QuerySets.py",
+    "opencontractserver/shared/grant_cache.py",
+    "opencontractserver/shared/user_can_mixin.py",
+    "opencontractserver/utils/permission_optimizer.py",
+    "opencontractserver/utils/permissioning.py",
+}
+NOT_THE_HTTP_REQUEST = {
+    # What somebody asked an authority source for.
+    "opencontractserver/enrichment/services/authority_discovery_service.py",
+}
+
 
 def _is_request(node):
     name = getattr(node, "attr", None) or getattr(node, "id", None)
@@ -96,6 +110,42 @@ def test_nobody_keeps_a_memo_of_their_own():
 )
 def test_the_guard_sees(source):
     assert private_memos(source)
+
+
+def takes_a_request(source):
+    """Functions with a parameter that says for whom to remember answers."""
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            args = node.args
+            named = {arg.arg for arg in args.posonlyargs + args.args + args.kwonlyargs}
+            if named & {"request", "context"}:
+                yield node.lineno, node.name
+
+
+def test_nobody_is_handed_a_request_to_remember_things_for():
+    """Services and access checks find it themselves (``current_scope``)."""
+    root = GRAPHQL_DIR.parents[1]
+    hits = {
+        where: found
+        for path in iter_production_modules()
+        for where in (path.relative_to(root).as_posix(),)
+        if where not in NOT_THE_HTTP_REQUEST
+        and ("/services/" in where or where in ACCESS_CHECKS)
+        and (found := list(takes_a_request(path.read_text(encoding="utf-8"))))
+    }
+    assert not hits, f"Leave the parameter out: {hits}"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def get(user, *, request=None): ...",
+        "def get(user, context=None): ...",
+        "async def get(user, request, /): ...",
+    ],
+)
+def test_the_guard_sees_parameters(source):
+    assert list(takes_a_request(source))
 
 
 def test_every_mutation_forgets():

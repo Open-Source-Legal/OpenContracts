@@ -124,7 +124,7 @@ def _can_open_profile(user_obj: Any, info: Any) -> bool:
     from opencontractserver.users.services import UserService
 
     return _is_self_view(user_obj, info) or UserService.check_user_visibility(
-        info.context.user, user_obj.pk, request=info.context
+        info.context.user, user_obj.pk
     )
 
 
@@ -4512,7 +4512,7 @@ class UserType(Node):
 def _get_queryset_UserType(queryset, info):
     from opencontractserver.users.services import UserService
 
-    visible = UserService.get_visible_users(info.context.user, request=info.context)
+    visible = UserService.get_visible_users(info.context.user)
     return queryset.filter(pk__in=visible.values("pk"))
 
 

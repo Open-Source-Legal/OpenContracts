@@ -234,8 +234,7 @@ class AuthorityFrontierService(BaseService):
     ) -> list[AuthorityFrontier]:
         """Atomically CLAIM the highest-demand queued rows for the crawl driver.
 
-        Unlike ``dequeue_for_provider`` (which requires a stamped provider),
-        this serves the crawl driver: it picks ``discovery_state="queued"`` rows
+        It picks ``discovery_state="queued"`` rows
         ranked by ``-mention_count``, optionally bounded by depth and a minimum
         demand floor.  Provider selection happens later in the discovery service.
 
@@ -452,26 +451,6 @@ class AuthorityFrontierService(BaseService):
             # containment; skip the sort (mirrors seed_child_keys).
             "queued_keys": list(queued_keys),
         }
-
-    @classmethod
-    def dequeue_for_provider(
-        cls, provider: str, limit: int = 10
-    ) -> list[AuthorityFrontier]:
-        """Return up to ``limit`` queued rows already STAMPED with ``provider``.
-
-        This is NOT the primary dispatch entrypoint — the crawl driver uses
-        ``dequeue_queued`` (provider-agnostic) and provider selection happens
-        mid-flight inside ``AuthorityDiscoveryService.discover_and_bootstrap``.
-        Freshly seeded rows carry ``provider=None`` until then, so this method
-        returns ZERO rows for them by design. Its real use is crash recovery:
-        re-draining rows whose ``provider`` was recorded before a Celery task
-        died, so a named provider can resume exactly where it left off.
-        """
-        return list(
-            AuthorityFrontier.objects.filter(
-                provider=provider, discovery_state=C.DISCOVERY_STATE_QUEUED
-            ).order_by("-mention_count")[:limit]
-        )
 
     @classmethod
     def mark(

@@ -67,4 +67,4 @@ is listed too. Personal corpuses are skipped unless you name them.
 There is no mutation to share a corpus with one named person. Use the admin
 site or `set_permissions_for_obj_to_user`. Such a mutation would take PERMISSION
 on the corpus, let nobody grant a right they lack, and find people through
-`UserService.get_users_for_mention`.
+`UserService.get_visible_users`.

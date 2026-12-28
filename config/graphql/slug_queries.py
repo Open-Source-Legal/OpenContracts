@@ -83,9 +83,7 @@ def _resolve_Query_document_by_slugs(root, info, user_slug: str, document_slug: 
 
     Port of SlugQueryMixin.resolve_document_by_slugs
     """
-    return DocumentAddressService.resolve(
-        info.context.user, user_slug, document_slug, request=info.context
-    )
+    return DocumentAddressService.resolve(info.context.user, user_slug, document_slug)
 
 
 def q_document_by_slugs(
@@ -117,7 +115,6 @@ def _resolve_Query_document_in_corpus_by_slugs(
         document_slug,
         corpus_slug,
         version_number,
-        request=info.context,
     )
 
 
