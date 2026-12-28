@@ -881,6 +881,15 @@ class FiltersTests(RefusalCase):
             name="C", fieldset=metadata, output_type="str", **by_owner
         )
         self.assertFalse(ExtractService.delete_column(self.owner, column.pk).ok)
+        value = Datacell.objects.create(
+            column=column,
+            document=self.document,
+            data={"value": "x"},
+            data_definition="str",
+            **by_owner,
+        )
+        with self.assertRaises(Datacell.DoesNotExist):
+            ExtractService.editable_datacell(self.owner, value.pk)
 
         other, _, _ = self.corpus.add_document(
             document=Document.objects.create(title="Other", **by_owner),

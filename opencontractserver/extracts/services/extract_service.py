@@ -87,7 +87,15 @@ class ExtractService(BaseService):
             extract__in=cls._editable(user),
             document__in=cls.filter_visible(Document, user),
         )
-        return one_of(rows, datacell_id, user, PermissionTypes.UPDATE, required=True)
+        return one_of(
+            rows,
+            datacell_id,
+            user,
+            PermissionTypes.UPDATE,
+            # Metadata values belong to no extract. They are set through their corpus.
+            among=Datacell.objects.filter(extract__isnull=False),
+            required=True,
+        )
 
     @classmethod
     def editable_for_documents(cls, user, extract_id) -> "Extract":
