@@ -198,6 +198,63 @@ class MyPermissionsTests(BulkCheckCase):
         self.assertEqual(rights, ["read_corpus"])
 
 
+class ManyDocumentsTests(BulkCheckCase):
+    """Rows in as many documents. Each used to look its document up by itself."""
+
+    PAGE = 50
+
+    def cost(self, ask, model, rows, action=None):
+        user = User.objects.get(pk=self.editor.pk)
+        rows = model.objects.filter(pk__in=[row.pk for row in rows])
+        with CaptureQueriesContext(connection) as queries:
+            if ask == "rights":
+                answers = {
+                    pk for pk, held in BaseService.rights(rows, user).items() if held
+                }
+            else:
+                answers = {row.pk for row in BaseService.allowed(rows, user, action)}
+        return answers, len(queries)
+
+    def test_fifty_rows_take_the_queries_of_five(self):
+        for model in (Annotation, Relationship, Note):
+            rows = list(model.objects.order_by("pk"))
+            self.assertEqual(len({row.document_id for row in rows}), self.PAGE)
+            for ask, action in (
+                ("rights", None),
+                ("allowed", P.UPDATE),
+                ("allowed", P.DELETE),
+            ):
+                with self.subTest(model=model.__name__, ask=ask, action=action):
+                    few, small = self.cost(ask, model, rows[:5], action)
+                    many, large = self.cost(ask, model, rows, action)
+                    self.assertEqual(len(few), 5)
+                    # The editor may read the last document, but not change it.
+                    unchanged = 0 if ask == "rights" else 1
+                    self.assertEqual(len(many), self.PAGE - unchanged)
+                    self.assertEqual(small, large)
+
+    def test_the_answers_are_those_of_a_single_check(self):
+        for model in (Annotation, Relationship):
+            rows = model.objects.all()
+            for user in (self.owner, self.colleague, self.editor, AnonymousUser()):
+                held = BaseService.rights(rows, user)
+                for action in (P.READ, P.UPDATE, P.DELETE, P.COMMENT):
+                    with self.subTest(
+                        model=model.__name__, user=str(user), action=action
+                    ):
+                        one_by_one = {
+                            row.pk
+                            for row in rows
+                            if type(row).objects.get(pk=row.pk).user_can(user, action)
+                        }
+                        listed = BaseService.allowed(rows, user, action)
+                        self.assertEqual({row.pk for row in listed}, one_by_one)
+                        self.assertEqual(
+                            {pk for pk, may in held.items() if action in may},
+                            one_by_one,
+                        )
+
+
 class ExtractDocumentCountTests(BulkCheckCase):
     def test_it_counts_what_the_viewer_can_read(self):
         fieldset = Fieldset.objects.create(name="Fields", creator=self.owner)

@@ -601,5 +601,7 @@ def load_for_checks(rows, user, actions):
         related = model._meta.get_field(field).related_model
         parents = without_tree_walk(related._base_manager.all())
         prefetch_related_objects(rows, Prefetch(field, queryset=parents))
-        loaded = [getattr(row, field) for row in rows]
-        load_for_checks([row for row in loaded if row is not None], user, actions)
+        found = [getattr(row, field) for row in rows]
+        loaded = [parent for parent in found if parent is not None]
+        annotations.remember_parents(loaded, current_scope())
+        load_for_checks(loaded, user, actions)

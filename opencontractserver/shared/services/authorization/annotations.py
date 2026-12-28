@@ -44,8 +44,22 @@ class Rights(NamedTuple):
         return allows(granted, action, all_actions=INHERITED)
 
 
+def _parents_by_id(model, context):
+    return request_memo(context, f"{model.__name__} by id")
+
+
+def remember_parents(parents, context):
+    """Let ``document_for_request`` and ``corpus_for_request`` find loaded rows.
+
+    ``parents`` are rows of one model, each of which a check would look up by itself.
+    """
+    if parents:
+        memo = _parents_by_id(type(parents[0]), context)
+        memo.update({parent.pk: parent for parent in parents})
+
+
 def _fetch(rows, pk, context):
-    cache = request_memo(context, f"{rows.model.__name__} by id")
+    cache = _parents_by_id(rows.model, context)
     if pk not in cache:
         try:
             cache[pk] = rows.get(pk=pk)
@@ -377,10 +391,6 @@ def load_for_flags(rows, user, context):
 
     with deciding(context):
         load_for_checks(rows, user, INHERITED)
-    for model, field in (("Document", "document"), ("Corpus", "corpus")):
-        memo = request_memo(context, f"{model} by id")
-        parents = [getattr(row, field) for row in rows]
-        memo.update({parent.pk: parent for parent in parents if parent is not None})
     request_memo(context, "documents shown now").update(_shown_now(rows))
 
 
