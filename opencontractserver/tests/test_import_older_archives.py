@@ -28,6 +28,9 @@ from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2_from_bytes
 from opencontractserver.tests._corpus_fixture import _MINIMAL_PDF_BYTES
 
+README_PATH = "/documents/Other"
+PRIVATE = (None, None, False)
+
 
 class OlderArchiveTests(TestCase):
     """Each document of the corpus has a folder, a public thread and a metadata value."""
@@ -136,9 +139,132 @@ class OlderArchiveTests(TestCase):
             for title, data in cells.values_list("document__title", "data")
         }
 
-    def write_article(self, corpus: Corpus):
-        assert CorpusService.update_description(self.user, corpus, "# About").ok
+    def write_article(self, corpus: Corpus, text: str = "# About"):
+        assert CorpusService.update_description(self.user, corpus, text).ok
         refresh_description_cache_for_corpus(corpus.pk)
+
+    def file_readme(self):
+        """File the article of another corpus as an ordinary document in a folder.
+
+        The article of the source, if it has one, gets a thread and a value too.
+        """
+        readme = Document.objects.create(
+            title=CAML_ARTICLE_TITLE,
+            creator=self.user,
+            file_type=MARKDOWN_MIME_TYPE,
+            pdf_file_hash="f" * 64,
+            txt_extract_file=ContentFile(b"# Other matter", "other.md"),
+            pdf_file=ContentFile(b"# Other matter", "other.md"),
+        )
+        folder = CorpusFolder.objects.create(
+            name="Folder of the readme", corpus=self.source, creator=self.user
+        )
+        article = DocumentPath.objects.live(
+            corpus=self.source, path=CAML_ARTICLE_TITLE
+        ).first()
+        filed, _, _ = self.source.add_document(
+            document=readme, user=self.user, path=README_PATH, folder=folder
+        )
+        about = {"readme": filed}
+        if article is not None:
+            about["article"] = article.document
+        for name, document in about.items():
+            MetadataService.set_value(self.user, document, self.column, name)
+            Conversation.objects.create(
+                title=f"About the {name}",
+                creator=self.user,
+                is_public=True,
+                conversation_type="thread",
+                chat_with_corpus=self.source,
+                chat_with_document=document,
+            )
+
+    @staticmethod
+    def order_articles(data: dict[str, Any], readme_last: bool):
+        """Put the ordinary document after the article of the archive, or before it."""
+        data["annotated_docs"] = dict(
+            sorted(
+                data["annotated_docs"].items(),
+                key=lambda row: (row[1]["pdf_file_hash"] == "f" * 64) is readme_last,
+            )
+        )
+
+    def make_target(self) -> Corpus:
+        """A corpus with an article of its own and a description that differs from it."""
+        target = Corpus.objects.create(title="Target", creator=self.user)
+        self.write_article(target, "# Target")
+        Corpus.objects.filter(pk=target.pk).update(description="Leases of 2026")
+        return target
+
+    def assert_own_article(self, target: Corpus):
+        """The target has the article and the description that it had before."""
+        article = DocumentPath.objects.live(corpus=target).get(path=CAML_ARTICLE_TITLE)
+        self.assertEqual(article.document.txt_extract_file.read(), b"# Target")
+        self.assertEqual(article.version_number, 1)
+        target.refresh_from_db()
+        self.assertEqual(target.description, "Leases of 2026")
+        self.assertEqual(target.readme_caml_document_id, article.document_id)
+
+    def readmes(self, corpus: Corpus) -> dict[str, tuple[Any, ...]]:
+        """Text, folder and values of what is titled like an article, by its path."""
+        paths = DocumentPath.objects.live(
+            corpus=corpus, document__title=CAML_ARTICLE_TITLE
+        ).select_related("document", "folder")
+        return {
+            path.path: (
+                path.document.txt_extract_file.read(),
+                path.folder and path.folder.name,
+                [
+                    cell.data["value"]
+                    for cell in Datacell.objects.filter(document=path.document)
+                ],
+            )
+            for path in paths
+        }
+
+    def assert_only_the_article_left_out(self, target: Corpus):
+        self.assert_own_article(target)
+        self.assertEqual(
+            self.readmes(target),
+            {
+                CAML_ARTICLE_TITLE: (b"# Target", None, []),
+                README_PATH: (b"# Other matter", "Folder of the readme", ["readme"]),
+            },
+        )
+        threads = self.threads(target)
+        self.assertNotIn("About the article", threads)
+        self.assertEqual(
+            threads["About the readme"], ("Target", CAML_ARTICLE_TITLE, True)
+        )
+        about = Conversation.objects.get(
+            title="About the readme", chat_with_corpus=target
+        ).chat_with_document
+        self.assertEqual(
+            DocumentPath.objects.live(corpus=target).get(document=about).path,
+            README_PATH,
+        )
+        for title in ("Lease", "Offer", "Will"):
+            self.assertEqual(threads[f"About {title}"], ("Target", title, True))
+            self.assertEqual(self.values(target)[title], title)
+            self.assertEqual(self.folders(target)[title], f"Folder of {title}")
+
+    def assert_all_left_out(self, target: Corpus, **threads: tuple[Any, ...]):
+        """Nothing that can be the article is in the target, or public without it."""
+        self.assert_own_article(target)
+        self.assertEqual(
+            self.readmes(target), {CAML_ARTICLE_TITLE: (b"# Target", None, [])}
+        )
+        imported = self.threads(target)
+        self.assertEqual(
+            {
+                name: imported[f"About the {name}"]
+                for name in ("article", "readme")
+                if f"About the {name}" in imported
+            },
+            threads,
+        )
+        self.assertEqual(imported["About Will"], ("Target", "Will", True))
+        self.assertEqual(self.values(target)["Will"], "Will")
 
     @staticmethod
     def give_hash(data: dict[str, Any], *titles: str):
@@ -338,6 +464,144 @@ class OlderArchiveTests(TestCase):
             lambda data: self.give_hash(data, "Lease", CAML_ARTICLE_TITLE), target
         )
         self.assert_unclear(target, "Lease")
+
+    def test_an_article_before_a_document_with_its_title(self):
+        """A corpus with an article leaves out the one of the archive and nothing else."""
+        self.write_article(self.source)
+        self.file_readme()
+        target = self.make_target()
+        self.import_with(lambda data: self.order_articles(data, True), target)
+        self.assert_only_the_article_left_out(target)
+
+    def test_an_article_after_a_document_with_its_title(self):
+        self.write_article(self.source)
+        self.file_readme()
+        target = self.make_target()
+        self.import_with(lambda data: self.order_articles(data, False), target)
+        self.assert_only_the_article_left_out(target)
+
+    def test_an_article_and_a_document_with_its_title_that_are_parsed_again(self):
+        self.write_article(self.source)
+        self.file_readme()
+        target = self.make_target()
+        self.import_with(
+            lambda data: self.order_articles(data, False), target, reingest=True
+        )
+        self.assert_only_the_article_left_out(target)
+
+    def test_an_article_and_a_document_with_the_same_text(self):
+        """Two generated ones can be alike. An archive then names them by their files."""
+        self.write_article(self.source)
+        self.file_readme()
+        Document.objects.filter(
+            path_records__corpus=self.source, title=CAML_ARTICLE_TITLE
+        ).update(pdf_file_hash="f" * 64)
+        target = self.make_target()
+        self.import_with(lambda data: None, target)
+        self.assert_only_the_article_left_out(target)
+
+    def test_a_document_with_the_title_of_an_article_that_is_missing(self):
+        """The archived corpus has no article, so the document cannot be it."""
+        self.file_readme()
+        target = self.make_target()
+        self.import_with(lambda data: None, target)
+        self.assert_only_the_article_left_out(target)
+
+    def test_an_article_with_the_hash_of_a_document_with_its_title(self):
+        """Either can be the article, so both stay out. Their threads are private."""
+        self.write_article(self.source)
+        self.file_readme()
+        for readme_last in (True, False):
+            with self.subTest(readme_last=readme_last):
+
+                def share_a_hash(data, readme_last=readme_last):
+                    self.order_articles(data, readme_last)
+                    self.give_hash(data, CAML_ARTICLE_TITLE)
+
+                Conversation.objects.exclude(chat_with_corpus=self.source).delete()
+                target = self.make_target()
+                self.import_with(share_a_hash, target)
+                self.assert_all_left_out(target, article=PRIVATE, readme=PRIVATE)
+
+    def test_an_article_that_no_path_tells_apart(self):
+        self.write_article(self.source)
+        self.file_readme()
+
+        def lose_the_path(data):
+            data["document_paths"] = [
+                path
+                for path in data["document_paths"]
+                if path["path"] != CAML_ARTICLE_TITLE
+            ]
+
+        def name_nothing(data):
+            for path in data["document_paths"]:
+                if path["path"] == CAML_ARTICLE_TITLE:
+                    path["document_ref"] = "b" * 64
+
+        def delete_the_article(data):
+            for path in data["document_paths"]:
+                if path["path"] == CAML_ARTICLE_TITLE:
+                    path["is_deleted"] = True
+
+        for edit in (
+            lambda data: data.pop("document_paths"),
+            lose_the_path,
+            name_nothing,
+            delete_the_article,
+        ):
+            with self.subTest(edit=edit.__name__):
+                Conversation.objects.exclude(chat_with_corpus=self.source).delete()
+                target = self.make_target()
+                self.import_with(edit, target)
+                self.assert_all_left_out(target)
+
+    def test_an_archive_of_the_first_version_has_no_paths(self):
+        self.write_article(self.source)
+        self.file_readme()
+
+        def make_older(data):
+            data["version"] = "1.0"
+            del data["document_paths"]
+
+        target = self.make_target()
+        self.import_with(make_older, target)
+        self.assert_own_article(target)
+        self.assertEqual(set(self.readmes(target)), {CAML_ARTICLE_TITLE})
+        self.assertEqual(self.threads(target), {})
+
+    def test_an_article_that_an_older_archive_lost(self):
+        """What is left has its title, but must not take its place."""
+        self.write_article(self.source)
+        self.file_readme()
+
+        def lose_the_article(data):
+            documents = data["annotated_docs"]
+            (article,) = (
+                name
+                for name, document in documents.items()
+                if document["title"] == CAML_ARTICLE_TITLE
+                and document["pdf_file_hash"] != "f" * 64
+            )
+            self.give_hash(data, CAML_ARTICLE_TITLE)
+            del documents[article]
+
+        target = self.make_target()
+        self.import_with(lose_the_article, target)
+        self.assert_all_left_out(target, article=PRIVATE, readme=PRIVATE)
+
+    def test_a_corpus_with_a_description_but_no_article(self):
+        """Any document with the title of an article would become its front page."""
+        self.write_article(self.source)
+        self.file_readme()
+        target = Corpus.objects.create(
+            title="Target", description="Leases of 2026", creator=self.user
+        )
+        self.import_with(lambda data: None, target)
+        self.assertEqual(self.readmes(target), {})
+        self.assert_unclear(target)
+        target.refresh_from_db()
+        self.assertEqual(target.description, "Leases of 2026")
 
     def test_a_document_with_two_paths(self):
         """It is one document in the archive, and what is about it stays with it."""
