@@ -9,7 +9,12 @@ from walls.shortcuts import assign_perm
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
-from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
+from opencontractserver.annotations.models import (
+    Annotation,
+    AnnotationLabel,
+    Note,
+    StructuralAnnotationSet,
+)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentProcessingStatus
 from opencontractserver.shared.grant_cache import load_grants
@@ -884,9 +889,9 @@ class GrantsOfAPageTest(TestCase):
             self.assertEqual("update_document" in node["myPermissions"], changeable)
             self.assertEqual(node["objectSharedWith"], [])
 
-    def ask(self, query, **variables):
+    def ask(self, query, by=None, **variables):
         """The answer for the owner, and what it cost."""
-        client = Client(schema, context_value=TestContext(self.owner))
+        client = Client(schema, context_value=TestContext(by or self.owner))
         for _ in range(2):  # The first one also fills caches of the process.
             with CaptureQueriesContext(connection) as queries:
                 result = client.execute(query, variables=variables)
@@ -903,11 +908,46 @@ class GrantsOfAPageTest(TestCase):
                 edges { node { document { canViewHistory canRetry } } }
             }
         }"""
-        (_, small), (data, large) = (self.ask(query, first=n) for n in (1, 5))
-        nodes = [edge["node"]["document"] for edge in data["annotations"]["edges"]]
-        self.assertEqual(nodes, [{"canViewHistory": True, "canRetry": True}] * 5)
-        # The creator needs no look-up of grants. At most the document is loaded.
-        self.assertLessEqual(large - small, 4)
+        for user, retry in ((self.owner, 5), (self.viewer, 1)):
+            with self.subTest(user=user.username):
+                (_, small), (data, large) = (
+                    self.ask(query, by=user, first=number) for number in (1, 5)
+                )
+                edges = data["annotations"]["edges"]
+                documents = [edge["node"]["document"] for edge in edges]
+                self.assertEqual(
+                    [document["canViewHistory"] for document in documents], [True] * 5
+                )
+                self.assertEqual(
+                    [document["canRetry"] for document in documents].count(True), retry
+                )
+                self.assertEqual(small, large)
+
+    def test_flags_of_the_documents_of_parser_output(self):
+        """Such an annotation finds its document through the set it belongs to."""
+        for number, doc in enumerate(self.docs):
+            parsed = StructuralAnnotationSet.objects.create(
+                content_hash=f"set-{number}", creator=self.owner
+            )
+            Document.objects.filter(pk=doc.pk).update(structural_annotation_set=parsed)
+            Annotation.objects.create(
+                structural=True, structural_set=parsed, creator=self.owner
+            )
+        query = """query ($first: Int) {
+            annotations(first: $first) {
+                edges { node { document { title canViewHistory } } }
+            }
+        }"""
+        (_, small), (data, large) = (
+            self.ask(query, by=self.viewer, first=number) for number in (1, 5)
+        )
+        documents = [edge["node"]["document"] for edge in data["annotations"]["edges"]]
+        self.assertEqual(
+            {document["title"] for document in documents},
+            {doc.title for doc in self.docs},
+        )
+        self.assertTrue(all(document["canViewHistory"] for document in documents))
+        self.assertEqual(small, large)
 
     def test_the_order_of_the_flags_does_not_matter(self):
         """A note takes no grants of its own any more. Old ones are still listed."""

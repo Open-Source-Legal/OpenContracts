@@ -41,8 +41,8 @@ def _apply_document_prefetches(
     """Load with documents what nearly every use of them reads.
 
     That is a few joins. Whoever lists annotations, relationships or notes with the
-    documents loads them there. ``with_doc_label_annotations`` adds the ``DOC_TYPE_LABEL`` annotations, the
-    badges of a document list.
+    documents loads them there. ``with_doc_label_annotations`` adds the
+    ``DOC_TYPE_LABEL`` annotations, the badges of a document list.
     """
     queryset = queryset.select_related("creator", "user_lock", "parent")
 
