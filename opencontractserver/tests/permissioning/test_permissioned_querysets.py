@@ -1,14 +1,19 @@
+from types import SimpleNamespace
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from walls.shortcuts import assign_perm
 
 from config.graphql.schema import schema
 from config.graphql.testing import Client
 from opencontractserver.annotations.models import Annotation, AnnotationLabel, Note
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentProcessingStatus
+from opencontractserver.shared.grant_cache import load_grants
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.tests.helpers import use_legacy_document_paths
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
@@ -619,11 +624,10 @@ class DocumentManagerVisibleToUserTest(TestCase):
 
     def test_skips_heavy_prefetch_but_keeps_cheap_joins(self):
         """
-        Lists keep cheap select_related JOINs (creator, parent,
-        user_lock) and the user-scoped guardian permission prefetches because
-        the GraphQL fields that consume them (``creator``, ``myPermissions``,
-        version metadata) are commonly requested even on list views — leaving
-        them unprefetched produces an N+1 storm.
+        Lists keep cheap select_related JOINs (creator, parent, user_lock) because
+        the GraphQL fields that consume them are commonly requested even on list
+        views — leaving them out produces an N+1 storm. What the viewer may do with
+        the rows is looked up for a whole page by the fields that show it.
 
         It still skips the heavy per-document fan-outs: full doc_annotations
         prefetch, ``rows``, source/target relationships, and ``notes``.
@@ -644,9 +648,7 @@ class DocumentManagerVisibleToUserTest(TestCase):
         self.assertNotIn("source_relationships", prefetch_lookups)
         self.assertNotIn("target_relationships", prefetch_lookups)
         self.assertNotIn("notes", prefetch_lookups)
-        # User-scoped guardian prefetches are kept so resolve_my_permissions
-        # doesn't fire 2 queries per row (see mixins.py:272-291).
-        self.assertIn("documentuserobjectpermission_set", prefetch_lookups)
+        self.assertNotIn("documentuserobjectpermission_set", prefetch_lookups)
 
     def test_with_doc_label_annotations_prefetches_focused_set(self):
         """
@@ -792,17 +794,15 @@ class CorpusPublicPropagationEdgeCasesTest(TestCase):
         self.assertTrue(copy.is_public)
 
 
-class UserCanPrefetchFastPathTest(TestCase):
+class GrantsOfAPageTest(TestCase):
     """
-    Verifies that ``user_can`` consumes the per-user permission prefetches
-    set up by ``_apply_document_prefetches`` rather than issuing a guardian
-    query per row.
+    Verifies that the grants on the documents of a page are looked up together
+    rather than with a query per row.
 
     Regression coverage for issue #1555: ``DocumentType.canViewHistory`` and
     ``DocumentType.canRetry`` are selected by the shared ``GET_DOCUMENTS``
     query, so any paginated ``documents`` resolver was previously paying an
-    N+1 cost per page (each call to ``user_can`` did a fresh ``.filter()``
-    on the related manager, bypassing the prefetch).
+    N+1 cost per page.
     """
 
     def setUp(self):
@@ -832,60 +832,100 @@ class UserCanPrefetchFastPathTest(TestCase):
 
         # Group-based UPDATE on the first document so the group-perm prefetch
         # path has at least one row to traverse.
-        from walls.shortcuts import assign_perm
-
         assign_perm("update_document", self.group, self.docs[0])
 
-    def test_prefetched_attrs_use_user_id_suffix(self):
-        """``_apply_document_prefetches`` writes user-id-suffixed attributes."""
-        from opencontractserver.shared.prefetch_attrs import (
-            user_group_perm_attr,
-            user_perm_attr,
-        )
-
-        qs = Document.objects.visible_to_user(self.viewer)
-        docs = list(qs)
-        attr = user_perm_attr(self.viewer.id)
-        group_attr = user_group_perm_attr(self.viewer.id)
-        for d in docs:
-            self.assertTrue(
-                hasattr(d, attr),
-                f"Expected {attr} to be set by _apply_document_prefetches",
-            )
-            self.assertTrue(
-                hasattr(d, group_attr),
-                f"Expected {group_attr} to be set by _apply_document_prefetches",
-            )
-
-    def test_user_can_no_n_plus_1_with_prefetch(self):
+    def test_user_can_no_n_plus_1_with_loaded_grants(self):
         """
-        With prefetched docs, calling ``user_can`` per row must NOT issue
-        any new queries — independent of N. The previous implementation
-        issued one query per row per call (and a second one for the
-        permission-id-to-name map plus a third for group perms).
+        ``load_grants`` looks the grants on a whole page up at once, and ``user_can``
+        on each row then issues no query of its own.
         """
-        # Materialize the queryset (includes the prefetches).
         docs = list(Document.objects.visible_to_user(self.viewer).order_by("pk"))
         self.assertEqual(len(docs), 5)
 
-        # ZERO queries for READ checks across all rows: every lookup is
-        # satisfied from the prefetched ``_prefetched_user_perms_uid_*``
-        # list, with group perms from the matching
-        # ``_prefetched_user_group_perms_uid_*`` list (both filtered by
-        # user_id at prefetch time — ``user_can`` resolves group perms
-        # by default).
-        with self.assertNumQueries(0):
+        self.enterContext(answering(SimpleNamespace()))
+        with self.assertNumQueries(1):
+            load_grants(docs, self.viewer)
             for d in docs:
                 self.assertTrue(d.user_can(self.viewer, PermissionTypes.READ))
 
-        # Doc[0] has UPDATE via group membership — group prefetch path must
-        # surface it. Doc[1..] only have READ, so UPDATE is denied there.
+        # Doc[0] has UPDATE via group membership. Doc[1..] only have READ, so
+        # UPDATE is denied there.
         self.assertTrue(docs[0].user_can(self.viewer, PermissionTypes.UPDATE))
         self.assertFalse(docs[1].user_can(self.viewer, PermissionTypes.UPDATE))
 
-    def test_is_public_grants_read_on_prefetched_path(self):
+    def test_the_flags_of_a_page_take_no_query_per_document(self):
+        """``canViewHistory``, ``canRetry`` and ``myPermissions`` of ``GET_DOCUMENTS``."""
+        Document.objects.update(processing_status=DocumentProcessingStatus.FAILED)
+        client = Client(schema, context_value=TestContext(self.viewer))
+
+        def ask(first):
+            query = """
+                query { documents(first: %s) { edges { node {
+                    title canViewHistory canRetry myPermissions
+                    objectSharedWith
+                } } } }
+            """
+            for _ in range(2):  # The first one also fills caches of the process.
+                with CaptureQueriesContext(connection) as queries:
+                    result = client.execute(query % first)
+            self.assertNotIn("errors", result)
+            nodes = [e["node"] for e in result["data"]["documents"]["edges"]]
+            return nodes, len(queries)
+
+        few, small = ask(1)
+        many, large = ask(5)
+        self.assertEqual((len(few), len(many)), (1, 5))
+        self.assertEqual(small, large)
+        for node in many:
+            self.assertTrue(node["canViewHistory"])
+            # UPDATE comes with the group, on the first document alone.
+            changeable = node["title"] == "Prefetch Doc 0"
+            self.assertEqual(node["canRetry"], changeable)
+            self.assertEqual("update_document" in node["myPermissions"], changeable)
+            self.assertEqual(node["objectSharedWith"], [])
+
+    def ask(self, query, **variables):
+        """The answer for the owner, and what it cost."""
+        client = Client(schema, context_value=TestContext(self.owner))
+        for _ in range(2):  # The first one also fills caches of the process.
+            with CaptureQueriesContext(connection) as queries:
+                result = client.execute(query, variables=variables)
+        self.assertNotIn("errors", result)
+        return result["data"], len(queries)
+
+    def test_flags_of_documents_that_no_list_shows(self):
+        """They come one by one, through a foreign key of each annotation."""
+        Document.objects.update(processing_status=DocumentProcessingStatus.FAILED)
+        for doc in self.docs:
+            Annotation.objects.create(document=doc, creator=self.owner)
+        query = """query ($first: Int) {
+            annotations(first: $first) {
+                edges { node { document { canViewHistory canRetry } } }
+            }
+        }"""
+        (_, small), (data, large) = (self.ask(query, first=n) for n in (1, 5))
+        nodes = [edge["node"]["document"] for edge in data["annotations"]["edges"]]
+        self.assertEqual(nodes, [{"canViewHistory": True, "canRetry": True}] * 5)
+        # The creator needs no look-up of grants. At most the document is loaded.
+        self.assertLessEqual(large - small, 4)
+
+    def test_the_order_of_the_flags_does_not_matter(self):
+        """A note takes no grants of its own any more. Old ones are still listed."""
+        note = Note.objects.create(title="N", document=self.docs[0], creator=self.owner)
+        assign_perm("read_note", self.viewer, note)
+        answers = []
+        for flags in (
+            "myPermissions objectSharedWith",
+            "objectSharedWith myPermissions",
+        ):
+            data, _ = self.ask("{ notes { edges { node { %s } } } }" % flags)
+            answers.append(data["notes"]["edges"][0]["node"])
+        self.assertEqual(answers[0], answers[1])
+        self.assertTrue(answers[0]["objectSharedWith"])
+
+    def test_is_public_grants_read(self):
         """
-        The fast path must add ``read_{model_name}`` when the instance is
+        ``get_users_permissions_for_obj`` must add ``read_{model_name}`` when the instance is
         public — a public document is readable by anyone, regardless of
         explicit guardian rows.
         """
@@ -893,8 +933,7 @@ class UserCanPrefetchFastPathTest(TestCase):
             get_users_permissions_for_obj,
         )
 
-        # Promote one of the documents to public; reload via the manager so
-        # the user-scoped prefetches are attached.
+        # Promote one of the documents to public and reload it.
         Document.objects.filter(pk=self.docs[0].pk).update(is_public=True)
         qs = Document.objects.visible_to_user(self.viewer)
         public_doc = next(d for d in qs if d.pk == self.docs[0].pk)
@@ -902,79 +941,21 @@ class UserCanPrefetchFastPathTest(TestCase):
         perms = get_users_permissions_for_obj(self.viewer, public_doc)
         self.assertIn("read_document", perms)
 
-    def test_partial_prefetch_falls_back_for_group_perms_only(self):
-        """
-        If only the user-perm prefetch is attached (and not the group-perm
-        prefetch), ``include_group_permissions=True`` must fall back to a
-        guardian query for groups while still consuming the prefetched user
-        perms. This is the documented contract for non-Document models that
-        opt into only the user prefetch.
-        """
-        from opencontractserver.shared.prefetch_attrs import user_group_perm_attr
-        from opencontractserver.utils.permissioning import (
-            get_users_permissions_for_obj,
-        )
-
-        docs = list(Document.objects.visible_to_user(self.viewer).order_by("pk"))
-        # Reach into the suffixed attribute name to pin the partial-prefetch
-        # contract: this is the lowest-cost way to exercise "user perms cached,
-        # group perms not" without inventing a separate manager. Coupled to
-        # ``user_group_perm_attr`` on purpose — if the convention changes,
-        # ``shared/prefetch_attrs.py`` is the single point of update.
-        for d in docs:
-            delattr(d, user_group_perm_attr(self.viewer.id))
-
-        perms = get_users_permissions_for_obj(
-            self.viewer, docs[0], include_group_permissions=True
-        )
-        # docs[0] has UPDATE via group membership; READ via direct user perm.
-        self.assertIn("read_document", perms)
-        self.assertIn("update_document", perms)
-
-    def test_falls_back_when_instance_loaded_without_prefetch(self):
-        """
-        If the document was loaded via a queryset that didn't go through
-        ``_apply_document_prefetches`` (e.g., ``Document.objects.get(pk=...)``),
-        the fast path is silently skipped and the legacy guardian queries
-        still produce the correct answer.
-        """
-        doc = Document.objects.get(pk=self.docs[0].pk)
-        self.assertFalse(hasattr(doc, f"_prefetched_user_perms_uid_{self.viewer.id}"))
-        self.assertTrue(doc.user_can(self.viewer, PermissionTypes.READ))
-
-    def test_different_user_lookup_falls_through_to_guardian(self):
-        """
-        The user-id suffix is what makes the fast path safe under a
-        mismatched user: a queryset prefetched for user A must not return
-        user A's perms when asked about user B. Without the suffix, we'd
-        be reading the wrong list.
-
-        Asserting the per-row query count > 0 is what proves the fallback
-        path was actually taken — a silently-cached attribute would still
-        produce ``False`` for ``other_user`` but would issue zero queries.
-        """
+    def test_loaded_grants_are_those_of_one_person(self):
+        """What was loaded for the viewer says nothing about somebody else."""
         docs = list(Document.objects.visible_to_user(self.viewer))
-        # ``other_user`` has no perms on any of these docs; the prefetch is
-        # filtered by viewer.id so its presence must not cause us to
-        # short-circuit and report viewer.id's perms for other_user. The
-        # legacy guardian path issues queries per row — we assert the count
-        # is at least ``len(docs)`` to prove the fallback was taken (rather
-        # than silently reusing the viewer's prefetched list).
+        self.enterContext(answering(SimpleNamespace()))
+        load_grants(docs, self.viewer)
         with CaptureQueriesContext(connection) as ctx:
             for d in docs:
                 self.assertFalse(d.user_can(self.other_user, PermissionTypes.READ))
         # One query per row reads the direct and the group grants together.
         self.assertEqual(len(ctx.captured_queries), len(docs))
 
-    def test_resolve_my_permissions_uses_prefetch_via_graphql(self):
+    def test_resolve_my_permissions_via_graphql(self):
         """
-        Pin the ``myPermissions`` GraphQL field end-to-end against both the
-        prefetched fast path (Document) and the non-prefetched fallback
-        (Corpus). Documents go through ``_apply_document_prefetches`` so
-        codenames come from the user-id-suffixed cache; Corpuses never have
-        the cache attached, so the resolver falls back to ``.filter()`` on
-        the related manager — both branches must surface direct + group
-        permissions correctly.
+        Pin the ``myPermissions`` GraphQL field end-to-end: direct and group
+        permissions, on a document and on a corpus.
         """
         doc_query = """
         query($id: ID!) {
@@ -1005,9 +986,6 @@ class UserCanPrefetchFastPathTest(TestCase):
         self.assertIn("read_document", perms)
         self.assertNotIn("update_document", perms)
 
-        # Fallback path: Corpus instances don't carry the user-id-suffixed
-        # prefetch attrs, so resolve_my_permissions takes the ``.filter()``
-        # branch. Verifies the path still surfaces direct + group perms.
         from walls.shortcuts import assign_perm
 
         corpus = Corpus.objects.create(

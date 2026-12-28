@@ -10,7 +10,7 @@ import strawberry
 from django.contrib.auth import get_user_model
 
 from config.graphql._util import coerce_str
-from config.graphql.core.pages import answer_for_page
+from config.graphql.core.pages import answer_for_page, is_listed
 from opencontractserver.shared.grant_cache import model_permission_grants
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.actions import (
@@ -62,6 +62,21 @@ def resolve_diagnostics(row: Any, info: Any, field: str) -> str | None:
     return coerce_str(getattr(row, field))
 
 
+def viewer_rights(row: Any, info: Any) -> set[PermissionTypes]:
+    """What the viewer may do with ``row``. Worked out once for all rows of a page."""
+    user = info.context.user
+    return answer_for_page(
+        row, info, "rights", lambda rows: BaseService.rights(rows, user)
+    )
+
+
+def viewer_may(row: Any, info: Any, action: PermissionTypes) -> bool:
+    """One of the ``viewer_rights``. A row that is on no page needs only this check."""
+    if is_listed(row):
+        return action in viewer_rights(row, info)
+    return BaseService.user_has(row, info.context.user, action)
+
+
 def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
     """What the viewer may do with ``instance``, as names like ``update_corpus``.
 
@@ -93,11 +108,9 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
         flags = row_rights(instance, user)
         held = {action for action in INHERITED if flags.permits(action)}
     else:
-        held = answer_for_page(
-            instance, info, "rights", lambda rows: BaseService.rights(rows, user)
-        )
+        held = viewer_rights(instance, info)
         if not takes_grants(type(instance)):
-            held &= CRUD  # Sharing and publishing are for rows with grants.
+            held = held & CRUD  # Sharing and publishing are for rows with grants.
     names = {f"{VERBS[action]}_{model_name}" for action in held}
     # Whoever publishes any row of a model holds that right on the model itself.
     publish = f"publish_{model_name}"
@@ -118,7 +131,7 @@ def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]
         or not user.is_authenticated
         or user.pk == get_anonymous_user_id()
         or not hasattr(type(instance).objects, "user_can")
-        or not BaseService.user_has(instance, user, PermissionTypes.PERMISSION)
+        or not viewer_may(instance, info, PermissionTypes.PERMISSION)
     ):
         return []
 

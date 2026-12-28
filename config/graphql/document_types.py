@@ -777,7 +777,7 @@ def _resolve_DocumentType_can_view_history(root, info):
     if isinstance(user, AnonymousUser) or not user or not user.is_authenticated:
         return False
 
-    return BaseService.user_has(root, user, PermissionTypes.READ)
+    return core_permissions.viewer_may(root, info, PermissionTypes.READ)
 
 
 def _resolve_DocumentType_can_retry(root, info):
@@ -803,7 +803,7 @@ def _resolve_DocumentType_can_retry(root, info):
         return False
 
     # Ordinary UPDATE already includes creator access.
-    return BaseService.user_has(root, user, PermissionTypes.UPDATE)
+    return core_permissions.viewer_may(root, info, PermissionTypes.UPDATE)
 
 
 def _resolve_DocumentType_page_annotations(

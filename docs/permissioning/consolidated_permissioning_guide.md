@@ -534,8 +534,8 @@ Make direct writes to the grant tables inside
 After changing the creator or the public flag of a loaded row, load it again before you
 check it.
 
-Grants are remembered on the loaded instance, and for the HTTP request being answered. See
-[caching](../architecture/query_permission_patterns.md#two-tier-user_can-caching-issue-1640).
+Grants are remembered for the HTTP request being answered. See
+[caching](../architecture/query_permission_patterns.md#grants-on-single-objects).
 
 ## In the frontend
 

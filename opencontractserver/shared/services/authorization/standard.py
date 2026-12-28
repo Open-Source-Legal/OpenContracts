@@ -8,10 +8,10 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, cast
 
-from django.apps import apps
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.db_utils import without_tree_walk
+from opencontractserver.shared.grant_cache import grant_table
 from opencontractserver.shared.user_can_mixin import (
     is_deactivated,
     resolve_user_for_user_can,
@@ -30,18 +30,6 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
-
-
-def grant_table(model, *, groups=False):
-    """The model that stores grants on ``model``. Some models have none."""
-    name = model._meta.model_name
-    if name is None:
-        raise RuntimeError(f"Concrete manager invoked on abstract model {model}")
-    kind = "group" if groups else "user"
-    try:
-        return apps.get_model(model._meta.app_label, f"{name}{kind}objectpermission")
-    except (LookupError, ImportError):
-        return None
 
 
 def grant_ids(model, user, *, groups=False, action=P.READ):
@@ -134,7 +122,7 @@ def can_access(
     include_group_permissions: bool = True,
 ) -> bool:
     """Evaluate a loaded object without losing the query-free creator and public paths."""
-    from opencontractserver.utils.permission_optimizer import get_request_optimizer
+    from opencontractserver.utils.permissioning import get_users_permissions_for_obj
 
     user = resolve_user_for_user_can(user_val)
     if user is None or is_deactivated(user):
@@ -157,9 +145,7 @@ def can_access(
     if not signed_in:
         return False
 
-    names = get_request_optimizer().get_granted(
-        user, instance, include_group_permissions=include_group_permissions
-    )
+    names = get_users_permissions_for_obj(user, instance, include_group_permissions)
     granted = from_codenames(names, instance._meta.model_name)
     readable = public or P.READ in granted
     if permission == P.READ or not allows(granted | {P.READ}, permission):

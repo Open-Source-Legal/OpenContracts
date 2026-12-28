@@ -37,8 +37,6 @@ ELSEWHERE = {
     "opencontractserver/utils/safe_http.py",
     # The memos themselves.
     "opencontractserver/shared/request_memo.py",
-    # Object grants, which expire by themselves (``PermissionQueryOptimizer``).
-    "opencontractserver/utils/permission_optimizer.py",
 }
 
 ACCESS_CHECKS = {
@@ -47,7 +45,6 @@ ACCESS_CHECKS = {
     "opencontractserver/shared/QuerySets.py",
     "opencontractserver/shared/grant_cache.py",
     "opencontractserver/shared/user_can_mixin.py",
-    "opencontractserver/utils/permission_optimizer.py",
     "opencontractserver/utils/permissioning.py",
 }
 NOT_THE_HTTP_REQUEST = {

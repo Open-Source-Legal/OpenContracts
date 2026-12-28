@@ -144,30 +144,22 @@ class UserCanMixin:
 
 
 class PermissionStateMixin:
-    """Keep permission evidence local when copying or serializing models."""
+    """A copy of an account asks for its permissions again, also in another process."""
+
+    # What the authentication backends of Django and Walls store on an account.
+    _REMEMBERED = ("_perm_cache", "_user_perm_cache", "_group_perm_cache")
 
     def __getstate__(self) -> Any:
-        """Strip cached grant sets and permission prefetches before pickling.
-
-        Django's Model.__getstate__ copies the state, so clearing the serialized
-        data leaves the live instance untouched. Grant revisions and transaction
-        markers belong to this process; prefetched rows cannot be transported as
-        current permission evidence. Pass IDs and re-fetch in workers instead.
-        Non-dict states from object.__getstate__ remain unchanged.
-        """
-        # Lazy import avoids pulling ``constants/permissioning`` into the
-        # shared.Models ⇄ users.models startup chain.
-        from opencontractserver.shared.prefetch_attrs import (
-            discard_serialized_permission_state,
-        )
-
+        """The state without them. ``Model.__getstate__`` copies it, so ``self`` keeps
+        what it has."""
         state = super().__getstate__()
         if isinstance(state, dict):
-            discard_serialized_permission_state(state)
+            for name in self._REMEMBERED:
+                state.pop(name, None)
         return state
 
 
-class InstanceUserCanMixin(PermissionStateMixin):
+class InstanceUserCanMixin:
     """Ergonomic ``self.user_can(user, permission)`` delegate for model classes.
 
     Routes through ``type(self)._default_manager.user_can``, which asks the

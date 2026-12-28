@@ -255,31 +255,20 @@ What services and resolvers remember about access for one request goes in
 Grant changes and GraphQL mutations empty it. Code that changes rights in another way,
 and checks them in the same request, calls `forget_memos`.
 
-### Two-Tier `user_can` Caching (issue #1640)
-Authorization checks via the centralized `Manager.user_can` / `obj.user_can` /
-`can_access` API are cached at two layers so repeated checks within a
-single request collapse to one DB hit:
+### Grants on single objects
+A check looks up the grants of a person on a row once for a request, however often the row
+is loaded. They are in the same memo as everything else
+(`opencontractserver/shared/grant_cache.py`), so nothing is remembered outside a request or
+a single decision, and nothing hangs on the rows. For a page, `BaseService.rights` looks
+all of them up at once (`grant_cache.py::load_grants`), and GraphQL fields ask
+`config/graphql/core/permissions.py::viewer_rights`.
 
-- **Tier 1 — Per-instance memoization.** `get_users_permissions_for_obj`
-  caches its result on the instance as `_oc_granted_perms_cache: dict`,
-  keyed by `(user_id, include_group_permissions_bool) → frozenset[str]`.
-  Transparent to every caller of `user_can`.
-- **Tier 2 — Request-scoped optimizer.** `PermissionQueryOptimizer` lives
-  on the GraphQL request as `request._permission_query_optimizer`, keyed by
-  `(user_id, content_type_id, instance_pk, include_group_permissions)`.
-  Every check uses the one of the request being answered
-  (`request_memo.py::current_scope`).
-
-Invalidation: `set_permissions_for_obj_to_user`, the Walls admin forms and changes to
-group membership expire what was remembered, on every loaded copy in the process. Only
+`set_permissions_for_obj_to_user`, the Walls admin forms and changes to group membership
+make what was remembered useless, also in requests that other threads are answering. Only
 direct writes to the grant tables need `grant_cache.py::permission_grant_change` around
 them, with `groups=True` for a group grant.
 
-Implementation: `opencontractserver/utils/permission_optimizer.py`,
-`opencontractserver/utils/permissioning.py:get_users_permissions_for_obj`,
-`opencontractserver/shared/services/authorization/standard.py::can_access`.
-
-Tests: `opencontractserver/tests/permissioning/test_permission_optimizer.py`.
+Tests: `opencontractserver/tests/permissioning/test_grant_cache.py`.
 
 ### IDOR Protection
 Mutations use `BaseService.get_or_none` with unified error messages to prevent

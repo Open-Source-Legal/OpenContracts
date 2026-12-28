@@ -227,9 +227,7 @@ def format_violation(module_path: Path, lineno: int, name: str) -> tuple[str, st
 
 
 # These read and write the grant tables for everybody else.
-GRANT_MODULES: frozenset[str] = frozenset(
-    {"permissioning.py", "permission_optimizer.py", "source_visibility.py"}
-)
+GRANT_MODULES: frozenset[str] = frozenset({"permissioning.py", "source_visibility.py"})
 
 
 def iter_authorization_consumers():

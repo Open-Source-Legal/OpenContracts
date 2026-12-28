@@ -460,5 +460,5 @@ class PermissionBasedVisibilityTest(TestCase):
             doc_qs,
             Document,
             expected_select=["creator", "user_lock"],
-            expected_prefetch=["documentuserobjectpermission_set"],
+            expected_prefetch=[],
         )

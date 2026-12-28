@@ -3,8 +3,7 @@
 Every memo lives in one attribute of the request, so there is one place to look
 at and to clear. A memo must not outlive the request, and ``forget_memos`` empties
 all of them when the request itself changes rights. The rights granted on single
-objects have a cache of their own, which notices changes
-(``grant_cache.PermissionGrantCache``).
+objects are among them. They also notice changes that others make (``grant_cache``).
 """
 
 from collections.abc import Iterator

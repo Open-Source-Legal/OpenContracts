@@ -37,10 +37,7 @@ from opencontractserver.notifications.models import (
     Notification,
     NotificationTypeChoices,
 )
-from opencontractserver.shared.prefetch_attrs import (
-    load_permission_prefetches,
-    permission_prefetch,
-)
+from opencontractserver.shared.grant_cache import granted_codenames, load_grants
 from opencontractserver.shared.request_memo import answering
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.users.models import User
@@ -485,15 +482,17 @@ class PermissionPrefetchTests(TestCase):
         for row in rows:
             set_permissions_for_obj_to_user(reader, row, [PermissionTypes.READ])
 
-        load_permission_prefetches(rows, reader)
+        self.enterContext(answering(SimpleNamespace()))
+        load_grants(rows, reader)
         with self.assertNumQueries(0):
-            load_permission_prefetches(rows, reader)
+            load_grants(rows, reader)
         set_permissions_for_obj_to_user(reader, rows[0], [])
-        load_permission_prefetches(rows, reader)
+        load_grants(rows, reader)
 
-        self.assertEqual(
-            [len(permission_prefetch(row, reader.pk)) for row in rows], [0, 1]
-        )
+        with self.assertNumQueries(0):
+            self.assertEqual(
+                [len(granted_codenames(reader, row)) for row in rows], [0, 1]
+            )
 
 
 class ForeignKeyTests(TestCase):
