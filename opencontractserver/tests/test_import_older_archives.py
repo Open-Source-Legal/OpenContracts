@@ -177,6 +177,19 @@ class OlderArchiveTests(TestCase):
         corpus = self.import_with(lambda data: self.give_hash(data, "Lease", "Offer"))
         self.assert_unclear(corpus, "Lease", "Offer")
 
+    def test_a_hash_that_is_also_the_name_of_a_file(self):
+        """Of another document, so what names it can be about both."""
+
+        def name_alike(data):
+            self.give_hash(data, "Lease", "Offer")
+            documents = data["annotated_docs"]
+            (offer,) = (n for n in documents if documents[n]["title"] == "Offer")
+            text = json.dumps(data).replace("a" * 64, offer)
+            data.update(json.loads(text))
+            data["annotated_docs"][offer]["pdf_file_hash"] = None
+
+        self.assert_unclear(self.import_with(name_alike), "Lease", "Offer")
+
     def test_one_of_two_documents_that_shared_their_file(self):
         """The archive lost the other one, but still says where it was."""
 

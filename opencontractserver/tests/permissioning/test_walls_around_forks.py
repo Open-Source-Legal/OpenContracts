@@ -20,7 +20,7 @@ from opencontractserver.corpuses.services import CorpusDocumentService, CorpusSe
 from opencontractserver.corpuses.services.description_cache import (
     refresh_description_cache_for_corpus,
 )
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.extracts.models import Column, Datacell, Fieldset
 from opencontractserver.extracts.services import MetadataService
 from opencontractserver.shared.services.authorization.ethical_walls import copy_walls
@@ -266,9 +266,12 @@ class WallsAroundForksTests(EthicalWallCase):
         args = [str(shell.pk), [], "", [], [], [], str(self.colleague.pk)]
         with (
             patch.object(copy_fork_walls, "run", side_effect=[None, OperationalError]),
-            patch.object(copy_fork_walls, "apply_async", side_effect=ConnectionError),
+            patch.object(
+                copy_fork_walls, "apply_async", side_effect=ConnectionError
+            ) as queued,
         ):
             self.assertIsNone(fork_corpus.apply(args=args).get())
+        queued.assert_called_once()
         shell.refresh_from_db()
         self.assertTrue(shell.error)
 
@@ -406,22 +409,34 @@ class WallsAroundForksTests(EthicalWallCase):
 
     def test_a_walled_document_does_not_become_the_article(self):
         """It has the title of one. A description is open to everyone who reads the fork."""
-        assert CorpusService.update_description(self.owner, self.matter, "Hello").ok
-        other, _, _ = self.matter.add_document(
-            document=Document.objects.create(
-                title=CAML_ARTICLE_TITLE,
-                creator=self.owner,
-                file_type=MARKDOWN_MIME_TYPE,
-                txt_extract_file=ContentFile(b"Other matter", "other.md"),
-            ),
-            user=self.owner,
-            path="/documents/Other",
-        )
-        barriers.screen("Other", parties=[self.conflicted], objects=[other])
-        fork = self.fork()
-        refresh_description_cache_for_corpus(fork.pk)
-        fork.refresh_from_db()
-        self.assertEqual(fork.description, "Hello")
+        for article_first in (True, False):
+            with self.subTest(article_first=article_first):
+                matter = Corpus.objects.create(title="Matter", creator=self.owner)
+                set_permissions_for_obj_to_user(self.colleague, matter, [P.CRUD])
+                if article_first:
+                    CorpusService.update_description(self.owner, matter, "Hello")
+                other, _, _ = matter.add_document(
+                    document=Document.objects.create(
+                        title=CAML_ARTICLE_TITLE,
+                        creator=self.owner,
+                        file_type=MARKDOWN_MIME_TYPE,
+                        txt_extract_file=ContentFile(b"Other matter", "other.md"),
+                    ),
+                    user=self.owner,
+                    path="/documents/Other",
+                )
+                if not article_first:
+                    CorpusService.update_description(self.owner, matter, "Hello")
+                barriers.screen(
+                    f"Other {matter.pk}", parties=[self.conflicted], objects=[other]
+                )
+                fork = self.fork(source=matter)
+                live = DocumentPath.objects.live(corpus=fork)
+                article = live.get(path=CAML_ARTICLE_TITLE).document
+                self.assertEqual(article.txt_extract_file.read(), b"Hello")
+                refresh_description_cache_for_corpus(fork.pk)
+                fork.refresh_from_db()
+                self.assertEqual(fork.description, "Hello")
 
     def test_a_document_whose_annotations_cannot_be_imported(self):
         """The import goes on without them, and the document is in the fork."""

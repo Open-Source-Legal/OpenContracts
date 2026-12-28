@@ -307,7 +307,7 @@ can reference. On import, existing sets with the same hash are reused (deduplica
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `document_ref` | string | yes | Reference to a document: its file hash, or its key in `annotated_docs` if it has no hash or another document has the same (`utils/export_v2.py::document_refs`) |
+| `document_ref` | string | yes | Reference to a document: its file hash, or its key in `annotated_docs` if it has no hash, another document has the same, or it has several live paths (`utils/export_v2.py::document_refs`) |
 | `folder_path` | string\|null | no | Full folder path if assigned (must match a folder's `path`) |
 | `path` | string | yes | Document path within the corpus |
 | `version_number` | int | yes | Version number (1-based) |

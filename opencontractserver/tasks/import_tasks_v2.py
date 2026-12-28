@@ -1320,12 +1320,14 @@ def _import_corpus(
         article: Document | None = None
         # Somebody can file the article of another corpus as an ordinary document.
         one_article = sum(map(_is_article, data_json["annotated_docs"].values())) == 1
-        # How many documents a hash stands for. Also those count that are not imported,
-        # and those that an older archive lost, because they shared their file.
-        hashes = Counter(
-            doc_data.get("pdf_file_hash")
-            for doc_data in data_json["annotated_docs"].values()
+        # How many documents have a reference as their hash or as the name of their file,
+        # also of those that are not imported.
+        meant = Counter(
+            ref
+            for name, doc_data in data_json["annotated_docs"].items()
+            for ref in {name, doc_data.get("pdf_file_hash")}
         )
+        # A hash with two paths: an older archive lost a document that shared its file.
         paths = cast("dict[str, Any]", data_json).get("document_paths") or []
         filed = Counter(path.get("document_ref") for path in paths if _is_live(path))
         # Strict filename -> corpus_doc map (no hash keys mixed in).  Used
@@ -1377,7 +1379,7 @@ def _import_corpus(
                 doc_hash = doc_data.get("pdf_file_hash")
                 if "pdf_file_hash" not in doc_data:
                     doc_hash = corpus_doc.pdf_file_hash
-                    hashes[doc_hash] += 1
+                    meant[doc_hash] += 1
                 if doc_hash:
                     doc_hash_to_corpus_doc[doc_hash] = corpus_doc
                 # Also map by filename, for one without a hash of its own. See
@@ -1391,8 +1393,12 @@ def _import_corpus(
             **doc_hash_to_corpus_doc,
             **{
                 each: None
-                for each, number in (hashes | filed).items()
-                if each and number > 1 and each not in data_json["annotated_docs"]
+                for each in meant.keys() | filed.keys()
+                if each
+                and (
+                    meant[each] > 1
+                    or (filed[each] > 1 and each not in data_json["annotated_docs"])
+                )
             },
         }
 
