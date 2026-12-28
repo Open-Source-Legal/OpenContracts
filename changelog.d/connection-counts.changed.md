@@ -5,3 +5,5 @@
   The count over everything that a person can see took most of the time of the annotation
   list across all corpuses. Pages, cursors and `pageInfo` are the same. Views that show a
   total still select it.
+- A page of a connection whose `before` is not behind its `after` is empty. It raised
+  `Negative indexing is not supported.`

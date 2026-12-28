@@ -87,7 +87,7 @@ class ConnectionCountTests(TestCase):
     def test_every_page_is_that_of_a_list(self):
         """A list knows its length, so it takes the way that counts."""
         rows = Annotation.objects.order_by("pk")
-        listed = list(rows)
+        listed = list(rows.all())  # ``rows`` stays a query.
 
         def shown(value: ConnectionValue):
             info = value.page_info
@@ -163,6 +163,7 @@ class ConnectionCountTests(TestCase):
         value = resolve_connection_from_iterable(rows, {})
         self.assertEqual(value.length, 0)
         self.assertEqual([edge.node for edge in value.edges], [first])
+        self.assertEqual(value.length, 0)  # Two answers in one response are the same.
 
     def test_a_count_that_the_caller_knows_is_used(self):
         rows = Annotation.objects.order_by("pk")

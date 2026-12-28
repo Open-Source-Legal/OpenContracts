@@ -483,7 +483,7 @@ def _page_from_the_front(rows: QuerySet, start: int, size: int) -> ConnectionVal
             return []
         found = list(rows[start : start + size + 1])
         follows = len(found) > size
-        if not follows and (found or start == 0):
+        if not follows and not connection.is_counted and (found or start == 0):
             connection.set_length(start + len(found))
         return [
             EdgeValue(node=value, cursor=offset_to_cursor(start + index))
@@ -578,6 +578,8 @@ def resolve_connection_from_iterable(
         end_offset = min(end_offset, start_offset + first)
     if isinstance(last, int):
         start_offset = max(start_offset, end_offset - last)
+    # Nothing lies between a cursor and one ahead of it.
+    end_offset = max(end_offset, start_offset)
 
     window = iterable[slice_start:][
         start_offset - slice_start : end_offset - slice_start
