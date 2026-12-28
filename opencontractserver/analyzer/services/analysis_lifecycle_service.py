@@ -234,7 +234,7 @@ class AnalysisLifecycleService(BaseService):
     ) -> ServiceResult[None]:
         """Delete an analysis (asynchronously via the standard task).
 
-        Performs three gates in order:
+        Performs four gates in order:
 
         1. IDOR-safe lookup (``cls.get_or_none``) — same response for
            not-found and not-permitted. Routes through ``BaseService`` so
@@ -246,6 +246,8 @@ class AnalysisLifecycleService(BaseService):
            may proceed (so users can abandon hung analyses).
         3. DELETE permission — checked via the Tier-0 manager so the lookup
            and the gate stay in agreement.
+        4. Its results — a legal hold on a document keeps what is on it
+           (``require_deletable``).
 
         Dispatches ``delete_analysis_and_annotations_task`` and returns
         ``ServiceResult.success(None)``; the actual delete is asynchronous.
@@ -266,6 +268,9 @@ class AnalysisLifecycleService(BaseService):
             analysis, user, PermissionTypes.DELETE, request=request
         ):
             return ServiceResult.failure(cls._DELETE_NOT_FOUND_MSG)
+
+        if kept := cls.require_deletable(analysis, user):
+            return ServiceResult.failure(kept)
 
         delete_analysis_and_annotations_task.si(analysis_pk=analysis_pk).apply_async()
         cls.log_action("Dispatched delete for", analysis, user)

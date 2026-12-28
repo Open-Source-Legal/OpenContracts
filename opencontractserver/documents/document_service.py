@@ -323,9 +323,9 @@ class DocumentService:
         authorship and grants alike. A document filed in a corpus, now or in the
         past, stays: it leaves through the trash of that corpus. Deleting a
         document deletes the versions made from it, so one with a version that
-        has to stay does too. Returns how many of the given documents were
-        deleted, and nothing about the others: a missing document looks the same
-        as a forbidden one.
+        has to stay does too. So does one that is linked to a held document.
+        Returns how many of the given documents were deleted, and nothing about
+        the others: a missing document looks the same as a forbidden one.
         """
         from opencontractserver.documents.models import Document, DocumentPath
         from opencontractserver.shared.db_utils import without_tree_walk
@@ -348,11 +348,11 @@ class DocumentService:
             )
             rows = BaseService.allowed(rows, user, PermissionTypes.DELETE)
             # Held until the delete, so that none is filed or locked in between.
-            allowed = set(
-                without_tree_walk(rows)
-                .select_for_update(of=("self",))
-                .values_list("pk", flat=True)
-            )
+            allowed = {
+                row.pk
+                for row in without_tree_walk(rows).select_for_update(of=("self",))
+                if not BaseService.require_deletable(row, user)
+            }
             staying = (asked | made_from.keys()) - allowed
             unchecked = list(staying)
             while unchecked:

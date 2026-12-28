@@ -31,6 +31,7 @@ from django.utils import timezone
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
+from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
@@ -340,7 +341,10 @@ class CorpusService(BaseService):
         guard, then the user-lock guard, then the DELETE permission gate.
 
         The corpus's documents stay, as standalone documents. Its shared
-        memory is not one of them and is deleted with it.
+        memory is not one of them and is deleted with it. What the corpus
+        knows about a document goes too (where it was filed, its summaries,
+        relationships and metadata), so a legal hold on one of them keeps the
+        corpus.
         """
         from opencontractserver.documents.models import Document
 
@@ -370,16 +374,23 @@ class CorpusService(BaseService):
         )
         if error:
             return ServiceResult.failure(error)
+        memory = corpus.memory_document
+        kept = cls.require_deletable(corpus, user)
+        if not kept and memory is not None:
+            if walled(user, memory, PermissionTypes.DELETE, request=request):
+                kept = "The shared memory of this corpus has to be kept."
+        if kept:
+            return ServiceResult.failure(kept)
 
         cls.log_action("Deleting", corpus, user)
-        memory_id = corpus.memory_document_id
         try:
             with transaction.atomic():
                 corpus.delete()
                 # Deleting a document deletes later versions of it. A memory
                 # has one only if someone once uploaded a file over it, and
                 # that file is theirs to keep.
-                Document.objects.filter(pk=memory_id, children=None).delete()
+                if memory is not None:
+                    Document.objects.filter(pk=memory.pk, children=None).delete()
         except ProtectedError:
             return ServiceResult.failure(
                 "Corpus cannot be deleted while retained records reference it."

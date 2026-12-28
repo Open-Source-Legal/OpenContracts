@@ -49,7 +49,6 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization.roles import owned_rows
 from opencontractserver.shared.services.authorization.sources import (
     editable_fieldsets,
     extract_details,
@@ -811,17 +810,9 @@ def _mutate_DeleteColumn(payload_cls, root, info, id):
     # @login_required (graphql_jwt) — inlined; see _mutate_CreateFieldset.
     require_authenticated(info)
 
-    # This deletes the column's values in every extract, so it stays with the author.
-    deleted, _ = (
-        owned_rows(Column.objects.all(), info.context.user)
-        .filter(
-            pk=from_global_id(id)[1],
-            fieldset__in=editable_fieldsets(info.context.user),
-        )
-        .delete()
-    )
-    if not deleted:
-        return payload_cls(ok=False, message="Column not found or access denied.")
+    result = ExtractService.delete_column(info.context.user, from_global_id(id)[1])
+    if not result.ok:
+        return payload_cls(ok=False, message=result.error)
     return payload_cls(ok=True, message="STARTED!", deleted_id=id)
 
 
@@ -1965,6 +1956,9 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
                 ok=False,
                 message="An extract uses this field, so it cannot be deleted.",
             )
+
+        if kept := BaseService.require_deletable(column, user):
+            return payload_cls(ok=False, message=kept)
 
         column.delete()
         return payload_cls(ok=True, message="Metadata field deleted successfully")

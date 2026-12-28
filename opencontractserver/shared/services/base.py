@@ -33,6 +33,7 @@ from opencontractserver.shared.services.authorization import (
     lookup,
     lookup_all,
 )
+from opencontractserver.types.enums import PermissionTypes
 
 logger = logging.getLogger(__name__)
 
@@ -224,6 +225,25 @@ class BaseService:
         # its string form so a plain-string permission cannot raise here.
         action = getattr(permission, "value", permission)
         return f"Permission denied: cannot {action} this {type(instance).__name__}"
+
+    @staticmethod
+    def require_deletable(instance: Any, user: Any) -> str:
+        """Return ``""`` unless deleting ``instance`` deletes something that must stay.
+
+        Ask ``require_permission`` for DELETE first. This is about what the database
+        deletes along with it: a legal hold on a document also keeps the results of a
+        run and the records of a corpus about it, and its links to other documents
+        (``authorization/deletion.py``).
+        Truthy on denial, like ``require_permission``.
+        """
+        from opencontractserver.shared.services.authorization.deletion import (
+            reaches_a_hold,
+        )
+
+        if not reaches_a_hold(user, instance):
+            return ""
+        log_denial(user, instance, PermissionTypes.DELETE)
+        return "This cannot be deleted, because records in it have to be kept."
 
     @staticmethod
     def clamp_pagination(

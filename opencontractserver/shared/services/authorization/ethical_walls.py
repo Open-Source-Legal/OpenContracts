@@ -87,6 +87,12 @@ def applies(user: Any, model: type[Model], action: P = P.READ) -> bool:
     return not taken.isdisjoint({None, *_codenames(model, action)})
 
 
+def is_named(user: Any, model: type[Model], action: P) -> bool:
+    """Whether a wall for ``user`` names this permission of ``model`` itself."""
+    taken = _taken_away(user)
+    return taken is None or not taken.isdisjoint(_codenames(model, action))
+
+
 def fence(model: type[Model], user: Any, action: P = P.READ) -> Q:
     """``Q`` matching the rows of ``model`` that no wall keeps ``user`` away from.
 

@@ -12,6 +12,7 @@
  */
 
 import React from "react";
+import type { Page } from "@playwright/test";
 import { test, expect } from "./utils/coverage";
 import { docScreenshot } from "./utils/docScreenshot";
 import { ExtractDetailContentTestWrapper } from "./ExtractDetailContentTestWrapper";
@@ -326,6 +327,43 @@ test.describe("ExtractDetailContent — schema tab interactions", () => {
       page.getByText("Are you sure you want to delete this column?")
     ).toBeVisible({ timeout: 5000 });
 
+    await component.unmount();
+  });
+});
+
+test.describe("ExtractDetailContent — deleting a column", () => {
+  const confirmDelete = async (page: Page) => {
+    await page.getByRole("tab", { name: "Schema" }).click();
+    await page.getByLabel("Delete column").first().click();
+    await page.getByRole("button", { name: "Yes" }).click();
+  };
+
+  test("a deleted column leaves the schema", async ({ mount, page }) => {
+    const component = await mount(
+      <ExtractDetailContentTestWrapper scenario="not-started" />
+    );
+    await confirmDelete(page);
+    await expect(page.getByText("Column deleted.")).toBeVisible();
+    await expect(page.getByLabel("Delete column")).toHaveCount(1);
+    await component.unmount();
+  });
+
+  test("a refused delete says why and keeps the column", async ({
+    mount,
+    page,
+  }) => {
+    const reason =
+      "This column has values in an extract that you cannot delete.";
+    const component = await mount(
+      <ExtractDetailContentTestWrapper
+        scenario="not-started"
+        refuseColumnDelete={reason}
+      />
+    );
+    await confirmDelete(page);
+    await expect(page.getByText(reason)).toBeVisible();
+    await expect(page.getByText("Column deleted.")).toHaveCount(0);
+    await expect(page.getByLabel("Delete column")).toHaveCount(2);
     await component.unmount();
   });
 });

@@ -748,7 +748,11 @@ export const FieldsetModal: React.FC<FieldsetModalProps> = ({
 
     try {
       if (isEditMode) {
-        await deleteColumn({ variables: { id: columnId } });
+        const { data } = await deleteColumn({ variables: { id: columnId } });
+        if (!data?.deleteColumn.ok) {
+          toast.error(data?.deleteColumn.message || "Failed to delete column");
+          return;
+        }
         toast.success("Column deleted successfully");
       }
       setColumns(columns.filter((col) => col.id !== columnId));

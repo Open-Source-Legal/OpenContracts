@@ -274,10 +274,14 @@ set and row that carries it
 and the schema supplies its columns. A column changes with its schema. A metadata schema
 belongs to a corpus: whoever can read the corpus reads its fields, and UPDATE or DELETE on
 the corpus changes them, whoever created them (`sources.py::can_change_column`).
+Deleting a column deletes its values in every extract that uses the schema. So its author
+cannot delete one with values that they could not delete by themselves or along with the
+extract (`deletion.py::column_reaches_beyond`).
 
 **Metadata and the summary** of a document belong to the corpus and are read with it.
 Changing them takes READ on the document itself and UPDATE (or DELETE) on the corpus,
-through GraphQL and through an agent (`corpuses.py::document_record_error`). Who wrote
+through GraphQL and through an agent (`corpuses.py::document_record_error`). A legal hold
+on the document covers them. Who wrote
 the earlier versions of a summary makes no difference. Each version names its author.
 The cells of an extract never count as metadata, not even if it uses the metadata schema
 (`MetadataService.values`). A field that an extract uses cannot be deleted, because its

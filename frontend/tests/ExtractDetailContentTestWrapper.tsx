@@ -276,6 +276,7 @@ function buildMocks(
   options: {
     neverResolve?: boolean;
     extraMocks?: MockedResponse[];
+    refuseColumnDelete?: string;
   } = {}
 ): MockedResponse[] {
   const extractPayload = buildExtractPayload(scenario, extractId);
@@ -353,7 +354,9 @@ function buildMocks(
     variableMatcher: () => true,
     result: {
       data: {
-        deleteColumn: { ok: true, message: "Deleted", deletedId: "col-1" },
+        deleteColumn: options.refuseColumnDelete
+          ? { ok: false, message: options.refuseColumnDelete, deletedId: null }
+          : { ok: true, message: "Deleted", deletedId: "col-1" },
       },
     },
   };
@@ -602,6 +605,8 @@ interface ExtractDetailContentTestWrapperProps {
   withExportButton?: boolean;
   /** Renders a hidden button that triggers the imperative startExtract method. */
   withStartButton?: boolean;
+  /** The server refuses to delete a column, with this message. */
+  refuseColumnDelete?: string;
 }
 
 export const ExtractDetailContentTestWrapper: React.FC<
@@ -614,6 +619,7 @@ export const ExtractDetailContentTestWrapper: React.FC<
   onExtractLoaded,
   withExportButton = false,
   withStartButton = false,
+  refuseColumnDelete,
 }) => {
   const handleRef = useRef<ExtractDetailContentHandle>(null);
 
@@ -630,6 +636,7 @@ export const ExtractDetailContentTestWrapper: React.FC<
   const mocks = buildMocks(scenario, extractId, {
     neverResolve: loadingForever,
     extraMocks: additionalMocks,
+    refuseColumnDelete,
   });
 
   return (

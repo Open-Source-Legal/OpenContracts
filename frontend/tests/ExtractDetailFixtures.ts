@@ -60,6 +60,15 @@ export const makeMockExtract = (
     ...overrides,
   }) as unknown as ExtractType;
 
+/** The server refuses to delete a column. Put it before the other mocks. */
+export const buildRefusedColumnDelete = (message: string): MockedResponse => ({
+  request: { query: REQUEST_DELETE_COLUMN },
+  variableMatcher: () => true,
+  result: {
+    data: { deleteColumn: { ok: false, message, deletedId: null } },
+  },
+});
+
 export const makeMockColumn = (
   overrides: Partial<ColumnType> = {}
 ): ColumnType =>

@@ -180,13 +180,17 @@ export const AnalysisItem = ({
       id: analysis.id,
     },
     onCompleted: (data) => {
+      if (!data.deleteAnalysis.ok) {
+        toast.error(data.deleteAnalysis.message);
+        return;
+      }
       toast.success("Analysis deleting...");
     },
     onError: (data) => {
       toast.error("Could not delete analysis...");
     },
     update: (cache, { data: delete_analysis_data }) => {
-      if (!selectedCorpus) return;
+      if (!selectedCorpus || !delete_analysis_data?.deleteAnalysis.ok) return;
 
       const cache_data: GetAnalysesOutputs | null = cache.readQuery({
         query: GET_ANALYSES,
