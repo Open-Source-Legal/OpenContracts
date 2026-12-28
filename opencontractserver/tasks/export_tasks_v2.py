@@ -52,6 +52,7 @@ from opencontractserver.types.enums import AnnotationFilterMode
 from opencontractserver.users.services.exports import UserExportService
 from opencontractserver.utils.etl import build_document_export, build_label_lookups
 from opencontractserver.utils.export_v2 import (
+    Exported,
     package_action_trail,
     package_agent_config,
     package_conversations,
@@ -190,7 +191,7 @@ def build_corpus_v2_zip(
     action_trail_limit: int = 1000,
     analysis_pk_list: list[int] | None = None,
     annotation_filter_mode: AnnotationFilterMode = AnnotationFilterMode.CORPUS_LABELSET_ONLY,
-    members: dict[str, int] | None = None,
+    exported: Exported | None = None,
 ) -> IO[bytes]:
     """
     Build a V2 corpus export ZIP and return its bytes via a spooled buffer.
@@ -215,7 +216,7 @@ def build_corpus_v2_zip(
         include_conversations, include_action_trail, action_trail_limit,
         analysis_pk_list, annotation_filter_mode: same semantics as
             ``package_corpus_export_v2``.
-        members: Takes the ID of each exported document by the name of its file.
+        exported: Takes the IDs of what is in the archive.
 
     Returns:
         A seekable binary file-like buffer positioned at offset 0, ready
@@ -225,6 +226,8 @@ def build_corpus_v2_zip(
         RuntimeError: if corpus or label set packaging fails.
     """
     corpus = BaseService.filter_visible(Corpus, user_for_visibility).get(pk=corpus_pk)
+    if exported is not None:
+        exported.label_set = corpus.label_set_id
 
     # Build label lookups (V1 compatibility)
     label_lookups = build_label_lookups(
@@ -305,8 +308,8 @@ def build_corpus_v2_zip(
             publisher_source_sidecars[source_member] = source_bytes
 
         annotated_docs[doc_filename] = doc_export_data
-        if members is not None:
-            members[doc_filename] = doc.pk
+        if exported is not None:
+            exported.documents[doc_filename] = doc.pk
 
     source_document_collisions = set(publisher_source_sidecars).intersection(
         annotated_docs

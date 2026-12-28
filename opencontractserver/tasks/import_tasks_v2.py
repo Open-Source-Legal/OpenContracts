@@ -725,8 +725,11 @@ def _import_document_with_annotations(
                     skip_if_unchanged=True,
                     record_metadata_event=True,
                 )
-                earlier = identity_target_path.document_id
-                if status != "unchanged" or earlier in imported.documents.values():
+                # Else it is a document that was in the corpus already.
+                if (
+                    status in {"created", "updated"}
+                    or corpus_doc.pk in imported.documents.values()
+                ):
                     imported.documents[doc_filename] = corpus_doc.pk
                 if status == "created":
                     set_permissions_for_obj_to_user(

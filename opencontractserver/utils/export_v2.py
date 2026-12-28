@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from dataclasses import dataclass, field
 from typing import cast
 
 from django.db.models import Q
@@ -236,6 +237,16 @@ def _export_paths(corpus, user):
     return readable_paths(user, corpus.pk) | readable_paths(
         user, corpus.pk, history=True
     )
+
+
+@dataclass
+class Exported:
+    """IDs of the originals in an archive, where that itself does not have them."""
+
+    # By the name of the file in the archive.
+    documents: dict[str, int] = field(default_factory=dict)
+    # Also if whoever exports cannot read it, and the archive only has its labels.
+    label_set: int | None = None
 
 
 def document_ref(document: Document) -> str:

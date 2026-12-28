@@ -183,6 +183,59 @@ class WallsAroundForksTests(EthicalWallCase):
         self.assertEqual(self.listed(self.conflicted, fork), set())
         self.assertEqual(self.listed(self.stranger, fork), {"[FORK] Complaint"})
 
+    def test_documents_swap_their_titles_while_the_fork_is_made(self):
+        """The files of a copy come from its original, like its walls."""
+        secret = self.document
+        plain, _, _ = self.matter.add_document(
+            document=Document.objects.create(title="Open", creator=self.owner),
+            user=self.owner,
+        )
+        for document, text in ((secret, b"They knew"), (plain, b"Hello")):
+            document.txt_extract_file.save("text.txt", ContentFile(text))
+        Document.objects.filter(pk__in=[secret.pk, plain.pk]).update(pdf_file_hash=None)
+        barriers.screen("Memo", parties=[self.conflicted], objects=[secret])
+
+        def swap():
+            for document, title in ((secret, "Open"), (plain, "Complaint")):
+                Document.objects.filter(pk=document.pk).update(title=title)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            fork = self.fork(swap)
+        shown = CorpusDocumentService.get_corpus_documents(self.conflicted, fork)
+        (copy,) = shown
+        self.assertEqual(copy.title, "[FORK] Open")
+        self.assertEqual(copy.source_document, plain)
+        self.assertEqual(copy.txt_extract_file.read(), b"Hello")
+
+    def test_a_wall_goes_up_just_before_the_fork_can_be_seen(self):
+        def copy_and_screen(model, copies):
+            copy_walls(model, copies)
+            if not Wall.objects.exists():
+                barriers.screen(
+                    "Late", parties=[self.conflicted], objects=[self.matter]
+                )
+
+        with patch("opencontractserver.tasks.fork_tasks.copy_walls", copy_and_screen):
+            fork = self.fork()
+        self.assert_reach(self.conflicted, fork, False)
+
+    def test_the_metadata_of_a_document_that_was_added_meanwhile(self):
+        """The import only updates those of a document with the same key and content."""
+        meta = {"canonical_key": "usc-1"}
+        Document.objects.filter(pk=self.document.pk).update(custom_meta=meta)
+        mine = Document.objects.create(
+            title="Mine", creator=self.colleague, custom_meta={**meta, "note": "x"}
+        )
+        mine.txt_extract_file.save("mine.txt", ContentFile(b"Mine"))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.fork(
+                before=lambda shell: shell.add_document(
+                    document=mine, user=self.colleague
+                )
+            )
+        mine.refresh_from_db()
+        self.assertEqual(mine.txt_extract_file.read(), b"Mine")
+
     def test_documents_that_the_import_takes_for_versions_of_one(self):
         """The second one replaces the first, and has a wall of its own."""
         for title in ("First", "Second"):

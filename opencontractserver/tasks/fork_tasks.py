@@ -21,10 +21,12 @@ addition to the V2 schema flows through to fork automatically.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 from django.db import transaction
+from django.db.models import Model
 
 from config import celery_app
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
@@ -39,6 +41,7 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.services.authorization.ethical_walls import copy_walls
 from opencontractserver.tasks.export_tasks_v2 import build_corpus_v2_zip
 from opencontractserver.tasks.import_tasks_v2 import import_corpus_v2_from_bytes
+from opencontractserver.utils.export_v2 import Exported
 from opencontractserver.utils.import_v2 import Imported
 
 logger = logging.getLogger(__name__)
@@ -142,8 +145,6 @@ def fork_corpus(
     requested_embedder: str | None = shell.preferred_embedder or None
 
     try:
-        # Before the copying, because the source can be deleted meanwhile.
-        label_set_pk = shell.parent.label_set_id if shell.parent else None
         # Build the export ZIP outside the write transaction.  It only
         # reads from the DB (and constructs a spooled ZIP buffer), so it
         # doesn't need to share scope with the import's writes — keeping
@@ -185,7 +186,7 @@ def fork_corpus(
         # ``transaction.on_commit`` callbacks registered inside this
         # block (e.g. ``_gc_orphaned_blobs`` below) only fire on a
         # successful outer commit, so a rollback is leak-safe.
-        members: dict[str, int] = {}
+        exported = Exported()
         # Only this is touched below. Somebody may have filed a document of their own in
         # the shell, and it shares its files with the one in their library.
         copies = Imported()
@@ -195,7 +196,7 @@ def fork_corpus(
                 user_for_visibility=requester,
                 include_conversations=True,
                 include_action_trail=False,
-                members=members,
+                exported=exported,
             ) as zip_bytes,
             transaction.atomic(),
         ):
@@ -216,16 +217,19 @@ def fork_corpus(
             # Re-apply fork semantics on top.
             new_corpus = Corpus.objects.get(pk=imported_id)
 
-            # ``create_fork`` did the first of these too, and a wall can be newer.
             copied_documents = {
-                members[name]: copy for name, copy in copies.documents.items()
+                exported.documents[name]: copy
+                for name, copy in copies.documents.items()
             }
-            copy_walls(Corpus, {source_pk: new_corpus.pk})
-            copy_walls(Document, copied_documents)
-            copy_walls(Conversation, copies.conversations)
-            copy_walls(AnnotationLabel, copies.labels)
-            if label_set_pk is not None:
-                copy_walls(LabelSet, {label_set_pk: new_corpus.label_set_id})
+            copied: tuple[tuple[type[Model], dict[Any, Any]], ...] = (
+                (Corpus, {source_pk: new_corpus.pk}),
+                (Document, copied_documents),
+                (Conversation, copies.conversations),
+                (LabelSet, {exported.label_set: new_corpus.label_set_id}),
+                (AnnotationLabel, copies.labels),
+            )
+            for model, pks in copied:
+                copy_walls(model, pks)
 
             # Fork-prefix semantics:  Always prepend the prefix unconditionally
             # so that multi-generation forks stack the prefix
@@ -270,43 +274,12 @@ def fork_corpus(
             # Document-level fork tweaks:
             #  - re-link source_document for provenance tracking
             #  - prefix titles with "[FORK] "
-            # Build a (hash -> source Document) lookup across the SOURCE
-            # corpus so the new corpus-isolated copy points back at the
-            # original document it was forked from.  This mirrors the
-            # provenance that ``corpus.add_document`` used to set on the
-            # in-process fork path.
-            source_paths = DocumentPath.objects.live(
-                corpus_id=source_pk
+            source_paths = DocumentPath.objects.filter(
+                corpus_id=source_pk, document__in=copied_documents
             ).select_related("document")
-            source_by_hash: dict[str, Document] = {
-                p.document.pdf_file_hash: p.document
-                for p in source_paths
-                if p.document.pdf_file_hash
-            }
-            # Title-based fallback used only when ``pdf_file_hash`` is empty
-            # on either side.  Detect ambiguous titles up-front so the fallback
-            # can be suppressed for those keys (silently picking "last wins"
-            # would assign the wrong source blobs to forked docs).
-            source_title_counts: dict[str, int] = {}
-            for p in source_paths:
-                if p.document.title:
-                    source_title_counts[p.document.title] = (
-                        source_title_counts.get(p.document.title, 0) + 1
-                    )
-            ambiguous_titles = {t for t, n in source_title_counts.items() if n > 1}
-            if ambiguous_titles:
-                logger.warning(
-                    "fork_corpus: source corpus %s has %d document(s) with "
-                    "duplicate title(s) %s; title-based blob fallback will be "
-                    "skipped for these to avoid silent mis-assignment.",
-                    source_pk,
-                    len(ambiguous_titles),
-                    sorted(ambiguous_titles),
-                )
-            source_by_title: dict[str, Document] = {
-                p.document.title: p.document
-                for p in source_paths
-                if p.document.title and p.document.title not in ambiguous_titles
+            original_of = {
+                copied_documents[path.document_id]: path.document
+                for path in source_paths
             }
 
             # Collect the V2-import blob paths that get orphaned when we
@@ -327,14 +300,11 @@ def fork_corpus(
                 # Re-point provenance at the source corpus's copy
                 # rather than the transient standalone Document the
                 # V2 import path created (correct for export/import,
-                # wrong for fork lineage).
-                candidate = None
-                if doc.pdf_file_hash:
-                    candidate = source_by_hash.get(doc.pdf_file_hash)
-                if candidate is None and doc.title:
-                    candidate = source_by_title.get(doc.title)
-                if candidate is not None and doc.source_document_id != candidate.id:
-                    doc.source_document = candidate
+                # wrong for fork lineage). One that is deleted by now
+                # leaves the copy with the files of the import.
+                original = original_of.get(doc.pk)
+                if original is not None and doc.source_document_id != original.id:
+                    doc.source_document = original
                     doc_updates.append("source_document")
 
                 # File-blob sharing — fork semantics share storage paths
@@ -342,7 +312,7 @@ def fork_corpus(
                 # The export/import roundtrip writes new blobs by design,
                 # so the ones it just wrote here are stale and we GC
                 # them after commit (see ``transaction.on_commit`` below).
-                if candidate is not None:
+                if original is not None:
                     # Repoint each file-blob field at the source's storage
                     # path when the V2 import wrote a different blob.
                     # Only the *replacement* case orphans a blob (the
@@ -356,7 +326,7 @@ def fork_corpus(
                         "md_summary_file",
                         "original_file",
                     ):
-                        src_blob = getattr(candidate, field_name)
+                        src_blob = getattr(original, field_name)
                         dst_blob = getattr(doc, field_name)
                         if not (src_blob and src_blob.name):
                             continue
@@ -434,6 +404,10 @@ def fork_corpus(
                     new_corpus_id,
                     orphan_count,
                 )
+
+        # Again, for a wall that went up just before the fork was there to be seen.
+        for model, pks in copied:
+            copy_walls(model, pks)
 
         logger.info("fork_corpus succeeded for shell %s", new_corpus_id)
         return new_corpus.id
