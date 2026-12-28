@@ -111,7 +111,7 @@ class UserTypePrivacyTestCase(TestCase):
             is_profile_public=True,
         )
         self.admin = User.objects.create_superuser(
-            username="admin",
+            username="site-admin",
             password="pw-admin",
             email="admin@example.com",
         )
