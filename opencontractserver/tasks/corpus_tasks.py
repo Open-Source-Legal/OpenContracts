@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.constants.celery import CORPUS_LOCK_ABANDONED_SECONDS
 from opencontractserver.constants.corpus_branding import (
     CORPUS_BRANDING_HARD_TIME_LIMIT_SECONDS,
@@ -66,6 +67,9 @@ def run_task_name_analyzer(
     """
     # Retrieve the analysis
     analysis = Analysis.objects.get(id=analysis_id)
+    if not AnalysisLifecycleService.still_allowed(analysis):
+        AnalysisLifecycleService.refuse_run(analysis)
+        return
     analyzer = analysis.analyzer
 
     task_name = analyzer.task_name
@@ -108,11 +112,16 @@ def run_task_name_analyzer(
                 "run_task_name_analyzer() runtime..."
             )
 
-        document_ids = list(
-            analysis.analyzed_corpus._get_active_documents().values_list(
-                "id", flat=True
+        document_ids = AnalysisLifecycleService.documents_of_corpus(analysis)
+
+    if document_ids:
+        document_ids = AnalysisLifecycleService.documents_to_run(analysis, document_ids)
+        if not document_ids:
+            AnalysisLifecycleService.refuse_run(
+                analysis, AnalysisLifecycleService.DOCUMENTS_REFUSED
             )
-        )
+            return
+        analysis.analyzed_documents.add(*map(int, document_ids))
 
     logger.info(f"Added task {task_name} to queue: {task_func}")
 
@@ -133,7 +142,7 @@ def run_task_name_analyzer(
                     for doc_id in document_ids
                 ]
             )
-        )(mark_analysis_complete.si(analysis_id=analysis.id, doc_ids=document_ids))
+        )(mark_analysis_complete.si(analysis_id=analysis.id))
     )
 
 
@@ -398,26 +407,28 @@ def process_corpus_action(
             transaction.on_commit(on_commit_callback)
 
         elif action.analyzer:
-            analysis = process_analyzer(
-                user_id=user_id,
-                analyzer=action.analyzer,
-                corpus_id=corpus_id,
-                document_ids=list(int_document_ids),
-                corpus_action=action,
-            )
-
-            # Link executions to analysis and mark as running
-            # They will be marked COMPLETED by mark_analysis_complete when
-            # the analysis actually finishes
-            if analysis:
-                CorpusActionExecution.objects.filter(
-                    id__in=[ex.id for ex in executions]
-                ).update(
-                    analysis=analysis,
-                    status=CorpusActionExecution.Status.RUNNING,
-                    started_at=timezone.now(),
-                    affected_objects=[{"type": "analysis", "id": analysis.id}],
+            # The run starts at the commit, and may end its executions right then.
+            with transaction.atomic():
+                analysis = process_analyzer(
+                    user_id=user_id,
+                    analyzer=action.analyzer,
+                    corpus_id=corpus_id,
+                    document_ids=list(int_document_ids),
+                    corpus_action=action,
                 )
+
+                # Link executions to analysis and mark as running
+                # They will be marked COMPLETED by mark_analysis_complete when
+                # the analysis actually finishes
+                if analysis:
+                    CorpusActionExecution.objects.filter(
+                        id__in=[ex.id for ex in executions]
+                    ).update(
+                        analysis=analysis,
+                        status=CorpusActionExecution.Status.RUNNING,
+                        started_at=timezone.now(),
+                        affected_objects=[{"type": "analysis", "id": analysis.id}],
+                    )
 
         elif action.is_agent_action:
             # Agent-based corpus action (with or without agent_config)
@@ -1021,6 +1032,7 @@ def ensure_embeddings_for_corpus(
 def reembed_corpus(
     corpus_id: int | str,
     new_embedder_path: str,
+    user_id: int | str | None = None,
 ) -> dict:
     """
     Re-embed all annotations in a corpus with a new embedder.
@@ -1037,6 +1049,8 @@ def reembed_corpus(
     Args:
         corpus_id: ID of the corpus to re-embed
         new_embedder_path: Fully qualified path to the new embedder class
+        user_id: Who asked for it, and must still have the right to. Without one the
+            system asks, with nobody's rights to check.
 
     Returns:
         dict: Summary of re-embedding tasks queued
@@ -1071,6 +1085,16 @@ def reembed_corpus(
         except Corpus.DoesNotExist:
             result["errors"].append("Corpus not found")
             return result
+
+        if user_id is not None:
+            users = get_user_model().objects
+            user = users.filter(pk=user_id, is_active=True).first()
+            if user is None or not CorpusService.creator_may_change(user, corpus):
+                logger.warning(
+                    f"User {user_id} may not re-embed corpus {corpus_id} any more"
+                )
+                result["errors"].append("Not permitted any more")
+                return result
 
         # Update the corpus's preferred_embedder
         old_embedder = corpus.preferred_embedder

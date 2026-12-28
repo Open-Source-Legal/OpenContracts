@@ -180,7 +180,8 @@ class EnrichmentTaskTierTests(TestCase):
     """Verify use_llm toggle produces correct extra_tiers passed to EnrichmentService."""
 
     def setUp(self):
-        self.user = User.objects.create_user(username="tier_owner", password="p")
+        # The language model tier takes an authority administrator.
+        self.user = User.objects.create_superuser(username="tier_owner", password="p")
         self.corpus = _make_corpus(self.user)
         self.analysis = _make_analysis(self.user, self.corpus)
 

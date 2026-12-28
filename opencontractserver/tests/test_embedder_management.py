@@ -991,7 +991,9 @@ class TestReEmbedCorpusResume(TestCase):
 
         annotation.add_embedding(PATH, [0.1] * 384, configuration="old-model")
         self.assertTrue(self._execute(variables)["data"]["reEmbedCorpus"]["ok"])
-        delay.assert_called_once_with(corpus_id=self.corpus.pk, new_embedder_path=PATH)
+        delay.assert_called_once_with(
+            corpus_id=self.corpus.pk, new_embedder_path=PATH, user_id=self.user.pk
+        )
 
     @patch("opencontractserver.tasks.corpus_tasks.reembed_corpus.delay")
     @patch("opencontractserver.pipeline.utils.get_component_by_name")

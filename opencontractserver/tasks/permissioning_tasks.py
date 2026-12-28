@@ -21,11 +21,13 @@ def make_corpus_public_task(
 
 
 @celery_app.task()
-def make_analysis_public_task(analysis_id: str | int) -> MakePublicReturnType:
+def make_analysis_public_task(
+    analysis_id: str | int, publisher_id: int | None = None
+) -> MakePublicReturnType:
     """
     Async celery wrapper for logic to make an analysis and its annotations public.
     This is necessary for same reason we have make_corpus_public_task... there can be a lot
     of annotations and we don't want http connections to timeout waiting in these circumstances.
     """
 
-    return make_analysis_public(analysis_id=analysis_id)
+    return make_analysis_public(analysis_id, publisher_id)

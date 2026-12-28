@@ -1,16 +1,19 @@
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from config import celery_app
 from opencontractserver.analyzer.models import Analysis, GremlinEngine
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.analyzer.utils import get_gremlin_manifests
+from opencontractserver.documents.models import DocumentAnalysisRow
 from opencontractserver.types.dicts import (
     AnalyzerManifest,
     OpenContractsGeneratedCorpusPythonType,
 )
+from opencontractserver.types.enums import JobStatus
 
 # Excellent django logging guidance here: https://docs.python.org/3/howto/logging-cookbook.html
 from opencontractserver.utils.analyzer import (
@@ -46,6 +49,23 @@ def start_analysis(
     analysis_id: str,
     doc_ids: Optional[list[int | str]] = None,
 ) -> bool:
+    """Send documents to an external analyzer, if that is still allowed."""
+    analysis = Analysis.objects.get(pk=analysis_id)
+    if not AnalysisLifecycleService.still_allowed(analysis):
+        AnalysisLifecycleService.refuse_run(analysis)
+        return False
+    if not doc_ids and analysis.analyzed_corpus is not None:
+        doc_ids = AnalysisLifecycleService.documents_of_corpus(analysis)
+        if not doc_ids:
+            mark_analysis_complete(analysis_id)
+            return True
+    if doc_ids:
+        doc_ids = AnalysisLifecycleService.documents_to_run(analysis, doc_ids)
+        if not doc_ids:
+            AnalysisLifecycleService.refuse_run(
+                analysis, AnalysisLifecycleService.DOCUMENTS_REFUSED
+            )
+            return False
 
     run_analysis(analysis_id=analysis_id, doc_ids=doc_ids)
 
@@ -91,19 +111,24 @@ def install_analyzer_task(
 
 
 @celery_app.task()
-def mark_analysis_complete(analysis_id: str | int, doc_ids: list[int | str]) -> None:
-    from opencontractserver.corpuses.models import CorpusActionExecution
+def mark_analysis_complete(analysis_id: str | int, doc_ids: Any = None) -> None:
+    """Only callbacks that an earlier version queued send ``doc_ids``.
 
+    That version left it to them to list the documents of the run. Some may have been
+    left out of it since, so the ones with results are listed.
+    """
     analysis = Analysis.objects.get(pk=analysis_id)
     analysis.analysis_completed = timezone.now()
-    analysis.analyzed_documents.add(*[int(doc_id) for doc_id in doc_ids])
+    if analysis.status != JobStatus.FAILED.value:
+        analysis.status = JobStatus.COMPLETED.value
     analysis.save()
+    if doc_ids is not None:
+        done = DocumentAnalysisRow.objects.filter(analysis=analysis)
+        analysis.analyzed_documents.add(*done.values_list("document_id", flat=True))
 
     # Mark any related CorpusActionExecutions as completed
     # These were set to RUNNING when the analysis was queued
-    updated_count = CorpusActionExecution.objects.filter(
-        analysis_id=analysis_id, status=CorpusActionExecution.Status.RUNNING
-    ).update(status=CorpusActionExecution.Status.COMPLETED, completed_at=timezone.now())
+    updated_count = AnalysisLifecycleService.end_executions(analysis)
 
     if updated_count:
         logger.info(

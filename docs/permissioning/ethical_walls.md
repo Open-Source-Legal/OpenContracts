@@ -154,9 +154,10 @@ condition. The expected behaviour of each surface is in
 - **Label sets that people made themselves.** The set that a corpus got for itself
   (`LabelSet.corpus`) is behind the wall. Any other has rights of its own, also if only
   the walled corpus uses it. Put a wall around it if its labels or title say too much.
-- **Work that runs without a user.** Ingestion, embedding, analysis and other
-  background pipelines read documents as the system. A wall does not stop
-  processing; it stops people.
+- **Work that runs without a user.** Ingestion, embedding and other background pipelines
+  read documents as the system. A wall does not stop processing; it stops people. The run
+  of an analyzer acts for whoever started it, so a wall ends it or leaves out the document
+  (`AnalysisLifecycleService.still_allowed` and `documents_to_run`).
 - **Votes.** They say nothing about its content.
 - **Feedback on a structural annotation.** Only superusers can leave it, and the
   annotation can be shared by copies of a file in several matters.

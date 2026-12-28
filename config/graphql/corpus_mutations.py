@@ -570,6 +570,7 @@ def _mutate_ReEmbedCorpus(payload_cls, root, info, corpus_id, new_embedder):
         lambda: reembed_corpus.delay(
             corpus_id=corpus.pk,
             new_embedder_path=new_embedder,
+            user_id=user.pk,
         )
     )
 

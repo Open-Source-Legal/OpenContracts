@@ -121,6 +121,7 @@ CHECKED_FOR_THE_USER = {
         "Conversation by id",
         "CorpusAction by id",
     ],
+    f"{_TASKS}/corpus_tasks.py::reembed_corpus": ["Corpus by id"],
     f"{_TASKS}/doc_tasks.py::convert_document_to_pdf": ["Document by id"],
     f"{_TASKS}/doc_tasks.py::ingest_doc": ["Document by id"],
     f"{_TASKS}/doc_tasks.py::retry_document_processing": ["Document by id"] * 2,

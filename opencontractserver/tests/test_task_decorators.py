@@ -22,6 +22,7 @@ from opencontractserver.tests.fixtures import (
     SAMPLE_PDF_FILE_ONE_PATH,
     SAMPLE_TXT_FILE_ONE_PATH,
 )
+from opencontractserver.tests.helpers import file_in_corpus
 from opencontractserver.types.dicts import TextSpan
 
 User = get_user_model()
@@ -95,6 +96,11 @@ class DocAnalyzerTaskTestCase(TestCase):
             creator=self.user,
             file_type="text/plain",
             txt_extract_file=SimpleUploadedFile("test3.txt", txt_content),
+        )
+
+        # A run in a corpus is about the documents that are filed there.
+        file_in_corpus(
+            self.corpus, self.document, self.unlocked_document, self.txt_document
         )
 
         self.analysis = Analysis.objects.create(
@@ -451,6 +457,7 @@ class DocAnalyzerTaskTestCase(TestCase):
             file_type="text/plain",
             # intentionally no txt_extract_file
         )
+        file_in_corpus(self.corpus, bare_txt_document)
 
         @doc_analyzer_task()
         def task_returning_span(*args, **kwargs):
@@ -480,6 +487,7 @@ class DocAnalyzerTaskTestCase(TestCase):
             file_type="application/txt",
             # intentionally no txt_extract_file
         )
+        file_in_corpus(self.corpus, bare_app_txt_document)
 
         @doc_analyzer_task()
         def task_returning_span_app_txt(*args, **kwargs):

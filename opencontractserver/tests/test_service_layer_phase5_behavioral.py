@@ -534,7 +534,9 @@ class TestAnalysisLifecycleServiceBehavioral(TestCase):
         mock_si.return_value.apply_async.return_value = None
         result = AnalysisLifecycleService.make_public(self.superuser, self.analysis.id)
         self.assertTrue(result.ok)
-        mock_si.assert_called_once_with(analysis_id=self.analysis.id)
+        mock_si.assert_called_once_with(
+            analysis_id=self.analysis.id, publisher_id=self.superuser.id
+        )
 
     def test_start_document_analysis_requires_target_pk(self):
         result = AnalysisLifecycleService.start_document_analysis(
@@ -641,7 +643,9 @@ class TestAnalysisLifecycleServiceBehavioral(TestCase):
             self.superuser, self.analysis.id
         )
         self.assertTrue(result.ok)
-        mock_si.assert_called_once_with(analysis_pk=self.analysis.id)
+        mock_si.assert_called_once_with(
+            analysis_pk=self.analysis.id, user_id=self.superuser.id
+        )
 
     @patch(
         "opencontractserver.tasks.delete_analysis_and_annotations_task.si",

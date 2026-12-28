@@ -35,6 +35,20 @@ def use_legacy_document_paths():
         editor.remove_constraint(DocumentPath, constraint)
 
 
+def file_in_corpus(corpus, *documents) -> None:
+    """File ``documents`` in ``corpus`` as they are, without making copies of them."""
+    from opencontractserver.documents.models import DocumentPath
+
+    for document in documents:
+        DocumentPath.objects.create(
+            document=document,
+            corpus=corpus,
+            creator=corpus.creator,
+            path=f"/{document.pk}",
+            version_number=1,
+        )
+
+
 def execute_as(user, query: str, /, **variables) -> dict:
     """Run a GraphQL operation as ``user`` and return ``data``, or raise on errors."""
     from django.test import RequestFactory
