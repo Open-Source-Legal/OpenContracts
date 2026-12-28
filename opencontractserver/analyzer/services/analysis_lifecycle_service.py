@@ -19,6 +19,9 @@ from django.db import transaction
 from django.utils import timezone
 
 from opencontractserver.analyzer.services.run_input import vetted_run_input
+from opencontractserver.constants.document_processing import (
+    MAX_PROCESSING_ERROR_LENGTH,
+)
 from opencontractserver.shared.services.authorization.corpus_actions import (
     can_use_resource,
     configuration_allowed,
@@ -36,6 +39,7 @@ from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import JobStatus, PermissionTypes
+from opencontractserver.utils.text import truncate
 
 if TYPE_CHECKING:
     from opencontractserver.analyzer.models import Analysis
@@ -278,8 +282,11 @@ class AnalysisLifecycleService(BaseService):
             return can_use_resource(user, analyzer, None)
         if not cls.is_readable(Corpus, corpus.pk, user):
             return False
-        if action is not None and action.analyzer_id == analyzer.pk:
-            return not action.disabled and configuration_allowed(action)
+        if action is not None and action.disabled:
+            return False
+        # The action of an agent has none, and the agent chose this one.
+        if action is not None and action.analyzer_id is not None:
+            return action.analyzer_id == analyzer.pk and configuration_allowed(action)
         return can_use_resource(user, analyzer, corpus.pk) and (
             site_admin(user) or cls.user_has(corpus, user, PermissionTypes.UPDATE)
         )
@@ -349,27 +356,33 @@ class AnalysisLifecycleService(BaseService):
         ):
             execution.mark_skipped(reason=cls.DOCUMENTS_REFUSED)
 
+    @staticmethod
+    def end_executions(analysis: Analysis, error_message: str = "") -> int:
+        """Those of the corpus action that started ``analysis`` end with it."""
+        from opencontractserver.corpuses.models import CorpusActionExecution
+
+        status = CorpusActionExecution.Status
+        now = timezone.now()
+        return CorpusActionExecution.objects.filter(
+            analysis=analysis, status=status.RUNNING
+        ).update(
+            status=status.FAILED if error_message else status.COMPLETED,
+            error_message=truncate(error_message, MAX_PROCESSING_ERROR_LENGTH),
+            completed_at=now,
+            modified=now,
+        )
+
     @classmethod
     def refuse_run(cls, analysis: Analysis, reason: str = "") -> str:
         """End a run that is not allowed any more. Returns what its owner is told."""
-        from opencontractserver.corpuses.models import CorpusActionExecution
-
         reason = reason or cls._RUN_REFUSED_MSG
-        now = timezone.now()
         analysis.status = JobStatus.FAILED.value
-        analysis.analysis_completed = now
+        analysis.analysis_completed = timezone.now()
         analysis.error_message = reason
         analysis.save(
             update_fields=["status", "analysis_completed", "error_message", "modified"]
         )
-        CorpusActionExecution.objects.filter(
-            analysis=analysis, status=CorpusActionExecution.Status.RUNNING
-        ).update(
-            status=CorpusActionExecution.Status.FAILED,
-            error_message=reason,
-            completed_at=now,
-            modified=now,
-        )
+        cls.end_executions(analysis, reason)
         logger.warning(
             "Analysis %s of user %s is not run: %s",
             analysis.pk,

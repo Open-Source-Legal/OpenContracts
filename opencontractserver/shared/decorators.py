@@ -455,6 +455,7 @@ def corpus_analyzer_task(
                 analysis.error_message = None
                 analysis.result_message = json.dumps(result, default=str)
                 analysis.save()
+                AnalysisLifecycleService.end_executions(analysis)
                 return result
 
             except Retry:
@@ -477,6 +478,7 @@ def corpus_analyzer_task(
                 analysis.error_message = str(e)
                 analysis.result_message = None
                 analysis.save()
+                AnalysisLifecycleService.end_executions(analysis, str(e) or repr(e))
                 raise
 
         # Identify tasks decorated by this wrapper

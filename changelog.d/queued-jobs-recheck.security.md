@@ -16,7 +16,8 @@
   counted as active and nobody could start enrichment or a crawl on that corpus.
 - The executions of a corpus action are linked to their analysis before it starts
   (`tasks/corpus_tasks.py::process_corpus_action`). Otherwise a run that is refused at once
-  left them running for ever. The documents of an analysis are listed when it starts, not
+  left them running for ever, as did every run of an analyzer that works on a whole corpus
+  (`AnalysisLifecycleService.end_executions`). The documents of an analysis are listed when it starts, not
   when it ends, so the ones that it leaves out stay out.
 - The job of one document no longer overwrites what other jobs of the same analysis stored
   meanwhile (`AnalysisLifecycleService.record_outcome`).

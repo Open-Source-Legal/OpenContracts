@@ -8,6 +8,7 @@ from config import celery_app
 from opencontractserver.analyzer.models import Analysis, GremlinEngine
 from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.analyzer.utils import get_gremlin_manifests
+from opencontractserver.documents.models import DocumentAnalysisRow
 from opencontractserver.types.dicts import (
     AnalyzerManifest,
     OpenContractsGeneratedCorpusPythonType,
@@ -54,6 +55,9 @@ def start_analysis(
         return False
     if not doc_ids and analysis.analyzed_corpus is not None:
         doc_ids = AnalysisLifecycleService.documents_of_corpus(analysis)
+        if not doc_ids:
+            mark_analysis_complete(analysis_id)
+            return True
     if doc_ids:
         doc_ids = AnalysisLifecycleService.documents_to_run(analysis, doc_ids)
         if not doc_ids:
@@ -107,18 +111,21 @@ def install_analyzer_task(
 
 @celery_app.task()
 def mark_analysis_complete(analysis_id: str | int, doc_ids: Any = None) -> None:
-    """``doc_ids`` is ignored. Callbacks that an earlier version queued still send it."""
-    from opencontractserver.corpuses.models import CorpusActionExecution
+    """Only callbacks that an earlier version queued send ``doc_ids``.
 
+    That version left it to them to list the documents of the run. Some may have been
+    left out of it since, so the ones with results are listed.
+    """
     analysis = Analysis.objects.get(pk=analysis_id)
     analysis.analysis_completed = timezone.now()
     analysis.save()
+    if doc_ids is not None:
+        done = DocumentAnalysisRow.objects.filter(analysis=analysis)
+        analysis.analyzed_documents.add(*done.values_list("document_id", flat=True))
 
     # Mark any related CorpusActionExecutions as completed
     # These were set to RUNNING when the analysis was queued
-    updated_count = CorpusActionExecution.objects.filter(
-        analysis_id=analysis_id, status=CorpusActionExecution.Status.RUNNING
-    ).update(status=CorpusActionExecution.Status.COMPLETED, completed_at=timezone.now())
+    updated_count = AnalysisLifecycleService.end_executions(analysis)
 
     if updated_count:
         logger.info(

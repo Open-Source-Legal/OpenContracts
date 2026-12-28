@@ -17,7 +17,11 @@ from opencontractserver.corpuses.models import (
     CorpusActionExecution,
     CorpusActionTrigger,
 )
-from opencontractserver.documents.models import Document
+from opencontractserver.documents.models import (
+    Document,
+    DocumentAnalysisRow,
+    DocumentPath,
+)
 from opencontractserver.enrichment.services import EnrichmentService
 from opencontractserver.llms.tools.core_tools.extracts_and_analyzers import (
     start_analysis,
@@ -28,6 +32,7 @@ from opencontractserver.shared.decorators import (
     doc_analyzer_task,
 )
 from opencontractserver.tasks.analyzer_tasks import mark_analysis_complete
+from opencontractserver.tasks.analyzer_tasks import start_analysis as send_to_analyzer
 from opencontractserver.tasks.corpus_tasks import (
     process_corpus_action,
     reembed_corpus,
@@ -69,6 +74,11 @@ def label_a_corpus(*args, corpus_id, analysis_id, **kwargs):
         text="From the corpus run", creator=Analysis.objects.get(pk=analysis_id).creator
     )
     return {"labels": 1}
+
+
+@corpus_analyzer_task()
+def fail_on_a_corpus(*args, **kwargs):
+    raise ValueError("No labels")
 
 
 class QueuedJobCase(RunCase):
@@ -399,14 +409,73 @@ class AnalyzerJobTests(QueuedJobCase):
             f"Skipped documents {self.document.pk}:", analysis.import_log or ""
         )
 
+        # Nothing is left to send, and an empty list would mean the whole corpus.
+        DocumentPath.objects.filter(corpus=self.corpus).update(is_deleted=True)
+        with patch("opencontractserver.tasks.analyzer_tasks.run_analysis") as send:
+            self.assertTrue(send_to_analyzer(analysis.pk))
+        send.assert_not_called()
+        analysis.refresh_from_db()
+        self.assertIsNotNone(analysis.analysis_completed)
+
     def test_a_callback_that_an_earlier_version_queued_still_ends_the_run(self):
         analysis = Analysis.objects.create(
             analyzer=self.analyzer, analyzed_corpus=self.corpus, creator=self.owner
         )
-        mark_analysis_complete(analysis_id=analysis.pk, doc_ids=[self.document.pk])
+        left_out = self.corpus.add_document(
+            document=self.text_document("Memo"), user=self.owner
+        )[0]
+        DocumentAnalysisRow.objects.create(
+            document=self.document, analysis=analysis, creator=self.owner
+        )
+        mark_analysis_complete(
+            analysis_id=analysis.pk, doc_ids=[self.document.pk, left_out.pk]
+        )
         analysis.refresh_from_db()
         self.assertIsNotNone(analysis.analysis_completed)
-        self.assertFalse(analysis.analyzed_documents.exists())
+        self.assertEqual(list(analysis.analyzed_documents.all()), [self.document])
+
+    def test_the_run_of_an_action_stops_when_it_gets_another_analyzer(self):
+        """The one who caused it could still start the old analyzer themselves."""
+        action = self.labelling_action()
+        for changes in (
+            {"analyzer": EnrichmentService.get_or_create_analyzer(self.owner.pk)},
+            {"disabled": True},
+        ):
+            with self.subTest(changes=changes):
+                waiting = self.queue(
+                    lambda: process_corpus_action(
+                        self.corpus.pk, [self.document.pk], self.owner.pk, None
+                    )
+                )
+                CorpusAction.objects.filter(pk=action.pk).update(**changes)
+                self.work_through(waiting)
+                self.assert_refused(Analysis.objects.latest("pk"))
+                CorpusAction.objects.filter(pk=action.pk).update(
+                    analyzer=self.analyzer, disabled=False
+                )
+
+    def test_an_action_on_the_whole_corpus_ends_with_its_run(self):
+        action = self.labelling_action()
+        for task, status in (
+            (label_a_corpus, CorpusActionExecution.Status.COMPLETED),
+            (fail_on_a_corpus, CorpusActionExecution.Status.FAILED),
+        ):
+            with self.subTest(status=status):
+                Analyzer.objects.filter(pk=self.analyzer.pk).update(
+                    task_name=task.name  # type: ignore[attr-defined]
+                )
+                waiting = self.queue(
+                    lambda: process_corpus_action(
+                        self.corpus.pk, [self.document.pk], self.owner.pk, None
+                    )
+                )
+                fails = task is fail_on_a_corpus
+                with self.assertRaises(ValueError) if fails else nullcontext():
+                    self.work_through(waiting)
+                execution = action.executions.latest("pk")
+                self.assertEqual(execution.status, status)
+                self.assertEqual("No labels" in execution.error_message, fails)
+                self.assertIsNotNone(execution.completed_at)
 
 
 class AsyncAnalyzerJobTests(TransactionTestCase):
