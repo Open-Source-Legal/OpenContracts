@@ -1318,13 +1318,15 @@ def _import_corpus(
         # schema, conversations) only need this one map.
         doc_hash_to_corpus_doc: dict[str, Document] = {}
         article: Document | None = None
+        # Somebody can file the article of another corpus as an ordinary document.
+        one_article = sum(map(_is_article, data_json["annotated_docs"].values())) == 1
         # How many documents a hash stands for. Also those count that are not imported,
         # and those that an older archive lost, because they shared their file.
         hashes = Counter(
             doc_data.get("pdf_file_hash")
             for doc_data in data_json["annotated_docs"].values()
         )
-        paths = cast("dict[str, Any]", data_json).get("document_paths", [])
+        paths = cast("dict[str, Any]", data_json).get("document_paths") or []
         filed = Counter(path.get("document_ref") for path in paths if _is_live(path))
         # Strict filename -> corpus_doc map (no hash keys mixed in).  Used
         # by CAML README rewriting where mixing in hash keys would risk a
@@ -1363,7 +1365,7 @@ def _import_corpus(
             )
 
             if corpus_doc:
-                if _is_article(doc_data):
+                if one_article and _is_article(doc_data):
                     article = corpus_doc
                 imported_corpus_docs.append(corpus_doc)
                 if identity_target_path is not None:
@@ -1828,7 +1830,8 @@ def _reconstruct_document_paths(
         preserve_path_doc_ids: Documents matched to an existing target path by
             canonical identity. Their path, folder, and version come from the
             target version tree; only lineage fields are restored from export.
-        article: The article of the archive, if it is imported. Its path tells it apart.
+        article: The article of the archive, if it is imported and there is only one. It
+            has its path even if its reference stands for several documents.
     """
     from opencontractserver.documents.models import DocumentPath
 
@@ -1854,7 +1857,7 @@ def _reconstruct_document_paths(
 
         doc_ref = path_data.get("document_ref")
         corpus_doc = doc_hash_to_corpus_doc.get(doc_ref)
-        if article is not None and path_data.get("path") == CAML_ARTICLE_TITLE:
+        if corpus_doc is None and path_data.get("path") == CAML_ARTICLE_TITLE:
             corpus_doc = article
         if not corpus_doc:
             logger.debug(

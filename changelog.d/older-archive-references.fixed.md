@@ -8,5 +8,7 @@
     to that one, and all metadata values were lost, also those of other documents.
   - Of two documents with the same hash, one got the folder of the other. Both now stay
     where the import files them. The article of the corpus is told apart by its path.
+  - A document with two paths looks like two documents in an older archive, so it counts as
+    one that is not identified.
 - A document with two paths in a corpus, as older data can have, is in an archive or a fork
   only once (`tasks/export_tasks_v2.py::build_corpus_v2_zip`).

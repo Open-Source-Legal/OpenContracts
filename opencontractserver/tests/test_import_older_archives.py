@@ -10,7 +10,10 @@ from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.test import TestCase
 
-from opencontractserver.constants.document_processing import CAML_ARTICLE_TITLE
+from opencontractserver.constants.document_processing import (
+    CAML_ARTICLE_TITLE,
+    MARKDOWN_MIME_TYPE,
+)
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.corpuses.services import CorpusService
@@ -186,6 +189,63 @@ class OlderArchiveTests(TestCase):
         corpus = self.import_with(lose_one)
         self.assert_unclear(corpus, "Lease", "Offer")
         self.assertEqual(set(self.folders(corpus)), {"Offer", "Will"})
+
+    def test_one_of_two_documents_that_shared_a_file_without_a_hash(self):
+        """Both have the name of that file, so only the two values show that it is two."""
+
+        def lose_one(data):
+            self.give_hash(data, "Lease", "Offer")
+            documents = data["annotated_docs"]
+            lost, kept = (
+                next(n for n in documents if documents[n]["title"] == title)
+                for title in ("Lease", "Offer")
+            )
+            del documents[lost]
+            documents[kept]["pdf_file_hash"] = None
+            for cell in data["metadata_schema"]["datacells"]:
+                if cell["document_ref"] == "a" * 64:
+                    cell["document_ref"] = kept
+
+        corpus = self.import_with(lose_one)
+        self.assertEqual(self.values(corpus), {"Will": "Will"})
+
+    def test_an_archive_that_lists_no_paths(self):
+        corpus = self.import_with(lambda data: data.update(document_paths=None))
+        self.assertEqual(set(self.folders(corpus)), {"Lease", "Offer", "Will"})
+
+    def test_the_article_of_another_corpus_among_the_documents(self):
+        """The reference tells the two apart, whichever comes first in the archive."""
+        self.write_article(self.source)
+        other = Document.objects.create(
+            title=CAML_ARTICLE_TITLE,
+            creator=self.user,
+            file_type=MARKDOWN_MIME_TYPE,
+            pdf_file_hash="f" * 64,
+            txt_extract_file=ContentFile(b"# Other matter", "other.md"),
+            pdf_file=ContentFile(b"# Other matter", "other.md"),
+        )
+        self.source.add_document(
+            document=other, user=self.user, path="/documents/Other"
+        )
+        for other_last in (True, False):
+
+            def put_in_order(data, other_last=other_last):
+                documents = data["annotated_docs"].items()
+                is_other = {
+                    name: doc["pdf_file_hash"] == "f" * 64 for name, doc in documents
+                }
+                data["annotated_docs"] = dict(
+                    sorted(documents, key=lambda row: is_other[row[0]] is other_last)
+                )
+
+            with self.subTest(other_last=other_last):
+                corpus = self.import_with(put_in_order)
+                paths = DocumentPath.objects.live(corpus=corpus)
+                article = paths.get(path=CAML_ARTICLE_TITLE).document
+                self.assertEqual(article.txt_extract_file.read(), b"# About")
+                refresh_description_cache_for_corpus(corpus.pk)
+                corpus.refresh_from_db()
+                self.assertEqual(corpus.description, "About")
 
     def test_an_article_with_the_hash_of_a_document(self):
         """Its path tells it apart, so the corpus keeps its description."""

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -605,12 +606,18 @@ def import_metadata_schema(
                     column_map[str(old_id)] = new_column.pk
 
             doc_ref_to_doc = doc_ref_to_doc or {}
-            for dc in metadata_schema.get("datacells", []) or []:
+            datacells = metadata_schema.get("datacells", []) or []
+            # A document has one value for a column. Two are of different documents that
+            # an older archive gives the same name, so nobody knows which is whose.
+            given = Counter(
+                (dc.get("column_id"), dc.get("document_ref")) for dc in datacells
+            )
+            for dc in datacells:
                 col_old_id = dc.get("column_id")
                 col_pk = column_map.get(str(col_old_id)) if col_old_id else None
                 doc_ref = dc.get("document_ref")
                 doc = doc_ref_to_doc.get(doc_ref) if doc_ref else None
-                if not col_pk or not doc:
+                if not col_pk or not doc or given[col_old_id, doc_ref] > 1:
                     logger.debug(
                         "Skipping datacell: column=%s doc_ref=%s",
                         col_old_id,
