@@ -8,6 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from opencontractserver.analyzer.models import Analysis, Analyzer
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.constants.celery import CORPUS_LOCK_ABANDONED_SECONDS
 from opencontractserver.constants.corpus_branding import (
     CORPUS_BRANDING_HARD_TIME_LIMIT_SECONDS,
@@ -66,6 +67,9 @@ def run_task_name_analyzer(
     """
     # Retrieve the analysis
     analysis = Analysis.objects.get(id=analysis_id)
+    if not AnalysisLifecycleService.still_allowed(analysis):
+        AnalysisLifecycleService.refuse_run(analysis)
+        return
     analyzer = analysis.analyzer
 
     task_name = analyzer.task_name
@@ -113,6 +117,14 @@ def run_task_name_analyzer(
                 "id", flat=True
             )
         )
+
+    if document_ids:
+        document_ids = AnalysisLifecycleService.documents_to_run(analysis, document_ids)
+        if not document_ids:
+            AnalysisLifecycleService.refuse_run(
+                analysis, AnalysisLifecycleService.DOCUMENTS_REFUSED
+            )
+            return
 
     logger.info(f"Added task {task_name} to queue: {task_func}")
 
@@ -1021,6 +1033,7 @@ def ensure_embeddings_for_corpus(
 def reembed_corpus(
     corpus_id: int | str,
     new_embedder_path: str,
+    user_id: int | str | None = None,
 ) -> dict:
     """
     Re-embed all annotations in a corpus with a new embedder.
@@ -1037,6 +1050,8 @@ def reembed_corpus(
     Args:
         corpus_id: ID of the corpus to re-embed
         new_embedder_path: Fully qualified path to the new embedder class
+        user_id: Who asked for it, and must still have the right to. Without one the
+            system asks, with nobody's rights to check.
 
     Returns:
         dict: Summary of re-embedding tasks queued
@@ -1071,6 +1086,16 @@ def reembed_corpus(
         except Corpus.DoesNotExist:
             result["errors"].append("Corpus not found")
             return result
+
+        if user_id is not None:
+            users = get_user_model().objects
+            user = users.filter(pk=user_id, is_active=True).first()
+            if user is None or not CorpusService.creator_may_change(user, corpus):
+                logger.warning(
+                    f"User {user_id} may not re-embed corpus {corpus_id} any more"
+                )
+                result["errors"].append("Not permitted any more")
+                return result
 
         # Update the corpus's preferred_embedder
         old_embedder = corpus.preferred_embedder

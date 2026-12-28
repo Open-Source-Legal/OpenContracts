@@ -15,17 +15,26 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from django.db import transaction
+from django.utils import timezone
+
 from opencontractserver.analyzer.services.run_input import vetted_run_input
 from opencontractserver.shared.services.authorization.corpus_actions import (
     can_use_resource,
+    configuration_allowed,
 )
-from opencontractserver.shared.services.authorization.corpuses import active_paths
+from opencontractserver.shared.services.authorization.corpuses import (
+    active_paths,
+    documents_in_corpus,
+)
+from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.roles import site_admin
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
+from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import JobStatus, PermissionTypes
 
 if TYPE_CHECKING:
@@ -38,7 +47,8 @@ class AnalysisLifecycleService(BaseService):
     """Analysis lifecycle operations — start, make public, delete.
 
     Reads are owned by :class:`AnalysisService` (Phase 3); this service owns
-    the mutating surface. Every method takes an optional ``request`` kwarg so
+    the mutating surface. The jobs it queues ask it again when they start, because
+    rights can go while a job waits. Every method takes an optional ``request`` kwarg so
     permission checks share the Tier-2 cache when called from a GraphQL
     resolver / mutation.
     """
@@ -95,9 +105,35 @@ class AnalysisLifecycleService(BaseService):
     # same string whether the analysis doesn't exist, the caller can't see
     # it, or they can see it but lack DELETE blocks enumeration of analysis
     # pks (Phase D IDOR pattern).
+    _RUN_REFUSED_MSG = "Whoever started this analysis may not run it any more."
+    DOCUMENTS_REFUSED = (
+        "Not in the corpus any more, or not open to whoever started this analysis."
+    )
     _DELETE_NOT_FOUND_MSG = (
         "Analysis not found or you don't have permission to delete it."
     )
+
+    @classmethod
+    def publishable(
+        cls, user: Any, analysis_pk: Any, *, request: Any = None
+    ) -> ServiceResult[Analysis]:
+        """The analysis, if ``user`` may make it public. **Superusers only.**
+
+        They also need READ on it, and a wall stops them like anyone else. Asked
+        when the request comes in, and again when the job runs.
+        """
+        from opencontractserver.analyzer.models import Analysis
+
+        if not site_admin(user):
+            return ServiceResult.failure("Only superusers can make analyses public.")
+        analysis = cls.get_or_none(Analysis, analysis_pk, user, request=request)
+        if analysis is None or walled(
+            user, analysis, PermissionTypes.PERMISSION, request=request
+        ):
+            return ServiceResult.failure(
+                "Analysis not found or you don't have permission to publish it."
+            )
+        return ServiceResult.success(analysis)
 
     @classmethod
     def make_public(
@@ -107,31 +143,23 @@ class AnalysisLifecycleService(BaseService):
         *,
         request: Any = None,
     ) -> ServiceResult[str]:
-        """Kick off the make-public task for an analysis. **Superuser only.**
+        """Kick off the make-public task for an analysis (see ``publishable``).
 
         Returns ``ServiceResult.success`` with the user-facing status
-        message once the Celery task is dispatched. The superuser gate is
-        enforced in-service (defence-in-depth) so internal callers
-        (management commands, Celery tasks) cannot bypass it by skipping
-        the ``user_passes_test`` decorator on the GraphQL mutation.
-
-        ``request`` is accepted for API consistency with every other
-        Phase-5 service method; this method does not consult the
-        permission cache (no per-instance gate is run here).
+        message once the Celery task is dispatched.
         """
         from opencontractserver.tasks.permissioning_tasks import (
             make_analysis_public_task,
         )
 
-        if not site_admin(user):
-            return ServiceResult.failure("Only superusers can make analyses public.")
+        analysis, error = cls.publishable(user, analysis_pk, request=request)
+        if analysis is None:
+            return ServiceResult.failure(error)
 
-        logger.info(
-            "Dispatching make-public for Analysis(id=%s) by user=%s",
-            analysis_pk,
-            getattr(user, "id", user),
-        )
-        make_analysis_public_task.si(analysis_id=analysis_pk).apply_async()
+        cls.log_action("Dispatching make-public for", analysis, user)
+        make_analysis_public_task.si(
+            analysis_id=analysis.pk, publisher_id=user.pk
+        ).apply_async()
         return ServiceResult.success(
             "Starting an OpenContracts worker to make your analysis public! "
             "Underlying corpus must be made public too!"
@@ -225,14 +253,140 @@ class AnalysisLifecycleService(BaseService):
         return ServiceResult.success(analysis)
 
     @classmethod
-    def delete_analysis(
-        cls,
-        user: Any,
-        analysis_pk: Any,
-        *,
-        request: Any = None,
-    ) -> ServiceResult[None]:
-        """Delete an analysis (asynchronously via the standard task).
+    def still_allowed(
+        cls, analysis: Analysis, options: dict[str, Any] | None = None
+    ) -> bool:
+        """Whether whoever started ``analysis`` could start it now.
+
+        A run can wait in a queue for long, so each of its jobs asks again. A run that
+        an event of a corpus started rests on the person who installed the action, and
+        the one who caused the event has to read the corpus. Any other takes what
+        ``start_document_analysis`` takes. ``options`` is the input of the run, if it
+        may hold something that takes a right of its own.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        user, corpus = analysis.creator, analysis.analyzed_corpus
+        action, analyzer = analysis.corpus_action, analysis.analyzer
+        if is_deactivated(user):
+            return False
+        try:
+            vetted_run_input(user, analyzer, options)
+        except ValueError:
+            return False
+        if corpus is None:
+            return can_use_resource(user, analyzer, None)
+        if not cls.is_readable(Corpus, corpus.pk, user):
+            return False
+        if action is not None and action.analyzer_id == analyzer.pk:
+            return not action.disabled and configuration_allowed(action)
+        return can_use_resource(user, analyzer, corpus.pk) and (
+            site_admin(user) or cls.user_has(corpus, user, PermissionTypes.UPDATE)
+        )
+
+    @classmethod
+    def documents_to_run(cls, analysis: Analysis, document_ids: list[Any]) -> list[Any]:
+        """Those of ``document_ids`` that ``analysis`` may go on with.
+
+        In a corpus that is what the corpus holds now, as far as whoever started the
+        run can read it there. By itself a document takes READ of its own. The run
+        leaves out the others and says so.
+        """
+        from opencontractserver.documents.models import Document
+
+        corpus_id = analysis.analyzed_corpus_id
+        if corpus_id is None:
+            readable = cls.filter_visible(Document, analysis.creator)
+        else:
+            readable = documents_in_corpus(
+                Document.objects.all(), analysis.creator, corpus_id
+            )
+        found = readable.filter(pk__in=document_ids).values_list("pk", flat=True)
+        still_open = set(found)
+        left = [pk for pk in document_ids if int(pk) in still_open]
+        lost = [int(pk) for pk in document_ids if int(pk) not in still_open]
+        if lost:
+            cls._skip_documents(analysis, lost)
+        return left
+
+    @classmethod
+    def document_refusal(cls, analysis: Analysis, document_id: Any) -> str:
+        """Why the job for this document may not start any more, or ``""``.
+
+        The other documents of the run have jobs of their own.
+        """
+        if not cls.still_allowed(analysis):
+            return cls.refuse_run(analysis)
+        if cls.documents_to_run(analysis, [document_id]):
+            return ""
+        cls.record_outcome(analysis, error_message=cls.DOCUMENTS_REFUSED)
+        return cls.DOCUMENTS_REFUSED
+
+    @classmethod
+    def _skip_documents(cls, analysis: Analysis, document_ids: list[int]) -> None:
+        """Tell the owner of the run which documents it leaves out."""
+        from opencontractserver.analyzer.models import Analysis
+        from opencontractserver.corpuses.models import CorpusActionExecution
+
+        analysis.analyzed_documents.remove(*document_ids)
+        listed = ", ".join(str(pk) for pk in document_ids)
+        message = f"Skipped documents {listed}: {cls.DOCUMENTS_REFUSED}"
+        with transaction.atomic():  # The jobs of other documents write there as well.
+            row = Analysis.objects.select_for_update().get(pk=analysis.pk)
+            row.import_log = "\n".join(filter(None, [row.import_log, message]))
+            row.save(update_fields=["import_log", "modified"])
+        for execution in CorpusActionExecution.objects.filter(
+            analysis=analysis,
+            document__in=document_ids,
+            status=CorpusActionExecution.Status.RUNNING,
+        ):
+            execution.mark_skipped(reason=cls.DOCUMENTS_REFUSED)
+
+    @classmethod
+    def refuse_run(cls, analysis: Analysis, reason: str = "") -> str:
+        """End a run that is not allowed any more. Returns what its owner is told."""
+        from opencontractserver.corpuses.models import CorpusActionExecution
+
+        reason = reason or cls._RUN_REFUSED_MSG
+        now = timezone.now()
+        analysis.status = JobStatus.FAILED.value
+        analysis.analysis_completed = now
+        analysis.error_message = reason
+        analysis.save(
+            update_fields=["status", "analysis_completed", "error_message", "modified"]
+        )
+        CorpusActionExecution.objects.filter(
+            analysis=analysis, status=CorpusActionExecution.Status.RUNNING
+        ).update(
+            status=CorpusActionExecution.Status.FAILED,
+            error_message=reason,
+            completed_at=now,
+            modified=now,
+        )
+        logger.warning(
+            "Analysis %s of user %s is not run: %s",
+            analysis.pk,
+            analysis.creator_id,
+            reason,
+        )
+        return reason
+
+    @classmethod
+    def record_outcome(cls, analysis: Analysis, **fields: Any) -> None:
+        """Store the message of one document's job, unless the run was refused.
+
+        The jobs of the other documents write to the same row, and each has a copy of
+        it from before.
+        """
+        type(analysis)._base_manager.filter(pk=analysis.pk).exclude(
+            status=JobStatus.FAILED.value
+        ).update(modified=timezone.now(), **fields)
+
+    @classmethod
+    def deletable(
+        cls, user: Any, analysis_pk: Any, *, request: Any = None
+    ) -> ServiceResult[Analysis]:
+        """The analysis, if ``user`` may delete it. Asked again when the job runs.
 
         Performs four gates in order:
 
@@ -248,12 +402,8 @@ class AnalysisLifecycleService(BaseService):
            and the gate stay in agreement.
         4. Its results — a legal hold on a document keeps what is on it
            (``require_deletable``).
-
-        Dispatches ``delete_analysis_and_annotations_task`` and returns
-        ``ServiceResult.success(None)``; the actual delete is asynchronous.
         """
         from opencontractserver.analyzer.models import Analysis
-        from opencontractserver.tasks import delete_analysis_and_annotations_task
 
         analysis = cls.get_or_none(Analysis, analysis_pk, user, request=request)
         if analysis is None:
@@ -271,7 +421,29 @@ class AnalysisLifecycleService(BaseService):
 
         if kept := cls.require_deletable(analysis, user):
             return ServiceResult.failure(kept)
+        return ServiceResult.success(analysis)
 
-        delete_analysis_and_annotations_task.si(analysis_pk=analysis_pk).apply_async()
+    @classmethod
+    def delete_analysis(
+        cls,
+        user: Any,
+        analysis_pk: Any,
+        *,
+        request: Any = None,
+    ) -> ServiceResult[None]:
+        """Delete an analysis (see ``deletable``), asynchronously.
+
+        Dispatches ``delete_analysis_and_annotations_task`` and returns
+        ``ServiceResult.success(None)``.
+        """
+        from opencontractserver.tasks import delete_analysis_and_annotations_task
+
+        analysis, error = cls.deletable(user, analysis_pk, request=request)
+        if analysis is None:
+            return ServiceResult.failure(error)
+
+        delete_analysis_and_annotations_task.si(
+            analysis_pk=analysis_pk, user_id=user.pk
+        ).apply_async()
         cls.log_action("Dispatched delete for", analysis, user)
         return ServiceResult.success(None)

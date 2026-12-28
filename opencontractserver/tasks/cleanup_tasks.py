@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.storage import default_storage
 
 from config import celery_app
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.utils.cleanup import delete_analysis_and_annotations
 
 logger = logging.getLogger(__name__)
@@ -15,8 +16,20 @@ User = get_user_model()
 
 
 @celery_app.task()
-def delete_analysis_and_annotations_task(analysis_pk: int | str = -1) -> bool:
-
+def delete_analysis_and_annotations_task(
+    analysis_pk: int | str, user_id: int | str
+) -> bool:
+    """Delete an analysis for ``user_id``, who must still have the right to."""
+    user = User.objects.filter(pk=user_id, is_active=True).first()
+    result = AnalysisLifecycleService.deletable(user, analysis_pk)
+    if not result.ok:
+        logger.warning(
+            "Analysis %s is not deleted for user %s: %s",
+            analysis_pk,
+            user_id,
+            result.error,
+        )
+        return False
     return delete_analysis_and_annotations(
         analysis_pk=analysis_pk,
     )

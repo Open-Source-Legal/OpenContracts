@@ -258,6 +258,13 @@ set and row that carries it
   readable and enabled. Superusers can run one on any corpus they can read.
   `analyzer/services/run_input.py::vetted_run_input` decides which options are allowed.
   On a document outside a corpus, READ is enough, and the results are private.
+- Rights can go while a job waits in a queue. So the jobs that run an analyzer, send
+  documents to an external one, delete or publish an analysis, or embed a corpus again ask
+  for them once more (`AnalysisLifecycleService.still_allowed`, `deletable` and
+  `publishable`). A run started by a corpus action rests on the rights of whoever set the
+  action up. A refused run ends as failed. A document that has left the corpus, or that
+  the person cannot read any more, is left out, and the import log of the analysis names it.
+- Making an analysis public takes a superuser who can read it.
 - The enrichment tier that calls a language model takes a superuser
   (`enrichment/services/authority_permissions.py::may_use_llm_tier`).
 - An analysis shows its analyzer, and an extract its schema, to people who can read that

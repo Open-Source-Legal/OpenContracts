@@ -66,6 +66,8 @@ def doc_analyzer_task(
         @shared_task(bind=True, max_retries=max_retries)
         @wraps(func)
         def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
+            from opencontractserver.analyzer.services import AnalysisLifecycleService
+
             doc_id = kwargs.get("doc_id")
             corpus_id = kwargs.get("corpus_id")
             analysis_id = kwargs.get("analysis_id")
@@ -100,6 +102,9 @@ def doc_analyzer_task(
                 except ObjectDoesNotExist:
                     logger.warning(f"Analysis with id {analysis_id} does not exist")
                     raise ValueError(f"Analysis with id {analysis_id} does not exist")
+                refusal = AnalysisLifecycleService.document_refusal(analysis, doc_id)
+                if refusal:
+                    return [], [], [{"data": {"error": refusal}}], False, refusal
 
             # If doc is locked, retry with back-off
             logger.info(f"Doc {doc_id} backend lock: {doc.backend_lock}")
@@ -174,14 +179,12 @@ def doc_analyzer_task(
 
                 # Update Analysis with the returned message (and clear any previous error) if analysis is available
                 if analysis:
-                    if task_pass:
-                        analysis.error_message = None
-                        analysis.result_message = message
-                    else:
-                        # If the task did not pass, treat the message as an error
-                        analysis.error_message = message
-                        analysis.result_message = None
-                    analysis.save()
+                    # If the task did not pass, treat the message as an error
+                    AnalysisLifecycleService.record_outcome(
+                        analysis,
+                        error_message=None if task_pass else message,
+                        result_message=message if task_pass else None,
+                    )
 
                 # If task is false, skip further processing
                 if not task_pass:
@@ -352,9 +355,9 @@ def doc_analyzer_task(
             except Exception as e:
                 logger.info(f"Error in doc_analyzer_task for doc_id {doc_id}: {str(e)}")
                 if analysis:
-                    analysis.error_message = str(e)
-                    analysis.result_message = None
-                    analysis.save()
+                    AnalysisLifecycleService.record_outcome(
+                        analysis, error_message=str(e), result_message=None
+                    )
 
                 # Return a 5-element tuple (with the error in the last position)
                 return [], [], [{"data": {"error": str(e)}}], False, str(e)
@@ -416,19 +419,22 @@ def corpus_analyzer_task(
                     "corpus_analyzer_task requires a corpus: pass corpus_id or "
                     "link the Analysis to a corpus"
                 )
-            # Defensive depth: the corpus must be visible to the analysis
-            # creator, not merely exist — a task must not operate on a corpus
-            # the analysis owner couldn't see. Same error either way (no
-            # existence oracle).
-            from opencontractserver.shared.services.base import BaseService
+            from opencontractserver.analyzer.services import AnalysisLifecycleService
 
-            corpus_visible = (
-                BaseService.filter_visible(Corpus, analysis.creator)
-                .filter(id=corpus_id)
-                .exists()
-            )
-            if not corpus_visible:
-                raise ValueError(f"Corpus with id {corpus_id} does not exist")
+            # Same error for a corpus that is gone and one that the owner of the
+            # analysis cannot see. Rights can go while the job waits in a queue.
+            options = {
+                name: value
+                for name, value in kwargs.items()
+                if name not in ("analysis_id", "corpus_id")
+            }
+            if not (
+                AnalysisLifecycleService.is_readable(
+                    Corpus, corpus_id, analysis.creator
+                )
+                and AnalysisLifecycleService.still_allowed(analysis, options)
+            ):
+                raise ValueError(AnalysisLifecycleService.refuse_run(analysis))
             kwargs["corpus_id"] = corpus_id
 
             analysis.status = JobStatus.RUNNING.value
@@ -555,6 +561,8 @@ def async_doc_analyzer_task(
             calling the user's async function. Any tasks or async generators
             spawned here will be cleaned up in the wrapper after this returns.
             """
+            from opencontractserver.analyzer.services import AnalysisLifecycleService
+
             doc_id = kwargs.get("doc_id")
             corpus_id = kwargs.get("corpus_id")
             analysis_id = kwargs.get("analysis_id")
@@ -603,6 +611,11 @@ def async_doc_analyzer_task(
             except ObjectDoesNotExist:
                 logger.warning(f"Analysis with id {analysis_id} does not exist")
                 raise ValueError(f"Analysis with id {analysis_id} does not exist")
+            refusal = await sync_to_async(AnalysisLifecycleService.document_refusal)(
+                analysis, doc_id
+            )
+            if refusal:
+                return [], [], [{"data": {"error": refusal}}], False
 
             # 6) Check doc.backend_lock and possibly retry
             logger.info(f"[ASYNC] Doc {doc_id} backend lock: {doc.backend_lock}")

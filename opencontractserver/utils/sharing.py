@@ -3,9 +3,11 @@ from __future__ import annotations
 import logging
 from typing import TypedDict
 
+from django.contrib.auth import get_user_model
 from django.db import transaction
 
 from opencontractserver.analyzer.models import Analysis
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
@@ -18,7 +20,9 @@ class MakePublicReturnType(TypedDict):
     ok: bool
 
 
-def make_analysis_public(analysis_id: int | str) -> MakePublicReturnType:
+def make_analysis_public(
+    analysis_id: int | str, publisher_id: int | None = None
+) -> MakePublicReturnType:
     """
     Given an analysis ID, make it and its annotations public. If you do this on a
     Corpus that is not itself public, the underlying docs and corpus (and thus
@@ -26,11 +30,20 @@ def make_analysis_public(analysis_id: int | str) -> MakePublicReturnType:
     Corpus. In current iteration of OC (Sept 22), that basically means only admins
     and the person who created it will see the annotations. Long story short, MAKE
     THE CORPUS PUBLIC TOO USING A SEPARATE CALL.
+
+    This runs some time after the request, so the publisher's right is checked again.
+    Without a ``publisher_id`` the system publishes, with nobody's rights to check.
     """
 
     ok = False
 
     try:
+        if publisher_id is not None:
+            users = get_user_model().objects
+            publisher = users.filter(pk=publisher_id, is_active=True).first()
+            allowed = AnalysisLifecycleService.publishable(publisher, analysis_id)
+            if not allowed.ok:
+                return {"message": f"ERROR - {allowed.error}", "ok": False}
 
         analysis = Analysis.objects.get(id=analysis_id)
 

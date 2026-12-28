@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from config import celery_app
 from opencontractserver.analyzer.models import Analysis, GremlinEngine
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.analyzer.utils import get_gremlin_manifests
 from opencontractserver.types.dicts import (
     AnalyzerManifest,
@@ -46,6 +47,18 @@ def start_analysis(
     analysis_id: str,
     doc_ids: Optional[list[int | str]] = None,
 ) -> bool:
+    """Send documents to an external analyzer, if that is still allowed."""
+    analysis = Analysis.objects.get(pk=analysis_id)
+    if not AnalysisLifecycleService.still_allowed(analysis):
+        AnalysisLifecycleService.refuse_run(analysis)
+        return False
+    if doc_ids:
+        doc_ids = AnalysisLifecycleService.documents_to_run(analysis, doc_ids)
+        if not doc_ids:
+            AnalysisLifecycleService.refuse_run(
+                analysis, AnalysisLifecycleService.DOCUMENTS_REFUSED
+            )
+            return False
 
     run_analysis(analysis_id=analysis_id, doc_ids=doc_ids)
 

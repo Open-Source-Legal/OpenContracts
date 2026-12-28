@@ -303,7 +303,11 @@ class StartAnalysisTests(RunCase):
 
 class AnalyzerResultTests(RunCase):
     def labels_from_run(self, **scope):
-        analysis = Analysis.objects.create(analyzer=self.analyzer, creator=self.reader)
+        analysis = Analysis.objects.create(
+            analyzer=self.analyzer,
+            creator=self.reader,
+            analyzed_corpus_id=scope.get("corpus_id"),
+        )
         label_every_document.apply(  # type: ignore[attr-defined]
             kwargs={"doc_id": self.document.pk, "analysis_id": analysis.pk, **scope}
         ).get()
@@ -318,6 +322,7 @@ class AnalyzerResultTests(RunCase):
         self.assertFalse(label.user_can(self.owner, P.READ))
 
     def test_results_in_a_corpus_belong_to_it(self):
+        set_permissions_for_obj_to_user(self.reader, self.corpus, [P.READ, P.UPDATE])
         label = self.labels_from_run(corpus_id=self.corpus.pk)
         self.assertEqual(label.corpus, self.corpus)
         self.assertIsNone(label.created_by_analysis)
