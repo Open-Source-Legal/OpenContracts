@@ -14,5 +14,9 @@
   Deletions that an earlier version queued fail, and have to be requested again.
 - A corpus analyzer whose owner could not read the corpus any more never ended, so its run
   counted as active and nobody could start enrichment or a crawl on that corpus.
+- The executions of a corpus action are linked to their analysis before it starts
+  (`tasks/corpus_tasks.py::process_corpus_action`). Otherwise a run that is refused at once
+  left them running for ever. The documents of an analysis are listed when it starts, not
+  when it ends, so the ones that it leaves out stay out.
 - The job of one document no longer overwrites what other jobs of the same analysis stored
   meanwhile (`AnalysisLifecycleService.record_outcome`).

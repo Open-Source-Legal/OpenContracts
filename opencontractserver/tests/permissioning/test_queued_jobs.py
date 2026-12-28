@@ -246,6 +246,7 @@ class AnalyzerJobTests(QueuedJobCase):
         analysis = executions[0].analysis
         self.assertIn(f"Skipped documents {self.document.pk}:", analysis.import_log)
         self.assertEqual(self.results(analysis), 1)
+        self.assertEqual(list(analysis.analyzed_documents.all()), [other])
 
     def test_a_job_that_ends_later_does_not_hide_a_refusal(self):
         """It has a copy of the analysis from before the refusal."""
@@ -403,6 +404,34 @@ class AsyncAnalyzerJobTests(TransactionTestCase):
                 self.assertEqual(bool(analysis.error_message), not results)
 
 
+class RefusedAtOnceTests(TransactionTestCase):
+    """A worker can be faster than the task that started the run."""
+
+    def test_the_executions_of_a_corpus_action_end_with_their_run(self):
+        owner = User.objects.create_user(username="fast-owner")
+        corpus = Corpus.objects.create(title="Deals", creator=owner)
+        document = Document.objects.create(title="Lease", creator=owner)
+        document = corpus.add_document(document=document, user=owner)[0]
+        action = CorpusAction.objects.create(
+            name="Label",
+            corpus=corpus,
+            analyzer=Analyzer.objects.create(
+                id="fast", task_name=label_in_turn.name, creator=owner  # type: ignore[attr-defined]
+            ),
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=owner,
+        )
+        with patch.object(
+            AnalysisLifecycleService, "still_allowed", return_value=False
+        ):
+            process_corpus_action(corpus.pk, [document.pk], owner.pk, action.trigger)
+        execution = CorpusActionExecution.objects.get(corpus_action=action)
+        self.assertEqual(execution.status, CorpusActionExecution.Status.FAILED)
+        assert execution.analysis is not None
+        self.assertEqual(execution.analysis.status, JobStatus.FAILED.value)
+        self.assertEqual(execution.error_message, execution.analysis.error_message)
+
+
 class DeleteAnalysisJobTests(QueuedJobCase):
     def delete(self, meanwhile) -> bool:
         """Whether an analysis is gone if ``meanwhile`` happens in between."""
@@ -521,7 +550,7 @@ class PublishAnalysisTests(QueuedJobCase):
             set_permissions_for_obj_to_user(self.admin, row, list(actions))
 
     def publish(self, user=None, pk=None) -> dict:
-        row_id = to_global_id("AnalysisType", pk or self.analysis.pk)
+        row_id = to_global_id("AnalysisType", self.analysis.pk if pk is None else pk)
         return execute_as(user or self.admin, PUBLISH, id=row_id)["makeAnalysisPublic"]
 
     def is_public(self) -> bool:

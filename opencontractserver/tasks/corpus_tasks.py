@@ -125,6 +125,7 @@ def run_task_name_analyzer(
                 analysis, AnalysisLifecycleService.DOCUMENTS_REFUSED
             )
             return
+        analysis.analyzed_documents.add(*map(int, document_ids))
 
     logger.info(f"Added task {task_name} to queue: {task_func}")
 
@@ -145,7 +146,7 @@ def run_task_name_analyzer(
                     for doc_id in document_ids
                 ]
             )
-        )(mark_analysis_complete.si(analysis_id=analysis.id, doc_ids=document_ids))
+        )(mark_analysis_complete.si(analysis_id=analysis.id))
     )
 
 
@@ -410,26 +411,28 @@ def process_corpus_action(
             transaction.on_commit(on_commit_callback)
 
         elif action.analyzer:
-            analysis = process_analyzer(
-                user_id=user_id,
-                analyzer=action.analyzer,
-                corpus_id=corpus_id,
-                document_ids=list(int_document_ids),
-                corpus_action=action,
-            )
-
-            # Link executions to analysis and mark as running
-            # They will be marked COMPLETED by mark_analysis_complete when
-            # the analysis actually finishes
-            if analysis:
-                CorpusActionExecution.objects.filter(
-                    id__in=[ex.id for ex in executions]
-                ).update(
-                    analysis=analysis,
-                    status=CorpusActionExecution.Status.RUNNING,
-                    started_at=timezone.now(),
-                    affected_objects=[{"type": "analysis", "id": analysis.id}],
+            # The run starts at the commit, and may end its executions right then.
+            with transaction.atomic():
+                analysis = process_analyzer(
+                    user_id=user_id,
+                    analyzer=action.analyzer,
+                    corpus_id=corpus_id,
+                    document_ids=list(int_document_ids),
+                    corpus_action=action,
                 )
+
+                # Link executions to analysis and mark as running
+                # They will be marked COMPLETED by mark_analysis_complete when
+                # the analysis actually finishes
+                if analysis:
+                    CorpusActionExecution.objects.filter(
+                        id__in=[ex.id for ex in executions]
+                    ).update(
+                        analysis=analysis,
+                        status=CorpusActionExecution.Status.RUNNING,
+                        started_at=timezone.now(),
+                        affected_objects=[{"type": "analysis", "id": analysis.id}],
+                    )
 
         elif action.is_agent_action:
             # Agent-based corpus action (with or without agent_config)

@@ -104,12 +104,11 @@ def install_analyzer_task(
 
 
 @celery_app.task()
-def mark_analysis_complete(analysis_id: str | int, doc_ids: list[int | str]) -> None:
+def mark_analysis_complete(analysis_id: str | int) -> None:
     from opencontractserver.corpuses.models import CorpusActionExecution
 
     analysis = Analysis.objects.get(pk=analysis_id)
     analysis.analysis_completed = timezone.now()
-    analysis.analyzed_documents.add(*[int(doc_id) for doc_id in doc_ids])
     analysis.save()
 
     # Mark any related CorpusActionExecutions as completed
