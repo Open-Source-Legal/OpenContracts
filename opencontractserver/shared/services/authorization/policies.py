@@ -600,14 +600,15 @@ def load_for_checks(rows, user, actions):
     if policy.can in (can_access, _by_own_rights):
         return
     inherits = policy.can is _by_both_parents
-    if inherits:
-        actions = INHERITED  # Its rule asks the parents for all of them at once.
     for field in policy.parents:
+        wanted = actions
         if inherits and field in annotations.PARENTS:
+            # Whatever is asked of the row, its rule asks these for all of them.
+            wanted = INHERITED
             loaded = annotations.parents_for_request(rows, field, current_scope())
         else:
             related = model._meta.get_field(field).related_model
             parents = without_tree_walk(related._base_manager.all())
             prefetch_related_objects(rows, Prefetch(field, queryset=parents))
             loaded = [getattr(row, field) for row in rows]
-        load_for_checks([row for row in loaded if row is not None], user, actions)
+        load_for_checks([row for row in loaded if row is not None], user, wanted)

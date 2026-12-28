@@ -6,6 +6,7 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from walls import barriers
 
+from opencontractserver.analyzer.models import Analysis, Analyzer
 from opencontractserver.annotations.models import Annotation, Note, Relationship
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import (
@@ -239,6 +240,7 @@ class ManyDocumentsTests(BulkCheckCase):
         frozen = ["documents.update_document", "documents.remove_document"]
         barriers.hold("Hold", objects=[self.documents[0]], permissions=frozen)
         barriers.screen("Memo", objects=[self.documents[1]], parties=[self.editor])
+        Corpus.objects.filter(pk=self.corpus.pk).update(allow_comments=True)
         for model in (Annotation, Relationship):
             rows = list(model.objects.order_by("pk"))
             for action, closed in ((P.UPDATE, 2), (P.CRUD, 2), (P.COMMENT, 1)):
@@ -247,11 +249,32 @@ class ManyDocumentsTests(BulkCheckCase):
                     few, small = self.cost("allowed", model, rows[:5], action)
                     many, large = self.cost("allowed", model, rows, action)
                     self.assertEqual(small, large)
-                    if action != P.COMMENT:
-                        # The last document is not the editor's to change.
-                        self.assertEqual(len(few), 5 - closed)
-                        self.assertEqual(len(many), self.PAGE - closed - 1)
+                    # The last document is not the editor's to change.
+                    self.assertEqual(len(few), 5 - closed)
+                    self.assertEqual(len(many), self.PAGE - closed - 1)
                     self.assertNotIn(rows[1].pk, many)
+
+    @override_settings(WALLS_ENFORCE_WALLS=True)
+    def test_nor_when_a_wall_names_a_right_to_the_analysis_behind_each(self):
+        analyzer = Analyzer.objects.create(
+            id="bulk", task_name="not.used", creator=self.owner
+        )
+        rows = list(Annotation.objects.order_by("pk"))
+        for row in rows:
+            row.created_by_analysis = Analysis.objects.create(
+                analyzer=analyzer, analyzed_corpus=self.corpus, creator=self.editor
+            )
+        Annotation.objects.bulk_update(rows, ["created_by_analysis"])
+        held = rows[0].created_by_analysis
+        barriers.hold("Hold", objects=[held], permissions=["analyzer.publish_analysis"])
+
+        def wall_lookups(number: int) -> int:
+            with CaptureQueriesContext(connection) as queries:
+                held = BaseService.rights(rows[:number], self.editor)
+            self.assertTrue(all(held.values()))
+            return sum("walls_" in query["sql"] for query in queries)
+
+        self.assertEqual(wall_lookups(5), wall_lookups(self.PAGE))
 
     def test_an_outdated_parent_on_a_row_does_not_decide(self):
         row = Annotation.objects.select_related("document", "corpus").first()
