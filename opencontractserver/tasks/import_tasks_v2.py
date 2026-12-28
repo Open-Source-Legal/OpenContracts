@@ -559,7 +559,7 @@ def _import_document_with_annotations(
     reingest_and_remap: bool = False,
     import_run_id: uuid.UUID | None = None,
     identity_target_path: DocumentPath | None = None,
-    originals: list[int] | None = None,
+    made: dict[int, int | None] | None = None,
 ) -> tuple[Document | None, dict[str | int, int]]:
     """
     Import a single document into a corpus, handling:
@@ -585,7 +585,8 @@ def _import_document_with_annotations(
             to re-anchor. The export's structural layer is dropped.
         import_run_id: Run id stamped on the deferred row (reingest mode), used
             by the relationship fan-in to group the run's deferred work.
-        originals: Takes the ID of the standalone document, if one is created.
+        made: Takes the ID of the standalone document, if one is created, and with it the
+            ID of its copy in the corpus. The copy stays if a later step fails.
 
     Returns:
         Tuple of (corpus_doc, annot_id_map) where corpus_doc is the
@@ -795,8 +796,8 @@ def _import_document_with_annotations(
                     doc_filename=doc_filename,
                     user_obj=user_obj,
                 )
-                if originals is not None:
-                    originals.append(doc_obj.pk)
+                if made is not None:
+                    made[doc_obj.pk] = None
                 _attach_publisher_original_file(doc_obj, publisher_source)
 
                 # Attach structural annotation set if present
@@ -808,6 +809,8 @@ def _import_document_with_annotations(
                 corpus_doc, _status, _doc_path = corpus_obj.add_document(
                     document=doc_obj, user=user_obj
                 )
+                if made is not None:
+                    made[doc_obj.pk] = corpus_doc.pk
 
             # Import annotations onto the corpus copy using shared helper
             annot_id_map, _doc_labels_count = import_doc_annotations(
@@ -1312,7 +1315,7 @@ def _import_corpus(
         # filename / hash string collision silently mapping to the wrong doc.
         doc_filename_to_corpus_doc: dict[str, Document] = {}
         imported_corpus_docs: list[Document] = []
-        originals: list[int] = []
+        made: dict[int, int | None] = {}
         preserve_path_doc_ids: set[int] = set()
 
         for doc_filename, doc_data in data_json["annotated_docs"].items():
@@ -1341,7 +1344,7 @@ def _import_corpus(
                 reingest_and_remap=reingest_and_remap,
                 import_run_id=import_run_id,
                 identity_target_path=identity_target_path,
-                originals=originals,
+                made=made,
             )
 
             if corpus_doc:
@@ -1525,17 +1528,13 @@ def _import_corpus(
             # archive that becomes a corpus. It would be in the library of whoever did
             # this, out of reach of the walls around the corpus.
             mine = owned_rows(Document.objects.all(), user_obj)
-            mine.filter(pk__in=originals).delete()
+            mine.filter(pk__in=made).delete()
 
         if take_article:
             _describe(corpus_obj, data_json["corpus"].get("description"))
 
         if added is not None:
-            added.extend(
-                document.pk
-                for document in imported_corpus_docs
-                if document.pk not in preserve_path_doc_ids
-            )
+            added.extend(pk for pk in made.values() if pk is not None)
         logger.info("Import completed successfully for corpus %s", corpus_obj.id)
         return corpus_obj.id
 

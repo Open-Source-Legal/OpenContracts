@@ -162,6 +162,29 @@ class WallsAroundForksTests(EthicalWallCase):
             },
         )
 
+    def test_a_document_without_a_title_or_a_hash(self):
+        Document.objects.filter(pk=self.document.pk).update(
+            title=None, pdf_file_hash=None
+        )
+        barriers.screen("Memo", parties=[self.conflicted], objects=[self.document])
+        fork = self.fork()
+        self.assertEqual(self.listed(self.conflicted, fork), set())
+        self.assertEqual(len(self.listed(self.stranger, fork)), 1)
+
+    def test_a_document_whose_annotations_cannot_be_imported(self):
+        """The import goes on without them, and the document is in the fork."""
+        barriers.screen("Memo", parties=[self.conflicted], objects=[self.document])
+        before = set(Document.objects.values_list("pk", flat=True))
+        with patch(
+            "opencontractserver.tasks.import_tasks_v2.import_doc_annotations",
+            side_effect=ValueError("Unreadable"),
+        ):
+            fork = self.fork()
+        self.assertEqual(self.listed(self.conflicted, fork), set())
+        self.assertEqual(self.listed(self.stranger, fork), {"[FORK] Complaint"})
+        made = Document.objects.exclude(pk__in=before)
+        self.assertEqual(list(made), [self.copy_in(fork)])
+
     def test_a_wall_around_the_corpus_that_names_its_documents(self):
         barriers.screen(
             "Contents",

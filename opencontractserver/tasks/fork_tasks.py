@@ -68,7 +68,8 @@ def _with_own_walls(source_pk: int) -> list[Any]:
 def _copy_walls(sources: list[Any], fork: Corpus, document_ids: list[int]) -> None:
     """Put the walls around single ``sources`` around their copies in ``fork``.
 
-    An archive does not say which row a copy was made from. Documents are recognized by
+    An archive does not say which row a copy was made from, and it has an empty title for
+    one that is missing. Documents are recognized by
     their content, or by the title if one of them has no hash, conversations by the title
     and the time, and labels by the text and type. If several sources look the same, the
     walls of all of them count.
@@ -78,24 +79,24 @@ def _copy_walls(sources: list[Any], fork: Corpus, document_ids: list[int]) -> No
     alike: defaultdict[tuple[Any, ...], list[Any]] = defaultdict(list)
     for source in sources:
         if isinstance(source, Document):
-            alike["title", source.title].append(source)
+            alike["title", source.title or ""].append(source)
             alike["hash", source.pdf_file_hash].append(source)
         elif isinstance(source, Conversation):
-            alike["conversation", source.title, source.created_at].append(source)
+            alike["conversation", source.title or "", source.created_at].append(source)
         elif isinstance(source, AnnotationLabel):
             alike["label", source.text, source.label_type].append(source)
         else:
             alike[("label set",)].append(source)
 
     for copy in Document.objects.filter(pk__in=document_ids):
-        found = alike.get(("title", copy.title), [])
+        found = alike.get(("title", copy.title or ""), [])
         if copy.pdf_file_hash:
             found = [source for source in found if not source.pdf_file_hash]
             found += alike.get(("hash", copy.pdf_file_hash), [])
         if found:
             pass_on_walls(found, copy, copied=True)
     others: list[tuple[tuple[Any, ...], Any]] = [
-        (("conversation", row.title, row.created_at), row)
+        (("conversation", row.title or "", row.created_at), row)
         for row in _conversations_of(fork)
     ]
     if fork.label_set is not None:
