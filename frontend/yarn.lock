@@ -859,21 +859,21 @@
   dependencies:
     playwright "1.62.1"
 
-"@posthog/browser-common@^0.16.15":
-  version "0.16.15"
-  resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.16.15.tgz#52ff86b4c63051792e4fb5122d269c019f1c18f8"
-  integrity sha512-9YrdLom/iJe2Ly/HUYnHUwXp9PX2hISZym31PoscXAqrqDWgyTJi7tqH1Ghisq9E0oH3j3/STtx934JLhiLy6A==
+"@posthog/browser-common@^0.16.19":
+  version "0.16.19"
+  resolved "https://registry.yarnpkg.com/@posthog/browser-common/-/browser-common-0.16.19.tgz#2b80f477da11b813c12f311b447e36a0ff83748b"
+  integrity sha512-8xPcP87fhasNOA3Vn5PE6G16bqEXUHVCierRpYbiyoMnOpRUH7N/AejrggucFK+VyKqJ9HJGUjqW0IEP+Y28Ew==
   dependencies:
-    "@posthog/core" "^1.74.0"
+    "@posthog/core" "^1.74.5"
     "@posthog/types" "^1.430.2"
     dompurify "^3.5.0"
     fflate "^0.4.8"
     preact "^10.29.3"
 
-"@posthog/core@^1.74.0":
-  version "1.74.0"
-  resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.74.0.tgz#a7de72b7a61cbb618b14dacd0273d2406a9aff3c"
-  integrity sha512-QQpSwEfm7rV/ZLx+/u73T42FBfzGsbqH6A5KixApnWm6qFvfssSSTHq9kCM87s5FsYUw0R02NllrWsCrSqPLcQ==
+"@posthog/core@^1.74.5":
+  version "1.74.5"
+  resolved "https://registry.yarnpkg.com/@posthog/core/-/core-1.74.5.tgz#371e79eb3f54d0b2a72555cd1830157bd3e34077"
+  integrity sha512-B7tID2oO24Vk/+dhlDCx+JFOuDyWXynmkCroeH8XK5We/ONJrQxE7yniGHhpNtq/S+iIHSd7WI0RqYrFqvDkeg==
   dependencies:
     "@posthog/types" "^1.430.2"
 
@@ -4989,13 +4989,13 @@ postcss@^8.5.23, postcss@^8.5.35:
     picocolors "^1.1.1"
     source-map-js "^1.2.1"
 
-posthog-js@^1.465.2:
-  version "1.467.2"
-  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.467.2.tgz#143ce00379753194a92b8a61bd3768df513377b6"
-  integrity sha512-Tj+dR9aSLTrCDpSsyIUCRz7u1F3N2BudjrfmVepWhaooyjbwLfjoVNFUkOdEUNWyPNP98X99/fKpC3hOFn5W5g==
+posthog-js@^1.467.13:
+  version "1.467.13"
+  resolved "https://registry.yarnpkg.com/posthog-js/-/posthog-js-1.467.13.tgz#243bb812d5a65363162c5fee60afa49f6c035827"
+  integrity sha512-zP9xIYxx6r3MKpFl3Qt7aGO9CAyTgQGDx12BoipLmY1QFGuzqPkTSBjODHyOA/SJSgYcumjkU2k+NcUlRtB7hg==
   dependencies:
-    "@posthog/browser-common" "^0.16.15"
-    "@posthog/core" "^1.74.0"
+    "@posthog/browser-common" "^0.16.19"
+    "@posthog/core" "^1.74.5"
     "@posthog/types" "^1.430.2"
     core-js "^3.49.0"
     dompurify "^3.5.0"
