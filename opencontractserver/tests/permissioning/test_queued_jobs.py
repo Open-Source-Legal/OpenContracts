@@ -27,6 +27,7 @@ from opencontractserver.shared.decorators import (
     corpus_analyzer_task,
     doc_analyzer_task,
 )
+from opencontractserver.tasks.analyzer_tasks import mark_analysis_complete
 from opencontractserver.tasks.corpus_tasks import (
     process_corpus_action,
     reembed_corpus,
@@ -373,6 +374,39 @@ class AnalyzerJobTests(QueuedJobCase):
             self.work_through(waiting)
             self.assert_refused(analysis, "Not in the corpus any more")
             self.assertEqual(send.call_count, 2)
+
+    @enforced
+    def test_an_external_analyzer_is_not_sent_what_is_behind_a_wall(self):
+        """A run on a whole corpus names no documents."""
+        engine = GremlinEngine.objects.create(url="http://gremlin", creator=self.owner)
+        external = Analyzer.objects.create(
+            id="external", host_gremlin=engine, creator=self.owner, is_public=True
+        )
+        other = self.corpus.add_document(
+            document=self.text_document("Memo"), user=self.owner
+        )[0]
+        barriers.screen("Acme", objects=[self.document], parties=[self.editor])
+        waiting = self.queue(
+            lambda: AnalysisLifecycleService.start_document_analysis(
+                self.editor, analyzer_pk=external.pk, corpus_pk=self.corpus.pk
+            )
+        )
+        with patch("opencontractserver.tasks.analyzer_tasks.run_analysis") as send:
+            self.work_through(waiting)
+        analysis = Analysis.objects.latest("pk")
+        send.assert_called_once_with(analysis_id=analysis.pk, doc_ids=[other.pk])
+        self.assertIn(
+            f"Skipped documents {self.document.pk}:", analysis.import_log or ""
+        )
+
+    def test_a_callback_that_an_earlier_version_queued_still_ends_the_run(self):
+        analysis = Analysis.objects.create(
+            analyzer=self.analyzer, analyzed_corpus=self.corpus, creator=self.owner
+        )
+        mark_analysis_complete(analysis_id=analysis.pk, doc_ids=[self.document.pk])
+        analysis.refresh_from_db()
+        self.assertIsNotNone(analysis.analysis_completed)
+        self.assertFalse(analysis.analyzed_documents.exists())
 
 
 class AsyncAnalyzerJobTests(TransactionTestCase):

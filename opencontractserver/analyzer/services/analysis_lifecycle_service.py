@@ -284,6 +284,13 @@ class AnalysisLifecycleService(BaseService):
             site_admin(user) or cls.user_has(corpus, user, PermissionTypes.UPDATE)
         )
 
+    @staticmethod
+    def documents_of_corpus(analysis: Analysis) -> list[Any]:
+        """What a run on a whole corpus starts from, before ``documents_to_run``."""
+        assert analysis.analyzed_corpus is not None
+        rows = analysis.analyzed_corpus._get_active_documents()
+        return list(rows.values_list("id", flat=True))
+
     @classmethod
     def documents_to_run(cls, analysis: Analysis, document_ids: list[Any]) -> list[Any]:
         """Those of ``document_ids`` that ``analysis`` may go on with.

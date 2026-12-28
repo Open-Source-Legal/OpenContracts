@@ -1,5 +1,5 @@
 import logging
-from typing import Optional
+from typing import Any, Optional
 
 from django.contrib.auth import get_user_model
 from django.utils import timezone
@@ -52,6 +52,8 @@ def start_analysis(
     if not AnalysisLifecycleService.still_allowed(analysis):
         AnalysisLifecycleService.refuse_run(analysis)
         return False
+    if not doc_ids and analysis.analyzed_corpus is not None:
+        doc_ids = AnalysisLifecycleService.documents_of_corpus(analysis)
     if doc_ids:
         doc_ids = AnalysisLifecycleService.documents_to_run(analysis, doc_ids)
         if not doc_ids:
@@ -104,7 +106,8 @@ def install_analyzer_task(
 
 
 @celery_app.task()
-def mark_analysis_complete(analysis_id: str | int) -> None:
+def mark_analysis_complete(analysis_id: str | int, doc_ids: Any = None) -> None:
+    """``doc_ids`` is ignored. Callbacks that an earlier version queued still send it."""
     from opencontractserver.corpuses.models import CorpusActionExecution
 
     analysis = Analysis.objects.get(pk=analysis_id)

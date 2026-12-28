@@ -112,11 +112,7 @@ def run_task_name_analyzer(
                 "run_task_name_analyzer() runtime..."
             )
 
-        document_ids = list(
-            analysis.analyzed_corpus._get_active_documents().values_list(
-                "id", flat=True
-            )
-        )
+        document_ids = AnalysisLifecycleService.documents_of_corpus(analysis)
 
     if document_ids:
         document_ids = AnalysisLifecycleService.documents_to_run(analysis, document_ids)
