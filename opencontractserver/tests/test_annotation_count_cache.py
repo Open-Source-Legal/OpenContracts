@@ -1,8 +1,8 @@
 """Tests for the cached annotation-count queryset (issue #1908).
 
 The un-scoped "Browse annotations" view shows an exact ``totalCount`` backed by
-a ``COUNT(*)`` over the full permission-filtered set. graphene-django runs that
-COUNT eagerly on every page, so ``AnnotationQuerySet.with_cached_count()`` caches
+a ``COUNT(*)`` over the full permission-filtered set. The view selects it with
+every page, so ``AnnotationQuerySet.with_cached_count()`` caches
 the value keyed by the compiled SQL. These tests pin that the cache:
 
   - returns the correct value on a miss and persists it,

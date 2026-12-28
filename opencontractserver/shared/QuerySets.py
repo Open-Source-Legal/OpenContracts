@@ -106,9 +106,9 @@ class CachedCountQuerySetMixin(_CachedCountBase):
         cache_key = f"{self._count_cache_prefix}:{digest}"
 
         # Degrade gracefully on a cache-backend outage (e.g. a transient Redis
-        # blip): the eager graphene-django count path means an unhandled cache
-        # error would otherwise break the entire annotations browse page rather
-        # than just losing the optimisation. Fall back to a live COUNT.
+        # blip): an unhandled cache error would otherwise take ``totalCount``
+        # away from the annotations browse page rather than just losing the
+        # optimisation. Fall back to a live COUNT.
         try:
             cached = cache.get(cache_key)
             if cached is not None:

@@ -220,8 +220,8 @@ ANNOTATION_REPORT_RAWTEXT_TAIL = 20
 # ── Annotation count caching (issue #1908) ──
 # The un-scoped "Browse annotations" view shows an exact "Total Annotations"
 # tile backed by ``COUNT(*)`` over the full permission-filtered annotation set
-# (a ``DISTINCT`` across several visibility joins). graphene-django 3.2.3 runs
-# that COUNT eagerly on every page — including each infinite-scroll page — so
+# (a ``DISTINCT`` across several visibility joins). The view selects
+# ``totalCount`` with every page — including each infinite-scroll page — so
 # at hundreds of thousands of rows it dominates latency. ``CachedCountQuerySet``
 # caches the exact value, keyed by the compiled SQL (which inlines the
 # per-user visibility predicate and every active filter), for this long. The
