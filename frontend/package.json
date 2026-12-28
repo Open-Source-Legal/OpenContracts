@@ -39,7 +39,7 @@
     "@types/react-syntax-highlighter": "^15.5.13",
     "@uiw/react-json-view": "^2.0.0-alpha.46",
     "@vitejs/plugin-react-swc": "^4.3.3",
-    "axios": "^1.22.0",
+    "axios": "^1.23.0",
     "d3": "^7.9.0",
     "date-fns": "^4.4.0",
     "docxodus": "12.4.1",
