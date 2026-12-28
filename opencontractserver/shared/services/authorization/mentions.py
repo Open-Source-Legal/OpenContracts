@@ -2,6 +2,8 @@
 
 from django.db.models import Q
 
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -22,8 +24,6 @@ def _writable(user, model):
 
 
 def mentionable_corpuses(user):
-    from opencontractserver.corpuses.models import Corpus
-
     if user.is_anonymous:
         return Corpus.objects.none()
     allowed = Q(pk__in=_writable(user, Corpus)) | Q(is_public=True)
@@ -31,9 +31,6 @@ def mentionable_corpuses(user):
 
 
 def mentionable_documents(user):
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document, DocumentPath
-
     if user.is_anonymous:
         return Document.objects.none()
 

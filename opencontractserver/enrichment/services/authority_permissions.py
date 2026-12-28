@@ -1,4 +1,4 @@
-"""The single authority-admin permission gate.
+"""The authority-admin permission gate.
 
 The authority-management surface (namespaces, the discovery frontier, runtime
 key-equivalences) is system-wide global data with **no per-object permissions**,
@@ -6,13 +6,10 @@ so it cannot use the corpus/document object-permission model. Before this module
 surface re-derived its own superuser check inline, so widening the role later
 would mean hunting down every copy.
 
-``is_authority_admin`` is the ONE definition every authority service, node, and
-mutation funnels through. Today it is "an authenticated superuser"; the single
-future seam to widen it (a dedicated group / a ``law_librarian`` flag that may
-curate namespaces + mappings without full superuser) lives here and nowhere
-else. The companion ``DENIED`` string is the opaque denial every authority
-surface returns — identical whether the row is missing or the caller lacks
-access, so the superuser-only surface is no existence oracle.
+``authorization/roles.py::is_authority_admin`` is the ONE definition every authority
+service, node, and mutation funnels through. The companion ``DENIED`` string is the
+opaque denial every authority surface returns — identical whether the row is missing or
+the caller lacks access, so the superuser-only surface is no existence oracle.
 """
 
 from __future__ import annotations
@@ -20,7 +17,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from opencontractserver.shared.services.authorization import log_denial
-from opencontractserver.shared.services.authorization.roles import site_admin
+from opencontractserver.shared.services.authorization.roles import (
+    is_authority_admin,
+)
 from opencontractserver.types.enums import PermissionTypes
 
 if TYPE_CHECKING:
@@ -33,16 +32,6 @@ if TYPE_CHECKING:
 DENIED = "Resource not found or you do not have permission."
 
 LLM_TIER_DENIED = "Only authority administrators can enable the LLM tier."
-
-
-def is_authority_admin(user: Any) -> bool:
-    """Return ``True`` iff ``user`` may administer global authority data.
-
-    The single gate for the whole authority-management surface. Authenticated
-    superuser today; widen HERE (and only here) to introduce a finer-grained
-    law-librarian role later.
-    """
-    return bool(user and getattr(user, "is_authenticated", False) and site_admin(user))
 
 
 def administers_authorities(

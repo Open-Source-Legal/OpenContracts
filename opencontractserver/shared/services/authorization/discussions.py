@@ -1,10 +1,21 @@
 """Owners moderate their own discussions. Delegates need the matching power."""
 
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
+from django.db.models import Q
+
+from opencontractserver.conversations.models import Conversation
+from opencontractserver.conversations.models import ConversationTypeChoices as Kind
+from opencontractserver.conversations.models import CorpusModerator
+from opencontractserver.conversations.models import ModeratorPermissionChoices as Power
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document
 from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls
 from .roles import site_admin
+from .standard import grant_ids, readable, readable_rows
 
 # Lookups to the matter a conversation is about, from it and from its messages.
 _ABOUT = {"corpus": "chat_with_corpus", "document": "chat_with_document"}
@@ -51,17 +62,9 @@ def can_undo(action, conversation, user, method: str) -> bool:
 
 def _moderates_context(conversation, user, action: str | None) -> bool:
     """Threads are moderated by their context's owners. A chat has no moderators."""
-    from opencontractserver.conversations.models import (
-        ConversationTypeChoices,
-        CorpusModerator,
-    )
-    from opencontractserver.conversations.models import (
-        ModeratorPermissionChoices as Power,
-    )
-
     if site_admin(user):
         return True
-    if conversation.conversation_type != ConversationTypeChoices.THREAD:
+    if conversation.conversation_type != Kind.THREAD:
         # Owning the corpus or document a chat is about gives no say over it.
         return False
     corpus = conversation.chat_with_corpus
@@ -95,9 +98,6 @@ def _moderates_context(conversation, user, action: str | None) -> bool:
 
 def readers(conversation, user_ids):
     """The active users among ``user_ids`` who can read ``conversation`` now."""
-    from django.contrib.auth import get_user_model
-    from django.contrib.auth.models import AnonymousUser
-
     users = get_user_model().objects.filter(pk__in=user_ids, is_active=True)
     if conversation.user_can(AnonymousUser(), P.READ):
         # What a visitor may read every account may, unless a wall names it.
@@ -107,14 +107,6 @@ def readers(conversation, user_ids):
 
 def conversations(rows, user):
     """Only threads inherit their context. Chats require independent access."""
-    from django.db.models import Q
-
-    from opencontractserver.conversations.models import ConversationTypeChoices as Kind
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
-    from .standard import readable, readable_rows
-
     direct = readable(rows.model, user)
     corpus = Q(chat_with_corpus__in=readable_rows(Corpus, user))
     document = Q(chat_with_document__in=readable_rows(Document, user))
@@ -144,12 +136,6 @@ def postable(rows, user):
 
 def messages(rows, user):
     """A private chat never inherits READ from its document or corpus."""
-    from django.db.models import Q
-
-    from opencontractserver.conversations.models import Conversation
-
-    from .standard import grant_ids
-
     allowed = Q(conversation__in=Conversation.objects.visible_to_user(user))
     if getattr(user, "is_authenticated", False):
         own = (
@@ -163,8 +149,6 @@ def messages(rows, user):
 
 def moderators(rows, user):
     """The owner of a corpus sees who moderates it. Others see their own appointment."""
-    from django.db.models import Q
-
     if not getattr(user, "is_authenticated", False):
         return rows.none()
     return rows.filter(
@@ -174,8 +158,6 @@ def moderators(rows, user):
 
 
 def _appointed_to(user):
-    from opencontractserver.conversations.models import CorpusModerator
-
     return CorpusModerator.objects.filter(user=user).values("corpus_id")
 
 
@@ -184,10 +166,6 @@ def moderation_actions(rows, user):
 
     Site administrators also read those whose conversation is gone.
     """
-    from django.db.models import Q
-
-    from opencontractserver.conversations.models import ConversationTypeChoices
-
     if not getattr(user, "is_authenticated", False):
         return rows.none()
     rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
@@ -195,7 +173,7 @@ def moderation_actions(rows, user):
         return rows
     return rows.filter(
         Q(conversation__creator=user)
-        | Q(conversation__conversation_type=ConversationTypeChoices.THREAD)
+        | Q(conversation__conversation_type=Kind.THREAD)
         & (
             Q(conversation__chat_with_corpus__creator=user)
             | Q(conversation__chat_with_document__creator=user)
@@ -206,15 +184,11 @@ def moderation_actions(rows, user):
 
 def moderation_history(rows, user):
     """The corpus history covers its threads, for every assigned moderator."""
-    from django.db.models import Q
-
-    from opencontractserver.conversations.models import ConversationTypeChoices
-
     rows = rows.filter(ethical_walls.scope_fence(user, **_MESSAGE_ABOUT))
     if site_admin(user):
         return rows
     return rows.filter(
         Q(conversation__chat_with_corpus__creator=user)
         | Q(conversation__chat_with_corpus__in=_appointed_to(user)),
-        conversation__conversation_type=ConversationTypeChoices.THREAD,
+        conversation__conversation_type=Kind.THREAD,
     )

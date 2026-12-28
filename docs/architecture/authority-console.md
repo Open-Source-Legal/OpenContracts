@@ -273,9 +273,9 @@ re-queueing verbs refuse a row that is `in_progress` (a worker is actively
 ingesting it).
 
 **The gate.** `is_authority_admin(user)`
-(`opencontractserver/enrichment/services/authority_permissions.py`) is the **one**
+(`opencontractserver/shared/services/authorization/roles.py`) is the **one**
 authority-admin gate. Today it admits signed-in site administrators
-(`shared/services/authorization/roles.py::site_admin`). A role for authorities alone, such
+(`site_admin` in the same file). A role for authorities alone, such
 as a `law_librarian` group, would go here. Authority data is system-wide with no per-object permissions, so it
 cannot use the corpus/document object-permission model. The companion `DENIED` constant
 (`"Resource not found or you do not have permission."`) is returned identically

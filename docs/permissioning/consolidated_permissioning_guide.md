@@ -108,7 +108,7 @@ extension `btree_gist` and locks the table of paths, so plan a maintenance windo
 
 **Publishing.** Making a corpus public makes its current documents public, and makes
 its label set readable for as long as a public corpus uses it, whatever the flag of the
-set says ([`labels.py`](../../opencontractserver/shared/services/authorization/labels.py)).
+set says (`authorization/standard.py::shown_by_public_corpus`).
 So publishing a corpus with a private label set also takes UPDATE on the set, unless it is
 the corpus's own. So does choosing such a set for a public corpus.
 Closing the corpus closes its documents, earlier versions, trash, extracts and analyses.
@@ -486,14 +486,15 @@ same answer for a missing object and a forbidden one. The rules are in the
 | --- | --- |
 | Which rule decides for this model? | `policies.py` |
 | What do the actions mean? | `actions.py` |
-| Creator, grants, public flag | `standard.py` |
+| Creator, grants, public flag, and what a public corpus shows | `standard.py` |
 | Documents in a corpus, publishing, replacing | `corpuses.py` |
 | Annotations, relationships between them, notes, feedback, comments | `annotations.py` |
 | Analyses, extracts, their results, schemas, metadata | `sources.py` |
 | Relationships between documents, citations | `links.py` |
 | Conversations, messages, moderation | `discussions.py` |
 | Profiles, awards, agents, folders, posters, reports, notifications | `discovery.py` |
-| Label sets: the set of a corpus, and what a public corpus shows | `labels.py` |
+| Label sets: the set of a corpus | `labels.py` |
+| Finding one row, or a batch, for somebody | `lookups.py` |
 | What a search may return | `retrieval.py` |
 | What can be mentioned | `mentions.py` |
 | What runs unattended | `corpus_actions.py` |

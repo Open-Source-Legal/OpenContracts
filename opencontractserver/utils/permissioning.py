@@ -14,8 +14,6 @@ from walls.utils import get_identity
 
 from opencontractserver.shared.audit_actor import naming_the_actor
 from opencontractserver.shared.grant_cache import (
-    grant_table,
-    granted_codenames,
     permission_grant_change,
 )
 from opencontractserver.shared.request_memo import forget_memos
@@ -127,28 +125,3 @@ def copy_grants(source: django.db.models.Model, target: django.db.models.Model) 
                 kind = get_content_type(target)
                 audit.record_grants(holder, holders, names, kind, [target.pk])
     forget_memos()
-
-
-def get_users_permissions_for_obj(
-    user: UserModel | AnonymousUser,
-    instance: django.db.models.Model,
-    include_group_permissions: bool = True,
-) -> set[str]:
-    """
-    The permission codenames ``user`` has on ``instance``, READ included when the
-    row is public. Superusers get no more than anyone else.
-
-    A request looks its grants up once (``shared/grant_cache.py``).
-    """
-    name = instance._meta.model_name
-    public = {f"read_{name}"} if getattr(instance, "is_public", False) else set()
-    if grant_table(type(instance)) is not None:
-        granted = granted_codenames(
-            user, instance, include_groups=include_group_permissions
-        )
-        return public | granted
-    # A model without grant tables, such as AnnotationLabel: its creator may do all.
-    # A visitor has no id, and some models have no creator.
-    if user.id is not None and getattr(instance, "creator_id", None) == user.id:
-        return {f"{verb}_{name}" for verb in ("create", "read", "update", "remove")}
-    return public

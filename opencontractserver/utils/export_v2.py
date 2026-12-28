@@ -29,8 +29,8 @@ from opencontractserver.annotations.models import Relationship
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import IngestionSource
 from opencontractserver.extracts.models import Datacell
+from opencontractserver.shared.services.authorization.annotations import export_rows
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
-from opencontractserver.shared.services.authorization.sources import export_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.dicts import (
     AgentConfigExport,

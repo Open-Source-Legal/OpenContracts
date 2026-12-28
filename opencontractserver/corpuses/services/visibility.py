@@ -63,7 +63,7 @@ class CorpusVisibilityService(BaseService):
         """Return ``""`` when ``user`` may have ``corpus`` show ``label_set``.
 
         For a corpus that is public or about to be, because it shows its label
-        set to everyone (``authorization/labels.py``). The set that a public
+        set to everyone (``authorization/standard.py``). The set that a public
         corpus shows already is no question any more.
         """
         shown = corpus.label_set if corpus.is_public else None
@@ -78,7 +78,7 @@ class CorpusVisibilityService(BaseService):
         Publishing decides for the publisher's own rows. Another member's
         extract, analysis, fieldset or analyzer keeps the visibility it has.
         The label set needs no flag: a public corpus shows it
-        (``authorization/labels.py``).
+        (``authorization/standard.py``).
 
         This runs some time after the request, so the publisher's right is
         checked again. Without a ``publisher_id`` the site administration

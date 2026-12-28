@@ -1,12 +1,22 @@
 """Access to current corpus contents and the boundary for publication."""
 
 from django.core.exceptions import ValidationError
+from django.db.models import Exists, OuterRef, Q
 
+from opencontractserver.annotations.models import (
+    DOC_TYPE_LABEL,
+    TOKEN_LABEL,
+    AnnotationLabel,
+)
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.QuerySets import is_live
+from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import LabelType, PermissionTypes
 
-from . import _MALFORMED_KEY, ethical_walls, log_attempt, log_denial, one_of
+from . import MALFORMED_KEY, ethical_walls, log_attempt, log_denial, one_of
 from .roles import site_admin
+from .standard import authorized, readable, readable_rows
 
 PUBLICATION_BLOCKED = (
     "Cannot publish this corpus. Remove or copy documents shared with another "
@@ -16,8 +26,6 @@ PUBLICATION_BLOCKED = (
 
 def active_paths(corpus_id):
     """``corpus_id`` is one ID or a set of them."""
-    from opencontractserver.documents.models import DocumentPath
-
     lookup = "corpus_id__in" if isinstance(corpus_id, set) else "corpus_id"
     return DocumentPath.objects.live(**{lookup: corpus_id})
 
@@ -35,11 +43,6 @@ def covered_paths(user, corpus_id):
 
 def reachable_paths(user):
     """Live paths to the documents that any corpus opens to ``user``."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import DocumentPath
-
-    from .standard import readable_rows
-
     return DocumentPath.objects.live(
         ethical_walls.scope_fence(user, document="document"),
         corpus__in=readable_rows(Corpus, user),
@@ -48,11 +51,6 @@ def reachable_paths(user):
 
 def readable_paths(user, corpus_id, *, history=False):
     """Current live paths need corpus READ. History also needs document READ."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document, DocumentPath
-
-    from .standard import readable_rows
-
     paths = (
         DocumentPath.objects.filter(
             corpus_id=corpus_id,
@@ -66,13 +64,6 @@ def readable_paths(user, corpus_id, *, history=False):
 
 def filed_documents(rows, user):
     """Paths of any corpus. Like ``readable_paths``, the past takes document READ."""
-    from django.db.models import Q
-
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
-    from .standard import readable_rows
-
     covered = is_live() & ethical_walls.scope_fence(user, document="document")
     return rows.filter(
         covered | Q(document__in=readable_rows(Document, user)),
@@ -82,8 +73,6 @@ def filed_documents(rows, user):
 
 def check_publication(corpus, *, lock=False):
     """Preflight before enqueue, then repeat under locks at the public transition."""
-    from opencontractserver.documents.models import Document, DocumentPath
-
     ids = active_paths(corpus.pk).values("document_id")
     if lock:
         # The caller holds the corpus row. Lock shared records in a stable order
@@ -106,16 +95,12 @@ def check_publication(corpus, *, lock=False):
 
 def member_of_row_corpus(document_field="document_id"):
     """The document is live in this row's corpus. Says nothing about access."""
-    from django.db.models import Exists, OuterRef, Q
-
     paths = active_paths(OuterRef("corpus_id"))
     return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
 
 
 def covered_by_row_corpus(user, document_field="document_id"):
     """Use only alongside a READ check on this row's own corpus."""
-    from django.db.models import Exists, OuterRef, Q
-
     paths = covered_paths(user, OuterRef("corpus_id"))
     return Q(Exists(paths.filter(document_id=OuterRef(document_field))))
 
@@ -127,17 +112,11 @@ def shown_in(corpus_id):
     goes with its document, on the set that its copies share or, before there were
     sets, on the document.
     """
-    from django.db.models import Q
-
     return Q(corpus_id=corpus_id) | Q(corpus__isnull=True, structural=True)
 
 
 def without_deleted_documents(rows):
     """Hide orphaned rows after trash or supersession. Keep standalone and never-linked rows."""
-    from django.db.models import Exists, OuterRef
-
-    from opencontractserver.documents.models import DocumentPath
-
     paths = DocumentPath.objects.filter(
         document_id=OuterRef("document_id"), corpus_id=OuterRef("corpus_id")
     )
@@ -146,13 +125,6 @@ def without_deleted_documents(rows):
 
 def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
     """Corpus READ covers live paths only. History still needs independent READ."""
-    from django.db.models import Q
-
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import DocumentPath
-
-    from .standard import readable, readable_rows
-
     paths = DocumentPath.objects.filter(
         corpus_id=corpus_id,
         is_deleted=False,
@@ -198,9 +170,6 @@ def document_record_error(user, corpus_id, document_id, action):
     document or having written the last value gives no right of its own. A legal
     hold on the document covers them.
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
     if not user.is_authenticated:
         return "Authentication required"
     readable = Document.objects.visible_to_user(user)
@@ -212,7 +181,7 @@ def document_record_error(user, corpus_id, document_id, action):
         found = contents.filter(pk=document_id).exists()
         if not found:
             log_attempt(user, Document, document_id, action, among=filed)
-    except _MALFORMED_KEY:
+    except MALFORMED_KEY:
         found = False
     if not found:
         return "Document not found or not accessible"
@@ -246,8 +215,6 @@ def can_replace_document(user, path, *, attempt=True):
 
 def version_tree_owner_id(document):
     """The creator of the first version, whom new versions of it belong to."""
-    from opencontractserver.documents.models import Document
-
     return (
         Document.objects.filter(version_tree_id=document.version_tree_id)
         .order_by("pk")
@@ -297,9 +264,6 @@ def unavailable_labels(user_val, corpus, wanted):
     Existing vocabulary can be used without editing the label set. Not so a label
     behind an ethical wall. The set has it already, so it is not added again either.
     """
-    from opencontractserver.annotations.models import AnnotationLabel
-    from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
-
     user = resolve_user_for_user_can(user_val)
     known = find_labels(corpus, wanted)
     missing = wanted - set(known)
@@ -322,10 +286,6 @@ def can_ensure_label(user, corpus, text, kind):
 
 def import_destinations(user, *, annotated=False):
     """A document upload edits the corpus. Importing annotations also needs CREATE."""
-    from opencontractserver.corpuses.models import Corpus
-
-    from .standard import authorized
-
     if not user.is_authenticated or not user.is_active:
         return Corpus.objects.none()
     rows = Corpus.objects.filter(authorized(Corpus, user, PermissionTypes.UPDATE))
@@ -342,11 +302,6 @@ def import_destination(user, corpus_id, *, annotated=False):
 
 def annotated_import_target(user, corpus_id, data):
     """Authorize the document, its annotations and any additions to the label set."""
-    from opencontractserver.annotations.models import (
-        DOC_TYPE_LABEL,
-        TOKEN_LABEL,
-    )
-
     rows = import_destinations(user, annotated=True).select_related("label_set")
     corpus = one_of(rows, corpus_id, user, PermissionTypes.UPDATE)
     if corpus is None or corpus.label_set is None:

@@ -27,11 +27,17 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from opencontractserver.shared.services.authorization import (
+from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization.deletion import reaches_a_hold
+from opencontractserver.shared.services.authorization.lookups import (
     is_readable,
-    log_denial,
     lookup,
     lookup_all,
+)
+from opencontractserver.shared.services.authorization.policies import allowed, rights
+from opencontractserver.shared.services.authorization.retrieval import (
+    retrievable,
+    source_documents,
 )
 from opencontractserver.types.enums import PermissionTypes
 
@@ -97,15 +103,11 @@ class BaseService:
     @staticmethod
     def allowed(rows: Any, user: Any, permission: Any) -> Any:
         """The ``rows`` that ``user`` holds ``permission`` on: ``user_has`` for many."""
-        from opencontractserver.shared.services.authorization.policies import allowed
-
         return allowed(rows, user, permission)
 
     @staticmethod
     def rights(rows: Any, user: Any) -> dict[Any, frozenset[Any]]:
         """Everything ``user`` may do with each of the loaded ``rows``, by ID."""
-        from opencontractserver.shared.services.authorization.policies import rights
-
         return rights(rows, user)
 
     @staticmethod
@@ -125,10 +127,6 @@ class BaseService:
         starts from this queryset and may only narrow it. The rule itself is
         ``authorization/retrieval.py``.
         """
-        from opencontractserver.shared.services.authorization.retrieval import (
-            retrievable,
-        )
-
         return retrievable(
             model, user, corpus_id=corpus_id, document_id=document_id, history=history
         )
@@ -142,10 +140,6 @@ class BaseService:
         history: bool = False,
     ) -> Any:
         """Return the documents ``filter_retrievable`` draws its rows from."""
-        from opencontractserver.shared.services.authorization.retrieval import (
-            source_documents,
-        )
-
         return source_documents(
             user, corpus_id=corpus_id, document_id=document_id, history=history
         )
@@ -230,10 +224,6 @@ class BaseService:
         (``authorization/deletion.py``).
         Truthy on denial, like ``require_permission``.
         """
-        from opencontractserver.shared.services.authorization.deletion import (
-            reaches_a_hold,
-        )
-
         if not reaches_a_hold(user, instance):
             return ""
         log_denial(user, instance, PermissionTypes.DELETE)

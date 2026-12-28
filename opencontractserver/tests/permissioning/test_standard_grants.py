@@ -11,7 +11,7 @@ from walls.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.request_memo import answering
-from opencontractserver.shared.services.authorization import standard
+from opencontractserver.shared.services.authorization import policies, standard
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -64,10 +64,10 @@ class StandardGrantsTests(TestCase):
                 self.assertEqual(visible, user == self.owner)
 
     def test_publication_uses_the_configured_group(self):
-        self.assertFalse(standard.is_published(self.corpus))
+        self.assertFalse(policies.is_published(self.corpus))
         group, _ = Group.objects.get_or_create(name=settings.DEFAULT_PERMISSIONS_GROUP)
         assign_perm("read_corpus", group, self.corpus)
-        self.assertTrue(standard.is_published(self.corpus))
+        self.assertTrue(policies.is_published(self.corpus))
 
     def test_document_membership_and_parent_rights_after_revocation(self):
         from types import SimpleNamespace

@@ -28,8 +28,14 @@ from django.apps import apps
 from django.contrib.auth.models import Permission
 from django.db.models import SET_NULL, Model, Q, QuerySet
 from walls import barriers
+from walls.ctypes import get_content_type
+from walls.models import Wall
 
+from opencontractserver.annotations.models import LabelSet
 from opencontractserver.constants.permissioning import MAX_WALLED_IDS
+from opencontractserver.conversations.models import Conversation
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.db_utils import in_event_loop, without_tree_walk
 from opencontractserver.shared.request_memo import current_scope, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
@@ -194,10 +200,6 @@ def scope_fence(
     Empty when walls do not apply.
     """
     outside = Q()
-    from opencontractserver.annotations.models import LabelSet
-    from opencontractserver.conversations.models import Conversation
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
 
     parents = (
         (corpus, Corpus),
@@ -282,9 +284,6 @@ def register_cascades() -> None:
     A run without a corpus is about its documents, so a wall around one of them
     closes it. In a corpus the wall covers that document's results only.
     """
-    from opencontractserver.conversations.models import Conversation
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document, DocumentPath
 
     def documents_in(corpus_pks: Any) -> Q:
         filed = DocumentPath.objects.filter(corpus_id__in=corpus_pks)
@@ -329,9 +328,6 @@ def hand_down(parent: Model) -> None:
     notes and label sets. Whether walls are enforced now makes no difference, as when a
     wall goes up.
     """
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
     reach = [parent]
     if isinstance(parent, Document):  # It is behind the walls of its corpuses too.
         filed_in = Q(document_paths__document=parent) | Q(memory_document=parent)
@@ -374,9 +370,6 @@ def _wall_to_name_more(wall: Any, parent: Model) -> Any:
 
     It may protect other matters, and must not take more from those.
     """
-    from walls.ctypes import get_content_type
-    from walls.models import Wall
-
     this = {"content_type": get_content_type(parent), "object_pk": str(parent.pk)}
     if not wall.protected_objects.exclude(**this).exists():
         return wall
@@ -401,8 +394,6 @@ def _named_alike(wall: Any, parent: type[Model], child: type[Model]) -> Any:
     A wall that is limited to ``read_corpus`` hid the conversations about the corpus,
     because reading one takes that. Now it has to name ``read_conversation``.
     """
-    from walls.ctypes import get_content_type
-
     asked = _ASKED_OF_THE_MATTER.get(child._meta.label, (P.READ,))
     alike = {
         f"{VERBS[action]}_{parent._meta.model_name}": (
@@ -422,9 +413,6 @@ def _named_alike(wall: Any, parent: type[Model], child: type[Model]) -> Any:
 
 def _walls_around(rows: Iterable[Model]) -> list[Any]:
     """The walls that name one of ``rows`` of any models, in force or not."""
-    from walls.ctypes import get_content_type
-    from walls.models import Wall
-
     named = Q(pk__in=[])
     for row in rows:
         named |= Q(

@@ -18,11 +18,12 @@ from opencontractserver.shared.services.authorization.actions import (
     INHERITED,
     VERBS,
 )
-from opencontractserver.shared.services.authorization.annotations import (
+from opencontractserver.shared.services.authorization.annotations import row_rights
+from opencontractserver.shared.services.authorization.policies import (
+    is_published,
     load_for_flags,
-    row_rights,
+    takes_grants,
 )
-from opencontractserver.shared.services.authorization.policies import takes_grants
 from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
@@ -148,8 +149,6 @@ def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]
 
 def resolve_is_published(instance: Any, info: Any) -> bool:
     """Port of ``AnnotatePermissionsForReadMixin.resolve_is_published``."""
-    from opencontractserver.shared.services.authorization.standard import is_published
-
     return is_published(instance)
 
 

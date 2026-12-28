@@ -20,6 +20,15 @@ def site_admin(user) -> bool:
     return bool(getattr(user, "is_superuser", False)) and not is_deactivated(user)
 
 
+def is_authority_admin(user) -> bool:
+    """Whether ``user`` may administer the registry of authorities, which is global.
+
+    A superuser for now. A role of its own for law librarians would go here, and
+    only here.
+    """
+    return bool(user and getattr(user, "is_authenticated", False) and site_admin(user))
+
+
 def is_creator(user, row) -> bool:
     """Some actions require actual authorship even when UPDATE is delegated."""
     if user is None or user.pk is None or is_deactivated(user):

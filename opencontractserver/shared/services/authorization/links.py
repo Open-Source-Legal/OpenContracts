@@ -6,6 +6,8 @@ A link gives away that both of its ends exist, so it needs access to both.
 from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Coalesce
 
+from opencontractserver.corpuses.models import Corpus
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.types.enums import PermissionTypes as P
 
 from .corpuses import covered_by_row_corpus, filed_documents
@@ -14,9 +16,6 @@ from .standard import authorized_rows, readable_rows
 
 def document_links(rows, user):
     """A ``DocumentRelationship`` needs READ on its corpus and on both documents."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
     documents = readable_rows(Document, user)
     return rows.filter(
         Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user)),
@@ -29,9 +28,6 @@ def document_links(rows, user):
 
 def document_link_writable(user, action):
     """The links whose documents and corpus all allow ``action`` to ``user``."""
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
     documents = authorized_rows(Document, user, action)
     corpuses = authorized_rows(Corpus, user, action)
     return Q(source_document__in=documents, target_document__in=documents) & (
@@ -53,9 +49,6 @@ def can_access_document_link(user, link, action, **options):
 
 
 def _readable_rows(user):
-    from opencontractserver.corpuses.models import Corpus
-    from opencontractserver.documents.models import Document
-
     return readable_rows(Corpus, user), readable_rows(Document, user)
 
 
@@ -116,8 +109,6 @@ def citations_of_hidden_targets(rows, user):
     A target opens in the corpus that holds it, which is the citing one if no other is set.
     The address names the cited version, so READ on a newer one is not enough.
     """
-    from opencontractserver.documents.models import DocumentPath
-
     filed = DocumentPath.objects.filter(
         corpus_id=OuterRef("_home"),
         document_id=OuterRef("target_document_id"),

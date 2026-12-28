@@ -12,6 +12,7 @@ from typing import Any
 from django.db.models import Exists, OuterRef
 from walls import barriers
 
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.grant_cache import grant_table
 from opencontractserver.shared.user_can_mixin import (
@@ -22,9 +23,8 @@ from opencontractserver.types.enums import PermissionTypes as P
 
 from .actions import ALL, CRUD, VERBS
 from .corpuses import covered_paths
-from .labels import is_shown_by_public_corpus
 from .policies import can, policy_for
-from .standard import readable_rows
+from .standard import is_shown_by_public_corpus, readable_rows
 
 
 @dataclass(frozen=True)
@@ -127,8 +127,6 @@ def _own_rights(user, row, action) -> tuple[list[str], bool]:
 
 def _shown_by_corpuses(user, document) -> list[str]:
     """Corpuses that open ``document`` to ``user``, although READ on it is refused."""
-    from opencontractserver.corpuses.models import Corpus
-
     corpuses = (
         readable_rows(Corpus, user)
         .filter(Exists(covered_paths(user, OuterRef("pk")).filter(document=document)))
