@@ -5,9 +5,11 @@ it. Labels have a rule of their own (``annotations.label_reaches_beyond``).
 """
 
 from functools import lru_cache
+from typing import Any
 
 from django.apps import apps
 from django.db.models import CASCADE, Q
+from django.db.models.deletion import get_candidate_relations_to_delete
 
 from opencontractserver.shared.request_memo import deciding
 from opencontractserver.types.enums import PermissionTypes as P
@@ -20,12 +22,13 @@ def _cascade(model, path=(), above=()):
     """``(child, lookup)`` for all models whose rows go with those of ``model``.
 
     ``lookup`` leads from the child to the row that is deleted. A model is not followed
-    into itself: a reply or a subfolder is about the same matter as its parent.
+    into itself: a reply or a subfolder is about the same matter as its parent. The rows
+    that say which documents a run was given are among them.
     """
-    for relation in model._meta.related_objects:
+    relation: Any
+    for relation in get_candidate_relations_to_delete(model._meta):
         child = relation.related_model
-        cascades = getattr(relation, "on_delete", None) is CASCADE
-        if not cascades or child in (model, *above):
+        if relation.on_delete is not CASCADE or child in (model, *above):
             continue
         lookup = (relation.field.name, *path)
         yield child, "__".join(lookup)

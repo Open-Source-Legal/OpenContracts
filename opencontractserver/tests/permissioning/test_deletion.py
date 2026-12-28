@@ -310,6 +310,22 @@ class DeletionUnderAHoldTests(HeldRecordsTests):
         # The values of an extract are about their document alone.
         self.assertTrue(self.attempt("extract")[0])
 
+    def test_a_run_that_has_no_results_yet_is_about_its_documents_too(self):
+        extract, analysis = self.rows["extract"], self.rows["analysis"]
+        Datacell.objects.filter(extract=extract).delete()
+        empty = Analysis.objects.create(
+            analyzer=analysis.analyzer, analyzed_corpus=self.matter, creator=self.owner
+        )
+        extract.documents.set([self.document])
+        empty.analyzed_documents.set([self.document])
+        hold = self.hold(self.document)
+        for row in (extract, empty):
+            self.assertFalse(delete(self.owner, row)[0])
+        hold.delete()
+        for row in (extract, empty):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertTrue(delete(self.owner, row)[0])
+
     def test_a_hold_can_name_the_values_themselves(self):
         self.hold(self.document, "extracts.remove_datacell")
         for name in ("extract", "column", "field"):
@@ -444,7 +460,6 @@ class DeletionReachTests(HeldRecordsTests):
             named = {
                 (child, field.name)
                 for child in deleted
-                if not child._meta.auto_created  # Only links two other rows.
                 for field in child._meta.concrete_fields
                 if field.related_model in (Document, Corpus)
             }
