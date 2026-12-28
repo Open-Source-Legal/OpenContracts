@@ -69,7 +69,6 @@ class UserFeedbackService(BaseService):
         annotation_pk: Any,
         *,
         comment: str | None = None,
-        request: Any = None,
     ) -> ServiceResult[UserFeedback]:
         """Mark an annotation as approved (creating/updating its feedback row)."""
         return cls._set_feedback(
@@ -78,7 +77,6 @@ class UserFeedbackService(BaseService):
             approved=True,
             rejected=False,
             comment=comment,
-            request=request,
         )
 
     @classmethod
@@ -88,7 +86,6 @@ class UserFeedbackService(BaseService):
         annotation_pk: Any,
         *,
         comment: str | None = None,
-        request: Any = None,
     ) -> ServiceResult[UserFeedback]:
         """Mark an annotation as rejected (creating/updating its feedback row)."""
         return cls._set_feedback(
@@ -97,7 +94,6 @@ class UserFeedbackService(BaseService):
             approved=False,
             rejected=True,
             comment=comment,
-            request=request,
         )
 
     # ----------------------------------------------------------------- internal
@@ -112,7 +108,6 @@ class UserFeedbackService(BaseService):
         approved: bool,
         rejected: bool,
         comment: str | None,
-        request: Any,
     ) -> ServiceResult[UserFeedback]:
         """Shared approve/reject body.
 
@@ -136,9 +131,7 @@ class UserFeedbackService(BaseService):
         if annotation is None:
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
-        if cls.require_permission(
-            annotation, user, PermissionTypes.COMMENT, request=request
-        ):
+        if cls.require_permission(annotation, user, PermissionTypes.COMMENT):
             return ServiceResult.failure(_ANNOTATION_NOT_FOUND_MSG)
 
         # A second click waits for the first one here, and then finds its row.
@@ -160,7 +153,6 @@ class UserFeedbackService(BaseService):
             user_feedback,
             [PermissionTypes.CRUD],
             is_new=created,
-            request=request,
         )
         cls.log_action("Approved" if approved else "Rejected", annotation, user)
         return ServiceResult.success(user_feedback)

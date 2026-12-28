@@ -180,8 +180,6 @@ class DocumentService:
         custom_meta: dict | None = None,
         is_public: bool = False,
         slug: str | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[Document | None, str]:
         """
         Create a standalone document (not attached to any corpus).
@@ -267,7 +265,6 @@ class DocumentService:
                     user,
                     document,
                     [PermissionTypes.CRUD],
-                    request=request,
                 )
 
                 logger.info(
@@ -290,8 +287,6 @@ class DocumentService:
         cls,
         user: User,
         document_id: int,
-        *,
-        request: Any = None,
     ) -> Document | None:
         """
         Get a document by ID if user has access.
@@ -309,7 +304,7 @@ class DocumentService:
         """
         from opencontractserver.documents.models import Document
 
-        return BaseService.get_or_none(Document, document_id, user, request=request)
+        return BaseService.get_or_none(Document, document_id, user)
 
     # =========================================================================
     # DOCUMENT PERMISSIONS
@@ -388,8 +383,6 @@ class DocumentService:
         document: Document,
         target_user: User,
         permissions: list[PermissionTypes],
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Set permissions for a document.
@@ -406,11 +399,8 @@ class DocumentService:
         Permissions:
             Requires document ownership or PERMISSION permission
         """
-        # Single centralised PERMISSION check — encapsulates superuser / creator /
-        # object-permission rules and participates in the request-scoped permission cache.
-        if BaseService.require_permission(
-            document, user, PermissionTypes.PERMISSION, request=request
-        ):
+        # Single centralised PERMISSION check.
+        if BaseService.require_permission(document, user, PermissionTypes.PERMISSION):
             return (
                 False,
                 "Permission denied: Cannot modify permissions for this document",
@@ -421,7 +411,6 @@ class DocumentService:
                 target_user,
                 document,
                 permissions,
-                request=request,
             )
             logger.info(
                 f"Set permissions {permissions} on document {document.id} "

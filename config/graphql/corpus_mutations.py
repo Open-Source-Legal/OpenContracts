@@ -430,7 +430,6 @@ def _mutate_StartCorpusFork(
             info.context.user,
             corpus,
             preferred_embedder=preferred_embedder,
-            request=info.context,
         )
 
         # Copy docs, annotations, folders, relationships, and metadata using async task
@@ -634,9 +633,7 @@ def _mutate_SetCorpusVisibility(payload_cls, root, info, corpus_id, is_public):
         if corpus is None:
             return payload_cls(ok=False, message=not_found_msg)
 
-        result = CorpusService.set_visibility(
-            user, corpus, is_public, request=info.context
-        )
+        result = CorpusService.set_visibility(user, corpus, is_public)
         return payload_cls(
             ok=result.ok,
             message=result.value if result.ok else result.error,
@@ -703,9 +700,7 @@ def _mutate_CreateCorpusMutation(payload_cls, root, info, **kwargs):
         obj_pk = from_global_id(result.obj_id)[1]
         corpus = Corpus.objects.get(pk=obj_pk)
         # Grant creator full permissions including PERMISSION to manage access
-        CorpusService.grant_creator_permissions(
-            info.context.user, corpus, request=info.context
-        )
+        CorpusService.grant_creator_permissions(info.context.user, corpus)
 
         # Deterministic structural Readme.CAML so the corpus composes the
         # live intelligence overview by default. The LLM auto-branding agent
@@ -1019,9 +1014,7 @@ def _mutate_DeleteCorpusMutation(payload_cls, root, info, id):
         if obj is None:
             return payload_cls(ok=False, message=not_found_msg)
 
-        result = CorpusService.delete_corpus(
-            info.context.user, obj, request=info.context
-        )
+        result = CorpusService.delete_corpus(info.context.user, obj)
         return payload_cls(
             ok=result.ok,
             message="Success!" if result.ok else result.error,
@@ -1077,7 +1070,6 @@ def _mutate_AddDocumentsToCorpus(payload_cls, root, info, corpus_id, document_id
             document_ids=doc_pks,
             corpus=corpus,
             folder=None,  # No folder specified - add to root
-            request=info.context,
         )
 
         if error:
@@ -1151,7 +1143,6 @@ def _mutate_RemoveDocumentsFromCorpus(
             user=user,
             document_ids=doc_pks,
             corpus=corpus,
-            request=info.context,
         )
 
         if error:
@@ -1235,7 +1226,7 @@ def _mutate_CreateCorpusAction(
         # so missing / hidden / no-permission look identical to the caller.
         corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.CRUD, request=info.context
+            corpus, user, PermissionTypes.CRUD
         ):
             return payload_cls(
                 ok=False,
@@ -1364,17 +1355,13 @@ def _mutate_CreateCorpusAction(
 
         if fieldset_id:
             fieldset_pk = from_global_id(fieldset_id)[1]
-            fieldset = BaseService.get_or_none(
-                Fieldset, fieldset_pk, user, request=info.context
-            )
+            fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, user)
             if fieldset is None:
                 raise Fieldset.DoesNotExist
 
         if analyzer_id:
             analyzer_pk = from_global_id(analyzer_id)[1]
-            analyzer = BaseService.get_or_none(
-                Analyzer, analyzer_pk, user, request=info.context
-            )
+            analyzer = BaseService.get_or_none(Analyzer, analyzer_pk, user)
             if analyzer is None:
                 raise Analyzer.DoesNotExist
 
@@ -1384,7 +1371,6 @@ def _mutate_CreateCorpusAction(
                 AgentConfiguration,
                 agent_config_pk,
                 user,
-                request=info.context,
             )
             if agent_config is None:
                 raise AgentConfiguration.DoesNotExist
@@ -1441,7 +1427,6 @@ def _mutate_CreateCorpusAction(
                     user,
                     agent_config,
                     [PermissionTypes.CRUD],
-                    request=info.context,
                 )
 
                 corpus_action = CorpusAction.objects.create(
@@ -1462,7 +1447,6 @@ def _mutate_CreateCorpusAction(
                     user,
                     corpus_action,
                     [PermissionTypes.CRUD],
-                    request=info.context,
                 )
 
                 return payload_cls(
@@ -1490,7 +1474,6 @@ def _mutate_CreateCorpusAction(
             user,
             corpus_action,
             [PermissionTypes.CRUD],
-            request=info.context,
         )
 
         return payload_cls(
@@ -1658,11 +1641,9 @@ def _mutate_UpdateCorpusAction(
         action_pk = from_global_id(id)[1]
 
         # Get the corpus action via service layer (IDOR-safe).
-        corpus_action = BaseService.get_or_none(
-            CorpusAction, action_pk, user, request=info.context
-        )
+        corpus_action = BaseService.get_or_none(CorpusAction, action_pk, user)
         if corpus_action is None or not action_access.can_manage(
-            user, corpus_action.corpus, request=info.context
+            user, corpus_action.corpus
         ):
             raise CorpusAction.DoesNotExist
 
@@ -1705,9 +1686,7 @@ def _mutate_UpdateCorpusAction(
         # If any of these are provided, clear the others and set the new one
         if fieldset_id is not None:
             fieldset_pk = from_global_id(fieldset_id)[1]
-            fieldset = BaseService.get_or_none(
-                Fieldset, fieldset_pk, user, request=info.context
-            )
+            fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, user)
             if fieldset is None:
                 raise Fieldset.DoesNotExist
             corpus_action.fieldset = fieldset
@@ -1718,9 +1697,7 @@ def _mutate_UpdateCorpusAction(
 
         elif analyzer_id is not None:
             analyzer_pk = from_global_id(analyzer_id)[1]
-            analyzer = BaseService.get_or_none(
-                Analyzer, analyzer_pk, user, request=info.context
-            )
+            analyzer = BaseService.get_or_none(Analyzer, analyzer_pk, user)
             if analyzer is None:
                 raise Analyzer.DoesNotExist
             corpus_action.analyzer = analyzer
@@ -1735,7 +1712,6 @@ def _mutate_UpdateCorpusAction(
                 AgentConfiguration,
                 agent_config_pk,
                 user,
-                request=info.context,
             )
             if agent_config is None:
                 raise AgentConfiguration.DoesNotExist
@@ -1910,11 +1886,9 @@ def m_delete_corpus_action(
 ) -> DeleteCorpusAction | None:
     require_authenticated(info)
     user = info.context.user
-    action = BaseService.get_or_none(
-        CorpusAction, from_global_id(id)[1], user, request=info.context
-    )
+    action = BaseService.get_or_none(CorpusAction, from_global_id(id)[1], user)
     if action is None or BaseService.require_permission(
-        action, user, PermissionTypes.DELETE, request=info.context
+        action, user, PermissionTypes.DELETE
     ):
         return DeleteCorpusAction(ok=False, message="Corpus action not found.")
     kwargs = strip_unset({"id": id})
@@ -1956,13 +1930,11 @@ def _mutate_RunCorpusAction(
         _, action_pk = from_global_id(corpus_action_id)
         _, doc_pk = from_global_id(document_id)
 
-        action = BaseService.get_or_none(
-            CorpusAction, action_pk, user, request=info.context
-        )
+        action = BaseService.get_or_none(CorpusAction, action_pk, user)
         if (
             action is None
             or action.disabled
-            or not action_access.can_start(user, action, request=info.context)
+            or not action_access.can_start(user, action)
         ):
             return payload_cls(ok=False, message="Corpus action not found.")
 
@@ -1974,7 +1946,7 @@ def _mutate_RunCorpusAction(
             )
 
         # Validate document exists and belongs to the action's corpus
-        document = BaseService.get_or_none(Document, doc_pk, user, request=info.context)
+        document = BaseService.get_or_none(Document, doc_pk, user)
         if (
             document is None
             or not active_paths(action.corpus_id).filter(document=document).exists()
@@ -2070,7 +2042,6 @@ def _mutate_StartCorpusActionBatchRun(payload_cls, root, info, corpus_action_id:
         result = CorpusActionService.batch_run_on_corpus(
             user=user,
             action_id=action_id,
-            request=info.context,
         )
         if not result.ok or result.value is None:
             return payload_cls(ok=False, message=result.error)
@@ -2142,7 +2113,7 @@ def _mutate_AddTemplateToCorpus(
         # collapses missing / hidden / no-CRUD into the same response.
         corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.CRUD, request=info.context
+            corpus, user, PermissionTypes.CRUD
         ):
             return payload_cls(
                 ok=False,
@@ -2159,9 +2130,7 @@ def _mutate_AddTemplateToCorpus(
         # install paths cannot drift.
         from opencontractserver.corpuses.services import CorpusActionService
 
-        action, created = CorpusActionService.install_template(
-            user, corpus, template, request=info.context
-        )
+        action, created = CorpusActionService.install_template(user, corpus, template)
         if not created:
             return payload_cls(
                 ok=False,
@@ -2227,9 +2196,7 @@ def _mutate_SetupCorpusIntelligence(payload_cls, root, info, corpus_id: str):
         except Exception:
             return payload_cls(ok=False, message=failure_msg, summary=None)
 
-        result = CorpusIntelligenceSetupService.setup(
-            info.context.user, corpus_pk, request=info.context
-        )
+        result = CorpusIntelligenceSetupService.setup(info.context.user, corpus_pk)
         if not result.ok:
             return payload_cls(ok=False, message=result.error, summary=None)
         return payload_cls(
@@ -2282,7 +2249,7 @@ def _mutate_ToggleCorpusMemory(payload_cls, root, info, corpus_id, enabled):
 
         corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.CRUD, request=info.context
+            corpus, user, PermissionTypes.CRUD
         ):
             return payload_cls(ok=False, message=not_found_msg, corpus=None)
 
@@ -2368,7 +2335,6 @@ def _mutate_CreateArtifact(
             subtitle=subtitle or "",
             byline=byline or "",
             config=config or {},
-            request=info.context,
         )
         if artifact is None:
             return payload_cls(ok=False, message=fail, artifact=None)
@@ -2450,7 +2416,6 @@ def _mutate_UpdateArtifact(
             subtitle=subtitle,
             byline=byline,
             config=config,
-            request=info.context,
         )
         if artifact is None:
             return payload_cls(
@@ -2531,9 +2496,7 @@ def _mutate_SetArtifactImage(payload_cls, root, info, slug, base64_png):
         # for image handling, per its docstring) so any future caller — not
         # just this mutation — is protected.
         try:
-            artifact = ArtifactService.set_image(
-                info.context.user, slug, data, request=info.context
-            )
+            artifact = ArtifactService.set_image(info.context.user, slug, data)
         except ValueError as exc:
             return payload_cls(ok=False, message=str(exc), image_url=None)
         if artifact is None:

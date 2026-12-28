@@ -9,10 +9,10 @@ per-instance memoization that lives inside
 This module follows a self-contained request-optimizer idiom:
 
 - A small class with explicit ``invalidate`` / ``invalidate_caches`` methods.
-- A ``get_request_optimizer(request)`` helper that lazy-attaches the
-  optimizer to the request once, keyed by an attribute name shared with
+- A ``get_request_optimizer()`` helper that lazy-attaches the
+  optimizer to the current request once, keyed by an attribute name shared with
   :mod:`opencontractserver.constants.permissioning`.
-- ``None``-tolerant: outside the HTTP request lifecycle (Celery tasks,
+- Outside the HTTP request lifecycle (Celery tasks,
   management commands) callers get a one-shot optimizer that goes away
   with the local scope.
 
@@ -29,6 +29,7 @@ from django.db.models import Model
 
 from opencontractserver.constants.permissioning import REQUEST_OPTIMIZER_ATTR
 from opencontractserver.shared.grant_cache import PermissionGrantCache, grant_revision
+from opencontractserver.shared.request_memo import current_scope
 
 
 class PermissionQueryOptimizer:
@@ -183,23 +184,19 @@ class PermissionQueryOptimizer:
         self._cache.clear()
 
 
-def get_request_optimizer(request: Any) -> PermissionQueryOptimizer:
-    """Return the ``PermissionQueryOptimizer`` attached to ``request``,
-    lazy-creating one on first call.
+def get_request_optimizer() -> PermissionQueryOptimizer:
+    """Return the ``PermissionQueryOptimizer`` of the request being answered, or of
+    the decision being made (``request_memo.current_scope``), creating it on first use.
 
-    ``request=None`` is supported for callers outside the HTTP lifecycle
-    (Celery tasks, management commands, signal handlers): the function
-    returns a fresh optimizer that the caller can use locally — it goes
-    out of scope with the caller. This keeps the optimizer call shape
-    uniform across HTTP and non-HTTP code paths without forcing every
-    call site to branch on ``request is None``.
+    Without either (Celery tasks, management commands, signal handlers) the
+    function returns a fresh optimizer that goes out of scope with the caller.
     """
-
-    if request is None:
+    scope = current_scope()
+    if scope is None:
         return PermissionQueryOptimizer()
 
-    optimizer = getattr(request, REQUEST_OPTIMIZER_ATTR, None)
+    optimizer = getattr(scope, REQUEST_OPTIMIZER_ATTR, None)
     if optimizer is None:
         optimizer = PermissionQueryOptimizer()
-        setattr(request, REQUEST_OPTIMIZER_ATTR, optimizer)
+        setattr(scope, REQUEST_OPTIMIZER_ATTR, optimizer)
     return optimizer

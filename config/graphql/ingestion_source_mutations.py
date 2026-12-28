@@ -160,7 +160,7 @@ def _mutate_CreateIngestionSourceMutation(
             )
 
         set_permissions_for_obj_to_user(
-            user, source, [PermissionTypes.CRUD], is_new=True, request=info.context
+            user, source, [PermissionTypes.CRUD], is_new=True
         )
 
         return payload_cls(

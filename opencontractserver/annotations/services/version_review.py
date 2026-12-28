@@ -248,7 +248,7 @@ class AnnotationVersionReviewService(BaseService):
         ).count()
 
     @classmethod
-    def state_for_annotation(cls, user, annotation, *, request=None):
+    def state_for_annotation(cls, user, annotation):
         """Review state as seen from the annotation's own version.
 
         An annotation's forward decision (what happened to it on the next
@@ -259,7 +259,7 @@ class AnnotationVersionReviewService(BaseService):
         if not annotation.document_id or not annotation.corpus_id:
             return None
         key = (user.pk, annotation.document_id, annotation.corpus_id)
-        cache = request_memo(request, "review states of annotations")
+        cache = request_memo("review states of annotations")
         if key not in cache:
             human = cls._human_visible(user).filter(
                 document_id=annotation.document_id, corpus_id=annotation.corpus_id

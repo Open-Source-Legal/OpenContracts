@@ -240,9 +240,7 @@ class CorpusDataStoryService(BaseService):
     """Assemble the per-document profile rows for one corpus's data story."""
 
     @classmethod
-    def build(
-        cls, user: Any, corpus_pk: int, *, request: Any = None
-    ) -> DataStory | None:
+    def build(cls, user: Any, corpus_pk: int) -> DataStory | None:
         """Request-memoized entry point.
 
         The corpus home fetches ``corpusDataStory`` and
@@ -251,16 +249,14 @@ class CorpusDataStoryService(BaseService):
         The full datacell aggregation is expensive, so memoize it on the request
         keyed by ``(corpus, user)`` to run it once per request.
         """
-        cache = request_memo(request, "data stories")
+        cache = request_memo("data stories")
         key = (corpus_pk, getattr(user, "id", None))
         if key not in cache:
-            cache[key] = cls._build_uncached(user, corpus_pk, request=request)
+            cache[key] = cls._build_uncached(user, corpus_pk)
         return cache[key]
 
     @classmethod
-    def _build_uncached(
-        cls, user: Any, corpus_pk: int, *, request: Any = None
-    ) -> DataStory | None:
+    def _build_uncached(cls, user: Any, corpus_pk: int) -> DataStory | None:
         # READ gate: the corpus must be visible to the caller (a public corpus is
         # visible to anonymous users). Returns None — the resolver maps that to a
         # null field and the embed self-hides.

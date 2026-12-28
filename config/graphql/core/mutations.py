@@ -48,7 +48,7 @@ class ForgetAccess(FieldExtension):
                 write.is_refused = getattr(result, "ok", True) is False
             return result
         finally:
-            forget_memos(info.context)
+            forget_memos()
 
 
 def format_validation_error(ve: serializers.ValidationError) -> str:
@@ -153,7 +153,6 @@ def _drf_mutation_body(
                             related_model,
                             kwargs[pk_field],
                             info.context.user,
-                            request=info.context,
                         )
                         is None
                     ):
@@ -163,9 +162,7 @@ def _drf_mutation_body(
 
         if is_update:
             lookup_pk = from_global_id(kwargs[lookup_field])[1]
-            obj = BaseService.get_or_none(
-                model, lookup_pk, info.context.user, request=info.context
-            )
+            obj = BaseService.get_or_none(model, lookup_pk, info.context.user)
             if obj is None:
                 raise model.DoesNotExist(  # type: ignore[attr-defined]
                     f"{model.__name__} matching query does not exist."
@@ -187,7 +184,6 @@ def _drf_mutation_body(
                 obj,
                 info.context.user,
                 PermissionTypes.UPDATE,
-                request=info.context,
                 error_message="You do not have permission to modify this object",
             )
             if permission_error:
@@ -212,7 +208,6 @@ def _drf_mutation_body(
                 obj,
                 [PermissionTypes.CRUD],
                 is_new=True,
-                request=info.context,
             )
 
             ok = True
@@ -277,7 +272,7 @@ def _drf_deletion_body(
             f"'{lookup_field}' is required to identify the object to delete."
         )
     pk = from_global_id(lookup_value)[1]
-    obj = BaseService.get_or_none(model, pk, info.context.user, request=info.context)
+    obj = BaseService.get_or_none(model, pk, info.context.user)
     if obj is None:
         raise model.DoesNotExist(  # type: ignore[attr-defined]
             f"{model.__name__} matching query does not exist."
@@ -292,7 +287,6 @@ def _drf_deletion_body(
         obj,
         info.context.user,
         PermissionTypes.DELETE,
-        request=info.context,
         error_message=(
             "You do not have sufficient permissions to delete requested object"
         ),

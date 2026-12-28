@@ -253,9 +253,7 @@ def _mutate_VoteMessageMutation(payload_cls, root, info, message_id, vote_type):
 
             # IDOR-safe fetch via the service layer.
             message_pk = from_global_id(message_id)[1]
-            chat_message = BaseService.get_or_none(
-                ChatMessage, message_pk, user, request=info.context
-            )
+            chat_message = BaseService.get_or_none(ChatMessage, message_pk, user)
             if chat_message is None:
                 return VoteMessageMutation(
                     ok=False, message="Message not found", obj=None
@@ -291,7 +289,6 @@ def _mutate_VoteMessageMutation(payload_cls, root, info, message_id, vote_type):
                     existing_vote,
                     [PermissionTypes.CRUD],
                     is_new=True,
-                    request=info.context,
                 )
                 message_text = f"Vote ({vote_type_lower}) added successfully"
 
@@ -345,9 +342,7 @@ def _mutate_RemoveVoteMutation(payload_cls, root, info, message_id):
 
             # IDOR-safe fetch via the service layer.
             message_pk = from_global_id(message_id)[1]
-            chat_message = BaseService.get_or_none(
-                ChatMessage, message_pk, user, request=info.context
-            )
+            chat_message = BaseService.get_or_none(ChatMessage, message_pk, user)
             if chat_message is None:
                 return RemoveVoteMutation(
                     ok=False, message="Message not found", obj=None
@@ -419,9 +414,7 @@ def _mutate_VoteConversationMutation(
 
             # IDOR-safe fetch via the service layer.
             conversation_pk = from_global_id(conversation_id)[1]
-            conversation = BaseService.get_or_none(
-                Conversation, conversation_pk, user, request=info.context
-            )
+            conversation = BaseService.get_or_none(Conversation, conversation_pk, user)
             if conversation is None:
                 return VoteConversationMutation(
                     ok=False,
@@ -461,7 +454,6 @@ def _mutate_VoteConversationMutation(
                     existing_vote,
                     [PermissionTypes.CRUD],
                     is_new=True,
-                    request=info.context,
                 )
                 message_text = f"Vote ({vote_type_lower}) added successfully"
 
@@ -518,9 +510,7 @@ def _mutate_RemoveConversationVoteMutation(payload_cls, root, info, conversation
 
             # IDOR-safe fetch via the service layer.
             conversation_pk = from_global_id(conversation_id)[1]
-            conversation = BaseService.get_or_none(
-                Conversation, conversation_pk, user, request=info.context
-            )
+            conversation = BaseService.get_or_none(Conversation, conversation_pk, user)
             if conversation is None:
                 return RemoveConversationVoteMutation(
                     ok=False,
@@ -601,7 +591,6 @@ def _mutate_VoteCorpusMutation(payload_cls, root, info, corpus_id, vote_type):
             vote_type,
             session_key=session_key,
             ip_address=_client_ip(info),
-            request=info.context,
         )
         if not result.ok:
             return VoteCorpusMutation(ok=False, message=result.error, obj=None)
@@ -619,9 +608,7 @@ def _mutate_VoteCorpusMutation(payload_cls, root, info, corpus_id, vote_type):
         # the post-signal denormalized counts (signal runs in the same
         # transaction as the vote insert/update). Routing through the
         # service keeps us inside the CLAUDE.md rule 7 contract.
-        corpus = BaseService.get_or_none(
-            Corpus, result.value.corpus_id, user, request=info.context
-        )
+        corpus = BaseService.get_or_none(Corpus, result.value.corpus_id, user)
         return VoteCorpusMutation(ok=True, message="Vote recorded", obj=corpus)
 
     return mutate(root, info, corpus_id, vote_type)
@@ -683,7 +670,6 @@ def _mutate_RemoveCorpusVoteMutation(payload_cls, root, info, corpus_id):
             user,
             corpus_pk,
             session_key=session_key,
-            request=info.context,
         )
         if not result.ok:
             return RemoveCorpusVoteMutation(ok=False, message=result.error, obj=None)
@@ -692,7 +678,7 @@ def _mutate_RemoveCorpusVoteMutation(payload_cls, root, info, corpus_id):
         # hand-roll an ORM call here. The service already gated READ, so
         # ``get_or_none`` returns ``None`` only in pathological cases where
         # something else revoked access between the two calls.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, request=info.context)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         message = "Vote removed" if result.value else "No vote to remove"
         return RemoveCorpusVoteMutation(ok=True, message=message, obj=corpus)
 

@@ -23,7 +23,7 @@ centralization roadmap — see
 docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Optional, Union
 
 from django.contrib.auth.models import AnonymousUser
 from django.db.models import QuerySet
@@ -43,15 +43,7 @@ RequestingUser = Optional[Union["User", AnonymousUser]]
 
 
 class UserService(BaseService):
-    """Permission-aware user queries with profile privacy filtering.
-
-    All public methods accept an optional ``request`` kwarg for service-layer
-    API consistency (the standard ``BaseService`` convention). User visibility
-    is computed entirely from ``Q``-object filtering rather than per-object
-    ``user_can`` calls, so ``request`` is not currently forwarded — it is
-    threaded in once a request-aware path exists, mirroring
-    ``BaseService.filter_visible``.
-    """
+    """Permission-aware user queries with profile privacy filtering."""
 
     @classmethod
     def get_visible_users(
@@ -59,8 +51,6 @@ class UserService(BaseService):
         requesting_user: RequestingUser,
         corpus_id: Optional[int] = None,
         include_self: bool = True,
-        *,
-        request: Optional[Any] = None,
     ) -> QuerySet:
         """
         Get users visible to requesting_user.
@@ -69,7 +59,6 @@ class UserService(BaseService):
             requesting_user: The user making the request
             corpus_id: Optional corpus to scope visibility (users with shared access)
             include_self: Whether to include the requesting user (default True)
-            request: Accepted for service-layer API consistency (see class docstring).
 
         Returns:
             QuerySet of User objects visible to the requesting user
@@ -98,8 +87,6 @@ class UserService(BaseService):
         cls,
         requesting_user: RequestingUser,
         target_user_id: int,
-        *,
-        request: Optional[Any] = None,
     ) -> bool:
         """
         Check if requesting_user can see target_user.
@@ -107,17 +94,16 @@ class UserService(BaseService):
         Args:
             requesting_user: The user making the request
             target_user_id: The ID of the user to check visibility for
-            request: Accepted for service-layer API consistency (see class docstring).
 
         Returns:
             True if target_user is visible to requesting_user, False otherwise
         """
         # Users are named on almost every row, so one request asks this often.
-        answers = request_memo(request, "visible users")
+        answers = request_memo("visible users")
         key = (getattr(requesting_user, "pk", None), target_user_id)
         if key not in answers:
             answers[key] = (
-                cls.get_visible_users(requesting_user, request=request)
+                cls.get_visible_users(requesting_user)
                 .filter(id=target_user_id)
                 .exists()
             )

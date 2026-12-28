@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
@@ -51,8 +51,6 @@ class DocumentLifecycleService(BaseService):
         cls,
         user: User,
         corpus_id: int,
-        *,
-        request: Any = None,
     ) -> QuerySet[DocumentPath]:
         """
         Get soft-deleted documents for "trash" view.
@@ -83,8 +81,6 @@ class DocumentLifecycleService(BaseService):
         user: User,
         document: Document,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Soft-delete document (move to trash).
@@ -104,7 +100,7 @@ class DocumentLifecycleService(BaseService):
             Requires corpus DELETE permission
         """
         # Permission check
-        if not access.can_delete_contents(user, corpus, request=request):
+        if not access.can_delete_contents(user, corpus):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -128,8 +124,6 @@ class DocumentLifecycleService(BaseService):
         cls,
         user: User,
         document_path: DocumentPath,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Restore soft-deleted document.
@@ -151,10 +145,8 @@ class DocumentLifecycleService(BaseService):
 
         # Permission check
         if not (
-            access.can_change_contents(user, document_path.corpus, request=request)
-            and cls.user_has(
-                document_path.document, user, PermissionTypes.READ, request=request
-            )
+            access.can_change_contents(user, document_path.corpus)
+            and cls.user_has(document_path.document, user, PermissionTypes.READ)
         ):
             return (
                 False,
@@ -236,8 +228,6 @@ class DocumentLifecycleService(BaseService):
         user: User,
         document: Document,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Permanently delete a soft-deleted document from corpus.
@@ -263,7 +253,7 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.versioning import permanently_delete_document
 
         # Permission check - same as soft delete
-        if not access.can_delete_contents(user, corpus, request=request):
+        if not access.can_delete_contents(user, corpus):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -281,8 +271,6 @@ class DocumentLifecycleService(BaseService):
         cls,
         user: User,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> tuple[int, str]:
         """
         Permanently delete the documents that ``get_deleted_documents`` lists.
@@ -306,7 +294,7 @@ class DocumentLifecycleService(BaseService):
         )
 
         # Permission check
-        if not access.can_delete_contents(user, corpus, request=request):
+        if not access.can_delete_contents(user, corpus):
             return (
                 0,
                 "Permission denied: You do not have delete access to this corpus",
@@ -315,7 +303,7 @@ class DocumentLifecycleService(BaseService):
         # Delegate to versioning module
         deleted_count, errors = permanently_delete_all_in_trash(corpus, user)
 
-        listed = cls.get_deleted_documents(user, corpus.pk, request=request)
+        listed = cls.get_deleted_documents(user, corpus.pk)
         unreadable = (
             DocumentPath.objects.filter(corpus=corpus, is_current=True, is_deleted=True)
             .exclude(pk__in=listed.values("pk"))
@@ -343,8 +331,6 @@ class DocumentLifecycleService(BaseService):
         cls,
         user: User,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> tuple[int, str]:
         """
         Move EVERY document in a corpus to Trash and remove ALL of its folders.
@@ -376,7 +362,7 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.models import DocumentPath
 
         # Permission check
-        if not access.can_delete_contents(user, corpus, request=request):
+        if not access.can_delete_contents(user, corpus):
             return (
                 0,
                 "Permission denied: You do not have delete access to this corpus",

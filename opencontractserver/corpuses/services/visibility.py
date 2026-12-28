@@ -38,7 +38,7 @@ class CorpusVisibilityService(BaseService):
     )
 
     @classmethod
-    def publish_error(cls, user: Any, corpus: Corpus, *, request: Any = None) -> str:
+    def publish_error(cls, user: Any, corpus: Corpus) -> str:
         """Return ``""`` when ``user`` may make a document in ``corpus`` public.
 
         Publishing one document takes the right that publishing the corpus
@@ -50,7 +50,6 @@ class CorpusVisibilityService(BaseService):
             corpus,
             user,
             PermissionTypes.PERMISSION,
-            request=request,
             error_message=cls.PUBLISH_DENIED,
         )
 
@@ -60,8 +59,6 @@ class CorpusVisibilityService(BaseService):
         user: Any,
         corpus: Corpus,
         label_set: LabelSet | None,
-        *,
-        request: Any = None,
     ) -> str:
         """Return ``""`` when ``user`` may have ``corpus`` show ``label_set``.
 
@@ -70,7 +67,7 @@ class CorpusVisibilityService(BaseService):
         corpus shows already is no question any more.
         """
         shown = corpus.label_set if corpus.is_public else None
-        if label_set == shown or can_show(user, corpus, label_set, request=request):
+        if label_set == shown or can_show(user, corpus, label_set):
             return ""
         return cls.PRIVATE_LABELS
 

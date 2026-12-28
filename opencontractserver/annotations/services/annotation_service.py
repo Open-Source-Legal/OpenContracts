@@ -65,7 +65,6 @@ class AnnotationService(BaseService):
         extract_id: Optional[int] = None,
         structural: Optional[bool] = None,  # Filter for structural annotations
         check_current_version: bool = True,  # NEW: Check if document is current and has active path
-        context=None,
     ) -> QuerySet:
         """
         Get annotations with permission filtering and optimized queries.
@@ -75,8 +74,7 @@ class AnnotationService(BaseService):
         1. Direct document annotations (document FK) - corpus-specific annotations
         2. Structural annotations via document's structural_annotation_set (structural_set FK) - shared annotations
 
-        ``context`` is the GraphQL request context. When provided, the
-        permission check, the parent ``Document`` fetch, and the
+        The permission check, the parent ``Document`` fetch, and the
         ``Corpus`` fetch are cached for the lifetime of the request, so
         sibling resolvers (``allAnnotations`` / ``allRelationships`` /
         ``docAnnotations``) don't repeat the work for the same
@@ -84,10 +82,8 @@ class AnnotationService(BaseService):
         """
         from opencontractserver.annotations.models import Annotation
 
-        # Compute effective permissions once (cached on context if available)
-        rights = cls._compute_effective_permissions(
-            user, document_id, corpus_id, context=context
-        )
+        # Computed once per request.
+        rights = cls._compute_effective_permissions(user, document_id, corpus_id)
         # No read permission = no annotations
         if not rights.read:
             return Annotation.objects.none()
@@ -106,13 +102,12 @@ class AnnotationService(BaseService):
                 # Document is deleted, superseded, or never lived in this corpus
                 return Annotation.objects.none()
 
-        # Fetch the document (request-cached if ``context`` is provided so we
-        # don't re-fetch the row that ``_compute_effective_permissions`` and
+        # Fetch the document (request-cached so we don't re-fetch the row that ``_compute_effective_permissions`` and
         # parent resolvers have already loaded). The cached fetcher
         # ``_get_document_for_request`` uses ``select_related(
         # "structural_annotation_set")`` so the structural-set branch below
         # never triggers a follow-up round-trip on FK dereference.
-        document = cls._get_document_for_request(document_id, context)
+        document = cls._get_document_for_request(document_id)
         if document is None:
             return Annotation.objects.none()
 
@@ -310,7 +305,6 @@ class AnnotationService(BaseService):
         user,
         structural: Optional[bool] = None,
         analysis_isnull: Optional[bool] = None,
-        context: Optional[Any] = None,
     ) -> QuerySet:
         """
         Get annotations for a corpus with proper permission filtering.
@@ -332,8 +326,6 @@ class AnnotationService(BaseService):
             user: The requesting user
             structural: Optional filter for structural annotations (True/False/None)
             analysis_isnull: Optional filter for analysis field (True=manual only)
-            context: Optional GraphQL context (``info.context``) threaded into
-                ``user_can`` so Tier-2 request-scoped permission caching applies.
 
         Returns:
             QuerySet of annotations with permission filtering applied
@@ -454,7 +446,6 @@ class AnnotationService(BaseService):
         document_id: Optional[int] = None,
         limit: int = ANNOTATION_TEXT_SEARCH_DEFAULT_LIMIT,
         exclude_label_texts: Optional[Iterable[str]] = None,
-        context: Optional[Any] = None,
     ) -> QuerySet:
         """Find corpus annotations whose text contains ``phrase``, tightest first.
 
@@ -512,7 +503,7 @@ class AnnotationService(BaseService):
         if not phrase:
             return Annotation.objects.none()
 
-        qs = cls.get_corpus_annotations(corpus_id, user, context=context).filter(
+        qs = cls.get_corpus_annotations(corpus_id, user).filter(
             raw_text__icontains=phrase
         )
         if document_id is not None:

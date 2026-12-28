@@ -20,7 +20,7 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
@@ -67,8 +67,6 @@ class FolderCRUDService(BaseService):
         user: User,
         corpus_id: int,
         parent_id: int | None = None,
-        *,
-        request: Any = None,
     ) -> QuerySet[CorpusFolder]:
         """
         Get folders visible to user in a corpus.
@@ -90,7 +88,7 @@ class FolderCRUDService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus, CorpusFolder
 
-        if cls.get_or_none(Corpus, corpus_id, user, request=request) is None:
+        if cls.get_or_none(Corpus, corpus_id, user) is None:
             return CorpusFolder.objects.none()
 
         # Build optimized query
@@ -111,8 +109,6 @@ class FolderCRUDService(BaseService):
         cls,
         user: User,
         corpus_id: int,
-        *,
-        request: Any = None,
     ) -> list[CorpusFolder]:
         """
         Visible folders with ``_path``, ``_doc_count`` and
@@ -162,7 +158,7 @@ class FolderCRUDService(BaseService):
 
         from opencontractserver.documents.models import DocumentPath
 
-        folders = list(cls.get_visible_folders(user, corpus_id, request=request))
+        folders = list(cls.get_visible_folders(user, corpus_id))
         if not folders:
             return folders
 
@@ -251,8 +247,6 @@ class FolderCRUDService(BaseService):
         cls,
         user: User,
         folder_id: int,
-        *,
-        request: Any = None,
     ) -> CorpusFolder | None:
         """
         Get single folder by ID with permission check.
@@ -277,7 +271,7 @@ class FolderCRUDService(BaseService):
             return None
 
         # Check corpus permission (folders inherit from corpus)
-        if not access.can_read_contents(user, folder.corpus, request=request):
+        if not access.can_read_contents(user, folder.corpus):
             return None
 
         return folder
@@ -287,8 +281,6 @@ class FolderCRUDService(BaseService):
         cls,
         user: User,
         corpus_id: int,
-        *,
-        request: Any = None,
     ) -> list[dict]:
         """
         Get full folder tree for corpus as nested dictionary structure.
@@ -315,7 +307,7 @@ class FolderCRUDService(BaseService):
 
         from opencontractserver.documents.models import DocumentPath
 
-        folders = list(cls.get_visible_folders(user, corpus_id, request=request))
+        folders = list(cls.get_visible_folders(user, corpus_id))
 
         # Bulk-aggregate direct document counts per folder in a single GROUP BY
         # query instead of one COUNT per folder (was the N+1 flagged for
@@ -387,8 +379,6 @@ class FolderCRUDService(BaseService):
         icon: str | None = None,
         tags: list[str] | None = None,
         is_public: bool = False,
-        *,
-        request: Any = None,
     ) -> tuple[CorpusFolder | None, str]:
         """
         Create a new folder in corpus.
@@ -425,7 +415,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_change_contents(user, corpus):
             return (
                 None,
                 "Permission denied: You do not have write access to this corpus",
@@ -490,8 +480,6 @@ class FolderCRUDService(BaseService):
         color: str | None = None,
         icon: str | None = None,
         tags: list[str] | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Update folder properties.
@@ -515,7 +503,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_contents(user, folder.corpus, request=request):
+        if not access.can_change_contents(user, folder.corpus):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -605,8 +593,6 @@ class FolderCRUDService(BaseService):
         user: User,
         folder: CorpusFolder,
         new_parent: CorpusFolder | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Move folder to new parent.
@@ -628,7 +614,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_contents(user, folder.corpus, request=request):
+        if not access.can_change_contents(user, folder.corpus):
             return (
                 False,
                 "Permission denied: You do not have write access to this corpus",
@@ -717,8 +703,6 @@ class FolderCRUDService(BaseService):
         user: User,
         folder: CorpusFolder,
         move_children_to_parent: bool = True,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Delete a folder, atomically handling its contents per ``move_children_to_parent``.
@@ -761,7 +745,7 @@ class FolderCRUDService(BaseService):
             Requires corpus DELETE permission
         """
         # Permission check
-        if not access.can_delete_contents(user, folder.corpus, request=request):
+        if not access.can_delete_contents(user, folder.corpus):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -924,8 +908,6 @@ class FolderCRUDService(BaseService):
         cls,
         user: User,
         folder: CorpusFolder,
-        *,
-        request: Any = None,
     ) -> str | None:
         """
         Get the full path string for a folder.
@@ -937,7 +919,7 @@ class FolderCRUDService(BaseService):
         Returns:
             Path string like "/Legal/Contracts/2024", None if no access
         """
-        if not access.can_read_contents(user, folder.corpus, request=request):
+        if not access.can_read_contents(user, folder.corpus):
             return None
 
         return "/" + folder.get_path()
@@ -949,8 +931,6 @@ class FolderCRUDService(BaseService):
         corpus: Corpus,
         folder_paths: list[str],
         target_folder: CorpusFolder | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[dict[str, CorpusFolder], int, int, str]:
         """
         Create all folders needed for a bulk import operation.
@@ -994,7 +974,7 @@ class FolderCRUDService(BaseService):
         from opencontractserver.corpuses.models import CorpusFolder
 
         # Permission check
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_change_contents(user, corpus):
             return (
                 {},
                 0,

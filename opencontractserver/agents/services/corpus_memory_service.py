@@ -78,13 +78,13 @@ class CorpusMemoryService(BaseService):
     """Read, edit and audit the memories of a corpus."""
 
     @classmethod
-    def can_edit_shared(cls, user: Any, corpus: Corpus, *, request: Any = None) -> bool:
+    def can_edit_shared(cls, user: Any, corpus: Corpus) -> bool:
         """Whether ``user`` may write what every agent on the corpus reads."""
-        return cls.user_has(corpus, user, PermissionTypes.CRUD, request=request)
+        return cls.user_has(corpus, user, PermissionTypes.CRUD)
 
     @classmethod
     def get_memory(
-        cls, user: Any, corpus_pk: Any, *, personal: bool, request: Any = None
+        cls, user: Any, corpus_pk: Any, *, personal: bool
     ) -> CorpusMemory | None:
         """The corpus's shared memory, or ``user``'s personal memory of it.
 
@@ -96,7 +96,7 @@ class CorpusMemoryService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus
 
-        corpus = cls.get_or_none(Corpus, corpus_pk, user, request=request)
+        corpus = cls.get_or_none(Corpus, corpus_pk, user)
         if corpus is None or (personal and not user.is_authenticated):
             return None
         owner_id = user.pk if personal else None
@@ -104,7 +104,7 @@ class CorpusMemoryService(BaseService):
             corpus=corpus,
             owner_id=owner_id,
             content=memory_text(read_memory(corpus, owner_id, strict=True)),
-            can_edit=personal or cls.can_edit_shared(user, corpus, request=request),
+            can_edit=personal or cls.can_edit_shared(user, corpus),
         )
 
     @classmethod
@@ -116,7 +116,6 @@ class CorpusMemoryService(BaseService):
         personal: bool,
         content: str,
         base_version: str,
-        request: Any = None,
     ) -> ServiceResult[CorpusMemory]:
         """Replace what a memory says. Empty ``content`` clears it.
 
@@ -125,7 +124,7 @@ class CorpusMemoryService(BaseService):
         have not seen. Frontmatter is bookkeeping, not memory: the existing
         block is kept, and one pasted in with the text is dropped.
         """
-        memory = cls.get_memory(user, corpus_pk, personal=personal, request=request)
+        memory = cls.get_memory(user, corpus_pk, personal=personal)
         if memory is None:
             return ServiceResult.failure(NOT_EDITABLE)
         if not memory.can_edit:
@@ -161,12 +160,12 @@ class CorpusMemoryService(BaseService):
 
     @classmethod
     def list_history(
-        cls, user: Any, corpus_pk: Any, *, personal: bool, request: Any = None
+        cls, user: Any, corpus_pk: Any, *, personal: bool
     ) -> list[CorpusMemoryRevision]:
         """The latest changes to a memory ``user`` can edit, newest first."""
         from opencontractserver.agents.models import CorpusMemoryRevision
 
-        memory = cls.get_memory(user, corpus_pk, personal=personal, request=request)
+        memory = cls.get_memory(user, corpus_pk, personal=personal)
         if memory is None or not memory.can_edit:
             return []
         revisions = CorpusMemoryRevision.objects.filter(corpus=memory.corpus)

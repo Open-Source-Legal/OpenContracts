@@ -41,7 +41,7 @@ class CorpusGroupService(BaseService):
     """Corpus-group CRUD and call-time member-corpus resolution."""
 
     @classmethod
-    def list_visible_groups(cls, user: Any, *, request: Any = None) -> QuerySet:
+    def list_visible_groups(cls, user: Any) -> QuerySet:
         """Return corpus groups visible to ``user`` with the standard prefetch shape."""
         from opencontractserver.corpuses.models import CorpusGroup
 
@@ -50,18 +50,14 @@ class CorpusGroupService(BaseService):
         )
 
     @classmethod
-    def get_group_by_id(
-        cls, user: Any, group_pk: Any, *, request: Any = None
-    ) -> CorpusGroup | None:
+    def get_group_by_id(cls, user: Any, group_pk: Any) -> CorpusGroup | None:
         """IDOR-safe single-group lookup by primary key."""
         from opencontractserver.corpuses.models import CorpusGroup
 
-        return cls.get_or_none(CorpusGroup, group_pk, user, request=request)
+        return cls.get_or_none(CorpusGroup, group_pk, user)
 
     @classmethod
-    def get_group_by_ref(
-        cls, user: Any, group_ref: int | str, *, request: Any = None
-    ) -> CorpusGroup | None:
+    def get_group_by_ref(cls, user: Any, group_ref: int | str) -> CorpusGroup | None:
         """IDOR-safe group lookup by primary key or slug.
 
         Accepts an int / all-digit string (matched against pk OR slug, pk
@@ -84,7 +80,7 @@ class CorpusGroupService(BaseService):
 
     @classmethod
     def get_group_corpora_visible_to_user(
-        cls, user: Any, group: CorpusGroup, *, request: Any = None
+        cls, user: Any, group: CorpusGroup
     ) -> QuerySet[Corpus]:
         """Resolve the group's corpora the user can READ, at call time.
 
@@ -104,7 +100,7 @@ class CorpusGroupService(BaseService):
 
     @classmethod
     def _resolve_member_corpora(
-        cls, user: Any, corpus_pks: list[Any], *, request: Any = None
+        cls, user: Any, corpus_pks: list[Any]
     ) -> ServiceResult[list[Corpus]]:
         """Resolve ``corpus_pks`` to corpora the user can READ.
 
@@ -142,14 +138,12 @@ class CorpusGroupService(BaseService):
 
     @classmethod
     def _resolve_default_agent(
-        cls, user: Any, default_agent_pk: Any, *, request: Any = None
+        cls, user: Any, default_agent_pk: Any
     ) -> ServiceResult[Any]:
         """Resolve a default-agent pk to an agent visible to ``user``."""
         from opencontractserver.agents.models import AgentConfiguration
 
-        agent = cls.get_or_none(
-            AgentConfiguration, default_agent_pk, user, request=request
-        )
+        agent = cls.get_or_none(AgentConfiguration, default_agent_pk, user)
         if agent is None:
             return ServiceResult.failure("Agent configuration not found")
         return ServiceResult.success(agent)
@@ -165,7 +159,6 @@ class CorpusGroupService(BaseService):
         corpus_pks: list[Any] | None = None,
         default_agent_pk: Any = None,
         is_public: bool = False,
-        request: Any = None,
     ) -> ServiceResult[CorpusGroup]:
         """Create a corpus group owned by ``user``.
 
@@ -182,17 +175,13 @@ class CorpusGroupService(BaseService):
         if not title or not title.strip():
             return ServiceResult.failure("Title is required.")
 
-        corpora_result = cls._resolve_member_corpora(
-            user, corpus_pks or [], request=request
-        )
+        corpora_result = cls._resolve_member_corpora(user, corpus_pks or [])
         if not corpora_result.ok:
             return ServiceResult.failure(corpora_result.error)
 
         default_agent = None
         if default_agent_pk is not None:
-            agent_result = cls._resolve_default_agent(
-                user, default_agent_pk, request=request
-            )
+            agent_result = cls._resolve_default_agent(user, default_agent_pk)
             if not agent_result.ok:
                 return agent_result
             default_agent = agent_result.value
@@ -226,7 +215,7 @@ class CorpusGroupService(BaseService):
                 group.corpora.set(corpora_result.value)
 
             set_permissions_for_obj_to_user(
-                user, group, [PermissionTypes.CRUD], is_new=True, request=request
+                user, group, [PermissionTypes.CRUD], is_new=True
             )
         cls.log_action("Created", group, user)
         return ServiceResult.success(group)
@@ -244,7 +233,6 @@ class CorpusGroupService(BaseService):
         default_agent_pk: Any = None,
         clear_default_agent: bool = False,
         is_public: bool | None = None,
-        request: Any = None,
     ) -> ServiceResult[CorpusGroup]:
         """Update a corpus group after CRUD-permission verification.
 
@@ -261,7 +249,6 @@ class CorpusGroupService(BaseService):
             group,
             user,
             PermissionTypes.CRUD,
-            request=request,
             error_message=GROUP_NOT_FOUND_MESSAGE,
         )
         if error:
@@ -269,18 +256,14 @@ class CorpusGroupService(BaseService):
 
         corpora_result: ServiceResult[list[Corpus]] | None = None
         if corpus_pks is not None:
-            corpora_result = cls._resolve_member_corpora(
-                user, corpus_pks, request=request
-            )
+            corpora_result = cls._resolve_member_corpora(user, corpus_pks)
             if not corpora_result.ok:
                 return ServiceResult.failure(corpora_result.error)
 
         if clear_default_agent:
             group.default_agent = None
         elif default_agent_pk is not None:
-            agent_result = cls._resolve_default_agent(
-                user, default_agent_pk, request=request
-            )
+            agent_result = cls._resolve_default_agent(user, default_agent_pk)
             if not agent_result.ok:
                 return agent_result
             group.default_agent = agent_result.value
@@ -328,9 +311,9 @@ class CorpusGroupService(BaseService):
                 # may add or remove only what you can see. Removing a visible
                 # member therefore still works normally.
                 visible_member_pks = list(
-                    cls.get_group_corpora_visible_to_user(
-                        user, group, request=request
-                    ).values_list("pk", flat=True)
+                    cls.get_group_corpora_visible_to_user(user, group).values_list(
+                        "pk", flat=True
+                    )
                 )
                 # Exactly the members the caller cannot see, hence must not be
                 # able to destroy. Disjoint from the submitted set by
@@ -341,15 +324,12 @@ class CorpusGroupService(BaseService):
         return ServiceResult.success(group)
 
     @classmethod
-    def delete_group(
-        cls, user: Any, group: CorpusGroup, *, request: Any = None
-    ) -> ServiceResult[None]:
+    def delete_group(cls, user: Any, group: CorpusGroup) -> ServiceResult[None]:
         """Delete a corpus group after CRUD-permission verification."""
         error = cls.require_permission(
             group,
             user,
             PermissionTypes.CRUD,
-            request=request,
             error_message=GROUP_NOT_FOUND_MESSAGE,
         )
         if error:

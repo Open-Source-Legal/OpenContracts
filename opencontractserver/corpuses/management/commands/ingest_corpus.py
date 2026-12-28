@@ -280,7 +280,7 @@ class Command(BaseCommand):
         )
 
         self.stdout.write("Running one-click intelligence setup…")
-        result = CorpusIntelligenceSetupService.setup(owner, corpus_pk, request=None)
+        result = CorpusIntelligenceSetupService.setup(owner, corpus_pk)
         if not result.ok:
             self.stdout.write(self.style.ERROR(f"  setup failed: {result.error}"))
             return

@@ -241,7 +241,8 @@ Each of these files in `opencontractserver/tests/architecture/` explains its rul
   `opencontractserver/shared/QuerySets.py::is_live`.
 - `test_permission_docs.py`: links and code pointers in the permission docs lead somewhere.
 - `test_request_memos.py`: what access checks remember for a request is kept in
-  `opencontractserver/shared/request_memo.py`, and every GraphQL mutation forgets it.
+  `opencontractserver/shared/request_memo.py`, which finds the request by itself, so no
+  service takes one. Every GraphQL mutation forgets it.
 
 ### No table has the same index twice (tests only)
 

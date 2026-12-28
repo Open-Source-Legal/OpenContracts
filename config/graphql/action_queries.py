@@ -205,7 +205,6 @@ def _resolve_Query_agent_action_results(root, info, **kwargs):
         corpus_action_id=corpus_action_pk,
         document_id=document_pk,
         status=status,
-        request=info.context,
     )
 
 
@@ -500,7 +499,6 @@ def _resolve_Query_document_corpus_actions(root, info, document_id, corpus_id=No
         user=user,
         document_id=int(document_pk),
         corpus_id=int(corpus_pk) if corpus_pk else None,
-        request=info.context,
     )
 
     return DocumentCorpusActionsType(

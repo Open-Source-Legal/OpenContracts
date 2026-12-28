@@ -39,7 +39,7 @@ def unscreened_labels(user, source):
     return source.annotation_labels.filter(fence(AnnotationLabel, user))
 
 
-def offered_labels(user, corpus, *, request=None):
+def offered_labels(user, corpus):
     """The labels of the set of ``corpus`` that ``user`` may pick, or take along.
 
     Annotators and readers of the set can use its vocabulary. Other readers of the
@@ -50,9 +50,9 @@ def offered_labels(user, corpus, *, request=None):
     labels = AnnotationLabel.objects.filter(
         supplied_by_label_set(user, corpus.label_set_id)
     )
-    if corpus.user_can(
-        user, PermissionTypes.CREATE, request=request
-    ) or corpus.label_set.user_can(user, PermissionTypes.READ, request=request):
+    if corpus.user_can(user, PermissionTypes.CREATE) or corpus.label_set.user_can(
+        user, PermissionTypes.READ
+    ):
         return labels
     return labels.filter(pk__in=AnnotationLabel.objects.visible_to_user(user))
 
@@ -117,7 +117,7 @@ def can_access_label_set(user, label_set, action, **options):
         action in FOLLOWS_CORPUS
         and label_set.corpus is not None
         and label_set.corpus.label_set_id == label_set.pk
-        and not walled(user, label_set, action, request=options.get("request"))
+        and not walled(user, label_set, action)
         and label_set.corpus.user_can(user, action, **options)
     )
 
@@ -151,7 +151,7 @@ def rights_on_labels(user, labels):
     }
 
 
-def can_show(user, corpus, label_set, *, request=None):
+def can_show(user, corpus, label_set):
     """Whether ``user`` may let a public ``corpus`` show this label set to everyone.
 
     That is a decision about the set, so READ is not enough. A set that was made
@@ -164,7 +164,7 @@ def can_show(user, corpus, label_set, *, request=None):
         label_set is None
         or label_set.is_public
         or label_set.corpus_id == corpus.pk
-        or can_access(user, label_set, PermissionTypes.UPDATE, request=request)
+        or can_access(user, label_set, PermissionTypes.UPDATE)
     )
 
 

@@ -45,8 +45,8 @@ from opencontractserver.shared.services.base import BaseService
 ```
 
 Checks share what they look up with the HTTP request being answered, without being
-told. `request=` on `get_or_none`, `require_permission` and `user_has` names it for code
-that runs without the middleware, such as a schema test. It never changes the answer.
+told. Nobody hands a request to a service. A test that runs without the middleware and
+wants the same uses `with request_memo.answering(request):`.
 
 ### Recipe 1 — `visible_to_user`
 
@@ -60,7 +60,7 @@ BaseService.filter_visible(Model, user)
 
 # ✅ IDOR-safe single-object fetch — returns None instead of raising;
 #    collapses not-found and permission-denied into one branch
-obj = BaseService.get_or_none(Model, pk, user, request=info.context)
+obj = BaseService.get_or_none(Model, pk, user)
 if obj is None:
     return MyMutation(ok=False, message="Not found")
 ```
@@ -80,9 +80,7 @@ if not obj.user_can(user, PermissionTypes.UPDATE):
     return MyMutation(ok=False, message="Denied")
 
 # ✅ Fail-fast gate — returns "" on grant, error string on denial
-error = BaseService.require_permission(
-    obj, user, PermissionTypes.UPDATE, request=info.context
-)
+error = BaseService.require_permission(obj, user, PermissionTypes.UPDATE)
 if error:
     return MyMutation(ok=False, message=error)
 ```
@@ -92,9 +90,7 @@ if error:
 can_edit = obj.user_can(user, PermissionTypes.UPDATE)
 
 # ✅ Boolean for UI-state fields (can_edit_summary, can_view_history, etc.)
-can_edit = BaseService.user_has(
-    obj, user, PermissionTypes.UPDATE, request=info.context
-)
+can_edit = BaseService.user_has(obj, user, PermissionTypes.UPDATE)
 ```
 
 `require_permission` is for resolvers that need to abort with an error
@@ -150,10 +146,10 @@ operations that resolvers / tools used to inline against Tier 0:
 | `BaseService.filter_visible_qs(queryset, user, **kwargs)` | Same intent as `filter_visible`, but starts from an **existing queryset or related manager** — chains the queryset's own `visible_to_user` so the visibility predicate stays in the same `WHERE` expression tree as any prior `.filter(...)` clauses (no correlated `pk__in` subquery). Use this in `DjangoObjectType.get_queryset` overrides and reverse-relation field resolvers. Requires a model whose *queryset* carries `visible_to_user` (`PermissionManager`, `PermissionedTreeQuerySet`, per-app QuerySets); models that keep the bare `BaseVisibilityManager` (`UserExport`, `UserImport`, ...) fail closed with `TypeError` — use `filter_visible(Model, user).filter(pk__in=related.values("pk"))` for those (see `config/graphql/user_types.py::_filter_visible_transfers`). | `QuerySet` |
 | `BaseService.filter_retrievable(Model, user, *, corpus_id=None, document_id=None, history=False)` | The `Annotation` or `Relationship` rows a **search** may return. It finds what the caller can already list in that scope: the corpus view inside a corpus, the cross-corpus listing outside one. Start every retrieval from it and only narrow it. See [Retrieval scope](../permissioning/consolidated_permissioning_guide.md#retrieval-scope). | `QuerySet` |
 | `BaseService.retrieval_documents(user, *, corpus_id=None, document_id=None, history=False)` | The documents those rows come from, for resolving a shared structural hit to one copy. | `QuerySet` |
-| `BaseService.get_or_none(Model, pk, user, permission=None, *, request=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
+| `BaseService.get_or_none(Model, pk, user, permission=None)` | IDOR-safe single-object fetch — returns `None` for both not-found and not-permitted so callers cannot enumerate via differential errors. | Instance \| `None` |
 | `BaseService.is_readable(Model, pk, user)` | Whether `get_or_none` would find the row, for checks that discard it. | `bool` |
-| `BaseService.require_permission(instance, user, permission, *, request=None, error_message=None)` | Fail-fast gate on a single object. Returns `""` on grant; a human-readable denial string otherwise — feed it straight into a `ServiceResult` / `ok=False` envelope. ⚠️ Truthy on **denial** (inverse of the legacy `if user_can(...)` idiom — see the in-method docstring). | `str` |
-| `BaseService.user_has(instance, user, permission, *, request=None)` | Boolean yes/no for UI-state fields (`can_edit_summary`, `can_create_labels`, etc.). | `bool` |
+| `BaseService.require_permission(instance, user, permission, *, error_message=None)` | Fail-fast gate on a single object. Returns `""` on grant; a human-readable denial string otherwise — feed it straight into a `ServiceResult` / `ok=False` envelope. ⚠️ Truthy on **denial** (inverse of the legacy `if user_can(...)` idiom — see the in-method docstring). | `str` |
+| `BaseService.user_has(instance, user, permission)` | Boolean yes/no for UI-state fields (`can_edit_summary`, `can_create_labels`, etc.). | `bool` |
 
 To check many rows, use `BaseService.allowed(rows, user, permission)` (the rows that
 allow it), `BaseService.rights(rows, user)` (everything, for each row) or
@@ -272,7 +268,7 @@ single request collapse to one DB hit:
   on the GraphQL request as `request._permission_query_optimizer`, keyed by
   `(user_id, content_type_id, instance_pk, include_group_permissions)`.
   Every check uses the one of the request being answered
-  (`request_memo.py::current_scope`), or of the `request=` it is given.
+  (`request_memo.py::current_scope`).
 
 Invalidation: `set_permissions_for_obj_to_user`, the Walls admin forms and changes to
 group membership expire what was remembered, on every loaded copy in the process. Only

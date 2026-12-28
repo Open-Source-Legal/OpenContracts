@@ -28,6 +28,7 @@ from opencontractserver.documents.models import (
     DocumentRelationship,
 )
 from opencontractserver.documents.services import DocumentRelationshipService
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.tests.fixtures import SAMPLE_PDF_FILE_TWO_PATH
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -210,16 +211,16 @@ class GetRelationshipCountsByDocumentTestCase(TestCase):
 
     def test_request_level_cache_returns_same_result(self):
         """A second call with the same request should return the cached dict."""
-        request = SimpleNamespace()
+        self.enterContext(answering(SimpleNamespace()))
         first = DocumentRelationshipService.get_relationship_counts_by_document(
-            user=self.owner, request=request
+            user=self.owner
         )
         # Mutate the underlying data to confirm the cache is being hit
         # (a fresh query would now return different numbers).
         DocumentRelationship.objects.filter(pk=self.rel_ab.pk).delete()
 
         second = DocumentRelationshipService.get_relationship_counts_by_document(
-            user=self.owner, request=request
+            user=self.owner
         )
         self.assertIs(first, second)
         self.assertEqual(second.get(self.doc_a.pk, 0), 1)

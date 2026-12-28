@@ -127,9 +127,7 @@ def _mutate_MarkNotificationReadMutation(payload_cls, root, info, notification_i
 
         try:
             notification_pk = from_global_id(notification_id)[1]
-            result = NotificationService.mark_read(
-                user, notification_pk, request=info.context
-            )
+            result = NotificationService.mark_read(user, notification_pk)
             if not result.ok:
                 return MarkNotificationReadMutation(
                     ok=False,
@@ -183,9 +181,7 @@ def _mutate_MarkNotificationUnreadMutation(payload_cls, root, info, notification
 
         try:
             notification_pk = from_global_id(notification_id)[1]
-            result = NotificationService.mark_unread(
-                user, notification_pk, request=info.context
-            )
+            result = NotificationService.mark_unread(user, notification_pk)
             if not result.ok:
                 return MarkNotificationUnreadMutation(
                     ok=False,
@@ -238,7 +234,7 @@ def _mutate_MarkAllNotificationsReadMutation(payload_cls, root, info):
         user = info.context.user
 
         try:
-            result = NotificationService.mark_all_read(user, request=info.context)
+            result = NotificationService.mark_all_read(user)
             if not result.ok:
                 return MarkAllNotificationsReadMutation(
                     ok=False,
@@ -286,9 +282,7 @@ def _mutate_DeleteNotificationMutation(payload_cls, root, info, notification_id)
 
         try:
             notification_pk = from_global_id(notification_id)[1]
-            result = NotificationService.delete_for_user(
-                user, notification_pk, request=info.context
-            )
+            result = NotificationService.delete_for_user(user, notification_pk)
             if not result.ok:
                 return DeleteNotificationMutation(ok=False, message=result.error)
             return DeleteNotificationMutation(

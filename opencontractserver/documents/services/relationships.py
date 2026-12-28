@@ -19,7 +19,7 @@ docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
 from collections import defaultdict
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Optional
 
 from django.db.models import (
     BooleanField,
@@ -80,7 +80,6 @@ class DocumentRelationshipService(BaseService):
         user,
         corpus_id: Optional[int] = None,
         *,
-        request: Optional[Any] = None,
         include_historical: bool = False,
     ) -> dict[int, int]:
         """
@@ -97,11 +96,8 @@ class DocumentRelationshipService(BaseService):
         Args:
             user: The requesting user.
             corpus_id: Optional corpus filter (matches the resolver argument).
-            request: Optional request object for request-level caching. When
-                provided, the result is cached on the request keyed by
-                (user, corpus_id) so repeated resolvers share the work.
         """
-        memo = request_memo(request, "relationship counts by document")
+        memo = request_memo("relationship counts by document")
         key = (getattr(user, "id", None), corpus_id or None, include_historical)
         if key in memo:
             return memo[key]
@@ -138,7 +134,6 @@ class DocumentRelationshipService(BaseService):
         corpus_id: Optional[int] = None,
         relationship_type: Optional[str] = None,
         *,
-        request: Optional[Any] = None,
         include_historical: bool = False,
     ) -> QuerySet:
         """
@@ -153,7 +148,6 @@ class DocumentRelationshipService(BaseService):
             target_document_id: Optional filter by target document
             corpus_id: Optional filter by corpus
             relationship_type: Optional filter by type ("RELATIONSHIP" or "NOTES")
-            request: Optional request object for request-level caching
 
         Returns:
             QuerySet of DocumentRelationship objects with eager loading
@@ -206,7 +200,6 @@ class DocumentRelationshipService(BaseService):
         include_as_source: bool = True,
         include_as_target: bool = True,
         *,
-        request: Optional[Any] = None,
         include_historical: bool = False,
     ) -> QuerySet:
         """
@@ -218,7 +211,6 @@ class DocumentRelationshipService(BaseService):
             corpus_id: Optional corpus filter
             include_as_source: Include relationships where doc is source
             include_as_target: Include relationships where doc is target
-            request: Optional request object for request-level caching
 
         Returns:
             QuerySet of DocumentRelationship objects
@@ -236,11 +228,9 @@ class DocumentRelationshipService(BaseService):
             return DocumentRelationship.objects.none()
 
         # Use get_visible_relationships for permission filtering, then apply doc filter
-        # Pass request for request-level caching to prevent N+1 queries
         queryset = cls.get_visible_relationships(
             user,
             corpus_id=corpus_id,
-            request=request,
             include_historical=include_historical,
         ).filter(q_filter)
 
@@ -253,7 +243,6 @@ class DocumentRelationshipService(BaseService):
         relationship_id: int,
         *,
         action: PermissionTypes = PermissionTypes.READ,
-        request: Optional[Any] = None,
     ) -> Optional["DocumentRelationship"]:
         """
         Get a single DocumentRelationship by ID with permission check.
@@ -262,14 +251,13 @@ class DocumentRelationshipService(BaseService):
             user: The requesting user
             relationship_id: The relationship ID
             action: What it is looked up for, for the audit trail
-            request: Optional request object for request-level caching
 
         Returns:
             DocumentRelationship object or None if not found/not accessible
         """
         from opencontractserver.documents.models import DocumentRelationship
 
-        rows = cls.get_visible_relationships(user, request=request)
+        rows = cls.get_visible_relationships(user)
         if action == PermissionTypes.READ:
             return rows.filter(pk=relationship_id).first()
         # Nobody changes one whose documents have left the corpus.
@@ -282,8 +270,6 @@ class DocumentRelationshipService(BaseService):
         user,
         doc_relationship: "DocumentRelationship",
         permission_type: str,
-        *,
-        request: Optional[Any] = None,
     ) -> bool:
         """
         Check if user has a specific permission on a DocumentRelationship.
@@ -295,13 +281,11 @@ class DocumentRelationshipService(BaseService):
             user: The requesting user
             doc_relationship: The DocumentRelationship object
             permission_type: One of 'READ', 'CREATE', 'UPDATE', 'DELETE'
-            request: Optional request object threaded into ``user_can`` so the
-                Tier-2 request-scoped permission cache applies.
 
         Returns:
             True if user has permission, False otherwise. A refusal is recorded.
         """
         action = PermissionTypes.__members__.get(permission_type.upper())
         return action is not None and not cls.require_permission(
-            doc_relationship, user, action, request=request
+            doc_relationship, user, action
         )

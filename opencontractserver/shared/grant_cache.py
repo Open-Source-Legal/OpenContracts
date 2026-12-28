@@ -272,7 +272,7 @@ def cached_permission_grants(collect: _Collector) -> _Collector:
     return cast(_Collector, cached)
 
 
-def invalidate_permission_grants(instance, user_id, *, request=None):
+def invalidate_permission_grants(instance, user_id):
     """Expire held snapshots now and foreign connection reads again on commit."""
     from opencontractserver.shared.prefetch_attrs import discard_permission_prefetch
 
@@ -286,15 +286,14 @@ def invalidate_permission_grants(instance, user_id, *, request=None):
     elif cache is not None:
         for key in [key for key in cache if key[0] == user_id]:
             cache.pop(key, None)
-    forget_memos(request)
-    if request is not None:
-        from opencontractserver.utils.permission_optimizer import get_request_optimizer
+    forget_memos()
+    from opencontractserver.utils.permission_optimizer import get_request_optimizer
 
-        get_request_optimizer(request).invalidate(user_id=user_id, instance=instance)
+    get_request_optimizer().invalidate(user_id=user_id, instance=instance)
 
 
 @contextmanager
-def permission_grant_change(instance, user_id=None, *, groups=False, request=None):
+def permission_grant_change(instance, user_id=None, *, groups=False):
     """Commit a caller-authorized grant change and its invalidation together.
 
     The audit trail names the person behind the request or task as its author.
@@ -306,6 +305,6 @@ def permission_grant_change(instance, user_id=None, *, groups=False, request=Non
         yield
         if groups:
             invalidate_actor_grants((None,), using=using)
-            forget_memos(request)
+            forget_memos()
         else:
-            invalidate_permission_grants(instance, user_id, request=request)
+            invalidate_permission_grants(instance, user_id)

@@ -147,7 +147,6 @@ def _mutate_CreateCorpusGroupMutation(
                 corpus_pks=corpus_pks,
                 default_agent_pk=agent_pk,
                 is_public=is_public,
-                request=info.context,
             )
             if not result.ok:
                 return payload_cls(ok=False, message=result.error, corpus_group=None)
@@ -270,9 +269,7 @@ def _mutate_UpdateCorpusGroupMutation(
                     ok=False, message="Malformed id argument", corpus_group=None
                 )
 
-            group = CorpusGroupService.get_group_by_id(
-                user, group_pk, request=info.context
-            )
+            group = CorpusGroupService.get_group_by_id(user, group_pk)
             if group is None:
                 return payload_cls(
                     ok=False, message=GROUP_NOT_FOUND_MESSAGE, corpus_group=None
@@ -288,7 +285,6 @@ def _mutate_UpdateCorpusGroupMutation(
                 default_agent_pk=agent_pk,
                 clear_default_agent=clear_default_agent,
                 is_public=is_public,
-                request=info.context,
             )
             if not result.ok:
                 return payload_cls(ok=False, message=result.error, corpus_group=None)
@@ -385,13 +381,11 @@ def _mutate_DeleteCorpusGroupMutation(payload_cls, root, info, corpus_group_id):
             except Exception:
                 return payload_cls(ok=False, message=GROUP_NOT_FOUND_MESSAGE)
 
-            group = CorpusGroupService.get_group_by_id(
-                user, group_pk, request=info.context
-            )
+            group = CorpusGroupService.get_group_by_id(user, group_pk)
             if group is None:
                 return payload_cls(ok=False, message=GROUP_NOT_FOUND_MESSAGE)
 
-            result = CorpusGroupService.delete_group(user, group, request=info.context)
+            result = CorpusGroupService.delete_group(user, group)
             if not result.ok:
                 return payload_cls(ok=False, message=result.error)
             return payload_cls(ok=True, message="Corpus group deleted successfully")

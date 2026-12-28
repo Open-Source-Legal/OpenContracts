@@ -50,17 +50,16 @@ class RequestMemoTests(TestCase):
     def reads_chat(self, user=None):
         """What code that remembers an answer for the request does."""
         user = user or self.colleague
-        answers = request_memo(self.request, "who reads the chat")
+        answers = request_memo("who reads the chat")
         if user.pk not in answers:
             answers[user.pk] = Conversation.objects.user_can(user, self.chat, P.READ)
         return answers[user.pk]
 
     def test_one_query_for_a_request(self):
+        self.enterContext(answering(self.request))
         for ask in (
             self.reads_chat,
-            lambda: UserService.check_user_visibility(
-                self.colleague, self.owner.pk, request=self.request
-            ),
+            lambda: UserService.check_user_visibility(self.colleague, self.owner.pk),
         ):
             first = ask()
             with self.assertNumQueries(0):
@@ -102,29 +101,23 @@ class RequestMemoTests(TestCase):
             copy_grants(shared, self.chat)
             self.assertTrue(self.reads_chat())
 
-    def test_a_request_that_is_handed_over_forgets_too(self):
-        """Not every caller runs inside ``answering``."""
-        self.assertFalse(self.reads_chat())
-        set_permissions_for_obj_to_user(
-            self.colleague, self.chat, [P.READ], request=self.request
-        )
-        self.assertTrue(self.reads_chat())
-
     def test_joining_a_group_counts_from_then_on(self):
         lawyers = Group.objects.create(name="lawyers")
         with answering(self.request):
-            request_memo(self.request, "test")["answer"] = "old"
+            request_memo("test")["answer"] = "old"
             self.colleague.groups.add(lawyers)
-            self.assertEqual(request_memo(self.request, "test"), {})
+            self.assertEqual(request_memo("test"), {})
 
     def test_other_requests_keep_what_they_know(self):
         other = SimpleNamespace(user=self.owner)
-        request_memo(other, "test")["answer"] = "kept"
-        with answering(self.request):
-            forget_memos()
-        self.assertEqual(request_memo(other, "test"), {"answer": "kept"})
+        with answering(other):
+            request_memo("test")["answer"] = "kept"
+            with answering(self.request):
+                forget_memos()  # Never remembered anything.
+                request_memo("test")["answer"] = "new"
+                forget_memos()
+            self.assertEqual(request_memo("test"), {"answer": "kept"})
         forget_memos()  # Nobody is being answered.
-        forget_memos(object())  # Never remembered anything.
 
     def test_people_do_not_share_answers(self):
         """A test client or a batch may act for several people with one request."""

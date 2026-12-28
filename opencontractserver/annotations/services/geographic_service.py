@@ -367,7 +367,6 @@ class GeographicAnnotationService(BaseService):
         *,
         bbox: BBox | None = None,
         label_types: list[str] | None = None,
-        request: Any = None,
     ) -> list[GeographicPin]:
         """Return pins for ``corpus``, filtered to documents visible to ``user``.
 
@@ -384,7 +383,7 @@ class GeographicAnnotationService(BaseService):
         _validate_label_types(label_types)
 
         visible_docs = CorpusDocumentService.get_corpus_documents(
-            user=user, corpus=corpus, request=request
+            user=user, corpus=corpus
         )
 
         # Always-empty short-circuit: if the user can't see any documents in
@@ -418,17 +417,12 @@ class GeographicAnnotationService(BaseService):
         *,
         bbox: BBox | None = None,
         label_types: list[str] | None = None,
-        request: Any = None,
     ) -> list[GeographicPin]:
         """Return pins across every annotation visible to ``user``.
 
         Visibility: ``Annotation.objects.visible_to_user(user)`` — the
         manager method that encodes the cross-corpus, MIN-permission
         rules for the global Discover surface.
-
-        ``request`` is accepted for API symmetry with the corpus variant
-        and reserved for future Tier-2 permission caching; the underlying
-        ``visible_to_user`` manager does not currently consume it.
         """
         from opencontractserver.annotations.models import Annotation
 

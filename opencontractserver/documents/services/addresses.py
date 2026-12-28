@@ -26,8 +26,6 @@ class DocumentAddressService(BaseService):
         document_slug: str,
         corpus_slug: Optional[str] = None,
         version_number: Optional[int] = None,
-        *,
-        request: Optional[Any] = None,
     ) -> Optional[Document]:
         """The document at this address, if ``user`` may read it there.
 

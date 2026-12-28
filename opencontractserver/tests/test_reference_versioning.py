@@ -25,6 +25,7 @@ from opencontractserver.enrichment.services.governance_graph_service import (
     GovernanceGraphService,
 )
 from opencontractserver.enrichment.writer import EnrichmentWriter
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.utils.ids import to_global_id
 
 
@@ -257,19 +258,15 @@ class ReferenceVersioningTests(TestCase):
         law_v2.save()
         reader = get_user_model().objects.create_user(username="public-reader")
         self.assertEqual(ref.target_document_id, law_v1.pk)
-        self.assertIsNone(
-            CorpusReferenceService.current_target(
-                ref, reader, request=SimpleNamespace()
-            )
-        )
-        request = SimpleNamespace()
+        self.assertIsNone(CorpusReferenceService.current_target(ref, reader))
+        self.enterContext(answering(SimpleNamespace()))
         self.assertEqual(
-            CorpusReferenceService.current_target(ref, self.user, request=request),
+            CorpusReferenceService.current_target(ref, self.user),
             law_v2,
         )
         with self.assertNumQueries(0):
             self.assertEqual(
-                CorpusReferenceService.current_target(ref, self.user, request=request),
+                CorpusReferenceService.current_target(ref, self.user),
                 law_v2,
             )
 

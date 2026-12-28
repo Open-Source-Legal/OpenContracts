@@ -50,11 +50,11 @@ class CorpusReferenceService(BaseService):
         return queryset.filter(Exists(own) | Exists(shared))
 
     @classmethod
-    def current_target(cls, reference, user, *, request=None):
+    def current_target(cls, reference, user):
         """Resolve visible current targets in one batch per source corpus/request."""
         if reference.target_document_id is None:
             return None
-        cache = request_memo(request, "current targets of citations")
+        cache = request_memo("current targets of citations")
         key = (user.pk, reference.corpus_id)
         if key not in cache:
             trees = CorpusReference.objects.filter(
@@ -87,8 +87,8 @@ class CorpusReferenceService(BaseService):
         )
 
     @staticmethod
-    def target_version_number(reference, *, request):
-        cache = request_memo(request, "version numbers of cited documents")
+    def target_version_number(reference):
+        cache = request_memo("version numbers of cited documents")
         if reference.corpus_id not in cache:
             targets = CorpusReference.objects.filter(
                 corpus_id=reference.corpus_id
@@ -107,7 +107,7 @@ class CorpusReferenceService(BaseService):
         )
 
     @classmethod
-    def open_links(cls, annotations, user, *, request=None) -> dict[int, str]:
+    def open_links(cls, annotations, user) -> dict[int, str]:
         """By annotation ID, the ``link_url`` of those whose link ``user`` may see.
 
         The enrichment stores the address of what a mention cites once for all its
@@ -124,7 +124,7 @@ class CorpusReferenceService(BaseService):
 
         # Read the URL and check its targets in the same statement. Enrichment
         # may have replaced both since the caller loaded the annotation.
-        cache = request_memo(request, "open annotation links")
+        cache = request_memo("open annotation links")
         allowed = cache.setdefault(getattr(user, "pk", None), {})
         # Each annotation belongs to exactly one document or structural set.
         unknown = {

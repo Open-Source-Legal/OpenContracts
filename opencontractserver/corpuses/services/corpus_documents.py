@@ -15,7 +15,7 @@ Split out of the former ``corpus_objs_service.py`` monolith — see
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from django.db.models import QuerySet
 
@@ -139,8 +139,6 @@ class CorpusDocumentService(BaseService):
         corpus: Corpus,
         include_deleted: bool = False,
         include_caml: bool = False,
-        *,
-        request: Any = None,
     ) -> QuerySet[Document]:
         """
         Get all documents in a corpus.
@@ -171,7 +169,7 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not access.can_read_contents(user, corpus, request=request):
+        if not access.can_read_contents(user, corpus):
             return Document.objects.none()
 
         # Corpus READ stands in for document READ here (corpus-as-gate), but
@@ -189,8 +187,6 @@ class CorpusDocumentService(BaseService):
         corpus: Corpus,
         include_deleted: bool = False,
         include_caml: bool = False,
-        *,
-        request: Any = None,
     ) -> QuerySet[Document]:
         """
         Get the documents in a corpus under the MIN-permission semantic.
@@ -213,8 +209,6 @@ class CorpusDocumentService(BaseService):
             include_deleted: Whether to include soft-deleted documents
             include_caml: Whether to include CAML / markdown documents
                 (see :meth:`get_corpus_documents` for the default rationale)
-            request: Optional request object for the per-request
-                permission cache
 
         Returns:
             QuerySet of documents the user can see at both the corpus and
@@ -228,7 +222,7 @@ class CorpusDocumentService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        if not access.can_read_contents(user, corpus, request=request):
+        if not access.can_read_contents(user, corpus):
             return Document.objects.none()
 
         # Corpus READ confirmed (the corpus side of MIN). Now intersect with
@@ -249,8 +243,6 @@ class CorpusDocumentService(BaseService):
         corpus: Corpus,
         slug: str,
         include_deleted: bool = False,
-        *,
-        request: Any = None,
     ) -> Document:
         """
         Single corpus-scoped document lookup by slug.
@@ -273,7 +265,6 @@ class CorpusDocumentService(BaseService):
             user=user,
             corpus=corpus,
             include_deleted=include_deleted,
-            request=request,
         ).get(slug=slug)
 
     @classmethod
@@ -283,8 +274,6 @@ class CorpusDocumentService(BaseService):
         corpus: Corpus,
         document_id: int,
         include_deleted: bool = False,
-        *,
-        request: Any = None,
     ) -> Document:
         """
         Single corpus-scoped document lookup by primary key.
@@ -307,7 +296,6 @@ class CorpusDocumentService(BaseService):
             user=user,
             corpus=corpus,
             include_deleted=include_deleted,
-            request=request,
         ).get(pk=document_id)
 
     @classmethod
@@ -317,8 +305,6 @@ class CorpusDocumentService(BaseService):
         corpus: Corpus,
         document_id: int,
         include_deleted: bool = False,
-        *,
-        request: Any = None,
     ) -> bool:
         """
         Corpus-membership check that also enforces corpus READ.
@@ -341,7 +327,6 @@ class CorpusDocumentService(BaseService):
                 user=user,
                 corpus=corpus,
                 include_deleted=include_deleted,
-                request=request,
             )
             .filter(pk=document_id)
             .exists()
@@ -352,8 +337,6 @@ class CorpusDocumentService(BaseService):
         cls,
         user: UserOrAnonymous,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> QuerySet[Document]:
         """
         Get the CAML article documents in a corpus (typically 0 or 1).
@@ -372,8 +355,6 @@ class CorpusDocumentService(BaseService):
         Args:
             user: Requesting user.
             corpus: Corpus to look up CAML articles in.
-            request: Optional request object for the per-request
-                permission cache.
 
         Returns:
             QuerySet of ``Document`` rows matching the CAML article
@@ -390,9 +371,9 @@ class CorpusDocumentService(BaseService):
             MARKDOWN_MIME_TYPE,
         )
 
-        return cls.get_corpus_documents(
-            user, corpus, include_caml=True, request=request
-        ).filter(title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE)
+        return cls.get_corpus_documents(user, corpus, include_caml=True).filter(
+            title=CAML_ARTICLE_TITLE, file_type=MARKDOWN_MIME_TYPE
+        )
 
     @classmethod
     def upload_document_to_corpus(
@@ -407,8 +388,6 @@ class CorpusDocumentService(BaseService):
         custom_meta: dict | None = None,
         is_public: bool = False,
         slug: str | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[Document | None, str, str]:
         """
         Upload a document to a corpus.
@@ -444,7 +423,7 @@ class CorpusDocumentService(BaseService):
         from opencontractserver.documents.document_service import DocumentService
 
         # Check corpus write permission first
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_change_contents(user, corpus):
             return (
                 None,
                 "",
@@ -461,7 +440,6 @@ class CorpusDocumentService(BaseService):
             custom_meta=custom_meta,
             is_public=is_public,
             slug=slug,
-            request=request,
         )
 
         if not standalone_doc:
@@ -473,7 +451,6 @@ class CorpusDocumentService(BaseService):
             document=standalone_doc,
             corpus=corpus,
             folder=folder,
-            request=request,
         )
 
         if not corpus_doc:
@@ -498,8 +475,6 @@ class CorpusDocumentService(BaseService):
         document: Document,
         corpus: Corpus,
         folder: CorpusFolder | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[Document | None, str, str]:
         """
         Add an existing document to a corpus, creating a corpus-isolated copy.
@@ -527,19 +502,15 @@ class CorpusDocumentService(BaseService):
             Requires corpus UPDATE permission AND document READ permission
         """
         # Check corpus write permission
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_change_contents(user, corpus):
             return (
                 None,
                 "",
                 "Permission denied: You do not have write access to this corpus",
             )
 
-        # Single centralised READ check on the source document — encapsulates
-        # superuser / creator / is_public / object-permission rules and participates in
-        # the request-scoped permission cache.
-        if cls.require_permission(
-            document, user, PermissionTypes.READ, request=request
-        ):
+        # Single centralised READ check on the source document.
+        if cls.require_permission(document, user, PermissionTypes.READ):
             return (
                 None,
                 "",
@@ -560,7 +531,6 @@ class CorpusDocumentService(BaseService):
                 user,
                 corpus_doc,
                 [PermissionTypes.CRUD],
-                request=request,
             )
 
             logger.info(
@@ -581,8 +551,6 @@ class CorpusDocumentService(BaseService):
         document_ids: list[int],
         corpus: Corpus,
         folder: CorpusFolder | None = None,
-        *,
-        request: Any = None,
     ) -> tuple[int, list[int], str]:
         """
         Add multiple existing documents to a corpus.
@@ -604,7 +572,7 @@ class CorpusDocumentService(BaseService):
         from opencontractserver.documents.models import Document
 
         # Check corpus write permission
-        if not access.can_change_contents(user, corpus, request=request):
+        if not access.can_change_contents(user, corpus):
             return (
                 0,
                 [],
@@ -628,7 +596,6 @@ class CorpusDocumentService(BaseService):
                 document=doc,
                 corpus=corpus,
                 folder=folder,
-                request=request,
             )
             if corpus_doc:
                 added_count += 1
@@ -645,8 +612,6 @@ class CorpusDocumentService(BaseService):
         user: User,
         document: Document,
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> tuple[bool, str]:
         """
         Remove a document from a corpus (soft delete).
@@ -665,7 +630,7 @@ class CorpusDocumentService(BaseService):
         Permissions:
             Requires corpus DELETE permission
         """
-        if not access.can_delete_contents(user, corpus, request=request):
+        if not access.can_delete_contents(user, corpus):
             return (
                 False,
                 "Permission denied: You do not have delete access to this corpus",
@@ -694,8 +659,6 @@ class CorpusDocumentService(BaseService):
         user: User,
         document_ids: list[int],
         corpus: Corpus,
-        *,
-        request: Any = None,
     ) -> tuple[int, str]:
         """
         Remove multiple documents from a corpus (soft delete).
@@ -712,12 +675,10 @@ class CorpusDocumentService(BaseService):
             Requires corpus DELETE permission. A document behind a wall is
             skipped like one that is not in the corpus.
         """
-        if not access.can_delete_contents(user, corpus, request=request):
+        if not access.can_delete_contents(user, corpus):
             return 0, "Permission denied: You do not have delete access to this corpus"
 
-        corpus_docs = cls.get_corpus_documents(user, corpus, request=request).filter(
-            pk__in=document_ids
-        )
+        corpus_docs = cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
 
         removed_count = 0
         errors = []
@@ -727,7 +688,6 @@ class CorpusDocumentService(BaseService):
                 user=user,
                 document=doc,
                 corpus=corpus,
-                request=request,
             )
             if success:
                 removed_count += 1

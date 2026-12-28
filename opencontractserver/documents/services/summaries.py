@@ -35,12 +35,10 @@ class DocumentSummaryService(BaseService):
         document_id: Any,
         corpus_id: Any,
         new_content: str,
-        *,
-        request: Optional[Any] = None,
     ) -> ServiceResult[SummaryChange]:
         """Add a version of the summary, written by ``user``."""
         error = document_record_error(
-            user, corpus_id, document_id, PermissionTypes.UPDATE, request=request
+            user, corpus_id, document_id, PermissionTypes.UPDATE
         )
         if error:
             return ServiceResult.failure(error)

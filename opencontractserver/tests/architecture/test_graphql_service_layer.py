@@ -226,7 +226,6 @@ def test_format_violation_for_each_known_identifier(tmp_path: Path) -> None:
         assert f"`{name}`" in short
         assert "How to fix:" in hint
         assert "BaseService" in hint
-        assert "request=info.context" in hint
         assert "docs/architecture/query_permission_patterns.md" in hint
 
 

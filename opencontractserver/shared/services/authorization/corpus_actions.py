@@ -22,8 +22,8 @@ from .standard import authorized_rows, can_access, readable, readable_rows
 logger = logging.getLogger(__name__)
 
 
-def can_manage(user, corpus, *, request=None):
-    return bool(user and corpus and corpus.user_can(user, P.UPDATE, request=request))
+def can_manage(user, corpus):
+    return bool(user and corpus and corpus.user_can(user, P.UPDATE))
 
 
 def _by_own_rights(model, user):
@@ -63,7 +63,7 @@ def can_change_action(user, action, verb, **options):
     if P.DELETE in wanted:
         if action.run_on_all_corpuses and not site_admin(user):
             return False
-        if walled(user, action, P.DELETE, request=options.get("request")):
+        if walled(user, action, P.DELETE):
             return False
         if not action.corpus.user_can(user, P.UPDATE, **options):
             return False
@@ -101,14 +101,14 @@ def configuration_allowed(action):
     )
 
 
-def can_start(user, action, *, request=None):
+def can_start(user, action):
     """Manual invocations need the action's own READ in addition to corpus access.
 
     That an editor of the corpus sees an action, to delete it, is not enough.
     """
     return (
-        can_manage(user, action.corpus, request=request)
-        and can_access(user, action, P.READ, request=request)
+        can_manage(user, action.corpus)
+        and can_access(user, action, P.READ)
         and configuration_allowed(action)
     )
 

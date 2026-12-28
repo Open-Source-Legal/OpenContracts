@@ -93,7 +93,6 @@ def q_corpus_memory(
             info.context.user,
             _corpus_pk(corpus_id),
             personal=is_personal,
-            request=info.context,
         )
         for is_personal in (False, True)
     )
@@ -115,7 +114,6 @@ def q_corpus_memory_history(
             info.context.user,
             _corpus_pk(corpus_id),
             personal=personal,
-            request=info.context,
         )
     ]
 
@@ -140,7 +138,6 @@ def m_update_corpus_memory(
         personal=personal,
         content=content,
         base_version=base_version,
-        request=info.context,
     )
     return UpdateCorpusMemory(ok=result.ok, message=result.error or "Memory saved.")
 

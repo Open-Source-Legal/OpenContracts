@@ -49,6 +49,7 @@ from opencontractserver.documents.versioning import (
     move_document,
     restore_document,
 )
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -434,6 +435,7 @@ class VersionResolverTests(TestCase):
         # M4: both resolvers read the same current path; with the request cache
         # they cost a single query total (was 2N before).
         info = _fake_info(self.user)
+        self.enterContext(answering(info.context))
         with CaptureQueriesContext(connection) as ctx:
             vnum = _resolve_DocumentType_version_number(
                 self.doc_v2, info, self.corpus_gid

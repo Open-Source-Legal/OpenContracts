@@ -66,7 +66,7 @@ logger = logging.getLogger(__name__)
 
 
 def _get_metadata_column_with_corpus(
-    column_id: str, user, request
+    column_id: str, user
 ) -> tuple[Column | None, Corpus | None]:
     """READ-gated lookup of a metadata ``Column`` plus its parent ``Corpus``.
 
@@ -129,8 +129,6 @@ def _clone_fieldset_for_iteration(
     source_fieldset: Fieldset,
     user,
     column_overrides: dict | None = None,
-    *,
-    request=None,
 ) -> Fieldset:
     """Deep-clone a fieldset and its columns for a FIELDSET-axis iteration.
 
@@ -143,7 +141,7 @@ def _clone_fieldset_for_iteration(
         creator=user,
     )
     set_permissions_for_obj_to_user(
-        user, new_fieldset, [PermissionTypes.CRUD], is_new=True, request=request
+        user, new_fieldset, [PermissionTypes.CRUD], is_new=True
     )
 
     overrides_by_pk: dict = {}
@@ -184,7 +182,7 @@ def _clone_fieldset_for_iteration(
             creator=user,
         )
         set_permissions_for_obj_to_user(
-            user, clone, [PermissionTypes.CRUD], is_new=True, request=request
+            user, clone, [PermissionTypes.CRUD], is_new=True
         )
     return new_fieldset
 
@@ -508,7 +506,6 @@ def _mutate_CreateFieldset(payload_cls, root, info, name, description):
         fieldset,
         [PermissionTypes.CRUD],
         is_new=True,
-        request=info.context,
     )
 
     record_event(
@@ -631,7 +628,6 @@ def _mutate_CreateColumn(
         column,
         [PermissionTypes.CRUD],
         is_new=True,
-        request=info.context,
     )
     return payload_cls(ok=True, message="SUCCESS!", obj=column)
 
@@ -840,9 +836,7 @@ def _mutate_CreateExtract(
     corpus = None
     if corpus_id is not None:
         corpus_pk = from_global_id(corpus_id)[1]
-        corpus = BaseService.get_or_none(
-            Corpus, corpus_pk, info.context.user, request=info.context
-        )
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
         if corpus is None:
             return payload_cls(
                 ok=False,
@@ -878,7 +872,6 @@ def _mutate_CreateExtract(
             fieldset,
             [PermissionTypes.CRUD],
             is_new=True,
-            request=info.context,
         )
 
     extract = Extract(
@@ -895,7 +888,7 @@ def _mutate_CreateExtract(
         # creator cannot read, so adding them would only produce failed cells.
         extract.documents.add(
             *CorpusDocumentService.get_corpus_documents_visible_to_user(
-                user=info.context.user, corpus=corpus, request=info.context
+                user=info.context.user, corpus=corpus
             )
         )
     else:
@@ -906,7 +899,6 @@ def _mutate_CreateExtract(
         extract,
         [PermissionTypes.CRUD],
         is_new=True,
-        request=info.context,
     )
 
     return payload_cls(ok=True, msg="SUCCESS!", obj=extract)
@@ -994,7 +986,6 @@ def _mutate_CreateExtractIteration(
             source.fieldset,
             user,
             column_overrides=column_overrides,
-            request=info.context,
         )
     else:
         new_fieldset = source.fieldset
@@ -1029,7 +1020,6 @@ def _mutate_CreateExtractIteration(
                 user,
                 source.corpus,
                 Document.objects.filter(pk__in=iteration_documents),
-                request=info.context,
             )
         )
         set_permissions_for_obj_to_user(
@@ -1037,7 +1027,6 @@ def _mutate_CreateExtractIteration(
             new_extract,
             [PermissionTypes.CRUD],
             is_new=True,
-            request=info.context,
         )
 
     if auto_start:
@@ -1208,9 +1197,7 @@ def _mutate_UpdateExtractMutation(
 
     update = PermissionTypes.UPDATE
     extract = one_of(extract_details(user), extract_pk, user, update)
-    if extract is None or BaseService.require_permission(
-        extract, user, update, request=info.context
-    ):
+    if extract is None or BaseService.require_permission(extract, user, update):
         return payload_cls(ok=False, message=extract_not_found_msg, obj=None)
 
     # Update fields
@@ -1238,9 +1225,7 @@ def _mutate_UpdateExtractMutation(
             )
         documents = extract.documents.all()
         if (
-            ExtractService.filter_documents_in_scope(
-                user, corpus, documents, request=info.context
-            ).count()
+            ExtractService.filter_documents_in_scope(user, corpus, documents).count()
             != documents.count()
         ):
             return payload_cls(
@@ -1263,9 +1248,7 @@ def _mutate_UpdateExtractMutation(
                 message=("Fieldset not found or you don't have permission to use it."),
                 obj=None,
             )
-        fieldset = BaseService.get_or_none(
-            Fieldset, fieldset_pk, user, request=info.context
-        )
+        fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, user)
         if fieldset is None or (
             fieldset.corpus_id and fieldset.corpus_id != extract.corpus_id
         ):
@@ -1348,9 +1331,7 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
         )
         requested = Document.objects.filter(pk__in=doc_pks)
         doc_objs = list(
-            ExtractService.filter_documents_in_scope(
-                user, extract.corpus, requested, request=info.context
-            )
+            ExtractService.filter_documents_in_scope(user, extract.corpus, requested)
         )
         extract.documents.add(*doc_objs)
 
@@ -1410,7 +1391,6 @@ def _mutate_RemoveDocumentsFromExtract(
                 user,
                 extract.corpus,
                 extract.documents.filter(pk__in=requested),
-                request=info.context,
             )
         )
         extract.documents.remove(*documents)
@@ -1587,21 +1567,15 @@ def _mutate_StartDocumentExtract(
     fieldset_pk = from_global_id(fieldset_id)[1]
 
     # Verify visibility for both document and fieldset via service layer.
-    document = BaseService.get_or_none(
-        Document, doc_pk, info.context.user, request=info.context
-    )
-    fieldset = BaseService.get_or_none(
-        Fieldset, fieldset_pk, info.context.user, request=info.context
-    )
+    document = BaseService.get_or_none(Document, doc_pk, info.context.user)
+    fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, info.context.user)
     if document is None or fieldset is None:
         return payload_cls(ok=False, message="Resource not found", obj=None)
 
     corpus = None
     if corpus_id:
         corpus_pk = from_global_id(corpus_id)[1]
-        corpus = BaseService.get_or_none(
-            Corpus, corpus_pk, info.context.user, request=info.context
-        )
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
         if corpus is None:
             return payload_cls(ok=False, message="Resource not found", obj=None)
         # Same response as a missing corpus: never reveal which side failed.
@@ -1609,7 +1583,6 @@ def _mutate_StartDocumentExtract(
             info.context.user,
             corpus,
             Document.objects.filter(pk=document.pk),
-            request=info.context,
         ).exists():
             return payload_cls(ok=False, message="Resource not found", obj=None)
 
@@ -1677,11 +1650,9 @@ def _mutate_CreateMetadataColumn(
 
     try:
         user = info.context.user
-        corpus = BaseService.get_or_none(
-            Corpus, from_global_id(corpus_id)[1], user, request=info.context
-        )
+        corpus = BaseService.get_or_none(Corpus, from_global_id(corpus_id)[1], user)
         if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.UPDATE, request=info.context
+            corpus, user, PermissionTypes.UPDATE
         ):
             return payload_cls(ok=False, message=not_found_msg)
 
@@ -1698,7 +1669,6 @@ def _mutate_CreateMetadataColumn(
                 fieldset,
                 [PermissionTypes.CRUD],
                 is_new=True,
-                request=info.context,
             )
         else:
             fieldset = corpus.metadata_schema
@@ -1751,7 +1721,6 @@ def _mutate_CreateMetadataColumn(
             column,
             [PermissionTypes.CRUD],
             is_new=True,
-            request=info.context,
         )
 
         return payload_cls(
@@ -1830,13 +1799,11 @@ def _mutate_UpdateMetadataColumn(payload_cls, root, info, column_id, **kwargs):
         # Column) so a creator/direct Column grant can't outlive corpus
         # permissions. Mirrors DeleteMetadataColumn — metadata schemas
         # are corpus-scoped objects.
-        column, corpus = _get_metadata_column_with_corpus(column_id, user, info.context)
+        column, corpus = _get_metadata_column_with_corpus(column_id, user)
         if column is None or corpus is None:
             return payload_cls(ok=False, message=not_found_msg)
 
-        if BaseService.require_permission(
-            corpus, user, PermissionTypes.UPDATE, request=info.context
-        ):
+        if BaseService.require_permission(corpus, user, PermissionTypes.UPDATE):
             return payload_cls(ok=False, message=not_found_msg)
 
         # Ensure it's a manual entry column
@@ -1927,7 +1894,7 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
         # invisible column returns the unified not-found message before
         # any fieldset/corpus traversal (IDOR-safe). Mirrors how
         # CreateMetadataColumn/UpdateMetadataColumn fetch the column.
-        column, corpus = _get_metadata_column_with_corpus(column_id, user, info.context)
+        column, corpus = _get_metadata_column_with_corpus(column_id, user)
         if column is None or corpus is None:
             return payload_cls(ok=False, message=not_found_msg)
 
@@ -1935,9 +1902,7 @@ def _mutate_DeleteMetadataColumn(payload_cls, root, info, column_id):
         # schema changes against the parent corpus instead of the child
         # Column so creator/direct Column grants cannot outlive corpus
         # permissions and cascade-delete metadata values.
-        if BaseService.require_permission(
-            corpus, user, PermissionTypes.DELETE, request=info.context
-        ):
+        if BaseService.require_permission(corpus, user, PermissionTypes.DELETE):
             return payload_cls(ok=False, message=not_found_msg)
 
         # Mirrors UpdateMetadataColumn: only manual-entry (metadata)
@@ -2019,7 +1984,6 @@ def _mutate_SetMetadataValue(
                 datacell,
                 [PermissionTypes.CRUD],
                 is_new=True,
-                request=info.context,
             )
 
         return payload_cls(

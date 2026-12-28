@@ -44,7 +44,7 @@ def _codenames(model: type[Model], action: P) -> frozenset[str]:
     return frozenset(f"{VERBS[needed]}_{name}" for needed in actions if needed in VERBS)
 
 
-def _taken_away(user: Any, request: Any = None) -> frozenset[str | None] | None:
+def _taken_away(user: Any) -> frozenset[str | None] | None:
     """Codenames of the permissions that some wall takes from ``user`` somewhere.
 
     ``None`` in the set stands for a wall that takes all of them. A screen counts for
@@ -56,11 +56,10 @@ def _taken_away(user: Any, request: Any = None) -> frozenset[str | None] | None:
     """
     if not barriers.enforced_for(user):
         return frozenset()
-    scope = request or current_scope()
-    memo = request_memo(scope, "ethical walls of a user")
+    memo = request_memo("ethical walls of a user")
     key = _person(user)
     if key not in memo:
-        if scope is None or in_event_loop():
+        if current_scope() is None or in_event_loop():
             return None
         walls = barriers.applicable_walls(user).order_by()
         names = walls.values_list("permissions__codename", flat=True)
@@ -97,32 +96,30 @@ def fence(model: type[Model], user: Any, action: P = P.READ) -> Q:
     return ~_among(_closed(user, model, action))
 
 
-def walled(user: Any, instance: Model, permission: P, *, request: Any = None) -> bool:
+def walled(user: Any, instance: Model, permission: P) -> bool:
     """Whether a wall stands between ``user`` and ``instance`` for ``permission``.
 
     A request remembers the answer (``look_up_walls``).
     """
     if instance.pk is None:
         return False
-    return _walled(user, type(instance), [instance.pk], permission, request)[0]
+    return _walled(user, type(instance), [instance.pk], permission)[0]
 
 
 def look_up_walls(user: Any, rows: list[Any], actions: Any) -> None:
     """Remember the answers of ``walled`` for all ``rows`` of one model at once."""
     pks = list({row.pk for row in rows} - {None})
     for action in actions if pks else ():
-        _walled(user, type(rows[0]), pks, action, None)
+        _walled(user, type(rows[0]), pks, action)
 
 
-def _walled(
-    user: Any, model: type[Model], pks: list[Any], permission: P, request: Any
-) -> list[bool]:
+def _walled(user: Any, model: type[Model], pks: list[Any], permission: P) -> list[bool]:
     """For each ID whether a wall stands before it. At most one query.
 
     Permissions that no wall names share one answer: what the walls say that take
     everything.
     """
-    taken = _taken_away(user, request)
+    taken = _taken_away(user)
     if taken == frozenset():
         return [False] * len(pks)
     names = _codenames(model, permission)
@@ -130,7 +127,7 @@ def _walled(
         names &= taken
         if not names and None not in taken:
             return [False] * len(pks)
-    memo = request_memo(request or current_scope(), "ethical walls")
+    memo = request_memo("ethical walls")
     place = (_person(user), model._meta.label_lower, names)
     unknown = [pk for pk in pks if (*place, pk) not in memo]
     if unknown:
@@ -149,8 +146,7 @@ def _closed(user: Any, model: type[Model], action: P) -> tuple[int, ...] | Query
     that is built where nothing is remembered or no query can run.
     """
     names = _codenames(model, action)
-    scope = current_scope()
-    memo = request_memo(scope, "closed rows")
+    memo = request_memo("closed rows")
     # Permissions that no wall names share one answer, as in ``_walled``.
     named = names & (_taken_away(user) or names)
     key = (_person(user), model._meta.label_lower, named)
@@ -158,7 +154,7 @@ def _closed(user: Any, model: type[Model], action: P) -> tuple[int, ...] | Query
         return memo[key]
     blocked = barriers.blocked_any_q(user, model, names)
     rows = without_tree_walk(model._base_manager.filter(blocked)).values("pk")
-    if key in memo or scope is None or in_event_loop():
+    if key in memo or current_scope() is None or in_event_loop():
         return rows
     found = rows.order_by().values_list("pk", flat=True)[: MAX_WALLED_IDS + 1]
     memo[key] = ids = tuple(found)
@@ -226,7 +222,7 @@ def scope_walled(user: Any, row: Model, action: P = P.READ, /, **fields: str) ->
         pk = getattr(row, field.attname)
         if pk is None:
             continue
-        if _walled(user, field.related_model, [pk], action, None)[0]:
+        if _walled(user, field.related_model, [pk], action)[0]:
             return True
     return False
 

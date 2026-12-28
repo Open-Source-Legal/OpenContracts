@@ -50,6 +50,7 @@ from opencontractserver.annotations.models import (
     Annotation,
     AnnotationLabel,
 )
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.tests.base import BaseFixtureTestCase
 from opencontractserver.utils.ids import to_global_id
 
@@ -266,6 +267,7 @@ class DocTypeLabelsBadgeNPlusOneTests(BaseFixtureTestCase):
                 self.user = user
 
         info = _FakeInfo(_Ctx(self.user))
+        self.enterContext(answering(info.context))
         row = Annotation(corpus_id=self.corpus.pk)
         with CaptureQueriesContext(connection) as ctx:
             first = resolve_visible_fk(row, info, "corpus_id", "CorpusType")
@@ -448,17 +450,17 @@ class DocTypeLabelsBadgeNPlusOneTests(BaseFixtureTestCase):
     # ------------------------------------------------------------------ #
 
     def test_get_anonymous_user_id_caches_on_request(self) -> None:
-        """``get_anonymous_user_id`` memoises on ``info.context``."""
+        """``get_anonymous_user_id`` memoises for the request being answered."""
 
         class _Ctx:
             pass
 
-        info = _FakeInfo(_Ctx())
+        self.enterContext(answering(_Ctx()))
         with CaptureQueriesContext(connection) as ctx:
-            anon_id_first = get_anonymous_user_id(info)
+            anon_id_first = get_anonymous_user_id()
         first_lookup_queries = len(ctx.captured_queries)
         with CaptureQueriesContext(connection) as ctx2:
-            anon_id_second = get_anonymous_user_id(info)
+            anon_id_second = get_anonymous_user_id()
         self.assertEqual(anon_id_first, anon_id_second)
         self.assertEqual(
             len(ctx2.captured_queries),

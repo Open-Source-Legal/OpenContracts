@@ -1864,9 +1864,7 @@ def _get_node_MessageType(info, pk):
     """Resolve a single MessageType through its visibility policy."""
     if pk is None:
         return None
-    return BaseService.get_or_none(
-        ChatMessage, pk, info.context.user, request=info.context
-    )
+    return BaseService.get_or_none(ChatMessage, pk, info.context.user)
 
 
 register_type(

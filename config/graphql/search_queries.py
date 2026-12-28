@@ -273,9 +273,7 @@ def _resolve_Query_search_annotations_for_mention(
         qs = BaseService.filter_retrievable(Annotation, user)
     else:
         # The rows the corpus lists, with the parser output its documents share.
-        qs = AnnotationService.get_corpus_annotations(
-            corpus_pk, user, context=info.context
-        )
+        qs = AnnotationService.get_corpus_annotations(corpus_pk, user)
 
     if text_search:
         # Three complementary matchers, OR'd together, so the search box
@@ -411,7 +409,7 @@ def _resolve_Query_search_users_for_mention(
         return User.objects.none()
 
     # Use UserService for visibility filtering
-    qs = UserService.get_visible_users(user, request=info.context)
+    qs = UserService.get_visible_users(user)
 
     if text_search:
         # Only search public identifiers — never username (OAuth sub) or email.
@@ -500,7 +498,6 @@ def _resolve_Query_search_agents_for_mention(
         info.context.user,
         text_search=text_search,
         corpus_id=corpus_pk,
-        request=info.context,
     )
 
     # Order: Global first, then corpus-specific, then alphabetically by name

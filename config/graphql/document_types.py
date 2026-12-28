@@ -101,7 +101,7 @@ def _current_path_for_corpus(document, info, corpus_pk):
     ``self``; a helper method on the ObjectType would not be reachable via
     ``self`` from inside a resolver.
     """
-    cache = request_memo(info.context, "current paths of documents")
+    cache = request_memo("current paths of documents")
     key = (info.context.user.pk, document.id, str(corpus_pk))
     if key not in cache:
         cache[key] = (
@@ -173,7 +173,7 @@ def _docpath_visible_corpus_ids(info) -> Any:
     from opencontractserver.corpuses.models import Corpus
 
     user = info.context.user
-    memo = request_memo(info.context, "ids of readable corpuses")
+    memo = request_memo("ids of readable corpuses")
     if user.id not in memo:
         rows = BaseService.filter_visible(Corpus, user)
         memo[user.id] = set(rows.values_list("id", flat=True))
@@ -285,7 +285,6 @@ def _resolve_DocumentType_all_annotations(
         analysis_id=analysis_pk,
         structural=is_structural,
         check_current_version=root.is_current,
-        context=info.context,
     )
 
 
@@ -315,7 +314,6 @@ def _resolve_DocumentType_all_relationships(
             corpus_id=corpus_pk,
             analysis_id=analysis_pk,
             structural=is_structural,
-            context=info.context,
         )
     except Exception as e:
         logger.warning(
@@ -351,7 +349,6 @@ def _resolve_DocumentType_all_structural_relationships(
             corpus_id=(
                 int(from_global_id(corpus_id)[1]) if corpus_id is not None else None
             ),
-            context=info.context,
         )
         if relationship_ids:
             django_pks = [from_global_id(gid)[1] for gid in relationship_ids]
@@ -389,7 +386,6 @@ def _resolve_DocumentType_all_doc_relationships(root, info, corpus_id=None):
             user=user,
             document_id=root.id,
             corpus_id=int(corpus_pk) if corpus_pk else None,
-            request=info.context,
             include_historical=not root.is_current,
         )
     except Exception as e:
@@ -425,7 +421,6 @@ def _resolve_DocumentType_doc_relationship_count(root, info, corpus_id=None):
         counts = DocumentRelationshipService.get_relationship_counts_by_document(
             user=user,
             corpus_id=corpus_pk,
-            request=info.context,
             include_historical=not root.is_current,
         )
         return counts.get(root.id, 0)
@@ -484,9 +479,7 @@ def _resolve_DocumentType_summary_content(root, info, corpus_id):
     _, corpus_pk = from_global_id(corpus_id)
     try:
         # IDOR-safe corpus fetch via service layer.
-        corpus = BaseService.get_or_none(
-            Corpus, corpus_pk, info.context.user, request=info.context
-        )
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
         if corpus is None:
             raise Corpus.DoesNotExist
         return root.get_summary_for_corpus(corpus)
@@ -539,7 +532,6 @@ def _resolve_DocumentType_version_count(root, info):
     try:
         counts = DocumentVersionService.get_version_counts_by_tree(
             user=info.context.user,
-            request=info.context,
         )
         return counts.get(root.version_tree_id, 1)
     except Exception as e:
@@ -719,7 +711,7 @@ def _resolve_DocumentType_corpus_versions(root, info, corpus_id):
         return []
 
     cache_key = (info.context.user.pk, root.version_tree_id, corpus_pk)
-    cache = request_memo(info.context, "versions in a corpus")
+    cache = request_memo("versions in a corpus")
     if cache_key in cache:
         return cache[cache_key]
 
@@ -766,7 +758,7 @@ def _resolve_DocumentType_corpus_versions(root, info, corpus_id):
 def _resolve_DocumentType_can_restore(root, info, corpus_id):
     """Whether the viewer may restore an earlier version of this document."""
     return DocumentVersionService.can_restore(
-        info.context.user, root, from_global_id(corpus_id)[1], request=info.context
+        info.context.user, root, from_global_id(corpus_id)[1]
     )
 
 
@@ -785,7 +777,7 @@ def _resolve_DocumentType_can_view_history(root, info):
     if isinstance(user, AnonymousUser) or not user or not user.is_authenticated:
         return False
 
-    return BaseService.user_has(root, user, PermissionTypes.READ, request=info.context)
+    return BaseService.user_has(root, user, PermissionTypes.READ)
 
 
 def _resolve_DocumentType_can_retry(root, info):
@@ -811,9 +803,7 @@ def _resolve_DocumentType_can_retry(root, info):
         return False
 
     # Ordinary UPDATE already includes creator access.
-    return BaseService.user_has(
-        root, user, PermissionTypes.UPDATE, request=info.context
-    )
+    return BaseService.user_has(root, user, PermissionTypes.UPDATE)
 
 
 def _resolve_DocumentType_page_annotations(
@@ -935,16 +925,13 @@ def _resolve_DocumentType_folder_in_corpus(root, info, corpus_id):
     from opencontractserver.corpuses.services import FolderDocumentService
 
     _, corpus_pk = from_global_id(corpus_id)
-    corpus = BaseService.get_or_none(
-        Corpus, corpus_pk, info.context.user, request=info.context
-    )
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
     if corpus is None:
         return None
     return FolderDocumentService.get_document_folder(
         user=info.context.user,
         document=root,
         corpus=corpus,
-        request=info.context,
     )
 
 
@@ -2892,9 +2879,9 @@ def _get_queryset_DocumentRelationshipType(queryset, info):
     # visibility on source_document + target_document + corpus.
 
     user = info.context.user
-    return DocumentRelationshipService.get_visible_relationships(
-        user, request=info.context
-    ).filter(pk__in=queryset.values("pk"))
+    return DocumentRelationshipService.get_visible_relationships(user).filter(
+        pk__in=queryset.values("pk")
+    )
 
 
 register_type(

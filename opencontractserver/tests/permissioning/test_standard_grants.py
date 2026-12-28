@@ -10,6 +10,7 @@ from django.test import TestCase, TransactionTestCase
 from walls.shortcuts import assign_perm
 
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.shared.services.authorization import standard
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -82,10 +83,11 @@ class StandardGrantsTests(TestCase):
         path = DocumentPath.objects.create(**parent, path="/doc", version_number=1)
         row = Annotation.objects.create(**parent)
         note = Note.objects.create(**parent, title="Note")
-        user, ctx = self.reader, SimpleNamespace()
+        user = self.reader
+        self.enterContext(answering(SimpleNamespace()))
         grant = set_permissions_for_obj_to_user
         grant(user, self.corpus, [P.CRUD])
-        args = user, doc.pk, self.corpus.pk, ctx
+        args = user, doc.pk, self.corpus.pk
         self.assertEqual(policy.parent_rights(*args), policy.Rights(read=True))
         self.assertFalse(policy.creation_paths(user, self.corpus.pk).exists())
         self.assertFalse(policy.can_access_note(user, note, P.UPDATE))
@@ -98,9 +100,9 @@ class StandardGrantsTests(TestCase):
         grant(user, doc, [P.CRUD])
         self.assertTrue(policy.creation_paths(user, self.corpus.pk).exists())
         self.assertTrue(policy.can_access_note(user, note, P.UPDATE))
-        rights = policy.row_rights(row, user, ctx)
+        rights = policy.row_rights(row, user)
         self.assertTrue(rights.permits(P.UPDATE))
-        self.assertTrue(policy.can_change_row(user, row, P.UPDATE, request=ctx))
+        self.assertTrue(policy.can_change_row(user, row, P.UPDATE))
         rows = policy.document_rows(Annotation, doc, self.corpus.pk, user)
         projected = rows.annotate(**policy.project_rights(user, *rights)).get()
         self.assertTrue(projected._can_update)
@@ -112,14 +114,14 @@ class StandardGrantsTests(TestCase):
         )
         self.assertFalse(policy.document_rows(Annotation, doc, None, user).exists())
         grant(user, doc, [P.READ])
-        self.assertFalse(policy.row_rights(row, user, ctx).update)
-        self.assertFalse(policy.can_change_row(user, row, P.UPDATE, request=ctx))
+        self.assertFalse(policy.row_rights(row, user).update)
+        self.assertFalse(policy.can_change_row(user, row, P.UPDATE))
         self.assertFalse(policy.can_access_note(user, note, P.UPDATE))
         self.assertFalse(policy.can_change_row(AnonymousUser(), row, P.UPDATE))
         row.structural = True
-        self.assertFalse(policy.row_rights(row, self.owner, ctx).update)
+        self.assertFalse(policy.row_rights(row, self.owner).update)
         self.assertFalse(policy.can_change_row(self.owner, row, P.UPDATE))
-        shared = policy.row_rights(Annotation(structural=True), user, ctx)
+        shared = policy.row_rights(Annotation(structural=True), user)
         self.assertTrue(shared.read)
         self.assertFalse(shared.update)
         self.assertFalse(policy.can_access_note(AnonymousUser(), note, P.UPDATE))

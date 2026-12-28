@@ -146,7 +146,6 @@ class MetadataService(BaseService):
         document_ids: list[int],
         corpus_id: int,
         manual_only: bool = True,
-        context=None,
     ) -> dict[int, list[Datacell]]:
         """
         Get metadata datacells for multiple documents in a single optimized query.
@@ -164,7 +163,6 @@ class MetadataService(BaseService):
             document_ids: List of document IDs (local, not global)
             corpus_id: The corpus ID (local, not global)
             manual_only: If True, only return manual entry datacells (default)
-            context: Optional GraphQL context for request-level caching
 
         Returns:
             Dict mapping document_id -> list of Datacell objects
@@ -178,7 +176,7 @@ class MetadataService(BaseService):
             return result
 
         # The corpus decides first, for all documents.
-        corpus = cls.get_or_none(Corpus, corpus_id, user, request=context)
+        corpus = cls.get_or_none(Corpus, corpus_id, user)
         schema = getattr(corpus, "metadata_schema", None)
         if schema is None:
             return result

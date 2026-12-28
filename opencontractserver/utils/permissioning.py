@@ -44,7 +44,6 @@ def set_permissions_for_obj_to_user(
     permissions: list[PermissionTypes],
     *,
     is_new: bool = False,
-    request: Any = None,
 ) -> None:
     """
     Given an instance of a django Model, a user id or instance, and a list of desired permissions,
@@ -58,10 +57,6 @@ def set_permissions_for_obj_to_user(
     Args:
         is_new: The object was just created, so there are no grants to lock and
             read. Saves two queries.
-        request: Also invalidate entries on the supplied request. Shared revisions
-            expire other held instance/request snapshots for this object and user
-            in this process, even without a request. Both tiers discard reads
-            from rolled-back transactions and savepoints.
 
     Django membership/model-permission edits and Walls admin forms share
     this cache lifetime. Raw Walls or through-table writes, caller-supplied
@@ -87,7 +82,7 @@ def set_permissions_for_obj_to_user(
     requested = expand_grants(permissions)
     codenames = {action: f"{verb}_{model_name}" for action, verb in VERBS.items()}
     wanted = {name for action, name in codenames.items() if action in requested}
-    with permission_grant_change(instance, user.id, request=request):
+    with permission_grant_change(instance, user.id):
         held: set[str] = set()
         if not is_new:
             # Serialize replacements on the one row guaranteed to exist even

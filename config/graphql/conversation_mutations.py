@@ -265,13 +265,11 @@ def _mutate_CreateThreadMutation(
                     conversation,
                     [PermissionTypes.CRUD],
                     is_new=True,
-                    request=info.context,
                 )
                 _, error = ConversationService.post_message(
                     user,
                     initial_message,
                     conversation_id=conversation.pk,
-                    request=info.context,
                 )
                 if error:
                     transaction.set_rollback(True)
@@ -371,7 +369,7 @@ def _mutate_CreateThreadMessageMutation(
                     obj=None,
                 )
             saved, error = ConversationService.post_message(
-                user, content, conversation_id=conversation_pk, request=info.context
+                user, content, conversation_id=conversation_pk
             )
             if saved is None:
                 # Hidden and missing look the same.
@@ -438,7 +436,7 @@ def _mutate_ReplyToMessageMutation(payload_cls, root, info, content, parent_mess
                 )
 
             saved, error = ConversationService.post_message(
-                user, content, parent_id=parent_pk, request=info.context
+                user, content, parent_id=parent_pk
             )
             if saved is None:
                 # Hidden and missing look the same.
@@ -496,9 +494,7 @@ def _mutate_UpdateMessageMutation(payload_cls, root, info, content, message_id):
             user = info.context.user
             message_pk = from_global_id(message_id)[1]
 
-            saved, error = ConversationService.edit_message(
-                user, message_pk, content, request=info.context
-            )
+            saved, error = ConversationService.edit_message(user, message_pk, content)
             if saved is None:
                 # Hidden, missing and someone else's look the same.
                 if error == ConversationService.MESSAGE_NOT_FOUND:
@@ -564,9 +560,7 @@ def _mutate_DeleteConversationMutation(payload_cls, root, info, conversation_id)
                     message="You do not have permission to delete this conversation",
                 )
 
-            if not ConversationService.delete(
-                user, Conversation, conversation_pk, request=info.context
-            ).ok:
+            if not ConversationService.delete(user, Conversation, conversation_pk).ok:
                 return payload_cls(
                     ok=False,
                     message="You do not have permission to delete this conversation",
@@ -625,9 +619,7 @@ def _mutate_DeleteMessageMutation(payload_cls, root, info, message_id):
                     message="You do not have permission to delete this message",
                 )
 
-            if not ConversationService.delete(
-                user, ChatMessage, message_pk, request=info.context
-            ).ok:
+            if not ConversationService.delete(user, ChatMessage, message_pk).ok:
                 return payload_cls(
                     ok=False,
                     message="You do not have permission to delete this message",

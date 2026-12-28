@@ -412,7 +412,6 @@ def _mutate_UploadDocument(payload_cls, root, info, **kwargs):
                     user,
                     extract.corpus,
                     Document.objects.filter(pk=document.pk),
-                    request=info.context,
                 ).exists():
                     raise ValueError("The document is not in the extract's corpus")
                 extract.documents.add(document)
@@ -571,7 +570,6 @@ def _mutate_UpdateDocumentSummary(payload_cls, root, info, **kwargs):
                 from_global_id(document_id)[1],
                 from_global_id(corpus_id)[1],
                 new_content,
-                request=info.context,
             )
             if result.value is None:
                 return UpdateDocumentSummary(
@@ -853,7 +851,6 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
                 document,
                 info.context.user,
                 PermissionTypes.UPDATE,
-                request=info.context,
             ):
                 return RetryDocumentProcessing(
                     ok=False,
@@ -916,17 +913,13 @@ def _mutate_RestoreDeletedDocument(payload_cls, root, info, **kwargs):
             corpus_pk = from_global_id(corpus_id)[1]
 
             # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(
-                Document, doc_pk, user, request=info.context
-            )
+            document = BaseService.get_or_none(Document, doc_pk, user)
             if document is None:
                 return RestoreDeletedDocument(
                     ok=False, message=not_found_msg, document=None
                 )
 
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
             if corpus is None:
                 return RestoreDeletedDocument(
                     ok=False, message=not_found_msg, document=None
@@ -952,7 +945,6 @@ def _mutate_RestoreDeletedDocument(payload_cls, root, info, **kwargs):
             success, error = DocumentLifecycleService.restore_document(
                 user=user,
                 document_path=deleted_path,
-                request=info.context,
             )
 
             if not success:
@@ -1010,7 +1002,6 @@ def _mutate_RestoreDocumentToVersion(payload_cls, root, info, **kwargs):
                 info.context.user,
                 from_global_id(document_id)[1],
                 from_global_id(corpus_id)[1],
-                request=info.context,
             )
         except Exception:
             logger.exception("Failed to restore document to version")
@@ -1067,15 +1058,11 @@ def _mutate_PermanentlyDeleteDocument(payload_cls, root, info, **kwargs):
             corpus_pk = from_global_id(corpus_id)[1]
 
             # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(
-                Document, doc_pk, user, request=info.context
-            )
+            document = BaseService.get_or_none(Document, doc_pk, user)
             if document is None:
                 return PermanentlyDeleteDocument(ok=False, message=not_found_msg)
 
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
             if corpus is None:
                 return PermanentlyDeleteDocument(ok=False, message=not_found_msg)
 
@@ -1083,7 +1070,6 @@ def _mutate_PermanentlyDeleteDocument(payload_cls, root, info, **kwargs):
                 user=user,
                 document=document,
                 corpus=corpus,
-                request=info.context,
             )
 
             if not success:
@@ -1140,16 +1126,13 @@ def _mutate_EmptyTrash(payload_cls, root, info, **kwargs):
             # Service-layer fetch guarantees the corpus exists AND is visible
             # to the caller; the lifecycle service enforces write/DELETE
             # permission afterwards.
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
             if corpus is None:
                 raise Corpus.DoesNotExist
 
             deleted_count, error = DocumentLifecycleService.empty_trash(
                 user=user,
                 corpus=corpus,
-                request=info.context,
             )
 
             if error:
@@ -1208,16 +1191,13 @@ def _mutate_EmptyCorpus(payload_cls, root, info, **kwargs):
             corpus_pk = from_global_id(corpus_id)[1]
             # Service-layer fetch guarantees the corpus exists AND is visible
             # to the caller; the lifecycle service enforces DELETE permission.
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
             if corpus is None:
                 raise Corpus.DoesNotExist
 
             trashed_count, error = DocumentLifecycleService.empty_corpus(
                 user=user,
                 corpus=corpus,
-                request=info.context,
             )
 
             if error:
@@ -1382,14 +1362,11 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
             corpus_pk = from_global_id(corpus_id)[1]
 
             # Verify corpus visibility and READ permission before creating export.
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, info.context.user, request=info.context
-            )
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
             if corpus is None or BaseService.require_permission(
                 corpus,
                 info.context.user,
                 PermissionTypes.READ,
-                request=info.context,
             ):
                 return StartCorpusExport(
                     ok=False, message="Corpus not found", export=None
@@ -1426,7 +1403,6 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                 info.context.user,
                 export,
                 [PermissionTypes.CRUD],
-                request=info.context,
             )
 
             # For chaining, we convert analyses_ids from GraphQL global IDs -> PKs (if any).

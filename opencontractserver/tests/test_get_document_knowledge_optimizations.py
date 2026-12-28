@@ -32,7 +32,7 @@ from opencontractserver.annotations.services import AnnotationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.feedback.models import UserFeedback
-from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.request_memo import answering, request_memo
 from opencontractserver.types.enums import LabelType
 from opencontractserver.users.models import User
 
@@ -72,50 +72,45 @@ class ComputeEffectivePermissionsCacheTests(TestCase):
             creator=cls.owner,
         )
 
-    def test_permissions_cached_on_context(self) -> None:
-        ctx = _superuser_request_context()
+    def test_permissions_cached_for_the_request(self) -> None:
+        self.enterContext(answering(_superuser_request_context()))
         first = AnnotationService._compute_effective_permissions(
-            self.owner, self.document.pk, self.corpus.pk, context=ctx
+            self.owner, self.document.pk, self.corpus.pk
         )
-        cache = request_memo(ctx, "annotation rights")
+        cache = request_memo("annotation rights")
         self.assertIn((self.owner.pk, self.document.pk, self.corpus.pk), cache)
 
-        # The second call must consult the cache (same context, same key).
+        # The second call must consult the cache (same request, same key).
         second = AnnotationService._compute_effective_permissions(
-            self.owner, self.document.pk, self.corpus.pk, context=ctx
+            self.owner, self.document.pk, self.corpus.pk
         )
         self.assertEqual(first, second)
 
-    def test_document_and_corpus_lookups_cached_on_context(self) -> None:
+    def test_document_and_corpus_lookups_cached_for_the_request(self) -> None:
         """
         The Document/Corpus instance caches are meant to be primed by the
         first ``_get_*_for_request`` call so subsequent calls avoid the
         round-trip. With request-level caching the second invocation must
         run zero queries.
         """
-        ctx = _superuser_request_context()
+        self.enterContext(answering(_superuser_request_context()))
 
         with CaptureQueriesContext(connection) as queries_first:
-            AnnotationService._get_document_for_request(self.document.pk, ctx)
-            AnnotationService._get_corpus_for_request(self.corpus.pk, ctx)
+            AnnotationService._get_document_for_request(self.document.pk)
+            AnnotationService._get_corpus_for_request(self.corpus.pk)
         self.assertGreater(len(queries_first), 0)
 
         with CaptureQueriesContext(connection) as queries_second:
-            doc_again = AnnotationService._get_document_for_request(
-                self.document.pk, ctx
-            )
-            corpus_again = AnnotationService._get_corpus_for_request(
-                self.corpus.pk, ctx
-            )
+            doc_again = AnnotationService._get_document_for_request(self.document.pk)
+            corpus_again = AnnotationService._get_corpus_for_request(self.corpus.pk)
         self.assertEqual(len(queries_second), 0)
         self.assertEqual(doc_again.pk, self.document.pk)
         self.assertEqual(corpus_again.pk, self.corpus.pk)
 
-    def test_no_context_falls_through_without_crashing(self) -> None:
-        """``context=None`` must still work — the helper is callable from
-        non-GraphQL code paths."""
+    def test_no_request_falls_through_without_crashing(self) -> None:
+        """The helper is callable from non-GraphQL code paths, without a request."""
         result = AnnotationService._compute_effective_permissions(
-            self.owner, self.document.pk, self.corpus.pk, context=None
+            self.owner, self.document.pk, self.corpus.pk
         )
         self.assertEqual(result, (True, True, True, True, True))
 
@@ -414,7 +409,7 @@ class RequestCachedFetcherTests(TestCase):
     """
     Direct coverage for ``_get_document_for_request`` and
     ``_get_corpus_for_request`` — including the ``DoesNotExist`` paths and
-    the ``context=None`` fallback that ``_compute_effective_permissions``
+    the fallback without a request that ``_compute_effective_permissions``
     doesn't otherwise reach.
     """
 
@@ -430,37 +425,37 @@ class RequestCachedFetcherTests(TestCase):
         cls.document = Document.objects.create(title="Cache Doc", creator=cls.owner)
         cls.corpus = Corpus.objects.create(title="Cache Corpus", creator=cls.owner)
 
-    def test_get_document_with_no_context_returns_instance(self) -> None:
-        instance = AnnotationService._get_document_for_request(self.document.pk, None)
+    def test_get_document_without_a_request_returns_instance(self) -> None:
+        instance = AnnotationService._get_document_for_request(self.document.pk)
         self.assertIsNotNone(instance)
         self.assertEqual(instance.pk, self.document.pk)
 
-    def test_get_document_with_no_context_returns_none_for_missing(self) -> None:
-        self.assertIsNone(AnnotationService._get_document_for_request(9_999_999, None))
+    def test_get_document_without_a_request_returns_none_for_missing(self) -> None:
+        self.assertIsNone(AnnotationService._get_document_for_request(9_999_999))
 
-    def test_get_corpus_with_no_context_returns_instance(self) -> None:
-        instance = AnnotationService._get_corpus_for_request(self.corpus.pk, None)
+    def test_get_corpus_without_a_request_returns_instance(self) -> None:
+        instance = AnnotationService._get_corpus_for_request(self.corpus.pk)
         self.assertIsNotNone(instance)
         self.assertEqual(instance.pk, self.corpus.pk)
 
-    def test_get_corpus_with_no_context_returns_none_for_missing(self) -> None:
-        self.assertIsNone(AnnotationService._get_corpus_for_request(9_999_999, None))
+    def test_get_corpus_without_a_request_returns_none_for_missing(self) -> None:
+        self.assertIsNone(AnnotationService._get_corpus_for_request(9_999_999))
 
     def test_missing_document_caches_none_for_subsequent_calls(self) -> None:
-        ctx = SimpleNamespace()
-        first = AnnotationService._get_document_for_request(9_999_999, ctx)
+        self.enterContext(answering(SimpleNamespace()))
+        first = AnnotationService._get_document_for_request(9_999_999)
         self.assertIsNone(first)
         # Second call must hit the cache (zero queries).
         with CaptureQueriesContext(connection) as captured:
-            second = AnnotationService._get_document_for_request(9_999_999, ctx)
+            second = AnnotationService._get_document_for_request(9_999_999)
         self.assertIsNone(second)
         self.assertEqual(len(captured.captured_queries), 0)
 
     def test_missing_corpus_caches_none_for_subsequent_calls(self) -> None:
-        ctx = SimpleNamespace()
-        first = AnnotationService._get_corpus_for_request(9_999_999, ctx)
+        self.enterContext(answering(SimpleNamespace()))
+        first = AnnotationService._get_corpus_for_request(9_999_999)
         self.assertIsNone(first)
         with CaptureQueriesContext(connection) as captured:
-            second = AnnotationService._get_corpus_for_request(9_999_999, ctx)
+            second = AnnotationService._get_corpus_for_request(9_999_999)
         self.assertIsNone(second)
         self.assertEqual(len(captured.captured_queries), 0)

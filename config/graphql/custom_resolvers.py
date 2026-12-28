@@ -43,7 +43,6 @@ def resolve_doc_annotations(document, info, **kwargs) -> Any:
     return AnnotationService.get_document_annotations(
         document_id=document.id,
         user=info.context.user,
-        context=info.context,
         structural=kwargs.get("structural"),
         corpus_id=None if corpus_id is None else int(corpus_id),
     )

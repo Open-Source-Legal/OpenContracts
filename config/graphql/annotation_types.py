@@ -261,7 +261,6 @@ def _resolve_AnnotationType_descendants_tree(root, info):
         info.context.user,
         mode="descendants",
         text_field="raw_text",
-        request=info.context,
     )
     return build_flat_tree(nodes, type_name="AnnotationType", text_key="raw_text")
 
@@ -272,7 +271,6 @@ def _resolve_AnnotationType_full_tree(root, info):
         info.context.user,
         mode="full",
         text_field="raw_text",
-        request=info.context,
     )
     return build_flat_tree(nodes, type_name="AnnotationType", text_key="raw_text")
 
@@ -283,7 +281,6 @@ def _resolve_AnnotationType_subtree(root, info):
         info.context.user,
         mode="subtree",
         text_field="raw_text",
-        request=info.context,
     )
     return build_flat_tree(nodes, type_name="AnnotationType", text_key="raw_text")
 
@@ -297,7 +294,7 @@ class AnnotationType(Node):
         )
 
         state = AnnotationVersionReviewService.state_for_annotation(
-            info.context.user, self, request=info.context
+            info.context.user, self
         )
         return AnnotationVersionState(state) if state else None
 
@@ -407,9 +404,7 @@ class AnnotationType(Node):
             self,
             info,
             "link_url",
-            lambda rows: CorpusReferenceService.open_links(
-                rows, info.context.user, request=info.context
-            ),
+            lambda rows: CorpusReferenceService.open_links(rows, info.context.user),
         )
 
     data: GenericScalar | None = strawberry.field(name="data", default=None)
@@ -1145,7 +1140,7 @@ def _resolve_AnnotationLabelType_my_permissions(root, info):
             lambda labels: rights_on_labels(user, labels),
         )
         verbs = set(found or ())
-        if not user.is_authenticated or user.id == get_anonymous_user_id(info):
+        if not user.is_authenticated or user.id == get_anonymous_user_id():
             verbs &= {"read"}
     if getattr(root, "is_public", False) or getattr(root, "read_only", False):
         verbs.add("read")
@@ -2140,9 +2135,7 @@ class CorpusReferenceType(Node):
     ):
         from opencontractserver.enrichment.services import CorpusReferenceService
 
-        return CorpusReferenceService.current_target(
-            self, info.context.user, request=info.context
-        )
+        return CorpusReferenceService.current_target(self, info.context.user)
 
     @strawberry.field(name="targetIsSuperseded")
     def target_is_superseded(self, info: strawberry.Info) -> bool:
@@ -2154,15 +2147,13 @@ class CorpusReferenceType(Node):
     def target_version_number(self, info: strawberry.Info) -> int | None:
         from opencontractserver.enrichment.services import CorpusReferenceService
 
-        return CorpusReferenceService.target_version_number(self, request=info.context)
+        return CorpusReferenceService.target_version_number(self)
 
     @strawberry.field(name="currentTargetVersionNumber")
     def current_target_version_number(self, info: strawberry.Info) -> int | None:
         from opencontractserver.enrichment.services import CorpusReferenceService
 
-        target = CorpusReferenceService.current_target(
-            self, info.context.user, request=info.context
-        )
+        target = CorpusReferenceService.current_target(self, info.context.user)
         return target._reference_version_number if target else None
 
     @strawberry.field(name="canonicalKey")
@@ -2254,14 +2245,13 @@ def _resolve_NoteType_descendants_tree(root, info):
         info.context.user,
         mode="descendants",
         text_field="content",
-        request=info.context,
     )
     return build_flat_tree(nodes, type_name="NoteType", text_key="content")
 
 
 def _resolve_NoteType_full_tree(root, info):
     nodes = TreeTraversalService.get_nodes(
-        root, info.context.user, mode="full", text_field="content", request=info.context
+        root, info.context.user, mode="full", text_field="content"
     )
     return build_flat_tree(nodes, type_name="NoteType", text_key="content")
 
@@ -2272,7 +2262,6 @@ def _resolve_NoteType_subtree(root, info):
         info.context.user,
         mode="subtree",
         text_field="content",
-        request=info.context,
     )
     return build_flat_tree(nodes, type_name="NoteType", text_key="content")
 

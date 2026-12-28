@@ -47,15 +47,13 @@ class BaseService:
         pk: Any,
         user: Any,
         permission: Any = None,
-        *,
-        request: Any = None,
     ) -> Any | None:
         """The row, if it exists and ``user`` has ``permission`` (READ) on it.
 
         ``None`` otherwise, for a malformed ``pk`` too: a caller cannot tell a row
         that is missing from one that is forbidden, and must not try to.
         """
-        return lookup(model.objects, pk, user, permission, request=request)
+        return lookup(model.objects, pk, user, permission)
 
     @staticmethod
     def get_all_or_none(model: Any, pks: Any, user: Any, permission: Any) -> Any | None:
@@ -157,8 +155,6 @@ class BaseService:
         instance: Any,
         user: Any,
         permission: Any,
-        *,
-        request: Any = None,
     ) -> bool:
         """Return ``True`` iff ``user`` holds ``permission`` on ``instance``.
 
@@ -174,7 +170,7 @@ class BaseService:
         ``opencontractserver/tests/architecture/test_graphql_service_layer.py``).
         """
         manager = type(instance).objects
-        return manager.user_can(user, instance, permission, request=request)
+        return manager.user_can(user, instance, permission)
 
     @staticmethod
     def require_permission(
@@ -182,7 +178,6 @@ class BaseService:
         user: Any,
         permission: Any,
         *,
-        request: Any = None,
         error_message: str | None = None,
     ) -> str:
         """Return ``""`` when ``user`` holds ``permission`` on ``instance``.
@@ -205,8 +200,7 @@ class BaseService:
         ``if user_can(...)`` idiom this helper replaced. The idiomatic
         consumer-side pattern in ``config/graphql/`` is therefore::
 
-            if BaseService.require_permission(obj, user, PermissionTypes.X,
-                                              request=info.context):
+            if BaseService.require_permission(obj, user, PermissionTypes.X):
                 return Mutation(ok=False, message="...")
 
         Read as "if denied, bail". Engineers cross-reading old and new
@@ -216,7 +210,7 @@ class BaseService:
         with the legacy direction (boolean grant) — e.g. for UI-state
         fields like ``can_edit_summary``.
         """
-        if BaseService.user_has(instance, user, permission, request=request):
+        if BaseService.user_has(instance, user, permission):
             return ""
         log_denial(user, instance, permission)
         if error_message is not None:

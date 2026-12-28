@@ -127,7 +127,6 @@ def _mutate_StartDocumentAnalysisMutation(
             document_pk=document_pk,
             corpus_pk=corpus_pk,
             analysis_input_data=analysis_input_data,
-            request=info.context,
         )
     except Exception as e:
         logger.error(f"StartDocumentAnalysisMutation error: {e}", exc_info=True)
@@ -207,9 +206,7 @@ def _mutate_DeleteAnalysisMutation(payload_cls, root, info, id):
     except Exception:
         return payload_cls(ok=False, message=not_found_msg)
 
-    result = AnalysisLifecycleService.delete_analysis(
-        info.context.user, analysis_pk, request=info.context
-    )
+    result = AnalysisLifecycleService.delete_analysis(info.context.user, analysis_pk)
     if not result.ok:
         return payload_cls(ok=False, message=result.error)
     return payload_cls(ok=True, message="SUCCESS")
@@ -249,7 +246,7 @@ def _mutate_MakeAnalysisPublic(payload_cls, root, info, analysis_id):
         try:
             analysis_pk = from_global_id(analysis_id)[1]
             result = AnalysisLifecycleService.make_public(
-                info.context.user, analysis_pk, request=info.context
+                info.context.user, analysis_pk
             )
             return payload_cls(
                 ok=result.ok,

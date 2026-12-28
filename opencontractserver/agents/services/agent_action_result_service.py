@@ -2,8 +2,7 @@
 
 Migrates the inline filtering composition from
 ``config/graphql/action_queries.py`` (``resolve_agent_action_results``) onto a
-classmethod-based service that threads ``request`` for Tier-2 permission
-caching.
+classmethod-based service.
 
 Phase 5 of the service-layer centralization roadmap — see
 ``docs/refactor_plans/2026-05-19-service-layer-centralization-design.md``.
@@ -25,7 +24,7 @@ class AgentActionResultService(BaseService):
     A user can see a result if they can read the action's corpus and what the
     run was about (``authorization/discovery.py``). This service is the
     canonical entry point for the resolver — it composes the per-corpus
-    defense-in-depth check and threads ``request`` for the permission cache.
+    defense-in-depth check.
     """
 
     @classmethod
@@ -36,7 +35,6 @@ class AgentActionResultService(BaseService):
         corpus_action_id: int | None = None,
         document_id: int | None = None,
         status: str | None = None,
-        request: Any = None,
     ) -> QuerySet:
         """Return agent action results visible to ``user``, optionally filtered.
 

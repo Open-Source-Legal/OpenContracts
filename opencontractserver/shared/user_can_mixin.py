@@ -132,7 +132,6 @@ class UserCanMixin:
         permission: PermissionTypes,
         *,
         include_group_permissions: bool = True,
-        request: Any = None,
     ) -> bool:
         from opencontractserver.shared.services.authorization.policies import can
 
@@ -141,7 +140,6 @@ class UserCanMixin:
             instance,
             permission,
             include_group_permissions=include_group_permissions,
-            request=request,
         )
 
 
@@ -205,7 +203,6 @@ class InstanceUserCanMixin(PermissionStateMixin):
         permission: PermissionTypes,
         *,
         include_group_permissions: bool = True,
-        request: Any = None,
     ) -> bool:
         # ``_default_manager`` is supplied by every concrete Django model
         # class this mixin is paired with — not by the mixin itself — so
@@ -223,5 +220,4 @@ class InstanceUserCanMixin(PermissionStateMixin):
             self,
             permission,
             include_group_permissions=include_group_permissions,
-            request=request,
         )

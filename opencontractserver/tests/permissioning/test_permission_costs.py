@@ -17,7 +17,7 @@ from opencontractserver.annotations.models import (
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.request_memo import answering, request_memo
 from opencontractserver.shared.services.authorization.standard import (
     is_locked_by_other,
     readable_rows,
@@ -349,12 +349,14 @@ class TreeWalkTests(TestCase):
 class RequestMemoTests(SimpleTestCase):
     def test_it_lasts_as_long_as_the_request(self):
         request = SimpleNamespace()
-        request_memo(request, "a")["key"] = 1
-        self.assertEqual(request_memo(request, "a"), {"key": 1})
-        self.assertEqual(request_memo(request, "b"), {})
-        self.assertEqual(request_memo(SimpleNamespace(), "a"), {})
+        with answering(request):
+            request_memo("a")["key"] = 1
+            self.assertEqual(request_memo("b"), {})
+        with answering(SimpleNamespace()):
+            self.assertEqual(request_memo("a"), {})
+        with answering(request):
+            self.assertEqual(request_memo("a"), {"key": 1})
 
-    def test_it_forgets_at_once_without_a_place_to_keep_it(self):
-        for nowhere in (None, object()):
-            request_memo(nowhere, "a")["key"] = 1
-            self.assertEqual(request_memo(nowhere, "a"), {})
+    def test_it_forgets_at_once_without_a_request(self):
+        request_memo("a")["key"] = 1
+        self.assertEqual(request_memo("a"), {})

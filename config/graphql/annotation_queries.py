@@ -172,9 +172,7 @@ def _resolve_Query_corpus_references(root, info, corpus_id, **kwargs):
         # an arbitrary (possibly invisible) document has references in this
         # corpus. An invisible document yields the same empty result as one
         # with no references.
-        document = BaseService.get_or_none(
-            Document, doc_pk, info.context.user, request=info.context
-        )
+        document = BaseService.get_or_none(Document, doc_pk, info.context.user)
         if document is None:
             return CorpusReference.objects.none()
         qs = CorpusReferenceService.for_document(
@@ -293,9 +291,7 @@ def _resolve_Query_governance_graph(root, info, corpus_id, limit=None):
     if limit is not None and 0 < limit < node_cap:
         node_cap = limit
 
-    data = GovernanceGraphService.build(
-        info.context.user, int(corpus_pk), node_cap, request=info.context
-    )
+    data = GovernanceGraphService.build(info.context.user, int(corpus_pk), node_cap)
     if data is None:
         return empty
 
@@ -686,7 +682,6 @@ def _resolve_Query_annotations(
             user=info.context.user,
             structural=structural,
             analysis_isnull=analysis_isnull,
-            context=info.context,
         )
         # Mark filters already applied by optimizer to prevent double-filtering
         structural = None
@@ -1690,9 +1685,7 @@ def _resolve_Query_geographic_annotations_for_corpus(
     from opencontractserver.corpuses.models import Corpus
 
     django_pk = from_global_id(corpus_id)[1]
-    corpus = BaseService.get_or_none(
-        Corpus, django_pk, info.context.user, request=info.context
-    )
+    corpus = BaseService.get_or_none(Corpus, django_pk, info.context.user)
     # IDOR-safe: same empty response whether the corpus doesn't exist or
     # is invisible — never leaks existence.
     if corpus is None:
@@ -1719,7 +1712,6 @@ def _resolve_Query_geographic_annotations_for_corpus(
             corpus=corpus,
             bbox=bbox_obj,
             label_types=label_types,
-            request=info.context,
         )
     except ValueError as exc:
         raise GraphQLError(str(exc)) from exc
@@ -1793,7 +1785,6 @@ def _resolve_Query_global_geographic_annotations(
             user=info.context.user,
             bbox=bbox_obj,
             label_types=label_types,
-            request=info.context,
         )
     except ValueError as exc:
         raise GraphQLError(str(exc)) from exc

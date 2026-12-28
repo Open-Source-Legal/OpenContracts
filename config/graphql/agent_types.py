@@ -890,9 +890,7 @@ def _get_node_AgentConfigurationType(info, pk):
         return None
     from opencontractserver.agents.services import AgentConfigurationService
 
-    return AgentConfigurationService.get_agent_by_id(
-        info.context.user, int(pk), request=info.context
-    )
+    return AgentConfigurationService.get_agent_by_id(info.context.user, int(pk))
 
 
 register_type(

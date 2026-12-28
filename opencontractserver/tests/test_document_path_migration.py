@@ -17,6 +17,7 @@ from django.test.utils import CaptureQueriesContext
 
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.users.models import User
 
 
@@ -481,6 +482,7 @@ class TestDocumentPathTypeCaching(TestCase):
         )
 
         info = self._make_info(self.user)
+        self.enterContext(answering(info.context))
 
         result1 = _get_visible_corpus_ids(info)
         result2 = _get_visible_corpus_ids(info)
@@ -495,6 +497,7 @@ class TestDocumentPathTypeCaching(TestCase):
         )
 
         info = self._make_info(self.user)
+        self.enterContext(answering(info.context))
 
         # First call should execute at least one query
         with CaptureQueriesContext(connection) as first_call:
@@ -519,12 +522,13 @@ class TestDocumentPathTypeCaching(TestCase):
 
         # Shared context simulates two users in same request (e.g., impersonation)
         info = self._make_info(self.user)
+        self.enterContext(answering(info.context))
         result1 = _get_visible_corpus_ids(info)
 
         info2 = self._make_info(user2)
         result2 = _get_visible_corpus_ids(info2)
 
-        # Different contexts, different cache entries
+        # Different users, different cache entries
         self.assertIsNot(result1, result2)
 
     def test_cache_handles_anonymous_user(self):

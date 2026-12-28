@@ -14,6 +14,7 @@ from opencontractserver.corpuses.admin import CorpusAdmin
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.Managers import _apply_document_prefetches
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.types.enums import PermissionTypes
 
 User = get_user_model()
@@ -187,10 +188,9 @@ class TestAnalyzerAdmin(TestCase):
                             rows = _apply_document_prefetches(rows, reader)
                         held, cold = rows.get(), rows.get()
                         request = SimpleNamespace(user=reader)
+                        self.enterContext(answering(request))
                         self.assertEqual(
-                            held.user_can(
-                                reader, PermissionTypes.READ, request=request
-                            ),
+                            held.user_can(reader, PermissionTypes.READ),
                             allowed,
                         )
                         url = reverse(
@@ -206,9 +206,7 @@ class TestAnalyzerAdmin(TestCase):
                         )
                         for instance in (held, cold):
                             self.assertEqual(
-                                instance.user_can(
-                                    reader, PermissionTypes.READ, request=request
-                                ),
+                                instance.user_can(reader, PermissionTypes.READ),
                                 not allowed,
                             )
                             self.assertEqual(

@@ -108,8 +108,6 @@ class CorpusIntelligenceSetupService(BaseService):
         cls,
         user: Any,
         corpus_pk: int,
-        *,
-        request: Any = None,
     ) -> ServiceResult[IntelligenceSetupStatus]:
         """Report which bundle pieces are already installed on the corpus.
 
@@ -157,9 +155,7 @@ class CorpusIntelligenceSetupService(BaseService):
                 missing_template_names=missing,
                 # Mirrors setup()'s gate so the CTA never renders for viewers
                 # whose click is guaranteed to fail.
-                can_setup=cls.user_has(
-                    corpus, user, PermissionTypes.CRUD, request=request
-                ),
+                can_setup=cls.user_has(corpus, user, PermissionTypes.CRUD),
             )
         )
 
@@ -171,8 +167,6 @@ class CorpusIntelligenceSetupService(BaseService):
         cls,
         user: Any,
         corpus_pk: int,
-        *,
-        request: Any = None,
     ) -> ServiceResult[IntelligenceSetupSummary]:
         """Install the bundle and kick off enrichment over existing documents.
 
@@ -190,9 +184,7 @@ class CorpusIntelligenceSetupService(BaseService):
         # check into one call (the canonical pattern, same as ``status()``'s
         # READ gate). A user without CRUD gets ``None`` and the
         # indistinguishable not-found message, so existence can't be enumerated.
-        corpus = cls.get_or_none(
-            Corpus, corpus_pk, user, PermissionTypes.CRUD, request=request
-        )
+        corpus = cls.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
         if corpus is None:
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
 
@@ -203,9 +195,9 @@ class CorpusIntelligenceSetupService(BaseService):
             reference_available=False,
         )
 
-        cls._setup_reference_enrichment(user, corpus, summary, request=request)
-        batch_total = cls._setup_templates(user, corpus, summary, request=request)
-        cls._setup_structured_profile(user, corpus, request=request)
+        cls._setup_reference_enrichment(user, corpus, summary)
+        batch_total = cls._setup_templates(user, corpus, summary)
+        cls._setup_structured_profile(user, corpus)
         # Every batch run already computes the active-document total; only
         # fall back to a standalone corpus-as-gate count through the service
         # (the setup user holds CRUD, hence READ) when no batch ran — same
@@ -213,9 +205,7 @@ class CorpusIntelligenceSetupService(BaseService):
         summary.total_active_documents = (
             batch_total
             if batch_total is not None
-            else CorpusDocumentService.get_corpus_documents(
-                user, corpus, request=request
-            ).count()
+            else CorpusDocumentService.get_corpus_documents(user, corpus).count()
         )
 
         cls.log_action(
@@ -254,8 +244,6 @@ class CorpusIntelligenceSetupService(BaseService):
         user: Any,
         corpus: Any,
         summary: IntelligenceSetupSummary,
-        *,
-        request: Any = None,
     ) -> None:
         """Install the reference-web action and start the first weave."""
         from opencontractserver.analyzer.models import Analysis
@@ -301,9 +289,7 @@ class CorpusIntelligenceSetupService(BaseService):
                 },
             )
             if created:
-                set_permissions_for_obj_to_user(
-                    user, action, [PermissionTypes.CRUD], request=request
-                )
+                set_permissions_for_obj_to_user(user, action, [PermissionTypes.CRUD])
                 summary.reference_action_installed_now = True
             else:
                 summary.reference_action_already_installed = True
@@ -331,7 +317,6 @@ class CorpusIntelligenceSetupService(BaseService):
             user,
             analyzer_pk=analyzer.pk,
             corpus_pk=corpus.pk,
-            request=request,
         )
         summary.reference_analysis_started = bool(result.ok)
         if not result.ok:
@@ -348,8 +333,6 @@ class CorpusIntelligenceSetupService(BaseService):
         user: Any,
         corpus: Any,
         summary: IntelligenceSetupSummary,
-        *,
-        request: Any = None,
     ) -> int | None:
         """Clone the bundle templates and batch-run each over existing docs.
 
@@ -391,7 +374,7 @@ class CorpusIntelligenceSetupService(BaseService):
 
             try:
                 action, created = CorpusActionService.install_template(
-                    user, corpus, template, request=request
+                    user, corpus, template
                 )
             except Exception as exc:
                 # Any non-IntegrityError clone failure (e.g. OperationalError,
@@ -417,7 +400,7 @@ class CorpusIntelligenceSetupService(BaseService):
             # first cap-many documents instead of nothing — the remainder is
             # reported so the UI can say what's deferred.
             batch = CorpusActionService.batch_run_action(
-                user, action, request=request, allow_partial=True
+                user, action, allow_partial=True
             )
             if batch.ok and batch.value is not None:
                 outcome.queued_count = batch.value.queued_count
@@ -443,8 +426,6 @@ class CorpusIntelligenceSetupService(BaseService):
         cls,
         user: Any,
         corpus: Any,
-        *,
-        request: Any = None,
     ) -> None:
         """Install the default Collection Profile fieldset + add_document action,
         then backfill existing documents exactly once.
@@ -486,7 +467,7 @@ class CorpusIntelligenceSetupService(BaseService):
         )
 
         try:
-            if not can_manage(user, corpus, request=request):
+            if not can_manage(user, corpus):
                 return
             # A second installer must not duplicate an existing profile or
             # start filling another installer's schema by matching its name.
@@ -509,11 +490,9 @@ class CorpusIntelligenceSetupService(BaseService):
                 defaults={"name": PROFILE_ACTION_NAME, "creator": user},
             )
             if action_created:
-                set_permissions_for_obj_to_user(
-                    user, action, [PermissionTypes.CRUD], request=request
-                )
+                set_permissions_for_obj_to_user(user, action, [PermissionTypes.CRUD])
 
-            if action.disabled or not can_start(user, action, request=request):
+            if action.disabled or not can_start(user, action):
                 return
 
             # The single accumulating extract — keyed on
@@ -538,13 +517,10 @@ class CorpusIntelligenceSetupService(BaseService):
                     user,
                     extract,
                     [PermissionTypes.CRUD],
-                    request=request,
                     is_new=True,
                 )
 
-            elif not cls.user_has(
-                extract, user, PermissionTypes.UPDATE, request=request
-            ):
+            elif not cls.user_has(extract, user, PermissionTypes.UPDATE):
                 return
 
             # One-time backfill of the documents already in the corpus. New docs
@@ -556,9 +532,7 @@ class CorpusIntelligenceSetupService(BaseService):
             # extract's runner cannot read, so a corpus-as-gate backfill would
             # only add rows that fail.
             docs = list(
-                CorpusDocumentService.get_corpus_documents_visible_to_user(
-                    user, corpus, request=request
-                )
+                CorpusDocumentService.get_corpus_documents_visible_to_user(user, corpus)
             )
             if not docs:
                 return

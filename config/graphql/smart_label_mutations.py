@@ -154,7 +154,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
     try:
         # Get corpus
         corpus_pk = from_global_id(corpus_id)[1]
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, request=info.context)
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
         if corpus is None:
             raise Corpus.DoesNotExist
 
@@ -163,7 +163,6 @@ def _mutate_SmartLabelSearchOrCreateMutation(
             corpus,
             user,
             PermissionTypes.UPDATE,
-            request=info.context,
             error_message="You don't have permission to update this corpus",
         )
         if permission_error:
@@ -203,7 +202,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
         # Search for existing labels with case-insensitive partial match
         if labelset:
             labels = list(
-                offered_labels(user, corpus, request=info.context).filter(
+                offered_labels(user, corpus).filter(
                     text__icontains=search_term, label_type=label_type
                 )
             )
@@ -219,7 +218,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
                     text=search_term, label_type=label_type
                 ).exists()
             )
-            if taken or not can_extend_labels(user, corpus, request=info.context):
+            if taken or not can_extend_labels(user, corpus):
                 return payload_cls(
                     ok=False,
                     message="Label set not found or permission denied.",
@@ -270,10 +269,7 @@ def _mutate_SmartLabelSearchOrCreateMutation(
         labels=labels,
         labelset=(
             labelset
-            if labelset
-            and BaseService.user_has(
-                labelset, user, PermissionTypes.READ, request=info.context
-            )
+            if labelset and BaseService.user_has(labelset, user, PermissionTypes.READ)
             else None
         ),
         labelset_created=labelset_created,
@@ -378,9 +374,7 @@ def _mutate_SmartLabelListMutation(
     # is indistinguishable from a missing one. Without this gate any
     # logged-in user could enumerate a private corpus's labelset taxonomy.
     corpus_pk = from_global_id(corpus_id)[1]
-    corpus = BaseService.get_or_none(
-        Corpus, corpus_pk, user, PermissionTypes.READ, request=info.context
-    )
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.READ)
     if corpus is None:
         return payload_cls(
             ok=False,
@@ -394,14 +388,14 @@ def _mutate_SmartLabelListMutation(
         # Check permissions (boolean flag for UI/response shape — use the
         # BaseService bool helper instead of touching Tier-0 directly).
         can_create_labels = BaseService.user_has(
-            corpus, user, PermissionTypes.UPDATE, request=info.context
-        ) and can_extend_labels(user, corpus, request=info.context, attempt=False)
+            corpus, user, PermissionTypes.UPDATE
+        ) and can_extend_labels(user, corpus, attempt=False)
 
         # Check labelset
         if corpus.label_set:
             has_labelset = True
 
-            label_queryset = offered_labels(user, corpus, request=info.context)
+            label_queryset = offered_labels(user, corpus)
             if label_type:
                 label_queryset = label_queryset.filter(label_type=label_type)
             labels = list(label_queryset)

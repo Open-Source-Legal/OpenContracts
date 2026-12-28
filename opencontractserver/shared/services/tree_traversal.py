@@ -16,7 +16,6 @@ class TreeTraversalService(BaseService):
         *,
         mode: Literal["descendants", "full", "subtree"],
         text_field: str,
-        request: Any = None,
     ) -> list[dict[str, Any]]:
         """Traverse only visible edges, stopping at inaccessible ancestors.
 

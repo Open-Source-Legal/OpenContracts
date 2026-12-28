@@ -174,7 +174,7 @@ def _resolve_Query_user_badges(root, info, **kwargs):
     """
     from opencontractserver.badges.services import BadgeService
 
-    return BadgeService.get_visible_user_badges(info.context.user, request=info.context)
+    return BadgeService.get_visible_user_badges(info.context.user)
 
 
 def q_user_badges(
@@ -328,9 +328,7 @@ def _resolve_Query_agents(root, info, **kwargs):
     """
     from opencontractserver.agents.services import AgentConfigurationService
 
-    return AgentConfigurationService.list_visible_agents(
-        info.context.user, request=info.context
-    )
+    return AgentConfigurationService.list_visible_agents(info.context.user)
 
 
 def q_agents(
@@ -405,9 +403,7 @@ def _resolve_Query_agent_configurations(root, info, **kwargs):
     """
     from opencontractserver.agents.services import AgentConfigurationService
 
-    return AgentConfigurationService.list_visible_agents(
-        info.context.user, request=info.context
-    )
+    return AgentConfigurationService.list_visible_agents(info.context.user)
 
 
 def q_agent_configurations(
@@ -578,7 +574,7 @@ def _resolve_Query_notifications(root, info, **kwargs):
     """
     from opencontractserver.notifications.services import NotificationService
 
-    return NotificationService.list_for_user(info.context.user, request=info.context)
+    return NotificationService.list_for_user(info.context.user)
 
 
 def q_notifications(
@@ -668,7 +664,7 @@ def _resolve_Query_unread_notification_count(root, info, **kwargs):
     """
     from opencontractserver.notifications.services import NotificationService
 
-    return NotificationService.unread_count(info.context.user, request=info.context)
+    return NotificationService.unread_count(info.context.user)
 
 
 def q_unread_notification_count(info: strawberry.Info) -> int | None:
@@ -696,12 +692,7 @@ def _resolve_Query_corpus_leaderboard(root, info, corpus_id, limit=10):
         _, corpus_pk = from_global_id(corpus_id)
 
         # Check if user has access to this corpus.
-        if (
-            BaseService.get_or_none(
-                Corpus, corpus_pk, info.context.user, request=info.context
-            )
-            is None
-        ):
+        if BaseService.get_or_none(Corpus, corpus_pk, info.context.user) is None:
             raise Corpus.DoesNotExist
 
         # Get top users by reputation for this corpus
@@ -836,7 +827,6 @@ def _resolve_Query_leaderboard(
                     Corpus,
                     corpus_django_pk,
                     info.context.user,
-                    request=info.context,
                 )
                 is None
             ):
@@ -853,9 +843,9 @@ def _resolve_Query_leaderboard(
 
     if metric == "badges":
         # Count the badges the viewer can see, per user
-        badge_query = BadgeService.get_visible_user_badges(
-            current_user, request=info.context
-        ).filter(user__in=users)
+        badge_query = BadgeService.get_visible_user_badges(current_user).filter(
+            user__in=users
+        )
         if cutoff_date:
             badge_query = badge_query.filter(awarded_at__gte=cutoff_date)
         if corpus_django_pk:
@@ -1083,12 +1073,7 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
         try:
             corpus_django_pk = int(from_global_id(corpus_id)[1])
             # Verify user has access to this corpus.
-            if (
-                BaseService.get_or_none(
-                    Corpus, corpus_django_pk, user, request=info.context
-                )
-                is None
-            ):
+            if BaseService.get_or_none(Corpus, corpus_django_pk, user) is None:
                 raise Corpus.DoesNotExist
         except Corpus.DoesNotExist:
             raise GraphQLError("Corpus not found or access denied")
@@ -1104,9 +1089,9 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
         badge_distribution = []
         if cached.get("badge_distribution"):
             # A grant can end, or a wall go up, while the numbers are cached.
-            awards = BadgeService.get_visible_user_badges(
-                user, request=info.context
-            ).filter(badge_id__in=[b["badge_id"] for b in cached["badge_distribution"]])
+            awards = BadgeService.get_visible_user_badges(user).filter(
+                badge_id__in=[b["badge_id"] for b in cached["badge_distribution"]]
+            )
             badges_by_id = Badge.objects.filter(
                 pk__in=awards.order_by().values("badge_id")
             ).in_bulk()
@@ -1180,7 +1165,7 @@ def _resolve_Query_community_stats(root, info, corpus_id=None):
     total_annotations = _visible_annotations(user, corpus_django_pk).count()
 
     # Total badges awarded
-    badge_query = BadgeService.get_visible_user_badges(user, request=info.context)
+    badge_query = BadgeService.get_visible_user_badges(user)
     if corpus_django_pk:
         badge_query = badge_query.filter(
             Q(corpus_id=corpus_django_pk) | Q(corpus__isnull=True)

@@ -203,9 +203,7 @@ def _mutate_CreateCorpusFolderMutation(
 
         try:
             corpus_pk = from_global_id(corpus_id)[1]
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
             if corpus is None:
                 raise Corpus.DoesNotExist
 
@@ -225,7 +223,6 @@ def _mutate_CreateCorpusFolderMutation(
                 color=color,
                 icon=icon,
                 tags=tags,
-                request=info.context,
             )
 
             if error:
@@ -362,7 +359,6 @@ def _mutate_UpdateCorpusFolderMutation(
                 color=color,
                 icon=icon,
                 tags=tags,
-                request=info.context,
             )
 
             if not success:
@@ -479,7 +475,6 @@ def _mutate_MoveCorpusFolderMutation(
                 user=user,
                 folder=folder,
                 new_parent=new_parent,
-                request=info.context,
             )
 
             if not success:
@@ -558,7 +553,6 @@ def _mutate_DeleteCorpusFolderMutation(
                 user=user,
                 folder=folder,
                 move_children_to_parent=not delete_contents,
-                request=info.context,
             )
 
             if not success:
@@ -626,17 +620,15 @@ def _mutate_MoveDocumentToFolderMutation(
             document_pk = from_global_id(document_id)[1]
             corpus_pk = from_global_id(corpus_id)[1]
 
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
             if corpus is None:
                 raise Corpus.DoesNotExist
             # The corpus opens the documents filed in it. The service refuses one
             # that the user can read but that is not in the corpus.
             document = BaseService.get_or_none(
-                Document, document_pk, user, request=info.context
+                Document, document_pk, user
             ) or CorpusDocumentService.get_corpus_documents(
-                user, corpus, include_caml=True, request=info.context
+                user, corpus, include_caml=True
             ).get(
                 pk=document_pk
             )
@@ -653,7 +645,6 @@ def _mutate_MoveDocumentToFolderMutation(
                 document=document,
                 corpus=corpus,
                 folder=folder,
-                request=info.context,
             )
 
             if not success:
@@ -744,9 +735,7 @@ def _mutate_MoveDocumentsToFolderMutation(
 
         try:
             corpus_pk = from_global_id(corpus_id)[1]
-            corpus = BaseService.get_or_none(
-                Corpus, corpus_pk, user, request=info.context
-            )
+            corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
             if corpus is None:
                 raise Corpus.DoesNotExist
 
@@ -765,7 +754,6 @@ def _mutate_MoveDocumentsToFolderMutation(
                 document_ids=doc_pks,
                 corpus=corpus,
                 folder=folder,
-                request=info.context,
             )
 
             if error:

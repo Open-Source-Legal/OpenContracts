@@ -131,7 +131,6 @@ def _mutate_CreateWorkerAccount(payload_cls, root, info, name, description=""):
         info.context.user,
         name=name,
         description=description,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)
@@ -172,7 +171,6 @@ def _mutate_DeactivateWorkerAccount(payload_cls, root, info, worker_account_id):
         info.context.user,
         worker_account_id,
         active=False,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)
@@ -202,7 +200,6 @@ def _mutate_ReactivateWorkerAccount(payload_cls, root, info, worker_account_id):
         info.context.user,
         worker_account_id,
         active=True,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)
@@ -240,7 +237,6 @@ def _mutate_CreateCorpusAccessTokenMutation(
         corpus_id=corpus_id,
         expires_at=expires_at,
         rate_limit_per_minute=rate_limit_per_minute,
-        request=info.context,
     )
     if not result.ok:
         raise GraphQLError(result.error)
@@ -294,9 +290,7 @@ def _mutate_RevokeCorpusAccessTokenMutation(payload_cls, root, info, token_id):
     # @login_required — inlined.
     require_authenticated(info)
 
-    result = CorpusAccessTokenService.revoke_token(
-        info.context.user, token_id, request=info.context
-    )
+    result = CorpusAccessTokenService.revoke_token(info.context.user, token_id)
     if not result.ok:
         raise GraphQLError(result.error)
     return payload_cls(ok=True)

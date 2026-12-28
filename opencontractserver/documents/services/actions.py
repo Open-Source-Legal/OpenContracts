@@ -29,8 +29,6 @@ class DocumentActionsService(BaseService):
         user,
         document_id: int,
         corpus_id: Optional[int] = None,
-        *,
-        request: Optional[Any] = None,
     ) -> dict:
         """
         Get all actions/extracts/analyses for a document with proper permission filtering.
@@ -44,9 +42,6 @@ class DocumentActionsService(BaseService):
             user: The requesting user
             document_id: The document ID to get actions for
             corpus_id: Optional corpus ID to filter by
-            request: Optional request object (``info.context``) threaded into
-                ``user_can`` and downstream service helpers so the Tier-2
-                request-scoped permission cache applies.
 
         Returns:
             dict with:
@@ -63,7 +58,7 @@ class DocumentActionsService(BaseService):
             "analysis_rows": [],
         }
 
-        if not parent_rights(user, document_id, corpus_id, request).read:
+        if not parent_rights(user, document_id, corpus_id).read:
             return result
 
         # Get corpus actions (only if corpus is provided and accessible)
@@ -72,12 +67,8 @@ class DocumentActionsService(BaseService):
                 cls.filter_visible(CorpusAction, user).filter(corpus_id=corpus_id)
             )
 
-        # Get extracts using ExtractService.
-        # ``context=request`` (not ``request=request``) is intentional: the
-        # service's ``get_visible_extracts`` signature still uses ``context=``
-        # (carried over from the legacy ``ExtractQueryOptimizer`` API).
         visible_extracts = ExtractService.get_visible_extracts(
-            user, corpus_id=corpus_id, context=request
+            user, corpus_id=corpus_id
         )
         # Filter to extracts that include this document
         result["extracts"] = list(visible_extracts.filter(documents=document_id))

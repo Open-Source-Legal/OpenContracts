@@ -15,7 +15,7 @@ service-layer centralization roadmap — see
 docs/refactor_plans/2026-05-19-service-layer-centralization-design.md.
 """
 
-from typing import Any, Optional
+from typing import Any
 from uuid import UUID
 
 from django.db import transaction
@@ -52,8 +52,6 @@ class DocumentVersionService(BaseService):
     def get_version_counts_by_tree(
         cls,
         user,
-        *,
-        request: Optional[Any] = None,
     ) -> dict[UUID, int]:
         """
         Return a mapping ``{version_tree_id: count}`` of visible documents per
@@ -70,9 +68,6 @@ class DocumentVersionService(BaseService):
 
         Args:
             user: The requesting user.
-            request: Optional request object for request-level caching. When
-                provided, the result is cached on the request keyed by user
-                so repeated resolvers in the same request share the work.
 
         Returns:
             A plain ``dict`` keyed by ``version_tree_id`` (UUID) with visible
@@ -83,7 +78,7 @@ class DocumentVersionService(BaseService):
         """
         from opencontractserver.documents.models import Document
 
-        memo = request_memo(request, "readable versions by document")
+        memo = request_memo("readable versions by document")
         key = getattr(user, "pk", None)
         if key not in memo:
             rows = (
@@ -144,7 +139,7 @@ class DocumentVersionService(BaseService):
         return paths.select_related("document", "corpus", "folder").first()
 
     @classmethod
-    def can_restore(cls, user, document, corpus_id, *, request=None) -> bool:
+    def can_restore(cls, user, document, corpus_id) -> bool:
         """Whether ``user`` may put an earlier version of ``document`` back.
 
         Restoring replaces the document that is current in the corpus, so that
@@ -152,20 +147,14 @@ class DocumentVersionService(BaseService):
         """
         from opencontractserver.corpuses.models import Corpus
 
-        corpus = cls.get_or_none(Corpus, corpus_id, user, request=request)
-        if corpus is None or not cls.user_has(
-            corpus, user, PermissionTypes.UPDATE, request=request
-        ):
+        corpus = cls.get_or_none(Corpus, corpus_id, user)
+        if corpus is None or not cls.user_has(corpus, user, PermissionTypes.UPDATE):
             return False
         path = cls._current_path(corpus, document)
-        return path is not None and can_replace_document(
-            user, path, request=request, attempt=False
-        )
+        return path is not None and can_replace_document(user, path, attempt=False)
 
     @classmethod
-    def restore_to_version(
-        cls, user, version_id, corpus_id, *, request=None
-    ) -> ServiceResult:
+    def restore_to_version(cls, user, version_id, corpus_id) -> ServiceResult:
         """Make the content of an earlier version current again, as a new version.
 
         Takes READ on the version being restored and the rights an upload over
@@ -182,10 +171,8 @@ class DocumentVersionService(BaseService):
             "Document or corpus not found, or you do not have permission to access "
             "them"
         )
-        version = cls.get_or_none(Document, version_id, user, request=request)
-        corpus = cls.get_or_none(
-            Corpus, corpus_id, user, PermissionTypes.UPDATE, request=request
-        )
+        version = cls.get_or_none(Document, version_id, user)
+        corpus = cls.get_or_none(Corpus, corpus_id, user, PermissionTypes.UPDATE)
         if version is None or corpus is None:
             return denied
 
@@ -193,7 +180,7 @@ class DocumentVersionService(BaseService):
             path = cls._current_path(corpus, version, lock=True)
             if path is None:
                 return ServiceResult.failure("Document not found in this corpus")
-            if not can_replace_document(user, path, request=request):
+            if not can_replace_document(user, path):
                 return denied
             if not path.document.is_current:
                 return ServiceResult.failure(

@@ -24,6 +24,7 @@ from opencontractserver.annotations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.tests.fixtures import SAMPLE_PDF_FILE_ONE_PATH
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import to_global_id
@@ -580,10 +581,10 @@ class AnnotationPermissionInheritanceTestCase(TestCase):
         self.assertNotIn("errors", result)
         self.assertEqual(len(annotations), 1)
         self.assertFalse(self.doc_shared.user_can(self.user_bob, PermissionTypes.READ))
-        context = SimpleNamespace()
+        self.enterContext(answering(SimpleNamespace()))
 
         def rights(corpus_id):
-            return parent_rights(self.user_bob, self.doc_shared.pk, corpus_id, context)
+            return parent_rights(self.user_bob, self.doc_shared.pk, corpus_id)
 
         self.assertEqual(
             rights(self.corpus_shared.pk), (True, False, False, False, False)

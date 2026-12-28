@@ -338,7 +338,7 @@ def _resolve_Query_extracts(root, info, **kwargs):
         corpus_django_pk = None
 
     return ExtractService.get_visible_extracts(
-        info.context.user, corpus_id=corpus_django_pk, context=info.context
+        info.context.user, corpus_id=corpus_django_pk
     )
 
 
@@ -445,12 +445,8 @@ def _resolve_Query_compare_extracts(root, info, extract_a_id, extract_b_id):
 
     # Permission check leverages the same optimizer the extract node
     # resolver uses, so visibility rules stay consistent.
-    a_ok, extract_a = ExtractService.check_extract_permission(
-        user, a_pk, context=info.context
-    )
-    b_ok, extract_b = ExtractService.check_extract_permission(
-        user, b_pk, context=info.context
-    )
+    a_ok, extract_a = ExtractService.check_extract_permission(user, a_pk)
+    b_ok, extract_b = ExtractService.check_extract_permission(user, b_pk)
     if not (a_ok and b_ok and extract_a and extract_b):
         return None
 
@@ -735,7 +731,6 @@ def _resolve_Query_documents_metadata_datacells_batch(
         local_doc_ids,
         local_corpus_id,
         manual_only=True,
-        context=info.context,
     )
 
     # Build response - maintain order of requested document_ids
@@ -944,7 +939,7 @@ def _resolve_Query_analyses(root, info, **kwargs):
         corpus_django_pk = None
 
     return AnalysisService.get_visible_analyses(
-        info.context.user, corpus_id=corpus_django_pk, context=info.context
+        info.context.user, corpus_id=corpus_django_pk
     )
 
 

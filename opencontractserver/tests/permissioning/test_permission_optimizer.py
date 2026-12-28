@@ -4,10 +4,8 @@ Tests for issue #1640's two-tier permission caching strategy.
 Tier 1 — per-instance memoization in ``get_users_permissions_for_obj``
 (transparent to all callers, lives on ``instance._oc_granted_perms_cache``).
 
-Tier 2 — request-scoped ``PermissionQueryOptimizer`` opt-in via the new
-``request=`` kwarg threaded through ``Manager.user_can`` /
-``obj.user_can`` / ``can_access``. Attached to the request as
-``request._permission_query_optimizer``.
+Tier 2 — request-scoped ``PermissionQueryOptimizer``, attached to the request
+being answered as ``request._permission_query_optimizer``.
 
 Coverage:
 - Cache hits reduce query count to zero on repeat checks.
@@ -15,12 +13,12 @@ Coverage:
 - Anonymous users bypass the cache entirely.
 - Fast paths (superuser, creator, public-READ) short-circuit before the
   cold path and never populate the cache.
-- Request-scoped optimizer is lazily attached and reused; ``None`` request
-  returns a one-shot optimizer.
+- Request-scoped optimizer is lazily attached and reused; without a
+  request there is a one-shot optimizer.
 - ``invalidate`` supports per-user / per-instance / total clear.
-- ``set_permissions_for_obj_to_user(..., request=...)`` self-invalidates
+- ``set_permissions_for_obj_to_user`` self-invalidates
   both tiers so subsequent ``user_can`` reflects the new state.
-- Calling without ``request`` (Celery / fixture path) does not break.
+- Calling outside a request (Celery / fixture path) does not break.
 """
 
 from __future__ import annotations
@@ -48,6 +46,7 @@ from opencontractserver.constants.permissioning import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.Managers import _apply_document_prefetches
+from opencontractserver.shared.request_memo import answering
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permission_optimizer import (
     PermissionQueryOptimizer,
@@ -324,12 +323,13 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                     with self.subTest(
                         request=requested, allowed=allowed, nested=nested
                     ):
-                        request = SimpleNamespace() if requested else None
+                        self.enterContext(
+                            answering(SimpleNamespace() if requested else None)
+                        )
                         set_permissions_for_obj_to_user(
                             reader,
                             self.corpus,
                             [PermissionTypes.READ] if allowed else [],
-                            request=request,
                         )
                         atomic = transaction.atomic()
                         for _ in range(
@@ -341,13 +341,11 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                                         reader,
                                         self.corpus,
                                         [] if allowed else [PermissionTypes.READ],
-                                        request=request,
                                     )
                                     self.assertEqual(
                                         self.corpus.user_can(
                                             reader,
                                             PermissionTypes.READ,
-                                            request=request,
                                         ),
                                         not allowed,
                                     )
@@ -356,7 +354,6 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                                             self.corpus.user_can(
                                                 reader,
                                                 PermissionTypes.READ,
-                                                request=request,
                                             ),
                                             not allowed,
                                         )
@@ -366,47 +363,34 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                                         self.corpus.user_can(
                                             reader,
                                             PermissionTypes.READ,
-                                            request=request,
                                         ),
                                         allowed,
                                     )
                                 transaction.set_rollback(True)
                             self.assertEqual(
-                                self.corpus.user_can(
-                                    reader, PermissionTypes.READ, request=request
-                                ),
+                                self.corpus.user_can(reader, PermissionTypes.READ),
                                 allowed,
                             )
 
     def test_uncommitted_cache_grants_do_not_cross_connections(self):
         reader = self.readers[0]
-        request = SimpleNamespace()
-        set_permissions_for_obj_to_user(reader, self.corpus, [], request=request)
+        self.enterContext(answering(SimpleNamespace()))
+        set_permissions_for_obj_to_user(reader, self.corpus, [])
 
         def read_elsewhere():
             try:
-                return self.corpus.user_can(
-                    reader, PermissionTypes.READ, request=request
-                )
+                return self.corpus.user_can(reader, PermissionTypes.READ)
             finally:
                 connections.close_all()
 
         with transaction.atomic():
-            set_permissions_for_obj_to_user(
-                reader, self.corpus, [PermissionTypes.READ], request=request
-            )
-            self.assertTrue(
-                self.corpus.user_can(reader, PermissionTypes.READ, request=request)
-            )
+            set_permissions_for_obj_to_user(reader, self.corpus, [PermissionTypes.READ])
+            self.assertTrue(self.corpus.user_can(reader, PermissionTypes.READ))
             with ThreadPoolExecutor(max_workers=1) as pool:
                 self.assertFalse(pool.submit(read_elsewhere).result(timeout=20))
-        self.assertTrue(
-            self.corpus.user_can(reader, PermissionTypes.READ, request=request)
-        )
+        self.assertTrue(self.corpus.user_can(reader, PermissionTypes.READ))
         with self.assertNumQueries(0):
-            self.assertTrue(
-                self.corpus.user_can(reader, PermissionTypes.READ, request=request)
-            )
+            self.assertTrue(self.corpus.user_can(reader, PermissionTypes.READ))
 
     def test_invalidation_during_lookup_does_not_repopulate_stale_request_grants(self):
         reader = self.readers[0]
@@ -431,10 +415,8 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
         from opencontractserver.utils import permissioning
 
         reader = self.readers[0]
-        request = SimpleNamespace()
-        self.assertTrue(
-            self.corpus.user_can(reader, PermissionTypes.READ, request=request)
-        )
+        self.enterContext(answering(SimpleNamespace()))
+        self.assertTrue(self.corpus.user_can(reader, PermissionTypes.READ))
         observed = []
         remove = permissioning.remove_perms
 
@@ -442,21 +424,19 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
             result = remove(*args, **kwargs)
             transaction.on_commit(
                 lambda: observed.append(
-                    self.corpus.user_can(reader, PermissionTypes.READ, request=request)
+                    self.corpus.user_can(reader, PermissionTypes.READ)
                 )
             )
             return result
 
         with patch.object(permissioning, "remove_perms", remove_and_observe):
-            set_permissions_for_obj_to_user(reader, self.corpus, [], request=request)
+            set_permissions_for_obj_to_user(reader, self.corpus, [])
         self.assertTrue(observed)
         self.assertFalse(any(observed))
         with patch.object(
-            get_request_optimizer(request), "invalidate", side_effect=RuntimeError
+            get_request_optimizer(), "invalidate", side_effect=RuntimeError
         ), self.assertRaises(RuntimeError):
-            set_permissions_for_obj_to_user(
-                reader, self.corpus, [PermissionTypes.READ], request=request
-            )
+            set_permissions_for_obj_to_user(reader, self.corpus, [PermissionTypes.READ])
         self.assertFalse(
             Corpus.objects.get(pk=self.corpus.pk).user_can(reader, PermissionTypes.READ)
         )
@@ -480,9 +460,10 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                         else type(row).objects.get(pk=row.pk)
                     )
                     request = SimpleNamespace(user=reader)
+                    self.enterContext(answering(request))
                     codename = f"read_{row._meta.model_name}"
                     self.assertEqual(
-                        held.user_can(reader, PermissionTypes.READ, request=request),
+                        held.user_can(reader, PermissionTypes.READ),
                         allowed,
                     )
                     self.assertEqual(
@@ -498,7 +479,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                         [] if allowed else [PermissionTypes.READ],
                     )
                     self.assertEqual(
-                        held.user_can(reader, PermissionTypes.READ, request=request),
+                        held.user_can(reader, PermissionTypes.READ),
                         not allowed,
                     )
                     self.assertEqual(
@@ -547,13 +528,11 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
         def read_before_and_after_commit():
             try:
                 held = Corpus.objects.get(pk=self.corpus.pk)
-                request = SimpleNamespace(user=reader)
-                before = held.user_can(reader, PermissionTypes.READ, request=request)
-                captured.set()
-                self.assertTrue(resume.wait(15))
-                return before, held.user_can(
-                    reader, PermissionTypes.READ, request=request
-                )
+                with answering(SimpleNamespace(user=reader)):
+                    before = held.user_can(reader, PermissionTypes.READ)
+                    captured.set()
+                    self.assertTrue(resume.wait(15))
+                    return before, held.user_can(reader, PermissionTypes.READ)
             finally:
                 connections.close_all()
 
@@ -594,10 +573,9 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                     actor.get_all_permissions()
                     held = Corpus.objects.get(pk=self.corpus.pk)
                     request = SimpleNamespace(user=actor)
+                    self.enterContext(answering(request))
                     info = SimpleNamespace(context=request)
-                    self.assertTrue(
-                        held.user_can(actor, PermissionTypes.READ, request=request)
-                    )
+                    self.assertTrue(held.user_can(actor, PermissionTypes.READ))
                     self.assertIn("publish_corpus", resolve_my_permissions(held, info))
                     manager = (
                         Group.objects.get(pk=group.pk).user_set
@@ -610,9 +588,7 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                         manager.set([])
                     else:
                         manager.remove(reader.pk if reverse else group.pk)
-                    self.assertFalse(
-                        held.user_can(actor, PermissionTypes.READ, request=request)
-                    )
+                    self.assertFalse(held.user_can(actor, PermissionTypes.READ))
                     self.assertEqual(resolve_my_permissions(held, info), [])
 
     def test_model_grants_and_actor_switch_expire_cached_graphql_metadata(self):
@@ -664,18 +640,16 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
         held = _apply_document_prefetches(
             Document.objects.filter(pk=doc.pk), reader
         ).get()
-        request = SimpleNamespace(user=reader)
-        self.assertTrue(held.user_can(reader, PermissionTypes.READ, request=request))
+        self.enterContext(answering(SimpleNamespace(user=reader)))
+        self.assertTrue(held.user_can(reader, PermissionTypes.READ))
         with transaction.atomic():
             group.user_set.remove(reader)
-            self.assertFalse(
-                held.user_can(reader, PermissionTypes.READ, request=request)
-            )
+            self.assertFalse(held.user_can(reader, PermissionTypes.READ))
             transaction.set_rollback(True)
-        self.assertTrue(held.user_can(reader, PermissionTypes.READ, request=request))
+        self.assertTrue(held.user_can(reader, PermissionTypes.READ))
         restored = pickle.loads(pickle.dumps(reader))
         group.user_set.clear()
-        self.assertFalse(held.user_can(restored, PermissionTypes.READ, request=request))
+        self.assertFalse(held.user_can(restored, PermissionTypes.READ))
 
     def test_group_deletion_expires_held_grants_and_prefetches(self):
         reader = self.readers[0]
@@ -699,12 +673,11 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                 def assert_current(allowed):
                     for instance in (held, prefetched):
                         for scope in (None, request):
-                            self.assertEqual(
-                                instance.user_can(
-                                    reader, PermissionTypes.READ, request=scope
-                                ),
-                                allowed,
-                            )
+                            with answering(scope):
+                                self.assertEqual(
+                                    instance.user_can(reader, PermissionTypes.READ),
+                                    allowed,
+                                )
                     self.assertEqual(
                         "publish_corpus" in resolve_my_permissions(held, info), allowed
                     )
@@ -738,15 +711,15 @@ class Tier1CacheThreadSafetyTestCase(TransactionTestCase):
                     def assert_current(allowed):
                         for groups in (False, True):
                             for scope in (None, request):
-                                self.assertEqual(
-                                    held.user_can(
-                                        reader,
-                                        PermissionTypes.PUBLISH,
-                                        include_group_permissions=groups,
-                                        request=scope,
-                                    ),
-                                    allowed,
-                                )
+                                with answering(scope):
+                                    self.assertEqual(
+                                        held.user_can(
+                                            reader,
+                                            PermissionTypes.PUBLISH,
+                                            include_group_permissions=groups,
+                                        ),
+                                        allowed,
+                                    )
                         self.assertEqual(
                             "publish_corpus" in resolve_my_permissions(held, info),
                             allowed,
@@ -894,46 +867,43 @@ class PermissionQueryOptimizerTestCase(TestCase):
         self.factory = RequestFactory()
 
     def _fresh_request(self):
-        """Make a new HttpRequest with a user — the optimizer attaches here."""
+        """Answer a new HttpRequest with a user — the optimizer attaches here."""
         request = self.factory.get("/graphql/")
         request.user = self.alice
+        self.enterContext(answering(request))
         return request
 
     def test_get_request_optimizer_lazy_creates_and_returns_same(self):
         """First call attaches; subsequent calls return the same instance."""
 
         request = self._fresh_request()
-        optimizer = get_request_optimizer(request)
+        optimizer = get_request_optimizer()
         self.assertIsInstance(optimizer, PermissionQueryOptimizer)
         self.assertIs(getattr(request, REQUEST_OPTIMIZER_ATTR), optimizer)
-        self.assertIs(get_request_optimizer(request), optimizer)
+        self.assertIs(get_request_optimizer(), optimizer)
 
-    def test_get_request_optimizer_none_returns_one_shot(self):
-        """``get_request_optimizer(None)`` returns a usable optimizer."""
+    def test_get_request_optimizer_without_a_request_returns_one_shot(self):
+        """Outside a request it returns a usable optimizer."""
 
-        optimizer = get_request_optimizer(None)
+        optimizer = get_request_optimizer()
         self.assertIsInstance(optimizer, PermissionQueryOptimizer)
         # Independent of any subsequent call.
-        self.assertIsNot(optimizer, get_request_optimizer(None))
+        self.assertIsNot(optimizer, get_request_optimizer())
 
     def test_optimizer_caches_across_distinct_instances(self):
         """Second ``user_can`` on a different corpus instance is still cached
         within the same request (Tier 2)."""
 
-        request = self._fresh_request()
+        self._fresh_request()
         # Warm the cache by checking corpus_a and corpus_b under the
         # optimizer. Force a fresh fetch of each instance to defeat Tier 1
         # so we can confirm Tier 2 is doing the work.
         corpus_a = Corpus.objects.get(pk=self.corpus_a.pk)
         corpus_b = Corpus.objects.get(pk=self.corpus_b.pk)
-        self.assertTrue(
-            corpus_a.user_can(self.alice, PermissionTypes.READ, request=request)
-        )
-        self.assertTrue(
-            corpus_b.user_can(self.alice, PermissionTypes.READ, request=request)
-        )
+        self.assertTrue(corpus_a.user_can(self.alice, PermissionTypes.READ))
+        self.assertTrue(corpus_b.user_can(self.alice, PermissionTypes.READ))
 
-        optimizer = get_request_optimizer(request)
+        optimizer = get_request_optimizer()
         # Refetch corpus_a as a freshly-loaded instance — Tier 1 will be
         # empty on this object. Tier 2 should still hit on the optimizer.
         corpus_a_again = Corpus.objects.get(pk=self.corpus_a.pk)
@@ -944,12 +914,12 @@ class PermissionQueryOptimizerTestCase(TestCase):
     def test_optimizer_distinguishes_users(self):
         """Alice and Bob on the same corpus produce distinct cache entries."""
 
-        request = self._fresh_request()
+        self._fresh_request()
         corpus = Corpus.objects.get(pk=self.corpus_a.pk)
-        corpus.user_can(self.alice, PermissionTypes.READ, request=request)
-        corpus.user_can(self.bob, PermissionTypes.READ, request=request)
+        corpus.user_can(self.alice, PermissionTypes.READ)
+        corpus.user_can(self.bob, PermissionTypes.READ)
 
-        optimizer = get_request_optimizer(request)
+        optimizer = get_request_optimizer()
         cache = optimizer._cache
         alice_keys = [k for k in cache if k[0] == self.alice.id]
         bob_keys = [k for k in cache if k[0] == self.bob.id]
@@ -1031,8 +1001,8 @@ class PermissionQueryOptimizerTestCase(TestCase):
 
 
 class MutationInvalidationTestCase(TestCase):
-    """``set_permissions_for_obj_to_user`` clears both tiers when given a
-    request, so subsequent ``user_can`` checks reflect the new state."""
+    """``set_permissions_for_obj_to_user`` clears both tiers, so subsequent
+    ``user_can`` checks reflect the new state."""
 
     def setUp(self):
         self.creator = User.objects.create_user(
@@ -1047,35 +1017,30 @@ class MutationInvalidationTestCase(TestCase):
         self.factory = RequestFactory()
 
     def test_set_permissions_with_request_invalidates_both_tiers(self):
-        """Grant after a denied check is visible mid-request when ``request``
-        is supplied."""
+        """Grant after a denied check is visible mid-request."""
 
         request = self.factory.get("/graphql/")
         request.user = self.target
+        self.enterContext(answering(request))
 
         # Step 1: target has no grant — both tiers cache False.
-        self.assertFalse(
-            self.corpus.user_can(self.target, PermissionTypes.UPDATE, request=request)
-        )
-        optimizer = get_request_optimizer(request)
+        self.assertFalse(self.corpus.user_can(self.target, PermissionTypes.UPDATE))
+        optimizer = get_request_optimizer()
         self.assertGreater(len(optimizer._cache), 0)
         self.assertTrue(hasattr(self.corpus, INSTANCE_PERMS_CACHE_ATTR))
 
-        # Step 2: grant UPDATE with the request — both tiers invalidated.
+        # Step 2: grant UPDATE — both tiers invalidated.
         set_permissions_for_obj_to_user(
             self.target,
             self.corpus,
             [PermissionTypes.READ, PermissionTypes.UPDATE],
-            request=request,
         )
 
         # Step 3: re-check — must reflect the new grant.
-        self.assertTrue(
-            self.corpus.user_can(self.target, PermissionTypes.UPDATE, request=request)
-        )
+        self.assertTrue(self.corpus.user_can(self.target, PermissionTypes.UPDATE))
 
     def test_set_permissions_without_request_skips_tier_two(self):
-        """Celery/fixture path: ``request=None`` is safe and does not raise.
+        """Celery/fixture path: no request is safe and does not raise.
         Tier 1 is still scrubbed for the target user so reused instances see
         the new grant."""
 
@@ -1093,10 +1058,9 @@ class MutationInvalidationTestCase(TestCase):
         self.assertTrue(self.corpus.user_can(self.target, PermissionTypes.UPDATE))
 
 
-class ManagerAndInstanceRequestPassthroughTestCase(TestCase):
-    """The new ``request=`` kwarg on ``Manager.user_can`` and
-    ``obj.user_can`` is plumbed through to ``can_access`` and the
-    optimizer.
+class ManagerAndInstanceOptimizerTestCase(TestCase):
+    """``Manager.user_can`` and ``obj.user_can`` reach the optimizer of the
+    request being answered.
     """
 
     def setUp(self):
@@ -1117,23 +1081,21 @@ class ManagerAndInstanceRequestPassthroughTestCase(TestCase):
     def test_manager_user_can_routes_through_optimizer(self):
         request = self.factory.get("/graphql/")
         request.user = self.reader
+        self.enterContext(answering(request))
 
-        result = Corpus.objects.user_can(
-            self.reader, self.corpus, PermissionTypes.READ, request=request
-        )
+        result = Corpus.objects.user_can(self.reader, self.corpus, PermissionTypes.READ)
         self.assertTrue(result)
-        optimizer = get_request_optimizer(request)
+        optimizer = get_request_optimizer()
         self.assertEqual(len(optimizer._cache), 1)
 
     def test_instance_user_can_routes_through_optimizer(self):
         request = self.factory.get("/graphql/")
         request.user = self.reader
+        self.enterContext(answering(request))
 
-        result = self.corpus.user_can(
-            self.reader, PermissionTypes.READ, request=request
-        )
+        result = self.corpus.user_can(self.reader, PermissionTypes.READ)
         self.assertTrue(result)
-        optimizer = get_request_optimizer(request)
+        optimizer = get_request_optimizer()
         self.assertEqual(len(optimizer._cache), 1)
 
 
@@ -1565,15 +1527,8 @@ class Tier1PicklingScrubTestCase(TestCase):
         self.assertNotIn(INSTANCE_PERMS_CACHE_ATTR, state)
 
 
-class FolderCRUDServiceRequestKwargCoverageTestCase(TestCase):
-    """Smoke coverage for the ``request=`` kwarg flowing through the
-    ``FolderCRUDService`` permission gates.
-
-    The corpus-objs service methods accept ``request=request`` so the Tier 2
-    optimizer can be shared across folder-related GraphQL resolvers in
-    the same request. Verify the parameter is accepted and the denial
-    branch fires when the user has no access.
-    """
+class FolderCRUDServiceGateTestCase(TestCase):
+    """Smoke coverage for the ``FolderCRUDService`` permission gates."""
 
     def setUp(self):
         self.creator = User.objects.create_user(
@@ -1585,31 +1540,22 @@ class FolderCRUDServiceRequestKwargCoverageTestCase(TestCase):
         self.corpus = Corpus.objects.create(
             title="fs", creator=self.creator, is_public=False
         )
-        self.factory = RequestFactory()
 
     def test_get_visible_folders_denies_outsider(self):
         from opencontractserver.corpuses.services import FolderCRUDService
 
-        request = self.factory.get("/graphql/")
-        request.user = self.outsider
         # Permission-denied path returns an empty QuerySet (NOT raise) so
         # GraphQL resolvers can serialize cleanly. Exercise the branch.
-        result = FolderCRUDService.get_visible_folders(
-            self.outsider, self.corpus.id, request=request
-        )
+        result = FolderCRUDService.get_visible_folders(self.outsider, self.corpus.id)
         self.assertEqual(list(result), [])
 
     def test_get_visible_folders_allows_creator(self):
         from opencontractserver.corpuses.services import FolderCRUDService
 
-        request = self.factory.get("/graphql/")
-        request.user = self.creator
         # Creator can list folders — returned queryset is permitted but
         # may be empty when no folder rows exist; .list() materialises
         # without raising.
-        result = FolderCRUDService.get_visible_folders(
-            self.creator, self.corpus.id, request=request
-        )
+        result = FolderCRUDService.get_visible_folders(self.creator, self.corpus.id)
         # Either a list or a queryset; both are acceptable — just exercise
         # the success-path return.
         self.assertIsNotNone(result)

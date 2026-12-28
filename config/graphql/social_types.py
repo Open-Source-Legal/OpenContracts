@@ -147,9 +147,7 @@ def _get_node_NotificationType(info, pk):
 
     from opencontractserver.notifications.services import NotificationService
 
-    notification = NotificationService.get_for_user(
-        info.context.user, int(pk), request=info.context
-    )
+    notification = NotificationService.get_for_user(info.context.user, int(pk))
     if notification is None:
         # Same error whether notification doesn't exist or belongs to
         # another user (IDOR protection).
@@ -310,7 +308,7 @@ def _get_node_UserBadgeType(info, pk):
     from opencontractserver.badges.services import BadgeService
 
     has_permission, user_badge = BadgeService.check_user_badge_visibility(
-        info.context.user, int(pk), request=info.context
+        info.context.user, int(pk)
     )
 
     if not has_permission:

@@ -162,14 +162,11 @@ def _mutate_CreateAgentConfigurationMutation(
                         message="Corpus not found",
                         agent=None,
                     )
-                corpus = BaseService.get_or_none(
-                    Corpus, corpus_pk, user, request=info.context
-                )
+                corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
                 if corpus is None or BaseService.require_permission(
                     corpus,
                     user,
                     PermissionTypes.CRUD,
-                    request=info.context,
                 ):
                     return CreateAgentConfigurationMutation(
                         ok=False,
@@ -191,7 +188,6 @@ def _mutate_CreateAgentConfigurationMutation(
                 corpus=corpus,
                 is_public=is_public,
                 preferred_llm=preferred_llm,
-                request=info.context,
             )
             if not result.ok:
                 return CreateAgentConfigurationMutation(
@@ -377,9 +373,7 @@ def _mutate_UpdateAgentConfigurationMutation(
                     message="Agent configuration not found",
                     agent=None,
                 )
-            agent = AgentConfigurationService.get_agent_by_id(
-                user, agent_pk, request=info.context
-            )
+            agent = AgentConfigurationService.get_agent_by_id(user, agent_pk)
             if agent is None:
                 return UpdateAgentConfigurationMutation(
                     ok=False,
@@ -402,7 +396,6 @@ def _mutate_UpdateAgentConfigurationMutation(
                 is_public=is_public,
                 preferred_llm=preferred_llm,
                 clear_preferred_llm=clear_preferred_llm,
-                request=info.context,
             )
             if not result.ok:
                 return UpdateAgentConfigurationMutation(
@@ -541,18 +534,14 @@ def _mutate_DeleteAgentConfigurationMutation(payload_cls, root, info, agent_id):
                     ok=False,
                     message="Agent configuration not found",
                 )
-            agent = AgentConfigurationService.get_agent_by_id(
-                user, agent_pk, request=info.context
-            )
+            agent = AgentConfigurationService.get_agent_by_id(user, agent_pk)
             if agent is None:
                 return DeleteAgentConfigurationMutation(
                     ok=False,
                     message="Agent configuration not found",
                 )
 
-            result = AgentConfigurationService.delete_agent(
-                user, agent, request=info.context
-            )
+            result = AgentConfigurationService.delete_agent(user, agent)
             if not result.ok:
                 return DeleteAgentConfigurationMutation(
                     ok=False,

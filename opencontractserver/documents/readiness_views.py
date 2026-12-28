@@ -23,7 +23,7 @@ from opencontractserver.worker_uploads.views import IsValidWorkerToken
 
 
 def require_access(request, obj, permission):
-    if BaseService.require_permission(obj, request.user, permission, request=request):
+    if BaseService.require_permission(obj, request.user, permission):
         raise NotFound()
 
 
@@ -96,14 +96,10 @@ class DocumentReadinessView(APIView):
 
 class CorpusReadinessView(APIView):
     def get(self, request, corpus_id):
-        corpus = BaseService.get_or_none(
-            Corpus, corpus_id, request.user, request=request
-        )
+        corpus = BaseService.get_or_none(Corpus, corpus_id, request.user)
         if corpus is None:
             raise NotFound()
-        documents = CorpusDocumentService.get_corpus_documents(
-            request.user, corpus, request=request
-        )
+        documents = CorpusDocumentService.get_corpus_documents(request.user, corpus)
         return corpus_page(request, documents, corpus)
 
 
