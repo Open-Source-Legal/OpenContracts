@@ -87,6 +87,7 @@ class ArchiveCleanupTests(TransactionTestCase):
         handle = TemporaryFileHandle.objects.create(
             file=ContentFile(content, name="upload.zip")
         )
+        assert handle.file.name is not None
         self.addCleanup(default_storage.delete, handle.file.name)
         self.assertTrue(default_storage.exists(handle.file.name))
         return handle
@@ -240,6 +241,7 @@ class ArchiveCleanupTests(TransactionTestCase):
                 with failure:
                     result = run(temporary_file_handle_id=handle.pk)
                 self.assertTrue(result["success"], result)
+                assert handle.file.name is not None
                 self.assertTrue(default_storage.exists(handle.file.name))
 
     def test_a_deletion_that_is_rolled_back_keeps_the_file(self):

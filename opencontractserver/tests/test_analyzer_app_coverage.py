@@ -671,6 +671,7 @@ class CreateAnalysisNotificationTests(TestCase):
             views._create_analysis_notification(self.analysis, success=True)
         n = Notification.objects.get(recipient=self.user)
         self.assertEqual(n.notification_type, NotificationTypeChoices.ANALYSIS_COMPLETE)
+        assert n.data is not None
         self.assertEqual(n.data["analysis_id"], self.analysis.id)
         self.assertEqual(n.data["status"], "completed")
         mock_bcast.assert_called_once_with(n)
@@ -684,6 +685,7 @@ class CreateAnalysisNotificationTests(TestCase):
             views._create_analysis_notification(self.analysis, success=False)
         n = Notification.objects.get(recipient=self.user)
         self.assertEqual(n.notification_type, NotificationTypeChoices.ANALYSIS_FAILED)
+        assert n.data is not None
         self.assertEqual(n.data["status"], "failed")
 
     def test_swallows_exception_and_logs(self) -> None:

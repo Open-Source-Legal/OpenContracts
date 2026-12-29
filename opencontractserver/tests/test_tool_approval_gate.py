@@ -395,6 +395,17 @@ class TestApprovalFlow(TransactionTestCase):
         final_event = next(e for e in events if isinstance(e, FinalEvent))
         self.assertEqual(final_event.metadata.get("approval_decision"), "rejected")
 
+    async def test_resume_refuses_message_with_null_data(self):
+        """``ChatMessage.data`` is nullable: no state means nothing to resume."""
+        agent = await self._create_agent()
+        resp = await agent.chat("run gate")
+        await ChatMessage.objects.filter(pk=resp.llm_message_id).aupdate(data=None)
+
+        with self.assertRaisesRegex(ValueError, r"not awaiting approval.*None"):
+            await self._collect(
+                agent.resume_with_approval(resp.llm_message_id, approved=True)
+            )
+
     async def test_multiple_gates_interleaved(self):
         """Pause on first gate, approve, pause on second gate, approve again."""
 

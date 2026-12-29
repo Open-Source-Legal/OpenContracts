@@ -425,4 +425,5 @@ class PiiScannerRegistrationTests(TransactionTestCase):
         )
         a = Analyzer.objects.get(task_name=PII_TASK_NAME)
         self.assertIsNotNone(a.input_schema)
+        assert a.input_schema is not None
         self.assertIn("min_score", a.input_schema.get("properties", {}))
