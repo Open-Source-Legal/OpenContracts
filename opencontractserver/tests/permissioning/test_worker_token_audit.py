@@ -24,7 +24,6 @@ from opencontractserver.users.models import User
 from opencontractserver.worker_uploads import tasks
 from opencontractserver.worker_uploads.models import (
     CorpusAccessToken,
-    UploadStatus,
     WorkerAccount,
     WorkerAuthoritySectionBatch,
     WorkerDocumentUpload,
@@ -133,47 +132,72 @@ class WorkerTokenAuditTests(TestCase):
         )
 
     def test_work_that_is_done_later(self):
-        """An upload waits for a task, and so does a batch of sections."""
-        person, token, _ = self.token_of("ana")
-        token.can_push_authority_sections = True
-        token.save()
-        staged = {"corpus_access_token": token, "corpus": token.corpus}
-        upload = WorkerDocumentUpload.objects.create(
-            **staged, metadata={}, status=UploadStatus.PROCESSING
-        )
-        WorkerAuthoritySectionBatch.objects.create(
-            **staged, payload=[{"key": "a:1", "title": "T", "text": "x"}]
-        )
+        """One task works off what two people sent, and is refused the same for each."""
+        said = []
+        for name in ("ana", "ben"):
+            person, token, _ = self.token_of(name)
+            token.can_push_authority_sections = True
+            token.save()
+            said.append(self.said(person, token))
+            staged = {"corpus_access_token": token, "corpus": token.corpus}
+            WorkerDocumentUpload.objects.create(**staged, metadata={})
+            WorkerAuthoritySectionBatch.objects.create(
+                **staged, payload=[{"key": "a:1", "title": "T", "text": "x"}]
+            )
 
         def refuse(*args, **kwargs):
             log_denial(self.account.user, self.private, P.UPDATE)
             raise ValueError("Refused")
 
-        cases: tuple[tuple[Any, ...], ...] = (
-            (
-                lambda: tasks._process_single_upload(upload.pk),
-                patch.object(tasks.dicts, "normalize_worker_upload", refuse),
-            ),
-            (
-                lambda: tasks.process_pending_section_batches(),
-                patch.object(authorities, "parse_section_spec", return_value=([], [])),
-                patch.object(authorities, "bootstrap_authority_corpus", refuse),
-            ),
+        uploads = [patch.object(tasks.dicts, "normalize_worker_upload", refuse)]
+        sections = [
+            patch.object(authorities, "parse_section_spec", return_value=([], [])),
+            patch.object(authorities, "bootstrap_authority_corpus", refuse),
+        ]
+        cases: tuple[tuple[Any, list[Any]], ...] = (
+            (tasks.process_pending_uploads, uploads),
+            (tasks.process_pending_section_batches, sections),
         )
-        for work, *patches in cases:
-            refusals = Refusals()  # As for each task.
-            with refusals.collecting(), ExitStack() as stack:
+        for work, patches in cases:
+            with self.subTest(work.name), ExitStack() as stack:
                 for each in patches:
                     stack.enter_context(each)
-                try:
-                    work()
-                except ValueError as error:
-                    self.assertEqual(str(error), "Refused")
-            refusals.store()
-        events = AuditEvent.objects.filter(action=WRITE_REFUSED)
-        self.assertEqual(len(events), 2)
-        for event in events:
-            self.assertLessEqual(self.said(person, token).items(), event.detail.items())
+                before = set(AuditEvent.objects.values_list("pk", flat=True))
+                work.apply()
+                events = AuditEvent.objects.filter(action=WRITE_REFUSED)
+                details = [
+                    event.detail
+                    for event in events.exclude(pk__in=before).order_by("pk")
+                ]
+                self.assertEqual(len(details), 2)
+                for expected, detail in zip(said, details):
+                    self.assertLessEqual(expected.items(), detail.items())
+
+    def test_an_issuer_who_is_deleted_in_the_meantime(self):
+        """The task has loaded the token, and stores the refusal at its end."""
+        person, token, _ = self.token_of("ana")
+        issuer = User.objects.create_user(username="dee", password="x")
+        CorpusAccessToken.objects.filter(pk=token.pk).update(issued_by=issuer)
+        said = self.said(issuer, token)
+        WorkerAuthoritySectionBatch.objects.create(
+            corpus_access_token=token, corpus=token.corpus, payload=[{"key": "a:1"}]
+        )
+        CorpusAccessToken.objects.filter(pk=token.pk).update(
+            can_push_authority_sections=True
+        )
+
+        def refuse(*args, **kwargs):
+            log_denial(self.account.user, self.private, P.UPDATE)
+            User.objects.get(pk=issuer.pk).delete()
+            raise ValueError("Refused")
+
+        with (
+            patch.object(authorities, "parse_section_spec", return_value=([], [])),
+            patch.object(authorities, "bootstrap_authority_corpus", refuse),
+        ):
+            tasks.process_pending_section_batches.apply()
+        event = AuditEvent.objects.get(action=WRITE_REFUSED)
+        self.assertLessEqual(said.items(), event.detail.items())
 
     def test_whoever_comes_without_one(self):
         """What else can stand in ``request.auth`` is no upload token."""

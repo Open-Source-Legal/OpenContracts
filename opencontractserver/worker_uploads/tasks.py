@@ -46,6 +46,7 @@ from opencontractserver.documents.models import (
 )
 from opencontractserver.extracts.services.metadata import MetadataService
 from opencontractserver.shared.audit_actor import acting_for
+from opencontractserver.shared.refusals import stored_separately
 from opencontractserver.types import dicts
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
@@ -286,7 +287,7 @@ def _process_single_upload(
     """Process one upload in the name of the account of its worker."""
     worker = SimpleNamespace(user=None, auth=None)
     # Around the transaction: the tasks that wait for its end are the worker's too.
-    with acting_for(worker):
+    with stored_separately(), acting_for(worker):
         return _import_upload(upload_id, processing_token, worker)
 
 
@@ -857,7 +858,9 @@ def process_pending_section_batches(self: Any) -> dict[str, int]:
                     skip_locked=True, of=("self",)
                 )
                 .select_related(
-                    "corpus_access_token__worker_account__user", "corpus__creator"
+                    "corpus_access_token__worker_account__user",
+                    "corpus_access_token__issued_by",
+                    "corpus__creator",
                 )
                 .filter(status=UploadStatus.PENDING)
                 .order_by("created")
@@ -883,7 +886,7 @@ def process_pending_section_batches(self: Any) -> dict[str, int]:
                 batch.payload, label=f"batch {batch.id}"
             )
             worker = SimpleNamespace(user=token.worker_account.user, auth=token)
-            with acting_for(worker):
+            with stored_separately(), acting_for(worker):
                 result = bootstrap_authority_corpus(
                     creator_id=creator.id,
                     corpus_title=batch.corpus.title,

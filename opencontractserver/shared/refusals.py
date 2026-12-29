@@ -541,6 +541,17 @@ def _keys(rows: QuerySet, pks: set[Any]) -> set[Any]:
     return set(found.values_list("pk", flat=True))
 
 
+@contextmanager
+def stored_separately() -> Iterator[None]:
+    """For one of several jobs that a task works off, each for somebody else."""
+    refusals = Refusals()
+    try:
+        with refusals.collecting():
+            yield
+    finally:
+        refusals.store()
+
+
 @asynccontextmanager
 async def stored_afterwards() -> AsyncIterator[None]:
     """For one message of a socket, and for work that outlives the message."""
