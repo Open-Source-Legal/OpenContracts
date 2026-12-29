@@ -16,6 +16,16 @@ rebuilt before vector search finds them.
 
 ### Added
 
+
+- **The audit trail records refused reads.** An entry `read_refused` says that somebody asked for a row by its ID or address and cannot read it: in GraphQL, over MCP and REST, on a socket or through an agent. One person and object leave one entry an hour for each kind of way in. `AUDIT_REFUSED_READS=false` switches it off. The entry is stored after the answer, or beside it for MCP over SSE, so nobody can tell a hidden row from a missing one by the time it takes (`opencontractserver/shared/refusals.py`).
+- **Entries of refusals say more.** `detail` names the way in, for instance `graphql deleteCorpus` or `agent update_document_note`, and whether an ethical wall or a legal hold was the reason. The admin site lists both.
+- **Entries for more changes of access**: extracts, analyses, schemas and analyzers that open or close along with a corpus, corpus groups, moderators, automation credentials, upload tokens and worker accounts, also in the admin site (`opencontractserver/shared/access_events.py`, `opencontractserver/worker_uploads/signals.py`).
+- **The audit trail is append-only on PostgreSQL.** Migration `users/0036` adds a trigger. `manage.py prune_audit_trail --older-than-days N [--action …]` is the way to delete old entries, and leaves one that says so.
+- **Administrators and the mail server come from the environment.** `DJANGO_ADMINS` replaces
+  the address that was written into `config/settings/base.py`, and `DJANGO_EMAIL_HOST`,
+  `_PORT`, `_HOST_USER`, `_HOST_PASSWORD`, `_USE_TLS`, `_USE_SSL` and `_TIMEOUT` set the
+  mail server, which was always `localhost`. The defaults stay. See
+  `docs/configuration/email.md`.
 - Add hashed, expiring automation credentials with a metadata-only CLI lifecycle (`automation_credential`) and shared GraphQL/import REST authentication. Explicit operation scopes intersect with principal permissions and corpus restrictions; GraphQL checks the selected operation before execution, and chunked uploads preserve credential ownership through rotation while rechecking authorization at every stage. Apply users migration `0032` and document_imports migration `0002` before deploying (#2335).
 - Remote ingestion supports immutable run policies, conservative monetary
   reservations, provider usage accounting, and resumable budget pauses. Worker
@@ -276,6 +286,11 @@ rebuilt before vector search finds them.
 
 ### Changed
 
+
+- **Rights are edited by superusers in the account admin.** In
+  `opencontractserver/users/admin.py::UserAdmin`, `is_superuser`, `groups` and
+  `user_permissions` are read-only for other staff, who manage the accounts that hold no
+  more permissions than their own. Nothing changes for superusers.
 - **Migrated the MCP server to `mcp` (python-sdk) 2.x** (`requirements/base.txt`: `mcp>=2.2.0,<3`; #2334). python-sdk 2.0 removed the decorator-based handler registration on `mcp.server.Server` (`@server.list_tools()`, `server.call_tool()(...)`) in favour of `on_*=` constructor kwargs whose handlers take `(ctx, params)` and return typed result models. `opencontractserver/mcp/server.py` now builds both the global server (`create_mcp_server`) and the per-corpus scoped server (`create_scoped_mcp_server`) through a shared set of adapters (`_build_on_call_tool`, `_build_on_list_tools`, `_build_on_list_resource_templates`, `_on_read_resource`) so argument validation, error wrapping and resource serialisation live in one place. Behaviour the 1.x decorators used to provide is preserved explicitly: tool arguments are validated against the advertised `inputSchema` (jsonschema; mistyped arguments return an `isError` result, `"Input validation error: ..."`, and — new — still consume the per-tool rate-limit bucket and record an `InputValidationError` telemetry event via `_reject_malformed_arguments`, so malformed calls cannot bypass either), and any exception escaping a dispatcher (unknown tool, rate limit) still becomes an `isError` result rather than a transport error. The global tool/template catalogues moved out of the factory closure into `get_tool_definitions()` / `get_resource_template_definitions()` (mirroring the scoped equivalents). Wire-level changes: `resources/read` payloads are now stamped `application/json` (`MCP_RESOURCE_MIME_TYPE`, matching the advertised templates; 1.x's deprecated str-return path stamped `text/plain`), and a resource read that fails on the caller's side (unrecognised URI, invisible/missing corpus or document) returns JSON-RPC `INVALID_PARAMS` with the message instead of a bare internal error. `jsonschema` is now an explicit pin in `requirements/base.txt` (it was only transitive via `mcp`). SDK types now use their 2.x snake_case fields (`input_schema`, `uri_template`, `mime_type`; URIs are plain `str`). Tests: the SDK-level tests drive both servers through `mcp.client.Client` in-memory sessions (`MCPSdkClientRoundTripTest`) and a real stateless Streamable HTTP JSON-RPC request through `StreamableHTTPSessionManager`, replacing the removed `server.request_handlers[...]` seam.
 - `requirements/base.txt` — `django-tree-queries` 0.25.1 → 0.26.1. **Behavior change:** `Corpus.objects` and `CorpusFolder.objects` are `PermissionedTreeQuerySet.as_manager(with_tree_fields=True)`, and up to 0.25 the tree compiler's depth-first `extra_order_by` silently overrode every explicit `.order_by()` on them. From 0.26 an explicit `.order_by()` wins. Corpus lists that already asked for an order now get it: for example, `discovery/views.py`'s recent public corpuses (`-created`) and the `search_queries.py` corpus results (`-modified`) were really in tree order (effectively pk) before. Querysets without an explicit ordering keep depth-first order. The compiler now also writes `tree_ordering` into `query.order_by` when a queryset is compiled, which is why `test_visibility_managers.py::test_superuser_has_no_blanket_access_queryset` now checks `query.order_by` before evaluating the queryset.
 - Carry human annotations and their relationships onto each new document version automatically, flagged until reviewed (`opencontractserver/annotations/services/version_review.py::carry_version`, queued from `tasks/doc_tasks.py::set_doc_lock_state` once parsing finishes). Unique exact matches become `AUTO` successors, the rest `STALE`; both count as needing review until a person approves, corrects or drops them. Previously nothing was carried and every annotation had to be re-created by hand.
@@ -1206,6 +1221,60 @@ rebuilt before vector search finds them.
 
 ### Fixed
 
+
+- **django-stubs 6.1.4 types nullable fields as optional** (`requirements/local.txt`).
+  `JSONField(null=True)` and `FileField(null=True)` values can now be `None` to
+  mypy, so the reads that assumed otherwise are narrowed.
+  `opencontractserver/llms/agents/pydantic_ai_agents.py::resume_with_approval`
+  now refuses a message with `NULL` `data` with its usual "not awaiting approval"
+  `ValueError` instead of raising `AttributeError` (covered in
+  `opencontractserver/tests/test_tool_approval_gate.py`). Test modules gain
+  `assert ... is not None` narrowing only; no existing assertion changed.
+- **What somebody could not read comes first when one request is refused too often.** The
+  audit trail keeps `MAX_REFUSALS_AT_ONCE` refusals of a request and kept the first ones,
+  so harmless refusals could crowd out the others. `Refusals._store`
+  (`opencontractserver/shared/refusals.py`) now stores those about objects that the person
+  cannot read before the rest.
+- **The audit trail records the hidden objects that a write names.** Many mutations left no
+  `write_refused` entry for the ID of an object that the person cannot see, whether they
+  failed or left it out: batches such as `linkDocumentsToCorpus`, `addDocsToExtract` and
+  `moveDocumentsToFolder`, and single writes such as `updateArtifact`, `addAnnotation`,
+  `createExtract` and an upload into a folder. They now go through `log_unseen` or
+  `log_attempt` (`opencontractserver/shared/services/authorization/__init__.py`). Answers
+  do not change, and what is looked up for the record is looked up after the answer.
+- **The audit trail no longer says "could not read" about a document that somebody reads
+  through its corpus.** `refusals.py::_unreadable` knew only grants on the document itself.
+  So `updateDocument`, `deleteDocument`, `createThread` and others left `read_document` for
+  a reader of the corpus. The entry now names the right that was missing, such as
+  `update_document`. A document behind a wall or in the trash still leaves `read_document`.
+  Mutations say what they look a document up for with
+  `BaseService.get_or_none(..., wanted_for=...)`.
+- **Refused writes that left no entry in the audit trail now do.** Among them purging a document on legal hold (`opencontractserver/documents/versioning.py`), publishing somebody else's label set, running a corpus action over a whole corpus, using a hidden label, annotation, schema or analyzer, and what an MCP tool or an agent tool that writes was not allowed to find. `opencontractserver/tests/architecture/test_unseen_lookups.py` keeps new lookups where the audit trail sees them.
+- **The app starts again with `USE_AUTH0=True`.** `config/settings/base.py` imported `validate_csp_domain` from `config/middleware.py`, which since refused writes are recorded also imports models (`opencontractserver/shared/refusals.py`). Settings load before the apps, so every process stopped with `AppRegistryNotReady: Apps aren't loaded yet.` The check now lives in `config/csp.py`, which imports no models.
+- **The box that activates an account is labelled "Active".** `User.is_active`
+  (`opencontractserver/users/models.py`) was shown as "Disabled Account", the opposite of
+  what the box does. Migration `users.0035` changes the label only.
+- **Every GraphQL mutation has a rate limit.** About 80 had none, among them
+  `deleteMultipleDocuments`, `createNote`, `forkCorpus` and `startExtract`. They now carry
+  `RateLimited` (`config/graphql/ratelimits.py`), which goes by the tier of the user and
+  counts each mutation by itself. The new category `WRITE_SERIES` (300 a minute, or
+  `RATELIMIT_WRITE_SERIES`) is for what the interface sends once for each row, such as cell
+  values. `opencontractserver/tests/test_mutation_rate_limits.py` fails for a mutation
+  without a limit.
+- **`makemigrations --check` passes again.** The help text of
+  `PipelineSettings.preferred_embedders` had changed without a migration, so
+  `makemigrations` wanted to add one in every installation. `documents.0049` is that
+  migration and changes no data. `opencontractserver/tests/test_missing_migrations.py`
+  fails for the next one that is forgotten.
+- **A document that a worker uploads is processed if the creator of the corpus is behind an ethical wall.** It ended as failed, although walls stop people and not the pipeline (`opencontractserver/tasks/doc_tasks.py::_processing_refusal`). An upload into a folder path and a ZIP archive still act as that creator and are refused.
+- **Runs of external analyzers that a corpus action started no longer stay "running" in its log for good.** They end when the results arrive (`opencontractserver/tasks/analyzer_tasks.py::import_analysis`).
+- **`production.yml` serves the frontend again.** `compose/production/traefik/traefik.yml` sent frontend traffic to port 5173, the Vite development port, but the production image's nginx listens on 3000 (`frontend/conf/conf.d/default.conf`), so Traefik answered every frontend page with a 502. It now uses port 3000. CI did not catch this because it runs `traefik-ci.yml`, which already had the right port; `opencontractserver/tests/test_production_stack.py` now checks both files against the nginx config. If you changed the port in your own copy to work around this, no action is needed.
+- **The document view offers only what the server accepts.** "New Discussion" in
+  `DocumentDiscussionsContent.tsx` takes READ on the document itself, as `createThread`
+  does, so people who read it only through its corpus no longer see it. "Edit Summary" in
+  `UnifiedKnowledgeLayer.tsx` also takes UPDATE on the corpus, as `updateDocumentSummary`
+  does.
+  Every reader saw both before.
 - Preserve material findings across resumed deep-research workers (#2219).
   `ResearchReportService.finalize_once` recovers saved citation provenance;
   `ResearchReportService.finalize` rechecks current source access before retaining
@@ -1933,6 +2002,13 @@ Worker uploads accept durable client keys, return the same receipt for identical
 
 ### Security
 
+
+- **An import no longer publishes a conversation without the right to.** Importing an archive into an existing corpus kept `is_public` of its conversations, and a public thread can be read without access to its corpus. The flag now takes PERMISSION on the corpus (`opencontractserver/utils/import_v2.py::import_conversations`).
+- **Results of an external analyzer are checked when they arrive.** They were stored even if whoever started the run had lost the corpus, was deactivated, or the corpus was on legal hold meanwhile. The analyzer now gets a 403, the owner a notice that the run failed, and the token stays valid, so the analyzer can report again when the rights are back. Documents that the person cannot read any more are left out. Switching off the action or the analyzer, or a new version of the document, does not matter (`AnalysisLifecycleService.refuse_results`).
+- **A legal hold also stops superusers, and actions that run on all corpuses, from running an analyzer**, which writes into the corpus (`AnalysisLifecycleService.runnable_corpus`, `still_allowed`).
+- **A wall around the article of a corpus covers `descriptionRevisions`.** It returned the text to people behind the wall (`CorpusDocumentService.readable_article_versions`).
+- **The log of corpus actions names only what the viewer can read.** `affectedObjects` gave away IDs of private extracts and column names of private schemas, in GraphQL and in exports (`CorpusActionService.readable_affected_objects`).
+- **An agent looks at the corpus anew with each tool call.** `list_documents` and `ask_document` used the list from when the chat was opened, so they went on naming documents that had been trashed or put behind a wall. `start_analysis` accepted documents behind a wall (`CorpusAgentContext.current_documents`).
 - `requirements/base.txt` — raised the `pydantic-ai-slim` floor to `>=1.107.7` (v1 backport of GHSA-v36g-jcw9-x7cw, the local `web_fetch` tool's CPU/memory blowup on deeply nested HTML; OpenContracts does not use that tool) and dropped the unused `mcp` extra. From 1.107.6 that extra caps `fastmcp-slim<4`, and every fastmcp-slim 3.x requires `mcp<2`, which conflicts with our `mcp>=2.3` server pin, so the Docker build failed with pip `resolution-too-deep`. Nothing imports `pydantic_ai.mcp` or `fastmcp`. The extras list in the `.pre-commit-config.yaml` mypy hook is updated to match.
 - **Corpus READ covers current documents in that corpus.** Standalone access,
   private chats, source permissions and write grants remain separate. The
