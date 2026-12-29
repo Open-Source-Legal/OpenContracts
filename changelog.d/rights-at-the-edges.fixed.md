@@ -1,0 +1,1 @@
+- **Uploads by a worker are processed if the creator of the corpus is behind an ethical wall.** They ended as failed, although walls stop people and not the pipeline (`opencontractserver/tasks/doc_tasks.py::_processing_refusal`).

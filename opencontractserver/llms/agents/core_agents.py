@@ -430,22 +430,25 @@ class CorpusAgentContext:
         load-trigger now.
         """
         if not self.documents:
-            # Route through CorpusDocumentService so corpus READ is enforced
-            # uniformly. ``config.user_id is None`` maps to AnonymousUser()
-            # so public corpuses remain readable in anonymous sessions
-            # (matches the ``_assert_access`` semantic invoked at context
-            # creation).
-            user_id = self.config.user_id
-            corpus = self.corpus
+            self.documents = await self.current_documents()
 
-            def _load_corpus_documents() -> list[Document]:
-                return list(
-                    CorpusDocumentService.get_corpus_documents(
-                        user=resolve_user_or_anon(user_id), corpus=corpus
-                    )
-                )
+    async def current_documents(self, **filters: Any) -> list[Document]:
+        """What the corpus shows the user now, or those of it that match ``filters``.
 
-            self.documents = await sync_to_async(_load_corpus_documents)()
+        A socket keeps its agent for many turns. Meanwhile a document can be trashed,
+        replaced or put behind an ethical wall, so tools ask here and do not read
+        ``documents``. ``CorpusDocumentService`` asks for READ on the corpus. A session
+        without a user reads as a visitor (see ``_assert_access``).
+        """
+
+        def load() -> list[Document]:
+            user = resolve_user_or_anon(self.config.user_id)
+            rows = CorpusDocumentService.get_corpus_documents(
+                user=user, corpus=self.corpus
+            )
+            return list(rows.filter(**filters) if filters else rows)
+
+        return await sync_to_async(load)()
 
 
 @runtime_checkable
@@ -1237,21 +1240,6 @@ class CoreCorpusAgentFactory:
         # Permission check – anonymous sessions cannot access private corpuses
         _assert_access(corpus_obj, config.user_id)
 
-        # Route through CorpusDocumentService so corpus READ is enforced
-        # uniformly. ``_assert_access`` already ran above, so the user is
-        # known to satisfy the gate; we still pass an AnonymousUser sentinel
-        # for ``user_id is None`` to keep the public-corpus path working.
-        user_id = config.user_id
-
-        def _load_corpus_documents() -> list[Document]:
-            return list(
-                CorpusDocumentService.get_corpus_documents(
-                    user=resolve_user_or_anon(user_id), corpus=corpus_obj
-                )
-            )
-
-        documents: list[Document] = await sync_to_async(_load_corpus_documents)()
-
         # Resolve the persona (caller prompt, else corpus/settings default) and
         # only then fold in the computed blocks queued by the factory.
         config.resolve_system_prompt(
@@ -1262,9 +1250,7 @@ class CoreCorpusAgentFactory:
         if config.embedder_path is None:
             config.embedder_path = corpus_obj.preferred_embedder
 
-        context = CorpusAgentContext(
-            corpus=corpus_obj, config=config, documents=documents
-        )
+        context = CorpusAgentContext(corpus=corpus_obj, config=config)
         await context.initialize()
         return context
 

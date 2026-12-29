@@ -34,9 +34,16 @@ def import_analysis(
     analysis_id: int | str,
     analysis_results: OpenContractsGeneratedCorpusPythonType,
 ) -> bool:
+    """Store what an external analyzer reports, if the run is still allowed.
+
+    The analyzer can take long. Meanwhile whoever started the run may have lost the
+    corpus or a document, or a legal hold may stop every change of them.
+    """
     logger.info(f"import_analysis - creator_id: {creator_id}")
     logger.info(f"import_analysis - analysis_id: {analysis_id}")
 
+    if AnalysisLifecycleService.results_refusal(analysis_id):
+        return False
     return import_annotations_from_analysis(
         analysis_id=analysis_id,
         creator_id=creator_id,

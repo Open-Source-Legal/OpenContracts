@@ -3274,7 +3274,7 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
                     "title": doc.title,
                     "description": getattr(doc, "description", ""),
                 }
-                for doc in context.documents
+                for doc in await context.current_documents()
             ]
 
         async def ask_document_tool(
@@ -3323,46 +3323,45 @@ class PydanticAICorpusAgent(PydanticAICoreAgent):
                 )
 
             target_corpus = context.corpus
-            if document_id not in {d.id for d in context.documents}:
-                if corpus_group:
-                    from opencontractserver.llms.tools.core_tools.multi_corpus import (
-                        aresolve_group_document,
-                    )
+            in_corpus = await context.current_documents(pk=document_id)
+            if in_corpus:
+                target_document = in_corpus[0]
+            elif corpus_group:
+                from opencontractserver.llms.tools.core_tools.multi_corpus import (
+                    aresolve_group_document,
+                )
 
-                    try:
-                        target_document, target_corpus = await aresolve_group_document(
-                            corpus_group, document_id, config.user_id
-                        )
-                    except ValueError as exc:
-                        return DocAnswer(
-                            answer=f"Error: {exc}", sources=[], timeline=[]
-                        ).model_dump()
-                else:
-                    # Preserve the original corpus-only default.  A bare
-                    # document ID remains insufficient to cross a boundary.
-                    # The guidance tells an orchestrator exactly how to make
-                    # a permitted follow-up from a search result.
-                    available = [
-                        {"id": d.id, "title": d.title} for d in context.documents
-                    ]
-                    logger.warning(
-                        f"[ask_document] Document {document_id} not found in corpus documents. "
-                        f"Available document IDs: {[d.id for d in context.documents]}"
+                try:
+                    target_document, target_corpus = await aresolve_group_document(
+                        corpus_group, document_id, config.user_id
                     )
+                except ValueError as exc:
                     return DocAnswer(
-                        answer=(
-                            f"Error: Document {document_id} does not belong to the "
-                            "current corpus. For a document returned by "
-                            "search_across_corpora, call ask_document again with its "
-                            f"corpus_group slug. Available documents: {available}"
-                        ),
-                        sources=[],
-                        timeline=[],
+                        answer=f"Error: {exc}", sources=[], timeline=[]
                     ).model_dump()
             else:
-                target_document = next(
-                    doc for doc in context.documents if doc.id == document_id
+                # Preserve the original corpus-only default.  A bare
+                # document ID remains insufficient to cross a boundary.
+                # The guidance tells an orchestrator exactly how to make
+                # a permitted follow-up from a search result.
+                available = [
+                    {"id": d.id, "title": d.title}
+                    for d in await context.current_documents()
+                ]
+                logger.warning(
+                    f"[ask_document] Document {document_id} not found in corpus documents. "
+                    f"Available document IDs: {[d['id'] for d in available]}"
                 )
+                return DocAnswer(
+                    answer=(
+                        f"Error: Document {document_id} does not belong to the "
+                        "current corpus. For a document returned by "
+                        "search_across_corpora, call ask_document again with its "
+                        f"corpus_group slug. Available documents: {available}"
+                    ),
+                    sources=[],
+                    timeline=[],
+                ).model_dump()
 
             # The _approval_bypass_allowed flag is set by resume_with_approval()
             # when the user has already approved the sub-agent tool.  It is NOT

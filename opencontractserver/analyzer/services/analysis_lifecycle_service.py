@@ -176,16 +176,21 @@ class AnalysisLifecycleService(BaseService):
 
         That takes UPDATE, because a run writes into the corpus. **Superusers may run
         one on any corpus they can READ** (the retained admin runner privilege, see
-        docs/permissioning/consolidated_permissioning_guide.md). Ask before saying
-        anything about the runs of a corpus.
+        docs/permissioning/consolidated_permissioning_guide.md), unless a legal hold
+        stops the change. Ask before saying anything about the runs of a corpus.
         """
         from opencontractserver.corpuses.models import Corpus
 
         update = PermissionTypes.UPDATE
         corpus = one_of(cls.filter_visible(Corpus, user), corpus_pk, user, update)
-        if corpus is None or site_admin(user):
+        if corpus is None or cls._runs_as_admin(user, corpus):
             return corpus
         return None if cls.require_permission(corpus, user, update) else corpus
+
+    @staticmethod
+    def _runs_as_admin(user: Any, corpus: Corpus) -> bool:
+        """For somebody who can read ``corpus``. A legal hold binds administrators too."""
+        return site_admin(user) and not walled(user, corpus, PermissionTypes.UPDATE)
 
     @classmethod
     def start_document_analysis(
@@ -298,7 +303,8 @@ class AnalysisLifecycleService(BaseService):
         if action is not None and not action.is_agent_action:
             return action.analyzer_id == analyzer.pk and configuration_allowed(action)
         return can_use_resource(user, analyzer, corpus.pk) and (
-            site_admin(user) or cls.user_has(corpus, user, PermissionTypes.UPDATE)
+            cls._runs_as_admin(user, corpus)
+            or cls.user_has(corpus, user, PermissionTypes.UPDATE)
         )
 
     @staticmethod
@@ -345,6 +351,23 @@ class AnalysisLifecycleService(BaseService):
             return ""
         cls.record_outcome(analysis, cls.DOCUMENTS_REFUSED, passed=False)
         return cls.DOCUMENTS_REFUSED
+
+    @classmethod
+    def results_refusal(cls, analysis_id: Any) -> str:
+        """Why the results of an external analyzer may not be stored any more, or ``""``.
+
+        Documents that the run may not go on with leave ``analyzed_documents``, and the
+        import keeps to those that are left.
+        """
+        from opencontractserver.analyzer.models import Analysis
+
+        analysis = Analysis.objects.get(pk=analysis_id)
+        if not cls.still_allowed(analysis):
+            return cls.refuse_run(analysis)
+        submitted = list(analysis.analyzed_documents.values_list("pk", flat=True))
+        if submitted and not cls.documents_to_run(analysis, submitted):
+            return cls.refuse_run(analysis, cls.DOCUMENTS_REFUSED)
+        return ""
 
     @classmethod
     def _skip_documents(cls, analysis: Analysis, document_ids: list[int]) -> None:

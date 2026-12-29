@@ -17,10 +17,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
 from opencontractserver.shared.services.authorization import ethical_walls
+from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -322,6 +323,29 @@ class CorpusDocumentService(BaseService):
         if article is None or ethical_walls.walled(user, article, PermissionTypes.READ):
             return None
         return article
+
+    @classmethod
+    def readable_article_versions(
+        cls, user: UserOrAnonymous, corpus: Corpus, versions: list[Document]
+    ) -> list[Document]:
+        """Those of ``versions`` of the article that ``user`` may read, in their order.
+
+        For callers that have checked corpus READ, like ``readable_article``. As for any
+        file, that covers the current version only. The article belongs to the corpus, so
+        its creator reads every version, whoever wrote it. A wall around a version stops
+        all of them.
+        """
+        from opencontractserver.documents.models import Document
+
+        pks = [version.pk for version in versions]
+        readable = Document.objects.filter(ethical_walls.fence(Document, user))
+        if not is_creator(user, corpus):
+            own = cls.filter_visible(Document, user).filter(pk__in=pks)
+            readable = readable.filter(
+                Q(pk=corpus.readme_caml_document_id) | Q(pk__in=own.values("pk"))
+            )
+        shown = set(readable.filter(pk__in=pks).values_list("pk", flat=True))
+        return [version for version in versions if version.pk in shown]
 
     @classmethod
     def add_document_to_corpus(

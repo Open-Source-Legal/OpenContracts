@@ -67,6 +67,9 @@ from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotations import export_rows
 from opencontractserver.shared.services.authorization.ethical_walls import walled
 from opencontractserver.shared.services.authorization.labels import can_ensure_label
+from opencontractserver.shared.services.authorization.standard import (
+    readable_but_for_walls,
+)
 from opencontractserver.types.dicts import (
     AnnotationLabelPythonType,
     BoundingBoxPythonType,
@@ -109,6 +112,33 @@ class TaskStates(str, enum.Enum):
 
 
 TEMP_DIR = "./tmp"
+
+
+def _processing_refusal(document: Document, user_id: int) -> str:
+    """Why ``document`` may not be processed for this user, or ``""``.
+
+    Whoever queues the work has checked it already. This catches one that forgot to
+    (T-7), and says so in the log. It asks for READ and not for UPDATE, because an upload
+    has just made the row. ``retry_document_processing`` asks for UPDATE: a person
+    starts it, on a document that exists.
+
+    An ethical wall does not count. It stops people and not the pipeline, or a worker
+    could not add documents to a corpus whose creator is behind one.
+    """
+    user = get_user_model().objects.filter(pk=user_id, is_active=True).first()
+    if user is None:
+        refusal = "Invalid user for processing"
+    elif not Document.objects.filter(
+        readable_but_for_walls(Document, user), pk=document.pk
+    ).exists():
+        refusal = "User lacks permission for this document"
+    else:
+        return ""
+    logger.error(
+        f"[SECURITY] user_id={user_id} may not process doc_id={document.pk}: {refusal}. "
+        "Whoever queued this skipped its permission check."
+    )
+    return refusal
 
 
 def _mark_document_failed(
@@ -690,33 +720,9 @@ def convert_document_to_pdf(self, user_id: int, doc_id: int) -> dict[str, Any]:
         logger.error(f"[convert_document_to_pdf] Document {doc_id} does not exist.")
         return {"status": "skipped", "doc_id": doc_id, "error": "Document not found"}
 
-    # Defense-in-depth: same worker-side READ gate as ingest_doc (see the
-    # extended rationale there). The enqueueing paths already authorize, but a
-    # task that rewrites Document file fields must not trust upstream callers
-    # blindly.
-    User = get_user_model()
-    try:
-        user_obj = User.objects.get(pk=user_id, is_active=True)
-    except User.DoesNotExist:
-        logger.error(
-            f"[SECURITY] [convert_document_to_pdf] user_id={user_id} does not "
-            f"exist; refusing to convert doc_id={doc_id}."
-        )
-        return {
-            "status": "skipped",
-            "doc_id": doc_id,
-            "error": "Invalid user for conversion",
-        }
-    if BaseService.require_permission(document, user_obj, PermissionTypes.READ):
-        logger.error(
-            f"[SECURITY] [convert_document_to_pdf] user_id={user_id} lacks READ "
-            f"permission on doc_id={doc_id}; refusing to convert."
-        )
-        return {
-            "status": "skipped",
-            "doc_id": doc_id,
-            "error": "User lacks permission for this document",
-        }
+    # A task that rewrites Document file fields must not trust its callers blindly.
+    if refusal := _processing_refusal(document, user_id):
+        return {"status": "skipped", "doc_id": doc_id, "error": refusal}
 
     if suppress_stage(doc_id, "convert"):
         return {"status": "skipped", "doc_id": doc_id, "reason": "run_policy"}
@@ -800,7 +806,6 @@ def ingest_doc(self, user_id: int, doc_id: int) -> dict[str, Any]:
         DocumentParsingError: Re-raised for transient errors to trigger Celery retry.
     """
     from opencontractserver.documents.models import DocumentPath
-    from opencontractserver.types.enums import PermissionTypes
     from opencontractserver.worker_uploads.run_services import suppress_stage
 
     logger.info(
@@ -815,46 +820,8 @@ def ingest_doc(self, user_id: int, doc_id: int) -> dict[str, Any]:
         logger.error(f"Document with id {doc_id} does not exist.")
         return {"status": "failed", "doc_id": doc_id, "error": "Document not found"}
 
-    # Defense-in-depth: even though the enqueueing mutation should have
-    # checked permissions, refuse to process a document the supplied
-    # user_id has no READ permission on. This blocks the (T-7) class of
-    # bug where a future caller forgets to check, and surfaces the misuse
-    # via a SECURITY-tagged log line for auditability.
-    #
-    # Why READ (not UPDATE) here: ingest_doc is enqueued by upload/create
-    # mutations (UploadDocument, BulkDocumentUpload) where the caller has
-    # just produced the document row, so no UPDATE perm exists yet at the
-    # time of the check. The enqueueing mutation already gates on its own
-    # CRUD/CREATE rules; this worker-side gate only needs to prove the
-    # supplied user_id has *legitimate access* (READ) to the row, which
-    # is the minimum bar that catches a forgotten upstream check. The
-    # parallel retry_document_processing() path uses UPDATE because it is
-    # a user-initiated re-run on an existing doc and the stronger gate
-    # is appropriate there.
-    User = get_user_model()
-    try:
-        user_obj = User.objects.get(pk=user_id, is_active=True)
-    except User.DoesNotExist:
-        logger.error(
-            f"[SECURITY] [ingest_doc] user_id={user_id} does not exist; "
-            f"refusing to process doc_id={doc_id}."
-        )
-        return {
-            "status": "failed",
-            "doc_id": doc_id,
-            "error": "Invalid user for ingest",
-        }
-    if BaseService.require_permission(document, user_obj, PermissionTypes.READ):
-        logger.error(
-            f"[SECURITY] [ingest_doc] user_id={user_id} lacks READ "
-            f"permission on doc_id={doc_id}; refusing to process. "
-            "This indicates an enqueueing mutation skipped its permission check."
-        )
-        return {
-            "status": "failed",
-            "doc_id": doc_id,
-            "error": "User lacks permission for this document",
-        }
+    if refusal := _processing_refusal(document, user_id):
+        return {"status": "failed", "doc_id": doc_id, "error": refusal}
 
     if suppress_stage(doc_id, "parse"):
         return {"status": "skipped", "doc_id": doc_id, "reason": "run_policy"}
