@@ -286,8 +286,7 @@ class Auth0SettingsTests(SimpleTestCase):
             [
                 sys.executable,
                 "-c",
-                "from config.settings import base; "
-                "print(base.SECURE_CSP_DIRECTIVES['frame-src'])",
+                "import config.settings.base as s; print(s.SECURE_CSP_DIRECTIVES)",
             ],
             cwd=settings.ROOT_DIR,
             env={
