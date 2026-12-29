@@ -62,7 +62,14 @@ from config.graphql.core.relay import (
     register_type,
     resolve_django_connection,
 )
-from config.graphql.filters import LabelFilter, LabelsetFilter, RelationshipFilter
+from config.graphql.filters import (
+    LabelFilter,
+    LabelsetFilter,
+    RelationshipFilter,
+    labelled_from_set,
+    made_by_analyses,
+    named_analyses,
+)
 from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
 from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.annotations.models import (
@@ -722,24 +729,12 @@ def _resolve_Query_annotations(
     # Filter by uses_label_from_labelset_id
     labelset_id = kwargs.get("uses_label_from_labelset_id")
     if labelset_id:
-        django_pk = from_global_id(labelset_id)[1]
-        queryset = queryset.filter(annotation_label__included_in_labelset=django_pk)
+        queryset = queryset.filter(labelled_from_set(info.context.user, labelset_id))
 
     # Filter by created_by_analysis_ids
     analysis_ids = kwargs.get("created_by_analysis_ids")
     if analysis_ids:
-        analysis_id_list = analysis_ids.split(",")
-        if MANUAL_ANNOTATION_SENTINEL in analysis_id_list:
-            analysis_id_list = [
-                id for id in analysis_id_list if id != MANUAL_ANNOTATION_SENTINEL
-            ]
-            analysis_pks = [int(from_global_id(value)[1]) for value in analysis_id_list]
-            queryset = queryset.filter(
-                Q(analysis__isnull=True) | Q(analysis_id__in=analysis_pks)
-            )
-        else:
-            analysis_pks = [int(from_global_id(value)[1]) for value in analysis_id_list]
-            queryset = queryset.filter(analysis_id__in=analysis_pks)
+        queryset = queryset.filter(made_by_analyses(info.context.user, analysis_ids))
 
     # Filter by created_with_analyzer_id
     analyzer_ids = kwargs.get("created_with_analyzer_id")
@@ -991,19 +986,7 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
     # annotations.
     for_analysis_ids = kwargs.get("for_analysis_ids", None)
     if for_analysis_ids is not None and len(for_analysis_ids) > 0:
-        logger.info(
-            f"resolve_bulk_doc_annotations - Split ids: {for_analysis_ids.split(',')}"
-        )
-        analysis_pks = [
-            int(from_global_id(value)[1])
-            for value in list(
-                filter(lambda raw_id: len(raw_id) > 0, for_analysis_ids.split(","))
-            )
-        ]
-        logger.info(f"resolve_bulk_doc_annotations - Analysis pks: {analysis_pks}")
-        q_objects.add(Q(analysis_id__in=analysis_pks), Q.AND)
-    # else:
-    #     q_objects.add(Q(analysis__isnull=True), Q.AND)
+        q_objects &= Q(analysis__in=named_analyses(info.context.user, for_analysis_ids))
 
     label_type = kwargs.get("label_type", None)
     if label_type is not None:
@@ -1013,8 +996,6 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
     if document_id is not None:
         doc_pk = from_global_id(document_id)[1]
         q_objects.add(Q(document_id=doc_pk), Q.AND)
-
-    logger.info(f"Filter queryset {queryset} bulk annotations: {q_objects}")
 
     final_queryset = queryset.filter(q_objects).order_by(
         "created", "page"
@@ -1103,21 +1084,10 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
     # If for_analysis_ids is passed in, only show annotations from those analyses
     for_analysis_ids = kwargs.get("for_analysis_ids", None)
     if for_analysis_ids is not None:
-        analysis_pks = [
-            int(from_global_id(value)[1])
-            for value in list(
-                filter(lambda raw_id: len(raw_id) > 0, for_analysis_ids.split(","))
-            )
-        ]
-        if analysis_pks:  # Only add filter if there are valid PKs
-            logger.info(
-                f"resolve_page_annotations - Filtering by Analysis pks: {analysis_pks}"
-            )
-            q_objects.add(Q(analysis_id__in=analysis_pks), Q.AND)
-        else:
-            # Handle case maybe? Or assume UI prevents empty string if filter applied
-            logger.warning(
-                "resolve_page_annotations - for_analysis_ids provided but resulted in empty PK list."
+        # Only commas name no analysis, and that is no filter.
+        if for_analysis_ids.strip(","):
+            q_objects &= Q(
+                analysis__in=named_analyses(info.context.user, for_analysis_ids)
             )
     else:
         logger.info(

@@ -11,6 +11,7 @@ from django.db.models import Exists, Model, OuterRef, Q, QuerySet
 from django_filters import OrderingFilter
 from django_filters import rest_framework as filters
 
+from config.graphql.core.filtering import visible_rows
 from config.graphql.custom_resolvers import document_scope_corpus_id
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.analyzer.models import Analysis, Analyzer, GremlinEngine
@@ -43,20 +44,40 @@ from opencontractserver.enrichment.services.authority_namespace_service import (
 )
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.users.models import Assignment, UserExport
 from opencontractserver.utils.ids import from_global_id
 
 User = get_user_model()
 
 
-def _visible(filterset: django_filters.FilterSet, model: type[Model]) -> QuerySet:
-    """What the caller may see of ``model``.
+def named_analyses(user: Any, ids: str) -> QuerySet:
+    """The analyses among ``ids``, separated by commas, that ``user`` may see.
 
-    A filter that names another object must not tell whether a hidden one matches.
+    A row does not tell which private analysis made it, so neither may a filter.
     """
-    from opencontractserver.shared.services.base import BaseService
+    pks = [
+        int(from_global_id(value)[1])
+        for value in ids.split(",")
+        if value and value != MANUAL_ANNOTATION_SENTINEL
+    ]
+    return BaseService.filter_visible(Analysis, user).filter(pk__in=pks)
 
-    return BaseService.filter_visible(model, getattr(filterset.request, "user", None))
+
+def made_by_analyses(user: Any, ids: str) -> Q:
+    """Annotations of these analyses, and with the sentinel those that people made."""
+    matches = Q(analysis__in=named_analyses(user, ids))
+    if MANUAL_ANNOTATION_SENTINEL in ids.split(","):
+        matches |= Q(analysis__isnull=True)
+    return matches
+
+
+def labelled_from_set(user: Any, label_set_id: str) -> Q:
+    """Annotations with a label of this set, if ``user`` may see the set."""
+    named = BaseService.filter_visible(LabelSet, user).filter(
+        pk=from_global_id(label_set_id)[1]
+    )
+    return Q(annotation_label__included_in_labelset__in=named)
 
 
 class TextInFilter(django_filters.BaseInFilter, django_filters.CharFilter):
@@ -90,14 +111,14 @@ class AnalyzerFilter(django_filters.FilterSet):
             int(from_global_id(value)[1])
             for value in list(filter(lambda raw_id: len(raw_id) > 0, value.split(",")))
         ]
-        analyses = _visible(self, Analysis).filter(pk__in=analysis_pks)
+        analyses = visible_rows(self, Analysis).filter(pk__in=analysis_pks)
         return queryset.filter(pk__in=analyses.values("analyzer_id"))
 
     def filter_by_host_gremlin_engine(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-        django_pk = from_global_id(value)[1]
-        return queryset.filter(host_gremlin_id=django_pk)
+        engines = visible_rows(self, GremlinEngine).filter(pk=from_global_id(value)[1])
+        return queryset.filter(host_gremlin__in=engines)
 
     class Meta:
         model = Analyzer
@@ -142,7 +163,7 @@ class AnalysisFilter(django_filters.FilterSet):
         user = getattr(self.request, "user", None)
         filed = readable_paths(user, OuterRef("analyzed_corpus_id"))
         return queryset.filter(
-            Exists(_visible(self, Document).filter(pk=doc_pk))
+            Exists(visible_rows(self, Document).filter(pk=doc_pk))
             | Exists(filed.filter(document_id=doc_pk)),
             analyzed_documents=doc_pk,
         )
@@ -154,7 +175,7 @@ class AnalysisFilter(django_filters.FilterSet):
     def filter_by_search_text(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-        analyzers = _visible(self, Analyzer).filter(
+        analyzers = visible_rows(self, Analyzer).filter(
             Q(description__icontains=value) | Q(manifest__metadata__id__icontains=value)
         )
         return queryset.filter(analyzer__in=analyzers)
@@ -167,7 +188,7 @@ class AnalysisFilter(django_filters.FilterSet):
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
         return queryset.filter(
-            analyzer__in=_visible(self, Analyzer).filter(task_name__in=value)
+            analyzer__in=visible_rows(self, Analyzer).filter(task_name__in=value)
         )
 
     class Meta:
@@ -365,7 +386,7 @@ class CorpusFilter(OwnershipScopeFilterMixin, django_filters.FilterSet):
     ) -> QuerySet:
         django_pk = from_global_id(value)[1]
         return queryset.filter(
-            label_set__in=_visible(self, LabelSet).filter(pk=django_pk)
+            label_set__in=visible_rows(self, LabelSet).filter(pk=django_pk)
         )
 
     categories = django_filters.ModelMultipleChoiceFilter(
@@ -461,7 +482,7 @@ class CorpusActionFilter(django_filters.FilterSet):
             "fieldset": Fieldset,
             "agent_config": AgentConfiguration,
         }
-        shown = _visible(self, runs[relation]).filter(pk=value)
+        shown = visible_rows(self, runs[relation]).filter(pk=value)
         return queryset.filter(**{f"{relation}__in": shown})
 
     class Meta:
@@ -502,8 +523,9 @@ class AnnotationFilter(django_filters.FilterSet):
     def filter_by_label_from_labelset_id(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-        django_pk = from_global_id(value)[1]
-        return queryset.filter(annotation_label__included_in_labelset=django_pk)
+        return queryset.filter(
+            labelled_from_set(getattr(self.request, "user", None), value)
+        )
 
     created_by_analysis_ids = django_filters.CharFilter(
         method="filter_by_created_by_analysis_ids"
@@ -512,21 +534,9 @@ class AnnotationFilter(django_filters.FilterSet):
     def filter_by_created_by_analysis_ids(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-
-        # print(f"filter_by_created_by_analysis_ids - value: {value}")
-
-        analysis_ids = value.split(",")
-        if MANUAL_ANNOTATION_SENTINEL in analysis_ids:
-            analysis_ids = filter(
-                lambda id: id != MANUAL_ANNOTATION_SENTINEL, analysis_ids
-            )
-            analysis_pks = [int(from_global_id(value)[1]) for value in analysis_ids]
-            return queryset.filter(
-                Q(analysis__isnull=True) | Q(analysis_id__in=analysis_pks)
-            )
-        else:
-            analysis_pks = [int(from_global_id(value)[1]) for value in analysis_ids]
-            return queryset.filter(analysis_id__in=analysis_pks)
+        return queryset.filter(
+            made_by_analyses(getattr(self.request, "user", None), value)
+        )
 
     created_with_analyzer_id = django_filters.CharFilter(
         method="filter_by_created_with_analyzer_id"
@@ -537,7 +547,9 @@ class AnnotationFilter(django_filters.FilterSet):
     ) -> QuerySet:
         analyzer_ids = value.split(",")
         matches = Q(
-            analysis__analyzer__in=_visible(self, Analyzer).filter(pk__in=analyzer_ids)
+            analysis__analyzer__in=visible_rows(self, Analyzer).filter(
+                pk__in=analyzer_ids
+            )
         )
         if MANUAL_ANNOTATION_SENTINEL in analyzer_ids:
             matches |= Q(analysis__isnull=True)
@@ -573,7 +585,7 @@ class LabelFilter(django_filters.FilterSet):
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
         analysis_pks = [from_global_id(value)[1] for value in value.split(",")]
-        analyses = _visible(self, Analysis).filter(pk__in=analysis_pks)
+        analyses = visible_rows(self, Analysis).filter(pk__in=analysis_pks)
         return queryset.filter(analyzer__in=analyses.values("analyzer_id"))
 
     def filter_by_labelset_id(
@@ -581,13 +593,13 @@ class LabelFilter(django_filters.FilterSet):
     ) -> QuerySet:
         django_pk = from_global_id(value)[1]
         return queryset.filter(
-            included_in_labelset__in=_visible(self, LabelSet).filter(pk=django_pk)
+            included_in_labelset__in=visible_rows(self, LabelSet).filter(pk=django_pk)
         )
 
     def filter_by_used_in_labelset_for_corpus_id(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-        corpus = _visible(self, Corpus).filter(pk=from_global_id(value)[1])
+        corpus = visible_rows(self, Corpus).filter(pk=from_global_id(value)[1])
         return queryset.filter(included_in_labelset__in=corpus.values("label_set_id"))
 
     class Meta:
@@ -715,7 +727,7 @@ class DocumentFilter(django_filters.FilterSet):
     include_caml = filters.BooleanFilter(method="handle_include_caml")
 
     def _visible_annotations(self) -> QuerySet:
-        rows = _visible(self, Annotation)
+        rows = visible_rows(self, Annotation)
         corpus = self.data.get("in_corpus_with_id")
         if corpus:
             corpus_pk = document_scope_corpus_id(corpus)
@@ -829,7 +841,7 @@ class DocumentFilter(django_filters.FilterSet):
                 folder_lookup["corpus_id"] = int(from_global_id(corpus_value)[1])
             except (ValueError, TypeError, IndexError):
                 return queryset.none()
-        folder = _visible(self, CorpusFolder).filter(**folder_lookup).first()
+        folder = visible_rows(self, CorpusFolder).filter(**folder_lookup).first()
         if folder is None:
             return queryset.none()
 
@@ -955,30 +967,26 @@ class ConversationFilter(django_filters.FilterSet):
     def filter_by_document_id(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-        """Filter conversations by document ID."""
-        django_pk = from_global_id(value)[1]
-        return queryset.filter(chat_with_document_id=django_pk)
+        named = visible_rows(self, Document).filter(pk=from_global_id(value)[1])
+        return queryset.filter(chat_with_document__in=named)
 
     def filter_by_corpus_id(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-        """Filter conversations by corpus ID."""
-        django_pk = from_global_id(value)[1]
-        return queryset.filter(chat_with_corpus_id=django_pk)
+        named = visible_rows(self, Corpus).filter(pk=from_global_id(value)[1])
+        return queryset.filter(chat_with_corpus__in=named)
 
     def filter_has_corpus(self, queryset: QuerySet, name: str, value: Any) -> QuerySet:
-        """Filter conversations that have/don't have a corpus."""
-        if value:
-            return queryset.filter(chat_with_corpus__isnull=False)
-        return queryset.filter(chat_with_corpus__isnull=True)
+        """Whether they name a corpus, as far as the caller can tell."""
+        named = Q(chat_with_corpus__in=visible_rows(self, Corpus))
+        return queryset.filter(named if value else ~named)
 
     def filter_has_document(
         self, queryset: QuerySet, name: str, value: Any
     ) -> QuerySet:
-        """Filter conversations that have/don't have a document."""
-        if value:
-            return queryset.filter(chat_with_document__isnull=False)
-        return queryset.filter(chat_with_document__isnull=True)
+        """Whether they name a document, as far as the caller can tell."""
+        named = Q(chat_with_document__in=visible_rows(self, Document))
+        return queryset.filter(named if value else ~named)
 
     class Meta:
         model = Conversation

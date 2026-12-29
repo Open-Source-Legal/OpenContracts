@@ -50,7 +50,11 @@ from config.graphql.core.relay import (
 )
 from config.graphql.core.scalars import GenericScalar, JSONString
 from config.graphql.custom_resolvers import requests_doc_type_labels
-from config.graphql.filters import AnnotationFilter, CorpusActionFilter
+from config.graphql.filters import (
+    AnnotationFilter,
+    CorpusActionFilter,
+    named_analyses,
+)
 from opencontractserver.agents.models import AgentConfiguration
 from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.corpuses.models import (
@@ -189,8 +193,9 @@ def _resolve_CorpusType_all_annotation_summaries(root, info, **kwargs):
 
     if analysis_id:
         try:
-            analysis_pk = from_global_id(analysis_id)[1]
-            annotation_set = annotation_set.filter(analysis_id=analysis_pk)
+            annotation_set = annotation_set.filter(
+                analysis__in=named_analyses(info.context.user, analysis_id)
+            )
         except Exception as e:
             logger.warning(
                 f"Failed resolving analysis pk for corpus {root.id} with input graphene id"

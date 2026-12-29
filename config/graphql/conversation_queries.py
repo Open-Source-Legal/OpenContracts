@@ -324,6 +324,10 @@ def _resolve_Query_search_messages(
     # Convert global IDs to database IDs
     corpus_pk = from_global_id(corpus_id)[1] if corpus_id else None
     conversation_pk = from_global_id(conversation_id)[1] if conversation_id else None
+    user = info.context.user
+    for model, pk in ((Corpus, corpus_pk), (Conversation, conversation_pk)):
+        if pk and not BaseService.is_readable(model, pk, user):
+            return []
 
     # Get embedder path from settings if no corpus specified
     embedder_path = None
