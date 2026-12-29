@@ -302,8 +302,8 @@ one. Code that refuses a write asks one of these, which end in `log_denial`,
   on the document itself, the entry names what they wanted to do. A mutation that looks
   the document up by READ says so with `wanted_for` (`BaseService.get_or_none`).
 - `use_automationcredential` says that a credential lacks the scope for a write.
-- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries. A line in the log says how
-  many more there were.
+- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries. What the person cannot read
+  goes first, and a line in the log says how many more there were.
 - **Not recorded:** refused reads, visitors, what the interface asks to show or hide a
   button, objects in a state that nobody could change them in (filed, locked, deleted),
   refusals of the Django admin site, and most of what an agent tool or REST call does not

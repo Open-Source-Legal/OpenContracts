@@ -8,11 +8,16 @@ from django.test.utils import CaptureQueriesContext
 from walls import barriers
 from walls.models import AuditEvent
 
-from opencontractserver.constants.permissioning import WRITE_REFUSED
+from opencontractserver.constants.permissioning import (
+    MAX_REFUSALS_AT_ONCE,
+    WRITE_REFUSED,
+)
 from opencontractserver.corpuses.models import Artifact, Corpus, CorpusFolder
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.shared.refusals import Refusals
+from opencontractserver.shared.services.authorization import log_denial, log_unseen
+from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.permissioning import test_refused_writes
 from opencontractserver.types.enums import PermissionTypes as P
@@ -354,3 +359,45 @@ class ReadThroughACorpusTests(test_refused_writes.RefusalCase):
             )
         refusals.store()
         self.assertEqual(self.refusals(), [])
+
+
+class ManyRefusalsTests(test_refused_writes.RefusalCase):
+    def test_harmless_refusals_do_not_crowd_out_what_is_hidden(self):
+        """However it was refused: at hand, by a lookup for a change, or by READ."""
+        private = Corpus.objects.create(title="Private", creator=self.owner)
+        hidden = [RefusedReferencesTests.file(private, self.owner) for _ in range(2)]
+        shared = Corpus.objects.bulk_create(
+            Corpus(
+                title=f"C{number}",
+                slug=f"c{number}",
+                creator=self.owner,
+                is_public=True,
+            )
+            for number in range(MAX_REFUSALS_AT_ONCE)
+        )
+        refusals = Refusals()
+        with refusals.collecting():
+            for corpus in shared:
+                BaseService.require_permission(corpus, self.reader, P.UPDATE)
+            log_denial(self.reader, Corpus, P.CREATE)
+            BaseService.require_permission(private, self.reader, P.UPDATE)
+            BaseService.get_or_none(Document, hidden[0].pk, self.reader, P.DELETE)
+            log_unseen(self.reader, Document, [hidden[1].pk])
+        with self.assertLogs(test_refused_writes.LOGGER, "WARNING") as logs:
+            refusals.store()
+        self.assertIn("4 more", logs.output[0])
+        stored = [row[1:] for row in self.refusals()]
+        self.assertEqual(len(stored), MAX_REFUSALS_AT_ONCE)
+        self.assertEqual(
+            stored[:3],
+            [
+                ("update_corpus", "corpus", str(private.pk)),
+                ("remove_document", "document", str(hidden[0].pk)),
+                ("read_document", "document", str(hidden[1].pk)),
+            ],
+        )
+        # The others stay in the order in which they came.
+        self.assertEqual(
+            [row[2] for row in stored[3:]],
+            [str(corpus.pk) for corpus in shared[: MAX_REFUSALS_AT_ONCE - 3]],
+        )

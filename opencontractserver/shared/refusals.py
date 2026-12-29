@@ -105,6 +105,12 @@ class Refusals:
                 if (each.user_id, each.model, each.pk) not in rows
             ]
             refused = list(dict.fromkeys(refused))
+            if len(refused) > MAX_REFUSALS_AT_ONCE:
+                # Harmless ones must not crowd out those that matter most.
+                hidden = set(
+                    _unreadable([r for r in refused if r.pk is not None], people)
+                )
+                refused.sort(key=lambda refusal: refusal not in hidden)
             AuditEvent.objects.bulk_create(
                 AuditEvent(
                     action=WRITE_REFUSED,
