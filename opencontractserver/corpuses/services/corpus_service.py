@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, Q, When
+from django.db.models import Case, When
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
