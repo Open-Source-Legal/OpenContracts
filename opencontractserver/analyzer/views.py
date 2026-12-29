@@ -121,11 +121,11 @@ class AnalysisCallbackView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if refusal := AnalysisLifecycleService.results_refusal(analysis.pk):
+        if refused := AnalysisLifecycleService.refuse_results(analysis.pk):
             # Here too the token stays valid, in case the rights come back.
-            _create_analysis_notification(analysis, success=False)
+            _create_analysis_notification(refused, success=False)
             return Response(
-                {"message": refusal, "analysis_id": f"{analysis_id}"},
+                {"message": refused.error_message, "analysis_id": f"{analysis_id}"},
                 status=status.HTTP_403_FORBIDDEN,
             )
         # That may have taken documents out of the run.

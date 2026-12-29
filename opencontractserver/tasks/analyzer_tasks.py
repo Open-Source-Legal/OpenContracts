@@ -39,11 +39,11 @@ def import_analysis(
     logger.info(f"import_analysis - creator_id: {creator_id}")
     logger.info(f"import_analysis - analysis_id: {analysis_id}")
 
-    if AnalysisLifecycleService.results_refusal(analysis_id):
+    if refused := AnalysisLifecycleService.refuse_results(analysis_id):
         # The view imports this module. It has told the owner that the run is complete.
         from opencontractserver.analyzer.views import _create_analysis_notification
 
-        _create_analysis_notification(Analysis.objects.get(pk=analysis_id), False)
+        _create_analysis_notification(refused, success=False)
         return False
     return import_annotations_from_analysis(
         analysis_id=analysis_id,

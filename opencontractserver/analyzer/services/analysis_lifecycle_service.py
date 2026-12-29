@@ -363,8 +363,9 @@ class AnalysisLifecycleService(BaseService):
         return cls.DOCUMENTS_REFUSED
 
     @classmethod
-    def results_refusal(cls, analysis_id: Any) -> str:
-        """Why the results of an external analyzer may not be stored any more, or ``""``.
+    def refuse_results(cls, analysis_id: Any) -> Analysis | None:
+        """The analysis, if what an external analyzer reports may not be stored any more.
+        It has failed then, and says why. ``None`` if the results may be stored.
 
         The analyzer can take long. Meanwhile whoever started the run may have lost the
         corpus, or a legal hold may stop every change of it. Documents that they cannot
@@ -375,11 +376,13 @@ class AnalysisLifecycleService(BaseService):
 
         analysis = Analysis.objects.get(pk=analysis_id)
         if not cls._may_store_results(analysis):
-            return cls.refuse_run(analysis)
+            cls.refuse_run(analysis)
+            return analysis
         submitted = list(analysis.analyzed_documents.values_list("pk", flat=True))
         if submitted and not cls.documents_to_run(analysis, submitted, replaced=True):
-            return cls.refuse_run(analysis, cls.DOCUMENTS_REFUSED)
-        return ""
+            cls.refuse_run(analysis, cls.DOCUMENTS_REFUSED)
+            return analysis
+        return None
 
     @classmethod
     def _may_store_results(cls, analysis: Analysis) -> bool:
