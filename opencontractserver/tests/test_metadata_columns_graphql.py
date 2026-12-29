@@ -239,6 +239,7 @@ class MetadataColumnsGraphQLTestCase(TestCase):
 
         # Verify in database
         datacell = Datacell.objects.get(document=self.document, column=column)
+        assert datacell.data is not None
         self.assertEqual(datacell.data["value"], "John Doe")
 
     def test_update_existing_metadata_value(self):
@@ -294,6 +295,7 @@ class MetadataColumnsGraphQLTestCase(TestCase):
 
         # Verify updated value
         datacell.refresh_from_db()
+        assert datacell.data is not None
         self.assertEqual(datacell.data["value"], "2.0")
 
     def test_delete_metadata_value_mutation(self):

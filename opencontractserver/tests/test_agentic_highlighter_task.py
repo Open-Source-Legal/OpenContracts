@@ -208,6 +208,7 @@ class TestAgenticHighlighterClaude(TransactionFixtureTestCase):
     def test_analyzer_manifest_validation(self):
         """Test that the analyzer has proper manifest with input schema."""
         self.assertIsNotNone(self.analyzer.manifest)
+        assert self.analyzer.manifest is not None
         self.assertIn("input_schema", self.analyzer.manifest)
 
         input_schema = self.analyzer.manifest["input_schema"]

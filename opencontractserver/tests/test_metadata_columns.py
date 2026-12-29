@@ -47,6 +47,7 @@ class TestMetadataColumns(TestCase):
 
         self.assertEqual(column.data_type, "STRING")
         self.assertTrue(column.is_manual_entry)
+        assert column.validation_config is not None
         self.assertTrue(column.validation_config["required"])
 
     def test_column_validation_for_manual_entry(self):

@@ -184,6 +184,7 @@ class DocumentImportViewTests(TestCase):
         response = self._upload(custom_meta=json.dumps({"source": "test"}))
         self.assertEqual(response.status_code, 201, response.content)
         document = Document.objects.get(pk=response.json()["document_id"])
+        assert document.custom_meta is not None
         self.assertEqual(document.custom_meta.get("source"), "test")
 
     # ---- validation / errors ----

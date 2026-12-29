@@ -235,7 +235,9 @@ class AuthoritySourceRecordVersioningInvariantTests(TestCase):
         second_document.refresh_from_db()
         self.assertFalse(first_document.is_current)
         self.assertTrue(second_document.is_current)
+        assert first_document.custom_meta is not None
         self.assertIs(first_document.custom_meta["current_version"], False)
+        assert second_document.custom_meta is not None
         self.assertIs(second_document.custom_meta["current_version"], True)
 
         typed_values = {
@@ -777,6 +779,7 @@ class AuthorityPngPipelineInvariantTests(TestCase):
         ):
             with self.subTest(mime_type=mime_type):
                 document = self._bootstrap(content=suffix.encode(), mime_type=mime_type)
+                assert document.pdf_file.name is not None
                 self.assertTrue(document.pdf_file.name.endswith(suffix))
 
     def test_png_refresh_ignores_the_suffix_of_the_reused_path(self):
@@ -785,6 +788,7 @@ class AuthorityPngPipelineInvariantTests(TestCase):
             content=b"\x89PNG\r\n\x1a\nscanned page", mime_type="image/png"
         )
         self.assertEqual(refreshed.version_tree_id, first.version_tree_id)
+        assert refreshed.pdf_file.name is not None
         self.assertTrue(refreshed.pdf_file.name.endswith(".png"))
 
     def test_bootstrapped_png_is_converted_to_pdf(self):
@@ -792,6 +796,7 @@ class AuthorityPngPipelineInvariantTests(TestCase):
             content=b"\x89PNG\r\n\x1a\nscanned page", mime_type="image/png"
         )
         self.assertEqual(document.file_type, "image/png")
+        assert document.pdf_file.name is not None
         self.assertTrue(document.pdf_file.name.endswith(".png"))
         self.assertFalse(document.txt_extract_file)
 

@@ -284,6 +284,7 @@ class ExtractCellTests(NamesTestCase):
             notice = Notification.objects.get(
                 notification_type=NotificationTypeChoices.EXTRACT_COMPLETE
             )
+            assert notice.data is not None
             return notice.data["extract_name"], notice.data["fieldset_name"]
 
         self.assertEqual(named(), ("Private run", None))
