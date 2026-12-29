@@ -5,6 +5,10 @@ from django.utils.translation import gettext_lazy as _
 from walls.models import AuditEvent
 
 from opencontractserver.shared.admin import AuditEventAdmin, GuardedModelAdmin
+from opencontractserver.shared.services.authorization.roles import (
+    may_do_more,
+    site_admin,
+)
 from opencontractserver.users.forms import UserChangeForm, UserCreationForm
 from opencontractserver.users.models import Assignment, UserExport, UserImport
 
@@ -16,8 +20,11 @@ admin.site.register(AuditEvent, AuditEventAdmin)
 
 @admin.register(User)
 class UserAdmin(auth_admin.UserAdmin):
+    """Superusers edit rights. Other staff manage the accounts that may do no more than
+    they may themselves, passwords included."""
 
     open_new_window = True
+    only_superusers_change = ("is_superuser", "groups", "user_permissions")
 
     form = UserChangeForm
     add_form = UserCreationForm
@@ -51,6 +58,20 @@ class UserAdmin(auth_admin.UserAdmin):
     )
     list_display = ["username", "name", "is_superuser"]
     search_fields = ["name"]
+
+    def get_readonly_fields(self, request, obj=None):
+        fields = super().get_readonly_fields(request, obj)
+        if site_admin(request.user):
+            return fields
+        return (*fields, *self.only_superusers_change)
+
+    def has_change_permission(self, request, obj=None):
+        allowed = super().has_change_permission(request, obj)
+        return allowed and not (obj and may_do_more(obj, request.user))
+
+    def has_delete_permission(self, request, obj=None):
+        allowed = super().has_delete_permission(request, obj)
+        return allowed and not (obj and may_do_more(obj, request.user))
 
 
 @admin.register(UserImport)

@@ -38,10 +38,12 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
+from config.graphql.ratelimits import RateLimited
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
+from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.authorization.labels import can_use_label
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -614,6 +616,8 @@ def _mutate_DeleteDocumentRelationships(payload_cls, root, info, **kwargs):
             relationship_map = {rel.id: rel for rel in visible_relationships}
 
             # Check all relationships are visible (IDOR protection)
+            hidden = set(relationship_pks) - relationship_map.keys()
+            log_unseen(user, DocumentRelationship, hidden)
             for pk in relationship_pks:
                 if pk not in relationship_map:
                     return DeleteDocumentRelationships(
@@ -678,20 +682,24 @@ MUTATION_FIELDS = {
         resolver=m_create_document_relationship,
         name="createDocumentRelationship",
         description="Create a new relationship between two documents in the same corpus.\n\nPermission requirements:\n- User must have CREATE permission on BOTH source and target documents\n- User must have CREATE permission on the corpus\n\nValidation:\n- Both documents must be in the specified corpus\n- For RELATIONSHIP type: annotation_label_id is required\n- For NOTES type: annotation_label_id is optional",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
     "update_document_relationship": strawberry.field(
         resolver=m_update_document_relationship,
         name="updateDocumentRelationship",
         description="Update an existing document relationship.\n\nPermission requirements:\n- User must have UPDATE permission on the document relationship\n- OR UPDATE permission on BOTH source and target documents\n\nUpdatable fields:\n- relationship_type (with validation for annotation_label requirement)\n- annotation_label_id\n- data (JSON payload)\n- corpus_id",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_document_relationship": strawberry.field(
         resolver=m_delete_document_relationship,
         name="deleteDocumentRelationship",
         description="Delete a document relationship.\n\nPermission requirements:\n- User must have DELETE permission on the document relationship\n- OR DELETE permission on BOTH source and target documents",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_document_relationships": strawberry.field(
         resolver=m_delete_document_relationships,
         name="deleteDocumentRelationships",
         description="Delete multiple document relationships at once.\n\nPermission requirements:\n- User must have DELETE permission on each document relationship",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
 }

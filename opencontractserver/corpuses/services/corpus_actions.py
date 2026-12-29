@@ -13,10 +13,12 @@ from typing import TYPE_CHECKING, Any
 from django.db import IntegrityError, transaction
 
 from opencontractserver.constants.corpus_actions import BATCH_RUN_MAX_DOCS
+from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.authorization.corpus_actions import (
     can_start,
     setups_shown,
 )
+from opencontractserver.shared.services.authorization.standard import readable_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
 from opencontractserver.types.enums import PermissionTypes
@@ -142,6 +144,7 @@ class CorpusActionService(BaseService):
         and a repeat call continues where this one left off.
         """
         from opencontractserver.corpuses.models import (
+            CorpusAction,
             CorpusActionExecution,
             CorpusActionTrigger,
         )
@@ -151,6 +154,14 @@ class CorpusActionService(BaseService):
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
 
         if not can_start(user, action):
+            log_unseen(user, CorpusAction, [action.pk])
+            # An editor of the corpus sees an action, but may not start it without READ
+            # on the action itself.
+            seen = cls.filter_visible(CorpusAction, user).exclude(
+                pk__in=readable_rows(CorpusAction, user)
+            )
+            update = PermissionTypes.UPDATE
+            log_unseen(user, CorpusAction, [action.pk], update, among=seen)
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
         corpus = action.corpus
         if not action.is_agent_action:

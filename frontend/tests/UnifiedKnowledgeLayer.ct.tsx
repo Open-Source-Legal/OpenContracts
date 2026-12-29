@@ -1,5 +1,6 @@
 import { test, expect } from "./utils/coverage";
 import { UnifiedKnowledgeLayerTestWrapper } from "./UnifiedKnowledgeLayerTestWrapper";
+import { PermissionTypes } from "../src/components/types";
 
 test.describe("UnifiedKnowledgeLayer", () => {
   test("renders when not loading", async ({ mount, page }) => {
@@ -225,4 +226,49 @@ test.describe("UnifiedKnowledgeLayer", () => {
     // Should still be visible
     await expect(wrapper).toBeVisible();
   });
+
+  test("offers to edit the summary to whoever may update the corpus", async ({
+    mount,
+    page,
+  }) => {
+    await mount(
+      <UnifiedKnowledgeLayerTestWrapper
+        corpusPermissions={[
+          PermissionTypes.CAN_READ,
+          PermissionTypes.CAN_UPDATE,
+        ]}
+      />
+    );
+
+    await page.getByRole("button", { name: "Edit Summary" }).click();
+    await expect(
+      page.getByRole("button", { name: "Save as New Version" })
+    ).toBeVisible();
+  });
+
+  for (const [who, options] of Object.entries({
+    "a reader of the corpus": { corpusPermissions: [PermissionTypes.CAN_READ] },
+    "an editor who reads the document only through the corpus": {
+      corpusPermissions: [PermissionTypes.CAN_READ, PermissionTypes.CAN_UPDATE],
+      documentPermissions: [],
+    },
+    "an editor in a read-only view": {
+      corpusPermissions: [PermissionTypes.CAN_READ, PermissionTypes.CAN_UPDATE],
+      readOnly: true,
+    },
+  })) {
+    test(`shows the summary without a way to edit it to ${who}`, async ({
+      mount,
+      page,
+    }) => {
+      await mount(<UnifiedKnowledgeLayerTestWrapper {...options} />);
+
+      await expect(
+        page.getByText("This is the current summary of the document.").first()
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Edit Summary" })
+      ).toHaveCount(0);
+    });
+  }
 });

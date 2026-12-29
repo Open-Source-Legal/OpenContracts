@@ -49,6 +49,7 @@ from config.graphql.core.relay import (
 from config.graphql.core.scalars import GenericScalar
 from config.graphql.document_types import INGESTION_SOURCE_GLOBAL_ID_TYPE
 from config.graphql.ratelimits import (
+    RateLimited,
     RateLimits,
     get_user_tier_rate,
     graphql_ratelimit,
@@ -70,6 +71,7 @@ from opencontractserver.documents.services import (
 )
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import ServiceResult
+from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
@@ -820,7 +822,6 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
     def mutate(root, info, document_id) -> RetryDocumentProcessing:
         from opencontractserver.documents.models import DocumentProcessingStatus
         from opencontractserver.tasks.doc_tasks import retry_document_processing
-        from opencontractserver.types.enums import PermissionTypes
 
         try:
             # Decode global ID
@@ -830,7 +831,9 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
             # collapses 'document doesn't exist' and 'caller can't READ it'
             # into the same None return so the response can't be used to
             # enumerate document existence.
-            document = BaseService.get_or_none(Document, doc_pk, info.context.user)
+            document = BaseService.get_or_none(
+                Document, doc_pk, info.context.user, wanted_for=PermissionTypes.UPDATE
+            )
             if document is None:
                 return RetryDocumentProcessing(
                     ok=False, message="Document not found", document=None
@@ -913,7 +916,9 @@ def _mutate_RestoreDeletedDocument(payload_cls, root, info, **kwargs):
             corpus_pk = from_global_id(corpus_id)[1]
 
             # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(Document, doc_pk, user)
+            document = BaseService.get_or_none(
+                Document, doc_pk, user, wanted_for=PermissionTypes.UPDATE
+            )
             if document is None:
                 return RestoreDeletedDocument(
                     ok=False, message=not_found_msg, document=None
@@ -1058,7 +1063,9 @@ def _mutate_PermanentlyDeleteDocument(payload_cls, root, info, **kwargs):
             corpus_pk = from_global_id(corpus_id)[1]
 
             # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(Document, doc_pk, user)
+            document = BaseService.get_or_none(
+                Document, doc_pk, user, wanted_for=PermissionTypes.DELETE
+            )
             if document is None:
                 return PermanentlyDeleteDocument(ok=False, message=not_found_msg)
 
@@ -1412,11 +1419,13 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                         pass
 
             if analysis_pk_list:
+                named = set(analysis_pk_list)
                 analysis_pk_list = list(
                     analysis_details(info.context.user, corpus.pk)
                     .filter(pk__in=analysis_pk_list)
                     .values_list("pk", flat=True)
                 )
+                log_unseen(info.context.user, Analysis, named - set(analysis_pk_list))
 
             # TODO(#816): refactor export path to use collect_corpus_objects
             # Collect the readable doc_ids in the corpus via DocumentPath
@@ -1620,12 +1629,15 @@ MUTATION_FIELDS = {
         resolver=m_update_document_summary,
         name="updateDocumentSummary",
         description="Mutation to update a document's markdown summary for a specific corpus, creating a new version in the process.\nTakes UPDATE on the corpus and READ on the document itself, whoever wrote the earlier versions.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_document": strawberry.field(
         resolver=m_delete_document, name="deleteDocument"
     ),
     "delete_multiple_documents": strawberry.field(
-        resolver=m_delete_multiple_documents, name="deleteMultipleDocuments"
+        resolver=m_delete_multiple_documents,
+        name="deleteMultipleDocuments",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "upload_documents_zip": strawberry.field(
         resolver=m_upload_documents_zip,
@@ -1636,6 +1648,7 @@ MUTATION_FIELDS = {
         resolver=m_retry_document_processing,
         name="retryDocumentProcessing",
         description="Retry processing for a failed document.\n\nThis mutation allows users to manually trigger reprocessing of a document\nthat failed during the parsing pipeline. It's useful when transient errors\n(like network timeouts or service unavailability) have been resolved.\n\nRequirements:\n- Document must be in FAILED processing state\n- User must have UPDATE permission on the document",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "restore_deleted_document": strawberry.field(
         resolver=m_restore_deleted_document,
@@ -1663,7 +1676,9 @@ MUTATION_FIELDS = {
         description='Move EVERY document in a corpus to Trash and remove ALL of its folders.\n\nThis is the "empty everything" action. Documents are soft-deleted (they\nremain in the trash and are restorable until the trash is emptied); the\nfolder tree is removed. Nothing is permanently deleted here — callers can\nfollow up with ``emptyTrash`` to purge.\n\nRequires DELETE permission on the corpus.',
     ),
     "import_annotated_doc_to_corpus": strawberry.field(
-        resolver=m_import_annotated_doc_to_corpus, name="importAnnotatedDocToCorpus"
+        resolver=m_import_annotated_doc_to_corpus,
+        name="importAnnotatedDocToCorpus",
+        extensions=[RateLimited("WRITE_HEAVY")],
     ),
     "export_corpus": strawberry.field(
         resolver=m_export_corpus,

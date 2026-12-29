@@ -42,7 +42,7 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
-from config.graphql.ratelimits import RateLimits, graphql_ratelimit
+from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.graphql.serializers import CorpusSerializer
 from config.telemetry import record_event
 from opencontractserver.analyzer.models import Analyzer
@@ -1944,7 +1944,9 @@ def _mutate_RunCorpusAction(
             )
 
         # Validate document exists and belongs to the action's corpus
-        document = BaseService.get_or_none(Document, doc_pk, user)
+        document = BaseService.get_or_none(
+            Document, doc_pk, user, wanted_for=PermissionTypes.CREATE
+        )
         if (
             document is None
             or not active_paths(action.corpus_id).filter(document=document).exists()
@@ -2519,11 +2521,16 @@ def m_set_artifact_image(
 
 
 MUTATION_FIELDS = {
-    "fork_corpus": strawberry.field(resolver=m_fork_corpus, name="forkCorpus"),
+    "fork_corpus": strawberry.field(
+        resolver=m_fork_corpus,
+        name="forkCorpus",
+        extensions=[RateLimited("WRITE_HEAVY")],
+    ),
     "re_embed_corpus": strawberry.field(
         resolver=m_re_embed_corpus,
         name="reEmbedCorpus",
         description="Re-embed all annotations in a corpus with a different embedder (Issue #437).\n\nThis is the controlled migration path for changing a corpus's embedder\nafter documents have been added. It:\n1. Validates the new embedder exists in the registry\n2. Locks the corpus (backend_lock=True)\n3. Queues a background task that updates preferred_embedder and\n   generates new embeddings for all annotations\n4. The corpus unlocks automatically when re-embedding completes\n\nOnly the corpus creator can trigger re-embedding.",
+        extensions=[RateLimited("WRITE_HEAVY")],
     ),
     "set_corpus_visibility": strawberry.field(
         resolver=m_set_corpus_visibility,
@@ -2536,32 +2543,38 @@ MUTATION_FIELDS = {
         resolver=m_update_corpus_description,
         name="updateCorpusDescription",
         description="Mutation to update a corpus's markdown description, creating a new version in the process.\nOnly the corpus creator can update the description.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_corpus": strawberry.field(resolver=m_delete_corpus, name="deleteCorpus"),
     "link_documents_to_corpus": strawberry.field(
         resolver=m_link_documents_to_corpus,
         name="linkDocumentsToCorpus",
         description="Add existing documents to a corpus.\n\nDelegates to CorpusDocumentService.add_documents_to_corpus() for:\n- Permission checking (corpus UPDATE permission)\n- Document validation (user owns or public)\n- Dual-system update (DocumentPath + corpus.add_document)",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "remove_documents_from_corpus": strawberry.field(
         resolver=m_remove_documents_from_corpus,
         name="removeDocumentsFromCorpus",
         description="Remove documents from a corpus (soft-delete).\n\nDelegates to CorpusDocumentService.remove_documents_from_corpus() for:\n- Permission checking (corpus DELETE permission)\n- Soft-delete via DocumentPath (creates is_deleted=True record)\n- Audit trail",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "create_corpus_action": strawberry.field(
         resolver=m_create_corpus_action,
         name="createCorpusAction",
         description="Create a new CorpusAction that will be triggered when events occur in a corpus.\n\nAction types:\n- **Fieldset**: Run data extraction (fieldset_id)\n- **Analyzer**: Run classification/annotation (analyzer_id)\n- **Agent**: Execute an AI agent task. Provide task_instructions describing what the\n  agent should do. Optionally link an agent_config_id for custom persona/tool defaults,\n  or use create_agent_inline=True for thread/message moderation.\n- **Lightweight agent**: Just provide task_instructions (no agent_config needed).\n  The system auto-selects tools based on the trigger type.\n\nRequires CRUD permission on the corpus.",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "update_corpus_action": strawberry.field(
         resolver=m_update_corpus_action,
         name="updateCorpusAction",
         description="Update an existing CorpusAction.\nAllows updating name, trigger, action type (fieldset/analyzer/agent), disabled state,\nand agent-specific settings.\nRequires the user to be the creator of the action.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_corpus_action": strawberry.field(
         resolver=m_delete_corpus_action,
         name="deleteCorpusAction",
         description="Mutation to delete a CorpusAction.\nTakes UPDATE on its corpus. One that runs on all corpuses also takes a superuser.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "run_corpus_action": strawberry.field(
         resolver=m_run_corpus_action,
@@ -2577,6 +2590,7 @@ MUTATION_FIELDS = {
         resolver=m_add_template_to_corpus,
         name="addTemplateToCorpus",
         description="Add an action template to a corpus by cloning it into a CorpusAction.\n\nThis is the core of the Action Library feature: users browse available\ntemplates and opt-in per corpus. Once cloned, the action is a regular\nCorpusAction that can be edited/toggled/deleted like any other.\n\nPrevents duplicates: the same template cannot be added twice to the same\ncorpus (checked via source_template FK).\n\nRequires the user to be the corpus creator or have CRUD permission.",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "setup_corpus_intelligence": strawberry.field(
         resolver=m_setup_corpus_intelligence,

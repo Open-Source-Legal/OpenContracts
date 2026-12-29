@@ -48,10 +48,11 @@ from config.graphql.core.mutations import (
 from config.graphql.core.relay import (
     register_type,
 )
-from config.graphql.ratelimits import RateLimits, graphql_ratelimit
+from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.graphql.serializers import LabelsetSerializer
 from opencontractserver.annotations.models import AnnotationLabel, LabelSet
 from opencontractserver.annotations.services import LabelService
+from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.ids import from_global_id, to_global_id
@@ -593,6 +594,9 @@ def _mutate_RemoveLabelsFromLabelsetMutation(
         return payload_cls(message=not_found_msg, ok=False)
 
     try:
+        members = labelset.annotation_labels.filter(pk__in=label_pks)
+        others = set(label_pks) - set(members.values_list("pk", flat=True))
+        log_unseen(user, AnnotationLabel, others)
         labelset.annotation_labels.remove(*label_pks)
         ok = True
         message = "Success"
@@ -647,9 +651,11 @@ MUTATION_FIELDS = {
     "create_annotation_label_for_labelset": strawberry.field(
         resolver=m_create_annotation_label_for_labelset,
         name="createAnnotationLabelForLabelset",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "remove_annotation_labels_from_labelset": strawberry.field(
         resolver=m_remove_annotation_labels_from_labelset,
         name="removeAnnotationLabelsFromLabelset",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
 }

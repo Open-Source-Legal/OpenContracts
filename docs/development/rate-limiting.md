@@ -64,6 +64,7 @@ All protocols share the same rate categories:
 | | READ_MEDIUM | 30/m | GraphQL filtered lists, MCP `list_documents`/`list_annotations`/etc. Also every search that embeds its query: GraphQL `semanticSearch`, `semanticSearchRelationships`, `searchConversations`, `searchMessages`, and the public `GET /api/search/` (per IP, HTTP 429) |
 | | READ_HEAVY | 10/m | Complex aggregations, MCP `search_corpus` |
 | **Write Operations** | WRITE_LIGHT | 30/m | GraphQL updates/deletes, WS tool approvals |
+| | WRITE_SERIES | 300/m | What the interface sends once for each row: columns, cell values, links between documents |
 | | WRITE_MEDIUM | 10/m | GraphQL creates with validation |
 | | WRITE_HEAVY | 5/m | Bulk operations, file uploads |
 | **AI Operations** | AI_ANALYSIS | 5/m | AI analysis requests |
@@ -100,6 +101,11 @@ class MyMutation(graphene.Mutation):
     def mutate(root, info, **kwargs):
         pass
 ```
+
+A mutation without such a decorator has its limit on the field, with an extension that counts
+each mutation by itself: `extensions=[RateLimited("WRITE_LIGHT")]` in `MUTATION_FIELDS`
+(`config/graphql/ratelimits.py::RateLimited`). Every mutation needs one or the other
+(`opencontractserver/tests/test_mutation_rate_limits.py`).
 
 Error response:
 ```json

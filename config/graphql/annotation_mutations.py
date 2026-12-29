@@ -42,7 +42,11 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
-from config.graphql.ratelimits import get_user_tier_rate, graphql_ratelimit_dynamic
+from config.graphql.ratelimits import (
+    RateLimited,
+    get_user_tier_rate,
+    graphql_ratelimit_dynamic,
+)
 from config.graphql.serializers import AnnotationSerializer
 from opencontractserver.annotations.models import (
     Annotation,
@@ -1986,44 +1990,64 @@ MUTATION_FIELDS = {
         description='Create an annotation labelled ``OC_CITY`` with offline-geocoded data.\n\n``country_hint`` / ``state_hint`` resolve via the same indexes the\nmain lookup uses, so any recognised form ("France" / "FR" / "Texas"\n/ "TX") works. Hints narrow the candidate pool BEFORE the\nexact / alias / fuzzy chain runs, so a hinted ambiguous string\n(e.g. "Paris" + state_hint="TX") prefers the right row even when\nmultiple rows are exact name matches.',
     ),
     "remove_annotation": strawberry.field(
-        resolver=m_remove_annotation, name="removeAnnotation"
+        resolver=m_remove_annotation,
+        name="removeAnnotation",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "update_annotation": strawberry.field(
         resolver=m_update_annotation, name="updateAnnotation"
     ),
     "add_doc_type_annotation": strawberry.field(
-        resolver=m_add_doc_type_annotation, name="addDocTypeAnnotation"
+        resolver=m_add_doc_type_annotation,
+        name="addDocTypeAnnotation",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "remove_doc_type_annotation": strawberry.field(
-        resolver=m_remove_doc_type_annotation, name="removeDocTypeAnnotation"
+        resolver=m_remove_doc_type_annotation,
+        name="removeDocTypeAnnotation",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "approve_annotation": strawberry.field(
-        resolver=m_approve_annotation, name="approveAnnotation"
+        resolver=m_approve_annotation,
+        name="approveAnnotation",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "reject_annotation": strawberry.field(
-        resolver=m_reject_annotation, name="rejectAnnotation"
+        resolver=m_reject_annotation,
+        name="rejectAnnotation",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "add_relationship": strawberry.field(
-        resolver=m_add_relationship, name="addRelationship"
+        resolver=m_add_relationship,
+        name="addRelationship",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "remove_relationship": strawberry.field(
-        resolver=m_remove_relationship, name="removeRelationship"
+        resolver=m_remove_relationship,
+        name="removeRelationship",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "remove_relationships": strawberry.field(
-        resolver=m_remove_relationships, name="removeRelationships"
+        resolver=m_remove_relationships,
+        name="removeRelationships",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "update_relationship": strawberry.field(
         resolver=m_update_relationship,
         name="updateRelationship",
         description="Update an existing relationship by adding or removing annotations\nfrom source or target sets.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "update_relationships": strawberry.field(
-        resolver=m_update_relationships, name="updateRelationships"
+        resolver=m_update_relationships,
+        name="updateRelationships",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "update_note": strawberry.field(
         resolver=m_update_note,
         name="updateNote",
         description="Mutation to update a note's content, creating a new version in the process.\nOnly the note creator can update their notes.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_note": strawberry.field(
         resolver=m_delete_note,
@@ -2034,5 +2058,6 @@ MUTATION_FIELDS = {
         resolver=m_create_note,
         name="createNote",
         description="Mutation to create a new note for a document.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
 }

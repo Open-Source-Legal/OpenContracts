@@ -17,6 +17,7 @@ from typing import Any
 
 from opencontractserver.constants.artifacts import _MIN_DATED
 from opencontractserver.corpuses.models import Artifact, Corpus
+from opencontractserver.shared.services.authorization import log_attempt, log_unseen
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -92,10 +93,15 @@ class ArtifactService(BaseService):
     @classmethod
     def _editable(cls, user: Any, slug: str) -> Artifact | None:
         """The artifact for ``slug`` iff ``user`` may change it. Hidden looks missing."""
+        update = PermissionTypes.UPDATE
         artifact = cls.get_by_slug(user, slug)
-        if artifact is None or cls.require_permission(
-            artifact, user, PermissionTypes.UPDATE
-        ):
+        if artifact is None:
+            # The audit trail goes by ID. A slug that nobody has takes the same steps, with
+            # an ID that nobody has.
+            found = Artifact.objects.filter(slug=slug).values_list("pk", flat=True)
+            log_attempt(user, Artifact, found.first() or 0, update)
+            return None
+        if cls.require_permission(artifact, user, update):
             return None
         return artifact
 
@@ -184,6 +190,7 @@ class ArtifactService(BaseService):
         if template not in known:
             return None
         if not cls._corpus_readable(user, corpus_id):
+            log_unseen(user, Corpus, [corpus_id])
             return None
         artifact = Artifact.objects.create(
             corpus_id=corpus_id,

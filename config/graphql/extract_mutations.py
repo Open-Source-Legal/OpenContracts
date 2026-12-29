@@ -43,13 +43,17 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
+from config.graphql.ratelimits import RateLimited
 from config.telemetry import record_event
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization import log_unseen, one_of
+from opencontractserver.shared.services.authorization.corpuses import (
+    covered_documents,
+)
 from opencontractserver.shared.services.authorization.sources import (
     extract_details,
 )
@@ -851,6 +855,7 @@ def _mutate_CreateExtract(
             .first()
         )
         if fieldset is None or (fieldset.corpus_id and fieldset.corpus != corpus):
+            log_unseen(info.context.user, Fieldset, [from_global_id(fieldset_id)[1]])
             return payload_cls(
                 ok=False, msg="Fieldset not found or access denied.", obj=None
             )
@@ -976,6 +981,7 @@ def _mutate_CreateExtractIteration(
         .first()
     )
     if source is None:
+        log_unseen(user, Extract, [source_pk])
         return payload_cls(ok=False, message=source_not_found_msg)
 
     # Pick a fieldset based on axis: clone for FIELDSET, share otherwise.
@@ -1300,6 +1306,15 @@ def m_update_extract(
     return _mutate_UpdateExtractMutation(UpdateExtractMutation, None, info, **kwargs)
 
 
+def _log_left_out(user, extract, document_ids, action):
+    """An extract takes READ on the document itself, also from readers of its corpus."""
+    log_unseen(user, Document, document_ids)
+    covered = covered_documents(user, extract.corpus_id)
+    if action == PermissionTypes.UPDATE:  # What is not in it cannot be taken out.
+        covered = covered.filter(pk__in=extract.documents.values("pk"))
+    log_unseen(user, Document, document_ids, action, among=covered)
+
+
 def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_ids):
     """PORT: /home/user/venv-oc/lib/python3.11/site-packages/graphql_jwt/decorators.py:1121
 
@@ -1326,6 +1341,8 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
             ExtractService.filter_documents_in_scope(user, extract.corpus, requested)
         )
         extract.documents.add(*doc_objs)
+        left_out = {int(pk) for pk in doc_pks} - {doc.pk for doc in doc_objs}
+        _log_left_out(user, extract, left_out, PermissionTypes.CREATE)
 
         ok = True
         skipped = len(set(doc_pks)) - len(doc_objs)
@@ -1386,6 +1403,8 @@ def _mutate_RemoveDocumentsFromExtract(
             )
         )
         extract.documents.remove(*documents)
+        left_out = requested.keys() - {doc.pk for doc in documents}
+        _log_left_out(user, extract, left_out, PermissionTypes.UPDATE)
         return payload_cls(
             ok=True,
             message="Success",
@@ -1559,7 +1578,9 @@ def _mutate_StartDocumentExtract(
     fieldset_pk = from_global_id(fieldset_id)[1]
 
     # Verify visibility for both document and fieldset via service layer.
-    document = BaseService.get_or_none(Document, doc_pk, info.context.user)
+    document = BaseService.get_or_none(
+        Document, doc_pk, info.context.user, wanted_for=PermissionTypes.CREATE
+    )
     fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, info.context.user)
     if document is None or fieldset is None:
         return payload_cls(ok=False, message="Resource not found", obj=None)
@@ -2083,72 +2104,113 @@ def m_delete_metadata_value(
 
 MUTATION_FIELDS = {
     "create_fieldset": strawberry.field(
-        resolver=m_create_fieldset, name="createFieldset"
+        resolver=m_create_fieldset,
+        name="createFieldset",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "update_fieldset": strawberry.field(
         resolver=m_update_fieldset,
         name="updateFieldset",
         description="Rename / re-describe a fieldset the caller may UPDATE.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
-    "create_column": strawberry.field(resolver=m_create_column, name="createColumn"),
-    "update_column": strawberry.field(resolver=m_update_column, name="updateColumn"),
-    "delete_column": strawberry.field(resolver=m_delete_column, name="deleteColumn"),
+    "create_column": strawberry.field(
+        resolver=m_create_column,
+        name="createColumn",
+        extensions=[RateLimited("WRITE_SERIES")],
+    ),
+    "update_column": strawberry.field(
+        resolver=m_update_column,
+        name="updateColumn",
+        extensions=[RateLimited("WRITE_LIGHT")],
+    ),
+    "delete_column": strawberry.field(
+        resolver=m_delete_column,
+        name="deleteColumn",
+        extensions=[RateLimited("WRITE_LIGHT")],
+    ),
     "create_extract": strawberry.field(
         resolver=m_create_extract,
         name="createExtract",
         description='Create a new extract. If fieldset_id is provided, attach existing fieldset.\nOtherwise, a new fieldset is created. If no name is provided, fieldset name has\nform "[Extract name] Fieldset"',
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "create_extract_iteration": strawberry.field(
         resolver=m_create_extract_iteration,
         name="createExtractIteration",
         description="Fork an existing Extract into a new iteration along a single axis.\n\nThree axes are supported, mirroring the three eval workflows:\n  * ``MODEL`` — same fieldset + same documents, new model_config.\n  * ``DOCUMENT_VERSIONS`` — same fieldset + same model_config, but each\n    document is replaced by the current row in its version tree.\n  * ``FIELDSET`` — clone the fieldset (with optional per-column\n    overrides), keep documents + model_config.\n\nThe new extract has ``parent_extract`` set to the source so the UI can\nwalk the iteration series. If ``auto_start`` is true the standard\n``run_extract`` task is queued exactly as ``StartExtract`` would.",
+        extensions=[RateLimited("AI_EXTRACT")],
     ),
-    "start_extract": strawberry.field(resolver=m_start_extract, name="startExtract"),
+    "start_extract": strawberry.field(
+        resolver=m_start_extract,
+        name="startExtract",
+        extensions=[RateLimited("AI_EXTRACT")],
+    ),
     "delete_extract": strawberry.field(resolver=m_delete_extract, name="deleteExtract"),
     "update_extract": strawberry.field(
         resolver=m_update_extract,
         name="updateExtract",
         description="Mutation to update an existing Extract object.\n\nSupports updating the name (title), corpus, fieldset, and error fields.\nEnsures proper permission checks are applied.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "add_docs_to_extract": strawberry.field(
-        resolver=m_add_docs_to_extract, name="addDocsToExtract"
+        resolver=m_add_docs_to_extract,
+        name="addDocsToExtract",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "remove_docs_from_extract": strawberry.field(
-        resolver=m_remove_docs_from_extract, name="removeDocsFromExtract"
+        resolver=m_remove_docs_from_extract,
+        name="removeDocsFromExtract",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "approve_datacell": strawberry.field(
-        resolver=m_approve_datacell, name="approveDatacell"
+        resolver=m_approve_datacell,
+        name="approveDatacell",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
     "reject_datacell": strawberry.field(
-        resolver=m_reject_datacell, name="rejectDatacell"
+        resolver=m_reject_datacell,
+        name="rejectDatacell",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
-    "edit_datacell": strawberry.field(resolver=m_edit_datacell, name="editDatacell"),
+    "edit_datacell": strawberry.field(
+        resolver=m_edit_datacell,
+        name="editDatacell",
+        extensions=[RateLimited("WRITE_SERIES")],
+    ),
     "start_extract_for_doc": strawberry.field(
-        resolver=m_start_extract_for_doc, name="startExtractForDoc"
+        resolver=m_start_extract_for_doc,
+        name="startExtractForDoc",
+        extensions=[RateLimited("AI_EXTRACT")],
     ),
     "create_metadata_column": strawberry.field(
         resolver=m_create_metadata_column,
         name="createMetadataColumn",
         description="Create a metadata column for a corpus.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "update_metadata_column": strawberry.field(
         resolver=m_update_metadata_column,
         name="updateMetadataColumn",
         description="Update a metadata column.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "delete_metadata_column": strawberry.field(
         resolver=m_delete_metadata_column,
         name="deleteMetadataColumn",
         description="Delete a manual-entry metadata column definition (values cascade).",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "set_metadata_value": strawberry.field(
         resolver=m_set_metadata_value,
         name="setMetadataValue",
         description="Set a metadata value for a document.\n\nPermission model:\n- Requires Corpus UPDATE permission + Document READ permission\n- Metadata is a corpus-level feature, so corpus permission controls editing\n- Uses MetadataService for consistent permission checking",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
     "delete_metadata_value": strawberry.field(
         resolver=m_delete_metadata_value,
         name="deleteMetadataValue",
         description="Delete a metadata value for a document.\n\nPermission model:\n- Requires Corpus DELETE permission + Document READ permission\n- Metadata is a corpus-level feature, so corpus permission controls deletion\n- Uses MetadataService for consistent permission checking",
+        extensions=[RateLimited("WRITE_SERIES")],
     ),
 }

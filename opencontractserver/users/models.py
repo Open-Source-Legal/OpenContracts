@@ -133,9 +133,8 @@ class User(PermissionStateMixin, AbstractUser):
     email = django.db.models.CharField("Email Address", blank=True, max_length=255)
 
     synced = django.db.models.BooleanField("Synced Remote User Data", default=False)
-    is_active = django.db.models.BooleanField(
-        "Disabled Account", default=True
-    )  # This is the django RemoveUserBackend default field to disable external accounts.
+    # This is the django RemoveUserBackend default field to disable external accounts.
+    is_active = django.db.models.BooleanField("Active", default=True)
     email_verified = django.db.models.BooleanField("Is email verified?", default=False)
     is_social_user = django.db.models.BooleanField("Social Sign-up", default=False)
 

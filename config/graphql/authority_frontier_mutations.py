@@ -37,6 +37,7 @@ from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
+from config.graphql.ratelimits import RateLimited
 from opencontractserver.enrichment.services import AuthorityFrontierService
 from opencontractserver.enrichment.services.authority_permissions import DENIED
 from opencontractserver.utils.ids import from_global_id
@@ -278,25 +279,30 @@ MUTATION_FIELDS = {
         resolver=m_requeue_authority_frontier,
         name="requeueAuthorityFrontier",
         description="Re-queue a row (clears document + error) — un-sticks deferred_cap/failed.",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "reset_authority_frontier": strawberry.field(
         resolver=m_reset_authority_frontier,
         name="resetAuthorityFrontier",
         description="Hard reset (clears document + provider + error) and re-queue.",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "reroute_authority_frontier": strawberry.field(
         resolver=m_reroute_authority_frontier,
         name="rerouteAuthorityFrontier",
         description="Re-assign the provider (validated against the registry) and re-queue.",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "approve_authority_frontier": strawberry.field(
         resolver=m_approve_authority_frontier,
         name="approveAuthorityFrontier",
         description="Approve a pending_approval candidate so it re-enters the queue.",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "delete_authority_frontier": strawberry.field(
         resolver=m_delete_authority_frontier,
         name="deleteAuthorityFrontier",
         description="Delete one or more frontier rows (superuser-only bulk action).",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
 }

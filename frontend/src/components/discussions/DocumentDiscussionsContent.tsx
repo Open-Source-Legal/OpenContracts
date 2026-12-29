@@ -9,6 +9,7 @@ import { ThreadDetail } from "../threads/ThreadDetail";
 import { CreateThreadButton } from "../threads/CreateThreadButton";
 import { selectedThreadId } from "../../graphql/cache";
 import { clearThreadSelection } from "../../utils/navigationUtils";
+import { useDocumentPermissions } from "../annotator/context/DocumentAtom";
 
 const Container = styled.div`
   display: flex;
@@ -92,6 +93,9 @@ export const DocumentDiscussionsContent: React.FC<
   const location = useLocation();
   const navigate = useNavigate();
   const threadId = useReactiveVar(selectedThreadId);
+  // The server takes READ on the document itself for a thread about it. Reading it
+  // through a corpus is not enough. CreateThreadButton checks for an account.
+  const { canRead: canStartThread } = useDocumentPermissions();
 
   const handleThreadClick = (clickedThreadId: string) => {
     // Update URL query param to show thread inline in sidebar
@@ -122,7 +126,7 @@ export const DocumentDiscussionsContent: React.FC<
           <Title>Document Discussions</Title>
         )}
 
-        {!threadId && (corpusId || documentId) && (
+        {!threadId && canStartThread && (
           <CreateThreadButton
             corpusId={corpusId}
             documentId={documentId}

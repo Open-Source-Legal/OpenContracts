@@ -281,27 +281,34 @@ always recorded.
 
 **A refused write** is there too, with the action `write_refused`: who tried, the
 permission it takes and the object, or no object for what concerns none, such as creating
-one. Code that refuses a write asks one of these, which end in `log_denial` or
-`log_attempt` in `shared/services/authorization/__init__.py`:
+one. Code that refuses a write asks one of these, which end in `log_denial`,
+`log_attempt` or `log_unseen` in `shared/services/authorization/__init__.py`:
 
 | To check | Use |
 | --- | --- |
 | a row at hand | `BaseService.require_permission` |
 | for one row among those the person may change | `one_of` |
 | what stays with site administrators or authors | `roles.py::administers`, `authored`, `own_row` |
+| what a batch leaves out because the person cannot read it | `log_unseen` |
 
 - Nothing is stored before the answer is out (`shared/refusals.py`). So an entry survives
   a rollback, and `one_of` and `own_row` answer with the same queries whether or not
   somebody else's object exists. Sockets store after each message or agent turn, tasks at their end, and scripts at once.
 - `read_…` as the permission says that the person could not even read what they wanted to
   use or change, for instance because of a wall. A lookup by READ that finds nothing is
-  recorded only if it belongs to a GraphQL mutation, and that mutation fails.
+  recorded only if it belongs to a GraphQL mutation, and that mutation fails. A batch
+  that leaves such rows out records them although it succeeds. The answer stays the same,
+  so it does not tell whether they exist.
+- Somebody who reads a document through its corpus can read it. If a write takes a grant
+  on the document itself, the entry names what they wanted to do. A mutation that looks
+  the document up by READ says so with `wanted_for` (`BaseService.get_or_none`).
 - `use_automationcredential` says that a credential lacks the scope for a write.
-- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries. A line in the log says how
-  many more there were.
+- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries. What the person cannot read
+  goes first, and a line in the log says how many more there were.
 - **Not recorded:** refused reads, visitors, what the interface asks to show or hide a
   button, objects in a state that nobody could change them in (filed, locked, deleted),
-  refusals of the Django admin site, and what an agent tool or REST call does not find.
+  refusals of the Django admin site, and most of what an agent tool or REST call does not
+  find.
 
 Most refused changes also write a line `Access denied: user=… action=… object=…` to the
 application log, visitors included. It has IDs only. If a person asked for a row that they

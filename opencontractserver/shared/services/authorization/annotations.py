@@ -21,7 +21,7 @@ from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.types.enums import AnnotationFilterMode
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import ethical_walls, log_attempt
+from . import ethical_walls, log_attempt, log_unseen
 from .corpuses import (
     active_paths,
     covered_by_row_corpus,
@@ -71,7 +71,10 @@ def valid_endpoints(user, document, corpus, ids):
     visible = Annotation.objects.visible_to_user(user).filter(
         _about(document), shown_in(corpus.pk), pk__in=ids
     )
-    return visible.count() == len(ids)
+    if visible.count() == len(ids):
+        return True
+    log_unseen(user, Annotation, ids)
+    return False
 
 
 def creation_parents(
@@ -96,6 +99,8 @@ def creation_parents(
         filed = active_paths(corpus_pk).values("document_id")
         among = Document.objects.filter(pk__in=filed)
         log_attempt(user, Document, document_pk, P.CREATE, among=among)
+        log_unseen(user, Document, [document_pk])
+        log_unseen(user, Corpus, [corpus_pk])
         return None
     return path.document, path.corpus
 

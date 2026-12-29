@@ -39,6 +39,7 @@ from config.graphql.core.auth import PermissionDenied, require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
+from config.graphql.ratelimits import RateLimited
 from config.graphql.worker_types import (
     CorpusAccessTokenCreatedType,
     WorkerAccountType,
@@ -311,25 +312,30 @@ MUTATION_FIELDS = {
         resolver=m_create_worker_account,
         name="createWorkerAccount",
         description="Create a new worker service account. Superuser only.",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "deactivate_worker_account": strawberry.field(
         resolver=m_deactivate_worker_account,
         name="deactivateWorkerAccount",
         description="Deactivate a worker account (revokes all its tokens implicitly). Superuser only.",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "reactivate_worker_account": strawberry.field(
         resolver=m_reactivate_worker_account,
         name="reactivateWorkerAccount",
         description="Reactivate a previously deactivated worker account. Superuser only.",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
     "create_corpus_access_token": strawberry.field(
         resolver=m_create_corpus_access_token,
         name="createCorpusAccessToken",
         description="Create a scoped access token granting a worker upload access to a corpus.\n\nReturns the full token key — it is only shown once.\nAllowed for superusers and the corpus creator.",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "revoke_corpus_access_token": strawberry.field(
         resolver=m_revoke_corpus_access_token,
         name="revokeCorpusAccessToken",
         description="Revoke a corpus access token. Allowed for superusers and the corpus creator.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
 }

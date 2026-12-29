@@ -2,11 +2,13 @@
 
 from django.core.exceptions import ValidationError
 
+from opencontractserver.documents.models import Document
 from opencontractserver.shared import refusals
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
 from . import MALFORMED_KEY, codename, log_attempt, log_denial
+from .corpuses import covered_documents
 from .policies import allowed, can_change
 
 
@@ -19,7 +21,7 @@ def is_readable(manager, pk, user):
         return False
 
 
-def lookup(manager, pk, user, permission=None):
+def lookup(manager, pk, user, permission=None, *, wanted_for=None):
     """Keep missing and inaccessible keys indistinguishable. Writes need their own action.
 
     The row is looked up among those that ``user`` can read, whatever it is wanted for. So
@@ -28,6 +30,10 @@ def lookup(manager, pk, user, permission=None):
 
     One row needs neither the walk over its whole tree nor the prefetches that
     save queries on a list of documents. Its relations load when they are read.
+
+    ``wanted_for`` is for the audit trail, with a lookup by READ. It says what a mutation is
+    about to do. That is what somebody was refused who reads the document through its
+    corpus, while the mutation takes a grant on the document itself.
     """
     if pk is None:
         return None
@@ -43,8 +49,17 @@ def lookup(manager, pk, user, permission=None):
         return None
     if permission is None or permission == PermissionTypes.READ:
         if found is None:
+            user_id = getattr(user, "pk", user)
             read = codename(model, PermissionTypes.READ)
-            refusals.not_found(getattr(user, "pk", user), model, pk, read)
+            refusals.not_found(user_id, model, pk, read)
+            if wanted_for is not None and model is Document:
+                refusals.not_found(
+                    user_id,
+                    model,
+                    pk,
+                    codename(model, wanted_for),
+                    among=covered_documents(user),
+                )
         return found
     if found is None:
         log_attempt(user, model, pk, permission)

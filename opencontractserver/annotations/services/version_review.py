@@ -125,7 +125,9 @@ class AnnotationVersionReviewService(BaseService):
 
     @classmethod
     def _scope(cls, user, document_id, corpus_id):
-        document = cls.get_or_none(Document, document_id, user)
+        document = cls.get_or_none(
+            Document, document_id, user, wanted_for=PermissionTypes.UPDATE
+        )
         corpus = cls.get_or_none(Corpus, corpus_id, user)
         if (
             document is None

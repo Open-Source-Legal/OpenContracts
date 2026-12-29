@@ -38,7 +38,7 @@ from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
-from config.graphql.ratelimits import RateLimits, graphql_ratelimit
+from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from opencontractserver.analyzer.services.analysis_lifecycle_service import (
     AnalysisLifecycleService,
 )
@@ -547,5 +547,6 @@ MUTATION_FIELDS = {
         resolver=m_run_authority_discovery,
         name="runAuthorityDiscovery",
         description="Run authority discovery on a hand-picked set of ``AuthorityFrontier`` rows.\n\nThe corpus-agnostic counterpart to :class:`RunCorpusEnrichmentMutation`'s\ncrawl: instead of seeding + dequeuing the whole frontier under a corpus\n``Analysis``, this ingests *exactly* the selected rows (depth 0, no\nrecursion), so the global Authority Sources monitor can drain a chosen\nsubset of the queue.\n\n**Superuser-only.** The ``AuthorityFrontier`` is a global, system-managed\nqueue with no per-object permissions — mirroring the ``authorityFrontier``\nquery gate, there is no corpus to check ``UPDATE`` against. The work is\nenqueued fire-and-forget; the monitor reflects each row's ``discovery_state``\nas it transitions.",
+        extensions=[RateLimited("ADMIN_OPERATION")],
     ),
 }

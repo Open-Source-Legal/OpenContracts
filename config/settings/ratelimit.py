@@ -38,6 +38,7 @@ RATE_LIMIT_OVERRIDES = {
     "READ_MEDIUM": os.environ.get("RATELIMIT_READ_MEDIUM"),
     "READ_HEAVY": os.environ.get("RATELIMIT_READ_HEAVY"),
     "WRITE_LIGHT": os.environ.get("RATELIMIT_WRITE_LIGHT"),
+    "WRITE_SERIES": os.environ.get("RATELIMIT_WRITE_SERIES"),
     "WRITE_MEDIUM": os.environ.get("RATELIMIT_WRITE_MEDIUM"),
     "WRITE_HEAVY": os.environ.get("RATELIMIT_WRITE_HEAVY"),
     "AI_ANALYSIS": os.environ.get("RATELIMIT_AI_ANALYSIS"),

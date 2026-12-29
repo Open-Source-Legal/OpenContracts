@@ -1,7 +1,8 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import { MockedProvider, MockedResponse } from "@apollo/client/testing";
-import { Provider as JotaiProvider } from "jotai";
+import { createStore, Provider as JotaiProvider } from "jotai";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { rawPermissionsAtom } from "../src/components/annotator/context/DocumentAtom";
 import { authToken } from "../src/graphql/cache";
 
 interface DocumentDiscussionsContentTestWrapperProps {
@@ -9,6 +10,8 @@ interface DocumentDiscussionsContentTestWrapperProps {
   mocks?: MockedResponse[];
   initialRoute?: string;
   useRoutes?: boolean;
+  /** What the person may do with the document itself, as the server names it. */
+  documentPermissions?: string[];
 }
 
 /**
@@ -26,7 +29,14 @@ export function DocumentDiscussionsContentTestWrapper({
   mocks = [],
   initialRoute = "/",
   useRoutes = false,
+  documentPermissions = ["read_document"],
 }: DocumentDiscussionsContentTestWrapperProps) {
+  const [store] = useState(() => {
+    const created = createStore();
+    created.set(rawPermissionsAtom, documentPermissions);
+    return created;
+  });
+
   // Set auth token on mount to simulate authenticated user
   useEffect(() => {
     authToken("test-auth-token");
@@ -38,7 +48,7 @@ export function DocumentDiscussionsContentTestWrapper({
   return (
     <MemoryRouter initialEntries={[initialRoute]}>
       <MockedProvider mocks={mocks} addTypename={true}>
-        <JotaiProvider>
+        <JotaiProvider store={store}>
           {useRoutes ? (
             <Routes>
               <Route path="*" element={children} />
