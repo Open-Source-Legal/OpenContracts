@@ -88,7 +88,8 @@ corpus keeps its own and gets the contents only
 - Metadata values go to its fields of the same name and type. A value that a document
   already has stays. The schema of the export is used if the corpus has none.
 - The article (`Readme.CAML`) and the description of the export are used if the corpus
-  has neither.
+  has neither. Otherwise the article is left out. What else may be left out with it is in
+  the [format specification](../architecture/corpus-export-format-spec.md#import-behavior-notes).
 
 The optional boolean `reingest_and_remap` defaults to `true`. This reparses
 supported source documents through the current processing pipeline and remaps

@@ -240,6 +240,36 @@ class ReadmeCamlSignalTest(TestCase):
         self.assertEqual(corpus.description_preview, "Original.")
         self.assertEqual(corpus.readme_caml_document_id, original_caml_fk)
 
+    def test_an_article_of_another_corpus_does_not_touch_cache(self):
+        """It has the title and the type of an article, but it is filed elsewhere."""
+        from opencontractserver.constants.document_processing import (
+            CAML_ARTICLE_TITLE,
+            MARKDOWN_MIME_TYPE,
+        )
+        from opencontractserver.documents.versioning import import_document
+
+        described = Corpus.objects.create(
+            title="C", creator=self.user, description="Leases of 2026"
+        )
+        with_article = Corpus.objects.create(title="D", creator=self.user)
+        doc = self._create_caml(with_article, "Original.")
+        Corpus.objects.filter(pk=with_article.pk).update(description="Leases of 2026")
+
+        for corpus, head in ((described, None), (with_article, doc.pk)):
+            with self.subTest(head=head):
+                with self.captureOnCommitCallbacks(execute=True):
+                    import_document(
+                        corpus=corpus,
+                        path="/documents/Other",
+                        content=b"Another matter.",
+                        user=self.user,
+                        file_type=MARKDOWN_MIME_TYPE,
+                        title=CAML_ARTICLE_TITLE,
+                    )
+                corpus.refresh_from_db()
+                self.assertEqual(corpus.description, "Leases of 2026")
+                self.assertEqual(corpus.readme_caml_document_id, head)
+
     def test_direct_cache_write_is_overwritten_on_next_caml_save(self):
         """Codifies the read-only-cache invariant (spec §4.2):
         manual writes to ``description`` are silently overwritten on the

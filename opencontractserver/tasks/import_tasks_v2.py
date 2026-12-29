@@ -520,14 +520,14 @@ def _setup_corpus_and_labels(
     return corpus_obj, corpus_obj.label_set, label_lookup, doc_label_lookup
 
 
+def _has_article(corpus: Corpus) -> bool:
+    paths = DocumentPath.objects.live(corpus=corpus)
+    return paths.filter(CAML_ARTICLE_DOCUMENT_PATH_Q).exists()
+
+
 def _describes_itself(corpus: Corpus) -> bool:
     """Whether ``corpus`` has a description, or the article that gives it one."""
-    return (
-        bool(corpus.description)
-        or DocumentPath.objects.live(corpus=corpus)
-        .filter(CAML_ARTICLE_DOCUMENT_PATH_Q)
-        .exists()
-    )
+    return bool(corpus.description) or _has_article(corpus)
 
 
 def _describe(corpus: Corpus, description: str | None) -> None:
@@ -544,11 +544,63 @@ def _is_live(path_data: Mapping[str, Any]) -> bool:
     return path_data.get("is_current", True) and not path_data.get("is_deleted", False)
 
 
-def _is_article(doc_data: Mapping[str, Any]) -> bool:
-    return (
-        doc_data.get("title") == CAML_ARTICLE_TITLE
+def _named_like_article(documents: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    """The documents of an archive with the title and type of an article.
+
+    Somebody can file the article of another corpus as an ordinary document, so there
+    can be several. See :func:`_possible_articles`.
+    """
+    return {
+        name
+        for name, doc_data in documents.items()
+        if doc_data.get("title") == CAML_ARTICLE_TITLE
         and doc_data.get("file_type") == MARKDOWN_MIME_TYPE
-    )
+    }
+
+
+def _unclear_refs(
+    meant: Counter[str | None],
+    filed: Counter[str | None],
+    documents: Mapping[str, Mapping[str, Any]],
+) -> set[str]:
+    """The references of an archive that can stand for several documents.
+
+    ``meant`` has how many documents each one names, and ``filed`` how many live paths
+    name it. A hash with two paths: an older archive lost a document that shared its file.
+    """
+    return {
+        ref
+        for ref in meant.keys() | filed.keys()
+        if ref and (meant[ref] > 1 or (filed[ref] > 1 and ref not in documents))
+    }
+
+
+def _possible_articles(
+    documents: Mapping[str, Mapping[str, Any]],
+    live_paths: Sequence[Mapping[str, Any]],
+    unclear: set[str],
+) -> set[str]:
+    """The documents of an archive that can be the article of its corpus, by their names.
+
+    The path of the article tells which one it is. If it does not, because its reference
+    is unclear or because a document is without a path, all that are named like one can be.
+    """
+    alike = _named_like_article(documents)
+    names = {
+        ref: name
+        for name, doc_data in documents.items()
+        for ref in (doc_data.get("pdf_file_hash"), name)
+        if ref and ref not in unclear
+    }
+    filed = [
+        (path.get("path"), names.get(path.get("document_ref"))) for path in live_paths
+    ]
+    articles = {name for path, name in filed if path == CAML_ARTICLE_TITLE}
+    if articles:
+        is_certain = None not in articles
+    else:  # None of those that are somewhere else is the article.
+        is_certain = alike <= {name for _, name in filed}
+    return {name for name in alike if name in articles or not is_certain}
 
 
 def _import_document_with_annotations(
@@ -1025,7 +1077,8 @@ def _canonical_identity_target_path(
     publisher title in a later sideloaded artifact.  Title-derived paths are
     therefore only a fallback.  This lookup is enabled only for a targeted
     import and fails closed on ambiguity rather than versioning an arbitrary
-    duplicate.
+    duplicate. It never finds the article of the corpus, which an import does not
+    replace.
     """
 
     if not targeted_import:
@@ -1045,6 +1098,7 @@ def _canonical_identity_target_path(
             corpus=corpus,
             document__custom_meta__canonical_key=canonical_key.strip(),
         )
+        .exclude(path=CAML_ARTICLE_TITLE)
         .order_by("pk")[:2]
     )
     if len(matches) > 1:
@@ -1201,7 +1255,8 @@ def _import_corpus(
     A new corpus takes its settings from the archive. So does ``seed_corpus_id``
     with ``adopt_settings``, for a corpus that was made to receive the archive.
     Any other corpus keeps its settings and gets the contents only. It takes the
-    metadata schema and the article if it has none.
+    metadata schema and the article if it has none. If it has an article, that of the
+    archive is left out, see :func:`_possible_articles`.
 
     Transaction / rollback contract:
         This function performs many writes and uses nested
@@ -1318,18 +1373,35 @@ def _import_corpus(
         # schema, conversations) only need this one map.
         doc_hash_to_corpus_doc: dict[str, Document] = {}
         article: Document | None = None
-        # Somebody can file the article of another corpus as an ordinary document.
-        one_article = sum(map(_is_article, data_json["annotated_docs"].values())) == 1
+        documents = cast("dict[str, dict[str, Any]]", data_json["annotated_docs"])
         # How many documents have a reference as their hash or as the name of their file,
         # also of those that are not imported.
         meant = Counter(
             ref
-            for name, doc_data in data_json["annotated_docs"].items()
+            for name, doc_data in documents.items()
             for ref in {name, doc_data.get("pdf_file_hash")}
         )
-        # A hash with two paths: an older archive lost a document that shared its file.
         paths = cast("dict[str, Any]", data_json).get("document_paths") or []
-        filed = Counter(path.get("document_ref") for path in paths if _is_live(path))
+        live_paths = [path for path in paths if _is_live(path)]
+        filed = Counter(path.get("document_ref") for path in live_paths)
+        articles = _possible_articles(
+            documents, live_paths, _unclear_refs(meant, filed, documents)
+        )
+        left_out: set[str] = set()
+        if not take_article:
+            # Any document of that title would become the front page of a corpus that
+            # has a description but no article.
+            left_out = (
+                articles if _has_article(corpus_obj) else _named_like_article(documents)
+            )
+        if len(left_out) > 1:
+            logger.warning(
+                "Import into corpus %s leaves out %d documents with the title %r. At "
+                "most one of them is the article of the archive.",
+                corpus_obj.id,
+                len(left_out),
+                CAML_ARTICLE_TITLE,
+            )
         # Strict filename -> corpus_doc map (no hash keys mixed in).  Used
         # by CAML README rewriting where mixing in hash keys would risk a
         # filename / hash string collision silently mapping to the wrong doc.
@@ -1337,14 +1409,18 @@ def _import_corpus(
         imported_corpus_docs: list[Document] = []
         preserve_path_doc_ids: set[int] = set()
 
-        for doc_filename, doc_data in data_json["annotated_docs"].items():
-            if _is_article(doc_data) and not take_article:
-                logger.info("Corpus %s keeps its own article", corpus_obj.id)
+        for doc_filename, doc_data in documents.items():
+            if doc_filename in left_out:
+                logger.info(
+                    "Corpus %s keeps its own front page, without %s of the archive",
+                    corpus_obj.id,
+                    doc_filename,
+                )
                 continue
             logger.info("Importing document: %s", doc_filename)
             identity_target_path = _canonical_identity_target_path(
                 corpus=corpus_obj,
-                doc_data=cast("dict[str, Any]", doc_data),
+                doc_data=doc_data,
                 targeted_import=keep_settings,
             )
             if identity_target_path is not None and BaseService.require_permission(
@@ -1353,7 +1429,7 @@ def _import_corpus(
                 raise PermissionError("Document not found or permission denied.")
             corpus_doc, annot_id_map = _import_document_with_annotations(
                 doc_filename=doc_filename,
-                doc_data=cast("dict[str, Any]", doc_data),
+                doc_data=doc_data,
                 import_zip=import_zip,
                 user_obj=user_obj,
                 corpus_obj=corpus_obj,
@@ -1367,7 +1443,7 @@ def _import_corpus(
             )
 
             if corpus_doc:
-                if one_article and _is_article(doc_data):
+                if articles == {doc_filename}:
                     article = corpus_doc
                 imported_corpus_docs.append(corpus_doc)
                 if identity_target_path is not None:
@@ -1392,15 +1468,7 @@ def _import_corpus(
         # What is about it does not go to one that only may be the right one.
         doc_by_ref: dict[str, Document | None] = {
             **doc_hash_to_corpus_doc,
-            **{
-                each: None
-                for each in meant.keys() | filed.keys()
-                if each
-                and (
-                    meant[each] > 1
-                    or (filed[each] > 1 and each not in data_json["annotated_docs"])
-                )
-            },
+            **dict.fromkeys(_unclear_refs(meant, filed, documents)),
         }
 
         # An authority pack adds columns to the metadata schema. Before the archive's
@@ -1537,8 +1605,7 @@ def _import_corpus(
             # Import conversations (if present)
             if "conversations" in v2_data:
                 conversations = v2_data.get("conversations", [])
-                documents = v2_data["annotated_docs"].values()
-                if any("pdf_file_hash" not in each for each in documents):
+                if any("pdf_file_hash" not in each for each in documents.values()):
                     # A hash that a thread names can be that of any of them.
                     named = [
                         each.get("chat_with_document_hash") for each in conversations
@@ -1837,8 +1904,8 @@ def _reconstruct_document_paths(
         preserve_path_doc_ids: Documents matched to an existing target path by
             canonical identity. Their path, folder, and version come from the
             target version tree; only lineage fields are restored from export.
-        article: The article of the archive, if it is imported and there is only one. It
-            has its path even if its reference stands for several documents.
+        article: The article of the archive, if it is imported and no other document can
+            be it. It has its path even if its reference stands for several documents.
     """
     from opencontractserver.documents.models import DocumentPath
 
