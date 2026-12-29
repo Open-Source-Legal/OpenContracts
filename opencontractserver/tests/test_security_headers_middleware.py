@@ -5,6 +5,7 @@ Note: Referrer-Policy is handled by Django's built-in SecurityMiddleware
 (via SECURE_REFERRER_POLICY) and is NOT tested here.
 """
 
+import ast
 import os
 import re
 import subprocess
@@ -300,4 +301,5 @@ class Auth0SettingsTests(SimpleTestCase):
             timeout=120,
         )
         self.assertEqual(loaded.returncode, 0, loaded.stderr)
-        self.assertIn("https://tenant.auth0.com", loaded.stdout)
+        directives = ast.literal_eval(loaded.stdout.splitlines()[-1])
+        self.assertEqual(directives["frame-src"], ["https://tenant.auth0.com"])
