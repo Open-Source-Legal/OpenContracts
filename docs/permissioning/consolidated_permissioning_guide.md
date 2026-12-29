@@ -34,6 +34,16 @@ one is refused with an error.
 
 Checks in the browser only decide what to show. The server checks every operation.
 
+A copy needs the same care as the row. What an export, a log or a summary repeats from a row
+takes the right that the row takes, and a filter that names a hidden row must answer as if
+there were none (`config/graphql/core/filtering.py::visible_rows`,
+`tests/permissioning/test_copied_details.py`).
+
+**A link to a file is not checked again.** The server hands out signed links to people who
+may read the document. Such a link works for whoever has it until it expires, also after
+access is taken away: see
+[storage](../configuration/choose-storage-backend.md#how-long-a-link-to-a-file-works).
+
 ## Why does someone have access, or not?
 
 ```bash
@@ -145,8 +155,10 @@ author has no more rights than anyone else.
 **Only the creator** can appoint moderators (from the profiles they can see), save a new
 version of the description article of a corpus or have a logo made for it, embed it again,
 manage ingestion sources, change a corpus action or delete a column of an extract,
-whatever has been granted. Upload tokens are for the creator and superusers. All of this stops at a wall
-(`roles.py::owned_rows`). The short description and the icon of a corpus are not
+whatever has been granted. Upload tokens are for the creator and superusers. All of this
+stops at a wall, and at a legal hold on UPDATE, whatever right it takes itself
+(`roles.py::owned_rows`, `authored`). Only taking an upload token back works under a hold,
+because the hold does not stop the uploads that the token lets in. The short description and the icon of a corpus are not
 reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
 corpus page saves `Readme.CAML` as a document, so the rules for uploads apply to it.
 
@@ -255,8 +267,11 @@ set and row that carries it
   also limited to documents with READ of their own. Results may be visible in the corpus
   as well, see [Private results](#private-results).
 - Visitors can see a public analysis in a public corpus. They never see extracts.
+- Starting an extract takes UPDATE on it and READ on its schema
+  (`ExtractService.startable`).
 - Running an analyzer on a corpus takes UPDATE on the corpus, and the analyzer must be
-  readable and enabled. Superusers can run one on any corpus they can read.
+  readable and enabled. Superusers can run one on any corpus they can read
+  (`AnalysisLifecycleService.runnable_corpus`). Nobody else hears whether one is running.
   `analyzer/services/run_input.py::vetted_run_input` decides which options are allowed.
   On a document outside a corpus, READ is enough, and the results are private.
 - Rights can go while a job waits in a queue. So the jobs that run an analyzer, send
@@ -270,8 +285,10 @@ set and row that carries it
   (`enrichment/services/authority_permissions.py::may_use_llm_tier`).
 - An analysis shows its analyzer, and an extract its schema, to people who can read that
   too. Filters and agent tools follow the same rule, so they cannot confirm a guess.
+- A cell is read with its extract and with READ on the document itself, and so is what it
+  quotes. A grant on the cell is not needed (`sources.py::datacell_details`).
 - Correcting, approving or rejecting a cell takes UPDATE on the extract and READ on the
-  document itself (`ExtractService.editable_datacells`).
+  document itself (`ExtractService.editable_datacell`).
 - Tracebacks and logs are for whoever the row belongs to and for site administrators:
   those of analyses, cells, documents and corpus actions
   (`config/graphql/core/permissions.py::resolve_diagnostics`). The short error message of
@@ -298,7 +315,8 @@ results would go with it.
 **Corpus actions** ([`corpus_actions.py`](../../opencontractserver/shared/services/authorization/corpus_actions.py)).
 Creating one takes READ and CRUD on the corpus. Whoever has UPDATE on the corpus sees its
 actions and can delete them, whoever created them. The instructions and tools of an
-action take READ on the action itself. Its creator can change one while they
+action take READ on the action itself, also in an export and in the log of a run. Its
+creator can change one while they
 have READ and UPDATE on the corpus. Running one by hand takes UPDATE on the corpus and
 rights on the action itself. Creating or deleting one that runs on all corpuses also takes
 a superuser. An entry of the execution log has rights of its own, and also needs READ on
@@ -410,7 +428,8 @@ Tools that need approval, on a public corpus or document: an unattended run gets
 them (`pydantic_ai_agents.py::_tools_in_scope`). A chat keeps those that every agent
 brings, and a person approves each call, but gets none that an agent configuration adds.
 
-**Agent configurations.** Active global agents are for everyone. A corpus agent is for
+**Agent configurations.** Active global agents are for everyone, and any superuser manages
+them. Having made one gives no right to it. A corpus agent is for
 whoever can read the corpus, and changing it takes CRUD there.
 
 **Memory.** The memory of a corpus is read with the corpus and changed with CRUD on it.
@@ -457,7 +476,8 @@ people, and `tests/architecture/test_retrieval_scope.py` keeps rules out of the 
 | Metadata | in a public corpus |
 | Thread | it is public, or the corpus and document it is about are |
 | Analysis | it and its corpus are public |
-| Chat, extract, research report | never |
+| Extract | never. The link preview of a public one in a public corpus shows its name (`sources.py::previewed_extracts`) |
+| Chat, research report | never |
 | Totals of the installation (`systemStats`) | always, on purpose. They count users, documents, corpuses, conversations and annotations, private ones too, for the landing page. They name nothing |
 
 ## Administrators

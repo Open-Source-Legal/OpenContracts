@@ -15,12 +15,11 @@ rows that the user can read before the first page.
 """
 
 from collections.abc import Callable, Iterable
-from typing import Any, NamedTuple, cast
+from typing import Any, NamedTuple
 
 from django.conf import settings
 from django.contrib.auth.models import AnonymousUser
-from django.db.models import Prefetch, QuerySet, prefetch_related_objects
-from walls.shortcuts import get_groups_with_perms
+from django.db.models import Prefetch, prefetch_related_objects
 
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.shared.grant_cache import grant_table, load_grants
@@ -486,15 +485,23 @@ def takes_grants(model) -> bool:
     return policy_for(model).grants and grant_table(model) is not None
 
 
-def is_published(instance):
-    """Legacy publication is a grant to the configured default group."""
-    policy = POLICIES.get(instance._meta.label_lower)
-    if policy is not None and not policy.grants:
-        return False
+def published(rows: Iterable[Any]) -> set[Any]:
+    """The IDs of those of ``rows``, of one model, that are published the legacy way.
 
-    # Walls returns a queryset when attach_perms is false.
-    groups = cast(QuerySet, get_groups_with_perms(instance, attach_perms=False))
-    return groups.filter(name=settings.DEFAULT_PERMISSIONS_GROUP).count() == 1
+    That is a grant to the configured default group.
+    """
+    rows = list(rows)
+    if not rows or not takes_grants(type(rows[0])):
+        return set()
+    grants = grant_table(type(rows[0]), groups=True).objects.filter(
+        content_object__in=[row.pk for row in rows],
+        group__name=settings.DEFAULT_PERMISSIONS_GROUP,
+    )
+    return set(grants.values_list("content_object_id", flat=True))
+
+
+def is_published(row) -> bool:
+    return row.pk in published([row])
 
 
 @deciding()

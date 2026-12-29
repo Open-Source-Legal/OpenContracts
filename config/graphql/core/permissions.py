@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
 import strawberry
@@ -11,7 +12,10 @@ from django.contrib.auth import get_user_model
 
 from config.graphql._util import coerce_str
 from config.graphql.core.pages import answer_for_page, is_listed
-from opencontractserver.shared.grant_cache import model_permission_grants
+from opencontractserver.shared.grant_cache import (
+    grant_table,
+    model_permission_grants,
+)
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.authorization.actions import (
     CRUD,
@@ -20,7 +24,7 @@ from opencontractserver.shared.services.authorization.actions import (
 )
 from opencontractserver.shared.services.authorization.annotations import row_rights
 from opencontractserver.shared.services.authorization.policies import (
-    is_published,
+    published,
     load_for_flags,
     takes_grants,
 )
@@ -123,11 +127,9 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
 def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]:
     """Only users allowed to manage sharing may enumerate collaborators."""
     user = getattr(info.context, "user", None)
-    grants = getattr(
-        instance, f"{instance._meta.model_name}userobjectpermission_set", None
-    )
+    table = grant_table(type(instance))
     if (
-        grants is None
+        table is None
         or user is None
         or not user.is_authenticated
         or user.pk == get_anonymous_user_id()
@@ -136,20 +138,31 @@ def resolve_object_shared_with(instance: Any, info: Any) -> list[dict[str, Any]]
     ):
         return []
 
-    collaborators: dict[int, dict[str, Any]] = {}
-    for user_id, slug, codename in grants.values_list(
-        "user_id", "user__slug", "permission__codename"
-    ):
-        entry = collaborators.setdefault(
-            user_id, {"id": user_id, "slug": slug, "permissions": []}
-        )
-        entry["permissions"].append(codename)
-    return list(collaborators.values())
+    def load(rows: list[Any]) -> dict[Any, list[dict[str, Any]]]:
+        managed = [
+            row.pk for row in rows if viewer_may(row, info, PermissionTypes.PERMISSION)
+        ]
+        shared: defaultdict[Any, dict[int, dict[str, Any]]] = defaultdict(dict)
+        grants = table.objects.filter(content_object__in=managed)
+        for pk, user_id, slug, codename in grants.values_list(
+            "content_object_id", "user_id", "user__slug", "permission__codename"
+        ):
+            entry = shared[pk].setdefault(
+                user_id, {"id": user_id, "slug": slug, "permissions": []}
+            )
+            entry["permissions"].append(codename)
+        return {pk: list(people.values()) for pk, people in shared.items()}
+
+    return answer_for_page(instance, info, "shared with", load) or []
 
 
 def resolve_is_published(instance: Any, info: Any) -> bool:
     """Port of ``AnnotatePermissionsForReadMixin.resolve_is_published``."""
-    return is_published(instance)
+
+    def load(rows: list[Any]) -> dict[Any, bool]:
+        return dict.fromkeys(published(rows), True)
+
+    return bool(answer_for_page(instance, info, "published", load))
 
 
 # Each type needs a fresh StrawberryField. Keep the typed resolver and wire

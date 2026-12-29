@@ -40,6 +40,7 @@ from config.graphql import enums
 from config.graphql._util import ordered, strip_unset
 from config.graphql.core.auth import login_required
 from config.graphql.core.filtering import setup_filterset
+from config.graphql.core.pages import as_page
 from config.graphql.core.relay import (
     get_node_from_global_id,
     resolve_django_connection,
@@ -420,12 +421,13 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
     queryset = queryset.filter(conversation_id=conversation_pk)
 
     # Apply ordering
-    return ordered(
+    messages = ordered(
         queryset,
         order_by,
         ("created_at", "modified", "msg_type"),
         default="created_at",
     )
+    return as_page(messages.select_related("creator"))
 
 
 def q_chat_messages(

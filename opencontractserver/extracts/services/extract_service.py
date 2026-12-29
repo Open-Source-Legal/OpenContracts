@@ -241,7 +241,6 @@ class ExtractService(BaseService):
                 "approved_by",
                 "rejected_by",
             )
-            .prefetch_related("sources")
             .distinct()
         )
 
