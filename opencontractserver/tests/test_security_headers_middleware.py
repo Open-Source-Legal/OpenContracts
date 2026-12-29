@@ -5,8 +5,12 @@ Note: Referrer-Policy is handled by Django's built-in SecurityMiddleware
 (via SECURE_REFERRER_POLICY) and is NOT tested here.
 """
 
+import os
 import re
+import subprocess
+import sys
 
+from django.conf import settings
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 
@@ -239,13 +243,13 @@ class SecurityHeadersMiddlewareTests(SimpleTestCase):
 
 
 class ValidateCSPDomainTests(SimpleTestCase):
-    """Test config.middleware.validate_csp_domain (production code)."""
+    """Test config.csp.validate_csp_domain (production code)."""
 
     def test_rejects_spaces(self):
         """A domain containing spaces would split CSP directive values."""
         from django.core.exceptions import ImproperlyConfigured
 
-        from config.middleware import validate_csp_domain
+        from config.csp import validate_csp_domain
 
         with self.assertRaises(ImproperlyConfigured):
             validate_csp_domain("evil.com script-src *")
@@ -254,14 +258,47 @@ class ValidateCSPDomainTests(SimpleTestCase):
         """A domain containing semicolons would inject new CSP directives."""
         from django.core.exceptions import ImproperlyConfigured
 
-        from config.middleware import validate_csp_domain
+        from config.csp import validate_csp_domain
 
         with self.assertRaises(ImproperlyConfigured):
             validate_csp_domain("evil.com; script-src *")
 
     def test_accepts_valid_domain(self):
         """A well-formed Auth0 domain should not raise."""
-        from config.middleware import validate_csp_domain
+        from config.csp import validate_csp_domain
 
         # Should not raise
         validate_csp_domain("myapp.us.auth0.com")
+
+
+class Auth0SettingsTests(SimpleTestCase):
+    """The rest of the suite runs without Auth0, so nothing else loads these lines."""
+
+    def test_settings_load_before_any_app_is_ready(self):
+        auth0 = (
+            "CLIENT_ID",
+            "API_AUDIENCE",
+            "M2M_MANAGEMENT_API_SECRET",
+            "M2M_MANAGEMENT_API_ID",
+            "M2M_MANAGEMENT_GRANT_TYPE",
+        )
+        loaded = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from config.settings import base; "
+                "print(base.SECURE_CSP_DIRECTIVES['frame-src'])",
+            ],
+            cwd=settings.ROOT_DIR,
+            env={
+                **os.environ,
+                **{f"AUTH0_{name}": "test" for name in auth0},
+                "AUTH0_DOMAIN": "tenant.auth0.com",
+                "USE_AUTH0": "True",
+            },
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        self.assertEqual(loaded.returncode, 0, loaded.stderr)
+        self.assertIn("https://tenant.auth0.com", loaded.stdout)

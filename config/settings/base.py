@@ -690,7 +690,7 @@ SECURE_CSP_DIRECTIVES = {
 # accepted trade-off for CDN-hosted dependencies; keep it in mind when auditing
 # script injection surface area.
 if USE_AUTH0:
-    from config.middleware import validate_csp_domain
+    from config.csp import validate_csp_domain
 
     validate_csp_domain(AUTH0_DOMAIN)
     SECURE_CSP_DIRECTIVES["connect-src"].append(f"https://{AUTH0_DOMAIN}")
