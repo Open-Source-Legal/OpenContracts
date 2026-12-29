@@ -321,6 +321,13 @@ class Analysis(BaseOCModel):
         self.callback_token_hash = ""
         return bool(redeemed)
 
+    def give_back_callback_token(self, token_hash: str) -> None:
+        """After ``redeem_callback_token``, if the results were not stored after all.
+        A newer token stays."""
+        Analysis.objects.filter(pk=self.pk, callback_token_hash="").update(
+            callback_token_hash=token_hash
+        )
+
 
 # Model for Django Walls permissions.
 class AnalysisUserObjectPermission(UserObjectPermissionBase):
