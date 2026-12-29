@@ -12,7 +12,7 @@ from opencontractserver.shared.admin import GuardedModelAdmin
 
 
 @admin.register(AgentConfiguration)
-class AgentConfigurationAdmin(GuardedModelAdmin):
+class AgentConfigurationAdmin(admin.ModelAdmin):
     list_display = (
         "name",
         "scope",

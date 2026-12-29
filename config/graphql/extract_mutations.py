@@ -1112,15 +1112,7 @@ def _mutate_StartExtract(payload_cls, root, info, extract_id):
 
     # Start celery task to process extract
     pk = from_global_id(extract_id)[1]
-    extract = one_of(
-        extract_details(info.context.user).filter(
-            creator=info.context.user,
-            fieldset__in=BaseService.filter_visible(Fieldset, info.context.user),
-        ),
-        pk,
-        info.context.user,
-        PermissionTypes.UPDATE,
-    )
+    extract = ExtractService.startable(info.context.user, pk)
     if extract is None:
         return payload_cls(
             ok=False, message="Extract not found or access denied.", obj=None

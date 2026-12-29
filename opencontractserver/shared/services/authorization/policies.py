@@ -42,7 +42,7 @@ from . import (
     sources,
 )
 from .actions import INHERITED, VERBS, components
-from .ethical_walls import look_up_walls
+from .ethical_walls import look_up_walls, walled
 from .roles import is_authority_admin, is_creator, owned_rows, site_admin
 from .standard import authorized, can_access, readable, readable_tree
 
@@ -108,11 +108,12 @@ def _corpus_decides(user, row, action, **options):
 def _agent_change(user, agent, action, **options):
     """An agent answers for its corpus, so changing it takes CRUD there.
 
-    A global agent has no corpus. It takes the right on the agent itself.
+    A global agent has no corpus and works for everyone, so it is administered. Having
+    made it gives no right to it, or a former administrator would keep it.
     """
     if agent.corpus is not None:
         return agent.corpus.user_can(user, P.CRUD, **options)
-    return can_access(user, agent, action, **options)
+    return site_admin(user) and not walled(user, agent, action)
 
 
 def _poster_change(user, poster, action, **options):
@@ -186,11 +187,13 @@ POLICIES: dict[str, Policy] = {
     ),
     "agents.agentconfiguration": Policy(
         "Active agents only. A global agent is for everyone, a corpus agent for "
-        "whoever can read the corpus. Changing it takes CRUD on that corpus.",
+        "whoever can read the corpus. Changing it takes CRUD on that corpus, or a "
+        "superuser if it has none.",
         discovery.active_agents,
         _listed_or(_agent_change),
         parents=("corpus",),
         own_rights=True,
+        grants=False,
     ),
     "analyzer.analysis": Policy(
         "Its own rights, and READ also needs its corpus.",
@@ -405,8 +408,8 @@ POLICIES: dict[str, Policy] = {
         own_rights=True,
     ),
     "extracts.datacell": Policy(
-        "Its own rights, and READ also needs its document and its extract or "
-        "metadata schema.",
+        "Read with its extract and with READ on the document itself. A metadata value "
+        "is read with the corpus. Changing it takes its own rights as well.",
         sources.datacell_details,
         _by_own_rights,
         parents=("document", "extract"),

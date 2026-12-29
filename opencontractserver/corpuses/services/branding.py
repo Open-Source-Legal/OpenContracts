@@ -144,6 +144,9 @@ async def _generate_readme(corpus: Corpus, user_id: int) -> str:
             # so this only works around list's invariance — it does not widen
             # to ``Any`` (which would hide a genuine mismatch).
             tools=cast("list[ToolType]", tools),
+            # It reads pages from the web with nobody watching. Those must not get it to
+            # use what else a corpus agent brings, on whatever the creator can read.
+            restrict_tool_names=set(tools),
             streaming=False,
             skip_approval_gate=True,
         )

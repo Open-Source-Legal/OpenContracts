@@ -24,6 +24,9 @@ from opencontractserver.shared.services.authorization.annotations import (
     parent_rights,
     project_rights,
 )
+from opencontractserver.shared.services.authorization.sources import (
+    extract_annotation_ids,
+)
 
 # ``source_visibility`` imports stay inside methods below: importing that module
 # at file load time creates Django app-loading cycles through models/managers.
@@ -127,10 +130,6 @@ class AnnotationService(BaseService):
             qs = qs.filter(page__in=pages)
 
         if extract_id is not None:
-            from opencontractserver.shared.services.authorization.sources import (
-                extract_annotation_ids,
-            )
-
             datacell_annotation_ids = extract_annotation_ids(
                 user, extract_id, document_id
             )
@@ -169,7 +168,6 @@ class AnnotationService(BaseService):
         Get summary of annotations used in specific extract.
         """
         from opencontractserver.annotations.models import Annotation
-        from opencontractserver.extracts.models import Datacell
         from opencontractserver.extracts.services.extract_service import ExtractService
 
         allowed, extract = ExtractService.check_extract_permission(user, extract_id)
@@ -184,12 +182,8 @@ class AnnotationService(BaseService):
                 "pages_with_sources": [],
             }
 
-        # Get annotation IDs used as sources in this extract
-        source_annotation_ids = (
-            Datacell.objects.filter(extract_id=extract_id, document_id=document_id)
-            .values_list("sources__id", flat=True)
-            .distinct()
-        )
+        # Whoever cannot see the cells of this document does not see what they quote.
+        source_annotation_ids = extract_annotation_ids(user, extract_id, document_id)
 
         # A cell's source links do not grant access to other documents or corpora.
         from opencontractserver.documents.models import Document
