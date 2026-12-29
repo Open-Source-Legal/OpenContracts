@@ -1690,14 +1690,20 @@ def _resolve_DatacellType_full_source_list(root, info):
             for row in sources[cell.pk]:
                 if row.structural_set is not None:
                     row.structural_set = copy(row.structural_set)
-                    parsed[corpus_id, cell.document_id].append(row)
-        for (corpus_id, document_id), found in parsed.items():
+                    parsed[corpus_id].append((row, cell.document_id))
+        for corpus_id, found in parsed.items():
             prefetch_related_objects(
-                found,
+                [row for row, _ in found],
                 AnnotationService.structural_document_prefetch(
-                    user=info.context.user, corpus_id=corpus_id, document_id=document_id
+                    user=info.context.user,
+                    corpus_id=corpus_id,
+                    document_id={document_id for _, document_id in found},
                 ),
             )
+            for row, document_id in found:
+                loaded = row.structural_set.documents.all()
+                # What Django keeps for ``prefetch_related``, without the other copies.
+                loaded._result_cache = [doc for doc in loaded if doc.pk == document_id]
         as_page(row for found in sources.values() for row in found)
         return sources
 

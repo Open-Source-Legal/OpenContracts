@@ -3,11 +3,15 @@
 They change who can open what as much as a grant or a wall does, and neither says so.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from unittest import skipUnless
+from unittest.mock import patch
 
 from django.contrib.admin import site
 from django.contrib.auth.models import Group
-from django.test import RequestFactory
+from django.db import connection, transaction
+from django.test import RequestFactory, TransactionTestCase
 from django.urls import reverse
 from walls.models import AuditEvent
 
@@ -23,6 +27,7 @@ from opencontractserver.constants.permissioning import (
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.audit_actor import acting_as
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tests.helpers import wait_for_a_blocked_query
 from opencontractserver.tests.permissioning.test_private_names import NamesTestCase
 from opencontractserver.types.enums import PermissionTypes as P
 from opencontractserver.users.models import User
@@ -30,6 +35,9 @@ from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
 from opencontractserver.utils.sharing import make_analysis_public
+
+# Where every entry is written, for a trail that cannot be.
+RECORD = "opencontractserver.shared.access_events._record"
 
 
 class AccessEventCase(NamesTestCase):
@@ -99,6 +107,11 @@ class PublicationTests(AccessEventCase):
         opened.save()
         self.assertEqual(self.events("action"), [])
 
+    def test_no_corpus_is_open_without_an_entry(self):
+        with patch(RECORD, side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            Corpus.objects.create(title="Open", creator=self.owner, is_public=True)
+        self.assertFalse(Corpus.objects.filter(title="Open").exists())
+
     def test_an_analysis(self):
         analysis = Analysis.objects.create(
             analyzer=Analyzer.objects.create(
@@ -113,6 +126,36 @@ class PublicationTests(AccessEventCase):
                 self.events(*self.WHAT),
                 [(MADE_PUBLIC, None, "analysis", str(analysis.pk))] * expected,
             )
+
+
+@skipUnless(connection.vendor == "postgresql", "SQLite has no row locks")
+class RaceTests(TransactionTestCase):
+    def test_two_tasks_that_publish_one_analysis_leave_one_entry(self):
+        owner = User.objects.create_user("race-owner")
+        analysis = Analysis.objects.create(
+            analyzer=Analyzer.objects.create(
+                id="race", description="x", task_name="t", creator=owner
+            ),
+            analyzed_corpus=Corpus.objects.create(title="Matter", creator=owner),
+            creator=owner,
+        )
+
+        def publish():
+            try:
+                return make_analysis_public(analysis.pk)["ok"]
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as pool:
+            with transaction.atomic():
+                self.assertTrue(make_analysis_public(analysis.pk)["ok"])
+                second = pool.submit(publish)
+                wait_for_a_blocked_query()
+            self.assertTrue(second.result(timeout=10))
+        opened = AuditEvent.objects.filter(action=MADE_PUBLIC)
+        self.assertEqual(
+            list(opened.values_list("object_pk", flat=True)), [str(analysis.pk)]
+        )
 
 
 class MembershipTests(AccessEventCase):
@@ -138,6 +181,8 @@ class MembershipTests(AccessEventCase):
                 self.assertEqual(self.events(*what), [])
                 take_out()
                 self.assertEqual(self.events(*what), left)
+                take_out()
+                self.assertEqual(self.events(*what), [])
             groups.add(team, other)
         self.assertEqual(len(self.events("pk")), 2)
 
@@ -179,6 +224,13 @@ class AccountTests(AccessEventCase):
             account.is_staff = True
             account.save(update_fields=["is_staff"])
             self.assertEqual(self.events("detail"), [({"is_staff": True},)])
+
+    def test_no_role_changes_without_an_entry(self):
+        account = User.objects.get(pk=self.colleague.pk)
+        account.is_superuser = True
+        with patch(RECORD, side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            account.save()
+        self.assertFalse(User.objects.get(pk=account.pk).is_superuser)
 
     def test_new_accounts(self):
         def recorded(account):

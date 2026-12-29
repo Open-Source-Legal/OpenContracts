@@ -326,7 +326,7 @@ class AnnotationService(BaseService):
         *,
         user: Any,
         corpus_id: Optional[int] = None,
-        document_id: Optional[int] = None,
+        document_id: int | set[int] | None = None,
     ) -> Prefetch:
         """Build the ``structural_set__documents`` prefetch consumed by
         ``AnnotationType.resolve_document`` and ``AnnotationType.resolve_corpus``.
@@ -368,7 +368,7 @@ class AnnotationService(BaseService):
                 prefetched documents to those with a current, non-deleted
                 path in this corpus.
             document_id: When set, restrict to exactly this document — the
-                document being viewed.
+                document being viewed — or to the documents of a set of IDs.
 
         Returns:
             A ``Prefetch`` for ``structural_set__documents`` whose queryset is
@@ -397,7 +397,8 @@ class AnnotationService(BaseService):
             allowed |= readable(Document, user)
         documents = _apply_document_prefetches(Document.objects.filter(allowed), user)
         if document_id is not None:
-            documents = documents.filter(id=document_id)
+            wanted = document_id if isinstance(document_id, set) else {document_id}
+            documents = documents.filter(pk__in=wanted)
         return Prefetch(
             "structural_set__documents",
             queryset=documents.annotate(viewed_corpus_id=viewed_corpus)

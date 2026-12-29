@@ -46,22 +46,23 @@ def make_analysis_public(
             if not allowed.ok:
                 return {"message": f"ERROR - {allowed.error}", "ok": False}
 
-        analysis = Analysis.objects.get(id=analysis_id)
-
-        # Validate prerequisites BEFORE mutating any state. Without this guard,
-        # an analysis with no ``analyzed_corpus`` would be persisted as
-        # ``is_public=True`` on the early-return path below, leaving the row
-        # mutated while the caller sees ``ok=False`` — a silent inconsistency.
-        corpus = analysis.analyzed_corpus
-        if corpus is None:
-            return {
-                "message": "ERROR - Analysis has no analyzed_corpus",
-                "ok": False,
-            }
-
         # Lock the analysis as this can take a long time depending on the number of
         # documents and annotations to change permissions for.
         with transaction.atomic():
+            # The row lock makes a second task wait, and then find it public.
+            analysis = Analysis.objects.select_for_update().get(id=analysis_id)
+
+            # Validate prerequisites BEFORE mutating any state. Without this guard,
+            # an analysis with no ``analyzed_corpus`` would be persisted as
+            # ``is_public=True`` on the early-return path below, leaving the row
+            # mutated while the caller sees ``ok=False`` — a silent inconsistency.
+            corpus = analysis.analyzed_corpus
+            if corpus is None:
+                return {
+                    "message": "ERROR - Analysis has no analyzed_corpus",
+                    "ok": False,
+                }
+
             opened = not analysis.is_public
             analysis.is_public = True
             analysis.backend_lock = True

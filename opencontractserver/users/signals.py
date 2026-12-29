@@ -46,12 +46,14 @@ def permission_membership_changed(
 @receiver(m2m_changed, sender=User.groups.through)
 def record_group_membership(instance, action, reverse, pk_set, **kwargs):
     """Whoever joins a group gets what was granted to it. That goes in the audit trail."""
-    if action == "pre_clear":  # Nothing says afterwards who they were.
-        cleared = instance.user_set if reverse else instance.groups
-        pk_set = set(cleared.values_list("pk", flat=True))
+    if action in ("pre_remove", "pre_clear"):  # Nothing says afterwards who they were.
+        members = (instance.user_set if reverse else instance.groups).all()
+        if pk_set is not None:
+            members = members.filter(pk__in=pk_set)
+        pk_set = set(members.values_list("pk", flat=True))
     change = {
         "post_add": GROUP_JOINED,
-        "post_remove": GROUP_LEFT,
+        "pre_remove": GROUP_LEFT,
         "pre_clear": GROUP_LEFT,
     }.get(action)
     if change is None or not pk_set:

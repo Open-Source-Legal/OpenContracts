@@ -245,6 +245,54 @@ class CellPageTests(PageCase):
                 ],
             )
 
+    def test_many_documents(self):
+        """Each has parser output of its own, as the documents of most extracts do."""
+        column = Column.objects.create(
+            name="Term", fieldset=self.schema, output_type="str", creator=self.owner
+        )
+
+        def add(count):
+            for _ in range(count):
+                title = f"Lease {self.extract.documents.count()}"
+                parsed = StructuralAnnotationSet.objects.create(content_hash=title)
+                document, *_ = self.corpus.add_document(
+                    document=Document.objects.create(
+                        title=title,
+                        creator=self.owner,
+                        structural_annotation_set=parsed,
+                    ),
+                    user=self.owner,
+                )
+                self.extract.documents.add(document)
+                heading = Annotation.objects.create(
+                    structural_set_id=document.structural_annotation_set_id,
+                    structural=True,
+                    raw_text=title,
+                    page=0,
+                    creator=self.owner,
+                )
+                Datacell.objects.create(
+                    extract=self.extract,
+                    column=column,
+                    document=document,
+                    data={},
+                    data_definition="str",
+                    creator=self.owner,
+                ).sources.add(heading)
+
+        cells = self.assert_flat(
+            add,
+            lambda data: data["extract"]["fullDatacellList"],
+            self.QUERY,
+            extract=gid(self.extract),
+        )
+        for cell in cells:
+            document = cell["document"]
+            self.assertEqual(
+                cell["fullSourceList"],
+                [{"rawText": document["title"], "document": document}],
+            )
+
     def test_schemas_in_use(self):
         def add(count):
             for number in range(count):

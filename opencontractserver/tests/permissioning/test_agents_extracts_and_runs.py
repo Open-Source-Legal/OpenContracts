@@ -72,6 +72,21 @@ class GlobalAgentTests(NamesTestCase):
         grant(self.colleague, self.agent, [P.CRUD])
         self.assertEqual(self.rewrite(self.colleague, "Mine"), (False, "Be brief"))
 
+    def test_no_right_to_publish_or_share_it(self):
+        """A superuser may publish any agent, going by the permission on the model."""
+        data = execute_as(
+            self.admin,
+            "query ($id: ID!) { agent(id: $id) { myPermissions } }",
+            id=self.gid(self.agent),
+        )
+        self.assertEqual(
+            data["agent"]["myPermissions"],
+            [
+                f"{verb}_agentconfiguration"
+                for verb in ("create", "read", "remove", "update")
+            ],
+        )
+
     def test_the_agent_of_a_corpus_stays_with_the_corpus(self):
         agent = AgentConfiguration.objects.create(
             name="Matter agent",

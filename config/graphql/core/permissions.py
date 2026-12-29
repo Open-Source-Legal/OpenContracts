@@ -117,7 +117,8 @@ def resolve_my_permissions(instance: Any, info: Any) -> list[str]:
     else:
         held = viewer_rights(instance, info)
         if not takes_grants(type(instance)):
-            held = held & CRUD  # Sharing and publishing are for rows with grants.
+            # Sharing and publishing are for rows with grants.
+            return sorted(f"{VERBS[action]}_{model_name}" for action in held & CRUD)
     names = {f"{VERBS[action]}_{model_name}" for action in held}
     # Whoever publishes any row of a model holds that right on the model itself.
     publish = f"publish_{model_name}"

@@ -584,9 +584,10 @@ class Corpus(InstanceUserCanMixin, TreeNode):
             update_fields is not None and "is_public" not in update_fields
         ):
             is_new = not self.pk
-            super().save(*args, **kwargs)
-            if is_new and self.is_public:
-                record_publication(self)
+            with transaction.atomic():
+                super().save(*args, **kwargs)
+                if is_new and self.is_public:
+                    record_publication(self)
             return
 
         from opencontractserver.corpuses.services.visibility import (
