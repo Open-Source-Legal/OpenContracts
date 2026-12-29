@@ -52,11 +52,17 @@ def import_analysis(
         refused.give_back_callback_token(callback_token_hash)
         _create_analysis_notification(refused, success=False)
         return False
-    return import_annotations_from_analysis(
+    stored = import_annotations_from_analysis(
         analysis_id=analysis_id,
         creator_id=creator_id,
         analysis_results=analysis_results,
     )
+    AnalysisLifecycleService.end_executions(
+        int(analysis_id),
+        "" if stored else "The results could not be stored. See the import log.",
+        reported=True,
+    )
+    return stored
 
 
 @celery_app.task()

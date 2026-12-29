@@ -255,8 +255,7 @@ class ReportedResultTests(RunCase):
         grant(self.editor, self.corpus, [P.READ, P.UPDATE])
         self.assert_reported_again(token)
 
-    def test_the_log_of_the_action_goes_on_after_a_refusal(self):
-        """The run can still end well, so its execution has not failed for good."""
+    def test_the_log_of_the_action_says_how_it_ended(self):
         action = CorpusAction.objects.create(
             name="Label",
             corpus=self.corpus,
@@ -265,21 +264,45 @@ class ReportedResultTests(RunCase):
             creator=self.owner,
         )
         status = CorpusActionExecution.Status
-        run = CorpusActionExecution.objects.create(
-            corpus_action=action,
-            corpus=self.corpus,
-            document=self.document,
-            analysis=self.analysis,
-            creator=self.editor,
-            action_type=CorpusActionExecution.ActionType.ANALYZER,
-            trigger=action.trigger,
-            queued_at=timezone.now(),
-            status=status.RUNNING,
-        )
+        other = Document.objects.create(title="Skipped", creator=self.owner)
+
+        def execution(document, state):
+            return CorpusActionExecution.objects.create(
+                corpus_action=action,
+                corpus=self.corpus,
+                document=document,
+                analysis=self.analysis,
+                creator=self.editor,
+                action_type=CorpusActionExecution.ActionType.ANALYZER,
+                trigger=action.trigger,
+                queued_at=timezone.now(),
+                status=state,
+            )
+
+        run = execution(self.document, status.RUNNING)
+        skipped = execution(other, status.SKIPPED)
         grant(self.editor, self.corpus, [P.READ])
         self.assert_refused()
         run.refresh_from_db()
-        self.assertEqual(run.status, status.RUNNING)
+        self.assertEqual(run.status, status.FAILED)
+        self.assertIn("may not run it any more", run.error_message)
+
+        grant(self.editor, self.corpus, [P.READ, P.UPDATE])
+        self.assertEqual(self.report(), 1)
+        run.refresh_from_db()
+        self.assertEqual(run.status, status.COMPLETED)
+        self.assertEqual(run.error_message, "")
+        skipped.refresh_from_db()
+        self.assertEqual(skipped.status, status.SKIPPED)
+
+        CorpusActionExecution.objects.filter(pk=run.pk).update(status=status.RUNNING)
+        with patch(
+            "opencontractserver.tasks.analyzer_tasks.import_annotations_from_analysis",
+            return_value=False,
+        ):
+            self.report()
+        run.refresh_from_db()
+        self.assertEqual(run.status, status.FAILED)
 
     def test_a_deactivated_account(self):
         User.objects.filter(pk=self.editor.pk).update(is_active=False)

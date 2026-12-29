@@ -375,9 +375,8 @@ class AnalysisLifecycleService(BaseService):
         """The analysis, if what an external analyzer reports may not be stored any more.
 
         The analyzer can take long. Meanwhile whoever started the run may have lost the
-        corpus, or a legal hold may stop every change of it. The run has failed then, as
-        far as anyone can tell now: the analyzer can report again when the rights are
-        back, so nothing changes that this would need.
+        corpus, or a legal hold may stop every change of it. The run has failed then. The
+        analyzer can report again when the rights are back, so the run keeps its documents.
 
         When it comes to ``storing`` them, documents that the person cannot read any more
         leave ``analyzed_documents``, and the import keeps to those that are left. One
@@ -393,7 +392,7 @@ class AnalysisLifecycleService(BaseService):
         elif submitted and not cls._still_open(analysis, submitted, True):
             reason = cls.DOCUMENTS_REFUSED
         if reason:
-            cls._fail(analysis, reason)
+            cls.refuse_run(analysis, reason)
         elif storing:
             cls.documents_to_run(analysis, submitted, replaced=True)
         return analysis if reason else None
@@ -455,14 +454,24 @@ class AnalysisLifecycleService(BaseService):
             execution.mark_skipped(reason=cls.DOCUMENTS_REFUSED)
 
     @staticmethod
-    def end_executions(analysis: Analysis, error_message: str = "") -> int:
-        """Those of the corpus action that started ``analysis`` end with it."""
+    def end_executions(
+        analysis: Analysis | int,
+        error_message: str = "",
+        *,
+        reported: bool = False,
+    ) -> int:
+        """Those of the corpus action that started ``analysis`` end with it.
+
+        With ``reported``, an external analyzer has. That also settles the ones that
+        failed when earlier results were refused. Skipped documents stay skipped.
+        """
         from opencontractserver.corpuses.models import CorpusActionExecution
 
         status = CorpusActionExecution.Status
         now = timezone.now()
+        unsettled = [status.RUNNING, status.FAILED] if reported else [status.RUNNING]
         return CorpusActionExecution.objects.filter(
-            analysis=analysis, status=status.RUNNING
+            analysis=analysis, status__in=unsettled
         ).update(
             status=status.FAILED if error_message else status.COMPLETED,
             error_message=truncate(error_message, MAX_PROCESSING_ERROR_LENGTH),
@@ -474,12 +483,6 @@ class AnalysisLifecycleService(BaseService):
     def refuse_run(cls, analysis: Analysis, reason: str = "") -> str:
         """End a run that is not allowed any more. Returns what its owner is told."""
         reason = reason or cls._RUN_REFUSED_MSG
-        cls._fail(analysis, reason)
-        cls.end_executions(analysis, reason)
-        return reason
-
-    @staticmethod
-    def _fail(analysis: Analysis, reason: str) -> None:
         analysis.status = JobStatus.FAILED.value
         analysis.analysis_completed = timezone.now()
         analysis.error_message = reason
@@ -492,6 +495,8 @@ class AnalysisLifecycleService(BaseService):
             analysis.creator_id,
             reason,
         )
+        cls.end_executions(analysis, reason)
+        return reason
 
     @classmethod
     def record_outcome(cls, analysis: Analysis, message: str, *, passed: bool) -> None:
