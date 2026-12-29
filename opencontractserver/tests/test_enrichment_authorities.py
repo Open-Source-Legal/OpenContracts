@@ -60,6 +60,7 @@ class AuthorityBootstrapTests(TestCase):
         assert out["documents_created"] == 2
 
         doc = Document.objects.get(custom_meta__canonical_key="dgcl:145")
+        assert doc.custom_meta is not None
         assert doc.custom_meta["authority"] == "dgcl"
         assert doc.custom_meta["source_url"].endswith("#145")
         assert read_field_file_text(doc.txt_extract_file) == DGCL_145_TEXT

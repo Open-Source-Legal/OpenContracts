@@ -103,6 +103,7 @@ class TestDocExtractQueryTask(TransactionTestCase):
         )
 
         # Optionally, assert structure/contents of 'result' as appropriate for your logic
+        assert result is not None
         self.assertIn("data", result, "Expected 'data' key in result")
 
 
@@ -200,6 +201,7 @@ class TestDocExtractQueryTaskDirect(TransactionFixtureTestCase):
             )
 
             # Verify the result has the expected structure
+            assert result is not None
             self.assertIn("data", result, "Expected 'data' key in extraction result")
 
             # Verify completion status

@@ -216,6 +216,7 @@ class AuthorityPackLoaderTests(TestCase):
             path_records__is_current=True,
             custom_meta__canonical_key="ex-code:12.001",
         )
+        assert document.custom_meta is not None
         self.assertEqual(document.custom_meta["authority_weight"], "CONTROLLING")
         document.custom_meta = {
             **document.custom_meta,

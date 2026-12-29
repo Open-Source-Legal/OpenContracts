@@ -304,6 +304,7 @@ class EndToEndResolvePayoffTests(TransactionTestCase):
 
         # target_document must be the usc-15:78j authority document.
         assert ref.target_document is not None  # narrow type for mypy
+        assert ref.target_document.custom_meta is not None
         target_key = ref.target_document.custom_meta.get("canonical_key")
         self.assertEqual(target_key, "usc-15:78j")
 
@@ -562,6 +563,7 @@ class IngestedDocumentPopulatedTests(TransactionTestCase):
         )
         # It must point to the authority document with the correct canonical key.
         assert frontier_row.ingested_document is not None  # narrow for mypy
+        assert frontier_row.ingested_document.custom_meta is not None
         key = frontier_row.ingested_document.custom_meta.get("canonical_key")
         self.assertEqual(key, "usc-15:2")
 
