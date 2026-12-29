@@ -52,6 +52,7 @@ from opencontractserver.types.dicts import (
     CorpusFolderExport,
     StructuralAnnotationSetExport,
 )
+from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.compact_pawls import compact_pawls_pages
 
 logger = logging.getLogger(__name__)
@@ -532,7 +533,6 @@ def import_metadata_schema(
         if a caller wants to re-link other rows post-import.
     """
     from opencontractserver.extracts.models import Column, Datacell, Fieldset
-    from opencontractserver.types.enums import PermissionTypes
     from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
 
     column_map: dict[str, int] = {}
@@ -681,6 +681,9 @@ def import_conversations(
     - Threaded replies via parent_message re-linking
     - Message data (JSON) field
 
+    A public conversation can be read without access to its corpus, so it stays public
+    only if ``user_obj`` may publish what is in ``corpus``.
+
     Args:
         conversations_data: List of conversation dicts
         messages_data: List of message dicts
@@ -699,6 +702,12 @@ def import_conversations(
     )
 
     try:
+        may_publish = any(
+            conv_data.get("is_public") for conv_data in conversations_data
+        ) and not BaseService.require_permission(
+            corpus, user_obj, PermissionTypes.PERMISSION
+        )
+
         # Build conversation ID mapping
         conv_map = {}
 
@@ -713,7 +722,7 @@ def import_conversations(
             doc_by_ref = doc_hash_to_doc or {}
             if doc_hash:
                 chat_with_document = doc_by_ref.get(doc_hash)
-            is_public = conv_data.get("is_public", False)
+            is_public = may_publish and conv_data.get("is_public", False)
             if doc_hash and doc_hash not in doc_by_ref:
                 # Without its document, more people could read it than before.
                 logger.warning("Skipped a conversation: its document is not here")

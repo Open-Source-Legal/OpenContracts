@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import partial
+from itertools import chain
 from typing import TYPE_CHECKING, Any
 
 from django.db import IntegrityError, transaction
@@ -57,6 +59,52 @@ class CorpusActionService(BaseService):
 
         rows = CorpusAction.objects.filter(pk__in=set(action_ids))
         return set(setups_shown(rows, user).values_list("pk", flat=True))
+
+    @classmethod
+    def readable_affected_objects(
+        cls, user: Any, executions: Iterable[CorpusActionExecution]
+    ) -> dict[Any, list[dict[str, Any]]]:
+        """What each run made, by the ID of the run, as far as ``user`` can read it.
+
+        An entry names a row and can repeat something from it, such as the name of a
+        column. Whoever sees the run need not be able to open its extract. A row that is
+        gone is left out as well, so nobody can tell it from a hidden one.
+        """
+        from opencontractserver.agents.models import AgentActionResult
+        from opencontractserver.analyzer.models import Analysis
+        from opencontractserver.conversations.models import Conversation
+        from opencontractserver.extracts.models import Datacell, Extract
+
+        # What the runs record, see ``CorpusActionExecution.add_affected_object``.
+        models = {
+            "agent_result": AgentActionResult,
+            "analysis": Analysis,
+            "conversation": Conversation,
+            "datacell": Datacell,
+            "extract": Extract,
+        }
+        recorded = {run.pk: run.affected_objects or [] for run in executions}
+        named = defaultdict(set)
+        for entry in chain.from_iterable(recorded.values()):
+            if entry.get("type") in models:
+                named[entry["type"]].add(entry.get("id"))
+        readable = {
+            kind: set(
+                cls.filter_visible(models[kind], user)
+                .filter(pk__in=pks - {None})
+                .values_list("pk", flat=True)
+            )
+            for kind, pks in named.items()
+        }
+        return {
+            pk: [
+                entry
+                for entry in entries
+                if entry.get("type") not in models
+                or entry.get("id") in readable[entry["type"]]
+            ]
+            for pk, entries in recorded.items()
+        }
 
     @classmethod
     def batch_run_on_corpus(

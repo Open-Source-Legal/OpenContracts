@@ -29,6 +29,7 @@ from opencontractserver.shared.services.authorization import (
 )
 from opencontractserver.shared.services.authorization.corpus_actions import (
     applies_to,
+    can_manage,
     can_use_resource,
     configuration_allowed,
 )
@@ -180,16 +181,21 @@ class AnalysisLifecycleService(BaseService):
 
         That takes UPDATE, because a run writes into the corpus. **Superusers may run
         one on any corpus they can READ** (the retained admin runner privilege, see
-        docs/permissioning/consolidated_permissioning_guide.md). Ask before saying
-        anything about the runs of a corpus.
+        docs/permissioning/consolidated_permissioning_guide.md), unless a legal hold
+        stops the change. Ask before saying anything about the runs of a corpus.
         """
         from opencontractserver.corpuses.models import Corpus
 
         update = PermissionTypes.UPDATE
         corpus = one_of(cls.filter_visible(Corpus, user), corpus_pk, user, update)
-        if corpus is None or site_admin(user):
+        if corpus is None or cls._runs_as_admin(user, corpus):
             return corpus
         return None if cls.require_permission(corpus, user, update) else corpus
+
+    @staticmethod
+    def _runs_as_admin(user: Any, corpus: Corpus) -> bool:
+        """For somebody who can read ``corpus``. A legal hold binds administrators too."""
+        return site_admin(user) and not walled(user, corpus, PermissionTypes.UPDATE)
 
     @classmethod
     def start_document_analysis(
@@ -301,9 +307,13 @@ class AnalysisLifecycleService(BaseService):
             return False
         # An agent chooses the analyzer itself. Any other action names it.
         if action is not None and not action.is_agent_action:
-            return action.analyzer_id == analyzer.pk and configuration_allowed(action)
-        return can_use_resource(user, analyzer, corpus.pk) and (
-            site_admin(user) or cls.user_has(corpus, user, PermissionTypes.UPDATE)
+            return (
+                action.analyzer_id == analyzer.pk
+                and cls._installer_may_change(action, corpus)
+                and configuration_allowed(action)
+            )
+        return can_use_resource(user, analyzer, corpus.pk) and cls._may_change(
+            user, corpus
         )
 
     @staticmethod
@@ -314,13 +324,27 @@ class AnalysisLifecycleService(BaseService):
         return list(rows.values_list("id", flat=True))
 
     @classmethod
-    def documents_to_run(cls, analysis: Analysis, document_ids: list[Any]) -> list[Any]:
+    def documents_to_run(
+        cls, analysis: Analysis, document_ids: list[Any], *, replaced: bool = False
+    ) -> list[Any]:
         """Those of ``document_ids`` that ``analysis`` may go on with.
 
         In a corpus that is what the corpus holds now, as far as whoever started the
-        run can read it there. By itself a document takes READ of its own. The run
-        leaves out the others and says so.
+        run can read it there. By itself a document takes READ of its own, and so does
+        an earlier version in the corpus, with ``replaced``. The run leaves out the
+        others and says so.
         """
+        still_open = cls._still_open(analysis, document_ids, replaced)
+        left = [pk for pk in document_ids if int(pk) in still_open]
+        lost = [int(pk) for pk in document_ids if int(pk) not in still_open]
+        if lost:
+            cls._skip_documents(analysis, lost)
+        return left
+
+    @classmethod
+    def _still_open(
+        cls, analysis: Analysis, document_ids: list[Any], replaced: bool
+    ) -> set[int]:
         from opencontractserver.documents.models import Document
 
         corpus_id = analysis.analyzed_corpus_id
@@ -328,15 +352,13 @@ class AnalysisLifecycleService(BaseService):
             readable = cls.filter_visible(Document, analysis.creator)
         else:
             readable = documents_in_corpus(
-                Document.objects.all(), analysis.creator, corpus_id
+                Document.objects.all(),
+                analysis.creator,
+                corpus_id,
+                include_history=replaced,
             )
-        found = readable.filter(pk__in=document_ids).values_list("pk", flat=True)
-        still_open = set(found)
-        left = [pk for pk in document_ids if int(pk) in still_open]
-        lost = [int(pk) for pk in document_ids if int(pk) not in still_open]
-        if lost:
-            cls._skip_documents(analysis, lost)
-        return left
+        found = readable.filter(pk__in=document_ids)
+        return set(found.values_list("pk", flat=True))
 
     @classmethod
     def document_refusal(cls, analysis: Analysis, document_id: Any) -> str:
@@ -350,6 +372,71 @@ class AnalysisLifecycleService(BaseService):
             return ""
         cls.record_outcome(analysis, cls.DOCUMENTS_REFUSED, passed=False)
         return cls.DOCUMENTS_REFUSED
+
+    @classmethod
+    def refuse_results(
+        cls, analysis_id: Any, *, storing: bool = False
+    ) -> Analysis | None:
+        """The analysis, if what an external analyzer reports may not be stored any more.
+
+        The analyzer can take long. Meanwhile whoever started the run may have lost the
+        corpus, or a legal hold may stop every change of it. The run has failed then. The
+        analyzer can report again when the rights are back, so the run keeps its documents.
+
+        When it comes to ``storing`` them, documents that the person cannot read any more
+        leave ``analyzed_documents``, and the import keeps to those that are left. One
+        that has been replaced meanwhile stays: the results are about it.
+        """
+        from opencontractserver.analyzer.models import Analysis
+
+        analysis = Analysis.objects.get(pk=analysis_id)
+        submitted = list(analysis.analyzed_documents.values_list("pk", flat=True))
+        reason = ""
+        if not cls._may_store_results(analysis):
+            reason = cls._RUN_REFUSED_MSG
+        elif submitted and not cls._still_open(analysis, submitted, True):
+            reason = cls.DOCUMENTS_REFUSED
+        if reason:
+            cls.refuse_run(analysis, reason)
+        elif storing:
+            cls.documents_to_run(analysis, submitted, replaced=True)
+        return analysis if reason else None
+
+    @classmethod
+    def _may_store_results(cls, analysis: Analysis) -> bool:
+        """``still_allowed`` for a run that is over. It asks about rights alone: switching
+        off the action or the analyzer stops the next run, and not what this one found.
+        """
+        from opencontractserver.corpuses.models import Corpus
+
+        user, corpus = analysis.creator, analysis.analyzed_corpus
+        action = analysis.corpus_action
+        if is_deactivated(user):
+            return False
+        if corpus is None:  # The results are private to the run.
+            return True
+        if not cls.is_readable(Corpus, corpus.pk, user):
+            return False
+        if action is None or action.is_agent_action:
+            return cls._may_change(user, corpus)
+        installer = action.creator
+        return (
+            can_manage(installer, action.corpus)
+            and (site_admin(installer) or not action.run_on_all_corpuses)
+            and cls._installer_may_change(action, corpus)
+        )
+
+    @classmethod
+    def _may_change(cls, user: Any, corpus: Corpus) -> bool:
+        return cls._runs_as_admin(user, corpus) or cls.user_has(
+            corpus, user, PermissionTypes.UPDATE
+        )
+
+    @staticmethod
+    def _installer_may_change(action: Any, corpus: Corpus) -> bool:
+        """An action for all corpuses writes into ones that its installer has no right to,
+        but not past a legal hold on them."""
+        return not walled(action.creator, corpus, PermissionTypes.UPDATE)
 
     @classmethod
     def _skip_documents(cls, analysis: Analysis, document_ids: list[int]) -> None:
@@ -372,14 +459,24 @@ class AnalysisLifecycleService(BaseService):
             execution.mark_skipped(reason=cls.DOCUMENTS_REFUSED)
 
     @staticmethod
-    def end_executions(analysis: Analysis, error_message: str = "") -> int:
-        """Those of the corpus action that started ``analysis`` end with it."""
+    def end_executions(
+        analysis: Analysis | int,
+        error_message: str = "",
+        *,
+        reported: bool = False,
+    ) -> int:
+        """Those of the corpus action that started ``analysis`` end with it.
+
+        With ``reported``, an external analyzer has. That also settles the ones that
+        failed when earlier results were refused. Skipped documents stay skipped.
+        """
         from opencontractserver.corpuses.models import CorpusActionExecution
 
         status = CorpusActionExecution.Status
         now = timezone.now()
+        unsettled = [status.RUNNING, status.FAILED] if reported else [status.RUNNING]
         return CorpusActionExecution.objects.filter(
-            analysis=analysis, status=status.RUNNING
+            analysis=analysis, status__in=unsettled
         ).update(
             status=status.FAILED if error_message else status.COMPLETED,
             error_message=truncate(error_message, MAX_PROCESSING_ERROR_LENGTH),
@@ -397,13 +494,13 @@ class AnalysisLifecycleService(BaseService):
         analysis.save(
             update_fields=["status", "analysis_completed", "error_message", "modified"]
         )
-        cls.end_executions(analysis, reason)
         logger.warning(
-            "Analysis %s of user %s is not run: %s",
+            "Analysis %s of user %s is refused: %s",
             analysis.pk,
             analysis.creator_id,
             reason,
         )
+        cls.end_executions(analysis, reason)
         return reason
 
     @classmethod

@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from opencontractserver.analyzer.models import Analysis
+from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.notifications.models import (
     Notification,
@@ -120,11 +121,23 @@ class AnalysisCallbackView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if AnalysisLifecycleService.refuse_results(analysis.pk):
+            # Here too the token stays valid, in case the rights come back.
+            _create_analysis_notification(analysis, success=False)
+            return Response(
+                {
+                    "message": "The results of this analysis may not be stored now.",
+                    "analysis_id": f"{analysis_id}",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         token_hash = analysis.callback_token_hash
         import_task = import_analysis.si(
             creator_id=analysis.creator.id,
             analysis_id=analysis.id,
             analysis_results=received_json,
+            callback_token_hash=token_hash,
         )
 
         def queue_import():
@@ -132,9 +145,7 @@ class AnalysisCallbackView(APIView):
                 import_task.apply_async()
             except Exception:
                 # Nothing will import these results: let the analyzer send them again.
-                Analysis.objects.filter(pk=analysis.pk).update(
-                    callback_token_hash=token_hash
-                )
+                analysis.give_back_callback_token(token_hash)
                 raise
 
         with transaction.atomic():
@@ -147,6 +158,7 @@ class AnalysisCallbackView(APIView):
             )
             analysis.analysis_completed = timezone.now()
             analysis.status = JobStatus.COMPLETED
+            analysis.error_message = None  # Of an earlier try that was refused.
             analysis.save()
             transaction.on_commit(queue_import)
 

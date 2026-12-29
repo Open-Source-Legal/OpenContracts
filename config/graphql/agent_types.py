@@ -548,8 +548,14 @@ CorpusActionTypeConnection = make_connection_types(
 
 
 def _resolve_CorpusActionExecutionType_affected_objects(root, info):
-    """Resolve affected_objects as a list of JSON objects."""
-    return root.affected_objects or []
+    """What the run made, without the rows that the viewer cannot read."""
+    user = info.context.user
+    return answer_for_page(
+        root,
+        info,
+        "affected objects",
+        lambda rows: CorpusActionService.readable_affected_objects(user, rows),
+    )
 
 
 def _resolve_CorpusActionExecutionType_execution_metadata(root, info):

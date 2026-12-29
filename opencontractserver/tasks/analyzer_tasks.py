@@ -33,15 +33,36 @@ def import_analysis(
     creator_id: int | str,
     analysis_id: int | str,
     analysis_results: OpenContractsGeneratedCorpusPythonType,
+    callback_token_hash: str = "",
 ) -> bool:
+    """Store what an external analyzer reports. The view has asked whether that is still
+    allowed, and this asks again, because it may have waited in a queue.
+
+    ``callback_token_hash`` is that of the token that the view used up. A refusal gives it
+    back, so that the analyzer can report again when the rights are back.
+    """
     logger.info(f"import_analysis - creator_id: {creator_id}")
     logger.info(f"import_analysis - analysis_id: {analysis_id}")
 
-    return import_annotations_from_analysis(
+    refused = AnalysisLifecycleService.refuse_results(analysis_id, storing=True)
+    if refused is not None:
+        # The view imports this module. It has told the owner that the run is complete.
+        from opencontractserver.analyzer.views import _create_analysis_notification
+
+        refused.give_back_callback_token(callback_token_hash)
+        _create_analysis_notification(refused, success=False)
+        return False
+    stored = import_annotations_from_analysis(
         analysis_id=analysis_id,
         creator_id=creator_id,
         analysis_results=analysis_results,
     )
+    AnalysisLifecycleService.end_executions(
+        int(analysis_id),
+        "" if stored else "The results could not be stored. See the import log.",
+        reported=True,
+    )
+    return stored
 
 
 @celery_app.task()

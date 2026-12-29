@@ -275,13 +275,13 @@ set and row that carries it
 - Starting an extract takes UPDATE on it and READ on its schema
   (`ExtractService.startable`).
 - Running an analyzer on a corpus takes UPDATE on the corpus, and the analyzer must be
-  readable and enabled. Superusers can run one on any corpus they can read
-  (`AnalysisLifecycleService.runnable_corpus`). Nobody else hears whether one is running.
+  readable and enabled. Superusers can run one on any corpus they can read, unless a legal
+  hold stops changes to it (`AnalysisLifecycleService.runnable_corpus`). Nobody else hears whether one is running.
   `analyzer/services/run_input.py::vetted_run_input` decides which options are allowed.
   On a document outside a corpus, READ is enough, and the results are private.
 - Rights can go while a job waits in a queue. So the jobs that run an analyzer, send
-  documents to an external one, delete or publish an analysis, or embed a corpus again ask
-  for them once more (`AnalysisLifecycleService.still_allowed`, `deletable` and
+  documents to an external one, store what that one reports, delete or publish an analysis,
+  or embed a corpus again ask for them once more (`AnalysisLifecycleService.still_allowed`, `deletable` and
   `publishable`). A run started by a corpus action rests on the rights of whoever set the
   action up. A refused run ends as failed. A document that has left the corpus, or that
   the person cannot read any more, is left out, and the import log of the analysis names it.
@@ -325,7 +325,8 @@ creator can change one while they
 have READ and UPDATE on the corpus. Running one by hand takes UPDATE on the corpus and
 rights on the action itself. Creating or deleting one that runs on all corpuses also takes
 a superuser. An entry of the execution log has rights of its own, and also needs READ on
-the corpus. Agents that corpus actions start run without anyone to approve their steps and
+the corpus. It lists what the run made as far as the viewer can read that
+(`CorpusActionService.readable_affected_objects`). Agents that corpus actions start run without anyone to approve their steps and
 are held to their corpus, see [unattended
 runs](../architecture/llms/README.md#unattended-runs).
 
