@@ -4,6 +4,9 @@
 ``authored`` or ``own_row``, which leave a record if they refuse.
 """
 
+from django.contrib.auth.models import Permission
+from django.db.models import Q
+
 from opencontractserver.shared.user_can_mixin import is_deactivated
 from opencontractserver.types.enums import PermissionTypes as P
 
@@ -19,6 +22,21 @@ def site_admin(user) -> bool:
     who holds the role, so a query cannot ask for it: fetch the rows and ask here.
     """
     return bool(getattr(user, "is_superuser", False)) and not is_deactivated(user)
+
+
+def may_do_more(account, user) -> bool:
+    """Whether the admin site lets ``account`` do something that ``user`` may not.
+
+    Goes by the rights that ``account`` holds, also while it is deactivated.
+    """
+    if site_admin(user):
+        return False
+    if account.is_superuser:
+        return True
+    held = Permission.objects.filter(Q(user=account) | Q(group__user=account))
+    names = held.values_list("content_type__app_label", "codename")
+    own = user.get_all_permissions()
+    return any(f"{app}.{codename}" not in own for app, codename in names)
 
 
 def is_authority_admin(user) -> bool:

@@ -290,7 +290,7 @@ refusals. Everything else is always recorded.
 ### Append-only
 
 On PostgreSQL a trigger refuses to change or delete an entry, also from a script or a
-queryset (`users/migrations/0035_audit_trail_is_append_only.py`). An entry only loses its
+queryset (`users/migrations/0036_audit_trail_is_append_only.py`). An entry only loses its
 link to an account, group or wall that is deleted, and keeps the name. Delete old entries
 with
 
@@ -318,14 +318,15 @@ attempts from theirs. `reason` is `wall` if an ethical wall or a legal hold arou
 object, or around its corpus or document, was in the way. `one_of` is there if an address
 without an owner fits that many objects: the person may have meant any of them.
 
-Code that refuses a write asks one of these, which end in `log_denial` or `log_attempt` in
-`shared/services/authorization/__init__.py`:
+Code that refuses a write asks one of these, which end in `log_denial`, `log_attempt` or
+`log_unseen` in `shared/services/authorization/__init__.py`:
 
 | To check | Use |
 | --- | --- |
 | a row at hand | `BaseService.require_permission` |
 | for one row among those the person may change | `one_of` |
 | what stays with site administrators or authors | `roles.py::administers`, `authored`, `own_row` |
+| what a batch leaves out because the person cannot read it | `log_unseen` |
 
 Code that looks for one row to read uses one of these. The same lookup written out leaves no
 entry, and `tests/architecture/test_unseen_lookups.py` finds it:
@@ -342,11 +343,18 @@ entry, and `tests/architecture/test_unseen_lookups.py` finds it:
   a rollback, and lookups answer with the same queries whether or not somebody else's
   object exists. Sockets store after each message or agent turn, tasks at their end, MCP
   over SSE beside the answer, and scripts at once.
-- If there is a row that a mutation, an agent tool that writes or an MCP tool that writes does
-  not find, by ID or address, that is a refused write if it fails, with `read_…` as the
-  permission. An ID that belongs to no row leaves nothing. The exception is somebody who may
-  change no row of the kind, such as a worker account: that entry names no object. If it succeeds, as a batch
-  that leaves something out, it is a refused read.
+- `read_…` as the permission of a refused write says that the person could not even read
+  what they wanted to use or change, for instance because of a wall. That is what a
+  mutation, an agent tool that writes or an MCP tool that writes did not find by ID or
+  address, if it fails. If it succeeds all the same, that is a refused read.
+- A batch that leaves such rows out records them as refused writes although it succeeds
+  (`log_unseen`). The answer stays the same, so it does not tell whether they exist.
+- An ID or address that belongs to no row leaves nothing. The exception is somebody who may
+  change no row of the kind, such as a worker account: that entry names no object.
+- Somebody who reads a document through its corpus can read it, and is refused no read. If a
+  write takes a grant on the document itself, the entry names what they wanted to do. A
+  mutation that looks the document up by READ says so with `wanted_for`
+  (`BaseService.get_or_none`).
 - A refused read counts for the person behind the request only. The application also looks
   things up about others, such as the recipients of a notice. `attempt=False` says that
   nobody asked for a row.
@@ -355,15 +363,13 @@ entry, and `tests/architecture/test_unseen_lookups.py` finds it:
   takes the cache: without it, and in a script, each one is kept. So are all refused writes.
 - A socket records somebody who sends a message after they lost access. If they do nothing,
   it closes and leaves no entry.
-- A document that some corpus opens to the person is no refused read, although they cannot
-  open it by itself.
 - `use_automationcredential` says that a credential lacks the scope for a write.
-- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries, writes first. A line in the log
-  says how many more there were.
+- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries, writes first, and among them
+  what the person cannot read. A line in the log says how many more there were.
 - **Not recorded:** what a list or a search leaves out, also if it was filtered by an ID,
   visitors, the progress of an upload that belongs to somebody else, what the interface
-  asks to show or hide a button, objects in a state that nobody could change them in (filed, locked,
-  deleted), and the Django admin site, which applies no rules.
+  asks to show or hide a button, objects in a state that nobody could change them in
+  (filed, locked, deleted), and the Django admin site, which applies no rules.
 
 Most refused changes also write a line `Access denied: user=… action=… object=…` to the
 application log, visitors included. It has IDs only. If a person asked for a row that they

@@ -259,15 +259,6 @@ class RefusedReadTests(AuditCase):
         query = "query ($id: ID!) { document(id: $id) { id } }"
         self.assertEqual(self.query(query, id=gid), [])
 
-    def test_a_write_that_takes_the_document_itself_was_refused(self):
-        grant(self.reader, self.private, [P.READ])
-        refusals = Refusals()
-        with refusals.collecting(), writing():
-            BaseService.get_or_none(Document, self.document.pk, self.reader)
-        AuditEvent.objects.all().delete()
-        refusals.store()
-        self.assertEqual(self.trail(), self.refused(self.document, WRITE_REFUSED))
-
     def test_a_read_that_cannot_be_stored_takes_no_write_along(self):
         def ask():
             BaseService.require_permission(self.private, self.reader, P.UPDATE)
@@ -726,7 +717,7 @@ class SilentWriteTests(AuditCase):
         for _ in range(2):
             self.assertEqual(
                 self.query(query, slug=artifact.slug),
-                self.refused(artifact, WRITE_REFUSED),
+                self.refused(artifact, WRITE_REFUSED, "update"),
             )
 
     def test_a_purge_under_a_legal_hold(self):
@@ -765,7 +756,8 @@ class SilentWriteTests(AuditCase):
         ]
         corpus = to_global_id("CorpusType", self.own.pk)
         self.assertEqual(
-            self.query(query, c=corpus, d=documents), self.refused(self.document)
+            self.query(query, c=corpus, d=documents),
+            self.refused(self.document, WRITE_REFUSED),
         )
 
     def test_batches_of_other_kinds(self):
@@ -817,14 +809,17 @@ class SilentWriteTests(AuditCase):
         ):
             with self.subTest(query.split("{")[1].split("(")[0].strip()):
                 cache.clear()
-                self.assertEqual(self.query(query, **variables), self.refused(left_out))
+                self.assertEqual(
+                    self.query(query, **variables),
+                    self.refused(left_out, WRITE_REFUSED),
+                )
         cache.clear()
         create = CorpusGroupService.create_group
         self.assertEqual(
             self.asked(
                 lambda: create(self.reader, title="G", corpus_pks=[self.private.pk])
             ),
-            self.refused(self.private),
+            self.refused(self.private, WRITE_REFUSED),
         )
 
     def test_who_may_read_something_and_not_change_it(self):

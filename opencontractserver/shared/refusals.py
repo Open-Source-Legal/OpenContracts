@@ -225,7 +225,12 @@ class Refusals:
             for each in _unreadable(unfound, people)
             if (each.user_id, each.model, each.pk) not in rows
         ]
-        return list(dict.fromkeys(refused))
+        refused = list(dict.fromkeys(refused))
+        if len(refused) > MAX_REFUSALS_AT_ONCE:
+            # Harmless ones must not crowd out those that matter most.
+            hidden = set(_unreadable([r for r in refused if r.pk is not None], people))
+            refused.sort(key=lambda refusal: refusal not in hidden)
+        return refused
 
     def _refused_reads(
         self, people: dict[Any, Any], writes: list[_Refusal]
@@ -235,7 +240,7 @@ class Refusals:
         said = {(each.user_id, each.model, each.pk) for each in writes}
         return [
             each
-            for each in _unreadable(asked, people, in_any_corpus=True)
+            for each in _unreadable(asked, people)
             if (each.user_id, each.model, each.pk) not in said
         ]
 
@@ -298,13 +303,45 @@ def record_attempt(
             notes.in_any_case.add(refusal)
 
 
+def record_unseen(
+    user_id: Any,
+    model: type[Model],
+    pks: Iterable[Any],
+    permission: str,
+    *,
+    among: QuerySet | None = None,
+    via: str | None = None,
+) -> None:
+    """For rows that a write went without, whether or not the write succeeded.
+
+    They count like those of ``not_found``. All of them are stored together.
+    """
+    with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
+        for pk in pks:
+            key = as_key(model, pk)
+            if key is None:
+                continue
+            refusal = _Refusal(user_id, model, key, permission)
+            notes.via.setdefault(refusal, way_in() if via is None else via)
+            if among is None:
+                notes.unfound[refusal] = None
+            else:
+                notes.attempts[refusal].append(among)
+
+
+class _Unfound(NamedTuple):
+    refusal: _Refusal
+    among: QuerySet | None
+    via: str
+
+
 class Write:
     """One mutation or call that changes something. What it did not find was refused as
     a part of it if it is refused itself, and as a read otherwise."""
 
     def __init__(self) -> None:
         self.is_refused = True  # Also if it ends with an exception.
-        self.unfound: list[tuple[_Refusal, str]] = []  # With the way in.
+        self.unfound: list[_Unfound] = []
         self.sought: list[_Sought] = []
 
 
@@ -319,12 +356,11 @@ def writing() -> Iterator[Write]:
         yield write
     finally:
         _write.reset(token)
-        for refusal, via in write.unfound:
+        for refusal, among, via in write.unfound:
             if write.is_refused:
-                with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_WRITES) as notes:
-                    notes.unfound[refusal] = None
-                    notes.via.setdefault(refusal, via)
-            else:
+                user_id, model, pk, permission = refusal
+                record_unseen(user_id, model, [pk], permission, among=among, via=via)
+            elif among is None:
                 _record_unread(refusal, via)
         for sought in write.sought:
             if write.is_refused:
@@ -334,15 +370,26 @@ def writing() -> Iterator[Write]:
                 _record_sought(sought)
 
 
-def not_found(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
-    """A lookup by READ found nothing. The row may be hidden, or there is none."""
+def not_found(
+    user_id: Any,
+    model: type[Model],
+    pk: Any,
+    permission: str,
+    *,
+    among: QuerySet | None = None,
+) -> None:
+    """A lookup by READ found nothing. The row may be hidden, or there is none.
+
+    With ``among`` it is about a write only, and counts if the row is one of these: the
+    person can read it, but not in the way that the write takes.
+    """
     write, pk = _write.get(), as_key(model, pk)
     if pk is None:
         return
     refusal = _Refusal(user_id, model, pk, permission)
     if write is not None:
-        write.unfound.append((refusal, way_in()))
-    else:
+        write.unfound.append(_Unfound(refusal, among, way_in()))
+    elif among is None:
         _record_unread(refusal, way_in())
 
 
@@ -431,35 +478,24 @@ def _by_person_and_model(
 
 
 def _unreadable(
-    unfound: Iterable[_Refusal], people: dict[Any, Any], *, in_any_corpus: bool = False
+    unfound: Iterable[_Refusal], people: dict[Any, Any]
 ) -> Iterator[_Refusal]:
-    """Those of rows that are there and that the person cannot read.
+    """Those of rows that are there and that the person cannot read."""
+    # The rules are built on this module.
+    from opencontractserver.shared.services.authorization import corpuses
 
-    ``in_any_corpus`` leaves out a document that some corpus opens to them: whoever only
-    looked was not kept from it. A write can take READ on the document itself.
-    """
     for (user_id, model), refusals in _by_person_and_model(unfound).items():
         rows, pks = model._default_manager, {each.pk for each in refusals}
+        person = people.get(user_id) or AnonymousUser()
         try:
-            readable = rows.visible_to_user(people.get(user_id))  # type: ignore[attr-defined]
+            readable = rows.visible_to_user(person)  # type: ignore[attr-defined]
             hidden = _keys(rows.all(), pks) - _keys(readable, pks)
         except (AttributeError, TypeError):
             continue  # No rule says who may read these.
-        if in_any_corpus and hidden:
-            hidden -= _opened_by_a_corpus(model, hidden, people.get(user_id))
+        if hidden and model._meta.label == "documents.Document":
+            # ``visible_to_user`` leaves out what a corpus opens to its readers.
+            hidden -= _keys(corpuses.covered_documents(person), hidden)
         yield from (each for each in refusals if each.pk in hidden)
-
-
-def _opened_by_a_corpus(model: type[Model], pks: set[Any], person: Any) -> set[Any]:
-    from opencontractserver.documents.models import Document
-    from opencontractserver.shared.services.authorization.corpuses import (
-        reachable_paths,
-    )
-
-    if model is not Document:
-        return set()
-    paths = reachable_paths(person or AnonymousUser()).filter(document_id__in=pks)
-    return set(paths.values_list("document_id", flat=True))
 
 
 def _behind_a_wall(refusals: list[_Refusal], people: dict[Any, Any]) -> set[_Refusal]:

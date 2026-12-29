@@ -8,7 +8,7 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.types.enums import PermissionTypes
 
-from . import MALFORMED_KEY, ethical_walls, log_attempt, may
+from . import MALFORMED_KEY, ethical_walls, log_attempt, log_unseen, may
 from .roles import site_admin
 from .standard import readable, readable_rows
 
@@ -55,6 +55,14 @@ def reachable_paths(user):
         ethical_walls.scope_fence(user, document="document"),
         corpus__in=readable_rows(Corpus, user),
     )
+
+
+def covered_documents(user, corpus_id=None):
+    """The documents that READ on a corpus opens to ``user``: on this one, or on any."""
+    paths = reachable_paths(user)
+    if corpus_id is not None:
+        paths = paths.filter(corpus_id=corpus_id)
+    return Document.objects.filter(pk__in=paths.values("document_id"))
 
 
 def readable_paths(user, corpus_id, *, history=False):
@@ -178,6 +186,8 @@ def document_record_error(user, corpus_id, document_id, action):
         found = contents.filter(pk=document_id).exists()
         if not found:
             log_attempt(user, Document, document_id, action, among=filed)
+            log_unseen(user, Document, [document_id])
+            log_unseen(user, Corpus, [corpus_id])
     except MALFORMED_KEY:
         found = False
     if not found:

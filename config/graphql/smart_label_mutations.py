@@ -39,6 +39,7 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.label_mutations import validate_new_label
+from config.graphql.ratelimits import RateLimited
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.shared.services.authorization.labels import (
@@ -444,10 +445,12 @@ MUTATION_FIELDS = {
         resolver=m_smart_label_search_or_create,
         name="smartLabelSearchOrCreate",
         description="Smart mutation that handles label search and creation with automatic labelset management.\n\nThis mutation encapsulates the following logic:\n1. If no labelset exists for the corpus and createIfNotFound is true:\n   - Creates a new labelset\n   - Assigns it to the corpus\n   - Creates the label in the new labelset\n\n2. If labelset exists:\n   - Searches for existing labels matching the search term\n   - If matches found: returns the matching labels\n   - If no matches and createIfNotFound is true: creates the label\n   - If no matches and createIfNotFound is false: returns empty list",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "smart_label_list": strawberry.field(
         resolver=m_smart_label_list,
         name="smartLabelList",
         description="Simplified mutation to get all available labels for a corpus with helpful status info.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
 }

@@ -39,7 +39,7 @@ from config.graphql.core.relay import (
     register_type,
 )
 from config.graphql.core.scalars import GenericScalar
-from config.graphql.ratelimits import RateLimits, graphql_ratelimit
+from config.graphql.ratelimits import RateLimited, RateLimits, graphql_ratelimit
 from config.telemetry import record_event
 from opencontractserver.analyzer.models import Analysis
 from opencontractserver.analyzer.services import AnalysisLifecycleService
@@ -279,10 +279,14 @@ def m_make_analysis_public(
 
 MUTATION_FIELDS = {
     "start_analysis_on_doc": strawberry.field(
-        resolver=m_start_analysis_on_doc, name="startAnalysisOnDoc"
+        resolver=m_start_analysis_on_doc,
+        name="startAnalysisOnDoc",
+        extensions=[RateLimited("AI_ANALYSIS")],
     ),
     "delete_analysis": strawberry.field(
-        resolver=m_delete_analysis, name="deleteAnalysis"
+        resolver=m_delete_analysis,
+        name="deleteAnalysis",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
     "make_analysis_public": strawberry.field(
         resolver=m_make_analysis_public, name="makeAnalysisPublic"

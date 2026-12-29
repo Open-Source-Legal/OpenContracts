@@ -51,7 +51,7 @@ each person, object and kind of way in, so an agent does not hide behind its per
 
 AUDIT_MAINTENANCE = "opencontracts.audit_maintenance"
 """The setting of PostgreSQL that lets a transaction delete from the audit trail. See
-``users/migrations/0035_audit_trail_is_append_only.py``."""
+``users/migrations/0036_audit_trail_is_append_only.py``."""
 
 AUDIT_PRUNE_BATCH_SIZE = 10_000
 

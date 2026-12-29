@@ -37,6 +37,7 @@ from config.graphql.core.auth import require_authenticated
 from config.graphql.core.relay import (
     register_type,
 )
+from config.graphql.ratelimits import RateLimited
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.research.constants import MAX_RESEARCH_PROMPT_CHARS
 from opencontractserver.research.models import ResearchReport
@@ -226,10 +227,12 @@ MUTATION_FIELDS = {
         resolver=m_start_research_report,
         name="startResearchReport",
         description="Kick off a deep-research job over a corpus (explicit, non-chat path).",
+        extensions=[RateLimited("AI_ANALYSIS")],
     ),
     "cancel_research_report": strawberry.field(
         resolver=m_cancel_research_report,
         name="cancelResearchReport",
         description="Request cooperative cancellation of an in-flight research job.",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
 }

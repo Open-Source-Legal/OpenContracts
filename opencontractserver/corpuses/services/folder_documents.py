@@ -26,6 +26,7 @@ from opencontractserver.corpuses.services.corpus_documents import (
 )
 from opencontractserver.corpuses.services.paths import CorpusPathService
 from opencontractserver.shared.services.authorization import corpuses as access
+from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.base import BaseService
 
 if TYPE_CHECKING:
@@ -370,7 +371,7 @@ class FolderDocumentService(BaseService):
             - All documents belong to corpus, and none is behind a wall
             - Folder (if provided) belongs to corpus
         """
-        from opencontractserver.documents.models import DocumentPath
+        from opencontractserver.documents.models import Document, DocumentPath
 
         # Permission check
         if not access.can_change_contents(user, corpus):
@@ -408,6 +409,7 @@ class FolderDocumentService(BaseService):
                 found_doc_ids = {p.document_id for p in current_paths}
                 missing = set(document_ids) - found_doc_ids
                 if missing:
+                    log_unseen(user, Document, missing)
                     return (
                         0,
                         "The following documents do not belong to this corpus: "

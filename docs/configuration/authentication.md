@@ -275,6 +275,9 @@ To give an Auth0 user admin access:
 
 - `is_staff` grants access to the Django admin dashboard
 - `is_superuser` grants full permissions within Django admin
+- Superusers edit `is_superuser`, groups and permissions. Other staff with
+  `users.change_user` manage the accounts that hold no more permissions than their own
+  (`opencontractserver/users/admin.py::UserAdmin`)
 - Users without these flags can still use the main frontend application
 - Changes take effect on the user's next login (when a new token is issued)
 

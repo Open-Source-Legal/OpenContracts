@@ -10,6 +10,7 @@ from django.utils import timezone
 from graphql import GraphQLError
 from rest_framework.exceptions import APIException
 
+from config.graphql.ratelimits import RateLimited
 from opencontractserver.constants.users import (
     AUTOMATION_CREDENTIAL_DEFAULT_DAYS,
     AUTOMATION_CREDENTIAL_PAGE_SIZE,
@@ -175,12 +176,18 @@ QUERY_FIELDS = {
 }
 MUTATION_FIELDS = {
     "mint_automation_credential": strawberry.mutation(
-        resolver=m_mint, name="mintAutomationCredential"
+        resolver=m_mint,
+        name="mintAutomationCredential",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "rotate_automation_credential": strawberry.mutation(
-        resolver=m_rotate, name="rotateAutomationCredential"
+        resolver=m_rotate,
+        name="rotateAutomationCredential",
+        extensions=[RateLimited("WRITE_MEDIUM")],
     ),
     "revoke_automation_credential": strawberry.mutation(
-        resolver=m_revoke, name="revokeAutomationCredential"
+        resolver=m_revoke,
+        name="revokeAutomationCredential",
+        extensions=[RateLimited("WRITE_LIGHT")],
     ),
 }

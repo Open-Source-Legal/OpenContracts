@@ -3,6 +3,7 @@ Base settings to build other settings files upon.
 """
 
 from datetime import timedelta
+from email.utils import getaddresses
 from pathlib import Path
 from typing import Any
 
@@ -721,15 +722,30 @@ EMAIL_BACKEND = env(
     "DJANGO_EMAIL_BACKEND",
     default="django.core.mail.backends.smtp.EmailBackend",
 )
+# https://docs.djangoproject.com/en/dev/ref/settings/#email-host
+EMAIL_HOST = env.str("DJANGO_EMAIL_HOST", default="localhost")
+EMAIL_PORT = env.int("DJANGO_EMAIL_PORT", default=25)
+EMAIL_HOST_USER = env.str("DJANGO_EMAIL_HOST_USER", default="")
+# As it is: ``env.str`` takes a value that starts with ``$`` for the name of another.
+EMAIL_HOST_PASSWORD = env.ENVIRON.get("DJANGO_EMAIL_HOST_PASSWORD", "")
+# STARTTLS (usually port 587), or TLS from the start (usually 465). Not both.
+EMAIL_USE_TLS = env.bool("DJANGO_EMAIL_USE_TLS", default=False)
+EMAIL_USE_SSL = env.bool("DJANGO_EMAIL_USE_SSL", default=False)
 # https://docs.djangoproject.com/en/dev/ref/settings/#email-timeout
-EMAIL_TIMEOUT = 5
+EMAIL_TIMEOUT = env.int("DJANGO_EMAIL_TIMEOUT", default=5)
 
 # ADMIN
 # ------------------------------------------------------------------------------
 # Django Admin URL.
 ADMIN_URL = "admin/"
 # https://docs.djangoproject.com/en/dev/ref/settings/#admins
-ADMINS = [("""JSv4""", "support@opensource.legal")]
+# Who gets mail about errors: "Name <address>" or an address, separated by commas.
+_ADMINS = env.str("DJANGO_ADMINS", default="JSv4 <support@opensource.legal>")
+_ADMINS = _ADMINS.strip(", ")
+# One mistake makes ``getaddresses`` give up on all of them, with an empty address.
+ADMINS = getaddresses([_ADMINS]) if _ADMINS else []
+if any("@" not in address for _, address in ADMINS):
+    raise ValueError(f"DJANGO_ADMINS is not a list of mail addresses: {_ADMINS}")
 # https://docs.djangoproject.com/en/dev/ref/settings/#managers
 MANAGERS = ADMINS
 

@@ -49,6 +49,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -239,7 +240,9 @@ def _mutate_CreateThreadMutation(
                         message="You do not have permission to create threads for this document",
                         obj=None,
                     )
-                document = BaseService.get_or_none(Document, document_pk, user)
+                document = BaseService.get_or_none(
+                    Document, document_pk, user, wanted_for=PermissionTypes.COMMENT
+                )
                 if document is None or (
                     corpus is not None
                     and not active_paths(corpus.pk).filter(document=document).exists()

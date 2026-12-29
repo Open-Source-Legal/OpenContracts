@@ -20,7 +20,7 @@ ONLY_LOSES_LINKS = " AND ".join(
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("users", "0034_installation_telemetry_ip_salt"),
+        ("users", "0035_alter_user_is_active_label"),
         ("walls", "0002_import_guardian_permissions"),
     ]
 

@@ -171,7 +171,9 @@ class DocumentVersionService(BaseService):
             "Document or corpus not found, or you do not have permission to access "
             "them"
         )
-        version = cls.get_or_none(Document, version_id, user)
+        version = cls.get_or_none(
+            Document, version_id, user, wanted_for=PermissionTypes.UPDATE
+        )
         corpus = cls.get_or_none(Corpus, corpus_id, user, PermissionTypes.UPDATE)
         if version is None or corpus is None:
             return denied

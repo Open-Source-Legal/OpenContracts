@@ -199,6 +199,8 @@ CHECKED_BY_THE_SERVICE = {
     "opencontractserver/users/services/automation_credentials.py::mint": [
         "Corpus by id"
     ],
+    # Only its ID, for the audit trail, after the person was refused.
+    f"{_CORPUSES}/artifact_service.py::_editable": ["Artifact by slug"],
     # Rows that the same method has just chosen, checked or made.
     f"{_ANNOTATIONS}/annotation_service.py::get_label_distribution_for_corpus": [
         "Document by id"

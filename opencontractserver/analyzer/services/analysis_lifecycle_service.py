@@ -24,7 +24,7 @@ from opencontractserver.constants.document_processing import (
 )
 from opencontractserver.shared.services.authorization import (
     log_denial,
-    not_found,
+    log_unseen,
     one_of,
 )
 from opencontractserver.shared.services.authorization.corpus_actions import (
@@ -255,7 +255,7 @@ class AnalysisLifecycleService(BaseService):
 
         analyzer = Analyzer.objects.filter(pk=analyzer_pk).first()
         if analyzer is None or not can_use_resource(user, analyzer, corpus_pk):
-            not_found(user, Analyzer, analyzer_pk)
+            log_unseen(user, Analyzer, [analyzer_pk])
             return ServiceResult.failure(not_found_msg)
         try:
             run_input = vetted_run_input(user, analyzer, analysis_input_data)

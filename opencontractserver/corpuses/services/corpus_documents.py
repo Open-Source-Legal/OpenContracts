@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from django.db.models import Q, QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import ethical_walls, not_found
+from opencontractserver.shared.services.authorization import ethical_walls, log_unseen
 from opencontractserver.shared.services.authorization.roles import is_creator
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -480,8 +480,10 @@ class CorpusDocumentService(BaseService):
         # ``Q(creator=user) | Q(is_public=True) | Q(id__in=permitted_ids)``
         # filter. Closes the N+1 the previous per-doc shim loop introduced.
         documents = list(cls.filter_visible(Document, user).filter(pk__in=document_ids))
-        # The answer does not say which are missing or why. The audit trail does.
-        not_found(user, Document, *{*document_ids} - {doc.pk for doc in documents})
+        left_out = set(document_ids) - {doc.pk for doc in documents}
+        log_unseen(user, Document, left_out)
+        covered = access.covered_documents(user)
+        log_unseen(user, Document, left_out, PermissionTypes.CREATE, among=covered)
 
         added_count = 0
         added_ids = []
@@ -577,8 +579,10 @@ class CorpusDocumentService(BaseService):
         if not access.can_delete_contents(user, corpus):
             return 0, "Permission denied: You do not have delete access to this corpus"
 
-        corpus_docs = cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
-        not_found(user, Document, *{*document_ids} - {doc.pk for doc in corpus_docs})
+        corpus_docs = list(
+            cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
+        )
+        log_unseen(user, Document, set(document_ids) - {doc.pk for doc in corpus_docs})
 
         removed_count = 0
         errors = []

@@ -192,6 +192,7 @@ nav:
       - Authentication: configuration/authentication.md
       - Frontend Configuration: configuration/frontend-configuration.md
       - Storage Backend: configuration/choose-storage-backend.md
+      - Outgoing Mail: configuration/email.md
       - GCP Storage Setup: GCP_STORAGE_SETUP.md
   - Permissions:
       - Overview: permissioning/README.md

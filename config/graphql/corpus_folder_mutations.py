@@ -49,7 +49,7 @@ from opencontractserver.corpuses.services import (
     FolderDocumentService,
 )
 from opencontractserver.documents.models import Document
-from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization import log_unseen, one_of
 from opencontractserver.shared.services.authorization.standard import readable_rows
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -70,6 +70,16 @@ def _folder_to_change(user, folder_id, action):
         action,
         required=True,
     )
+
+
+def _folder_in(corpus, folder_id, user):
+    """A folder of this corpus to put something in. Raises ``DoesNotExist``."""
+    folder_pk = from_global_id(folder_id)[1]
+    try:
+        return CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
+    except CorpusFolder.DoesNotExist:
+        log_unseen(user, CorpusFolder, [folder_pk])
+        raise
 
 
 @strawberry.type(
@@ -210,8 +220,7 @@ def _mutate_CreateCorpusFolderMutation(
             # Get parent folder if provided (scoped to corpus)
             parent = None
             if parent_id:
-                parent_pk = from_global_id(parent_id)[1]
-                parent = CorpusFolder.objects.get(pk=parent_pk, corpus=corpus)
+                parent = _folder_in(corpus, parent_id, user)
 
             # Delegate to service - handles permission checks, validation, creation
             folder, error = FolderCRUDService.create_folder(
@@ -465,10 +474,7 @@ def _mutate_MoveCorpusFolderMutation(
             # Get new parent if provided (scoped to same corpus)
             new_parent = None
             if new_parent_id:
-                new_parent_pk = from_global_id(new_parent_id)[1]
-                new_parent = CorpusFolder.objects.get(
-                    pk=new_parent_pk, corpus=folder.corpus
-                )
+                new_parent = _folder_in(folder.corpus, new_parent_id, user)
 
             # Delegate to service - handles permission checks, validation, move
             success, error = FolderCRUDService.move_folder(
@@ -636,8 +642,7 @@ def _mutate_MoveDocumentToFolderMutation(
             # Get folder if provided
             folder = None
             if folder_id:
-                folder_pk = from_global_id(folder_id)[1]
-                folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
+                folder = _folder_in(corpus, folder_id, user)
 
             # Delegate to service - handles permission checks, validation, dual-system update
             success, error = FolderDocumentService.move_document_to_folder(
@@ -742,8 +747,7 @@ def _mutate_MoveDocumentsToFolderMutation(
             # Get folder if provided
             folder = None
             if folder_id:
-                folder_pk = from_global_id(folder_id)[1]
-                folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
+                folder = _folder_in(corpus, folder_id, user)
 
             # Convert document IDs from global IDs to integer PKs
             doc_pks = [int(from_global_id(doc_id)[1]) for doc_id in document_ids]
