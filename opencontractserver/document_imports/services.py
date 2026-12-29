@@ -1240,7 +1240,9 @@ def _target_corpus(session: ChunkedUploadSession) -> Any:
     )
 
 
-def _get_owned_session(user, upload_id, access_token=None) -> ChunkedUploadSession:
+def _get_owned_session(
+    user, upload_id, access_token=None, *, to_change: bool = True
+) -> ChunkedUploadSession:
     """
     Fetch a session the requester owns, or raise a generic 404.
 
@@ -1249,6 +1251,8 @@ def _get_owned_session(user, upload_id, access_token=None) -> ChunkedUploadSessi
 
     Filtering by ``creator`` (rather than fetching then comparing) closes
     the IDOR: a cross-user id is indistinguishable from a missing one.
+
+    The audit trail gets a refusal only if the session is wanted ``to_change`` it.
     """
     try:
         session = ChunkedUploadSession.objects.get(id=upload_id, creator=user)
@@ -1280,7 +1284,8 @@ def _get_owned_session(user, upload_id, access_token=None) -> ChunkedUploadSessi
                 raise ChunkedUploadSession.DoesNotExist
         return session
     except (ChunkedUploadSession.DoesNotExist, ValueError, TypeError):
-        log_attempt(user, ChunkedUploadSession, upload_id, PermissionTypes.UPDATE)
+        if to_change:
+            log_attempt(user, ChunkedUploadSession, upload_id, PermissionTypes.UPDATE)
         raise ChunkedUploadError("Upload session not found", http_status=404)
 
 
@@ -1348,7 +1353,8 @@ def get_chunked_session_status(
     *, user, upload_id, access_token: CorpusAccessToken | None = None
 ) -> ChunkedSessionInfo:
     """Return progress for a session the requester owns (resumability)."""
-    return _session_info(_get_owned_session(user, upload_id, access_token))
+    session = _get_owned_session(user, upload_id, access_token, to_change=False)
+    return _session_info(session)
 
 
 def _safe_unlink(path: str) -> None:

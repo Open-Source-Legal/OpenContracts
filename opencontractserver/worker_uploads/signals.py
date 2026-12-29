@@ -13,7 +13,7 @@ from opencontractserver.shared.access_events import record_credential
 from opencontractserver.worker_uploads.models import CorpusAccessToken, WorkerAccount
 
 _WATCHED = {
-    WorkerAccount: ("is_active",),
+    WorkerAccount: ("is_active", "user_id"),
     CorpusAccessToken: (
         "is_active",
         "expires_at",
@@ -54,18 +54,16 @@ def record_change(sender: Any, instance: Any, raw: bool, **kwargs: Any) -> None:
     if raw:
         return
     # What the database holds now, which ``update_fields`` can limit.
-    now, before = (
-        _state(sender._base_manager.get(pk=instance.pk)),
-        instance._state_before,
-    )
+    saved = sender._base_manager.get(pk=instance.pk)
+    now, before = _state(saved), instance._state_before
     if before is None:
-        _record(instance, "created", **now)
+        _record(saved, "created", **now)
         return
     changed = {field: now[field] for field in now if now[field] != before[field]}
     if set(changed) == {"is_active"}:
-        _record(instance, "activated" if changed["is_active"] else "deactivated")
+        _record(saved, "activated" if changed["is_active"] else "deactivated")
     elif changed:
-        _record(instance, "changed", **changed)
+        _record(saved, "changed", **changed)
 
 
 @receiver(post_delete, sender=WorkerAccount)

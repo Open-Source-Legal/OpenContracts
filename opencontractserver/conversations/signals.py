@@ -20,17 +20,28 @@ from opencontractserver.conversations.models import (
 from opencontractserver.shared.access_events import record_moderator
 
 
+def _stored(appointment):
+    rows = CorpusModerator._base_manager.select_related("user", "corpus")
+    return rows.filter(pk=appointment.pk).first()
+
+
 @receiver(pre_save, sender=CorpusModerator)
-def remember_powers(instance, raw, **kwargs):
+def remember_appointment(instance, raw, **kwargs):
     if not raw:
-        before = CorpusModerator._base_manager.filter(pk=instance.pk)
-        instance._powers_before = before.values_list("permissions", flat=True).first()
+        instance._before = _stored(instance)
 
 
 @receiver(post_save, sender=CorpusModerator)
 def record_appointment(instance, raw, **kwargs):
-    if not raw and instance._powers_before != instance.permissions:
-        record_moderator(instance)
+    """What the database holds, because ``update_fields`` can leave something out."""
+    if raw:
+        return
+    before, now = instance._before, _stored(instance)
+    if before and (before.user_id, before.corpus_id) != (now.user_id, now.corpus_id):
+        record_moderator(before, removed=True)
+        before = None
+    if before is None or before.permissions != now.permissions:
+        record_moderator(now)
 
 
 @receiver(post_delete, sender=CorpusModerator)

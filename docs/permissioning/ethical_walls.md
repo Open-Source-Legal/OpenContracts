@@ -342,15 +342,17 @@ entry, and `tests/architecture/test_unseen_lookups.py` finds it:
   a rollback, and lookups answer with the same queries whether or not somebody else's
   object exists. Sockets store after each message or agent turn, tasks at their end, MCP
   over SSE beside the answer, and scripts at once.
-- What a mutation, an agent tool that writes or an MCP tool that writes does not find, by ID
-  or address, is a refused write if it fails, with `read_…` as the permission. If it succeeds, as a batch
+- If there is a row that a mutation, an agent tool that writes or an MCP tool that writes does
+  not find, by ID or address, that is a refused write if it fails, with `read_…` as the
+  permission. An ID that belongs to no row leaves nothing. The exception is somebody who may
+  change no row of the kind, such as a worker account: that entry names no object. If it succeeds, as a batch
   that leaves something out, it is a refused read.
 - A refused read counts for the person behind the request only. The application also looks
   things up about others, such as the recipients of a notice. `attempt=False` says that
   nobody asked for a row.
 - Pages ask again and again, so one person and object leave one refused read in
   `READ_REFUSED_ONCE_IN_SECONDS` for each kind of way in, such as `graphql` or `agent`. That
-  takes the cache: without it, each one is kept. So are all refused writes.
+  takes the cache: without it, and in a script, each one is kept. So are all refused writes.
 - A socket records somebody who sends a message after they lost access. If they do nothing,
   it closes and leaves no entry.
 - A document that some corpus opens to the person is no refused read, although they cannot
@@ -359,8 +361,8 @@ entry, and `tests/architecture/test_unseen_lookups.py` finds it:
 - One request leaves at most `MAX_REFUSALS_AT_ONCE` entries, writes first. A line in the log
   says how many more there were.
 - **Not recorded:** what a list or a search leaves out, also if it was filtered by an ID,
-  visitors, what the interface asks to
-  show or hide a button, objects in a state that nobody could change them in (filed, locked,
+  visitors, the progress of an upload that belongs to somebody else, what the interface
+  asks to show or hide a button, objects in a state that nobody could change them in (filed, locked,
   deleted), and the Django admin site, which applies no rules.
 
 Most refused changes also write a line `Access denied: user=… action=… object=…` to the

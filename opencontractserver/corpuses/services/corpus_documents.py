@@ -272,8 +272,13 @@ class CorpusDocumentService(BaseService):
         try:
             return documents.get(slug=slug)
         except Document.DoesNotExist:
-            filed = access.active_paths(corpus.pk).values("document_id")
-            cls.none_of(Document.objects.filter(pk__in=filed, slug=slug), user)
+            filed = corpus.document_paths.filter(is_current=True)
+            if not include_deleted:
+                filed = filed.filter(is_deleted=False)
+            named = Document.objects.filter(
+                pk__in=filed.values("document_id"), slug=slug
+            )
+            cls.none_of(named, user)
             raise
 
     @classmethod

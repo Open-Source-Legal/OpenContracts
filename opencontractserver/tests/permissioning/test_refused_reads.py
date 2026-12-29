@@ -64,6 +64,7 @@ from opencontractserver.corpuses.models import (
     CorpusAction,
     CorpusActionTrigger,
     CorpusFolder,
+    CorpusGroup,
 )
 from opencontractserver.corpuses.services import CorpusDocumentService, CorpusService
 from opencontractserver.corpuses.services.corpus_groups import CorpusGroupService
@@ -72,7 +73,10 @@ from opencontractserver.document_imports.models import (
     ChunkedUploadKind,
     ChunkedUploadSession,
 )
-from opencontractserver.document_imports.services import _get_owned_session
+from opencontractserver.document_imports.services import (
+    _get_owned_session,
+    get_chunked_session_status,
+)
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.enrichment.services.authority_permissions import (
     may_use_llm_tier,
@@ -98,6 +102,7 @@ from opencontractserver.shared import refusals as refusals_module
 from opencontractserver.shared.audit_actor import acting_as, coming_by
 from opencontractserver.shared.refusals import Refusals, writing
 from opencontractserver.shared.services.base import BaseService
+from opencontractserver.tasks.corpus_tasks import process_thread_corpus_action
 from opencontractserver.tests.helpers import execute_as
 from opencontractserver.tests.websocket_communicator import WebsocketCommunicator
 from opencontractserver.types.enums import PermissionTypes as P
@@ -317,6 +322,9 @@ class RefusedReadTests(AuditCase):
         )
         self.assertEqual(get_thread_context(thread.pk, self.reader.pk)["id"], thread.pk)
         for ask in (
+            lambda: process_thread_corpus_action.apply(
+                args=[self.private.pk, thread.pk, self.reader.pk]
+            ),
             lambda: get_thread_context(thread.pk, self.reader.pk),
             lambda: get_message_content(message.pk, self.reader.pk),
             lambda: create_markdown_link("conversation", thread.pk, self.reader.pk),
@@ -396,6 +404,16 @@ class RefusedReadTests(AuditCase):
         with broken, self.assertLogs("opencontractserver.shared.refusals", "ERROR"):
             self.assertEqual(self.asked(look(self.private)), [])
         self.assertEqual(self.asked(look(self.private)), self.refused(self.private))
+
+    def test_a_script_that_rolls_back_and_tries_again(self):
+        rows = AuditEvent.objects.filter(action=READ_REFUSED)
+        with acting_as(self.reader):
+            with transaction.atomic():
+                BaseService.get_or_none(Corpus, self.private.pk, self.reader)
+                self.assertEqual(rows.count(), 1)
+                transaction.set_rollback(True)
+            BaseService.get_or_none(Corpus, self.private.pk, self.reader)
+        self.assertEqual(rows.count(), 1)
 
     def test_an_agent_does_not_hide_behind_its_person(self):
         def look():
@@ -631,6 +649,50 @@ class HowTests(AuditCase):
             self.assertEqual(event.detail, {"reason": "wall"})
 
     @enforced
+    def test_a_wall_around_the_run_that_made_an_annotation(self):
+        grant(self.reader, self.private, [P.READ])
+        analysis = Analysis.objects.create(
+            analyzer=Analyzer.objects.create(
+                id="source.analyzer", description="", task_name="x", creator=self.owner
+            ),
+            analyzed_corpus=self.private,
+            creator=self.owner,
+        )
+        grant(self.reader, analysis, [P.READ])
+        annotation = Annotation.objects.create(
+            document=self.document,
+            corpus=self.private,
+            raw_text="x",
+            creator=self.owner,
+            created_by_analysis=analysis,
+        )
+
+        def look():
+            BaseService.get_or_none(Annotation, annotation.pk, self.reader)
+
+        self.assertEqual(self.asked(look), [])
+        barriers.screen("Conflict", parties=[self.reader], objects=[analysis])
+        self.assertEqual(self.asked(look), self.refused(annotation))
+        detail = AuditEvent.objects.get(action=READ_REFUSED).detail
+        self.assertEqual(detail, {"reason": "wall"})
+
+    @enforced
+    def test_a_document_in_the_trash_behind_a_wall(self):
+        grant(self.reader, self.private, [P.READ])
+        self.private.remove_document(document=self.document, user=self.owner)
+        barriers.screen("Conflict", parties=[self.reader], objects=[self.document])
+
+        def look(**options):
+            return lambda: CorpusDocumentService.get_corpus_document_by_slug(
+                self.reader, self.private, str(self.document.slug), **options
+            )
+
+        self.assertEqual(self.asked(look()), [])  # It is not in the corpus.
+        self.assertEqual(
+            self.asked(look(include_deleted=True)), self.refused(self.document)
+        )
+
+    @enforced
     def test_a_hold_on_a_change(self):
         barriers.hold(
             "Litigation",
@@ -789,6 +851,12 @@ class SilentWriteTests(AuditCase):
             (
                 lambda: _get_owned_session(self.reader, session.pk),
                 self.refused(session, WRITE_REFUSED, "update"),
+            ),
+            (
+                lambda: get_chunked_session_status(
+                    user=self.reader, upload_id=session.pk
+                ),
+                [],
             ),
             (
                 lambda: may_use_llm_tier(self.reader, True),
@@ -1328,6 +1396,24 @@ class AccessChangeTests(AuditCase):
             self.changes(update(is_public=False))[1], [(MADE_PRIVATE, *entry)]
         )
 
+    def test_a_group_that_somebody_else_has_just_opened(self):
+        """A change of the title does not close it again without an entry."""
+        group = CorpusGroup.objects.create(title="G", creator=self.owner)
+        stale = CorpusGroup.objects.get(pk=group.pk)
+        CorpusGroupService.update_group(self.owner, group, is_public=True)
+
+        def update(**fields):
+            return lambda: CorpusGroupService.update_group(self.owner, stale, **fields)
+
+        self.assertEqual(self.changes(update(title="H"))[1], [])
+        group.refresh_from_db()
+        self.assertEqual((group.title, group.is_public), ("H", True))
+        stale.is_public = False
+        self.assertEqual(
+            [event[0] for event in self.changes(update(is_public=False))[1]],
+            [MADE_PRIVATE],
+        )
+
     def test_who_moderates_a_corpus(self):
         entry = ("corpus", str(self.private.pk), self.owner)
         appointment, events = self.changes(
@@ -1354,7 +1440,19 @@ class AccessChangeTests(AuditCase):
         self.assertEqual(self.changes(appointment.save)[1], [])
         appointment.permissions = ["lock_threads"]
         entry = ("corpus", str(self.private.pk), self.owner)
+
+        def save_something_else():
+            appointment.save(update_fields=["creator"])
+
+        self.assertEqual(self.changes(save_something_else)[1], [])
         self.assertEqual(self.changes(appointment.save)[1], [(MODERATOR_SET, *entry)])
+        appointment.user = self.owner
+        self.assertEqual(
+            self.changes(appointment.save)[1],
+            [(MODERATOR_REMOVED, *entry), (MODERATOR_SET, *entry)],
+        )
+        events = AuditEvent.objects.order_by("pk")
+        self.assertEqual([each.user for each in events], [self.reader, self.owner])
 
     def test_a_moderator_who_was_appointed_by_an_account_that_is_deleted(self):
         def by_queryset(account):
@@ -1410,7 +1508,10 @@ class AccessChangeTests(AuditCase):
         of_account = (CREDENTIAL_CHANGED, "workeraccount", str(account.pk), admin)
         self.assertIn(of_account, events)
         event = AuditEvent.objects.get(action=CREDENTIAL_CHANGED)
-        self.assertEqual(event.detail, {"event": "created", "is_active": True})
+        self.assertEqual(
+            event.detail,
+            {"event": "created", "is_active": True, "user_id": account.user_id},
+        )
         made, events = self.changes(
             lambda: CorpusAccessTokenService.create_token(
                 self.owner, worker_account_id=account.pk, corpus_id=self.private.pk
@@ -1458,6 +1559,15 @@ class AccessChangeTests(AuditCase):
         token.is_active = False
         self.changes(lambda: token.save(update_fields=["rate_limit_per_minute"]))
         self.assertFalse(AuditEvent.objects.exists())  # It is still active.
+        token.corpus = self.private
+        self.changes(lambda: token.save(update_fields=["is_active"]))
+        detail = AuditEvent.objects.get().detail  # The corpus was not saved.
+        self.assertEqual(detail, {"event": "deactivated", "corpus_id": other.pk})
+        account.user = self.reader
+        self.changes(account.save)
+        event = AuditEvent.objects.get()
+        self.assertEqual(event.user, self.reader)
+        self.assertEqual(event.detail, {"event": "changed", "user_id": self.reader.pk})
 
     def test_keys_for_programs_in_the_admin(self):
         admin = User.objects.create_superuser("audit-admin", password="x")

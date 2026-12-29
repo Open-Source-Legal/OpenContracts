@@ -234,7 +234,7 @@ def process_corpus_action(
     runner = get_user_model().objects.filter(pk=int_user_id, is_active=True).first()
     if runner is None:
         return
-    target = BaseService.get_or_none(Corpus, corpus_id, runner)
+    target = BaseService.get_or_none(Corpus, corpus_id, runner, attempt=False)
     if target is None:
         return
     # Scope once for every action type. Only active members can be tracked,
@@ -708,7 +708,9 @@ def process_thread_corpus_action(
     )
 
     runner = get_user_model().objects.filter(pk=user_id, is_active=True).first()
-    if runner is None or not BaseService.is_readable(Corpus, corpus_id, runner):
+    if runner is None or not BaseService.is_readable(
+        Corpus, corpus_id, runner, attempt=False
+    ):
         return {"error": "Conversation not found"}
     conversation, _ = thread_in_scope(runner, corpus_id, conversation_id)
     if conversation is None:
@@ -794,7 +796,9 @@ def process_message_corpus_action(
     )
 
     runner = get_user_model().objects.filter(pk=user_id, is_active=True).first()
-    if runner is None or not BaseService.is_readable(Corpus, corpus_id, runner):
+    if runner is None or not BaseService.is_readable(
+        Corpus, corpus_id, runner, attempt=False
+    ):
         return {"error": "Conversation not found"}
     conversation, message = thread_in_scope(
         runner, corpus_id, conversation_id, message_id

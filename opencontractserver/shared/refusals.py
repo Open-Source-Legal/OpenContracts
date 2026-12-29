@@ -76,7 +76,10 @@ class _Sought(NamedTuple):
 class Refusals:
     """Those of one request, message or task."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, at_once: bool = False) -> None:
+        # Outside of all that. It may yet be rolled back, so nothing remembers that it was
+        # stored: ``_is_news`` is for pages that ask again and again.
+        self.at_once = at_once
         self.known: dict[_Refusal, None] = {}
         # They count if the row turns out to be among one of these, or of all for ``None``.
         self.attempts: defaultdict[_Refusal, list[QuerySet | None]] = defaultdict(list)
@@ -152,6 +155,8 @@ class Refusals:
 
     def _is_news(self, refusal: _Refusal) -> bool:
         """Not within ``READ_REFUSED_ONCE_IN_SECONDS`` of the last time."""
+        if self.at_once:
+            return True
         try:
             added = cache.add(self._key_of(refusal), True, READ_REFUSED_ONCE_IN_SECONDS)
         except Exception:
@@ -261,7 +266,7 @@ def _notes_on(user_id: Any, wanted: bool) -> Iterator[Refusals]:
     elif refusals is not None and not refusals.is_stored:
         yield refusals
     else:
-        yield (at_once := Refusals())
+        yield (at_once := Refusals(at_once=True))
         # No query may run on an event loop. The line in the log remains.
         if not in_event_loop():
             at_once.store()

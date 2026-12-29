@@ -67,11 +67,16 @@ def record_publication(row: Model) -> None:
 def set_public(rows: QuerySet, is_public: bool) -> None:
     """``rows.update(is_public=…)``, with an entry for each row that this changes."""
     with transaction.atomic():
-        changed = rows.filter(is_public=not is_public).order_by()
-        pks = sorted(set(changed.values_list("pk", flat=True)))
+        every = rows.model._base_manager
+        changed = every.filter(
+            pk__in=rows.order_by().values("pk"), is_public=not is_public
+        )
+        # Locked, so that two that publish the same row at once leave one entry.
+        locked = changed.select_for_update().order_by("pk")
+        pks = list(locked.values_list("pk", flat=True))
         if not pks:
             return
-        rows.model._base_manager.filter(pk__in=pks).update(is_public=is_public)
+        every.filter(pk__in=pks).update(is_public=is_public)
         _record(
             {
                 "action": MADE_PUBLIC if is_public else MADE_PRIVATE,

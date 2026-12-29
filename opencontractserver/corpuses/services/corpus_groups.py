@@ -280,14 +280,19 @@ class CorpusGroupService(BaseService):
             group.slug = slug
         if description is not None:
             group.description = description
-        was_public = group.is_public
-        if is_public is not None:
-            group.is_public = is_public
+        from opencontractserver.corpuses.models import CorpusGroup
 
         # Outer ``atomic()`` keeps the field update + membership replace
         # all-or-nothing; inner savepoint scopes the slug-collision catch
         # (see the matching structure in ``create_group``).
         with transaction.atomic():
+            # Somebody else may have changed the flag since ``group`` was loaded. Then
+            # this must not change it back, and the audit trail must say what changed.
+            stored = CorpusGroup.objects.select_for_update().filter(pk=group.pk)
+            was_public = stored.values_list("is_public", flat=True).first()
+            if was_public is None:
+                return ServiceResult.failure(GROUP_NOT_FOUND_MESSAGE)
+            group.is_public = was_public if is_public is None else is_public
             try:
                 with transaction.atomic():
                     group.save()
