@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import AnonymousUser
 from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
 from pydantic_ai.models.test import TestModel
 from rest_framework.test import APIRequestFactory
 from walls import barriers
@@ -194,42 +195,91 @@ class ReportedResultTests(RunCase):
         self.assertFalse(AnalysisLifecycleService.still_allowed(self.analysis))
         self.assert_refused()
 
-    def test_the_analyzer_and_the_owner_are_told(self):
-        token = self.analysis.rotate_callback_token()
+    def post(self, token) -> int:
+        request = APIRequestFactory().post(
+            "/", self.results(), format="json", HTTP_CALLBACK_TOKEN=token
+        )
+        view = AnalysisCallbackView.as_view()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = view(request, analysis_id=self.analysis.pk)
+        self.analysis.refresh_from_db()
+        return response.status_code
 
-        def post() -> int:
-            request = APIRequestFactory().post(
-                "/", self.results(), format="json", HTTP_CALLBACK_TOKEN=token
-            )
-            with self.captureOnCommitCallbacks(execute=True):
-                response = AnalysisCallbackView.as_view()(
-                    request, analysis_id=self.analysis.pk
-                )
-            self.analysis.refresh_from_db()
-            return response.status_code
+    def notices(self) -> list[Any]:
+        rows = Notification.objects.filter(
+            recipient=self.editor, data__analysis_id=self.analysis.pk
+        )
+        return list(rows.order_by("pk").values_list("data__status", flat=True))
 
-        def notices() -> list[str]:
-            rows = Notification.objects.filter(
-                recipient=self.editor, data__analysis_id=self.analysis.pk
-            )
-            return list(rows.order_by("pk").values_list("data__status", flat=True))
-
-        grant(self.editor, self.corpus, [P.READ])
-        self.assertEqual(post(), 403)
-        self.assertEqual(self.analysis.status, JobStatus.FAILED)
-        self.assertEqual(notices(), ["failed"])
-        grant(self.editor, self.corpus, [P.READ, P.UPDATE])
-        self.assertEqual(post(), 200)  # The token was not used up.
+    def assert_reported_again(self, token):
+        """Nothing is lost if the rights come back."""
+        self.assertEqual(self.post(token), 200)
         self.assertEqual(self.analysis.status, JobStatus.COMPLETED)
         self.assertFalse(self.analysis.error_message)
-        self.assertEqual(notices(), ["failed", "completed"])
+        self.assertEqual(self.notices(), ["failed", "completed"])
         self.assertEqual(Annotation.objects.filter(analysis=self.analysis).count(), 1)
+        self.assertEqual(self.post(token), 403)  # The token is used up now.
 
-    def test_the_owner_is_told_if_it_waited_too_long(self):
+    def test_the_analyzer_and_the_owner_are_told(self):
+        token = self.analysis.rotate_callback_token()
+        grant(self.editor, self.corpus, [P.READ])
+        self.assertEqual(self.post(token), 403)
+        self.assertEqual(self.analysis.status, JobStatus.FAILED)
+        self.assertEqual(self.notices(), ["failed"])
+        grant(self.editor, self.corpus, [P.READ, P.UPDATE])
+        self.assert_reported_again(token)
+
+    @enforced
+    def test_a_run_whose_documents_were_all_closed_for_a_while(self):
+        token = self.analysis.rotate_callback_token()
+        wall = barriers.screen(
+            "Conflict", parties=[self.editor], objects=[self.document]
+        )
+        self.assertEqual(self.post(token), 403)
+        wall.delete()
+        self.assert_reported_again(token)
+
+    def test_results_that_waited_too_long(self):
+        """The view let them in, and the rights went while they were in the queue."""
+        token = self.analysis.rotate_callback_token()
+        token_hash = self.analysis.callback_token_hash
+        self.assertTrue(self.analysis.redeem_callback_token(token))
+        grant(self.editor, self.corpus, [P.READ])
+        import_analysis(
+            self.editor.pk,
+            self.analysis.pk,
+            self.results(),
+            callback_token_hash=token_hash,
+        )
+        self.assertEqual(self.notices(), ["failed"])
+        grant(self.editor, self.corpus, [P.READ, P.UPDATE])
+        self.assert_reported_again(token)
+
+    def test_the_log_of_the_action_goes_on_after_a_refusal(self):
+        """The run can still end well, so its execution has not failed for good."""
+        action = CorpusAction.objects.create(
+            name="Label",
+            corpus=self.corpus,
+            analyzer=self.analyzer,
+            trigger=CorpusActionTrigger.ADD_DOCUMENT,
+            creator=self.owner,
+        )
+        status = CorpusActionExecution.Status
+        run = CorpusActionExecution.objects.create(
+            corpus_action=action,
+            corpus=self.corpus,
+            document=self.document,
+            analysis=self.analysis,
+            creator=self.editor,
+            action_type=CorpusActionExecution.ActionType.ANALYZER,
+            trigger=action.trigger,
+            queued_at=timezone.now(),
+            status=status.RUNNING,
+        )
         grant(self.editor, self.corpus, [P.READ])
         self.assert_refused()
-        notice = Notification.objects.get(recipient=self.editor)
-        self.assertEqual(notice.data["status"], "failed")
+        run.refresh_from_db()
+        self.assertEqual(run.status, status.RUNNING)
 
     def test_a_deactivated_account(self):
         User.objects.filter(pk=self.editor.pk).update(is_active=False)

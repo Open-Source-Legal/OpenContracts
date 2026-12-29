@@ -329,6 +329,17 @@ class AnalysisLifecycleService(BaseService):
         an earlier version in the corpus, with ``replaced``. The run leaves out the
         others and says so.
         """
+        still_open = cls._still_open(analysis, document_ids, replaced)
+        left = [pk for pk in document_ids if int(pk) in still_open]
+        lost = [int(pk) for pk in document_ids if int(pk) not in still_open]
+        if lost:
+            cls._skip_documents(analysis, lost)
+        return left
+
+    @classmethod
+    def _still_open(
+        cls, analysis: Analysis, document_ids: list[Any], replaced: bool
+    ) -> set[int]:
         from opencontractserver.documents.models import Document
 
         corpus_id = analysis.analyzed_corpus_id
@@ -341,13 +352,8 @@ class AnalysisLifecycleService(BaseService):
                 corpus_id,
                 include_history=replaced,
             )
-        found = readable.filter(pk__in=document_ids).values_list("pk", flat=True)
-        still_open = set(found)
-        left = [pk for pk in document_ids if int(pk) in still_open]
-        lost = [int(pk) for pk in document_ids if int(pk) not in still_open]
-        if lost:
-            cls._skip_documents(analysis, lost)
-        return left
+        found = readable.filter(pk__in=document_ids)
+        return set(found.values_list("pk", flat=True))
 
     @classmethod
     def document_refusal(cls, analysis: Analysis, document_id: Any) -> str:
@@ -363,26 +369,34 @@ class AnalysisLifecycleService(BaseService):
         return cls.DOCUMENTS_REFUSED
 
     @classmethod
-    def refuse_results(cls, analysis_id: Any) -> Analysis | None:
+    def refuse_results(
+        cls, analysis_id: Any, *, storing: bool = False
+    ) -> Analysis | None:
         """The analysis, if what an external analyzer reports may not be stored any more.
-        It has failed then, and says why. ``None`` if the results may be stored.
 
         The analyzer can take long. Meanwhile whoever started the run may have lost the
-        corpus, or a legal hold may stop every change of it. Documents that they cannot
-        read any more leave ``analyzed_documents``, and the import keeps to those that are
-        left. One that has been replaced meanwhile stays: the results are about it.
+        corpus, or a legal hold may stop every change of it. The run has failed then, as
+        far as anyone can tell now: the analyzer can report again when the rights are
+        back, so nothing changes that this would need.
+
+        When it comes to ``storing`` them, documents that the person cannot read any more
+        leave ``analyzed_documents``, and the import keeps to those that are left. One
+        that has been replaced meanwhile stays: the results are about it.
         """
         from opencontractserver.analyzer.models import Analysis
 
         analysis = Analysis.objects.get(pk=analysis_id)
-        if not cls._may_store_results(analysis):
-            cls.refuse_run(analysis)
-            return analysis
         submitted = list(analysis.analyzed_documents.values_list("pk", flat=True))
-        if submitted and not cls.documents_to_run(analysis, submitted, replaced=True):
-            cls.refuse_run(analysis, cls.DOCUMENTS_REFUSED)
-            return analysis
-        return None
+        reason = ""
+        if not cls._may_store_results(analysis):
+            reason = cls._RUN_REFUSED_MSG
+        elif submitted and not cls._still_open(analysis, submitted, True):
+            reason = cls.DOCUMENTS_REFUSED
+        if reason:
+            cls._fail(analysis, reason)
+        elif storing:
+            cls.documents_to_run(analysis, submitted, replaced=True)
+        return analysis if reason else None
 
     @classmethod
     def _may_store_results(cls, analysis: Analysis) -> bool:
@@ -460,20 +474,24 @@ class AnalysisLifecycleService(BaseService):
     def refuse_run(cls, analysis: Analysis, reason: str = "") -> str:
         """End a run that is not allowed any more. Returns what its owner is told."""
         reason = reason or cls._RUN_REFUSED_MSG
+        cls._fail(analysis, reason)
+        cls.end_executions(analysis, reason)
+        return reason
+
+    @staticmethod
+    def _fail(analysis: Analysis, reason: str) -> None:
         analysis.status = JobStatus.FAILED.value
         analysis.analysis_completed = timezone.now()
         analysis.error_message = reason
         analysis.save(
             update_fields=["status", "analysis_completed", "error_message", "modified"]
         )
-        cls.end_executions(analysis, reason)
         logger.warning(
-            "Analysis %s of user %s is not run: %s",
+            "Analysis %s of user %s is refused: %s",
             analysis.pk,
             analysis.creator_id,
             reason,
         )
-        return reason
 
     @classmethod
     def record_outcome(cls, analysis: Analysis, message: str, *, passed: bool) -> None:
