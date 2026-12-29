@@ -106,10 +106,10 @@ class CorpusService(BaseService):
 
         user_id = getattr(user, "pk", None)
         own = Case(When(creator_id=user_id, then=0), default=1)
-        meant = Q(slug=slug)
+        meant = {"slug": slug}
         if creator_slug:
-            meant &= Q(creator__slug=creator_slug)
-        matches = cls.filter_visible(Corpus, user).filter(meant)
+            meant["creator__slug"] = creator_slug
+        matches = cls.filter_visible(Corpus, user).filter(**meant)
         # One more than an error lists, to tell whether there are others.
         found = list(
             matches.select_related("creator", "label_set").order_by(
@@ -117,7 +117,7 @@ class CorpusService(BaseService):
             )[: MAX_AMBIGUOUS_CORPUSES_LISTED + 1]
         )
         if not found:
-            cls.none_of(Corpus.objects.filter(meant), user)
+            cls.none_of(Corpus.objects.filter(**meant), user)
             raise Corpus.DoesNotExist("Corpus matching query does not exist.")
         if len(found) > 1 and not is_creator(user, found[0]):
             listed = [
