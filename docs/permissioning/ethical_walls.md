@@ -259,15 +259,17 @@ access, when, for which user or group, and on which object, and what people were
 - every corpus, extract, analysis, schema, analyzer and corpus group that is made public or
   private (`made_public`, `made_private`), also along with a corpus. The documents that open
   or close with it have no entry of their own, and neither has the label set that a public
-  corpus shows;
+  corpus shows. In the admin site only the flag of a corpus or document does this;
 - everyone who joins or leaves a group (`group_joined`, `group_left`);
 - every change of `is_superuser`, `is_staff` or `is_active` of an account
   (`account_changed`);
 - who moderates a corpus, and with which powers (`moderator_set`, `moderator_removed`);
-- every key for a program: automation credentials, upload tokens and worker accounts
-  (`credential_changed`). `detail` says what happened and what the key opens.
+- every key for a program that is made, changed or revoked: automation credentials, upload
+  tokens and worker accounts (`credential_changed`). `detail` says what happened and what the
+  key opens, and never holds the key;
+- every run of `prune_audit_trail` that deletes something (`audit_pruned`).
 
-All but the first two are written by `shared/access_events.py`. A bare `QuerySet.update`
+All but the first two and the last are written by `shared/access_events.py`. A bare `QuerySet.update`
 leaves no entry; use `set_public` there for the public flag.
 
 Entries stay readable after the wall, user or group they mention is deleted.
@@ -280,8 +282,9 @@ migrations and the personal corpus of a new account. In a script, wrap the chang
 `with walls.audit.actor(user):`.
 
 Creating an object grants its creator rights, so a large import or extract adds several
-rows for each document or cell. Only `prune_audit_trail` deletes old entries. `WALLS_AUDIT_GRANTS=false` leaves grants out,
-and the last two [settings](#settings) refusals. Everything else is always recorded.
+rows for each document or cell. Only `prune_audit_trail` deletes old entries.
+`WALLS_AUDIT_GRANTS=false` leaves grants out, and the last two [settings](#settings)
+refusals. Everything else is always recorded.
 
 ### Append-only
 
@@ -294,8 +297,9 @@ with
 python manage.py prune_audit_trail --older-than-days 365 --action grant
 ```
 
-This stops slips and bugs. It does not stop whoever administers the database: for that, send
-a copy of the entries somewhere they cannot reach.
+This stops slips and bugs. It does not stop whoever administers the database, and neither
+does it stop `TRUNCATE`, which `manage.py flush` uses to empty all tables. For that, send a
+copy of the entries somewhere they cannot reach.
 
 ### Refusals
 
@@ -307,9 +311,11 @@ a copy of the entries somewhere they cannot reach.
 An entry has who tried, the permission it takes and the object, or no object for what
 concerns none, such as creating one. In `detail`, `via` is the way they came, such as
 `graphql deleteCorpus`, `mcp list_documents`, `agent update_document_note`,
-`socket UnifiedAgentConsumer`, `task …` or `http GET /api/…`. An agent acts for a person, so
-`via` tells its attempts from theirs. `reason` is `wall` if an ethical wall or a legal hold
-around the object was in the way.
+`socket UnifiedAgentConsumer`, `task …` or `http GET /api/…`. A field further down in a
+GraphQL query has `http POST /graphql/`. An agent acts for a person, so `via` tells its
+attempts from theirs. `reason` is `wall` if an ethical wall or a legal hold around the
+object, or around its corpus or document, was in the way. `one_of` is there if an address
+without an owner fits that many objects: the person may have meant any of them.
 
 Code that refuses a write asks one of these, which end in `log_denial` or `log_attempt` in
 `shared/services/authorization/__init__.py`:
@@ -329,25 +335,30 @@ entry, and `tests/architecture/test_unseen_lookups.py` finds it:
 | the same among rows that are readable where they ask, such as those of a corpus | `BaseService.find` |
 | a row by an address | a query, and `BaseService.none_of` if it finds nothing |
 | several rows at once | a query, and `authorization.not_found` for those that are missing |
+| what belongs to one row, such as the messages of a thread | a query, and `not_found` for that row; it says nothing if they can read it |
 
 - Nothing is stored before the answer is out (`shared/refusals.py`). So an entry survives
   a rollback, and lookups answer with the same queries whether or not somebody else's
-  object exists. Sockets store after each message or agent turn, tasks at their end, and
-  scripts at once.
-- What a mutation, an agent tool that writes or an MCP tool that writes does not find is a
-  refused write if it fails, with `read_…` as the permission. If it succeeds, as a batch
+  object exists. Sockets store after each message or agent turn, tasks at their end, MCP
+  over SSE beside the answer, and scripts at once.
+- What a mutation, an agent tool that writes or an MCP tool that writes does not find, by ID
+  or address, is a refused write if it fails, with `read_…` as the permission. If it succeeds, as a batch
   that leaves something out, it is a refused read.
 - A refused read counts for the person behind the request only. The application also looks
   things up about others, such as the recipients of a notice. `attempt=False` says that
   nobody asked for a row.
 - Pages ask again and again, so one person and object leave one refused read in
-  `READ_REFUSED_ONCE_IN_SECONDS`. Refused writes are all kept.
+  `READ_REFUSED_ONCE_IN_SECONDS` for each kind of way in, such as `graphql` or `agent`. That
+  takes the cache: without it, each one is kept. So are all refused writes.
+- A socket records somebody who sends a message after they lost access. If they do nothing,
+  it closes and leaves no entry.
 - A document that some corpus opens to the person is no refused read, although they cannot
   open it by itself.
 - `use_automationcredential` says that a credential lacks the scope for a write.
 - One request leaves at most `MAX_REFUSALS_AT_ONCE` entries, writes first. A line in the log
   says how many more there were.
-- **Not recorded:** what a list or a search leaves out, visitors, what the interface asks to
+- **Not recorded:** what a list or a search leaves out, also if it was filtered by an ID,
+  visitors, what the interface asks to
   show or hide a button, objects in a state that nobody could change them in (filed, locked,
   deleted), and the Django admin site, which applies no rules.
 

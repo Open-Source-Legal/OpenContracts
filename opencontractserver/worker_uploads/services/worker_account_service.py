@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any
 
 from django.db import transaction
 
-from opencontractserver.shared.access_events import record_credential
 from opencontractserver.shared.services.authorization.roles import (
     administers,
     site_admin,
@@ -142,10 +141,8 @@ class WorkerAccountService(BaseService):
         except WorkerAccount.DoesNotExist:
             return ServiceResult.failure("Worker account not found.")
 
-        event = "activated" if active else "deactivated"
-        with transaction.atomic():
-            account.is_active = active
+        account.is_active = active
+        with transaction.atomic():  # With the entry in the audit trail (``signals.py``).
             account.save(update_fields=["is_active"])
-            record_credential(account, account.user, event=event)
-        cls.log_action(event.capitalize(), account, user)
+        cls.log_action("Activated" if active else "Deactivated", account, user)
         return ServiceResult.success(account)

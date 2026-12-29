@@ -22,9 +22,10 @@ is refused elsewhere, as in a script, is stored at once.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 from typing import Any, NamedTuple
@@ -83,10 +84,14 @@ class Refusals:
         self.in_any_case: set[_Refusal] = set()
         # They count if there is such a row and the person cannot read it.
         self.unfound: dict[_Refusal, None] = {}
-        # The same for reads, and for those that named the row by something else than its ID.
+        # The same for reads.
         self.unread: dict[_Refusal, None] = {}
-        self.sought: list[_Sought] = []
+        # And for a write or a read that named the row by something else than its ID.
+        self.sought_to_write: list[_Sought] = []
+        self.sought_to_read: list[_Sought] = []
         self.via: dict[_Refusal, str] = {}
+        # How many rows the name could mean, if it was not one.
+        self.one_of: dict[_Refusal, int] = {}
         self.is_stored = False
 
     @contextmanager
@@ -105,27 +110,67 @@ class Refusals:
         self.is_stored = True
         if not self._people:
             return
-        writes: list[_Refusal] = []
-        for action, refused in (
-            (WRITE_REFUSED, self._refused_writes),
-            (READ_REFUSED, self._refused_reads),
-        ):
-            try:
-                with transaction.atomic():
-                    people = get_user_model().objects.in_bulk(self._people)
-                    found = refused(people, writes)
-                    left = MAX_REFUSALS_AT_ONCE - len(writes)
-                    self._write(action, found[: max(left, 0)], people)
-            except Exception:
-                logger.exception("Could not store what %s were refused", self._people)
-                continue
-            if len(found) > left:
-                logger.warning(
-                    "%s more refusals of %s are not in the audit trail",
-                    len(found) - max(left, 0),
-                    self._people,
-                )
-            writes = found
+        writes = self._store(WRITE_REFUSED, self._refused_writes, MAX_REFUSALS_AT_ONCE)
+        self._store(
+            READ_REFUSED,
+            lambda people: self._refused_reads(people, writes),
+            max(MAX_REFUSALS_AT_ONCE - len(writes), 0),
+        )
+
+    def _store(
+        self,
+        action: str,
+        find: Callable[[dict[Any, Any]], list[_Refusal]],
+        left: int,
+    ) -> list[_Refusal]:
+        """At most ``left`` of what it finds, but all of that is returned.
+
+        A read that is not stored, for whatever reason, is news again the next time.
+        """
+        stored: list[_Refusal] = []
+        more = 0
+        try:
+            with transaction.atomic():
+                people = get_user_model().objects.in_bulk(self._people)
+                refused = find(people)
+                for each in refused:
+                    if len(stored) >= left:
+                        more += 1
+                    elif action != READ_REFUSED or self._is_news(each):
+                        stored.append(each)
+                self._write(action, stored, people)
+        except Exception:
+            logger.exception("Could not store what %s were refused", self._people)
+            if action == READ_REFUSED:
+                self._forget(stored)
+            return []
+        if more:
+            logger.warning(
+                "%s more refusals of %s are not in the audit trail", more, self._people
+            )
+        return refused
+
+    def _is_news(self, refusal: _Refusal) -> bool:
+        """Not within ``READ_REFUSED_ONCE_IN_SECONDS`` of the last time."""
+        try:
+            added = cache.add(self._key_of(refusal), True, READ_REFUSED_ONCE_IN_SECONDS)
+        except Exception:
+            added = None
+        # ``None`` if there is no cache (``DJANGO_REDIS_IGNORE_EXCEPTIONS``). Too many
+        # entries are better than none.
+        return added is not False
+
+    def _forget(self, refusals: list[_Refusal]) -> None:
+        try:
+            cache.delete_many([self._key_of(each) for each in refusals])
+        except Exception:
+            logger.warning("Could not forget refusals that were not stored")
+
+    def _key_of(self, refusal: _Refusal) -> str:
+        """An agent may ask for what its person has asked for as well."""
+        kind = self.via.get(refusal, "").partition(" ")[0]
+        user_id, model, pk, _ = refusal
+        return f"read-refused:{user_id}:{model._meta.label_lower}:{pk}:{kind}"
 
     async def store_from_loop(self) -> None:
         if self._people:
@@ -135,8 +180,9 @@ class Refusals:
     @property
     def _people(self) -> set[Any]:
         """Their IDs."""
-        named = (*self.known, *self.attempts, *self.unfound, *self.unread)
-        return {each.user_id for each in named} | {each.user_id for each in self.sought}
+        by_id = (*self.known, *self.attempts, *self.unfound, *self.unread)
+        by_name = (*self.sought_to_write, *self.sought_to_read)
+        return {each.user_id for each in by_id} | {each.user_id for each in by_name}
 
     def _write(
         self, action: str, refused: list[_Refusal], people: dict[Any, Any]
@@ -155,23 +201,23 @@ class Refusals:
                 detail={
                     **({"via": self.via[each]} if self.via.get(each) else {}),
                     **({"reason": "wall"} if each in walled else {}),
+                    **({"one_of": self.one_of[each]} if each in self.one_of else {}),
                 },
             )
             for each in refused
         )
 
-    def _refused_writes(
-        self, people: dict[Any, Any], _: list[_Refusal]
-    ) -> list[_Refusal]:
+    def _refused_writes(self, people: dict[Any, Any]) -> list[_Refusal]:
         real = _of_rows_that_exist(self.attempts)
         refused = [*self.known, *real]
         for each in self.in_any_case.difference(real):
             refused.append(nameless := each._replace(pk=None))
             self.via.setdefault(nameless, self.via.get(each, ""))
         rows = {(each.user_id, each.model, each.pk) for each in refused}
+        unfound = {**self.unfound, **self._meant_by(self.sought_to_write)}
         refused += [
             each
-            for each in _unreadable(self.unfound, people)
+            for each in _unreadable(unfound, people)
             if (each.user_id, each.model, each.pk) not in rows
         ]
         return list(dict.fromkeys(refused))
@@ -179,20 +225,28 @@ class Refusals:
     def _refused_reads(
         self, people: dict[Any, Any], writes: list[_Refusal]
     ) -> list[_Refusal]:
-        """Without what a refused write says already, and what was said a while ago."""
-        asked = dict(self.unread)
-        for user_id, rows, permission, via in self.sought:
-            pks = without_tree_walk(rows).order_by("pk").values_list("pk", flat=True)
-            for pk in pks[:MAX_REFUSALS_AT_ONCE]:
-                refusal = _Refusal(user_id, rows.model, pk, permission)
-                asked[refusal] = None
-                self.via.setdefault(refusal, via)
+        """Without what a refused write says already."""
+        asked = {**self.unread, **self._meant_by(self.sought_to_read)}
         said = {(each.user_id, each.model, each.pk) for each in writes}
         return [
             each
             for each in _unreadable(asked, people, in_any_corpus=True)
-            if (each.user_id, each.model, each.pk) not in said and _is_news(each)
+            if (each.user_id, each.model, each.pk) not in said
         ]
+
+    def _meant_by(self, sought: list[_Sought]) -> dict[_Refusal, None]:
+        """The rows with these names. One name can fit the rows of several owners."""
+        meant: dict[_Refusal, None] = {}
+        for user_id, rows, permission, via in sought:
+            keys = without_tree_walk(rows).order_by("pk").values_list("pk", flat=True)
+            pks = list(keys[:MAX_REFUSALS_AT_ONCE])
+            for pk in pks:
+                refusal = _Refusal(user_id, rows.model, pk, permission)
+                meant[refusal] = None
+                self.via.setdefault(refusal, via)
+                if len(pks) > 1:
+                    self.one_of[refusal] = len(pks)
+        return meant
 
 
 _collected: ContextVar[Refusals | None] = ContextVar("refusals", default=None)
@@ -246,6 +300,7 @@ class Write:
     def __init__(self) -> None:
         self.is_refused = True  # Also if it ends with an exception.
         self.unfound: list[_Refusal] = []
+        self.sought: list[_Sought] = []
 
 
 _write: ContextVar[Write | None] = ContextVar("current_write", default=None)
@@ -266,6 +321,12 @@ def writing() -> Iterator[Write]:
                     notes.via.setdefault(refusal, way_in())
             else:
                 _record_unread(refusal)
+        for sought in write.sought:
+            if write.is_refused:
+                with _notes_on(sought.user_id, settings.AUDIT_REFUSED_WRITES) as notes:
+                    notes.sought_to_write.append(sought)
+            else:
+                _record_sought(sought)
 
 
 def not_found(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
@@ -285,9 +346,11 @@ def none_of(user_id: Any, rows: QuerySet, permission: str) -> None:
 
     ``rows`` are all that the name can mean, whoever may read them.
     """
-    if _is_asking(user_id):
-        with _notes_on(user_id, settings.AUDIT_REFUSED_READS) as notes:
-            notes.sought.append(_Sought(user_id, rows, permission, way_in()))
+    write, sought = _write.get(), _Sought(user_id, rows, permission, way_in())
+    if write is not None:
+        write.sought.append(sought)
+    else:
+        _record_sought(sought)
 
 
 def _record_unread(refusal: _Refusal) -> None:
@@ -295,6 +358,12 @@ def _record_unread(refusal: _Refusal) -> None:
         with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_READS) as notes:
             notes.unread[refusal] = None
             notes.via.setdefault(refusal, way_in())
+
+
+def _record_sought(sought: _Sought) -> None:
+    if _is_asking(sought.user_id):
+        with _notes_on(sought.user_id, settings.AUDIT_REFUSED_READS) as notes:
+            notes.sought_to_read.append(sought)
 
 
 def _is_asking(user_id: Any) -> bool:
@@ -392,7 +461,7 @@ def _behind_a_wall(refusals: list[_Refusal], people: dict[Any, Any]) -> set[_Ref
     """Those that an ethical wall around the object stands behind."""
     from opencontractserver.shared.services.authorization.actions import VERBS
     from opencontractserver.shared.services.authorization.ethical_walls import (
-        walled_rows,
+        rows_behind_walls,
     )
 
     actions = {verb: action for action, verb in VERBS.items()}
@@ -406,20 +475,10 @@ def _behind_a_wall(refusals: list[_Refusal], people: dict[Any, Any]) -> set[_Ref
                 if each.permission == permission and each.pk is not None
             ]
             action = actions.get(permission.partition("_")[0], PermissionTypes.READ)
-            walled = walled_rows(model, people.get(user_id), action)
+            walled = rows_behind_walls(model, people.get(user_id), action)
             hidden = _keys(walled, {each.pk for each in alike})
             behind |= {each for each in alike if each.pk in hidden}
     return behind
-
-
-def _is_news(refusal: _Refusal) -> bool:
-    """Not within ``READ_REFUSED_ONCE_IN_SECONDS`` of the last time."""
-    user_id, model, pk, _ = refusal
-    key = f"read-refused:{user_id}:{model._meta.label_lower}:{pk}"
-    try:
-        return cache.add(key, True, READ_REFUSED_ONCE_IN_SECONDS)
-    except Exception:  # Too many entries are better than none.
-        return True
 
 
 def _keys(rows: QuerySet, pks: set[Any]) -> set[Any]:
@@ -436,6 +495,30 @@ async def stored_afterwards() -> AsyncIterator[None]:
             yield
     finally:
         await refusals.store_from_loop()
+
+
+_storing: set[asyncio.Task[None]] = set()  # The loop itself keeps no reference.
+
+
+@asynccontextmanager
+async def stored_in_the_background() -> AsyncIterator[None]:
+    """For an answer that is sent after this returns, by something that cannot say when.
+
+    An MCP session over SSE is one: the request that carried the call is over by then. The
+    answer does not wait for this, so nobody can tell from it what was stored.
+    """
+    if (current := _collected.get()) is not None and not current.is_stored:
+        yield  # The request around it does that.
+        return
+    refusals = Refusals()
+    try:
+        with refusals.collecting():
+            yield
+    finally:
+        if refusals._people:
+            task = asyncio.create_task(refusals.store_from_loop())
+            _storing.add(task)
+            task.add_done_callback(_storing.discard)
 
 
 @task_prerun.connect

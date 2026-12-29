@@ -14,6 +14,9 @@ from opencontractserver.documents.readiness import (
     assess_documents,
     request_repair,
 )
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    view_refused,
+)
 from opencontractserver.shared.services.authorization.corpuses import covered_paths_of
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -55,6 +58,7 @@ class DocumentReadinessView(APIView):
         if corpus_id is not None:
             path = paths.filter(corpus_id=corpus_id).first()
             if path is None:
+                view_refused(request.user, document.pk, corpus_id)
                 raise NotFound()
             return path.corpus
         # Prefer the newest path if the document has multiple aliases.

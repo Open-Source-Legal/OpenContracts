@@ -19,6 +19,7 @@ from typing import Any, Optional
 from opencontractserver.shared.services import BaseService
 from opencontractserver.shared.services.authorization.annotation_rights import (
     parent_rights,
+    view_refused,
 )
 
 
@@ -61,6 +62,7 @@ class DocumentActionsService(BaseService):
         }
 
         if not parent_rights(user, document_id, corpus_id).read:
+            view_refused(user, document_id, corpus_id)
             return result
 
         # Get corpus actions (only if corpus is provided and accessible)

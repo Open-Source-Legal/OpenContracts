@@ -22,6 +22,7 @@ ACCOUNT_CHANGED = "account_changed"
 MODERATOR_SET = "moderator_set"
 MODERATOR_REMOVED = "moderator_removed"
 CREDENTIAL_CHANGED = "credential_changed"
+AUDIT_PRUNED = "audit_pruned"
 AUDIT_ACTIONS = {
     WRITE_REFUSED: "Write refused",
     READ_REFUSED: "Read refused",
@@ -33,6 +34,7 @@ AUDIT_ACTIONS = {
     MODERATOR_SET: "Moderator appointed or changed",
     MODERATOR_REMOVED: "Moderator removed",
     CREDENTIAL_CHANGED: "Credential made, changed or revoked",
+    AUDIT_PRUNED: "Old entries deleted",
 }
 """``walls.AuditEvent.action`` of what this application adds, and how to show it. The
 library has no action for any of these."""
@@ -45,7 +47,7 @@ MAX_REFUSALS_AT_ONCE = 100
 
 READ_REFUSED_ONCE_IN_SECONDS = 60 * 60
 """A page asks again and again for what it was refused. That is one entry in this time for
-each person and object."""
+each person, object and kind of way in, so an agent does not hide behind its person."""
 
 AUDIT_MAINTENANCE = "opencontracts.audit_maintenance"
 """The setting of PostgreSQL that lets a transaction delete from the audit trail. See

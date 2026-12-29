@@ -17,6 +17,7 @@ from typing import Any
 
 from opencontractserver.constants.artifacts import _MIN_DATED
 from opencontractserver.corpuses.models import Artifact, Corpus
+from opencontractserver.shared.services.authorization import not_found
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -107,12 +108,15 @@ class ArtifactService(BaseService):
         """All artifacts of a corpus the caller can read (corpus-as-gate)."""
         # ``_artifact_to_type`` dereferences ``corpus`` and ``creator`` on every
         # row, so prefetch both to avoid 2N follow-up queries.
-        return list(
+        artifacts = list(
             cls.filter_visible(Artifact, user)
             .filter(corpus_id=corpus_id)
             .select_related("corpus", "creator")
             .order_by("-created")
         )
+        if not artifacts:
+            not_found(user, Corpus, corpus_id)
+        return artifacts
 
     # ------------------------------------------------------------------
     # Template eligibility (data-gated picker)

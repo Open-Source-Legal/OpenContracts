@@ -198,7 +198,9 @@ def get_message_content(message_id: int, user_id: int | None = None) -> dict[str
     msg = BaseService.get_or_none(ChatMessage, message_id, user)
     if msg is None:
         raise ValueError(f"Message with id={message_id} does not exist.")
-    thread = BaseService.get_or_none(Conversation, msg.conversation_id, user)
+    thread = BaseService.get_or_none(
+        Conversation, msg.conversation_id, user, attempt=False
+    )
 
     return {
         "id": msg.id,

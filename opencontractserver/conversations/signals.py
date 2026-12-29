@@ -7,7 +7,8 @@ lost the corpus or document when it is deleted. Records who moderates a corpus i
 audit trail.
 """
 
-from django.db.models.signals import post_delete, post_save, pre_delete
+from django.contrib.auth import get_user_model
+from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
 from opencontractserver.conversations.models import (
@@ -19,18 +20,31 @@ from opencontractserver.conversations.models import (
 from opencontractserver.shared.access_events import record_moderator
 
 
+@receiver(pre_save, sender=CorpusModerator)
+def remember_powers(instance, raw, **kwargs):
+    if not raw:
+        before = CorpusModerator._base_manager.filter(pk=instance.pk)
+        instance._powers_before = before.values_list("permissions", flat=True).first()
+
+
 @receiver(post_save, sender=CorpusModerator)
 def record_appointment(instance, raw, **kwargs):
-    if not raw:
+    if not raw and instance._powers_before != instance.permissions:
         record_moderator(instance)
 
 
 @receiver(post_delete, sender=CorpusModerator)
 def record_dismissal(instance, origin, **kwargs):
-    """``origin`` is what the deletion started from. If that is the person or the corpus,
-    nobody took the appointment away, and an entry could not point at them any more."""
+    """``origin`` is what the deletion started from: a row or a queryset. If that is the
+    person or the corpus, nobody took the appointment away, and an entry could not point at
+    them any more. If it is whoever made the appointment, the person loses it."""
     model = getattr(origin, "model", type(origin))
-    if model is CorpusModerator:
+    if model is get_user_model():
+        accounts = [origin] if isinstance(origin, model) else origin
+        dismissed = instance.user_id not in {each.pk for each in accounts}
+    else:
+        dismissed = model is CorpusModerator
+    if dismissed:
         record_moderator(instance, removed=True)
 
 

@@ -561,16 +561,18 @@ async def _answer(function: Callable[..., Any], /, *args: Any, **kwargs: Any) ->
     request. They start anew with the next call, also of the same session.
     """
     with answering(SimpleNamespace()), coming_by("mcp", _name_of(function)):
-        return await sync_to_async(function)(*args, **kwargs)
+        async with refusals.stored_in_the_background():
+            return await sync_to_async(function)(*args, **kwargs)
 
 
 async def _call_tool(name: str, handler: Callable[..., Any], **arguments: Any) -> Any:
     """``_answer`` for a tool. What one that writes does not find is a refused write."""
-    with refusals.writing() if name in WRITE_TOOLS else nullcontext() as write:
-        result = await _answer(handler, **arguments)
-        if write is not None:
-            write.is_refused = False
-        return result
+    async with refusals.stored_in_the_background():
+        with refusals.writing() if name in WRITE_TOOLS else nullcontext() as write:
+            result = await _answer(handler, **arguments)
+            if write is not None:
+                write.is_refused = False
+            return result
 
 
 async def read_resource_handler(uri: str) -> str:
@@ -2356,9 +2358,14 @@ def create_mcp_asgi_app() -> ASGIApp:
 
             _user_token = _mcp_user.set(user_for_request)
             try:
-                way_in = coming_by("mcp", scope.get("path", ""))
-                with acting_as(user_for_request), way_in:
-                    async with refusals.stored_afterwards():
+                path = scope.get("path", "")
+                # Over SSE a call outlives its request, and its session lasts for hours.
+                # There each call stores its own (``_answer``).
+                over_sse = path == "/sse" or path.startswith("/sse/")
+                with acting_as(user_for_request), coming_by("mcp", path):
+                    async with (
+                        nullcontext() if over_sse else refusals.stored_afterwards()
+                    ):
                         await _handle_mcp_request(scope, receive, send)
             finally:
                 _mcp_user.reset(_user_token)

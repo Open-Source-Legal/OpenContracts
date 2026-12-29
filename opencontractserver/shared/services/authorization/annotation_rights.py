@@ -16,7 +16,7 @@ from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
 from opencontractserver.shared.request_memo import deciding, request_memo
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import ethical_walls
+from . import ethical_walls, not_found
 from .actions import INHERITED, allows
 from .corpuses import active_paths, covered_paths
 from .roles import site_admin
@@ -88,6 +88,14 @@ def parents_for_request(rows, field):
         cache.update(dict.fromkeys(missing))
         cache.update({parent.pk: parent for parent in parents.filter(pk__in=missing)})
     return [cache[pk] for pk in wanted]
+
+
+def view_refused(user, document_id, corpus_id=None):
+    """For a view of a document, in a corpus or by itself, that asked ``parent_rights``
+    and got no READ. The audit trail finds out which of the two they cannot read."""
+    not_found(user, Document, document_id)
+    if corpus_id is not None:
+        not_found(user, Corpus, corpus_id)
 
 
 @deciding()

@@ -183,6 +183,32 @@ def walled_rows(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
     return without_tree_walk(model._base_manager.filter(closed))
 
 
+# What has no rights of its own and answers for its corpus and document, with the lookups
+# from the row to them. The rules of these models ask about the walls around both.
+_PARTS_OF_A_MATTER: dict[str, dict[type[Model], list[str]]] = {
+    "annotations.Annotation": {Corpus: ["corpus"], Document: ["document"]},
+    "annotations.Relationship": {Corpus: ["corpus"], Document: ["document"]},
+    "annotations.CorpusReference": {Corpus: ["corpus"]},
+    "corpuses.CorpusFolder": {Corpus: ["corpus"]},
+    "documents.DocumentRelationship": {
+        Corpus: ["corpus"],
+        Document: ["source_document", "target_document"],
+    },
+}
+
+
+def rows_behind_walls(model: type[Model], user: Any, action: P = P.READ) -> QuerySet:
+    """``walled_rows``, and the parts of a matter that is behind one. For the audit
+    trail, which gives the reason. It decides nothing."""
+    closed = Q(pk__in=walled_rows(model, user, action).values("pk"))
+    parts = _PARTS_OF_A_MATTER.get(model._meta.label, {})
+    for parent, lookups in parts.items():
+        if applies(user, parent, action):
+            for lookup in lookups:
+                closed |= _among(_closed(user, parent, action), lookup)
+    return without_tree_walk(model._base_manager.filter(closed))
+
+
 def scope_fence(
     user: Any,
     action: P = P.READ,

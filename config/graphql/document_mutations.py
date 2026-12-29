@@ -56,6 +56,7 @@ from config.graphql.ratelimits import (
 )
 from config.graphql.serializers import DocumentSerializer
 from config.telemetry import record_event
+from opencontractserver.analyzer.models import Analysis
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.document_imports.services import (
     check_usage_cap,

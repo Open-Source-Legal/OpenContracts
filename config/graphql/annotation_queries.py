@@ -85,8 +85,13 @@ from opencontractserver.constants.annotations import (
     MANUAL_ANNOTATION_SENTINEL,
 )
 from opencontractserver.constants.stats import GOVERNANCE_GRAPH_MAX_NODES
+from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.enrichment import constants as enrichment_constants
+from opencontractserver.shared.services.authorization import not_found
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    view_refused,
+)
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.ids import from_global_id, to_global_id
 
@@ -981,6 +986,7 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
     # Now build query to stuff they want to see (filter to annotations in this corpus or with NO corpus FK, which
     # travel with document.
     q_objects = Q(corpus_id=corpus_django_pk) | Q(corpus_id__isnull=True)
+    not_found(info.context.user, Corpus, corpus_django_pk)  # If it is hidden.
 
     # If for_analysis_ids is passed in, only show annotations from those analyses, otherwise only show human
     # annotations.
@@ -996,6 +1002,7 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
     if document_id is not None:
         doc_pk = from_global_id(document_id)[1]
         q_objects.add(Q(document_id=doc_pk), Q.AND)
+        not_found(info.context.user, Document, doc_pk)
 
     final_queryset = queryset.filter(q_objects).order_by(
         "created", "page"
@@ -1061,6 +1068,7 @@ def _resolve_Query_page_annotations(root, info, document_id, corpus_id=None, **k
         info.context.user, corpus_id=corpus_pk, document_id=doc_django_pk, history=True
     ).first()
     if document is None:
+        view_refused(info.context.user, doc_django_pk, corpus_pk)
         return None
 
     # Get the base queryset using visible_to_user

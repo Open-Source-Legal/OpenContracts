@@ -145,14 +145,23 @@ class AuthHandshakeMixin:
             # Only this server-originated channel event may reuse a check.
             # Client frames (malformed ones included) and other broadcasts
             # always revalidate fully.
-            if not is_auth_frame(message) and not await self.ensure_authorized(
-                allow_recent=message["type"] == "agent_stream_token"
-            ):
+            if not is_auth_frame(message) and not await self._may_go_on(message):
                 return
         way_in = coming_by("socket", type(self).__name__)
         with acting_as(self.current_user), way_in:
             async with stored_afterwards():
                 await super().dispatch(message)  # type: ignore[misc]
+
+    async def _may_go_on(self, message: dict[str, Any]) -> bool:
+        """``ensure_authorized``. The audit trail names the person only if they sent
+        something. A broadcast reaches them without their doing."""
+        sent = message["type"] == "websocket.receive"
+        way_in = coming_by("socket", type(self).__name__)
+        with acting_as(self.current_user if sent else None), way_in:
+            async with stored_afterwards():
+                return await self.ensure_authorized(
+                    allow_recent=message["type"] == "agent_stream_token"
+                )
 
     async def ensure_authorized(self, *, allow_recent: bool = False) -> bool:
         """Fail closed on expiry, deactivation, or resource revocation."""
@@ -189,7 +198,8 @@ class AuthHandshakeMixin:
     def _start_authorization_watchdog(self) -> None:
         if self._authorization_task is not None:
             self._authorization_task.cancel()
-        self._authorization_task = asyncio.create_task(self._watch_authorization())
+        with acting_as(None):  # The task keeps this. The person asks for nothing in it.
+            self._authorization_task = asyncio.create_task(self._watch_authorization())
 
     async def _watch_authorization(self) -> None:
         """Expire idle/streaming sockets without relying on client cooperation."""

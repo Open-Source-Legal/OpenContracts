@@ -59,6 +59,7 @@ from opencontractserver.conversations.models import (
 )
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization import not_found
 from opencontractserver.shared.services.authorization.discussions import (
     moderation_history,
 )
@@ -419,6 +420,7 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
     # Apply conversation filter if provided
     conversation_pk = from_global_id(conversation_id)[1]
     queryset = queryset.filter(conversation_id=conversation_pk)
+    not_found(info.context.user, Conversation, conversation_pk)  # If it is hidden.
 
     # Apply ordering
     messages = ordered(
