@@ -343,7 +343,7 @@ can reference. On import, existing sets with the same hash are reused (deduplica
 | `title` | string | yes | Conversation title |
 | `description` | string | no | Conversation description |
 | `conversation_type` | string | yes | `"chat"` or `"thread"` |
-| `is_public` | bool | yes | Public visibility |
+| `is_public` | bool | yes | Public visibility. An import keeps it only if the importer may publish the corpus, because a public conversation can be read without access to the corpus |
 | `is_locked` | bool | no | Lock flag |
 | `is_pinned` | bool | no | Pin flag |
 | `creator_email` | string | yes | Email of creator |

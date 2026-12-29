@@ -129,7 +129,8 @@ def readable(model, user):
 
 
 def readable_but_for_walls(model, user):
-    """For what outlives a deleted row. The walls around that row are handed down."""
+    """For the pipeline, which walls do not stop, and for what outlives a deleted row:
+    the walls around that row are handed down."""
     return _own_rights(model, user, P.READ)
 
 

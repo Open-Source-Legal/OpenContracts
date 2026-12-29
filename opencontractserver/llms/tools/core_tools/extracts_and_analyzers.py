@@ -60,6 +60,7 @@ from opencontractserver.constants.tools import (
     EXTRACT_STATUS_RUNNING,
 )
 from opencontractserver.corpuses.models import Corpus, CorpusAction
+from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
@@ -81,6 +82,7 @@ def _clamp_limit(limit: int | None, default: int) -> int:
 
 
 def _resolve_target_document_ids(
+    user: Any,
     corpus: Corpus,
     *,
     requested_ids: list[int] | None,
@@ -103,10 +105,8 @@ def _resolve_target_document_ids(
       from a Python set.
     """
 
-    # The agent has already passed corpus-level visibility/UPDATE checks
-    # in the caller, so corpus-internal active-document filtering here
-    # is the only scope still owed.
-    corpus_doc_qs = corpus.get_documents()
+    # The caller has checked the corpus. A wall around one of its documents still counts.
+    corpus_doc_qs = CorpusDocumentService.get_corpus_documents(user, corpus)
 
     if requested_ids:
         normalized = {int(d) for d in requested_ids}
@@ -394,6 +394,7 @@ def start_extract(
     )
 
     target_ids = _resolve_target_document_ids(
+        user,
         corpus,
         requested_ids=document_ids,
         agent_document_id=document_id,
@@ -637,6 +638,7 @@ def start_analysis(
     )
 
     target_ids = _resolve_target_document_ids(
+        user,
         corpus,
         requested_ids=document_ids,
         agent_document_id=document_id,

@@ -687,6 +687,7 @@ def package_action_trail(
     from opencontractserver.analyzer.models import Analyzer
     from opencontractserver.conversations.models import ChatMessage, Conversation
     from opencontractserver.corpuses.models import CorpusAction, CorpusActionExecution
+    from opencontractserver.corpuses.services import CorpusActionService
     from opencontractserver.documents.models import Document
     from opencontractserver.extracts.models import Fieldset
 
@@ -758,7 +759,11 @@ def package_action_trail(
         if execution_limit:
             qs = qs[:execution_limit]
 
-        for exec_record in qs:
+        exec_records = list(qs)
+        affected_objects = CorpusActionService.readable_affected_objects(
+            user, exec_records
+        )
+        for exec_record in exec_records:
             executions.append(
                 {
                     "id": str(exec_record.id),
@@ -783,7 +788,7 @@ def package_action_trail(
                         else None
                     ),
                     "duration_seconds": exec_record.duration_seconds,
-                    "affected_objects": exec_record.affected_objects or [],
+                    "affected_objects": affected_objects[exec_record.pk],
                     "error_message": exec_record.error_message or "",
                     "execution_metadata": exec_record.execution_metadata or {},
                 }
