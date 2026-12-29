@@ -280,8 +280,7 @@ class CorpusAuthorizationInvariantsTestCase(TestCase):
         """A user who can READ only via a group-level guardian grant is in
         ``visible_to_user`` AND passes ``user_can(READ)``.
 
-        ``user_can`` resolves group permissions (``include_group_permissions``
-        defaults to True) and ``visible_to_user`` folds group grants into its
+        ``user_can`` resolves group permissions and ``visible_to_user`` folds group grants into its
         ``Q(...)`` predicate; this pins that the two surfaces agree for a
         group-shared user — the one fixture slot the per-model matrices don't
         otherwise exercise. Group membership flows through the shared
@@ -835,8 +834,7 @@ class DocumentAuthorizationInvariantsTestCase(_UserCanInvariantsMixin, TestCase)
         """Filter/check equivalence for a group-granted READ on ``Document``.
 
         ``DocumentManager.user_can`` honours group object-permissions
-        (``can_access`` resolves perms with
-        ``include_group_permissions=True``). Issue #1714 closed the gap where
+        (``can_access`` asks for both). Issue #1714 closed the gap where
         ``DocumentQuerySet.visible_to_user`` consulted only the *user*
         object-permission table — it now also joins
         ``documentgroupobjectpermission``. A user whose only READ grant is via

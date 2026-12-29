@@ -162,12 +162,10 @@ def _mutate_CreateAgentConfigurationMutation(
                         message="Corpus not found",
                         agent=None,
                     )
-                corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-                if corpus is None or BaseService.require_permission(
-                    corpus,
-                    user,
-                    PermissionTypes.CRUD,
-                ):
+                corpus = BaseService.get_or_none(
+                    Corpus, corpus_pk, user, PermissionTypes.CRUD
+                )
+                if corpus is None:
                     return CreateAgentConfigurationMutation(
                         ok=False,
                         message="Corpus not found",

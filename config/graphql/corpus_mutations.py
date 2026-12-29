@@ -1224,10 +1224,8 @@ def _mutate_CreateCorpusAction(
         # Get corpus with visibility filter to prevent IDOR. ``None``
         # short-circuits to the same unified message as a no-CRUD result
         # so missing / hidden / no-permission look identical to the caller.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.CRUD
-        ):
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
+        if corpus is None:
             return payload_cls(
                 ok=False,
                 message=no_permission_msg,
@@ -1886,10 +1884,10 @@ def m_delete_corpus_action(
 ) -> DeleteCorpusAction | None:
     require_authenticated(info)
     user = info.context.user
-    action = BaseService.get_or_none(CorpusAction, from_global_id(id)[1], user)
-    if action is None or BaseService.require_permission(
-        action, user, PermissionTypes.DELETE
-    ):
+    action = BaseService.get_or_none(
+        CorpusAction, from_global_id(id)[1], user, PermissionTypes.DELETE
+    )
+    if action is None:
         return DeleteCorpusAction(ok=False, message="Corpus action not found.")
     kwargs = strip_unset({"id": id})
     return drf_deletion(
@@ -2111,10 +2109,8 @@ def _mutate_AddTemplateToCorpus(
 
         # Get corpus with visibility filter to prevent IDOR. ``None``
         # collapses missing / hidden / no-CRUD into the same response.
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.CRUD
-        ):
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
+        if corpus is None:
             return payload_cls(
                 ok=False,
                 message=no_permission_msg,
@@ -2247,10 +2243,8 @@ def _mutate_ToggleCorpusMemory(payload_cls, root, info, corpus_id, enabled):
         except Exception:
             return payload_cls(ok=False, message=not_found_msg, corpus=None)
 
-        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
-        if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.CRUD
-        ):
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user, PermissionTypes.CRUD)
+        if corpus is None:
             return payload_cls(ok=False, message=not_found_msg, corpus=None)
 
         corpus.memory_enabled = enabled

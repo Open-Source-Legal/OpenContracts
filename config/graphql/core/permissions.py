@@ -22,10 +22,12 @@ from opencontractserver.shared.services.authorization.actions import (
     INHERITED,
     VERBS,
 )
-from opencontractserver.shared.services.authorization.annotations import row_rights
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    row_rights,
+)
 from opencontractserver.shared.services.authorization.policies import (
-    published,
     load_for_flags,
+    published,
     takes_grants,
 )
 from opencontractserver.shared.services.authorization.roles import (

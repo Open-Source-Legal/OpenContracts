@@ -7,7 +7,6 @@ Ethical walls, when enforced, override every rule in this module.
 
 from __future__ import annotations
 
-import logging
 from typing import TYPE_CHECKING
 
 from django.db.models import Exists, OuterRef, Q
@@ -29,9 +28,6 @@ if TYPE_CHECKING:
     from django.db.models import Model
 
     from opencontractserver.users.models import User as UserModel
-
-
-logger = logging.getLogger(__name__)
 
 
 def grant_ids(model, user, *, groups=False, action=P.READ):
@@ -99,7 +95,7 @@ def _without_grants(user, action):
     )
 
 
-def authorized(model, user, action, *, include_groups=True):
+def authorized(model, user, action):
     """Match creator or explicit grants for one action. Only READ can be public.
 
     Nobody changes what they cannot read, so any other action takes READ as well.
@@ -109,19 +105,18 @@ def authorized(model, user, action, *, include_groups=True):
     """
     if is_deactivated(user):
         return Q(pk__in=[])
-    allowed = _own_rights(model, user, action, include_groups)
+    allowed = _own_rights(model, user, action)
     if action != P.READ:
-        allowed &= _own_rights(model, user, P.READ, include_groups)
+        allowed &= _own_rights(model, user, P.READ)
     return allowed & ethical_walls.fence(model, user, action)
 
 
-def _own_rights(model, user, action, include_groups):
+def _own_rights(model, user, action):
     """What ``authorized`` says about one action, before walls."""
     allowed = _without_grants(user, action)
     if user is not None and not user.is_anonymous:
         allowed |= Q(pk__in=grant_ids(model, user, action=action))
-        if include_groups:
-            allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
+        allowed |= Q(pk__in=grant_ids(model, user, groups=True, action=action))
     if action == P.READ:
         shown = shown_by_public_corpus(model, user)
         if shown is not None:
@@ -129,40 +124,28 @@ def _own_rights(model, user, action, include_groups):
     return allowed
 
 
-def readable_tree(model, user):
-    """Only the legacy tree directory tolerates unexpected grant lookup failures."""
-    try:
-        return readable(model, user)
-    except Exception:
-        logger.exception("Could not resolve tree grants for %s", model._meta.label)
-        return _without_grants(user, P.READ) & ethical_walls.fence(model, user)
-
-
-def readable(model, user, *, include_groups=True):
-    return authorized(model, user, P.READ, include_groups=include_groups)
+def readable(model, user):
+    return authorized(model, user, P.READ)
 
 
 def readable_but_for_walls(model, user):
     """For what outlives a deleted row. The walls around that row are handed down."""
-    return _own_rights(model, user, P.READ, True)
+    return _own_rights(model, user, P.READ)
 
 
-def authorized_rows(model, user, action, *, include_groups=True):
+def authorized_rows(model, user, action):
     """Rows of ``model`` that allow ``action``, in no order. Usually a subquery."""
-    allowed = authorized(model, user, action, include_groups=include_groups)
-    return without_tree_walk(model.objects.filter(allowed))
+    return without_tree_walk(model.objects.filter(authorized(model, user, action)))
 
 
-def readable_rows(model, user, *, include_groups=True):
-    return authorized_rows(model, user, P.READ, include_groups=include_groups)
+def readable_rows(model, user):
+    return authorized_rows(model, user, P.READ)
 
 
 def can_access(
     user_val: int | str | UserModel | AnonymousUser | None,
     instance: Model,
     permission: P,
-    *,
-    include_group_permissions: bool = True,
 ) -> bool:
     """Evaluate a loaded object without losing the query-free creator and public paths."""
     user = resolve_user_for_user_can(user_val)
@@ -186,7 +169,7 @@ def can_access(
     if not signed_in:
         return False
 
-    names = get_users_permissions_for_obj(user, instance, include_group_permissions)
+    names = get_users_permissions_for_obj(user, instance)
     granted = from_codenames(names, instance._meta.model_name)
     readable = public or P.READ in granted
     if permission == P.READ or not allows(granted | {P.READ}, permission):
@@ -194,7 +177,7 @@ def can_access(
     return readable or is_shown_by_public_corpus(user, instance)
 
 
-def get_users_permissions_for_obj(user, instance, include_group_permissions=True):
+def get_users_permissions_for_obj(user, instance):
     """The permission codenames ``user`` has on ``instance``, READ included when the
     row is public. Superusers get no more than anyone else.
 
@@ -203,10 +186,7 @@ def get_users_permissions_for_obj(user, instance, include_group_permissions=True
     name = instance._meta.model_name
     public = {f"read_{name}"} if getattr(instance, "is_public", False) else set()
     if grant_table(type(instance)) is not None:
-        granted = granted_codenames(
-            user, instance, include_groups=include_group_permissions
-        )
-        return public | granted
+        return public | granted_codenames(user, instance)
     # A model without grant tables, such as AnnotationLabel: its creator may do all.
     # A visitor has no id, and some models have no creator.
     if user.id is not None and getattr(instance, "creator_id", None) == user.id:

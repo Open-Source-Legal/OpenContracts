@@ -18,18 +18,23 @@ from opencontractserver.constants.annotations import (
 )
 from opencontractserver.shared.QuerySets import is_live
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.annotations import (
+from opencontractserver.shared.services.authorization.annotation_rights import (
     corpus_for_request,
     document_for_request,
     parent_rights,
     project_rights,
 )
+from opencontractserver.shared.services.authorization.annotations import (
+    corpus_rows,
+    document_rows,
+    on_documents,
+    rows_in_corpus,
+)
+from opencontractserver.shared.services.authorization.corpuses import reachable_paths
 from opencontractserver.shared.services.authorization.sources import (
     extract_annotation_ids,
 )
-
-# ``source_visibility`` imports stay inside methods below: importing that module
-# at file load time creates Django app-loading cycles through models/managers.
+from opencontractserver.shared.services.authorization.standard import readable
 
 
 class AnnotationService(BaseService):
@@ -114,10 +119,6 @@ class AnnotationService(BaseService):
         if document is None:
             return Annotation.objects.none()
 
-        from opencontractserver.shared.services.authorization.annotations import (
-            document_rows,
-        )
-
         qs = document_rows(
             Annotation,
             document,
@@ -188,15 +189,9 @@ class AnnotationService(BaseService):
         # A cell's source links do not grant access to other documents or corpora.
         from opencontractserver.documents.models import Document
 
-        same_document = Q(document_id=document_id) | Q(
-            document__isnull=True,
-            structural=True,
-            structural_set_id__in=Document.objects.filter(pk=document_id).values(
-                "structural_annotation_set_id"
-            ),
-        )
         annotations = cls.filter_visible(Annotation, user).filter(
-            same_document, id__in=source_annotation_ids
+            on_documents(Document.objects.filter(pk=document_id)),
+            id__in=source_annotation_ids,
         )
         if extract.corpus_id is not None:
             annotations = annotations.filter(
@@ -253,11 +248,6 @@ class AnnotationService(BaseService):
         resolver in ``config/graphql/corpus_queries.py`` and the privacy
         regression tests.)
 
-        ``distinct=True`` on the count is required: structural annotations are
-        joined via the ``structural_set__documents`` reverse FK, which fans a
-        single annotation out to one row per referencing visible document and
-        would otherwise inflate that label's count.
-
         Args:
             corpus: The (already permission-checked) Corpus instance.
             visible_doc_ids: Queryset of visible document ids in the corpus.
@@ -270,25 +260,17 @@ class AnnotationService(BaseService):
             "count"}`` dicts ordered by descending count.
         """
         from opencontractserver.annotations.models import Annotation
-        from opencontractserver.shared.services.authorization.corpuses import shown_in
-        from opencontractserver.utils.source_visibility import (
-            apply_source_privacy_gate,
-        )
+        from opencontractserver.documents.models import Document
 
-        qs = Annotation.objects.filter(
-            shown_in(corpus.pk),
-            Q(document_id__in=visible_doc_ids)
-            | Q(structural_set__documents__in=visible_doc_ids, structural=True),
-        ).exclude(annotation_label__isnull=True)
-        # Privacy gate (2026-06 audit): exclude analysis-/extract-private
-        # rows the user cannot see so their label names/counts don't leak
-        # into the aggregate. Structural rows bypass privacy as everywhere.
-        qs = apply_source_privacy_gate(qs, user)
+        documents = Document.objects.filter(pk__in=visible_doc_ids)
+        qs = rows_in_corpus(Annotation, user, corpus.pk, documents).exclude(
+            annotation_label__isnull=True
+        )
         if exclude_label_prefix:
             qs = qs.exclude(annotation_label__text__startswith=exclude_label_prefix)
         return list(
             qs.values("annotation_label__text", "annotation_label__color")
-            .annotate(count=Count("id", distinct=True))
+            .annotate(count=Count("id"))
             .order_by("-count")[:top_n]
         )
 
@@ -325,9 +307,6 @@ class AnnotationService(BaseService):
             QuerySet of annotations with permission filtering applied
         """
         from opencontractserver.annotations.models import Annotation
-        from opencontractserver.shared.services.authorization.annotations import (
-            corpus_rows,
-        )
 
         qs = corpus_rows(Annotation, user, corpus_id)
 
@@ -401,10 +380,6 @@ class AnnotationService(BaseService):
         """
         from opencontractserver.documents.models import Document
         from opencontractserver.shared.Managers import _apply_document_prefetches
-        from opencontractserver.shared.services.authorization.corpuses import (
-            reachable_paths,
-        )
-        from opencontractserver.shared.services.authorization.standard import readable
 
         viewed_corpus: Value | Subquery
         if corpus_id is not None:
@@ -570,10 +545,6 @@ class AnnotationService(BaseService):
 
         Only corpuses that ``user`` may read. Links lead through them.
         """
-        from opencontractserver.shared.services.authorization.corpuses import (
-            reachable_paths,
-        )
-
         documents = {
             row.pk: row.document_id
             for row in rows

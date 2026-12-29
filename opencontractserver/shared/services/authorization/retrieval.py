@@ -25,7 +25,8 @@ from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.request_memo import deciding
 
 from . import ethical_walls
-from .corpuses import covered_paths, documents_in_corpus, shown_in
+from .annotations import on_documents, rows_in_corpus
+from .corpuses import covered_paths, documents_in_corpus
 from .sources import source_visible
 from .standard import readable, readable_rows
 
@@ -66,19 +67,8 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
     documents = source_documents(
         user, corpus_id=corpus_id, document_id=document_id, history=history
     )
-    # Parser output is stored once per file and shared by every copy of it,
-    # so it has no document of its own and is reached through a copy.
-    on_document = Q(document__in=documents) | Q(
-        document__isnull=True,
-        structural=True,
-        structural_set_id__in=documents.filter(
-            structural_annotation_set__isnull=False
-        ).values("structural_annotation_set_id"),
-    )
     if corpus_id is not None:
-        return model.objects.filter(
-            on_document, shown_in(corpus_id), source_visible(user)
-        )
+        return rows_in_corpus(model, user, corpus_id, documents)
 
     # A row that belongs to a corpus is covered by that corpus, so its
     # document needs no grant of its own. ``_in_own_corpus`` checks the corpus.
@@ -86,7 +76,7 @@ def retrievable(model, user, *, corpus_id=None, document_id=None, history=False)
     if document_id is not None:
         covered &= Q(document_id=document_id)
     rows = model.objects.filter(
-        on_document | covered,
+        on_documents(documents) | covered,
         Q(corpus__isnull=True) | _in_own_corpus(user, documents, history),
         source_visible(user),
     )

@@ -1,113 +1,37 @@
-"""Rights inherited by annotations, relationships and document metadata."""
+"""Which annotations and relationships somebody sees, and where they may add some.
 
-from typing import NamedTuple
+**READ is READ on the corpus, for what is on a document that is current there, or READ on
+the document itself.** Results of a private analysis or extract also need that
+(``sources.source_visible``). The rule is written here once for each way to ask:
 
-from django.db import transaction
-from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Value, When
+* ``corpus_rows``: everything in one corpus. ``rows_in_corpus`` is the same for a choice of
+  its documents. Search starts there too (``retrieval.py``);
+* ``document_rows``: one document, that the caller has checked;
+* ``browse``: every corpus at once, one row at a time.
 
-from opencontractserver.annotations.models import (
-    Annotation,
-    AnnotationLabel,
-    LabelSet,
-    Note,
-    Relationship,
-)
+``annotation_rights.py`` answers for a row in hand, and ``notes.py`` for notes.
+"""
+
+from django.db.models import Exists, OuterRef, Q
+
+from opencontractserver.annotations.models import Annotation
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.documents.models import (
-    Document,
-    DocumentPath,
-    DocumentRelationship,
-)
-from opencontractserver.shared.db_utils import without_tree_walk
-from opencontractserver.shared.grant_cache import GrantSnapshot, grant_revision
+from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.QuerySets import is_live
-from opencontractserver.shared.request_memo import deciding, request_memo
-from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import AnnotationFilterMode
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import ethical_walls, log_attempt
-from .actions import INHERITED, allows
 from .corpuses import (
     active_paths,
     covered_by_row_corpus,
-    covered_paths,
     documents_in_corpus,
     reachable_paths,
     shown_in,
     without_deleted_documents,
 )
-from .labels import label_sets, supplied_by_label_set
-from .roles import is_creator, site_admin
 from .sources import analysis_details, source_visible, visible_analyses_for
-from .standard import authorized_rows, readable, readable_rows
-
-# Lookups from an annotation, relationship or note to what it belongs to.
-PARENTS = {"corpus": "corpus", "document": "document"}
-
-
-class Rights(NamedTuple):
-    read: bool = False
-    create: bool = False
-    update: bool = False
-    delete: bool = False
-    comment: bool = False
-
-    def permits(self, action):
-        granted = {
-            p
-            for p, enabled in zip(
-                (P.READ, P.CREATE, P.UPDATE, P.DELETE, P.COMMENT), self
-            )
-            if enabled
-        }
-        return allows(granted, action, all_actions=INHERITED)
-
-
-def _by_id(model):
-    return request_memo(f"{model.__name__} by id")
-
-
-def _fetch(rows, pk):
-    cache = _by_id(rows.model)
-    if pk not in cache:
-        try:
-            cache[pk] = rows.get(pk=pk)
-        except (rows.model.DoesNotExist, ValueError, TypeError, OverflowError):
-            cache[pk] = None
-    return cache[pk]
-
-
-def _documents():
-    return Document.objects.select_related("structural_annotation_set")
-
-
-def _corpuses():
-    return without_tree_walk(Corpus.objects.all())
-
-
-def document_for_request(document_id):
-    return _fetch(_documents(), document_id)
-
-
-def corpus_for_request(corpus_id):
-    return _fetch(_corpuses(), corpus_id)
-
-
-def parents_for_request(rows, field):
-    """What the two functions above find for all ``rows``, in one query.
-
-    ``field`` is "document" or "corpus". A parent that a row carries is not used: it
-    may have been loaded before the last change.
-    """
-    parents = {"document": _documents, "corpus": _corpuses}[field]()
-    cache = _by_id(parents.model)
-    wanted = {getattr(row, f"{field}_id") for row in rows} - {None}
-    missing = wanted - cache.keys()
-    if missing:
-        cache.update(dict.fromkeys(missing))
-        cache.update({parent.pk: parent for parent in parents.filter(pk__in=missing)})
-    return [cache[pk] for pk in wanted]
+from .standard import authorized_rows, readable_rows
 
 
 def creation_paths(user, corpus_pk):
@@ -120,59 +44,11 @@ def creation_paths(user, corpus_pk):
     )
 
 
-def can_use_label(user, corpus, label_pk):
-    """Allow a readable label or one supplied by the authorized corpus."""
-    allowed = readable(AnnotationLabel, user)
-    if corpus is not None and corpus.label_set_id is not None:
-        allowed |= supplied_by_label_set(user, corpus.label_set_id)
-    try:
-        return AnnotationLabel.objects.filter(allowed, pk=label_pk).exists()
-    except (TypeError, ValueError, OverflowError):
-        return False
-
-
-def _copies_outside(allowed: Q):
+def copies_outside(allowed: Q):
     """Of a row that all copies of a document share: the copies not in ``allowed``."""
     return Document.objects.filter(
         structural_annotation_set_id=OuterRef("structural_set_id")
     ).exclude(allowed)
-
-
-def label_reaches_beyond(user, label, action):
-    """Whether ``action`` on a label also acts on something the user may not touch.
-
-    That is a label set they cannot update, or a row that carries the label. A
-    new name or color takes UPDATE on the row's corpus. Parser output shows in
-    every copy of its document, so there it takes UPDATE on each copy, or on the
-    corpus that copy is in. Deleting a label deletes the row, so it takes the
-    same rights as deleting that row.
-    """
-    editable = LabelSet.objects.filter(label_sets(user, P.UPDATE))
-    if label.included_in_labelsets.exclude(pk__in=editable.values("pk")).exists():
-        return True
-    documents = authorized_rows(Document, user, action)
-    corpuses = authorized_rows(Corpus, user, action)
-    in_corpus = Q(corpus__in=corpuses.without_tree_fields())
-    in_scope = in_corpus | Q(corpus__isnull=True)
-    own = in_scope & Q(structural=False, document__in=documents)
-    own &= source_visible(user, action)
-    own_links = in_scope & Q(source_document__in=documents)
-    own_links &= Q(target_document__in=documents)
-    if action == P.UPDATE:
-        paths = DocumentPath.objects.filter(
-            document_id=OuterRef("pk"), corpus__in=corpuses.without_tree_fields()
-        )
-        foreign_copies = _copies_outside(Q(pk__in=documents) | Q(Exists(paths)))
-        own |= in_corpus | (Q(structural_set__isnull=False) & ~Exists(foreign_copies))
-        own_links |= in_corpus
-    return any(
-        model.objects.filter(**{field: label}).exclude(allowed).exists()
-        for model, field, allowed in (
-            (Annotation, "annotation_label", own),
-            (Relationship, "relationship_label", own),
-            (DocumentRelationship, "annotation_label", own_links),
-        )
-    )
 
 
 def _about(document) -> Q:
@@ -224,242 +100,6 @@ def creation_parents(
     return path.document, path.corpus
 
 
-@deciding()
-def parent_rights(
-    user,
-    document_id,
-    corpus_id=None,
-    *,
-    include_group_permissions=True,
-    filed=None,
-):
-    """Membership can supply READ only. It never satisfies a write prerequisite.
-
-    ``filed`` tells whether the corpus holds the document now, if the caller knows.
-    """
-    if user is None:
-        return Rights()
-    document = document_for_request(document_id)
-    if document is None:
-        return Rights()
-    corpus = None
-    if corpus_id is not None:
-        corpus = corpus_for_request(corpus_id)
-        if corpus is None:
-            return Rights()
-
-    def can(obj, action):
-        return obj.user_can(
-            user,
-            action,
-            include_group_permissions=include_group_permissions,
-        )
-
-    # A path is live authority. Never cache the result of a membership test.
-    if not can(document, P.READ):
-        if corpus is None or not can(corpus, P.READ):
-            return Rights()
-        if filed is None:
-            paths = covered_paths(user, corpus.pk).filter(document_id=document.pk)
-            return Rights(read=paths.exists())
-        walled = ethical_walls.walled(user, document, P.READ)
-        return Rights(read=filed and not walled)
-    if user.is_anonymous:
-        return Rights(read=corpus is None or corpus.is_public)
-
-    def both(action):
-        return can(document, action) and (corpus is None or can(corpus, action))
-
-    def compute():
-        read = corpus is None or can(corpus, P.READ)
-        comment = read if corpus and corpus.allow_comments else both(P.COMMENT)
-        return Rights(read, both(P.CREATE), both(P.UPDATE), both(P.DELETE), comment)
-
-    if not include_group_permissions:
-        return compute()
-    key = (user.pk, document_id, corpus_id)
-    cache = request_memo("annotation rights")
-    connection = transaction.get_connection(document._state.db)
-    if key in cache:
-        snapshots, rights = cache[key]
-        if all(snapshot.valid(connection) for snapshot in snapshots):
-            return rights
-    snapshots = [
-        GrantSnapshot(connection, grant_revision(obj, user.pk), user_id=user.pk)
-        for obj in (document, corpus)
-        if obj is not None
-    ]
-    rights = compute()
-    cache[key] = snapshots, rights
-    return rights
-
-
-def project_rights(user, read, create, update, delete, comment, *, live=True):
-    """Legacy GraphQL flags on document-scoped annotation and relationship rows.
-
-    They say what ``policies.can`` does, except CREATE, which is about the document
-    and not about the row. A document that is no longer ``live`` in the corpus shows
-    its past, which nobody changes.
-    """
-
-    def write_flag(action, parents_allow):
-        if not live:
-            return Value(False)
-        # The same row can be readable but locked by its analysis or extract.
-        # Compute the flags with subqueries, without issuing a check per row.
-        allowed = source_visible(user, action) if parents_allow else Value(False)
-        return Case(
-            When(repairable(user, action), then=Value(True)),
-            When(structural=True, then=Value(False)),
-            default=allowed,
-            output_field=BooleanField(),
-        )
-
-    return dict(
-        _can_read=Value(read),
-        _can_create=Value(create and live),
-        _can_update=write_flag(P.UPDATE, update),
-        _can_delete=write_flag(P.DELETE, delete),
-        _can_comment=write_flag(P.COMMENT, comment),
-    )
-
-
-def row_rights(row, user):
-    """Effective grants for authorized rows returned without a queryset projection.
-
-    This includes mutation payloads. Walls grants on an annotation do not
-    confer write permission on its parents.
-    """
-    if row.document_id is None and not row.structural:
-        return Rights()
-    shows_now = _shows_now(row)
-    parents = (
-        Rights()
-        if row.document_id is None
-        else parent_rights(user, row.document_id, row.corpus_id, filed=shows_now)
-    )
-    if row.document_id is None or (row.structural and row.corpus_id is None):
-        # Whoever got this row can read its document, perhaps through a corpus that
-        # the row does not name.
-        parents = parents._replace(read=True)
-    if not (parents.read and shows_now):
-        return Rights(read=parents.read)
-    if row.structural or row.created_by_analysis_id or row.created_by_extract_id:
-        changes = {
-            verb: can_change_row(user, row, action)
-            for verb, action in _ROW_ACTIONS.items()
-            if row.structural or getattr(parents, verb)
-        }
-        return parents._replace(**changes)
-    return parents
-
-
-# The actions whose answer depends on the row, and not on its parents alone.
-_ROW_ACTIONS = {"update": P.UPDATE, "delete": P.DELETE, "comment": P.COMMENT}
-
-
-def _shows_now(row) -> bool:
-    """Whether the corpus of ``row`` still holds this version of its document.
-
-    For flags only, so the request may remember it. A check asks again.
-    """
-    if row.document_id is None or row.corpus_id is None:
-        return True
-    memo = request_memo("documents shown now")
-    key = (row.document_id, row.corpus_id)
-    if key not in memo:
-        memo.update(_shown_now([row]))
-    return memo[key]
-
-
-def _shown_now(rows) -> dict:
-    """Which of the documents of ``rows`` are in the corpuses of ``rows`` now."""
-    pairs = {(row.document_id, row.corpus_id) for row in rows}
-    paths = active_paths({corpus for _, corpus in pairs if corpus is not None}).filter(
-        document_id__in={document for document, _ in pairs if document is not None}
-    )
-    found = set(paths.values_list("document_id", "corpus_id"))
-    return {pair: pair in found for pair in pairs}
-
-
-def remember_page(rows):
-    """Load once what a page of rows asks about itself, and keep what came with it."""
-    for name in PARENTS:
-        # Most pages have just been loaded along with these.
-        field = type(rows[0])._meta.get_field(name)
-        carried = [getattr(row, name) for row in rows if field.is_cached(row)]
-        found = {parent.pk: parent for parent in carried if parent is not None}
-        _by_id(field.related_model).update(found)
-    request_memo("documents shown now").update(_shown_now(rows))
-
-
-def repairable(user, action) -> Q:
-    """The parser output that ``user`` may correct: all of it for superusers.
-
-    It shows in every copy of its document, so a wall around one of them stops the
-    correction. A legal hold does the same.
-    """
-    if not site_admin(user):
-        return Q(pk__in=[])
-    walled = ethical_walls.walled_rows(Document, user, action).filter(
-        structural_annotation_set__isnull=False
-    )
-    return (
-        Q(structural=True)
-        & ethical_walls.scope_fence(user, action, **PARENTS)
-        & ~Q(structural_set__in=walled.values("structural_annotation_set"))
-    )
-
-
-def repairs_structure(user, row, action) -> bool:
-    if not (row.structural and site_admin(user)):
-        return False
-    parents = (type(row)._meta.get_field(name) for name in PARENTS)
-    if not any(
-        ethical_walls.applies(user, parent.related_model, action) for parent in parents
-    ):
-        return True
-    memo = request_memo("structure to repair")
-    place = (row.document_id, row.corpus_id, row.structural_set_id)
-    key = (user.pk, *place, action.value)
-    if key not in memo:
-        rows = type(row)._base_manager.filter(repairable(user, action), pk=row.pk)
-        memo[key] = rows.exists()
-    return memo[key]
-
-
-def can_change_row(user, row, action, *, include_group_permissions=True):
-    """Any action but READ, on an annotation or a relationship.
-
-    Authors remain subject to parent permissions, including after revocation.
-    """
-    if not user.is_authenticated:
-        return False
-    if row.structural:
-        return repairs_structure(user, row, action)
-    if row.creator_id != user.pk or action in (P.PUBLISH, P.PERMISSION):
-        for field in ("created_by_analysis", "created_by_extract"):
-            if getattr(row, field + "_id") is None:
-                continue
-            if not getattr(row, field).user_can(
-                user,
-                action,
-                include_group_permissions=include_group_permissions,
-            ):
-                return False
-    # Membership in the corpus supplies READ only, so nobody needs to look it up.
-    document = document_for_request(row.document_id)
-    if document is None or not document.user_can(user, P.READ):
-        return False
-    rights = parent_rights(
-        user,
-        row.document_id,
-        row.corpus_id,
-        include_group_permissions=include_group_permissions,
-    )
-    return rights.permits(action)
-
-
 def document_rows(
     model, document, corpus_id, user, *, structural=None, analysis_id=None
 ):
@@ -479,15 +119,27 @@ def document_rows(
     return rows.filter(analysis__in=visible_analyses_for(user).filter(pk=analysis_id))
 
 
+def on_documents(documents) -> Q:
+    """Rows on ``documents``, and the parser output that these share with their copies."""
+    parsed = documents.filter(structural_annotation_set__isnull=False)
+    return Q(document__in=documents) | Q(
+        document__isnull=True,
+        structural=True,
+        structural_set_id__in=parsed.values("structural_annotation_set_id"),
+    )
+
+
+def rows_in_corpus(model, user, corpus_id, documents):
+    """What is on ``documents`` in this corpus. The caller has checked the documents."""
+    return model.objects.filter(
+        on_documents(documents), shown_in(corpus_id), source_visible(user)
+    )
+
+
 def corpus_rows(model, user, corpus_id):
     """What is on the live documents of this corpus, for whoever can read it."""
     documents = documents_in_corpus(Document.objects.all(), user, corpus_id)
-    on_document = Q(document_id__in=documents) | Q(
-        structural=True,
-        document__isnull=True,
-        structural_set_id__in=documents.values("structural_annotation_set_id"),
-    )
-    return model.objects.filter(on_document, shown_in(corpus_id), source_visible(user))
+    return rows_in_corpus(model, user, corpus_id, documents)
 
 
 def attached_corpus_annotations(user, corpus_id):
@@ -533,103 +185,41 @@ def structure_in_a_corpus(user):
     )
 
 
-def browse_annotations(rows, user):
-    """Global browse uses correlated EXISTS to keep one result per row without DISTINCT."""
-    documents = readable_rows(Document, user)
-    direct = Q(Exists(documents.filter(pk=OuterRef("document_id"))))
-    structure = shared_structure(user) | structure_in_a_corpus(user)
-    corpus = Q(corpus__isnull=True) | Exists(
-        readable_rows(Corpus, user).filter(pk=OuterRef("corpus_id"))
-    )
-    allowed = without_deleted_documents(rows).filter(corpus)
-    if not getattr(user, "is_authenticated", False):
-        return allowed.filter(direct | structure, structural=True)
-    return allowed.filter(
-        direct | structure | covered_by_row_corpus(user), source_visible(user)
-    )
+def _readable(model, user, field):
+    """The row that ``field`` leads to is readable. Asked for each row (``EXISTS``), so a
+    list has every row once without DISTINCT, and one row costs one lookup."""
+    return Q(Exists(readable_rows(model, user).filter(pk=OuterRef(f"{field}_id"))))
 
 
-def browse_relationships(rows, user):
-    corpus = Q(corpus__isnull=True) | Q(corpus__in=readable_rows(Corpus, user))
-    return without_deleted_documents(rows).filter(
-        readable_parents(user)
-        | (shared_structure(user) & corpus)
-        | structure_in_a_corpus(user),
-        source_visible(user),
-    )
+def _corpus_open(user):
+    return Q(corpus__isnull=True) | _readable(Corpus, user, "corpus")
 
 
-def readable_feedback(model, user):
-    """Its own rights, or READ on the annotation. Keep that lookup correlated.
+def readable_parents(user):
+    """READ on the corpus of the row, if it has one, and on the document. A corpus that has
+    the document now supplies the latter."""
+    document = _readable(Document, user, "document") | covered_by_row_corpus(user)
+    return document & _corpus_open(user)
 
-    All copies of a file share its parser output, and a review of that does not say on
-    which copy it was written. So it shows only to people with READ on each of them.
+
+def browse(rows, user):
+    """Annotations or relationships of all corpuses, and of none.
+
+    Parser output comes first: a row shows at once whether it is some, and the database
+    then does not look up the rest.
     """
-    document = readable_rows(Document, user).filter(pk=OuterRef("pk"))
-    annotation = Annotation.objects.visible_to_user(user).filter(
-        Q(document__isnull=False) | ~Exists(_copies_outside(Q(Exists(document)))),
-        pk=OuterRef("commented_annotation_id"),
-    )
-    return readable(model, user) | Exists(annotation)
-
-
-def readable_parents(user, *, include_groups=True):
-    """A relationship requires current access to both parents."""
-
-    def visible(model):
-        return readable_rows(model, user, include_groups=include_groups)
-
-    return (Q(document__in=visible(Document)) | covered_by_row_corpus(user)) & (
-        Q(corpus__isnull=True) | Q(corpus__in=visible(Corpus))
+    parsed = shared_structure(user) | structure_in_a_corpus(user)
+    return without_deleted_documents(rows).filter(
+        (parsed & _corpus_open(user)) | readable_parents(user), source_visible(user)
     )
 
 
-def readable_notes(user, *, include_groups=True):
-    allowed = readable_parents(user, include_groups=include_groups)
+def browse_annotations(rows, user):
+    """Visitors get parser output only, as long as they do not ask in a corpus."""
+    shown = browse(rows, user)
     if getattr(user, "is_authenticated", False):
-        # Authors keep their own notes, but not inside a walled-off matter.
-        allowed |= Q(creator=user) & ethical_walls.scope_fence(user, **PARENTS)
-    else:
-        allowed &= Q(is_public=True)
-    return allowed & ethical_walls.fence(Note, user)
-
-
-def note_revisions(rows, user):
-    return rows.filter(note__in=Note.objects.filter(readable_notes(user)))
-
-
-def can_access_note(user, note, action, *, include_group_permissions=True):
-    user = resolve_user_for_user_can(user)
-    if user is None:
-        return False
-    if ethical_walls.walled(user, note, action):
-        return False
-    if user.is_authenticated and is_creator(user, note):
-        # A legal hold on the document or corpus leaves READ, and nothing else.
-        return not ethical_walls.scope_walled(user, note, action, **PARENTS)
-    if action == P.READ:
-        return (
-            type(note)
-            .objects.filter(
-                readable_notes(user, include_groups=include_group_permissions),
-                pk=note.pk,
-            )
-            .exists()
-        )
-    if not user.is_authenticated:
-        return False
-    # Note writes deliberately do not inherit the corpus open-comment option.
-    if note.document_id is None:
-        return False
-    return all(
-        parent.user_can(
-            user,
-            action,
-            include_group_permissions=include_group_permissions,
-        )
-        for parent in (note.document, note.corpus)
-        if parent is not None
-    )
+        return shown
+    return shown.filter(structural=True)
 
 
 def export_rows(model, user, corpus_id, analysis_ids, mode):

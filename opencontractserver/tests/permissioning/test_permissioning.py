@@ -637,7 +637,7 @@ class PermissioningTestCase(TestCase):
         )
 
         raw_permission_list = get_users_permissions_for_obj(
-            user=self.user_2, instance=self.corpus, include_group_permissions=True
+            user=self.user_2, instance=self.corpus
         )
         logger.info(f"Is corpus public: {self.corpus.is_public}")
         logger.info(f"Raw permissions list: {raw_permission_list}")

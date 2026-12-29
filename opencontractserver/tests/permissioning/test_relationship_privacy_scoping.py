@@ -6,7 +6,7 @@ annotations — in the relationship policy (pinned by
 ``test_authorization_invariants``) and in the document-view listing path
 exercised here (``RelationshipService.get_document_relationships``, which
 routes its source-visibility subqueries through
-``opencontractserver.utils.source_visibility``).
+``authorization/sources.py``).
 
 The manager-surface invariants live in ``test_authorization_invariants``;
 this module covers the GraphQL-facing service listing.

@@ -70,9 +70,9 @@ from opencontractserver.documents.services import (
 )
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import ServiceResult
-from opencontractserver.shared.services.authorization.corpuses import (
+from opencontractserver.shared.services.authorization.corpuses import readable_paths
+from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
-    readable_paths,
 )
 from opencontractserver.shared.services.authorization.roles import own_row
 from opencontractserver.shared.services.authorization.sources import analysis_details
@@ -1363,11 +1363,7 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
 
             # Verify corpus visibility and READ permission before creating export.
             corpus = BaseService.get_or_none(Corpus, corpus_pk, info.context.user)
-            if corpus is None or BaseService.require_permission(
-                corpus,
-                info.context.user,
-                PermissionTypes.READ,
-            ):
+            if corpus is None:
                 return StartCorpusExport(
                     ok=False, message="Corpus not found", export=None
                 )

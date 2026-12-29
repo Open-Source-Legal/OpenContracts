@@ -8,7 +8,7 @@ from django.db import transaction
 from opencontractserver.annotations.models import AnnotationLabel
 from opencontractserver.constants.annotations import BUILT_IN_LABELS
 from opencontractserver.corpuses.models import Corpus
-from opencontractserver.shared.services.authorization.corpuses import (
+from opencontractserver.shared.services.authorization.labels import (
     find_labels,
     has_labels_of_its_own,
     unavailable_labels,

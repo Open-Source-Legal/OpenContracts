@@ -9,6 +9,13 @@ from django.utils import timezone
 
 from opencontractserver.extracts.models import Column, Datacell
 from opencontractserver.shared.services import BaseService
+from opencontractserver.shared.services.authorization.annotation_rights import (
+    parent_rights,
+)
+from opencontractserver.shared.services.authorization.corpuses import (
+    document_record_error,
+    documents_open_in,
+)
 
 
 class MetadataService(BaseService):
@@ -61,10 +68,6 @@ class MetadataService(BaseService):
     def _compute_effective_permissions(
         cls, user, document_id: int, corpus_id: int
     ) -> tuple[bool, bool, bool, bool]:
-        from opencontractserver.shared.services.authorization.annotations import (
-            parent_rights,
-        )
-
         return parent_rights(user, document_id, corpus_id)[:4]
 
     @classmethod
@@ -168,7 +171,6 @@ class MetadataService(BaseService):
             Dict mapping document_id -> list of Datacell objects
         """
         from opencontractserver.corpuses.models import Corpus
-        from opencontractserver.documents.models import Document
 
         result: dict[int, list[Datacell]] = defaultdict(list)
 
@@ -181,21 +183,10 @@ class MetadataService(BaseService):
         if schema is None:
             return result
 
-        # Documents one may read on their own, then those read through the corpus.
         readable_doc_ids = set(
-            cls.filter_visible(Document, user)
+            documents_open_in(user, corpus_id)
             .filter(pk__in=document_ids)
             .values_list("pk", flat=True)
-        )
-
-        from opencontractserver.shared.services.authorization.corpuses import (
-            covered_paths,
-        )
-
-        readable_doc_ids.update(
-            covered_paths(user, corpus_id)
-            .filter(document_id__in=document_ids)
-            .values_list("document_id", flat=True)
         )
         if not readable_doc_ids:
             return result
@@ -316,9 +307,6 @@ class MetadataService(BaseService):
         ``permission_type`` is "UPDATE" or "DELETE". The rule is
         ``corpuses.py::document_record_error``.
         """
-        from opencontractserver.shared.services.authorization.corpuses import (
-            document_record_error,
-        )
         from opencontractserver.types.enums import PermissionTypes
 
         error = document_record_error(

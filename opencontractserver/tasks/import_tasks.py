@@ -41,13 +41,15 @@ from opencontractserver.documents.models import (
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
 from opencontractserver.shared.services import BaseService
-from opencontractserver.shared.services.authorization.corpuses import (
+from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
-    can_ensure_label,
-    can_extend_labels,
     import_destination,
 )
-from opencontractserver.shared.services.authorization.labels import offered_labels
+from opencontractserver.shared.services.authorization.labels import (
+    can_ensure_label,
+    can_extend_labels,
+    offered_labels,
+)
 from opencontractserver.types.dicts import (
     OpenContractsAnnotatedDocumentImportType,
 )

@@ -31,6 +31,7 @@ from opencontractserver.shared.user_can_mixin import (
 from opencontractserver.types.enums import PermissionTypes as P
 
 from . import (
+    annotation_rights,
     annotations,
     corpus_actions,
     corpuses,
@@ -38,12 +39,13 @@ from . import (
     discussions,
     labels,
     links,
+    notes,
     sources,
 )
 from .actions import INHERITED, VERBS, components
 from .ethical_walls import look_up_walls, walled
 from .roles import is_authority_admin, is_creator, owned_rows, site_admin
-from .standard import authorized, can_access, readable, readable_tree
+from .standard import authorized, can_access, readable
 
 
 class Policy(NamedTuple):
@@ -53,7 +55,7 @@ class Policy(NamedTuple):
     rule: str
     # (rows, user) -> the rows the user may read.
     rows: Callable[..., Any]
-    # (user, row, action, **options) -> whether the user may do it. Any other action
+    # (user, row, action) -> whether the user may do it. Any other action
     # than READ also takes READ. ``can`` below asks for that.
     can: Callable[..., bool]
     # Fields that lead to what the row belongs to, for explanations.
@@ -76,10 +78,10 @@ def _is_listed(user, row) -> bool:
 def _listed_or(change):
     """READ is whatever the list shows. ``change`` decides on all other actions."""
 
-    def can(user, row, action, **options):
+    def can(user, row, action):
         if action == P.READ:
             return _is_listed(user, row)
-        return change(user, row, action, **options)
+        return change(user, row, action)
 
     return can
 
@@ -89,49 +91,49 @@ _by_own_rights = _listed_or(can_access)
 # So do they on a conversation, but having started it counts less.
 _as_its_creator_or_shared = _listed_or(discussions.can_change)
 # The document and the corpus of the row decide on the rest.
-_by_both_parents = _listed_or(annotations.can_change_row)
+_by_both_parents = _listed_or(annotation_rights.can_change_row)
 
 
-def _nobody(user, row, action, **options):
+def _nobody(user, row, action):
     return False
 
 
-def _whoever_reads_it(user, row, action, **options):
+def _whoever_reads_it(user, row, action):
     return True
 
 
-def _corpus_decides(user, row, action, **options):
-    return row.corpus.user_can(user, action, **options)
+def _corpus_decides(user, row, action):
+    return row.corpus.user_can(user, action)
 
 
-def _agent_change(user, agent, action, **options):
+def _agent_change(user, agent, action):
     """An agent answers for its corpus, so changing it takes CRUD there.
 
     A global agent has no corpus and works for everyone, so it is administered. Having
     made it gives no right to it, or a former administrator would keep it.
     """
     if agent.corpus is not None:
-        return agent.corpus.user_can(user, P.CRUD, **options)
+        return agent.corpus.user_can(user, P.CRUD)
     return site_admin(user) and not walled(user, agent, action)
 
 
-def _poster_change(user, poster, action, **options):
+def _poster_change(user, poster, action):
     return is_creator(user, poster) or site_admin(user)
 
 
-def _badge_change(user, badge, action, **options):
+def _badge_change(user, badge, action):
     """UPDATE on its corpus is enough for anything. Global ones are administered."""
     if badge.corpus is not None:
-        return badge.corpus.user_can(user, P.UPDATE, **options)
+        return badge.corpus.user_can(user, P.UPDATE)
     return site_admin(user)
 
 
-def _appointment(user, moderator, action, **options):
+def _appointment(user, moderator, action):
     corpora = type(moderator.corpus).objects.filter(pk=moderator.corpus_id)
     return owned_rows(corpora, user, P.PERMISSION).exists()
 
 
-def _administered(user, row, action, **options):
+def _administered(user, row, action):
     return site_admin(user)
 
 
@@ -169,6 +171,7 @@ POLICIES: dict[str, Policy] = {
             # A vote is its voter's own. Everyone else sees the count only.
             "conversations.conversationvote",
             "conversations.messagevote",
+            "corpuses.corpus",
             "corpuses.corpusgroup",
             "corpuses.corpusvote",
             "documents.document",
@@ -229,8 +232,8 @@ POLICIES: dict[str, Policy] = {
     "annotations.note": Policy(
         f"{_INHERITED} Its author keeps every right to it. Grants on the note "
         "itself do not count.",
-        lambda rows, user: rows.filter(annotations.readable_notes(user)),
-        annotations.can_access_note,
+        lambda rows, user: rows.filter(notes.readable_notes(user)),
+        notes.can_access_note,
         parents=("document", "corpus"),
         own_rights=True,
         grants=False,
@@ -238,14 +241,14 @@ POLICIES: dict[str, Policy] = {
     "annotations.relationship": Policy(
         f"{_INHERITED} One made by a private analysis or extract also needs "
         "access to that. Structure is read-only.",
-        annotations.browse_relationships,
+        annotations.browse,
         _by_both_parents,
         parents=("document", "corpus", "created_by_analysis", "created_by_extract"),
         grants=False,
     ),
     "annotations.noterevision": Policy(
         "Read with its note. Written once, when the note is saved.",
-        annotations.note_revisions,
+        notes.note_revisions,
         _listed_or(_nobody),
         parents=("note",),
         grants=False,
@@ -328,10 +331,6 @@ POLICIES: dict[str, Policy] = {
         _listed_or(_poster_change),
         parents=("corpus",),
         own_rights=True,
-    ),
-    # The corpus directory survives a failing grant lookup: it then shows less.
-    "corpuses.corpus": STANDARD._replace(
-        rows=lambda rows, user: rows.filter(readable_tree(rows.model, user))
     ),
     "corpuses.corpusaction": Policy(
         "Its own rights, and READ also needs the corpus. UPDATE on the corpus is "
@@ -430,7 +429,7 @@ POLICIES: dict[str, Policy] = {
     ),
     "feedback.userfeedback": Policy(
         "Its own rights, and whoever can read the annotation can read it.",
-        lambda rows, user: rows.filter(annotations.readable_feedback(rows.model, user)),
+        lambda rows, user: rows.filter(notes.readable_feedback(rows.model, user)),
         _by_own_rights,
         parents=("commented_annotation",),
         own_rights=True,
@@ -465,15 +464,67 @@ POLICIES: dict[str, Policy] = {
 }
 
 
+_IMPORTS = "Bookkeeping of an import. Whoever imports sees a status, never the row."
+_WORKERS = "worker_uploads/services: the token, the creator of the corpus, superusers."
+_UPLOADS = "document_imports/services.py: whoever started the upload."
+_INSTALLATION = "Says something about the installation, and about nobody's documents."
+_MEMORY = "agents/services/corpus_memory_service.py: readers and editors of the corpus."
+_PACKS = "enrichment/services/authority_pack_service.py: authority administrators."
+
+# Models without a rule here, and who decides about them. ``visible_to_user`` and
+# ``user_can`` refuse them. ``tests/architecture/test_policy_register.py`` fails for a model
+# that is in neither list.
+DECIDED_ELSEWHERE: dict[str, str] = {
+    "agents.corpusmemoryrevision": _MEMORY,
+    "agents.corpususermemory": f"{_MEMORY} A personal memory is for that person.",
+    "annotations.annotationversiondecision": (
+        "annotations/services/version_review.py: whoever may change the document and "
+        "the corpus."
+    ),
+    "annotations.authoritypackactivation": _PACKS,
+    "annotations.authoritypackartifact": _PACKS,
+    "annotations.authorityrelationship": (
+        "enrichment/services/governance_graph_service.py: shown between documents that "
+        "the user can read."
+    ),
+    "corpuses.corpusengagementmetrics": "Shown with the corpus, as one of its fields.",
+    "corpuses.temporaryfilehandle": "A file on its way to one task.",
+    "document_imports.chunkeduploadpart": _UPLOADS,
+    "document_imports.chunkeduploadsession": _UPLOADS,
+    "documents.embeddingrepair": "Bookkeeping of a task. Nobody reads it.",
+    "documents.pendingcorpusimport": _IMPORTS,
+    "documents.pendingdocumentannotations": _IMPORTS,
+    "documents.pipelinesettings": f"{_INSTALLATION} Superusers change it.",
+    "users.auth0apitoken": "A credential of the installation. Nobody reads it.",
+    "users.automationcredential": (
+        "users/services/automation_credentials.py: its person, and superusers."
+    ),
+    "users.installation": _INSTALLATION,
+    "users.systemstats": _INSTALLATION,
+    "worker_uploads.corpusaccesstoken": _WORKERS,
+    "worker_uploads.ingestionoperation": _WORKERS,
+    "worker_uploads.ingestionreservation": _WORKERS,
+    "worker_uploads.ingestionrun": _WORKERS,
+    "worker_uploads.ingestionrunevent": _WORKERS,
+    "worker_uploads.workeraccount": _WORKERS,
+    "worker_uploads.workerauthoritysectionbatch": _WORKERS,
+    "worker_uploads.workerdocumentupload": _WORKERS,
+}
+
+
 def policy_for(model) -> Policy:
     """The policy of a model. There is no default for one that nobody decided on."""
     model = model._meta.concrete_model or model
-    policy = POLICIES.get(model._meta.label_lower)
+    label = model._meta.label_lower
+    policy = POLICIES.get(label)
     if policy is None:
-        raise TypeError(
-            f"{model._meta.label} has no access rule. Add it to POLICIES in "
-            "shared/services/authorization/policies.py."
+        elsewhere = DECIDED_ELSEWHERE.get(label)
+        advice = (
+            f"It is decided elsewhere. {elsewhere}"
+            if elsewhere
+            else "Add it to POLICIES in shared/services/authorization/policies.py."
         )
+        raise TypeError(f"{model._meta.label} has no access rule. {advice}")
     return policy
 
 
@@ -518,7 +569,7 @@ def visible(rows, user):
     return policy_for(rows.model).rows(rows, actor)
 
 
-def can(user, row, action, *, include_group_permissions=True) -> bool:
+def can(user, row, action) -> bool:
     """Whether ``user`` may do ``action`` to ``row``.
 
     An unknown user may do nothing, and neither may a deactivated account.
@@ -534,15 +585,16 @@ def can(user, row, action, *, include_group_permissions=True) -> bool:
     if action != P.READ and policy.can is not can_access:  # That one asks for READ.
         wanted.append(P.READ)
     with deciding():
-        return all(
-            policy.can(
-                actor,
-                row,
-                needed,
-                include_group_permissions=include_group_permissions,
-            )
-            for needed in wanted
-        )
+        return all(policy.can(actor, row, needed) for needed in wanted)
+
+
+@deciding()
+def can_change(user, row, action) -> bool:
+    """``can`` for any action but READ, on a row just found among the readable ones."""
+    actor = resolve_user_for_user_can(user)
+    if actor is None or is_deactivated(actor):
+        return False
+    return policy_for(type(row)).can(actor, row, action)
 
 
 @deciding()
@@ -562,7 +614,7 @@ def allowed(rows, user, action):
         return listed
     listed = list(visible(rows, actor))
     load_for_checks(listed, actor, [action])
-    held = [row.pk for row in listed if _decide(policy, actor, row, action)]
+    held = [row.pk for row in listed if policy.can(actor, row, action)]
     return rows.filter(pk__in=held)
 
 
@@ -587,24 +639,14 @@ def rights(rows: Iterable[Any], user) -> dict[Any, frozenset[P]]:
     changes = [action for action in VERBS if action != P.READ]
     load_for_checks(shown, actor, changes)
     for row in shown:
-        allowed_changes = (a for a in changes if _decide(policy, actor, row, a))
+        allowed_changes = (a for a in changes if policy.can(actor, row, a))
         held[row.pk] = frozenset((P.READ, *allowed_changes))
     return held
 
 
-def _decide(policy, actor, row, action) -> bool:
-    """Any action but READ, on a row that is known to be readable."""
-    return policy.can(
-        actor,
-        row,
-        action,
-        include_group_permissions=True,
-    )
-
-
 def load_for_flags(rows, user):
-    """Load once what ``annotations.row_rights`` would look up for each of ``rows``."""
-    annotations.remember_page(rows)
+    """Load once what ``annotation_rights.row_rights`` would look up for each of ``rows``."""
+    annotation_rights.remember_page(rows)
     with deciding():
         load_for_checks(rows, user, INHERITED)
 
@@ -628,10 +670,10 @@ def load_for_checks(rows, user, actions):
     inherits = policy.can is _by_both_parents
     for field in policy.parents:
         wanted = actions
-        if inherits and field in annotations.PARENTS:
+        if inherits and field in annotation_rights.PARENTS:
             # Whatever is asked of the row, its rule asks these for all of them.
             wanted = INHERITED
-            loaded = annotations.parents_for_request(rows, field)
+            loaded = annotation_rights.parents_for_request(rows, field)
         else:
             related = model._meta.get_field(field).related_model
             parents = without_tree_walk(related._base_manager.all())

@@ -48,10 +48,6 @@ def source_visible(user, action=P.READ):
     return allowed
 
 
-def apply_source_privacy_gate(qs, user):
-    return qs.filter(source_visible(user))
-
-
 def fieldsets(rows, user):
     """Extraction schemas have rights of their own. A metadata schema also needs its corpus."""
     return source_details(rows.filter(readable(rows.model, user)), user, "corpus")
@@ -74,7 +70,7 @@ def columns(rows, user):
     )
 
 
-def can_change_column(user, column, action, **options):
+def can_change_column(user, column, action):
     """A metadata field changes with its corpus, a column of an extract with its schema.
 
     Deleting the latter deletes its values in every extract, so that is for the
@@ -82,14 +78,12 @@ def can_change_column(user, column, action, **options):
     """
     fieldset = column.fieldset
     if fieldset.corpus is not None:
-        return fieldset.corpus.user_can(user, action, **options)
+        return fieldset.corpus.user_can(user, action)
     if action == P.DELETE:
-        return is_creator(user, column) and can_access(
-            user, fieldset, P.UPDATE, **options
-        )
+        return is_creator(user, column) and can_access(user, fieldset, P.UPDATE)
     if action in (P.CRUD, P.ALL) and not is_creator(user, column):
         return False
-    return can_access(user, fieldset, action, **options)
+    return can_access(user, fieldset, action)
 
 
 def extract_details(user, corpus_id=None):

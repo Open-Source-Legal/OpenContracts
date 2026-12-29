@@ -230,7 +230,7 @@ class AnnotationVisibilityWhenSoftDeletedTests(SoftDeleteVisibilityBase):
 
     def test_null_document_id_annotation_not_excluded_by_orphan_filter(self):
         """Regression guard for the ``Q(document_id__isnull=False)`` clause in
-        ``_exclude_soft_deleted_doc_orphans``: an annotation with
+        ``without_deleted_documents``: an annotation with
         ``document=None`` (e.g. structural annotations linked only via
         ``structural_set``) must NOT be filtered out by the orphan predicate
         regardless of any corpus state, because the ``(doc, corpus)``
@@ -265,12 +265,12 @@ class AnnotationVisibilityWhenSoftDeletedTests(SoftDeleteVisibilityBase):
         # visibility on other grounds).
         delete_document(self.corpus, "/vis_doc.pdf", self.user)
 
-        from opencontractserver.shared.QuerySets import (
-            _exclude_soft_deleted_doc_orphans,
+        from opencontractserver.shared.services.authorization.corpuses import (
+            without_deleted_documents,
         )
 
         kept_ids = set(
-            _exclude_soft_deleted_doc_orphans(
+            without_deleted_documents(
                 Annotation.objects.filter(id=struct_ann.id)
             ).values_list("id", flat=True)
         )
@@ -298,14 +298,14 @@ class AnnotationVisibilityWhenSoftDeletedTests(SoftDeleteVisibilityBase):
             is_public=True,
         )
 
-        from opencontractserver.shared.QuerySets import (
-            _exclude_soft_deleted_doc_orphans,
+        from opencontractserver.shared.services.authorization.corpuses import (
+            without_deleted_documents,
         )
 
         kept_ids = set(
-            _exclude_soft_deleted_doc_orphans(
-                Annotation.objects.filter(id=ann.id)
-            ).values_list("id", flat=True)
+            without_deleted_documents(Annotation.objects.filter(id=ann.id)).values_list(
+                "id", flat=True
+            )
         )
         self.assertIn(ann.id, kept_ids)
 

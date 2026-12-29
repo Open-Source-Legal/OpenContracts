@@ -1,7 +1,7 @@
 import hashlib
 from collections.abc import Iterator
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any
 
 from django.db import models
 from django.db.models.sql import Query
@@ -118,18 +118,6 @@ class CachedCountQuerySetMixin(_CachedCountBase):
             return value
         except Exception:  # noqa: BLE001 — cache must never break the page
             return super().count()
-
-
-# Compatibility for code calling the orphan filter directly.
-_QS = TypeVar("_QS", bound=models.QuerySet)
-
-
-def _exclude_soft_deleted_doc_orphans(qs: _QS) -> _QS:
-    from opencontractserver.shared.services.authorization.corpuses import (
-        without_deleted_documents,
-    )
-
-    return without_deleted_documents(qs)
 
 
 def _parts(expression: Any) -> Iterator[Any]:

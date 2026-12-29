@@ -1056,7 +1056,7 @@ class GroupObjectPermissionVisibilityTest(TestCase):
     must honour *group* object-permissions, not just *user* ones.
 
     ``Manager.user_can`` resolves group grants: ``can_access``
-    runs with ``include_group_permissions=True``. Before the fix, the
+    asks for both. Before the fix, the
     ``PermissionQuerySet`` / ``DocumentQuerySet`` / ``AnnotationQuerySet``
     bodies in ``shared/QuerySets.py`` only joined the *user*
     object-permission table, so a user whose sole READ grant was via a

@@ -95,9 +95,8 @@ def _resolve_group_document(
     members from becoming a document-ID probe.
     """
     from opencontractserver.corpuses.services import CorpusGroupService
-    from opencontractserver.documents.models import DocumentPath
-    from opencontractserver.shared.services.authorization.ethical_walls import (
-        scope_fence,
+    from opencontractserver.shared.services.authorization.corpuses import (
+        reachable_paths,
     )
 
     user = get_user_or_none(user_id)
@@ -109,12 +108,9 @@ def _resolve_group_document(
 
     visible_corpora = CorpusGroupService.get_group_corpora_visible_to_user(user, group)
     path = (
-        DocumentPath.objects.select_related("document", "corpus")
-        .live(
-            scope_fence(user, document="document"),
-            corpus__in=visible_corpora,
-            document_id=document_id,
-        )
+        reachable_paths(user)
+        .filter(corpus__in=visible_corpora, document_id=document_id)
+        .select_related("document", "corpus")
         .order_by("corpus_id", "id")
         .first()
     )

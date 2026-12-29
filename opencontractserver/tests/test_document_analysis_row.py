@@ -165,11 +165,7 @@ class DocumentAnalysisRowTestCase(TestCase):
 
     def test_document_analysis_row_crud_permissions(self):
         logging.info("XOXOX - START")
-        logging.info(
-            get_users_permissions_for_obj(
-                self.user, self.row, include_group_permissions=True
-            )
-        )
+        logging.info(get_users_permissions_for_obj(self.user, self.row))
 
         set_permissions_for_obj_to_user(
             self.user,

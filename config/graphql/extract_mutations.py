@@ -1642,10 +1642,10 @@ def _mutate_CreateMetadataColumn(
 
     try:
         user = info.context.user
-        corpus = BaseService.get_or_none(Corpus, from_global_id(corpus_id)[1], user)
-        if corpus is None or BaseService.require_permission(
-            corpus, user, PermissionTypes.UPDATE
-        ):
+        corpus = BaseService.get_or_none(
+            Corpus, from_global_id(corpus_id)[1], user, PermissionTypes.UPDATE
+        )
+        if corpus is None:
             return payload_cls(ok=False, message=not_found_msg)
 
         # Get or create metadata fieldset for corpus

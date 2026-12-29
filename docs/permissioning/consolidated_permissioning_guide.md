@@ -164,7 +164,10 @@ corpus page saves `Readme.CAML` as a document, so the rules for uploads apply to
 
 ## Annotations, relationships and notes
 
-[`annotations.py`](../../opencontractserver/shared/services/authorization/annotations.py)
+[`annotations.py`](../../opencontractserver/shared/services/authorization/annotations.py) for lists,
+[`annotation_rights.py`](../../opencontractserver/shared/services/authorization/annotation_rights.py)
+for a row at hand,
+[`notes.py`](../../opencontractserver/shared/services/authorization/notes.py)
 
 | | Rule |
 | --- | --- |
@@ -232,7 +235,7 @@ worker uploads, except for the labels of built-in features
 ([`corpuses/services/labels.py`](../../opencontractserver/corpuses/services/labels.py)).
 The label selector also takes UPDATE on the corpus. If the set has the label already, but
 not for this person, nothing is added twice: they get the same refusal as for a label that
-they may not add (`corpuses.py::unavailable_labels`).
+they may not add (`labels.py::unavailable_labels`).
 
 New corpuses use the default label set, which everyone sees. The first label that it
 lacks gives the corpus a set of its own (`Corpus.ensure_labels_and_labelset`), which
@@ -245,7 +248,7 @@ and UPDATE on the corpus give the same on the set
 of an imported or forked corpus does so too. Rights on the set itself count as well. Any
 other private set needs a grant of its own, also from people who can read a corpus that
 uses it. Whoever may annotate in a corpus can use the labels of its set without such a
-grant (`annotations.py::can_use_label`).
+grant (`labels.py::can_use_label`).
 
 An export or fork takes along the labels that its rows carry. It adds the unused labels of
 the set for whoever may annotate in the corpus or read the set, and for anyone else those
@@ -516,12 +519,15 @@ same answer for a missing object and a forbidden one. The rules are in the
 | What do the actions mean? | `actions.py` |
 | Creator, grants, public flag, and what a public corpus shows | `standard.py` |
 | Documents in a corpus, publishing, replacing | `corpuses.py` |
-| Annotations, relationships between them, notes, feedback, comments | `annotations.py` |
+| Annotations and relationships between them: which ones, and where to add some | `annotations.py` |
+| Annotations and relationships between them: changing, deleting, comments | `annotation_rights.py` |
+| Notes and feedback | `notes.py` |
 | Analyses, extracts, their results, schemas, metadata | `sources.py` |
 | Relationships between documents, citations | `links.py` |
 | Conversations, messages, moderation | `discussions.py` |
 | Profiles, awards, agents, folders, posters, reports, notifications | `discovery.py` |
-| Label sets: the set of a corpus | `labels.py` |
+| Labels and label sets | `labels.py` |
+| Where to import documents, and with which labels | `imports.py` |
 | Finding one row, or a batch, for somebody | `lookups.py` |
 | What a search may return | `retrieval.py` |
 | What can be mentioned | `mentions.py` |
@@ -541,7 +547,9 @@ that a service has just returned for this user, or add `ethical_walls.py::scope_
    two tables next to the model, as in `CorpusUserObjectPermission` and
    `CorpusGroupObjectPermission`. Without them a grant has no effect.
 2. Add an entry to `POLICIES`, with `STANDARD` if that is the rule, and
-   `grants=False` if grants on the row itself give nothing. Do not override
+   `grants=False` if grants on the row itself give nothing. If a service decides instead,
+   or nobody ever asks for a row, say so in `DECIDED_ELSEWHERE` next to it;
+   `tests/architecture/test_policy_register.py` fails for a model in neither. Do not override
    `visible_to_user` or `user_can`; `tests/architecture/test_policy_ownership.py` fails
    if you do.
 3. Add a row to `build_rows` in `tests/permissioning/test_policies.py`. It checks that

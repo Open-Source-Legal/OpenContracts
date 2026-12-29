@@ -3,20 +3,14 @@
 from django.core.exceptions import ValidationError
 from django.db.models import Exists, OuterRef, Q
 
-from opencontractserver.annotations.models import (
-    DOC_TYPE_LABEL,
-    TOKEN_LABEL,
-    AnnotationLabel,
-)
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document, DocumentPath
 from opencontractserver.shared.QuerySets import is_live
-from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
-from opencontractserver.types.enums import LabelType, PermissionTypes
+from opencontractserver.types.enums import PermissionTypes
 
-from . import MALFORMED_KEY, ethical_walls, log_attempt, log_denial, one_of
+from . import MALFORMED_KEY, ethical_walls, log_attempt, may
 from .roles import site_admin
-from .standard import authorized, readable, readable_rows
+from .standard import readable, readable_rows
 
 PUBLICATION_BLOCKED = (
     "Cannot publish this corpus. Remove or copy documents shared with another "
@@ -39,6 +33,20 @@ def covered_paths(user, corpus_id):
     return active_paths(corpus_id).filter(
         ethical_walls.scope_fence(user, document="document")
     )
+
+
+def covered_paths_of(user, document):
+    """The same for one document, in any corpus."""
+    return DocumentPath.objects.live(
+        ethical_walls.scope_fence(user, document="document"), document=document
+    )
+
+
+def documents_open_in(user, corpus_id):
+    """What somebody who can read this corpus may open: its live documents, and those that
+    they can read by themselves. Check READ on the corpus separately."""
+    covered = covered_paths(user, corpus_id).values("document_id")
+    return Document.objects.filter(Q(pk__in=covered) | readable(Document, user))
 
 
 def reachable_paths(user):
@@ -141,25 +149,14 @@ def documents_in_corpus(rows, user, corpus_id, *, include_history=False):
     )
 
 
-def _allowed(user, row, action, attempt=True):
-    """A check that leaves a record of a refusal, as lookups do.
-
-    ``attempt=False`` only asks, for instance to show or hide a button.
-    """
-    allowed = row.user_can(user, action)
-    if attempt and not allowed:
-        log_denial(user, row, action)
-    return allowed
-
-
 def can_read_contents(user, corpus):
     """List or view folders, files and their history."""
-    return _allowed(user, corpus, PermissionTypes.READ)
+    return may(user, corpus, PermissionTypes.READ)
 
 
 def can_change_contents(user, corpus):
     """Add, move, rename or restore a folder or file."""
-    return _allowed(user, corpus, PermissionTypes.UPDATE)
+    return may(user, corpus, PermissionTypes.UPDATE)
 
 
 def document_record_error(user, corpus_id, document_id, action):
@@ -190,7 +187,7 @@ def document_record_error(user, corpus_id, document_id, action):
         log_attempt(user, Document, document_id, action)
         return f"You don't have {action.value} permission on this document"
     corpus = Corpus.objects.get(pk=corpus_id)
-    if not _allowed(user, corpus, action):
+    if not may(user, corpus, action):
         return f"You don't have {action.value} permission on this corpus"
     return ""
 
@@ -211,7 +208,7 @@ def can_replace_document(user, path, *, attempt=True, whoever_wrote_it=False):
         and not ethical_walls.walled(user, document, update)
     ):
         return True
-    return _allowed(user, document, update, attempt)
+    return may(user, document, update, attempt)
 
 
 def version_tree_owner_id(document):
@@ -224,103 +221,9 @@ def version_tree_owner_id(document):
     )
 
 
-def has_labels_of_its_own(corpus):
-    """Whether a new label changes this corpus alone.
-
-    A corpus without a set, or with the default one, gets a set of its own for new
-    labels (``Corpus.ensure_labels_and_labelset``).
-    """
-    label_set = corpus.label_set
-    if label_set is None or label_set.is_default:
-        return True
-    others = label_set.used_by_corpuses.exclude(pk=corpus.pk)
-    return label_set.corpus_id == corpus.pk and not others.exists()
-
-
-def can_extend_labels(user, corpus, *, attempt=True):
-    """Adding to the label set edits the set. A corpus that has yet to get one is edited."""
-    label_set = corpus.label_set
-    target = corpus if label_set is None or label_set.is_default else label_set
-    return _allowed(user, target, PermissionTypes.UPDATE, attempt)
-
-
-def find_labels(corpus, wanted):
-    """The labels of the set of ``corpus`` among ``wanted``, by type and text.
-
-    The oldest of duplicates wins, as in ``Corpus.ensure_labels_and_labelset``.
-    """
-    if corpus.label_set is None or not wanted:
-        return {}
-    rows = corpus.label_set.annotation_labels.filter(
-        label_type__in={kind for kind, _ in wanted},
-        text__in={text for _, text in wanted},
-    )
-    found = {(label.label_type, label.text): label for label in rows.order_by("-pk")}
-    return {pair: label for pair, label in found.items() if pair in wanted}
-
-
-def unavailable_labels(user_val, corpus, wanted):
-    """Which of ``wanted`` this user may not put on anything in ``corpus``.
-
-    Existing vocabulary can be used without editing the label set. Not so a label
-    behind an ethical wall. The set has it already, so it is not added again either.
-    """
-    user = resolve_user_for_user_can(user_val)
-    known = find_labels(corpus, wanted)
-    missing = wanted - set(known)
-    if missing and can_extend_labels(user, corpus):
-        missing = set()
-    if known and ethical_walls.walled(user, corpus.label_set, PermissionTypes.READ):
-        return missing | set(known)
-    walled = ethical_walls.walled_rows(AnnotationLabel, user).filter(
-        pk__in=[label.pk for label in known.values()]
-    )
-    hidden = set(walled.values_list("pk", flat=True))
-    return missing | {pair for pair, label in known.items() if label.pk in hidden}
-
-
-def can_ensure_label(user, corpus, text, kind):
-    """``unavailable_labels`` for one label. ``kind`` is its type."""
-    wanted = {(LabelType(kind).value, text)}
-    return not unavailable_labels(user, corpus, wanted)
-
-
-def import_destinations(user, *, annotated=False):
-    """A document upload edits the corpus. Importing annotations also needs CREATE."""
-    if not user.is_authenticated or not user.is_active:
-        return Corpus.objects.none()
-    rows = Corpus.objects.filter(authorized(Corpus, user, PermissionTypes.UPDATE))
-    if annotated:
-        rows = rows.filter(authorized(Corpus, user, PermissionTypes.CREATE))
-    return rows
-
-
-def import_destination(user, corpus_id, *, annotated=False):
-    """One of them, or ``Corpus.DoesNotExist``."""
-    rows = import_destinations(user, annotated=annotated)
-    return one_of(rows, corpus_id, user, PermissionTypes.UPDATE, required=True)
-
-
-def annotated_import_target(user, corpus_id, data):
-    """Authorize the document, its annotations and any additions to the label set."""
-    rows = import_destinations(user, annotated=True).select_related("label_set")
-    corpus = one_of(rows, corpus_id, user, PermissionTypes.UPDATE)
-    if corpus is None or corpus.label_set is None:
-        return None
-
-    # Existing vocabulary is available through the corpus. Extending a
-    # potentially shared label set needs authority on the set itself.
-    wanted = {
-        (label.get("label_type") or kind, label.get("text") or name)
-        for kind, key in ((TOKEN_LABEL, "text_labels"), (DOC_TYPE_LABEL, "doc_labels"))
-        for name, label in data.get(key, {}).items()
-    }
-    return None if unavailable_labels(user, corpus, wanted) else corpus
-
-
 def can_delete_contents(user, corpus):
     """Delete folders or files, including permanent deletion and emptying trash."""
-    return _allowed(user, corpus, PermissionTypes.DELETE)
+    return may(user, corpus, PermissionTypes.DELETE)
 
 
 def can_view_moderators(user, corpus):

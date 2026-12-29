@@ -75,3 +75,14 @@ def codename(model, action):
         action = PermissionTypes.UPDATE
     verb = VERBS.get(action) or str(getattr(action, "value", action)).lower()
     return f"{verb}_{model._meta.model_name}"
+
+
+def may(user, row, action, attempt=True):
+    """Whether ``user`` may do this to ``row``. Leaves a record of a refusal, as lookups do.
+
+    ``attempt=False`` only asks, for instance to show or hide a button.
+    """
+    allowed = row.user_can(user, action)
+    if attempt and not allowed:
+        log_denial(user, row, action)
+    return allowed
