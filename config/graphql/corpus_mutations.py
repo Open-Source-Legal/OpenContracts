@@ -1944,7 +1944,9 @@ def _mutate_RunCorpusAction(
             )
 
         # Validate document exists and belongs to the action's corpus
-        document = BaseService.get_or_none(Document, doc_pk, user)
+        document = BaseService.get_or_none(
+            Document, doc_pk, user, wanted_for=PermissionTypes.CREATE
+        )
         if (
             document is None
             or not active_paths(action.corpus_id).filter(document=document).exists()

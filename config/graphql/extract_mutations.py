@@ -50,6 +50,9 @@ from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services.authorization import log_unseen, one_of
+from opencontractserver.shared.services.authorization.corpuses import (
+    covered_documents,
+)
 from opencontractserver.shared.services.authorization.sources import (
     extract_details,
 )
@@ -1326,9 +1329,10 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
             ExtractService.filter_documents_in_scope(user, extract.corpus, requested)
         )
         extract.documents.add(*doc_objs)
-        log_unseen(
-            user, Document, {int(pk) for pk in doc_pks} - {d.pk for d in doc_objs}
-        )
+        left_out = {int(pk) for pk in doc_pks} - {doc.pk for doc in doc_objs}
+        log_unseen(user, Document, left_out)
+        covered = covered_documents(user, extract.corpus_id)
+        log_unseen(user, Document, left_out, PermissionTypes.CREATE, among=covered)
 
         ok = True
         skipped = len(set(doc_pks)) - len(doc_objs)
@@ -1563,7 +1567,9 @@ def _mutate_StartDocumentExtract(
     fieldset_pk = from_global_id(fieldset_id)[1]
 
     # Verify visibility for both document and fieldset via service layer.
-    document = BaseService.get_or_none(Document, doc_pk, info.context.user)
+    document = BaseService.get_or_none(
+        Document, doc_pk, info.context.user, wanted_for=PermissionTypes.CREATE
+    )
     fieldset = BaseService.get_or_none(Fieldset, fieldset_pk, info.context.user)
     if document is None or fieldset is None:
         return payload_cls(ok=False, message="Resource not found", obj=None)

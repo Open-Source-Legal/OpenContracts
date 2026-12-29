@@ -162,7 +162,9 @@ def _drf_mutation_body(
 
         if is_update:
             lookup_pk = from_global_id(kwargs[lookup_field])[1]
-            obj = BaseService.get_or_none(model, lookup_pk, info.context.user)
+            obj = BaseService.get_or_none(
+                model, lookup_pk, info.context.user, wanted_for=PermissionTypes.UPDATE
+            )
             if obj is None:
                 raise model.DoesNotExist(  # type: ignore[attr-defined]
                     f"{model.__name__} matching query does not exist."
@@ -272,7 +274,9 @@ def _drf_deletion_body(
             f"'{lookup_field}' is required to identify the object to delete."
         )
     pk = from_global_id(lookup_value)[1]
-    obj = BaseService.get_or_none(model, pk, info.context.user)
+    obj = BaseService.get_or_none(
+        model, pk, info.context.user, wanted_for=PermissionTypes.DELETE
+    )
     if obj is None:
         raise model.DoesNotExist(  # type: ignore[attr-defined]
             f"{model.__name__} matching query does not exist."

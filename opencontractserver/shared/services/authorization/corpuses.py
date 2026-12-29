@@ -57,6 +57,14 @@ def reachable_paths(user):
     )
 
 
+def covered_documents(user, corpus_id=None):
+    """The documents that READ on a corpus opens to ``user``: on this one, or on any."""
+    paths = reachable_paths(user)
+    if corpus_id is not None:
+        paths = paths.filter(corpus_id=corpus_id)
+    return Document.objects.filter(pk__in=paths.values("document_id"))
+
+
 def readable_paths(user, corpus_id, *, history=False):
     """Current live paths need corpus READ. History also needs document READ."""
     paths = (

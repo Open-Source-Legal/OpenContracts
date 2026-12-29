@@ -53,13 +53,19 @@ class BaseService:
         pk: Any,
         user: Any,
         permission: Any = None,
+        *,
+        wanted_for: Any = None,
     ) -> Any | None:
         """The row, if it exists and ``user`` has ``permission`` (READ) on it.
 
         ``None`` otherwise, for a malformed ``pk`` too: a caller cannot tell a row
         that is missing from one that is forbidden, and must not try to.
+
+        A mutation that looks up a document by READ, and checks its change afterwards,
+        names the change with ``wanted_for``. The audit trail needs it
+        (``authorization/lookups.py::lookup``).
         """
-        return lookup(model.objects, pk, user, permission)
+        return lookup(model.objects, pk, user, permission, wanted_for=wanted_for)
 
     @staticmethod
     def get_all_or_none(model: Any, pks: Any, user: Any, permission: Any) -> Any | None:

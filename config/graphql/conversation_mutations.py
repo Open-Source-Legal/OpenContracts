@@ -239,7 +239,9 @@ def _mutate_CreateThreadMutation(
                         message="You do not have permission to create threads for this document",
                         obj=None,
                     )
-                document = BaseService.get_or_none(Document, document_pk, user)
+                document = BaseService.get_or_none(
+                    Document, document_pk, user, wanted_for=PermissionTypes.COMMENT
+                )
                 if document is None or (
                     corpus is not None
                     and not active_paths(corpus.pk).filter(document=document).exists()

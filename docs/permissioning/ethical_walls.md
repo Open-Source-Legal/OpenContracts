@@ -298,6 +298,9 @@ one. Code that refuses a write asks one of these, which end in `log_denial`,
   recorded only if it belongs to a GraphQL mutation, and that mutation fails. A batch
   that leaves such rows out records them although it succeeds. The answer stays the same,
   so it does not tell whether they exist.
+- Somebody who reads a document through its corpus can read it. If a write takes a grant
+  on the document itself, the entry names what they wanted to do. A mutation that looks
+  the document up by READ says so with `wanted_for` (`BaseService.get_or_none`).
 - `use_automationcredential` says that a credential lacks the scope for a write.
 - One request leaves at most `MAX_REFUSALS_AT_ONCE` entries. A line in the log says how
   many more there were.

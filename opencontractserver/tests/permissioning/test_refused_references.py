@@ -3,7 +3,9 @@
 from typing import Any, ClassVar
 
 from django.db import connection
+from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from walls import barriers
 from walls.models import AuditEvent
 
 from opencontractserver.constants.permissioning import WRITE_REFUSED
@@ -218,3 +220,137 @@ class RefusedReferencesTests(test_refused_writes.RefusalCase):
         set_permissions_for_obj_to_user(self.reader, self.private, [P.READ])
         _, recorded, _ = self.outcome(UPDATE_ARTIFACT, slug=self.artifact.slug)
         self.assertEqual(recorded, [("update_artifact", str(self.artifact.pk))])
+
+
+class ReadThroughACorpusTests(test_refused_writes.RefusalCase):
+    """READ on a corpus covers its documents. Changing one takes a grant of its own."""
+
+    document: ClassVar[Document]
+    own: ClassVar[Corpus]
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.document = RefusedReferencesTests.file(cls.corpus, cls.owner)
+        cls.own = Corpus.objects.create(title="Own", creator=cls.reader)
+
+    def mutations(self):
+        """(query, variables, the verb that it takes on the document)"""
+        corpus = to_global_id("CorpusType", self.corpus.pk)
+        document = to_global_id("DocumentType", self.document.pk)
+        both = {"corpus": corpus, "document": document}
+        fieldset = Fieldset.objects.create(name="S", creator=self.reader)
+        return (
+            (
+                'mutation ($id: String!) { updateDocument(id: $id, title: "x") { ok } }',
+                {"id": document},
+                "update",
+            ),
+            (
+                "mutation ($id: String!) { deleteDocument(id: $id) { ok } }",
+                {"id": document},
+                "remove",
+            ),
+            (
+                """mutation ($corpus: String!, $document: String!) {
+                    createThread(
+                        corpusId: $corpus, documentId: $document, title: "T",
+                        initialMessage: "x"
+                    ) { ok }
+                }""",
+                both,
+                "comment",
+            ),
+            (
+                """mutation ($id: String!) {
+                    retryDocumentProcessing(documentId: $id) { ok }
+                }""",
+                {"id": document},
+                "update",
+            ),
+            (
+                """mutation ($corpus: String!, $document: String!) {
+                    restoreDeletedDocument(
+                        corpusId: $corpus, documentId: $document
+                    ) { ok }
+                }""",
+                both,
+                "update",
+            ),
+            (
+                """mutation ($corpus: String!, $document: String!) {
+                    permanentlyDeleteDocument(
+                        corpusId: $corpus, documentId: $document
+                    ) { ok }
+                }""",
+                both,
+                "remove",
+            ),
+            (
+                """mutation ($id: ID!, $fieldset: ID!) {
+                    startExtractForDoc(documentId: $id, fieldsetId: $fieldset) { ok }
+                }""",
+                {"id": document, "fieldset": to_global_id("FieldsetType", fieldset.pk)},
+                "create",
+            ),
+        )
+
+    def test_the_record_says_what_they_were_refused(self):
+        pk = str(self.document.pk)
+        for query, variables, verb in self.mutations():
+            with self.subTest(query.split("{")[1].split("(")[0].strip()):
+                self.assertEqual(
+                    self.refused(query, **variables),
+                    [(f"{verb}_document", "document", pk)],
+                )
+
+    def test_behind_a_wall_they_cannot_even_read_it(self):
+        barriers.screen("Conflict", parties=[self.reader], objects=[self.document])
+        entry = ("read_document", "document", str(self.document.pk))
+        with override_settings(WALLS_ENFORCE_WALLS=True):
+            for query, variables, _ in self.mutations():
+                with self.subTest(query.split("{")[1].split("(")[0].strip()):
+                    self.assertEqual(self.refused(query, **variables), [entry])
+
+    def test_nor_once_it_has_left_the_corpus(self):
+        self.corpus.remove_document(document=self.document, user=self.owner)
+        query, variables, _ = self.mutations()[0]
+        self.assertEqual(
+            self.refused(query, **variables),
+            [("read_document", "document", str(self.document.pk))],
+        )
+
+    def test_what_a_batch_leaves_out(self):
+        """A copy, and the results of an extract, take READ on the document itself."""
+        extract = Extract.objects.create(
+            name="E",
+            corpus=self.corpus,
+            fieldset=Fieldset.objects.create(name="S", creator=self.reader),
+            creator=self.reader,
+        )
+        ids = [to_global_id("DocumentType", self.document.pk)]
+        entry = ("create_document", "document", str(self.document.pk))
+        for query, variables, expected in (
+            (LINK, {"corpus": to_global_id("CorpusType", self.own.pk)}, [entry]),
+            (
+                ADD_TO_EXTRACT,
+                {"extract": to_global_id("ExtractType", extract.pk)},
+                [entry],
+            ),
+            # It is not there to be removed, whoever asks.
+            (REMOVE, {"corpus": to_global_id("CorpusType", self.own.pk)}, []),
+        ):
+            with self.subTest(query.split("{")[1].split("(")[0].strip()):
+                AuditEvent.objects.filter(action=WRITE_REFUSED).delete()
+                self.assertTrue(self.attempt(query, ids=ids, **variables))
+                self.assertEqual([row[1:] for row in self.refusals()], expected)
+
+    def test_a_query_leaves_nothing(self):
+        refusals = Refusals()
+        query = "query ($id: ID!) { document(id: $id) { title } }"
+        with refusals.collecting():
+            execute_as(
+                self.reader, query, id=to_global_id("DocumentType", self.document.pk)
+            )
+        refusals.store()
+        self.assertEqual(self.refusals(), [])

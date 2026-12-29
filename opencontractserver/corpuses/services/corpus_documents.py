@@ -440,7 +440,10 @@ class CorpusDocumentService(BaseService):
         # ``Q(creator=user) | Q(is_public=True) | Q(id__in=permitted_ids)``
         # filter. Closes the N+1 the previous per-doc shim loop introduced.
         documents = list(cls.filter_visible(Document, user).filter(pk__in=document_ids))
-        log_unseen(user, Document, set(document_ids) - {doc.pk for doc in documents})
+        left_out = set(document_ids) - {doc.pk for doc in documents}
+        log_unseen(user, Document, left_out)
+        covered = access.covered_documents(user)
+        log_unseen(user, Document, left_out, PermissionTypes.CREATE, among=covered)
 
         added_count = 0
         added_ids = []

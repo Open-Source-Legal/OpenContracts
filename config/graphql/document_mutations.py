@@ -820,7 +820,6 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
     def mutate(root, info, document_id) -> RetryDocumentProcessing:
         from opencontractserver.documents.models import DocumentProcessingStatus
         from opencontractserver.tasks.doc_tasks import retry_document_processing
-        from opencontractserver.types.enums import PermissionTypes
 
         try:
             # Decode global ID
@@ -830,7 +829,9 @@ def _mutate_RetryDocumentProcessing(payload_cls, root, info, **kwargs):
             # collapses 'document doesn't exist' and 'caller can't READ it'
             # into the same None return so the response can't be used to
             # enumerate document existence.
-            document = BaseService.get_or_none(Document, doc_pk, info.context.user)
+            document = BaseService.get_or_none(
+                Document, doc_pk, info.context.user, wanted_for=PermissionTypes.UPDATE
+            )
             if document is None:
                 return RetryDocumentProcessing(
                     ok=False, message="Document not found", document=None
@@ -913,7 +914,9 @@ def _mutate_RestoreDeletedDocument(payload_cls, root, info, **kwargs):
             corpus_pk = from_global_id(corpus_id)[1]
 
             # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(Document, doc_pk, user)
+            document = BaseService.get_or_none(
+                Document, doc_pk, user, wanted_for=PermissionTypes.UPDATE
+            )
             if document is None:
                 return RestoreDeletedDocument(
                     ok=False, message=not_found_msg, document=None
@@ -1058,7 +1061,9 @@ def _mutate_PermanentlyDeleteDocument(payload_cls, root, info, **kwargs):
             corpus_pk = from_global_id(corpus_id)[1]
 
             # IDOR-safe fetch via the service layer.
-            document = BaseService.get_or_none(Document, doc_pk, user)
+            document = BaseService.get_or_none(
+                Document, doc_pk, user, wanted_for=PermissionTypes.DELETE
+            )
             if document is None:
                 return PermanentlyDeleteDocument(ok=False, message=not_found_msg)
 

@@ -176,6 +176,7 @@ class Write:
     def __init__(self) -> None:
         self.is_refused = True  # Also if it ends with an exception.
         self.unfound: list[_Refusal] = []
+        self.attempts: list[tuple[_Refusal, QuerySet]] = []
 
 
 _write: ContextVar[Write | None] = ContextVar("current_write", default=None)
@@ -191,13 +192,30 @@ def writing() -> Iterator[Write]:
         _write.reset(token)
         for refusal in write.unfound if write.is_refused else ():
             record_unfound(*refusal)
+        for refusal, among in write.attempts if write.is_refused else ():
+            record_attempt(*refusal, among=among)
 
 
-def not_found(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
-    """A lookup by READ found nothing. That matters only for a write."""
+def not_found(
+    user_id: Any,
+    model: type[Model],
+    pk: Any,
+    permission: str,
+    *,
+    among: QuerySet | None = None,
+) -> None:
+    """A lookup by READ found nothing. That matters only for a write.
+
+    It counts if the person cannot read the row, or if the row is ``among`` these.
+    """
     write, pk = _write.get(), as_key(model, pk)
-    if write is not None and pk is not None:
-        write.unfound.append(_Refusal(user_id, model, pk, permission))
+    if write is None or pk is None:
+        return
+    refusal = _Refusal(user_id, model, pk, permission)
+    if among is None:
+        write.unfound.append(refusal)
+    else:
+        write.attempts.append((refusal, among))
 
 
 def write_line(user_id: Any, action: Any, model: type[Model], pk: Any) -> None:
@@ -247,6 +265,9 @@ def _of_rows_that_exist(
 def _unreadable(
     unfound: Iterable[_Refusal], people: dict[Any, Any]
 ) -> Iterator[_Refusal]:
+    # The rules are built on this module.
+    from opencontractserver.shared.services.authorization import corpuses
+
     asked: defaultdict[tuple[Any, type[Model]], list[_Refusal]] = defaultdict(list)
     for refusal in unfound:
         asked[refusal.user_id, refusal.model].append(refusal)
@@ -257,6 +278,9 @@ def _unreadable(
         except (AttributeError, TypeError):
             continue  # No rule says who may read these.
         hidden = _keys(rows.all(), pks) - _keys(readable, pks)
+        if hidden and model._meta.label == "documents.Document":
+            # ``visible_to_user`` leaves out what a corpus opens to its readers.
+            hidden -= _keys(corpuses.covered_documents(people.get(user_id)), hidden)
         yield from (each for each in refusals if each.pk in hidden)
 
 
