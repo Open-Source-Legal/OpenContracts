@@ -11,6 +11,7 @@ from walls import barriers
 from walls.shortcuts import assign_perm
 
 from opencontractserver.agents.models import AgentConfiguration
+from opencontractserver.badges.models import Badge
 from opencontractserver.conversations.models import (
     ChatMessage,
     Conversation,
@@ -185,7 +186,7 @@ class ChatOwnershipTests(DiscussionCase):
                 creator=self.owner,
             )
         # Superusers list the actions on chats too.
-        admin = User.objects.create_superuser(username="admin")
+        admin = User.objects.create_superuser(username="site-admin")
         for user, locks in ((self.owner, 1), (moderators[0], 1), (admin, 2)):
             with self.subTest(user=user.username):
                 data = execute_as(
@@ -491,6 +492,8 @@ class DeletionTests(DiscussionCase):
                 self.assertFalse(self.delete(self.moderator, row))
 
     def test_a_notification_that_fails_undoes_nothing(self):
+        # Migrations make badges, one of them for the first message of a user.
+        Badge.objects.all().delete()
         insert = QuerySet._insert  # type: ignore[attr-defined]
         failed: list[str] = []
 

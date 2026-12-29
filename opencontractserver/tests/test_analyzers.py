@@ -44,6 +44,10 @@ class TestOpenContractsAnalyzers(TestCase):
 
         Group.objects.get_or_create(name=settings.DEFAULT_PERMISSIONS_GROUP)
 
+        # Migrations make analyzers, and a default label set with labels.
+        for model in (Analyzer, LabelSet, AnnotationLabel):
+            model.objects.all().delete()
+
         # We're turning off signals so we can more easily test the async gremlin
         # install logic without having to patch into the signal handlers.
         # Disconnect all signals for GremlinEngine

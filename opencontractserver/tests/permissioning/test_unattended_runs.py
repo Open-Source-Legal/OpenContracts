@@ -223,7 +223,7 @@ class RunScopeTests(TestCase):
         )
         private = private_result(self.corpus, self.document, self.poster)
         # The admin behind an installation-wide action cannot read this corpus.
-        admin = User.objects.create_superuser(username="admin", password="x")
+        admin = User.objects.create_superuser(username="site-admin", password="x")
         self.assertFalse(self.corpus.user_can(admin, P.READ))
         admins_scope = RunScope(self.corpus.pk, admin.pk, self.poster.pk)
         for scope in (self.scope, admins_scope):

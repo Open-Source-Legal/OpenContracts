@@ -51,6 +51,8 @@ class IngestCorpusCommandTests(TestCase):
         # if the command actually grants creator permissions (only superusers
         # bypass guardian), so the grant assertion below is meaningful.
         cls.owner = User.objects.create_user(username="ingest-owner", password="x")
+        # The command defaults to the first one, and a migration may have made one.
+        User.objects.filter(is_superuser=True).update(is_superuser=False)
         cls.superuser = User.objects.create_user(username="ingest-super", password="x")
         cls.superuser.is_superuser = True
         cls.superuser.save()

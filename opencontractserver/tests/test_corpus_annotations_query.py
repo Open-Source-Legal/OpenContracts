@@ -47,7 +47,7 @@ class TestCorpusAnnotationsQuery(TestCase):
             username="viewer", email="viewer@test.com", password="test123"
         )
         cls.superuser = User.objects.create_superuser(
-            username="admin", email="admin@test.com", password="admin123"
+            username="site-admin", email="admin@test.com", password="admin123"
         )
 
         # Create corpus

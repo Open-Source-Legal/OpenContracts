@@ -49,6 +49,8 @@ class CreateDefaultLabelsetTestCase(TestCase):
 
     @classmethod
     def setUpTestData(cls):
+        # The first superuser owns the seed, and a migration may have made one.
+        User.objects.filter(is_superuser=True).update(is_superuser=False)
         cls.superuser = User.objects.create_superuser(
             username="seed-superuser",
             email="seed@example.com",
