@@ -356,4 +356,38 @@ test.describe("DocumentDiscussionsContent", () => {
     // Component should render (compact mode is internal to ThreadList)
     await expect(page.getByText("Document Discussions")).toBeVisible();
   });
+
+  test("offers no new thread to someone who reads the document through its corpus only", async ({
+    mount,
+    page,
+  }) => {
+    const mocks = [
+      {
+        request: {
+          query: GET_CONVERSATIONS,
+          variables: {
+            documentId: "doc-1",
+            conversationType: "THREAD",
+            limit: 20,
+          },
+        },
+        result: { data: mockThreads },
+      },
+    ];
+
+    await mount(
+      <DocumentDiscussionsContentTestWrapper
+        mocks={mocks}
+        documentPermissions={[]}
+      >
+        <DocumentDiscussionsContent documentId="doc-1" corpusId="corpus-1" />
+      </DocumentDiscussionsContentTestWrapper>
+    );
+
+    // The threads are theirs to read.
+    await expect(page.getByText("indemnification clause")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /start new discussion/i })
+    ).toHaveCount(0);
+  });
 });

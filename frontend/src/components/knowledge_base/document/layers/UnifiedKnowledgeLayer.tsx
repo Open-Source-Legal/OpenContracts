@@ -38,6 +38,7 @@ import { getCreatorDisplay } from "../../../../utils/userDisplay";
 import { useSummaryVersions } from "../floating_summary_preview/hooks/useSummaryVersions";
 import { SafeMarkdown } from "../../markdown/SafeMarkdown";
 import { toast } from "react-toastify";
+import { useCorpusState } from "../../../annotator/context/CorpusAtom";
 
 interface Props {
   documentId: string;
@@ -54,6 +55,10 @@ const UnifiedKnowledgeLayer: React.FC<Props> = ({
   parentLoading,
   readOnly = false,
 }) => {
+  // The summary belongs to the corpus, so changing it takes UPDATE there.
+  const { canUpdateCorpus } = useCorpusState();
+  const canEditSummary = canUpdateCorpus && !readOnly;
+
   /** local component state **/
   const [versionSidebarCollapsed, setVersionSidebarCollapsed] = useState(false);
   const [mobileView, setMobileView] = useState<"versions" | "content">(
@@ -233,7 +238,7 @@ const UnifiedKnowledgeLayer: React.FC<Props> = ({
               <BookOpen /> {metadata.title || "Untitled Document"} - Summary
             </h2>
             <div className="header-actions">
-              {!isEditingSummary && isViewingCurrent && !readOnly && (
+              {!isEditingSummary && isViewingCurrent && canEditSummary && (
                 <Button
                   variant="primary"
                   leftIcon={<Pencil size={16} />}

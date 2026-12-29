@@ -234,6 +234,8 @@ export function useDocumentPermissions() {
       permissions: currentPermissions,
 
       /** Permission checks */
+      /** On the document itself. A reader of its corpus sees it without this. */
+      canRead: currentPermissions.includes(PermissionTypes.CAN_READ),
       canPublish: currentPermissions.includes(PermissionTypes.CAN_PUBLISH),
       canRemove: currentPermissions.includes(PermissionTypes.CAN_REMOVE),
       canComment: currentPermissions.includes(PermissionTypes.CAN_COMMENT),

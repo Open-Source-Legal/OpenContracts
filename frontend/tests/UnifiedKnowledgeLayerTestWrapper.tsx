@@ -1,6 +1,9 @@
 import React from "react";
 import { MockedProvider, MockedResponse } from "@apollo/client/testing";
 import { InMemoryCache } from "@apollo/client";
+import { createStore, Provider as JotaiProvider } from "jotai";
+import { corpusStateAtom } from "../src/components/annotator/context/CorpusAtom";
+import { PermissionTypes } from "../src/components/types";
 import UnifiedKnowledgeLayer from "../src/components/knowledge_base/document/layers/UnifiedKnowledgeLayer";
 import { GET_DOCUMENT_SUMMARY_VERSIONS } from "../src/components/knowledge_base/document/floating_summary_preview/graphql/documentSummaryQueries";
 
@@ -10,6 +13,8 @@ interface UnifiedKnowledgeLayerTestWrapperProps {
   metadata?: any;
   parentLoading?: boolean;
   mocks?: MockedResponse[];
+  corpusPermissions?: PermissionTypes[];
+  readOnly?: boolean;
 }
 
 // Default metadata
@@ -84,7 +89,18 @@ export const UnifiedKnowledgeLayerTestWrapper: React.FC<
   metadata = defaultMetadata,
   parentLoading = false,
   mocks = [],
+  corpusPermissions = [],
+  readOnly = false,
 }) => {
+  const [store] = React.useState(() => {
+    const created = createStore();
+    created.set(corpusStateAtom, (state) => ({
+      ...state,
+      myPermissions: corpusPermissions,
+    }));
+    return created;
+  });
+
   // Add default mocks if not provided
   const allMocks = [createSummaryRevisionsMock(documentId, corpusId), ...mocks];
 
@@ -98,12 +114,15 @@ export const UnifiedKnowledgeLayerTestWrapper: React.FC<
           background: "#f5f5f5",
         }}
       >
-        <UnifiedKnowledgeLayer
-          documentId={documentId}
-          corpusId={corpusId}
-          metadata={metadata}
-          parentLoading={parentLoading}
-        />
+        <JotaiProvider store={store}>
+          <UnifiedKnowledgeLayer
+            documentId={documentId}
+            corpusId={corpusId}
+            metadata={metadata}
+            parentLoading={parentLoading}
+            readOnly={readOnly}
+          />
+        </JotaiProvider>
       </div>
     </MockedProvider>
   );
