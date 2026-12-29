@@ -14,17 +14,27 @@ from opencontractserver.worker_uploads.models import CorpusAccessToken, WorkerAc
 
 _WATCHED = {
     WorkerAccount: ("is_active",),
-    CorpusAccessToken: ("is_active", "expires_at", "can_push_authority_sections"),
+    CorpusAccessToken: (
+        "is_active",
+        "expires_at",
+        "can_push_authority_sections",
+        "corpus_id",
+        "worker_account_id",
+    ),
 }
 
 
 def _state(row: Any) -> dict[str, Any]:
-    return {field: getattr(row, field) for field in _WATCHED[type(row)]}
+    """Of a row as it was loaded, ready for ``detail``."""
+    state = {field: getattr(row, field) for field in _WATCHED[type(row)]}
+    if state.get("expires_at"):
+        state["expires_at"] = state["expires_at"].isoformat()
+    return state
 
 
 def _record(row: Any, event: str, **detail: Any) -> None:
     if isinstance(row, CorpusAccessToken):
-        holder, detail["corpus"] = row.worker_account.user, row.corpus_id
+        holder, detail["corpus_id"] = row.worker_account.user, row.corpus_id
     else:
         holder = row.user
     record_credential(row, holder, event=event, **detail)
@@ -43,22 +53,19 @@ def remember_state(sender: Any, instance: Any, raw: bool, **kwargs: Any) -> None
 def record_change(sender: Any, instance: Any, raw: bool, **kwargs: Any) -> None:
     if raw:
         return
-    now, before = _state(instance), instance._state_before
-    if update_fields := kwargs.get("update_fields"):
-        now = {**(before or {}), **{f: v for f, v in now.items() if f in update_fields}}
+    # What the database holds now, which ``update_fields`` can limit.
+    now, before = (
+        _state(sender._base_manager.get(pk=instance.pk)),
+        instance._state_before,
+    )
     if before is None:
-        changed, event = now, "created"
-    else:
-        changed = {field: now[field] for field in now if now[field] != before[field]}
-        event = "changed"
-    if not changed:
+        _record(instance, "created", **now)
         return
+    changed = {field: now[field] for field in now if now[field] != before[field]}
     if set(changed) == {"is_active"}:
-        event = "activated" if instance.is_active else "deactivated"
-        changed = {}
-    if changed.get("expires_at"):
-        changed["expires_at"] = changed["expires_at"].isoformat()
-    _record(instance, event, **changed)
+        _record(instance, "activated" if changed["is_active"] else "deactivated")
+    elif changed:
+        _record(instance, "changed", **changed)
 
 
 @receiver(post_delete, sender=WorkerAccount)

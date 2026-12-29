@@ -420,7 +420,6 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
     # Apply conversation filter if provided
     conversation_pk = from_global_id(conversation_id)[1]
     queryset = queryset.filter(conversation_id=conversation_pk)
-    not_found(info.context.user, Conversation, conversation_pk)  # If it is hidden.
 
     # Apply ordering
     messages = ordered(
@@ -429,7 +428,10 @@ def _resolve_Query_chat_messages(root, info, conversation_id, order_by=None, **k
         ("created_at", "modified", "msg_type"),
         default="created_at",
     )
-    return as_page(messages.select_related("creator"))
+    page = as_page(messages.select_related("creator"))
+    if not page:  # Empty, or hidden.
+        not_found(info.context.user, Conversation, conversation_pk)
+    return page
 
 
 def q_chat_messages(

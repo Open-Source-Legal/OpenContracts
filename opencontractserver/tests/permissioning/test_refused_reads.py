@@ -107,7 +107,7 @@ from opencontractserver.utils.ids import to_global_id
 from opencontractserver.utils.permissioning import (
     set_permissions_for_obj_to_user as grant,
 )
-from opencontractserver.worker_uploads.models import WorkerAccount
+from opencontractserver.worker_uploads.models import CorpusAccessToken, WorkerAccount
 from opencontractserver.worker_uploads.services import (
     CorpusAccessTokenService,
     WorkerAccountService,
@@ -218,6 +218,22 @@ class RefusedReadTests(AuditCase):
         }"""
         address = {"owner": self.owner.slug, "slug": self.document.slug}
         self.assertEqual(self.query(by_slug, **address), self.refused(self.document))
+
+    def test_the_messages_of_a_thread_that_is_open(self):
+        """Nothing is looked up afterwards, and nobody is said to have been refused who got
+        an answer."""
+        thread = Conversation.objects.create(title="T", creator=self.reader)
+        ChatMessage.objects.create(
+            conversation=thread, creator=self.reader, msg_type="HUMAN", content="x"
+        )
+        gid = to_global_id("ConversationType", thread.pk)
+        refusals = Refusals()
+        with acting_as(self.reader), refusals.collecting():
+            execute_as(
+                self.reader, f'{{ chatMessages(conversationId: "{gid}") {{ id }} }}'
+            )
+        with self.assertNumQueries(0):
+            refusals.store()
 
     def test_what_is_not_there_was_not_refused(self):
         gid = to_global_id("CorpusType", 0)
@@ -965,6 +981,10 @@ class ProgramTests(AuditCase):
             self.asked(call("create_thread_message", thread_id=hidden.pk, content="x")),
             self.refused(hidden, WRITE_REFUSED),
         )
+        self.assertEqual(
+            AuditEvent.objects.get(action=WRITE_REFUSED).detail,
+            {"via": "mcp create_thread_message"},
+        )
 
     def call_agent_tool(self, **ids):
         tool = PydanticAIToolFactory.from_function(
@@ -1353,6 +1373,21 @@ class AccessChangeTests(AuditCase):
                 (MODERATOR_REMOVED, "corpus", str(self.private.pk), self.owner), events
             )
 
+    def test_somebody_who_appointed_a_moderator_deletes_their_own_account(self):
+        former = User.objects.create_user("former")
+        CorpusModerator.objects.create(
+            corpus=self.private, user=self.reader, creator=former
+        )
+        own = Corpus.objects.create(title="Goes too", creator=former)
+        CorpusModerator.objects.create(corpus=own, user=self.reader, creator=former)
+        name = str(former)
+        self.changes(former.delete, by=User.objects.get(pk=former.pk))
+        connection.check_constraints()  # Which a commit does.
+        event = AuditEvent.objects.get(action=MODERATOR_REMOVED)
+        self.assertEqual(event.object_pk, str(self.private.pk))
+        self.assertEqual((event.actor, event.actor_repr), (None, name))
+        self.assertEqual(event.user, self.reader)
+
     def test_a_moderator_who_goes_with_the_corpus_or_the_account(self):
         CorpusModerator.objects.create(
             corpus=self.private, user=self.reader, creator=self.owner
@@ -1374,6 +1409,8 @@ class AccessChangeTests(AuditCase):
         account = made.value
         of_account = (CREDENTIAL_CHANGED, "workeraccount", str(account.pk), admin)
         self.assertIn(of_account, events)
+        event = AuditEvent.objects.get(action=CREDENTIAL_CHANGED)
+        self.assertEqual(event.detail, {"event": "created", "is_active": True})
         made, events = self.changes(
             lambda: CorpusAccessTokenService.create_token(
                 self.owner, worker_account_id=account.pk, corpus_id=self.private.pk
@@ -1388,7 +1425,8 @@ class AccessChangeTests(AuditCase):
             event.detail,
             {
                 "event": "created",
-                "corpus": self.private.pk,
+                "corpus_id": self.private.pk,
+                "worker_account_id": account.pk,
                 "is_active": True,
                 "expires_at": None,
                 "can_push_authority_sections": False,
@@ -1404,6 +1442,22 @@ class AccessChangeTests(AuditCase):
             by=admin,
         )
         self.assertEqual(events, [of_account])
+
+    def test_a_key_that_opens_something_else_from_now_on(self):
+        account = WorkerAccount.create_with_user(name="scanner", creator=self.owner)
+        token, _ = CorpusAccessToken.create_token(
+            worker_account=account,
+            corpus=self.private,
+            expires_at="2030-01-01T00:00:00Z",  # type: ignore[arg-type]
+        )
+        other = Corpus.objects.create(title="Other", creator=self.owner)
+        token.corpus = other
+        self.assertEqual(len(self.changes(token.save)[1]), 1)
+        detail = AuditEvent.objects.get().detail
+        self.assertEqual(detail, {"event": "changed", "corpus_id": other.pk})
+        token.is_active = False
+        self.changes(lambda: token.save(update_fields=["rate_limit_per_minute"]))
+        self.assertFalse(AuditEvent.objects.exists())  # It is still active.
 
     def test_keys_for_programs_in_the_admin(self):
         admin = User.objects.create_superuser("audit-admin", password="x")

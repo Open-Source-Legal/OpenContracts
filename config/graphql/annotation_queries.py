@@ -986,7 +986,6 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
     # Now build query to stuff they want to see (filter to annotations in this corpus or with NO corpus FK, which
     # travel with document.
     q_objects = Q(corpus_id=corpus_django_pk) | Q(corpus_id__isnull=True)
-    not_found(info.context.user, Corpus, corpus_django_pk)  # If it is hidden.
 
     # If for_analysis_ids is passed in, only show annotations from those analyses, otherwise only show human
     # annotations.
@@ -1002,7 +1001,6 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
     if document_id is not None:
         doc_pk = from_global_id(document_id)[1]
         q_objects.add(Q(document_id=doc_pk), Q.AND)
-        not_found(info.context.user, Document, doc_pk)
 
     final_queryset = queryset.filter(q_objects).order_by(
         "created", "page"
@@ -1016,6 +1014,12 @@ def _resolve_Query_bulk_doc_annotations_in_corpus(root, info, corpus_id, **kwarg
         "analysis__analyzer",
         # 'embeddings' # If needed
     )
+    # This loads the rows of the answer. Nothing of the corpus, or of the document, among
+    # them can mean that it is hidden.
+    if document_id is not None and not final_queryset:
+        not_found(info.context.user, Document, doc_pk)
+    if str(corpus_django_pk) not in {str(row.corpus_id) for row in final_queryset}:
+        not_found(info.context.user, Corpus, corpus_django_pk)
     return final_queryset
 
 

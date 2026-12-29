@@ -42,11 +42,14 @@ def _name(who: Any) -> str:
     return "" if who is None else str(who)[:_LONGEST]
 
 
-def _record(events: Iterable[dict[str, Any]]) -> None:
+def _record(events: Iterable[dict[str, Any]], leaving: Collection[Any] = ()) -> None:
+    """``leaving`` are the IDs of accounts that are being deleted. An entry about that
+    keeps their name, and cannot point at them."""
     with naming_the_actor():
         actor = audit.current_actor()
+        author = None if getattr(actor, "pk", None) in leaving else actor
         AuditEvent.objects.bulk_create(
-            AuditEvent(actor=actor, actor_repr=_name(actor), **event)
+            AuditEvent(actor=author, actor_repr=_name(actor), **event)
             for event in events
         )
 
@@ -79,8 +82,10 @@ def set_public(rows: QuerySet, is_public: bool) -> None:
         )
 
 
-def record_moderator(appointment: Any, *, removed: bool = False) -> None:
-    """Who moderates a corpus, and with which powers."""
+def record_moderator(
+    appointment: Any, *, removed: bool = False, leaving: Collection[Any] = ()
+) -> None:
+    """Who moderates a corpus, and with which powers. ``leaving`` as in ``_record``."""
     _record(
         [
             {
@@ -90,7 +95,8 @@ def record_moderator(appointment: Any, *, removed: bool = False) -> None:
                 "detail": {} if removed else {"powers": appointment.permissions},
                 **_about(appointment.corpus),
             }
-        ]
+        ],
+        leaving,
     )
 
 

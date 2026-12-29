@@ -35,17 +35,18 @@ def record_appointment(instance, raw, **kwargs):
 
 @receiver(post_delete, sender=CorpusModerator)
 def record_dismissal(instance, origin, **kwargs):
-    """``origin`` is what the deletion started from: a row or a queryset. If that is the
-    person or the corpus, nobody took the appointment away, and an entry could not point at
-    them any more. If it is whoever made the appointment, the person loses it."""
+    """``origin`` is what the deletion started from: a row or a queryset. If the person or
+    the corpus goes, nobody took the appointment away, and an entry could not point at them
+    any more. If only the account goes that made the appointment, the person loses it.
+    """
     model = getattr(origin, "model", type(origin))
-    if model is get_user_model():
-        accounts = [origin] if isinstance(origin, model) else origin
-        dismissed = instance.user_id not in {each.pk for each in accounts}
-    else:
-        dismissed = model is CorpusModerator
-    if dismissed:
+    if model is CorpusModerator:
         record_moderator(instance, removed=True)
+    elif model is get_user_model():
+        accounts = [origin] if isinstance(origin, model) else origin
+        leaving = {each.pk for each in accounts}
+        if leaving.isdisjoint({instance.user_id, instance.corpus.creator_id}):
+            record_moderator(instance, removed=True, leaving=leaving)
 
 
 @receiver(pre_delete, sender="corpuses.Corpus")

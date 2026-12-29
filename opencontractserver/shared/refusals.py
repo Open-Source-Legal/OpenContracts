@@ -299,7 +299,7 @@ class Write:
 
     def __init__(self) -> None:
         self.is_refused = True  # Also if it ends with an exception.
-        self.unfound: list[_Refusal] = []
+        self.unfound: list[tuple[_Refusal, str]] = []  # With the way in.
         self.sought: list[_Sought] = []
 
 
@@ -314,13 +314,13 @@ def writing() -> Iterator[Write]:
         yield write
     finally:
         _write.reset(token)
-        for refusal in write.unfound:
+        for refusal, via in write.unfound:
             if write.is_refused:
                 with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_WRITES) as notes:
                     notes.unfound[refusal] = None
-                    notes.via.setdefault(refusal, way_in())
+                    notes.via.setdefault(refusal, via)
             else:
-                _record_unread(refusal)
+                _record_unread(refusal, via)
         for sought in write.sought:
             if write.is_refused:
                 with _notes_on(sought.user_id, settings.AUDIT_REFUSED_WRITES) as notes:
@@ -336,9 +336,9 @@ def not_found(user_id: Any, model: type[Model], pk: Any, permission: str) -> Non
         return
     refusal = _Refusal(user_id, model, pk, permission)
     if write is not None:
-        write.unfound.append(refusal)
+        write.unfound.append((refusal, way_in()))
     else:
-        _record_unread(refusal)
+        _record_unread(refusal, way_in())
 
 
 def none_of(user_id: Any, rows: QuerySet, permission: str) -> None:
@@ -353,11 +353,11 @@ def none_of(user_id: Any, rows: QuerySet, permission: str) -> None:
         _record_sought(sought)
 
 
-def _record_unread(refusal: _Refusal) -> None:
+def _record_unread(refusal: _Refusal, via: str) -> None:
     if _is_asking(refusal.user_id):
         with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_READS) as notes:
             notes.unread[refusal] = None
-            notes.via.setdefault(refusal, way_in())
+            notes.via.setdefault(refusal, via)
 
 
 def _record_sought(sought: _Sought) -> None:
