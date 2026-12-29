@@ -5617,11 +5617,11 @@ class TestGetCorpusDocuments_CamlAndDeleted(TestCase):
 class TestGetCorpusCamlArticles(TestCase):
     """
     SCENARIO: ``get_corpus_caml_articles`` returns the corpus's
-    ``Readme.CAML`` / ``text/markdown`` document(s) under the same
+    ``Readme.CAML`` / ``text/markdown`` document under the same
     corpus-as-gate semantic as the rest of the corpus-objs service.
 
-    BUSINESS RULE: A CAML article is a Document with
-    ``title="Readme.CAML"`` and ``file_type="text/markdown"``. The
+    BUSINESS RULE: The CAML article is the Document at the path
+    ``"Readme.CAML"`` with ``file_type="text/markdown"``. The
     method returns at most one per corpus today but is shaped as a
     queryset so future multi-article designs don't break the signature.
     Permission denial returns an empty queryset (not an exception) —
@@ -5650,7 +5650,7 @@ class TestGetCorpusCamlArticles(TestCase):
         self.anonymous = AnonymousUser()
 
         # Private corpus with: regular PDF, CAML article, and a markdown
-        # file that is NOT a CAML article (wrong title). The decoy
+        # file that is NOT a CAML article (another path). The decoy
         # markdown is the load-bearing fixture for
         # ``test_excludes_non_caml_markdown``.
         self.private_corpus = Corpus.objects.create(
@@ -5685,7 +5685,7 @@ class TestGetCorpusCamlArticles(TestCase):
             corpus=self.private_corpus,
             creator=self.owner,
             folder=None,
-            path="/Readme.CAML",
+            path=CAML_ARTICLE_TITLE,
             version_number=1,
             is_current=True,
             is_deleted=False,
@@ -5725,7 +5725,7 @@ class TestGetCorpusCamlArticles(TestCase):
             corpus=self.public_corpus,
             creator=self.owner,
             folder=None,
-            path="/Readme.CAML",
+            path=CAML_ARTICLE_TITLE,
             version_number=1,
             is_current=True,
             is_deleted=False,
@@ -5754,8 +5754,8 @@ class TestGetCorpusCamlArticles(TestCase):
         self.assertEqual(qs.count(), 0)
 
     def test_excludes_non_caml_markdown(self):
-        """A markdown file with a different title is NOT a CAML article
-        and must be excluded — the title filter is load-bearing."""
+        """A markdown file at a different path is NOT a CAML article
+        and must be excluded — the path filter is load-bearing."""
         qs = CorpusDocumentService.get_corpus_caml_articles(
             user=self.owner, corpus=self.private_corpus
         )

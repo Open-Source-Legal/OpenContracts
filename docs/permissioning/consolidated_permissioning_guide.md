@@ -148,7 +148,9 @@ manage ingestion sources, change a corpus action or delete a column of an extrac
 whatever has been granted. Upload tokens are for the creator and superusers. All of this stops at a wall
 (`roles.py::owned_rows`). The short description and the icon of a corpus are not
 reserved: `updateCorpus` changes them for anyone with UPDATE. The article editor on the
-corpus page saves `Readme.CAML` as a document, so the rules for uploads apply to it.
+corpus page uploads `Readme.CAML` to the path of the article
+(`document_imports/services.py::_article_path`), so the rules for uploads apply to it: UPDATE
+on the corpus for the first one, and on the article as well for a new version.
 
 ## Annotations, relationships and notes
 

@@ -37,6 +37,10 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from filetype import filetype
 
+from opencontractserver.constants.document_processing import (
+    CAML_ARTICLE_TITLE,
+    MARKDOWN_MIME_TYPE,
+)
 from opencontractserver.constants.zip_import import (
     BULK_UPLOAD_OWNER_CACHE_PREFIX,
     get_bulk_upload_owner_cache_ttl_seconds,
@@ -383,6 +387,19 @@ def _queue_import(task_signature: Signature, *, task_id: str | None = None) -> N
         transaction.on_commit(send)
 
 
+def _article_path(filename: str, title: str, file_type: str) -> str | None:
+    """The path of the article of a corpus, if an upload that names no folder is one.
+
+    The article editor saves the article this way. At its own path it becomes the next
+    version, if the user may replace the one that is there. Anywhere else the corpus
+    would not show it.
+    """
+    is_article = filename == title == CAML_ARTICLE_TITLE
+    return (
+        CAML_ARTICLE_TITLE if is_article and file_type == MARKDOWN_MIME_TYPE else None
+    )
+
+
 def import_document_for_user(
     *,
     user,
@@ -543,10 +560,15 @@ def import_document_for_user(
                 error="Folder not found in the specified corpus",
             )
 
+    # Only a person who names the corpus means its front page.
+    by_name = access_token is None and add_to_corpus_id is not None
+    path = _article_path(filename, title, kind) if by_name and folder is None else None
+
     try:
         document, status, _ = corpus.import_content(
             content=file_bytes,
             content_file=file_obj,
+            path=path,
             user=effective_user,
             filename=filename,
             folder=folder,

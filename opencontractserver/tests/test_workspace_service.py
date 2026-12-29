@@ -221,7 +221,7 @@ class CorpusDocumentCountTestCase(TestCase):
 
         document, _status, _path = import_document(
             corpus=self.corpus,
-            path=f"{title}.md" if file_type == "text/markdown" else title,
+            path=title,
             content=b"body",
             user=self.user,
             file_type=file_type,

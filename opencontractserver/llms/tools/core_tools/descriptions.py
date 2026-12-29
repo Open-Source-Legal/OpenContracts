@@ -2,14 +2,10 @@
 
 from typing import Any
 
-from opencontractserver.constants.document_processing import (
-    CAML_ARTICLE_TITLE,
-    MARKDOWN_MIME_TYPE,
-)
 from opencontractserver.constants.truncation import (
     MAX_DESCRIPTION_RESPONSE_PREVIEW_LENGTH,
 )
-from opencontractserver.corpuses.models import Corpus
+from opencontractserver.corpuses.models import CAML_ARTICLE_DOCUMENT_PATH_Q, Corpus
 from opencontractserver.documents.models import Document
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
@@ -57,9 +53,7 @@ def get_corpus_description(
     # account may be deactivated while others go on working in the corpus.
     # TODO(#1848): take the invoking user and look it up as them.
     caml_doc = Document.objects.filter(
-        path_records__in=active_paths(corpus.pk),
-        title=CAML_ARTICLE_TITLE,
-        file_type=MARKDOWN_MIME_TYPE,
+        path_records__in=active_paths(corpus.pk).filter(CAML_ARTICLE_DOCUMENT_PATH_Q)
     ).first()
     if caml_doc is None:
         return ""

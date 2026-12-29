@@ -62,6 +62,7 @@ from opencontractserver.corpuses.models import (
     CorpusGroup,
     CorpusVote,
 )
+from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.shared.request_memo import request_memo
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.utils.auth import is_authenticated_user
@@ -99,9 +100,10 @@ def _resolve_CorpusType_readme_caml_document(root, info):
     Existing clients use mdDescription (URL) or descriptionPreview
     (text). New clients that need revision history or any other
     Document field can fetch it here. Resolves from the cached FK
-    — see spec §4.5.
+    — see spec §4.5. The front page and the article editor use it.
     """
-    return root.readme_caml_document
+    user = getattr(getattr(info, "context", None), "user", None)
+    return CorpusDocumentService.readable_article(user, root)
 
 
 def _resolve_CorpusType_icon(root, info):
@@ -1700,10 +1702,6 @@ def _get_queryset_CorpusType(queryset, info):
     visible_qs = BaseService.filter_visible_qs(queryset, user)
     # Prefetch the Readme.CAML FK so mdDescription / readmeCamlDocument
     # resolve in O(1) per row. See spec §4.5.
-    from opencontractserver.corpuses.services.corpus_documents import (
-        CorpusDocumentService,
-    )
-
     visible_qs = CorpusDocumentService.with_readme_caml_doc(visible_qs)
 
     # Annotate the viewer's vote in one Subquery per page so

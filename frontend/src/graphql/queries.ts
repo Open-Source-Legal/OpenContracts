@@ -7418,24 +7418,21 @@ export const GET_CORPUS_DOCUMENT_TOC_EDGES = gql`
 // ============================================================================
 
 export const GET_CORPUS_ARTICLE = gql`
-  query GetCorpusArticle($corpusId: String!, $title: String!) {
-    documents(
-      inCorpusWithId: $corpusId
-      title: $title
-      includeCaml: true
-      first: 1
-    ) {
-      edges {
-        node {
+  query GetCorpusArticle($corpusId: ID!) {
+    corpus(id: $corpusId) {
+      id
+      # Derived from the article, so a refetch after saving updates both.
+      description
+      descriptionPreview
+      readmeCamlDocument {
+        id
+        title
+        txtExtractFile
+        modified
+        creator {
           id
-          title
-          txtExtractFile
-          modified
-          creator {
-            id
-            slug
-            email
-          }
+          slug
+          email
         }
       }
     }
@@ -7444,24 +7441,25 @@ export const GET_CORPUS_ARTICLE = gql`
 
 export interface GetCorpusArticleInput {
   corpusId: string;
-  title: string;
 }
 
 export interface GetCorpusArticleOutput {
-  documents: {
-    edges: Array<{
-      node: {
+  corpus: {
+    id: string;
+    description: string;
+    descriptionPreview: string;
+    readmeCamlDocument: {
+      id: string;
+      title: string;
+      txtExtractFile: string | null;
+      modified: string;
+      creator: {
         id: string;
-        title: string;
-        txtExtractFile: string | null;
-        modified: string;
-        creator: {
-          id: string;
-          email: string;
-        };
+        slug: string | null;
+        email: string;
       };
-    }>;
-  };
+    } | null;
+  } | null;
 }
 
 // ============================================================================

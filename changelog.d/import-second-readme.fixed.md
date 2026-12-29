@@ -4,8 +4,8 @@
   with its threads and metadata values, and only an info line said so. It now leaves out
   only the document with the path of the article (`_possible_articles`). All documents with
   that title still stay out if the archive does not tell which one is the article (version 1,
-  no `document_paths`, an unclear reference), and if the corpus has a description but no
-  article. A warning now says so if there are several. A document with the
+  no `document_paths`, an unclear reference). A warning now says so if there are several. A
+  document with the
   `canonical_key` of the article of the corpus does not replace it either
   (`_canonical_identity_target_path`).
 - **A document titled `Readme.CAML` that is filed elsewhere no longer resets the description

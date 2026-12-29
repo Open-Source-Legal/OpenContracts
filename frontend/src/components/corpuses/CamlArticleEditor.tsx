@@ -23,8 +23,6 @@ import { OS_LEGAL_COLORS } from "../../assets/configurations/osLegalStyles";
 import { CAML_ARTICLE_FILENAME } from "../../assets/configurations/constants";
 import {
   GET_CORPUS_ARTICLE,
-  GetCorpusArticleInput,
-  GetCorpusArticleOutput,
   GET_EXTRACTS,
   GetExtractsOutput,
 } from "../../graphql/queries";
@@ -35,6 +33,7 @@ import {
 } from "../../graphql/mutations";
 import { CamlArticle, CamlThemeProvider } from "@os-legal/caml-react";
 import { parseCamlArticle } from "./caml/normalizeCamlSource";
+import { useCorpusArticle } from "../../hooks/useCorpusArticle";
 import { useCamlComponentRenderer } from "../../hooks/useCamlComponentRenderer";
 import { buildComponentProseFence } from "../../utils/camlComponents";
 import { CAML_COMPONENTS } from "../../utils/camlComponentRegistry";
@@ -405,18 +404,11 @@ export const CamlArticleEditor: React.FC<CamlArticleEditorProps> = ({
   const extractPickerTriggerRef = useRef<HTMLButtonElement>(null);
 
   // Query for existing Readme.CAML
-  const articleVars = useMemo<GetCorpusArticleInput>(
-    () => ({ corpusId, title: CAML_ARTICLE_FILENAME }),
-    [corpusId]
-  );
-
-  const { data, refetch } = useQuery<
-    GetCorpusArticleOutput,
-    GetCorpusArticleInput
-  >(GET_CORPUS_ARTICLE, {
-    variables: articleVars,
-    skip: !isOpen,
-  });
+  const {
+    article: articleDoc,
+    loaded,
+    refetch,
+  } = useCorpusArticle(corpusId, { skip: !isOpen });
 
   const [uploadDocument, { loading: saving }] = useMutation<
     UploadDocumentOutputProps,
@@ -425,12 +417,10 @@ export const CamlArticleEditor: React.FC<CamlArticleEditorProps> = ({
     refetchQueries: [
       {
         query: GET_CORPUS_ARTICLE,
-        variables: { corpusId, title: CAML_ARTICLE_FILENAME },
+        variables: { corpusId },
       },
     ],
   });
-
-  const articleDoc = data?.documents?.edges?.[0]?.node;
 
   // Load content from existing document or start with template
   useEffect(() => {
@@ -450,14 +440,14 @@ export const CamlArticleEditor: React.FC<CamlArticleEditorProps> = ({
           setContent(CAML_TEMPLATE);
           setCurrentContent(CAML_TEMPLATE);
         });
-    } else if (data && !articleDoc) {
+    } else if (loaded && !articleDoc) {
       // No existing article — start fresh
       setIsNew(true);
       setContent(CAML_TEMPLATE);
       setCurrentContent(CAML_TEMPLATE);
       setHasChanges(false);
     }
-  }, [articleDoc, data, isOpen]);
+  }, [articleDoc, loaded, isOpen]);
 
   // Track changes
   useEffect(() => {

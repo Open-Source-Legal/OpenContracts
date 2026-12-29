@@ -160,11 +160,18 @@ class CorpusMembershipTests(SurfaceCase):
         self.assertEqual(self.metadata_documents(self.conflicted), {self.sibling.pk})
         self.assertEqual(self.metadata_documents(self.colleague), self.both)
 
-    def test_article_listing(self):
+    def file_article(self) -> Document:
         article = Document.objects.create(
             title="Readme.CAML", file_type="text/markdown", creator=self.owner
         )
-        filed, _, _ = self.matter.add_document(document=article, user=self.owner)
+        with self.captureOnCommitCallbacks(execute=True):
+            filed, _, path = self.matter.add_document(document=article, user=self.owner)
+            path.path = "Readme.CAML"
+            path.save(update_fields=["path"])
+        return filed
+
+    def test_article_listing(self):
+        filed = self.file_article()
 
         def articles(user):
             return list(
@@ -175,6 +182,21 @@ class CorpusMembershipTests(SurfaceCase):
         self.wall.protect(filed)
         self.assertEqual(articles(self.conflicted), [])
         self.assertEqual(articles(self.colleague), [filed])
+
+    def test_front_page(self):
+        """The corpus points to its article, which does not ask who may read it."""
+        filed = self.file_article()
+        query = "query($id: ID!) { corpus(id: $id) { readmeCamlDocument { id } } }"
+
+        def front_page(user):
+            corpus = to_global_id("CorpusType", self.matter.pk)
+            return execute_as(user, query, id=corpus)["corpus"]["readmeCamlDocument"]
+
+        shown = {"id": to_global_id("DocumentType", filed.pk)}
+        self.assertEqual(front_page(self.conflicted), shown)
+        self.wall.protect(filed)
+        self.assertIsNone(front_page(self.conflicted))
+        self.assertEqual(front_page(self.colleague), shown)
 
     def test_agent_results(self):
         agent = AgentConfiguration.objects.create(
