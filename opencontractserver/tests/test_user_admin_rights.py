@@ -164,3 +164,10 @@ class UserAdminRightsTests(TestCase):
         self.assertContains(page, "Superuser status")
         self.assertFalse(set(RIGHTS) & set(page.context["adminform"].form.fields))
         self.assertEqual(UserAdmin.only_superusers_change, RIGHTS)
+
+    def test_the_box_that_activates_an_account_says_so(self):
+        page = self.client.get(
+            reverse("admin:users_user_change", args=[self.person.pk])
+        )
+        box = page.context["adminform"].form["is_active"]
+        self.assertEqual((box.label, box.value()), ("Active", True))
