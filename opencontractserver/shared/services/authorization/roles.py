@@ -5,9 +5,10 @@
 """
 
 from opencontractserver.shared.user_can_mixin import is_deactivated
+from opencontractserver.types.enums import PermissionTypes as P
 
 from . import log_denial, one_of
-from .ethical_walls import fence
+from .ethical_walls import fence, walled
 
 
 def site_admin(user) -> bool:
@@ -36,18 +37,27 @@ def is_creator(user, row) -> bool:
     return row.creator_id == user.pk
 
 
-def owned_rows(rows, user, *, admins=False):
+def owned_rows(rows, user, action=P.READ, *, admins=False):
     """The rows ``user`` created, except those behind an ethical wall.
 
     For what stays with the author even when UPDATE is delegated. ``admins``
     lets site administrators in as well, for tokens and workers. A wall stops
     them like anyone else.
+
+    Say with ``action`` if the rows are to be changed. A legal hold leaves READ, and
+    stops every change: also one that takes another right, such as PERMISSION, stops at
+    a hold that names UPDATE alone.
     """
     if not getattr(user, "is_authenticated", False) or is_deactivated(user):
         return rows.none()
     if not (admins and site_admin(user)):
         rows = rows.filter(creator=user)
-    return rows.filter(fence(rows.model, user))
+    return rows.filter(*(fence(rows.model, user, each) for each in _held(action)))
+
+
+def _held(action):
+    """What a wall may name to stop ``action`` on what stays with the author."""
+    return {action} if action == P.READ else {P.UPDATE, action}
 
 
 def administers(user, subject, action, *, pk=None) -> bool:
@@ -59,8 +69,11 @@ def administers(user, subject, action, *, pk=None) -> bool:
 
 
 def authored(user, row, action) -> bool:
-    """``is_creator`` before a write that stays with the author."""
-    allowed = is_creator(user, row)
+    """``is_creator`` before a write that stays with the author, unless a wall or a
+    legal hold stops it, as in ``owned_rows``."""
+    allowed = is_creator(user, row) and not any(
+        walled(user, row, each) for each in _held(action)
+    )
     if not allowed:
         log_denial(user, row, action)
     return allowed
@@ -71,4 +84,5 @@ def own_row(rows, pk, user, action, *, admins=False, among=None):
 
     ``among`` is for ``log_attempt``.
     """
-    return one_of(owned_rows(rows, user, admins=admins), pk, user, action, among=among)
+    own = owned_rows(rows, user, action, admins=admins)
+    return one_of(own, pk, user, action, among=among)

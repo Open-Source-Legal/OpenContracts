@@ -1,5 +1,6 @@
 """Source privacy is independent of access to the source's detail view."""
 
+from django.contrib.auth.models import AnonymousUser
 from django.db.models import Q
 
 from opencontractserver.analyzer.models import Analysis
@@ -92,6 +93,17 @@ def can_change_column(user, column, action, **options):
 def extract_details(user, corpus_id=None):
     """A readable parent alone cannot disclose private extract results."""
     return source_details(visible_extracts_for(user), user, "corpus", corpus_id)
+
+
+def previewed_extracts():
+    """Public extracts of public corpuses. A link preview names them.
+
+    That is all of an extract that somebody sees without signing in.
+    """
+    visitor = AnonymousUser()
+    return authorized_rows(Extract, visitor, P.READ).filter(
+        corpus__in=readable_rows(Corpus, visitor)
+    )
 
 
 def analysis_details(user, corpus_id=None):

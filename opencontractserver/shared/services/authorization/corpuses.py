@@ -195,18 +195,19 @@ def document_record_error(user, corpus_id, document_id, action):
     return ""
 
 
-def can_replace_document(user, path, *, attempt=True):
+def can_replace_document(user, path, *, attempt=True, whoever_wrote_it=False):
     """Put a new version at ``path``: by upload, or by restoring an earlier one.
 
     Changing the corpus is checked separately, by ``can_change_contents``. The
     document at the path must be the user's to change as well, or theirs from the
     first version: a version from an earlier release belongs to its uploader.
-    An ethical wall stops both.
+    ``whoever_wrote_it`` leaves that out, for a caller with a rule of its own.
+    An ethical wall stops all of them.
     """
     document, update = path.document, PermissionTypes.UPDATE
     if (
         user.is_authenticated
-        and version_tree_owner_id(document) == user.pk
+        and (whoever_wrote_it or version_tree_owner_id(document) == user.pk)
         and not ethical_walls.walled(user, document, update)
     ):
         return True

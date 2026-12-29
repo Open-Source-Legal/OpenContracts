@@ -66,6 +66,7 @@ class CorpusService(BaseService):
     """
 
     BUSY = "This corpus is still being processed. Try again when it has finished."
+    NOT_YOURS_TO_CHANGE = "Corpus not found or you do not have permission to update it."
 
     @staticmethod
     def claim_lock(corpus_id: Any) -> bool:
@@ -193,9 +194,7 @@ class CorpusService(BaseService):
         from opencontractserver.documents.versioning import import_document
 
         if not cls.creator_may_change(user, corpus):
-            return ServiceResult.failure(
-                "Corpus not found or you do not have permission to update it."
-            )
+            return ServiceResult.failure(cls.NOT_YOURS_TO_CHANGE)
 
         # No-op when the candidate body is byte-identical to the current
         # CAML head. ``import_document`` does not deduplicate on content
@@ -213,17 +212,20 @@ class CorpusService(BaseService):
             # No CAML doc yet and the new body is empty — nothing to do.
             return ServiceResult.success(None)
 
-        doc, _status, _path = import_document(
-            corpus=corpus,
-            path=CAML_ARTICLE_TITLE,
-            content=candidate_body.encode("utf-8"),
-            user=user,
-            file_type=MARKDOWN_MIME_TYPE,
-            title=CAML_ARTICLE_TITLE,
-            # The corpus creator decides its description, whoever wrote the
-            # current one.
-            require_update=False,
-        )
+        try:
+            doc, _status, _path = import_document(
+                corpus=corpus,
+                path=CAML_ARTICLE_TITLE,
+                content=candidate_body.encode("utf-8"),
+                user=user,
+                file_type=MARKDOWN_MIME_TYPE,
+                title=CAML_ARTICLE_TITLE,
+                # The corpus creator decides its description, whoever wrote the
+                # current one.
+                require_update=False,
+            )
+        except PermissionError:  # A wall or a legal hold around the article itself.
+            return ServiceResult.failure(cls.NOT_YOURS_TO_CHANGE)
         if not cls.user_has(doc, user, PermissionTypes.CRUD):
             set_permissions_for_obj_to_user(user, doc, [PermissionTypes.CRUD])
         cls.log_action("Updated description for", corpus, user)
@@ -314,9 +316,7 @@ class CorpusService(BaseService):
         success result, or a permission failure.
         """
         if not cls.creator_may_change(user, corpus):
-            return ServiceResult.failure(
-                "Corpus not found or you do not have permission to update it."
-            )
+            return ServiceResult.failure(cls.NOT_YOURS_TO_CHANGE)
 
         import uuid
 

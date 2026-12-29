@@ -148,6 +148,8 @@ class CorpusAccessTokenService(BaseService):
         from opencontractserver.corpuses.models import Corpus
         from opencontractserver.worker_uploads.models import CorpusAccessToken
 
+        # A legal hold does not stop this: it takes a right away, and the hold does not
+        # stop the uploads that the token lets in.
         corpora = owned_rows(Corpus.objects.all(), user, admins=True)
         tokens = CorpusAccessToken.objects.filter(corpus__in=corpora)
         token = one_of(tokens, token_id, user, PermissionTypes.UPDATE)

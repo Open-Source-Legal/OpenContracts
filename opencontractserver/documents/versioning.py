@@ -400,7 +400,8 @@ def import_document(
         record_metadata_event: When matching content has changed document/path
             metadata, append a same-version ``DocumentPath`` lifecycle node.
         require_update: ``user`` needs UPDATE on a document already at ``path``.
-            Only for a caller with a rule of its own to turn off.
+            Only for a caller with a rule of its own to turn off. A wall or a legal
+            hold around the document stops it all the same.
 
     Returns:
         Tuple of (document, status, path_record) where status is one of:
@@ -478,7 +479,9 @@ def import_document(
         )
 
         if current_path:
-            if require_update and not can_replace_document(user, current_path):
+            if not can_replace_document(
+                user, current_path, whoever_wrote_it=not require_update
+            ):
                 raise PermissionError(
                     f"{path} holds a document that you do not have permission to "
                     "replace."

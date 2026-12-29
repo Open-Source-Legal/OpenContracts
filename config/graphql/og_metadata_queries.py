@@ -47,6 +47,7 @@ from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization.sources import previewed_extracts
 from opencontractserver.shared.services.authorization.standard import readable_rows
 from opencontractserver.utils.ids import primary_key
 
@@ -277,13 +278,11 @@ def _resolve_Query_og_extract_metadata(root, info, extract_id):
     from opencontractserver.extracts.models import Extract, Fieldset
 
     try:
-        # Signed-out readers have no extract listing to borrow, so this asks
-        # for the flag. The corpus and fieldset are named in the preview too,
-        # and each has to be public on its own.
-        extract = Extract.objects.select_related("corpus", "creator").get(
-            pk=primary_key(extract_id),
-            is_public=True,
-            corpus__in=_published(Corpus),
+        # The fieldset is named in the preview too, and has to be public on its own.
+        extract = (
+            previewed_extracts()
+            .select_related("corpus", "creator")
+            .get(pk=primary_key(extract_id))
         )
         fieldset = (
             _published(Fieldset).filter(pk=extract.fieldset_id).first()

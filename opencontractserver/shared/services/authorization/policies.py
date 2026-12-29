@@ -128,7 +128,7 @@ def _badge_change(user, badge, action, **options):
 
 def _appointment(user, moderator, action, **options):
     corpora = type(moderator.corpus).objects.filter(pk=moderator.corpus_id)
-    return owned_rows(corpora, user).exists()
+    return owned_rows(corpora, user, P.PERMISSION).exists()
 
 
 def _administered(user, row, action, **options):
