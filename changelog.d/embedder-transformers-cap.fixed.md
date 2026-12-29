@@ -1,1 +1,0 @@
-- Restored accelerated embedder builds by pinning Transformers to 5.15.1. Dependabot skips versions 5.16 and later until Optimum Intel supports them.

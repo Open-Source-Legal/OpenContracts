@@ -1,1 +1,0 @@
-- Serialize concurrent permission replacements on the same object so a downgrade cannot leave grants from another request in place.

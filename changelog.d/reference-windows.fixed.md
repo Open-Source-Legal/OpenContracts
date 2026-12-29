@@ -1,1 +1,0 @@
-- Citation verification now rejects out-of-window evidence, blank quotations and equally close competing matches while recovering unambiguous offset drift.

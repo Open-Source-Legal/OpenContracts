@@ -1,1 +1,0 @@
-- Corpus-wide benchmark recall, precision and character IoU now distinguish identical offsets in different documents. Wrong-document hits still consume rank and retrieval space.
