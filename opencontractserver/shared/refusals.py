@@ -164,6 +164,12 @@ def record_attempt(
             notes.in_any_case.add(refusal)
 
 
+def record_unfound(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
+    """For a row that a write went without, whether or not the write succeeded."""
+    with _notes_on(user_id) as notes:
+        notes.unfound[_Refusal(user_id, model, pk, permission)] = None
+
+
 class Write:
     """One mutation. What it did not find was refused, if it is refused itself."""
 
@@ -184,8 +190,7 @@ def writing() -> Iterator[Write]:
     finally:
         _write.reset(token)
         for refusal in write.unfound if write.is_refused else ():
-            with _notes_on(refusal.user_id) as notes:
-                notes.unfound[refusal] = None
+            record_unfound(*refusal)
 
 
 def not_found(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:

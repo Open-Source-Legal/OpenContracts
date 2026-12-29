@@ -49,6 +49,21 @@ def log_attempt(user, model, pk, action, *, among=None, in_any_case=False):
         )
 
 
+def log_unseen(user, model, pks):
+    """For a write that did not find these rows among those it can use, because of READ.
+
+    It leaves them out, or fails, and says no more than that. The audit trail looks up
+    afterwards which of them exist and are hidden from ``user``. The others were not
+    refused: they are missing, or do not belong where they were looked for. So the log has
+    no line for any of them.
+    """
+    user_id, read = getattr(user, "pk", user), codename(model, PermissionTypes.READ)
+    for pk in pks:
+        pk = refusals.as_key(model, pk)
+        if pk is not None:
+            refusals.record_unfound(user_id, model, pk, read)
+
+
 def one_of(rows, pk, user, action, *, among=None, required=False):
     """The row with this ID among ``rows``, the ones that ``user`` may do ``action`` to.
 

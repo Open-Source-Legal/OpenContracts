@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from django.db.models import QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import ethical_walls
+from opencontractserver.shared.services.authorization import ethical_walls, log_unseen
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -440,6 +440,7 @@ class CorpusDocumentService(BaseService):
         # ``Q(creator=user) | Q(is_public=True) | Q(id__in=permitted_ids)``
         # filter. Closes the N+1 the previous per-doc shim loop introduced.
         documents = list(cls.filter_visible(Document, user).filter(pk__in=document_ids))
+        log_unseen(user, Document, set(document_ids) - {doc.pk for doc in documents})
 
         added_count = 0
         added_ids = []
@@ -530,10 +531,15 @@ class CorpusDocumentService(BaseService):
             Requires corpus DELETE permission. A document behind a wall is
             skipped like one that is not in the corpus.
         """
+        from opencontractserver.documents.models import Document
+
         if not access.can_delete_contents(user, corpus):
             return 0, "Permission denied: You do not have delete access to this corpus"
 
-        corpus_docs = cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
+        corpus_docs = list(
+            cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
+        )
+        log_unseen(user, Document, set(document_ids) - {doc.pk for doc in corpus_docs})
 
         removed_count = 0
         errors = []

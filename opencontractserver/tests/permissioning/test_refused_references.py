@@ -1,0 +1,220 @@
+"""What a write names without being able to see it, whether it fails or leaves it out."""
+
+from typing import Any, ClassVar
+
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from walls.models import AuditEvent
+
+from opencontractserver.constants.permissioning import WRITE_REFUSED
+from opencontractserver.corpuses.models import Artifact, Corpus, CorpusFolder
+from opencontractserver.documents.models import Document
+from opencontractserver.extracts.models import Extract, Fieldset
+from opencontractserver.shared.refusals import Refusals
+from opencontractserver.tests.helpers import execute_as
+from opencontractserver.tests.permissioning import test_refused_writes
+from opencontractserver.types.enums import PermissionTypes as P
+from opencontractserver.utils.ids import to_global_id
+from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
+
+LINK = """mutation ($corpus: String!, $ids: [String]!) {
+    linkDocumentsToCorpus(corpusId: $corpus, documentIds: $ids) { ok message }
+}"""
+REMOVE = """mutation ($corpus: String!, $ids: [String]!) {
+    removeDocumentsFromCorpus(corpusId: $corpus, documentIdsToRemove: $ids) {
+        ok message
+    }
+}"""
+MOVE = """mutation ($corpus: ID!, $ids: [ID]!, $folder: ID) {
+    moveDocumentsToFolder(corpusId: $corpus, documentIds: $ids, folderId: $folder) {
+        ok message
+    }
+}"""
+ADD_TO_EXTRACT = """mutation ($extract: ID!, $ids: [ID]!) {
+    addDocsToExtract(extractId: $extract, documentIds: $ids) { ok message }
+}"""
+REMOVE_FROM_EXTRACT = """mutation ($extract: ID!, $ids: [ID]!) {
+    removeDocsFromExtract(extractId: $extract, documentIdsToRemove: $ids) {
+        ok message
+    }
+}"""
+CREATE_GROUP = """mutation ($ids: [ID]!) {
+    createCorpusGroup(title: "G", corpusIds: $ids) { ok message }
+}"""
+UPDATE_ARTIFACT = """mutation ($slug: String!) {
+    updateArtifact(slug: $slug, title: "Mine") { ok message }
+}"""
+SUMMARIZE = """mutation ($corpus: ID!, $document: ID!) {
+    updateDocumentSummary(
+        corpusId: $corpus, documentId: $document, newContent: "x"
+    ) { ok message }
+}"""
+
+
+class RefusedReferencesTests(test_refused_writes.RefusalCase):
+    own: ClassVar[Corpus]
+    private: ClassVar[Corpus]
+    mine: ClassVar[Document]
+    hidden: ClassVar[Document]
+    folder: ClassVar[CorpusFolder]
+    extract: ClassVar[Extract]
+    artifact: ClassVar[Artifact]
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.own = Corpus.objects.create(title="Own", creator=cls.reader)
+        cls.private = Corpus.objects.create(title="Private", creator=cls.owner)
+        cls.mine = cls.file(cls.own, cls.reader)
+        cls.hidden = cls.file(cls.private, cls.owner)
+        cls.folder = CorpusFolder.objects.create(
+            name="F", corpus=cls.private, creator=cls.owner
+        )
+        cls.extract = Extract.objects.create(
+            name="E",
+            corpus=cls.own,
+            fieldset=Fieldset.objects.create(name="S", creator=cls.reader),
+            creator=cls.reader,
+        )
+        cls.artifact = Artifact.objects.create(
+            corpus=cls.private, template="spending-beeswarm", creator=cls.owner
+        )
+
+    @staticmethod
+    def file(corpus, user):
+        document = Document.objects.create(title="D", creator=user)
+        return corpus.add_document(document=document, user=user)[0]
+
+    def outcome(self, query, **variables) -> tuple[Any, list[tuple[str, str]], int]:
+        """The answer, (permission, object) of each entry, and the cost of the answer."""
+        AuditEvent.objects.filter(action=WRITE_REFUSED).delete()
+        refusals = Refusals()
+        with refusals.collecting(), CaptureQueriesContext(connection) as queries:
+            (answer,) = execute_as(self.reader, query, **variables).values()
+        refusals.store()
+        return answer, [(row[1], row[3]) for row in self.refusals()], len(queries)
+
+    def ids(self, *documents):
+        return [to_global_id("DocumentType", pk) for pk in documents]
+
+    def test_a_hidden_row_is_recorded_and_answered_like_a_missing_one(self):
+        """The answer names the ID that was sent, and differs in nothing else."""
+        corpus = to_global_id("CorpusType", self.own.pk)
+        extract = to_global_id("ExtractType", self.extract.pk)
+        self.extract.documents.add(self.hidden)
+        document = ("read_document", str(self.hidden.pk))
+
+        def documents(name, query, **variables):
+            return (
+                name,
+                query,
+                lambda pk: {**variables, "ids": self.ids(pk)},
+                self.hidden.pk,
+                document,
+            )
+
+        for name, query, variables, key, entry in (
+            documents("link", LINK, corpus=corpus),
+            documents("remove", REMOVE, corpus=corpus),
+            documents("move", MOVE, corpus=corpus),
+            documents("add to extract", ADD_TO_EXTRACT, extract=extract),
+            documents("remove from extract", REMOVE_FROM_EXTRACT, extract=extract),
+            (
+                "group",
+                CREATE_GROUP,
+                lambda pk: {"ids": [to_global_id("CorpusType", pk)]},
+                self.private.pk,
+                ("read_corpus", str(self.private.pk)),
+            ),
+            (
+                "move to folder",
+                MOVE,
+                lambda pk: {
+                    "corpus": corpus,
+                    "ids": self.ids(self.mine.pk),
+                    "folder": to_global_id("CorpusFolderType", pk),
+                },
+                self.folder.pk,
+                ("read_corpusfolder", str(self.folder.pk)),
+            ),
+            (
+                "artifact",
+                UPDATE_ARTIFACT,
+                lambda slug: {"slug": slug},
+                self.artifact.slug,
+                ("update_artifact", str(self.artifact.pk)),
+            ),
+            (
+                "summary",
+                SUMMARIZE,
+                lambda pk: {"corpus": corpus, "document": self.ids(pk)[0]},
+                self.hidden.pk,
+                document,
+            ),
+        ):
+            with self.subTest(name):
+                missing = "nothing" if isinstance(key, str) else 999_999
+                self.outcome(query, **variables(missing))  # Fills caches.
+                answer, recorded, cost = self.outcome(query, **variables(key))
+                other, nothing, same_cost = self.outcome(query, **variables(missing))
+                self.assertEqual(recorded, [entry])
+                self.assertEqual(nothing, [])
+                self.assertEqual(answer["ok"], other["ok"])
+                self.assertEqual(
+                    answer["message"].replace(str(key), "#"),
+                    other["message"].replace(str(missing), "#"),
+                )
+                self.assertEqual(cost, same_cost)
+
+    def test_the_rest_of_a_batch_is_carried_out(self):
+        loose = Document.objects.create(title="Loose", creator=self.reader)
+        corpus = to_global_id("CorpusType", self.own.pk)
+        answer, recorded, _ = self.outcome(
+            LINK, corpus=corpus, ids=self.ids(loose.pk, self.hidden.pk, 999_999)
+        )
+        self.assertEqual(answer["message"], "Successfully added 1 document(s)")
+        self.assertEqual(recorded, [("read_document", str(self.hidden.pk))])
+
+    def test_a_document_of_their_own_in_the_wrong_place_was_not_refused(self):
+        loose = Document.objects.create(title="Loose", creator=self.reader)
+        corpus = to_global_id("CorpusType", self.own.pk)
+        extract = to_global_id("ExtractType", self.extract.pk)
+        for query, variables in (
+            (REMOVE, {"corpus": corpus}),
+            (MOVE, {"corpus": corpus}),
+            (ADD_TO_EXTRACT, {"extract": extract}),
+            (REMOVE_FROM_EXTRACT, {"extract": extract}),
+        ):
+            with self.subTest(query.split("(")[2].split()[-1]):
+                recorded = self.outcome(query, ids=self.ids(loose.pk), **variables)[1]
+                self.assertEqual(recorded, [])
+
+    def test_a_summary_in_a_hidden_corpus_names_the_corpus(self):
+        _, recorded, _ = self.outcome(
+            SUMMARIZE,
+            corpus=to_global_id("CorpusType", self.private.pk),
+            document=self.ids(self.mine.pk)[0],
+        )
+        self.assertEqual(recorded, [("read_corpus", str(self.private.pk))])
+
+    def test_a_group_gets_no_hidden_member_by_a_change_either(self):
+        created = execute_as(
+            self.reader,
+            CREATE_GROUP.replace("{ ok message }", "{ corpusGroup { id } }"),
+            ids=[],
+        )
+        change = """mutation ($group: ID!, $ids: [ID]!) {
+            updateCorpusGroup(corpusGroupId: $group, corpusIds: $ids) { ok message }
+        }"""
+        answer, recorded, _ = self.outcome(
+            change,
+            group=created["createCorpusGroup"]["corpusGroup"]["id"],
+            ids=[to_global_id("CorpusType", self.private.pk)],
+        )
+        self.assertFalse(answer["ok"])
+        self.assertEqual(recorded, [("read_corpus", str(self.private.pk))])
+
+    def test_an_artifact_that_they_can_see_but_not_change(self):
+        set_permissions_for_obj_to_user(self.reader, self.private, [P.READ])
+        _, recorded, _ = self.outcome(UPDATE_ARTIFACT, slug=self.artifact.slug)
+        self.assertEqual(recorded, [("update_artifact", str(self.artifact.pk))])

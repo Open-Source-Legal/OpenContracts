@@ -49,7 +49,7 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization import log_unseen, one_of
 from opencontractserver.shared.services.authorization.sources import (
     extract_details,
 )
@@ -1326,6 +1326,9 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
             ExtractService.filter_documents_in_scope(user, extract.corpus, requested)
         )
         extract.documents.add(*doc_objs)
+        log_unseen(
+            user, Document, {int(pk) for pk in doc_pks} - {d.pk for d in doc_objs}
+        )
 
         ok = True
         skipped = len(set(doc_pks)) - len(doc_objs)
@@ -1386,6 +1389,7 @@ def _mutate_RemoveDocumentsFromExtract(
             )
         )
         extract.documents.remove(*documents)
+        log_unseen(user, Document, requested.keys() - {doc.pk for doc in documents})
         return payload_cls(
             ok=True,
             message="Success",
