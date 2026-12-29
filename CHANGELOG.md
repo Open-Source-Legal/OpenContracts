@@ -7,6 +7,2545 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-29
+
+**Back up the database before upgrading.** Several migrations change or remove data
+and cannot restore it when reversed. Read `docs/releases/v4.0.0.md` for the breaking
+changes, the upgrade steps and the limits on rolling back. Existing embeddings must be
+rebuilt before vector search finds them.
+
+### Added
+
+- Add hashed, expiring automation credentials with a metadata-only CLI lifecycle (`automation_credential`) and shared GraphQL/import REST authentication. Explicit operation scopes intersect with principal permissions and corpus restrictions; GraphQL checks the selected operation before execution, and chunked uploads preserve credential ownership through rotation while rechecking authorization at every stage. Apply users migration `0032` and document_imports migration `0002` before deploying (#2335).
+- Remote ingestion supports immutable run policies, conservative monetary
+  reservations, provider usage accounting, and resumable budget pauses. Worker
+  API and CLI controls expose queued and uncertain costs. Prepared-only runs
+  suppress server providers; server embedding runs require an explicitly priced
+  OpenAI adapter and reject configuration drift or fallback. Budgeted vectors
+  retain the shared embedding identity for readiness checks. Cross-corpus copies
+  preserve the source run, and an explicit adapter version allows resume after
+  cosmetic deployments (#2340).
+- Add admin GUI and authenticated GraphQL management of scoped automation credentials, with shared CLI validation, paginated metadata, one-time token display and separate administrator/principal audit attribution (#2381).
+- Add explicit `pipeline:read` and `pipeline:configure` automation scopes for superusers with all-corpus authorization. Permit component schemas and non-secret settings updates while denying user traversal, reset and secret management (#2382).
+- Preserve cited document versions with permanent links and separate access to current text. Current reference and relationship views exclude superseded sources, while handwritten document links follow new versions.
+- Carry human annotations and relationships onto new document versions automatically, flagged as unreviewed until a person approves, corrects or drops them, with review counts, reviewer history, and unchanged original evidence.
+- **`RelationshipType.sourceAnnotationIds` / `targetAnnotationIds` (#2609).**
+  These are unpaged lists of the global IDs of a relationship's readable
+  endpoints (`config/graphql/annotation_types.py::_readable_endpoint_ids`).
+  They return the rows of the `sourceAnnotations` / `targetAnnotations`
+  connections, through the same `AnnotationType` visibility hook. Those
+  connections are capped at `RELAY_CONNECTION_MAX_LIMIT` per page, so clients
+  such as Tabula Razer had to page each relationship through `relationship(id:)`;
+  one field now returns every endpoint.
+- **Tabula Razer is imported only at a named seam** (issue #2625).
+  `opencontractserver/shared/package_boundary_audit.py::OC_EXTRACT` lists the
+  nine server modules that may import `oc_extract`, each with its reason: the
+  extraction task and its two helpers, and one re-exporting module for each
+  general-purpose helper the server shares with the engine. An import anywhere
+  else under `opencontractserver/`, `config/` or `scripts/` fails
+  `tests/architecture/test_package_boundaries.py`, as does a listed module
+  that no longer imports it.
+- **The shared helpers' behaviour is pinned to the installed release.**
+  `tests/test_oc_extract_contract.py` holds the untrusted-content fence (exact
+  shape, tag escaping) and its notice (word for word), the OpenAI
+  Responses-only model family, Anthropic detection, the structured-output
+  budget, the `failure_mode=` vocabulary and the default extraction model. A
+  `tabula-razer` pin bump that changes any of them now fails here.
+- **Guards for the pinning rule** (issue #2626).
+  `frontend/src/__tests__/firstPartyPins.test.ts` fails when an `@os-legal/*`
+  package or `docxodus` is declared with anything but one exact version, in
+  any dependency section or in `resolutions`.
+  `opencontractserver/shared/first_party_pins_audit.py` fails when
+  `doc-chipper`, `tabula-razer` or `plasmapdf` is not `==` pinned in
+  `requirements/base.txt`, or when the mypy hook in `.pre-commit-config.yaml`
+  installs a different release; it runs in
+  `tests/architecture/test_first_party_pins.py` and as the `first-party-pins`
+  pre-commit hook.
+- **Ethical walls (information barriers), off by default (#2708).** A wall
+  takes access away and overrides authorship, the public flag, and direct and
+  group grants. See `docs/permissioning/ethical_walls.md`.
+  - Kinds: a *screen* keeps the listed users and groups out (a group is a
+    negative group / exclude list); a *restricted* wall admits only the listed
+    parties; a wall limited to `update_*` / `remove_*` permissions is a legal
+    hold. Walls can be timed and switched off without being deleted.
+  - Models `walls.Wall`, `walls.WallParty`, `walls.WallObject`, and an
+    append-only `walls.AuditEvent` trail of every wall change; all four are in
+    the Django admin (the audit trail read-only).
+  - Enforcement: `opencontractserver/shared/services/authorization/ethical_walls.py`,
+    called from `standard.py::authorized` and `standard.py::can_access`, so
+    `visible_to_user` and `user_can` both honour walls. A wall around a corpus
+    cascades to the documents filed in it; annotations, relationships, notes
+    and threads follow. A screened user's own notes, chats, threads and
+    messages on the walled matter are hidden too, and they lose any right to
+    moderate it (`ethical_walls.py::scope_fence`, used in `annotations.py` and
+    `discussions.py`). Mention search is fenced (`mentions.py`).
+  - A wall around a single document holds even though corpus READ normally
+    stands in for document READ. The rule is in one place,
+    `corpuses.py::covered_paths`, which corpus and folder listings, annotation
+    rules, document relationships, search, metadata, agent results and exports
+    start from.
+  - A legal hold on a document stops it from being permanently deleted from a
+    corpus's trash (`documents/versioning.py::permanently_delete_document`),
+    whatever the corpus allows.
+  - Settings (environment): `WALLS_ENFORCE_WALLS` (default `false`),
+    `WALLS_SUPERUSER_BYPASSES_WALLS` (default `false`), `WALLS_AUDIT_GRANTS`. With enforcement off no permission query changes and
+    none is added.
+  - Tests: `test_ethical_walls.py` and `test_ethical_wall_surfaces.py` in
+    `opencontractserver/tests/permissioning/`; the library's own tests live in
+    the Django-Walls repository.
+- **The audit trail records who makes a corpus or an analysis public or private**, who joins or
+  leaves a group, and changes of the superuser, staff and active flags of an account
+  (`opencontractserver/shared/access_events.py`, admin: **Walls → Audit events**). Publishing a
+  corpus opened it to everyone and left no entry, and its log line named nobody.
+- The storage guide says how long a link to a file works, and that `AWS_S3_CUSTOM_DOMAIN`
+  makes links that carry no signature and never expire.
+- Add main-branch production image builds and release requests, gated on successful CI, using short-lived Google Cloud authentication. Database migrations and rollouts are handled by the infrastructure release pipeline.
+- **Optional bulk embeddings pool for ingest** (supersedes #2282). `MicroserviceEmbedder`
+  gains `embeddings_microservice_url_bulk` (env `EMBEDDINGS_MICROSERVICE_URL_BULK`, seeded
+  via `migrate_pipeline_settings`). Ingest calls in `opencontractserver/tasks/embeddings_task.py`
+  pass `use_bulk_pool=True`, and `_get_service_config` sends them to the bulk URL when it is
+  set. Search queries stay on `embeddings_microservice_url`, so they are isolated from
+  ingest load. The URL is left out of `utils/embedding_identity.py::embedding_configuration`.
+  Adding the field would otherwise have re-fingerprinted every existing microservice vector
+  and made the vectors invisible to `valid_embeddings`. Budgeted runs (`embed_text_accounted`)
+  keep the policy-validated query endpoint. See `docs/deployment/performance_tuning.md`.
+- **CodeRabbit pull request review configuration** (`.coderabbit.yaml`). Reviews come from the CodeRabbit GitHub App, which an organization owner has to install on the repository; the file has no effect until then. It skips Dependabot PRs and leaves recorded test data (VCR cassettes, PAWLS and JSON fixtures) out of review. Coding rules are not repeated there because CodeRabbit reads the root `CLAUDE.md` by default.
+- **`prune_contentless_structural_annotations` management command** (`opencontractserver/annotations/management/commands/prune_contentless_structural_annotations.py`): removes contentless structural annotations stored before the parse-time filter, using the same rule. Only leaves are deleted, so `Annotation.parent`'s cascade never removes content; relationships left without a source or target are deleted. `--dry-run` lists matches by label and modality. Tests: `test_contentless_annotations.py`.
+- **`contract_data_model` is imported only at its seam.**
+  `opencontractserver/shared/package_boundary_audit.py::CONTRACT_DATA_MODEL`
+  allows `opencontractserver/types/dicts.py` and
+  `opencontractserver/types/enums.py`; an import anywhere else under
+  `opencontractserver/`, `config/` or `scripts/` fails
+  `tests/architecture/test_package_boundaries.py`. The package is in
+  `FIRST_PARTY_PYTHON` (`opencontractserver/shared/first_party_pins_audit.py`),
+  so it must be pinned with `==` and match the mypy hook.
+- **What the server writes is checked against the shared JSON Schema.**
+  `opencontractserver/tests/test_contract_data_model.py` runs the text parser,
+  `build_document_export` (a PDF with token annotations, a text file with a
+  span) and `build_corpus_v2_zip` (the V3 archive), and validates each result
+  against the schema `contract-data-model` ships. It also pins the re-export:
+  every shared type is the package's own object.
+- **People can see and edit what agents remember about a corpus.** A new
+  **Memory** tab shows the viewer's own private notes and, to anyone who can
+  read the corpus, the shared memory
+  (`frontend/src/components/corpuses/CorpusMemory.tsx`). Users edit their own
+  notes; editing shared memory takes corpus CRUD, the same right the memory
+  tool asks for. An edit based on a version that has since changed is refused
+  and the typed text is kept. The rules live in `CorpusMemoryService`
+  (`opencontractserver/agents/services/corpus_memory_service.py`) and are
+  served by `corpusMemory`, `corpusMemoryHistory` and `updateCorpusMemory`
+  (`config/graphql/corpus_memory_api.py`).
+- **Every change to a memory is recorded.** `agents.CorpusMemoryRevision` keeps
+  the author, whether an agent wrote the change for them, and the lines removed
+  and added, for edits in the tab, the memory tool and automatic curation alike
+  (`opencontractserver/agents/memory.py::write_memory`). Whoever can edit a
+  memory can see its history. A personal memory's history is deleted with it.
+
+  **Migration notes.** `agents/migrations/0020_corpusmemoryrevision.py` adds the
+  table; it changes no existing data. History starts with the first change after
+  the migration.
+- **OpenContracts as an installable desktop app for macOS, Windows and Linux.**
+  `desktop/` packs the lite run profile with its own Python, the PDF parser, the
+  embedding model and the frontend into a `.dmg` (Apple Silicon, macOS 15 or
+  later), an `.exe`, a `.deb` and an `.AppImage`. Nothing else has to be installed,
+  and documents can be parsed and searched offline. The installers are not signed
+  yet, so macOS and Windows ask before the first start; see `desktop/README.md`.
+  - **Built and tested on every release** by
+    `.github/workflows/desktop-app.yml`: each installer is installed on its own
+    system and used (upload, parse, search by meaning, open, restart) before all of
+    them are added to the release.
+  - **Opens signed in** with the local account it creates (`desktop/session.js`),
+    instead of showing a password and asking for it at every start. The Help menu
+    has the data folder and the log.
+  - On Windows the data is in `%LOCALAPPDATA%`, not in the roaming profile
+    (`desktop/main.js`).
+  - **Other embedding models can be used.** The bundled one is read from
+    `LOCAL_EMBEDDER_BUNDLED_DIR` without a download; any other is downloaded into
+    the data folder
+    (`opencontractserver/pipeline/embedders/local_onnx_embedder.py`).
+- **Doc Chipper is a dependency.** `requirements/base.txt` pins
+  `doc-chipper[pdf,thumbnails,text]==0.2.0`, the ingestion pipeline (parsers,
+  file converter, enrichers, thumbnailers) extracted from
+  `opencontractserver/pipeline/` into a standalone MIT library. The in-tree
+  components still run ingestion; they move onto the library one family at a
+  time. `opencontractserver/tests/test_doc_chipper_parity.py` runs each
+  in-tree component and its Doc Chipper counterpart on the same input and
+  stubbed service response and compares the request sent and the result
+  returned: text chunkers, Docxodus, Warp-Ingest, Docling (single request and
+  chunked), Gotenberg and the text and PDF thumbnailers. It also checks that
+  the export types in `types/dicts.py` have the same keys in both. See
+  `docs/pipelines/doc_chipper.md`.
+- **Architecture invariant: Doc Chipper is imported only behind the pipeline
+  adapters.** `opencontractserver/shared/package_boundary_audit.py` scans
+  `opencontractserver/`, `config/` and `scripts/` (tests excluded) and allows
+  `import doc_chipper` only under `opencontractserver/pipeline/` and in its
+  listed seam files (today `scripts/remote_ingest/parsers.py`). Enforced by
+  `tests/architecture/test_package_boundaries.py`; documented in
+  `docs/development/architecture_invariants.md`.
+- Add authorized document and corpus-page search readiness, configuration-aware embedding coverage, bounded targeted repair with persisted results, and remote-worker `verify --readiness`. Corpus copies now inherit completed processing state. Document status observes the newest current path when a document lives in several corpora, or the corpus named by `?corpus=<id>`, and reports the observed `corpus_id`. Concurrent deletion reports unavailable status.
+- **Lite run profile: the whole application as one process, with no PostgreSQL,
+  Redis, Celery worker or sidecar container.** `python manage.py run_lite`
+  under `config/settings/lite.py` (or `docker compose -f lite.yml up`) bootstraps
+  a SQLite database, starts the task worker on a thread pool inside the server
+  and serves the API, WebSockets and the built frontend. See
+  `docs/configuration/lite_profile.md`.
+  - **SQLite database backend** `opencontractserver/lite/db/` (vectors as float32
+    BLOBs, `oc_cosine_distance` / `oc_vector_norm` SQL functions, a schema editor
+    that omits GIN / HNSW indexes and the exclusion constraint) and
+    `opencontractserver/lite/bootstrap.py` + `seeds.py`, which build the schema
+    from the models and re-run the seeding data migrations so a fresh database
+    has the same rows as a migrated PostgreSQL one.
+  - **Redis replacements**: `opencontractserver/lite/worker.py` (in-process
+    Celery worker on the in-memory broker, beat embedded) and
+    `opencontractserver/lite/channel_layer.py` (an in-memory channel layer that
+    delivers `group_send` calls made from the worker thread).
+  - **In-process pipeline components**, selectable in any deployment that
+    installs `requirements/lite.txt`:
+    `pipeline/parsers/warp_ingest_local_parser.py::WarpIngestLocalParser`
+    (Warp-Ingest as a library) and
+    `pipeline/embedders/local_onnx_embedder.py::LocalOnnxEmbedder` (384-dimension
+    ONNX model via `fastembed`).
+  - **Restart recovery** `opencontractserver/lite/recovery.py`: queued tasks are
+    in memory, so `run_lite` restarts interrupted documents, waiting
+    research runs and missing embeddings from what the database says, and marks other interrupted jobs
+    failed. `lite/instance.py` keeps a second server off the same data.
+  - **Signed media URLs** `opencontractserver/lite/media.py`: uploaded files are
+    served only through expiring signed URLs, like the presigned ones of S3 / GCS.
+  - **Reference Electron shell** `desktop/` (`main.js`, `backend.js`): starts the
+    lite backend on a free port, shows it in a window, stops it on quit. Not
+    packaged.
+  - **Single-container image** `compose/lite/Dockerfile` and `lite.yml`; the
+    `Lite Profile` CI workflow runs the profile's tests and the search suites on
+    SQLite.
+- **LiteParse (OCRia-nano) PDF parser — optional, licence-gated microservice.**
+  - **Parser:** `opencontractserver/pipeline/parsers/liteparse_parser.py::LiteParseParser`, selectable with `PDF_PARSER=liteparse` or in System Settings.
+  - **Service:** it posts the whole PDF to the new in-repo `compose/liteparse` service, which runs LlamaIndex's LiteParse 2.21.3 with the OCRia-nano 1.0.0 OCR/layout models. Text-layer pages use the PDF's own text; scanned pages are OCR'd.
+  - **Conversion:** `liteparse_conversion.py::liteparse_response_to_export` maps the service's word boxes and layout blocks to PAWLs tokens and structural annotations (`Section Header`/`Paragraph`/`Table`/`Page Header`/…). Heading levels build a `parent_id` hierarchy across pages.
+  - **Licence gate:** the model weights are not MIT-licensed, so the service sits behind the `liteparse` compose profile in `local.yml`/`production.yml`. It is built locally (never published), and its image build fails unless `OCRIA_NANO_ACCEPT_LICENSE=yes`.
+  - **Startup checks:** the service refuses to start without the pinned model. It rejects documents over `LITEPARSE_MAX_PAGES` with a 413 rather than let LiteParse silently truncate them.
+  - **Error handling:**
+    - A page LiteParse can't extract becomes an empty, page-aligned page and a warning, instead of failing the document.
+    - A crashed or OOM-killed worker returns a retryable 503, not a permanent 422.
+    - Blocks LiteParse splits off a longer line take only words no other block owns, so they don't duplicate their neighbour.
+  - **Sizing:** one worker, 300 pages and `mem_limit: 6g` by default, derived from measured peaks (~0.5 GiB + 11.5 MiB per scanned page). A 300-page scan peaks at 3.8 GiB under the cap. Two concurrent 200-page scans under the earlier 3 GB cap OOM-killed a worker.
+  - **Docs:** `docs/pipelines/liteparse_parser.md`.
+- **MCP clients receive corpus memory.** Two new read-only tools (`opencontractserver/mcp/memory.py`): `get_corpus_memory` returns a corpus's shared memory to anyone who can read the corpus, and `get_my_corpus_notes` returns the signed-in user's own private notes on it. The corpus-scoped endpoint also puts the shared memory in the handshake's `instructions`, so an agent has it from its first turn. Personal notes come only from their own tool, so reading shared memory does not load them and a client can ask first. Each memory comes with whose words it is and who else reads it; in the `instructions` every line of it is quoted, because shared memory is written by other people and clients put `instructions` in the system prompt.
+  - The caller is the user of the verified bearer token, and no argument names another user. All callers of a corpus share one scoped server, so memory is read per request and written to that response only (`opencontractserver/mcp/server.py::_build_memory_injector`).
+  - The `instructions` stay within `MCP_INSTRUCTIONS_MAX_CHARS` (`opencontractserver/constants/mcp.py`), because clients cut longer text silently, and say so when the memory was shortened or could not be read.
+  - Both tools are annotated as read-only and `create_thread_message` as a write, so clients can ask before posting.
+  - No memory is returned when memory is off for the corpus, when the caller cannot read it, or when the request names only a slug that several corpuses the caller can see share, none of them their own.
+  - The notices that say who reads personal notes (the Memory tab and `memoryActiveWarning`) now mention MCP.
+- `python manage.py explain_access <account> <app.Model> <pk> [action]` says whether
+  someone may do something and why: the wall in the way, the creator, the public flag,
+  the direct or group grant, and the same for the corpus and documents behind it
+  (`shared/services/authorization/explain.py`). The answer is always the one
+  `user_can` gives. For a document it also names the corpuses that show it.
+- Changes refused by `BaseService.require_permission`, or by a lookup that asks for
+  more than READ, are logged at INFO with the IDs of the user and the object and the
+  action, and nothing else (`shared/services/authorization/__init__.py::log_denial`).
+- A registered authority followed by §§ or Sections and a dotted list now produces a separate reference and source span for each listed section.
+- Refused writes are in the audit trail (`walls.AuditEvent`, action `write_refused`), next
+  to the changes of rights: who tried, which permission it takes and on which object. They
+  were lines in the application log only, and refusals that rest on authorship, the
+  superuser role or a filter often left nothing (`shared/refusals.py`,
+  `authorization/__init__.py::one_of`, `authorization/roles.py::administers`, `authored`,
+  `own_row`). They are stored after the answer, so a rollback does not undo them.
+  `AUDIT_REFUSED_WRITES=false` switches them off. `docs/permissioning/ethical_walls.md`
+  says what is left out.
+- **Standalone structured data extraction with
+  [Tabula Razer](https://github.com/Open-Source-Legal/tabula-razer).** Runs the fieldset extraction pipeline
+  outside the Django server, against any OpenContracts-compatible API, and
+  writes **one JSONL file per configured column** plus a `manifest.json`. CLI:
+  `tabula-razer run --api-url … --fieldset … --corpus …|--document …|--extract …`.
+  - **Same behaviour as the server.** The worker and CLI share the engine for prompt assembly (few-shot `|||` examples, fenced
+    `instructions` / `must_contain_text` / `limit_to_label`, full-text
+    injection for short documents), the Claude temperature-0 rule, the request
+    budget, the `failure_mode` vocabulary and text-alignment grounding.
+  - **Annotation index instead of ORM / pgvector.** A pydantic-ai agent works
+    over an in-memory index of the document's structural and non-structural
+    annotations, built from their `parent` links. Tools: keyword search,
+    outline, ancestors/children, subtree text, optional server `semanticSearch`.
+  - **Sources.** The GraphQL source (`oc_extract/sources/graphql.py`) uses
+    `fieldset.fullColumnList`, `corpus(id) { documents }`,
+    `document.allAnnotations`, `txtExtractFile` and `semanticSearch`. It
+    supports JWT and API key authentication. Cross-origin text downloads use
+    a credential-free path. An offline JSON bundle supports reproducible runs.
+  - **GraphQL compatibility.** OpenContracts validates the client's queries
+    against the served schema. The Tabula Razer repository runs the standalone
+    test matrix, strict mypy, and wheel build.
+
+### Changed
+
+- **Migrated the MCP server to `mcp` (python-sdk) 2.x** (`requirements/base.txt`: `mcp>=2.2.0,<3`; #2334). python-sdk 2.0 removed the decorator-based handler registration on `mcp.server.Server` (`@server.list_tools()`, `server.call_tool()(...)`) in favour of `on_*=` constructor kwargs whose handlers take `(ctx, params)` and return typed result models. `opencontractserver/mcp/server.py` now builds both the global server (`create_mcp_server`) and the per-corpus scoped server (`create_scoped_mcp_server`) through a shared set of adapters (`_build_on_call_tool`, `_build_on_list_tools`, `_build_on_list_resource_templates`, `_on_read_resource`) so argument validation, error wrapping and resource serialisation live in one place. Behaviour the 1.x decorators used to provide is preserved explicitly: tool arguments are validated against the advertised `inputSchema` (jsonschema; mistyped arguments return an `isError` result, `"Input validation error: ..."`, and — new — still consume the per-tool rate-limit bucket and record an `InputValidationError` telemetry event via `_reject_malformed_arguments`, so malformed calls cannot bypass either), and any exception escaping a dispatcher (unknown tool, rate limit) still becomes an `isError` result rather than a transport error. The global tool/template catalogues moved out of the factory closure into `get_tool_definitions()` / `get_resource_template_definitions()` (mirroring the scoped equivalents). Wire-level changes: `resources/read` payloads are now stamped `application/json` (`MCP_RESOURCE_MIME_TYPE`, matching the advertised templates; 1.x's deprecated str-return path stamped `text/plain`), and a resource read that fails on the caller's side (unrecognised URI, invisible/missing corpus or document) returns JSON-RPC `INVALID_PARAMS` with the message instead of a bare internal error. `jsonschema` is now an explicit pin in `requirements/base.txt` (it was only transitive via `mcp`). SDK types now use their 2.x snake_case fields (`input_schema`, `uri_template`, `mime_type`; URIs are plain `str`). Tests: the SDK-level tests drive both servers through `mcp.client.Client` in-memory sessions (`MCPSdkClientRoundTripTest`) and a real stateless Streamable HTTP JSON-RPC request through `StreamableHTTPSessionManager`, replacing the removed `server.request_handlers[...]` seam.
+- `requirements/base.txt` — `django-tree-queries` 0.25.1 → 0.26.1. **Behavior change:** `Corpus.objects` and `CorpusFolder.objects` are `PermissionedTreeQuerySet.as_manager(with_tree_fields=True)`, and up to 0.25 the tree compiler's depth-first `extra_order_by` silently overrode every explicit `.order_by()` on them. From 0.26 an explicit `.order_by()` wins. Corpus lists that already asked for an order now get it: for example, `discovery/views.py`'s recent public corpuses (`-created`) and the `search_queries.py` corpus results (`-modified`) were really in tree order (effectively pk) before. Querysets without an explicit ordering keep depth-first order. The compiler now also writes `tree_ordering` into `query.order_by` when a queryset is compiled, which is why `test_visibility_managers.py::test_superuser_has_no_blanket_access_queryset` now checks `query.order_by` before evaluating the queryset.
+- Carry human annotations and their relationships onto each new document version automatically, flagged until reviewed (`opencontractserver/annotations/services/version_review.py::carry_version`, queued from `tasks/doc_tasks.py::set_doc_lock_state` once parsing finishes). Unique exact matches become `AUTO` successors, the rest `STALE`; both count as needing review until a person approves, corrects or drops them. Previously nothing was carried and every annotation had to be re-created by hand.
+- `AnnotationVersionDecision` is now one row per annotation (`OneToOne`) with `AUTO`/`STALE` states, a nullable `reviewer` and `reviewed_at`; migration `annotations/0106` (unreleased) is amended in place. `STALE` rows move to the next version and are re-matched instead of being stranded two versions back; a version that finishes parsing after its successor re-runs that successor's carry, so out-of-order parses lose nothing.
+- Human relationships are copied once every endpoint resolves onto the new version through the successor chain, and pruned when a dropped successor leaves them empty.
+- GraphQL: `AnnotationVersionState` gains `AUTO`; `AnnotationType.versionState` reports how a current-version annotation arrived (auto-carried vs approved/corrected); `DocumentType.staleAnnotationCount` is renamed `annotationsNeedingReview` and counts both pending states; `AnnotationVersionReview.proposedPlacement` is removed (the auto-carried successor is the proposal).
+- Frontend: shared `VersionStateBadge` highlights pending annotations in the sidebar, review panel and version pill; dropping a carried annotation removes it and its emptied relationships from the viewer.
+- Bumped the frontend toolchain from Node 20 to Node 24 everywhere it is pinned: CI (`.github/workflows/frontend.yml`, `frontend-e2e.yml`, `frontend-e2e-extract.yml`, `frontend-e2e-websocket.yml`, `screenshots.yml`), the production image (`frontend/Dockerfile`, now `node:24-alpine`) and `frontend/.nvmrc` (was a stale `v16.19.1`). Node 20 reached end-of-life in April 2026. The `@graphql-tools/executor-legacy-ws` 1.1.21 → 1.1.37 security bump (GHSA-6fw5-9hq8-w87g, GHSA-434m-5hcj-pxf3, GHSA-mp66-8ww2-pcwm) pulls in `@whatwg-node/promise-helpers@2`, which declares `engines.node >=22.15.0`, so `yarn install --frozen-lockfile` aborted on Node 20 (`error @whatwg-node/promise-helpers@2.0.0: The engine "node" is incompatible with this module`). Every `executor-legacy-ws` release that carries the fixes (>=1.1.35) depends on `@graphql-tools/utils@12`, so no lockfile-only resolution exists; the package is a dev-only transitive of `@graphql-codegen/cli` and never ships in the bundle.
+- `frontend/package.json` now declares `engines.node >=22.15.0`, so a contributor on an older Node gets a clear top-level `yarn install` error instead of one attributed to a transitive package. Removed `frontend/.github/workflows/playwright.yml`, Playwright boilerplate from the original Vite switch that GitHub never ran (workflows only execute from the repository-root `.github/`) and nothing referenced.
+- `requirements/base.txt` — `strawberry-graphql` 0.327.7 → 0.334.4 and `graphql-core` `>=3.2,<3.3` → `>=3.3,<3.4`, because every strawberry release from 0.328.0 on requires graphql-core 3.3. `config/graphql/automation.py::_check` (the fail-closed automation-credential policy walk) is ported to the 3.3 collector API. It collects the root with `collect_fields(..., operation)` and walks children with `collect_subfields` rather than building a synthetic `SelectionSetNode`, and it reads arguments with the field's `fragment_variable_values`. Fields under `@defer` fragments are still collected, so they are still policy-checked. Documents whose fragments declare variables (experimental syntax) are denied. `test_schema_parity.py::_printed_default` now uses `get_default_value_ast`: 3.3 stores SDL-built defaults in `arg.default` and leaves the deprecated `arg.default_value` Undefined, so the old helper reported 53 false "default: None" drifts. The golden SDL is unchanged. The `.pre-commit-config.yaml` mypy hook pins follow base.txt.
+- **Upgraded `framer-motion` 6.5.1 → 14.14.0** (`frontend/package.json`, #2598). The v6 `<AnimatePresence exitBeforeEnter>` prop no longer exists; both call sites (`frontend/src/components/knowledge_base/document/right_tray/ConversationListView.tsx`, `frontend/src/components/widgets/chat/ChatMessageTimeline.tsx`) now use the equivalent `mode="wait"`. `fieldVariants` in `frontend/src/components/widgets/ModelFieldBuilder.tsx` is now typed as `Variants` so `transition.type: "spring" | "tween"` is checked as a literal instead of widening to `string` (a hard type error under the v14 typings). No other framer-motion API used by the app changed shape; `tsc`, the vitest suite and the production build are clean.
+- **Grounded PDF spans keep Tabula Razer's token location (#2609).**
+  `utils/extraction_grounding.py::persist_grounded_spans` saves the token
+  location Tabula Razer reports with each grounded span (`GroundedSpan.page` /
+  `annotation_json`) instead of re-projecting it through PlasmaPDF. Bounds
+  match PlasmaPDF's except on earlier pages of a multi-page span, where they
+  are now tighter (PlasmaPDF pads those pages by an uncapped margin). The
+  `pdf_layer` parameter is gone.
+- **Raised the `pdfredact` floor to 0.0.7** (`requirements/postprocessors/redact.txt`, #2614). `pdfredact` 0.0.6 pinned `pdf2image==1.17.0` exactly, which made the `pdf2image>=1.17.1` bump in `requirements/base.txt` unresolvable (pip `ResolutionImpossible`, Docker build failure). 0.0.7 relaxes that to `pdf2image>=1.17.0`; the OpenContracts-side `pdf2image` floor is now 1.17.1.
+- `opencontractserver/shared/doc_chipper_boundary_audit.py` is now
+  `opencontractserver/shared/package_boundary_audit.py`: one scanner and a
+  `PackageBoundary` per split-out package (`DOC_CHIPPER`, `OC_EXTRACT`). Its
+  test moved from `tests/architecture/test_doc_chipper_boundary.py` to
+  `test_package_boundaries.py`. The Doc Chipper rule is unchanged.
+- Ownership of the helpers the server shares with Tabula Razer is recorded in
+  `docs/extract_and_retrieval/standalone_extraction.md`: one implementation in
+  Tabula Razer, one re-exporting server module each.
+- **First-party packages are pinned to one exact release** (issue #2626).
+  `@os-legal/react-contract-annotate` (`0.1.4`), `@os-legal/caml` and
+  `@os-legal/caml-react` (`0.1.2`) were declared with `^` ranges in
+  `frontend/package.json`; they and the `@os-legal/caml` entry in
+  `resolutions` are now exact, like `@os-legal/ui`, `docxodus` and the Python
+  packages. The resolved versions in `frontend/yarn.lock` are unchanged. The
+  rule, the package list and what must be bumped together are in
+  `docs/development/dependency_pinning.md`.
+- Dependabot groups `@os-legal/caml` and `@os-legal/caml-react`
+  (`.github/dependabot.yml`).
+- **Object permissions now run on Django Walls, a first-party replacement for django-guardian (#2708).**
+  `django-walls` (import name `walls`) is a standalone Django app with
+  guardian's public API (abstract permission models, managers, `shortcuts`,
+  authentication backend, `GuardedModelAdmin`, view mixins, decorators,
+  template tag). It is published from `Open-Source-Legal/Django-Walls` and
+  pinned in `requirements/base.txt` (`django-walls==0.2.0`). See
+  `docs/permissioning/django_walls.md`.
+  - `config/settings/base.py`: `"guardian"` → `"walls"` in `INSTALLED_APPS`,
+    `walls.backends.ObjectPermissionBackend` in `AUTHENTICATION_BACKENDS`,
+    `GUARDIAN_AUTO_PREFETCH` → `WALLS_AUTO_PREFETCH`. Every `guardian` import in
+    `opencontractserver/` is now a `walls` import.
+  - **No schema change to the 64 per-model permission tables.** The Walls base
+    classes have the same fields and constraints, so `makemigrations` reports
+    nothing for them.
+  - **Migration:** the package's `walls.0001_initial` creates the Walls tables;
+    `walls.0002_import_guardian_permissions` copies any rows from
+    `guardian_userobjectpermission` / `guardian_groupobjectpermission` and
+    leaves those tables in place. Drop them later with
+    `python manage.py walls_drop_guardian_tables --yes`.
+  - `opencontractserver/corpuses/migrations/0027_*.py` and `0028_*.py` no
+    longer import guardian. `0028` now writes its grant through the historical
+    `CorpusUserObjectPermission` model; it used to write to guardian's generic
+    table, which is never read for a model that has its own permission table.
+    Databases that already applied it are repaired by `corpuses.0064`.
+  - `opencontractserver/utils/permissioning.py::set_permissions_for_obj_to_user`
+    grants an object's whole permission set in one `INSERT`
+    (`walls.shortcuts.assign_perms`); a single grant is one statement instead
+    of six queries.
+  - `opencontractserver/shared/architecture_audit.py::OBJECT_PERMISSION_LIBRARIES`:
+    the inline-authorization audit rejects direct `walls` imports in consumer
+    code, as it did for `guardian`.
+  - Tooling: `django-walls==0.2.0` replaces `django-guardian` in the mypy
+    hook's `additional_dependencies` (`.pre-commit-config.yaml`), and joins
+    the exact-pinned first-party packages in
+    `docs/development/dependency_pinning.md`.
+  - Impact: none on behaviour. The backend suite gives the same results as
+    before the change.
+- **Conversation and notification lists stop querying per row (#2731).** Messages
+  are counted with one grouped query over the visible messages
+  (`config/graphql/core/relay.py::related_count_for_page`), votes are loaded
+  once per page, and a notification's message and conversation go through the
+  batched foreign-key lookup instead of a permission query each. A page of 20
+  conversations takes 13 queries instead of 89, and 20 notifications 5 instead
+  of 43.
+- **Opening a document no longer queries per annotation and relationship
+  (#2731).** Feedback is loaded once through the viewer's visibility rule
+  (`UserFeedbackService.prefetch_visible`), and `userFeedback`,
+  `feedbackCount`, `sourceAnnotations` and `targetAnnotations` use the rows
+  that the document services have loaded instead of querying them again. A
+  document with 10 annotations and 8 relationships takes 46 queries instead of
+  108, and the number no longer grows with the document. `feedbackCount` now
+  counts the rows that `userFeedback` lists. It used to include reviews that
+  the viewer may not read, so some viewers see a lower number.
+- **One notification socket per browser tab (#2731).** Every signed-in tab opened
+  two sockets to `/ws/notification-updates/`, for badges and for jobs, and more on
+  extract, research and enrichment pages. Each one held a server connection, sent
+  its own pings and checked access separately. All users of
+  `useNotificationWebSocket` now share one, managed by
+  `frontend/src/hooks/useNotificationConnection.ts`.
+- **Notifications come back after an expired login (#2731).** When the server
+  closed the notification socket or a chat because the login had expired, it
+  stayed closed until the tab was reopened. `useWebSocketAuth` now tries again
+  when there is a new token.
+- **Lists look up their foreign keys together (#2731).** Resolvers ran once per
+  row, so each foreign key in a list cost its own permission query. Rows of a
+  connection now share those answers (`config/graphql/core/pages.py`), and
+  `resolve_visible_fk` (`config/graphql/core/relay.py`) looks up a page's
+  targets through the same visibility rule in one query. Opening a thread of 30
+  messages takes 78 queries instead of 128, a page of 20 corpuses 50 instead of
+  68, and 20 annotation cards 4 instead of 23. Corpuses that rows
+  of several lists point to are still read once per request
+  (`register_type(cache_fk=True)`, which replaces the `get_node_for_fk` hook).
+- **`myPermissions` is loaded once per list (#2731).** The rows of a connection
+  now share one lookup of the viewer's grants
+  (`config/graphql/core/permissions.py::viewer_rights`) instead of two queries
+  each. With the foreign keys batched as well, opening a thread of 30 messages
+  takes at most 20 queries instead of 128 and a page of 20 corpuses 12 instead
+  of 68.
+- **Open sockets cost less (#2731).**
+  - The agent chat socket checks access again for every client frame and every
+    30 seconds. For a document that loaded all its annotations, notes and
+    relationships each time, in 10 queries plus the user. It now asks one
+    small query per resource, on one database thread
+    (`BaseService.is_readable`,
+    `config/websocket/consumers/unified_agent_conversation.py`). The rules are
+    the same.
+  - Agent replies in threads sent one Redis message per token to every viewer.
+    `opencontractserver/tasks/agent_tasks.py` now joins the tokens and publishes
+    every 100 ms (`opencontractserver/utils/text_stream.py`). `AGENT_STREAM_TOKEN`
+    keeps its shape; its `token` can hold several words.
+- **`leaflet.markercluster` 1.5.3 → 2.0.0** (`frontend/src/components/maps/AnnotationMap.tsx`): 2.0 is an ES module. The map now constructs `MarkerClusterGroup` directly, imports only `MarkerCluster.Default.css` (`MarkerCluster.css` no longer exists) and drops `@types/leaflet.markercluster`. The bundled types target Leaflet 2.0, so the group is narrowed to `L.FeatureGroup` while the app is on Leaflet 1.9.
+- **Agent-based corpus actions stay in the corpus that triggered them.** `opencontractserver/shared/services/authorization/corpus_actions.py::RunScope` describes what an unattended run may reach, and `runnable_tools` which tools it gets. Approval-gated tools run when they are listed in `pre_authorized_tools`, or when that list is empty. Tools an agent marks in `permission_required_tools` always need the explicit entry. No run gets a tool that creates a corpus (`constants/tools.py::CORPUS_CREATING_TOOLS`), deleted messages, trashed documents, or results of a private analysis that the person who set up the action cannot read. Messages are posted as the action's own agent, so an action without an agent cannot post. Agent results are listed for people who can read the corpus and what the run was about (`authorization/discovery.py`).
+- **Upgrade note: check your existing agent-based actions.** `pre_authorized_tools` had no effect on unattended runs before. If an action has a non-empty list, tools that need approval and are missing from it no longer run. For thread actions that includes posting replies (`add_thread_message`) and moderating. Add them through the API, because the picker shows only the agent's own tools, or clear the list to authorize all of them. Thread actions also no longer get `similarity_search`, `list_documents` and `ask_document` by default. Add them to the agent's `available_tools` if the action answers questions about documents.
+- Selecting another agent for an action clears its `pre_authorized_tools`, and the action editor can now clear the list (`config/graphql/corpus_mutations.py`, `CreateCorpusActionModal.tsx`).
+- Changing or deleting a corpus agent takes CRUD on its corpus, the same as creating it (`opencontractserver/agents/services/agent_configuration_service.py`).
+- An agent tool that writes to a corpus from a document chat needs CRUD on the document and UPDATE on the corpus (`opencontractserver/llms/tools/pydantic_ai_tools.py`).
+- **Discussion rules live in one service.** `opencontractserver/conversations/services/conversation_service.py::ConversationService` now decides who may edit a message (`get_message_for_edit`), run a moderation action (`moderate`) and receive a thread's content (`filter_readers`). The mutations in `config/graphql/conversation_mutations.py` and `moderation_mutations.py` call it instead of composing their own checks.
+  - Only threads have moderators. A personal chat about a corpus or document is managed by its creator.
+  - `moderationMetrics` counts the same actions that `moderationActions` lists.
+  - `deleteThread` and `restoreThread` work without a reason, and all thread moderation mutations accept `reason: null`.
+  - Editing a message needs READ on its conversation, except for superusers. A moderation mutation returns the thread only to someone who can read it.
+  - Reply, mention and participation notifications (`opencontractserver/notifications/signals.py`) and queued agent replies (`tasks/agent_tasks.py`) check that the recipient is active and can read the conversation at that moment. An agent reply also needs READ on the thread's corpus and document. A thread attached to a document alone is now answered by that document's agent instead of falling back to corpus 1.
+- **Uploads and restores follow one rule for replacing a document.** Either takes UPDATE on the corpus and on the document being replaced (`shared/services/authorization/corpuses.py::can_replace_document`, `documents/services/versions.py::DocumentVersionService`). An upload whose file name is already used by a document the uploader may not update is added next to it under a new path. An upload to that explicit path is refused.
+- A new version belongs to the creator of the first version and keeps the grants of the document it replaces. Previously the uploader became the owner of the current version. A document replaced that way returns to its owner with the next upload or restore, and they need no grant on it for either.
+- The person who adds a version is recorded on the path and shown as `createdBy` in version history. The version counts against their usage cap, not the owner's, and both they and the owner hear whether processing succeeded.
+- A new version is public only if its corpus is, or if the upload asks for it. Uploading over a published document in a private corpus used to keep it public.
+- Uploading a new version ignores `slug`. A failed upload no longer quotes the database error.
+- **More read paths go through the services.**
+  - Trash and corpus description history need READ on the document itself, like all version history (`corpuses/services/lifecycle.py`, `config/graphql/corpus_types.py`). Restoring from trash does too. The corpus creator still sees every version of its description.
+  - Emptying the trash deletes the documents that it lists. Documents you cannot read stay, and the message says how many.
+  - Link previews show what a signed-out reader can open (`config/graphql/og_metadata_queries.py`). An extract preview needs the extract and its corpus to be public. The counts cover live documents and messages only.
+  - Leaderboards, badges and reputation follow profile and corpus visibility (`config/graphql/social_queries.py`, `badges/services/badge_service.py`).
+  - `UserType`: headline, about, links and `dateJoined` follow the profile's visibility, and `dateJoined` is now nullable. `isStaff`, `isSuperuser` and the preference fields report the viewer's own values only.
+  - `pipelineSettings` masks sensitive entries in `parserKwargs` and `componentSettings`, and `updatePipelineSettings` accepts them back (`config/graphql/pipeline_types.py::pipeline_settings_payload`).
+  - API keys in `parser_kwargs` move to the encrypted component secrets the next time the settings are saved or `migrate_pipeline_settings` runs (`documents/models.py::PipelineSettings.store_parser_credentials`). Parsers still receive them, and a stored key is kept unless `updatePipelineSettings` or `--sync-preferences --force` replaces it.
+  - `annotations`, `notes`, `chatMessages` and `userMessages` sort by the columns they offer. Any other `orderBy` value gives the default order (`config/graphql/_util.py::ordered`).
+- **Analyses and extracts share one set of rules for starting runs and reading results.**
+  - Running an analyzer over a corpus takes UPDATE on it from every entry point (`analyzer/services/analysis_lifecycle_service.py`). Superusers can still run one on any corpus they can read. Results for a document outside a corpus belong to the analysis.
+  - An extract column accepts registered extract tasks only (`utils/celery_tasks.py::get_extract_task_by_name`). A column can keep the name it already has. A cell whose task isn't registered fails and names the task.
+  - **Upgrade note:** only tasks in `opencontractserver/tasks/data_extract_tasks.py` run. If you registered an extract task in another module, move it there and change the `task_name` of its columns, or their cells will fail.
+  - The passages an extract cites belong to that extract and are removed with it. Migration `annotations/0107` attributes existing evidence that only one extract uses. Evidence that several extracts share, or that a chat, report, note or relationship uses, stays as it is.
+  - Two extracts can cite the same passage. Migration `annotations/0108` adds the source extract to the uniqueness rule. Writes to the annotation table wait while it builds two indexes.
+  - An analyzer's callback token works once. It stays valid when the results have the wrong format or can't be queued for import, so the analyzer can send them again. Results count only for the documents that were submitted (`analyzer/views.py`, `utils/analyzer.py`).
+- **Changing or withdrawing a password ends API tokens issued before the change.** Migration `users/0033` adds the nullable `User.password_changed_at`. Tokens keep working for accounts whose password has not changed since the upgrade (`config/jwt_auth/utils.py`).
+- The admin site at a custom `DJANGO_ADMIN_URL` uses the same rate-limited sign-in page as `/admin/` (`config/urls.py`). The production sample env file has a placeholder instead of a default admin password.
+- **One service publishes and closes a corpus.** `opencontractserver/corpuses/services/visibility.py::CorpusVisibilityService` replaces the logic that was spread over `Corpus.save`, `utils/sharing.py`, `tasks/permissioning_tasks.py` and the import tasks.
+- **Closing a corpus closes what is in it** (`opencontractserver/corpuses/services/visibility.py::CorpusVisibilityService`). Its earlier document versions, trash, extracts and analyses become private too. Label sets, fieldsets and analyzers stay as they are, since other corpuses can use them.
+  - Moving a document of a public corpus to the trash makes it private, whichever way it is done. Restoring it makes it public again.
+  - An import that is still running when the corpus is closed stops adding documents as public because of it.
+  - **After upgrading:** run `python manage.py reconcile_corpus_visibility` to list what earlier releases left public in private corpuses and in the trash of public ones. It changes nothing without `--apply`. A document that was uploaded to a private corpus as public on purpose is listed too, so check the document IDs first and use `--corpus` to choose. Personal corpuses, which hold uploads made without a corpus, are skipped unless named with `--corpus`. Keep the output of `--apply`: it is the record of what was closed.
+- **Publishing a corpus** covers the publisher's own extracts, analyses, fieldsets, analyzers and label set. Other members' work keeps the visibility it has. The corpus can't be edited until its publication has finished, and a lock left by a dead job is released after a day.
+- A new document version starts with the visibility of its corpus. Uploads with `make_public` into a private corpus take PERMISSION on it, like publishing the corpus. Worker tokens can't use it there.
+- **The architecture guards see more.**
+  `opencontractserver/tests/architecture/test_authorization_consumers.py` now reads all of
+  `opencontractserver/`, services included, except `shared/`, models, the admin site and
+  commands. It looks for rows fetched by creator, id or slug alone in tasks and agent
+  tools too. It recognises slugs, lists of ids, `get_object_or_404`, `in_bulk`, updates
+  and deletes, and comparisons with `author`. Exceptions are listed by function.
+  `test_tool_target_ids.py` finds tool parameters that nobody checks. About 40 direct
+  `visible_to_user` and `user_can` calls in services go through `BaseService` instead.
+  `CorpusReferenceService.visible_to_user` is now called `for_user`.
+- **PNG authority sources are read by the document pipeline** (`opencontractserver/enrichment/authority_sources.py`, `authorities.py`, `authority_import_artifacts.py`). `extract_authority_text` no longer OCRs PNGs with `pytesseract`, which was never installed in production. A PNG record now defers its text to ingestion (`AuthoritySourceRecord.defers_text_extraction`), where the file converter turns it into a PDF and the PDF parser OCRs it. Direct bootstrap also no longer re-extracts deferred records, which failed for scanned PDFs and legacy Office files. PNG sources need a file converter, now on by default. Existing installs must enable it under Admin → Pipeline Configuration (see `docs/pipelines/pipeline_configuration.md`). Stored files are now named after the source type, even when a refresh reuses a path with another suffix, so the converter does not skip them.
+- The modules in `shared/services/authorization/` import at the top of the file. There
+  were about 200 imports inside functions, from the time when models imported these modules.
+  What they needed from each other in a circle moved to where it belongs: the lookups to
+  `lookups.py`, `is_published` and `load_for_flags` to `policies.py`, `export_rows` to
+  `annotations.py`, `is_authority_admin` to `roles.py`, and `get_users_permissions_for_obj`
+  and the rule for what a public corpus shows to `standard.py`. `tests/architecture/test_authorization_imports.py` fails
+  if an import moves back into a function.
+- **`myPermissions` reports what the viewer may really do, for a whole page at once.** It used to list stored grants for some models and the rule for others, so an author without a grant row was told `[]`, and a list of rows ran several queries for each of them. It now gives the answers of `user_can` for every model (`config/graphql/core/permissions.py::resolve_my_permissions`), worked out by `rights` in `opencontractserver/shared/services/authorization/policies.py` with a number of queries that does not grow with the page. An error while working them out is no longer hidden behind an empty list.
+- **One check for many rows.** `BaseService.allowed` filters rows by any permission and `BaseService.get_all_or_none` loads a batch only if all of it is allowed. Both follow the policy of the model, walls included. They replace loops in the agent tool gate, `deleteMultipleDocuments`, `extracts.documentCount` and the relationship import.
+- **Permission checks find the current request themselves.** `authorization/standard.py::can_access` remembers grants for the HTTP request being answered (`request_memo.py::current_scope`) even if the caller does not pass `request=`. `BaseService.filter_visible` and `filter_visible_qs` no longer take that argument, which did nothing.
+- **Checking access to citations no longer slows down with every document a person can
+  read.** `opencontractserver/shared/services/authorization/links.py` wrote the ids of
+  every readable corpus and document into each citation query, up to eight times. With
+  50,000 readable documents the References panel waited 5.9 s for 6.4 MB of SQL. It is now
+  0.1 s and 39 KB, because the rule asks with `EXISTS` for each citation. Who sees which
+  citation is unchanged. `CorpusReferenceService.for_document` first collects the
+  citations of the document, `current_sources` asks for own and structural sources
+  separately, and the GraphQL type (`config/graphql/annotation_types.py`) filters the rows
+  it is given instead of looking them up again. A query over very many citations can be
+  slower for someone who can read little. Figures and a script to repeat them are in
+  `docs/test_scripts/citation_access_query_cost.md`.
+- A page of a GraphQL connection no longer counts all rows, unless `totalCount` is selected
+  or the page is taken from the end (`last`, `before`). It fetches one row more than asked
+  for, which answers `hasNextPage` (`config/graphql/core/relay.py::_page_from_the_front`).
+  The last page also tells how long the list is, so `totalCount` after it takes no query.
+  The count over everything that a person can see took most of the time of the annotation
+  list across all corpuses. Pages, cursors and `pageInfo` are the same. Views that show a
+  total still select it.
+- A page of a connection whose `before` is not behind its `after` is empty. It raised
+  `Negative indexing is not supported.`
+- **The JSON types of the data model now come from the `contract-data-model`
+  package.** `opencontractserver/types/dicts.py` (55 `TypedDict`s: PAWLS,
+  annotations, relationships, labels, document and corpus exports, worker
+  uploads) and the `LabelType` and `ContentModality` enums in
+  `opencontractserver/types/enums.py` were declared here and copied by hand
+  into Doc Chipper, PlasmaPDF and Tabula Razer, where two of the copies had
+  drifted. Both modules now re-export
+  [`contract-data-model`](https://github.com/Open-Source-Legal/contract-data-model)
+  `==0.1.0` (`requirements/base.txt`, and the mypy hook in
+  `.pre-commit-config.yaml`). Every import path and type name is unchanged.
+  The shapes are unchanged except that `PawlsTokenPythonType` gains the
+  optional `char_start` / `char_end` Doc Chipper already writes,
+  `OpenContractsLabelSetType.icon_name` may be null (as PlasmaPDF declared
+  it and as analyzers send it), and bare `dict` annotations are
+  `dict[str, Any]`. `PermissionTypes`, `JobStatus`,
+  `ExportType`, `AnnotationFilterMode` and `types/protocols.py` stay in this
+  repository. To change a shape, change it in that repository and bump the
+  pin (`docs/development/dependency_pinning.md`).
+- `opencontractserver/tests/test_doc_chipper_parity.py` compares the
+  re-exported types with Doc Chipper's copy. It no longer filters on the
+  module a type is declared in, which the re-export made false for all of
+  them.
+- **Whoever has UPDATE on a corpus can delete its corpus actions**, whoever set them up (`opencontractserver/shared/services/authorization/corpus_actions.py::can_change_action`). It used to take a grant on the action, so an action of a colleague who had left could not be removed. Editors now see these actions in the list, too, but not the instructions and tools of an action they have no rights on. Changing or running one still takes rights on the action itself, and deleting one that runs on all corpuses still takes a superuser. The settings page offers only the buttons that the server accepts (`frontend/src/components/corpuses/settings/CorpusActionsSection.tsx`).
+- **Shared corpus memory is no longer listed as a document of the corpus.** It
+  has its own Memory tab, so "Corpus Memory" is gone from the corpus's
+  documents, folders, counts, copies and exports, and from its owner's document
+  library, @-mentions and upload quota. Creating it no longer runs corpus
+  actions, and deleting the corpus now deletes it
+  (`opencontractserver/corpuses/services/corpus_service.py::delete_corpus`).
+  The text is still stored in `Corpus.memory_document`, now without a
+  `DocumentPath` (`opencontractserver/agents/memory.py::_get_or_create_document`).
+
+  **Migration notes.** `corpuses/migrations/0061_unfile_memory_documents.py`
+  removes the path rows of existing memory documents and clears their
+  `is_public` flag. No memory text is changed. A file that someone uploaded over
+  the memory stays in the corpus, and so do copies of a memory in corpuses that
+  were already forked.
+- **Dependabot: hold `celery` below 5.7** (`.github/dependabot.yml`): Celery 5.7 requires `kombu>=5.7`, which `requirements/base.txt` deliberately pins away from (Kombu 5.7's Redis transport needs the `TIME` command and exits workers under restricted Redis ACLs). The celery ignore lifts together with the kombu one.
+- **Dependabot: hold `playwright` / `@playwright/test` below 1.63** (`.github/dependabot.yml`): even grouped, Dependabot bumped those two to 1.65.1 while `@playwright/experimental-ct-react` (latest 1.62.1) cannot follow, recreating the version skew that breaks every component spec. Lift the ignore when the CT package reaches the same series.
+- **Message search reads the discussion rule instead of its own copy.**
+  `llms/vector_stores/core_conversation_vector_stores.py` built message scope
+  by hand as "messages in conversations the caller can see", four times over
+  (sync and async, each with its own user lookup). Both discussion stores now
+  start from `BaseService.filter_visible` through one helper (`_visible`) and
+  one `_rows()` per store, so `searchMessages`, `searchConversations` and the
+  agent's conversation search return what the discussion views list
+  (`shared/services/authorization/discussions.py`). One result changes: a
+  person now finds a message they wrote, or were granted individually, in a
+  conversation they can no longer open, as the message listing already showed
+  it. Private chats, removed messages and other people's rows are unaffected.
+  Cost: searches scoped to a corpus or a thread are unchanged; the unscoped
+  search becomes an exact scan (about 11 ms to 45 ms at 50,000 messages) and
+  returns every row asked for, where the approximate index followed by the
+  permission filter returned 24 to 40 of 50
+  (`docs/test_scripts/message_search_query_cost.md`).
+  `shared/architecture_audit.py::inline_retrieval_rules` now rejects
+  `Conversation.objects` and `ChatMessage.objects` in the store package.
+  Covered by `DiscussionSearchFindsWhatDiscussionsList` in
+  `tests/permissioning/test_retrieval_isolation.py`. The stores'
+  `exclude_deleted` argument is documented as having no effect: the default
+  manager has always hidden removed rows.
+- **Doc Chipper 0.3.1** (`requirements/base.txt`, and the mypy hook in
+  `.pre-commit-config.yaml`). Its chunk planner rejects a PDF with no pages
+  as a permanent error, so the workaround for 0.3.0 in
+  `pipeline/base/chunked_parser.py::BaseChunkedParser.parse_pdf_bytes` is
+  removed. The message is now "The PDF for document N has no pages".
+- `BaseChunkedParser.prepare_chunk_inputs` raises a permanent
+  `DocumentParsingError` when chunks cannot be planned, like every other
+  adapter path. It used to raise `ValueError`.
+- `opencontractserver/utils/pdf_token_extraction.py` is now
+  `opencontractserver/utils/pawls_images.py`, holding the three functions
+  that still had callers (`load_pawls_data`, `get_image_as_base64`,
+  `get_image_data_url`), which read a stored PAWLs layer and its images for
+  `llms/tools/image_tools.py` and `utils/multimodal_embeddings.py`. Update
+  imports from the old path.
+- **The Gotenberg converter, the PDF, text and DOCX thumbnailers and the PDF
+  outline enricher run on Doc Chipper.** Each keeps its class path, registry
+  metadata and settings schema
+  (`pipeline/file_converters/gotenberg_converter.py`,
+  `pipeline/thumbnailers/*.py`, `pipeline/enrichers/pdf_outline_enricher.py`).
+  `BaseFileConverter` still decides which extensions are converted and stores
+  the converted PDF, `BaseThumbnailGenerator` still stores the icon, and
+  `run_enrichers` still isolates an enricher failure. With this every in-tree
+  parser, converter, thumbnailer and enricher is an adapter
+  (`docs/pipelines/doc_chipper.md`).
+- `pipeline/base/doc_chipper.py::DocChipperAdapter` is the shared adapter
+  base (`chipper_class`, `doc_chipper_component`); `DocChipperParser` and the
+  new `DocChipperThumbnailGenerator` build on it. `doc_chipper_errors` takes
+  the error type to raise, so a conversion failure reaches
+  `convert_document_to_pdf` as `FileConversionError` with its `is_transient`.
+- The PDF outline enricher reads the stored PDF into memory before walking
+  its bookmarks. It used to stream it from storage.
+- `GotenbergFileConverter` no longer has `service_url` and `request_timeout`
+  attributes; read them from `.settings`.
+- **The Docling parser runs on Doc Chipper.**
+  `pipeline/parsers/docling_parser_rest.py::DoclingParser` keeps its class path
+  and settings schema. `pipeline/base/chunked_parser.py::BaseChunkedParser`
+  keeps the Celery fan-out (`prepare_chunk_inputs`, one chunk task each,
+  `reassemble_and_finalize`), scratch storage and persistence, and uses Doc
+  Chipper's `plan_chunks`, `parse_chunk` and `reassemble_chunks` for the work
+  itself. The in-process path delegates the whole parse. Exports are
+  unchanged, and the chord path gives the same export as the in-process one
+  (`tests/test_doc_chipper_chunking.py`).
+- `BaseChunkedParser` is now a base for parsers backed by a Doc Chipper
+  chunked parser (`chipper_class`). It no longer offers
+  `_parse_single_chunk_impl` / `_post_reassemble_hook` as extension points: a
+  new chunked parser is written in Doc Chipper and adapted here.
+  `parse_pdf_bytes` no longer takes `user_id`.
+- On the in-process path, when one chunk fails the parse now waits for chunks
+  already running before raising, where it used to return at once.
+- `BaseParser.merge_settings_into_kwargs` is the one place stored settings are
+  merged over call kwargs.
+- **The Docxodus and Warp-Ingest parsers run on Doc Chipper.**
+  `pipeline/parsers/docxodus_parser.py::DocxodusServiceParser` and
+  `pipeline/parsers/warp_ingest_parser.py::WarpIngestParser` keep their class
+  paths, settings schema, storage reads and their `parse_docx_bytes` /
+  `parse_pdf_bytes` entry points (which the remote ingest worker calls), and
+  delegate the service request to `doc_chipper` through
+  `pipeline/base/doc_chipper.py::DocChipperParser.parse_bytes_with_doc_chipper`.
+  Warp-Ingest still checks the stored file's size before reading it. Requests
+  and exports are unchanged; the parity test held the two implementations
+  equal before the swap. The parsers no longer carry `service_url`,
+  `request_timeout` and similar instance attributes: configuration is the
+  `Settings` schema only.
+- Because these parsers now run on Doc Chipper, the remote ingest worker's
+  parse checkpoints for DOCX and Warp-Ingest PDFs are invalidated once, and
+  again on each Doc Chipper upgrade.
+- **The LlamaParse parser runs on Doc Chipper**, pinned at `doc-chipper` 0.3.0
+  (`requirements/base.txt`, mypy hook).
+  `pipeline/parsers/llamaparse_parser.py::LlamaParseParser` keeps its class
+  path, settings schema and storage read, and delegates the LlamaParse call,
+  token extraction and annotation building. Ingestion behaves as before.
+  A direct `parse_document` call now raises a transient
+  `DocumentParsingError` for a missing API key, an API error or an empty
+  result, where it used to return `None`; `ingest_doc` already treated a
+  `None` parse as a transient failure. A missing document or stored file
+  still returns `None`. The parser also accepts `component_settings=`, like
+  the other parsers.
+- **Images extracted by Doc Chipper are written to Django storage, under the
+  configured limits.** `pipeline/base/doc_chipper.py::configure_doc_chipper`,
+  called from `documents/apps.py::DocumentsConfig.ready`, registers
+  `StorageImageStore` (images go to `documents/<id>/images/`, as before) and
+  passes `MAX_IMAGE_SIZE_BYTES`, `MAX_TOTAL_IMAGES_SIZE_BYTES` and
+  `IMAGE_EXTRACTION_GC_INTERVAL_PAGES` from Django settings. Without it Doc
+  Chipper would inline every image as base64 in the PAWLs file and read its
+  limits from `DOC_CHIPPER_*` environment variables.
+- **Doc Chipper 0.4.0, which takes the export types from
+  `contract-data-model`.** `requirements/base.txt` and the mypy hook in
+  `.pre-commit-config.yaml` pin `doc-chipper==0.4.0`. Until this release Doc
+  Chipper kept its own copy of the types declared for `opencontractserver/types/dicts.py`;
+  it now re-exports the package this repository re-exports, so a parsed
+  document it returns has the type the server stores. No shape changes and no
+  behaviour changes: 0.4.0 differs from 0.3.1 only in where the types are
+  declared and in requiring `contract-data-model>=0.1,<0.2`, which the
+  `==0.1.0` pin here satisfies.
+- **The text and Markdown parsers run on Doc Chipper.**
+  `pipeline/parsers/oc_text_parser.py::TxtParser` and
+  `pipeline/parsers/oc_markdown_parser.py::MarkdownParser` keep their class
+  paths, settings schema and storage reads, and delegate the parse to
+  `doc_chipper` through the new adapter base
+  `pipeline/base/doc_chipper.py::DocChipperParser`. The adapter passes the
+  resolved `PipelineSettings` explicitly with an empty environment, keeps
+  `BaseParser.parse_document`'s order in which stored settings win over call
+  kwargs (issue #2115), and re-raises a Doc Chipper error as
+  `DocumentParsingError` with the same `is_transient`, so `ingest_doc` still
+  fails a document at once on a permanent error. Exports are unchanged; the
+  parity test held the two implementations equal before the swap. See
+  `docs/pipelines/doc_chipper.md`.
+- **A Doc Chipper upgrade invalidates the remote ingest worker's parse
+  checkpoints** for parsers that run on it.
+  `scripts/remote_ingest/parsers.py::implementation_identity` adds the Doc
+  Chipper release to the parser identity, because the hashed in-tree source
+  files no longer contain the parse. Existing text-parser checkpoints are
+  invalidated once by this change.
+- Upgrade the DOCX parser service and browser renderer together to Docxodus 12.4.1, pinning the published `1.2.0-docxodus12.4.1` service image in local, production, test, and remote-worker Compose stacks to keep annotation offsets aligned.
+- Include the Docxodus WASM runtime in production frontend builds and load it from the published asset path so DOCX rendering works in the deployed frontend.
+- Keep the Vite dev server and vitest working with Docxodus 12.x: `frontend/vite.config.ts` pre-bundles the nested CommonJS dependency `bind-event-listener` for the excluded `docxodus` package (the dev-server app crashed at boot and every E2E test failed on a blank page) and inlines `docxodus` in vitest so `@atlaskit/pragmatic-drag-and-drop` directory-style subpaths resolve under Node ESM.
+- **The Gotenberg file converter is enabled by default** (`config/settings/base.py`, `DEFAULT_FILE_CONVERTER`). A fresh install now accepts legacy Office, OpenDocument, image and other convertible uploads, which LibreOffice in the `gotenberg` service turns into PDF. **Existing installs** keep their stored setting, including "disabled" (`migrate_pipeline_settings --init-only` no longer fills an empty converter); enable it under Admin → Pipeline Configuration. **Without the `gotenberg` service**, set `DEFAULT_FILE_CONVERTER=` (empty) before first startup; if a converter is already stored, also choose "None" under Admin → Pipeline Configuration. The lite profile keeps conversion off.
+- **Every grant and revocation of object permissions is now recorded in
+  `walls.AuditEvent`, with the person who made it.** `WALLS_AUDIT_GRANTS` is on by
+  default; set it to `false` to go back. It writes one extra INSERT for each change, and
+  nothing deletes old entries.
+  - The entries had no author. Requests now name their user, also with a token
+    (`config/middleware.py::CurrentRequestMiddleware`), and so do sockets, MCP calls,
+    worker uploads and the Celery tasks that any of them queue
+    (`opencontractserver/shared/audit_actor.py`).
+  - `opencontractserver/utils/permissioning.py::copy_grants`, which gives a new version of
+    a document the grants of the old one, bypassed the audit trail.
+  - `set_permissions_for_obj_to_user` removed and wrote every grant again. It now writes
+    the difference. Saving the same grants records nothing, and replacing them takes 2 to
+    6 queries instead of 11 or more.
+- Tools, tasks and REST views that refuse an operation now log it
+  (`Access denied: user=…`), like the GraphQL mutations do.
+- **Grants that no access rule reads are no longer stored.** Annotations and notes take
+  their rights from the document and the corpus. Relationships, labels, badges and
+  relationships between documents have no grant tables, so their grants went to the
+  generic ones, which no check reads. Imports, analyzers and worker uploads still wrote
+  up to seven rows for each of them, in up to 15 queries.
+  `opencontractserver/shared/services/authorization/policies.py::takes_grants` now says
+  which models take grants, and `set_permissions_for_obj_to_user` writes nothing for the
+  others. Nobody gains or loses access.
+- **New command `python manage.py remove_unread_grants`** deletes the rows that are
+  already stored, in batches. Run it once after the upgrade, when all workers run the new
+  version, and `--dry-run` first to see how many there are. The generic grants of deleted
+  objects go as well.
+- The admin site no longer offers an "Object permissions" page where a grant would do
+  nothing: annotations, relationships, labels, notes, embeddings, relationships between
+  documents, and imports.
+- **Importing an archive into an existing corpus no longer overwrites its settings** (`opencontractserver/tasks/import_tasks_v2.py::_import_corpus`). Title, description, article, label set, agent instructions, comments, post processors and embedder stay as they are. The import used to replace all of them. Missing labels are added to the label set of the corpus. If the user may not add to it, the import stops before it writes anything. New corpuses and forks still take over the settings of the archive (`adopt_settings`).
+- **An import never replaces the metadata schema of a corpus** (`opencontractserver/utils/import_v2.py::import_metadata_schema`). With DELETE on the corpus it used to delete the schema and every value in it. Imported values now go to the fields of the same name and type. In the corpus of an authority pack, what `custom_meta` says about a document only fills fields that have no value yet (`opencontractserver/enrichment/authorities.py::_sync_typed_metadata`).
+- **Upgrading:** let queued corpus imports finish first, and restart the workers together with the web server. A queued import of a new corpus would otherwise keep the title and settings of its placeholder, and workers of the old version refuse the new argument `adopt_settings`.
+- With the default label set, new labels take UPDATE on the corpus. The label selector and
+  imports used to refuse them, and an agent of someone who may not edit the corpus could
+  add them (`shared/services/authorization/labels.py::can_extend_labels`).
+- A label set that is created along with the first label belongs to the creator of the
+  corpus, not to the person who added the label. Migration `annotations/0112` ties the
+  "Corpus N Set" label sets that uploads created earlier to their corpus, unless another
+  corpus uses them too. Before, the owner of the corpus could be unable to use them.
+- **Unified positioning: "The open-source document backend for legal AI".** The README hero, docs site, HTML shell, PWA manifest, default landing variant, footer and default meta tags previously carried five different pitches ("document intelligence you can build on", "Document Analytics Platform", "DMS for the agentic world", …). They now share one tagline and description.
+  - `frontend/src/assets/configurations/constants.ts` — new `BRAND_NAME`, `BRAND_TAGLINE`, `BRAND_TITLE`, `BRAND_DESCRIPTION`; `frontend/src/components/seo/MetaTags.tsx` and `frontend/src/components/layout/Footer.tsx` read them instead of inline strings.
+  - `frontend/index.html` (title, description, `og:title`, `og:description`, JSON-LD), `frontend/public/manifest.json`, `frontend/src/config/landingContent/default.json` (hero, About title and lede), `mkdocs.yml`, `docs/index.md`, `README.md` — copy updated. Legal documents lead; the general-purpose "Why OpenContracts" argument is unchanged.
+  - `README.md` — new "Part of the Open Source Legal stack" section mapping the sibling projects by layer (parse, Word, extract, data model, display).
+  - `frontend/src/__tests__/brandMessaging.test.tsx` — fails when any file that repeats the copy drifts from the constants.
+  - Not changed: the `public-record` landing variant, and `cloudflare-og-worker/` (its generic social preview still says "cite", part of the pending cite → OpenContracts DNS follow-up noted in `frontend/index.html`).
+- **Asking which documents a user may read no longer loads what hangs on them.** `Document.objects.visible_to_user` fetched every annotation, extract row, relationship and note of each document unless told `lightweight=True`. Nothing needed them, so the mode and the argument are gone (`shared/Managers.py`). `CorpusType.documents` still paid for it: a page of titles read all annotations of its documents.
+- **The lite run profile no longer needs Poppler and can run from a read-only
+  installation.**
+  - Thumbnails, redaction, page images for agents and the FUNSD export draw pages
+    with PDFium (`opencontractserver/lite/pdf_rendering.py`), which installs with
+    pip on every platform. Without Poppler they failed, and Macs and Windows PCs do
+    not have it. The standard stack still uses Poppler.
+  - Authority packs default to the data directory instead of the checkout and
+    `/tmp` (`config/settings/lite.py`), and `run_lite` works in that directory, so
+    the FUNSD export writes its page images there. In the lite container, whose
+    code belongs to another user, that export could not write them.
+  - File types come from Python's own table (`opencontractserver/lite/file_types.py`),
+    not from the Windows registry, where any program may have changed them. With a
+    wrong type for `.mjs`, browsers showed no PDF.
+- **PostgreSQL-specific fields and queries now go through
+  `opencontractserver/shared/db_portability.py`** so they also run on the lite
+  profile's SQLite backend. On PostgreSQL the SQL is unchanged and no migration
+  is generated (the portable `VectorField` / `ArrayField` deconstruct as their
+  pgvector / `django.contrib.postgres` parents). Affected: the vector columns in
+  `annotations/models.py` and `documents/models.py`; `CosineDistance` in
+  `shared/mixins.py`, `conversations/models.py` and
+  `llms/vector_stores/core_relationship_vector_store.py`; `vector_norm` in
+  `utils/embedding_identity.py`; full-text matching in
+  `config/graphql/search_queries.py`, `config/graphql/discover_queries.py` and
+  `llms/vector_stores/core_vector_stores.py::_run_fts_query`. Application code
+  must not import `pgvector.django` or `django.contrib.postgres` lookups
+  directly any more (`tests/test_db_portability.py`).
+- **New migrations also have to run on SQLite**, which is how existing lite
+  databases are upgraded. `db_portability.py::PostgresRunSQL` is for SQL that only
+  PostgreSQL needs; `extracts/migrations/0031_drop_duplicate_indexes.py` uses it.
+  `tests/lite/test_upgrade.py` fails on a migration that does not.
+- **`tasks/doc_tasks.py::set_doc_lock_state`** deduplicates a document's live
+  paths per corpus in Python instead of with `DISTINCT ON` (PostgreSQL-only);
+  the result is the same.
+- **`worker_uploads/upload_recovery.py::_admission_lock`** takes its advisory
+  lock only on PostgreSQL; SQLite serializes writers itself.
+- **`pipeline/parsers/warp_ingest_parser.py`**: the storage read and size guard
+  moved to `read_pdf_within_limit`, shared with the in-process parser.
+- **"This document is in the corpus now" is defined once.** `DocumentPath.objects.live(...)` and, for lookups from another model, `is_live(...)` in `opencontractserver/shared/QuerySets.py` replace 75 copies of `is_current=True, is_deleted=False` in 45 files. `opencontractserver/tests/architecture/test_live_paths.py` keeps new ones out.
+- **The desktop app and the lite profile no longer send usage statistics by
+  default** (`config/settings/lite.py`, `lite.yml`). People keep confidential
+  documents on their own machine there. Set `TELEMETRY_ENABLED=true` to send them;
+  other deployments are unchanged.
+- **Corpus entries in `/.well-known/mcp.json` have new keys:**
+  `cite-{creator_slug}_{corpus_slug}` instead of `cite-{corpus_slug}`. Corpuses with
+  the same slug used to overwrite each other's entry, and one with the slug
+  `authenticated` replaced the `cite-authenticated` server
+  (`opencontractserver/discovery/views.py::well_known_mcp`).
+- **Access rules return each row once without `DISTINCT`** (`authorization/policies.py`), which made PostgreSQL sort every row a user can read before the first page. Connections without an order are now paged by primary key (`config/graphql/core/relay.py`), so that pages neither repeat nor skip rows.
+- Services and access checks no longer take a `request=` or `context=` argument. About 450
+  calls passed one so that a check could remember its answers for the request, but
+  `config/middleware.py::CurrentRequestMiddleware` already says which request is being
+  answered. `shared/request_memo.py::request_memo`, `deciding` and `forget_memos` now
+  find it themselves, so a caller that forgot the argument no longer repeats the queries.
+  WebSockets and Celery tasks do not pass the middleware and keep using `deciding()`.
+  `tests/architecture/test_request_memos.py` fails if a service takes a request again.
+- The grants on single objects are remembered in one place, for the request being answered
+  (`shared/grant_cache.py`). There were three: on each loaded row, on the request
+  (`utils/permission_optimizer.py`), and as prefetched rows (`shared/prefetch_attrs.py`).
+  The last two modules are gone, and so are the attributes on model instances. Outside a
+  request, as in a Celery task, each check now looks the grants up again.
+- Lists of documents no longer load the viewer's grants if nothing shows them, which saves
+  two queries. `canViewHistory`, `canRetry`, `objectSharedWith` and `myPermissions` share
+  one lookup for the whole page (`config/graphql/core/permissions.py::viewer_rights`).
+- **Frontend: pdfjs-dist 4.10 → 6.5 using the legacy build** (`frontend/package.json`, `DocumentKnowledgeBase.tsx`, `useDocumentLoader.ts`, `PDF.tsx`, `NativeLinkLayer.tsx`, `playwright/index.tsx`): every pdf.js import now uses `pdfjs-dist/legacy/build/*` — the default 6.x build calls `Map.prototype.getOrInsertComputed` and silently never finishes `page.render()` on browsers without it (Chromium < 145), which left every page overlay (annotations, selection layer) unrendered. API changes absorbed: `getDocument({ url })` (bare strings no longer accepted), `page.render({ canvas, viewport })` (`canvas` is required), and `convertToViewportRectangle` (removed) replaced by two `convertToViewportPoint` calls in `NativeLinkLayer`.
+- Permission checks do less work (`authorization/standard.py::get_users_permissions_for_obj`,
+  `shared/services/authorization/`):
+  - The first check on an object reads its direct and group grants in 1 query. It
+    took 6, and 26 for someone in five groups.
+  - Loading one document through the services no longer loads all of its
+    annotations, relationships, notes and rows (1 query, was 8). Loading a corpus
+    no longer walks the tree of all corpuses.
+  - Subqueries on corpuses and folders leave the tree walk out
+    (`shared/QuerySets.py::PermissionedTreeQuerySet.resolve_expression`), so checks
+    no longer slow down as the number of corpuses grows.
+- What an access check remembers for one request now has one home
+  (`shared/request_memo.py`), and the three checks for a row that someone else has
+  locked share `authorization/standard.py::is_locked_by_other`.
+- `docs/permissioning/consolidated_permissioning_guide.md` states the current rules and
+  nothing else (about 450 lines, was 2,832). Gone are the history, the pasted code that
+  no longer existed (`PermissionAnnotatingMiddleware`, the manager overrides) and
+  claims the database contradicts: an annotation never comes from both an analysis and
+  an extract, and deleting either deletes the annotations it made in a corpus. It now
+  also says which results are private, what still needs READ on the document itself,
+  and what superusers see. The page on testing
+  permissions now points to the real helpers, backend included.
+  `mention_permissioning_spec.md` is one page and no longer says that a mention is plain
+  text to readers without access: its text, often a title, is part of the message. A test
+  (`tests/architecture/test_permission_docs.py`) fails when these docs link to a page or
+  heading, or name a source file or symbol, that is gone. `CLAUDE.md`,
+  `docs/development/architecture_invariants.md` and
+  `docs/architecture/query_permission_patterns.md` match it.
+- A public corpus shows its label set and the labels in it to everyone who can
+  open the corpus, whoever owns them (`authorization/labels.py`). They stayed
+  hidden before unless the publisher owned them. Publishing no longer changes
+  their own public flag.
+- Approving, rejecting and correcting extracted cells takes UPDATE on the extract,
+  and editing a column takes UPDATE on its fieldset. Only the creator could do
+  either before, even after sharing it. Deleting a column stays with its creator,
+  because it deletes the column's values in every extract.
+- Every access rule now has one entry in one table
+  (`shared/services/authorization/policies.py::POLICIES`). `visible_to_user` and
+  `user_can` both ask it, so a list and a check cannot follow different rules. The
+  copies in the agent, research, extract, conversation, feedback, annotation, note
+  and folder managers are gone, and
+  `tests/architecture/test_policy_ownership.py` keeps them out.
+  - The rules for document relationships and citations moved to
+    `shared/services/authorization/links.py`.
+  - A `CorpusAction`, an `Analysis` and an `Extract` need READ on their corpus
+    everywhere, not only in GraphQL and in their own services.
+- **Any superuser manages global agents, and nobody else does.** Before, that was whoever had
+  made one, also after losing the role, and other superusers could not change it
+  (`policies.py::_agent_change`). Grants on an agent had no other effect, so none are written
+  any more. `manage.py remove_unread_grants` deletes old ones.
+- `startExtract` takes UPDATE on the extract, as the guide and the task say. It was for the
+  creator only, whatever had been granted, and ignored a legal hold.
+- `runCorpusEnrichment` asks for UPDATE before anything else. A reader of the corpus could
+  learn that a run was active, and could end up as the owner of the analyzer.
+- **One rule for reading a cell** (`sources.py::datacell_details`): an extract supplies its
+  cells and a corpus its metadata. The `datacells` list and the lookup by ID used to ask for a
+  grant on the cell as well, which the extract itself did not. What the cells of a document
+  quote takes READ on the document now, as the cells do
+  (`AnnotationService.get_extract_annotation_summary`, `extract_annotation_ids`).
+- The agent that writes the article of a new corpus gets the two tools it needs and no others,
+  because it reads the web without anyone watching (`corpuses/services/branding.py`).
+- **Each access rule for annotations and labels is written once.** The READ rule for annotations
+  and relationships had about seven forms, some of them in services. They now share
+  `on_documents`, `rows_in_corpus` and `browse` in
+  `opencontractserver/shared/services/authorization/annotations.py`, which search
+  (`retrieval.py`), the label counts and the map use too. Rules for a row at hand moved to
+  `annotation_rights.py`, notes and feedback to `notes.py`, the rules for using and adding
+  labels to `labels.py`, and import targets to `imports.py`.
+- **A lookup for a change looks among the readable rows first**
+  (`authorization/lookups.py::lookup`), so that a hidden row and a missing one take the same
+  query. Twenty lookups in GraphQL mutations that fetched a row with READ and then asked again
+  for the change now ask once.
+- **Removed:** the parameter `include_group_permissions` of `user_can` and
+  `get_users_permissions_for_obj` (grants to groups always count, and nothing in the
+  application switched them off), `standard.readable_tree` (it turned an unexpected error
+  while a corpus list was built into a shorter list; such an error now shows),
+  `opencontractserver/utils/source_visibility.py` (use `authorization/sources.py`) and
+  `QuerySets._exclude_soft_deleted_doc_orphans`.
+- **Models without an access rule are listed with whoever decides instead**
+  (`policies.py::DECIDED_ELSEWHERE`). `tests/architecture/test_policy_register.py` fails for a
+  model that is in neither list, and `test_authorization_consumers.py` now also covers rows
+  that services fetch by ID or creator alone.
+- **Frontend: Playwright pinned in lockstep at 1.62.1** (`frontend/package.json`, `frontend/yarn.lock`): `playwright`, `@playwright/test` and `@playwright/experimental-ct-react` now share one exact version. Dependabot had bumped `playwright` alone to 1.65.0 while the experimental component-testing packages (latest published: 1.62.1) stayed behind, and the skew broke the component-test babel transform ("Couldn't find a Program" on every spec). `.github/dependabot.yml` now groups the three so they update together.
+- **Fixes surfaced by the newer bundled Chromium (151)**: `MessageComposer`'s Send button now ignores mouse-press focus (`onMouseDown` `preventDefault`) — taking focus expanded the collapsed composer (`:focus-within`), shifting Send ~17px before `mouseup` so the first click was swallowed when focus was elsewhere (e.g. the thread title input). `tests/CorpusesView.ct.tsx` parks the pointer off the hover-to-expand sidebar before measuring; the newer Chromium treats the default top-left pointer as hovering it at mount.
+- **Eight more models have their access rule in the policy table.** Assignments, summary revisions, note revisions, awards, notifications and the three authority registries were filtered in resolvers and services. Their rules are now in `opencontractserver/shared/services/authorization/policies.py`, so `explain_access` and the agreement tests cover them. The GraphQL types use `visible_model_queryset` (`config/graphql/core/relay.py`), which filters in one pass, instead of hooks of their own.
+- **Every model that answers for access has an entry in the policy table**
+  (`opencontractserver/shared/services/authorization/policies.py`). A model without one
+  followed creator, grants and public flag without anyone having decided that. It now
+  raises `TypeError`, and `tests/permissioning/test_policies.py` fails for a new model
+  until it has an entry. Posters, extraction and metadata schemas, columns, badges,
+  moderators, moderation actions, reputation scores, the execution log of corpus actions,
+  corpus categories and document paths got rules of their own. For most of them the rule
+  was already applied somewhere else, by a service or a resolver, and now is in the table.
+  What changes for users:
+  - **Metadata fields** follow the corpus. READ and UPDATE on it let someone change a field
+    a colleague created, and DELETE lets them remove it. READ on a single field no longer
+    opens it to people outside the corpus, its creator included. `updateMetadataColumn` and
+    `deleteMetadataColumn` already asked the corpus, but looked the field up by rights of
+    its own first, which only its creator had. Colleagues were told it did not exist.
+  - `column(id:)` and `columns` show the columns of every schema the user can read. A
+    schema shared with a colleague came without them.
+  - A public badge that belongs to a corpus is listed only for people who can read it.
+  - An entry of the execution log also needs READ on its corpus. It stayed open to its
+    creator after they had lost the corpus.
+  - `moderationAction(id:)` answers a moderator whose powers were all taken away, as the
+    list of the corpus already did. The appointment counts, not the powers.
+- **Frontend: prettier 2.8.8 → 3.9.10** (`frontend/package.json`, `frontend/.prettierrc.json`): `.prettierrc.json` now sets `trailingComma: "es5"` explicitly (prettier 3 changed the default to `"all"`, which would have reformatted ~900 files instead of 177). The one-time reformat touches 177 files (mechanical, no hand edits). Open branches formatted under prettier 2 need a `yarn fix-styles` after rebasing or `yarn lint` fails.
+- Moving documents from a corpus to the trash takes DELETE on the corpus, for one
+  document or several, as emptying the corpus already did. UPDATE used to be
+  enough. The "Remove" buttons appear only for users with DELETE
+  (`corpuses/services/corpus_documents.py`).
+- The built-in enrichment and crawl analyzers are public. Migration
+  `analyzer/0024` publishes the rows that were created private to whoever ran
+  them first. To switch one off for everybody, disable it: a disabled analyzer
+  cannot be started, corpus actions that use it are skipped and logged, and
+  intelligence setup leaves it out. Such an action can still be switched off.
+- **Ethical walls no longer slow down people whom no wall concerns.** With
+  `WALLS_ENFORCE_WALLS` on, every list and check carried the wall conditions, even
+  before the first wall was put up. A list of annotations grew from 24 to 161
+  `SELECT`s, and the check whether the owner of a corpus may change an annotation in it
+  went from 3 to 25 queries. `shared/services/authorization/ethical_walls.py` now asks
+  first which permissions the walls take from the person and leaves the queries alone
+  where that is none: 24 `SELECT`s and 4 queries. An HTTP request asks once, anything
+  else once for each list and check (`shared/request_memo.py`). For people a wall does
+  concern, queries stay as they were, and a check asks one more.
+- The agent tools that list and search notes no longer fail when walls are on and the
+  process has not looked up a content type yet. They built their query on the event loop
+  (`opencontractserver/llms/tools/core_tools/notes.py`).
+- `config.middleware.CurrentRequestMiddleware` is new in `MIDDLEWARE`. An install with a
+  `MIDDLEWARE` of its own should add it after the authentication middleware. Without it
+  every list and check asks for itself.
+- Batch embedding writes and structural set lookups, retry transient provider failures, and avoid repeated global search hits for shared copies of a document.
+- Include scoped document and version details for structural search hits, retain evidence beyond the reranker window, and compare retrieval modes under a shared character budget.
+- **PDF and DOCX documents are drawn by `@os-legal/react-contract-annotate`**
+  (^0.1.4), the viewer/annotator extracted from this codebase, instead of
+  OpenContracts' own renderer. `PdfAnnotatorWrapper` and
+  `DocxAnnotatorWrapper` (`frontend/src/components/annotator/components/wrappers/`)
+  mount the library; `frontend/src/components/annotator/bindings/`
+  (`useViewerBindings.tsx`, `convert.ts`, `AnnotationSelectionMenu.tsx`)
+  binds it to the existing atoms: annotations, relations, search hits, chat
+  sources and the `?tb=` block go in as data, while selection, zoom and the
+  active highlight are controlled. The selection menu keeps its items,
+  test ids and shortcuts. Plain-text documents still use `TxtAnnotator`.
+  See `docs/frontend/document_viewer.md`.
+- The viewer's root is now the scroll container; `#pdf-container` /
+  `#docx-container` only frame it (`PDFContainer`'s `$frame`). Code that
+  must move the viewer without changing the selection goes through
+  `annotatorHandleAtom` (`useJumpToRelationship`); a change of the selection
+  or the active highlight scrolls the viewer by itself, so the PDF-only
+  `scrollIntoView` calls in `HighlightItem`, `FloatingDocumentInput` and
+  `MobileFindSheet` are gone.
+- DOCX gets the PDF's selection menu (Copy Text, Copy Link to a `?tb=` span,
+  Apply Label) and Edit / Delete beside annotation labels; the DOCX viewer
+  now applies "Show selected only" like the other formats, and shows the
+  selected chat message's sources (or the one picked) like the PDF does,
+  instead of every message's sources at once. A drag over a PDF that
+  captures no token no longer opens an (empty) selection menu.
+- The pdf.js worker is configured with the library's `configurePdfWorker`
+  (`DocumentKnowledgeBase.tsx`), on the same `pdfjs-dist/legacy` instance
+  OpenContracts loads documents with. Vitest inlines the library
+  (`vite.config.ts`, `server.deps.inline`).
+- **Frontend: react-virtualized-auto-sizer 1.0 → 2.0** (`frontend/package.json`, `UnifiedContentFeed.tsx`): v2 drops the default export and function-as-children; the feed now uses the named `AutoSizer` with `renderProp` and renders nothing until the first measurement, since v2 reports `undefined` width/height on the initial render.
+- **Permission subqueries on corpora no longer walk the corpus tree.**
+  `Corpus.objects` orders every query with a recursive CTE over the whole
+  table, and each `corpus__in=Corpus.objects.filter(readable(...))` subquery
+  paid for it. `authorization/standard.py::readable_rows` drops the tree
+  columns. On 5,000 corpora a corpus-scoped permission query fell from 17.6 ms
+  to 4.6 ms and a corpus annotation listing from 13.6 ms to 2.7 ms; the cost
+  no longer grows with the number of corpora.
+- **A scoped search issues fewer queries.** The store folds visibility and
+  live document checks into the scope query and reads block text with the
+  visible endpoint IDs. GraphQL checks corpus access before selecting the
+  corpus embedder.
+- **Discover document search no longer loads annotation data.**
+  `discoverDocuments` (`config/graphql/discover_queries.py`) ranked candidates
+  on the default document queryset, which loads every annotation, note,
+  relationship and analysis row of each document, up to 800 documents per
+  request, to read their primary keys. It now uses the lightweight queryset
+  (its result card shows title, description and creator), and the semantic arm
+  drops prefetches for all five discover searches.
+- `semanticSearch` and `semanticSearchRelationships` return an empty page
+  when `offset` exceeds 1,000. `searchConversations` and `searchMessages`
+  cap `topK` at 200 and treat null as the field default of 100 and 10,
+  respectively.
+- Vector stores may no longer hold permission rules
+  (`tests/architecture/test_retrieval_scope.py`). See "Retrieval scope" in
+  `docs/permissioning/consolidated_permissioning_guide.md`.
+- **Search now returns exactly what the caller can already list.** The
+  retrieval scope (`opencontractserver/shared/services/authorization/retrieval.py`)
+  was stricter than the views beside it in two ways, and both are removed:
+  - **Inside a corpus, the document needed its own grant.** A reader with a
+    corpus grant saw a passage in the corpus view and did not get it from a
+    search or from an agent on that corpus. Corpus READ now covers the live
+    documents of the corpus in search, as it does in the corpus view
+    (`retrieval.source_documents`).
+  - **Human annotations were searchable only by their author, or once flagged
+    public.** A signed-in user's agent could not find a colleague's annotation
+    in a corpus they share, although the document viewer shows it. The author
+    and the `is_public` flag no longer decide anything
+    (`retrieval._authored_or_published` is gone).
+
+  What still holds: a corpus the caller cannot read yields nothing; outside a
+  corpus a document needs its own grant; results of a private analysis or
+  extract stay private; nothing comes from the trash or a superseded version;
+  visitors searching across corpora get parser output only.
+
+  **Impact.** Search results widen to match the corpus view for readers who
+  hold a corpus grant without per-document grants. Three existing tests pinned
+  the previous rule and now state the new one:
+  `test_corpus_isolation_vector_store.py::test_viewer_reads_private_doc_structural_through_the_corpus`
+  (was `test_viewer_excluded_from_private_doc_structural`),
+  `test_django_annotation_vector_store.py::test_user_filtering` and
+  `test_retrieval_evidence.py::test_a_live_copy_in_the_corpus_supports_the_hit`
+  (was `test_active_and_readable_must_be_the_same_copy`).
+- **One function says who administers the installation.** Services, the authorization
+  package, the rate limits and `mint_worker_token` ask `roles.py::site_admin` where they
+  read `is_superuser` themselves. A test refuses the direct check, in queries too,
+  everywhere but in the modules that hand out the role or pick an account for seeds
+  (`test_authorization_consumers.py`). `AuthorityKeyEquivalenceService.is_superuser`, a second
+  name for `is_authority_admin`, is gone. Nobody gains or loses a right.
+- The accelerated embedder now uses Optimum Intel 2.4.1 and includes both PyTorch and OpenVINO models so it can start offline.
+- Production fieldset cells run through the per-cell engine in the pinned
+  PyPI release `tabula-razer==0.1.0b2`. OpenContracts supplies authorized
+  document text, annotations, hybrid search and model credentials. Celery
+  persists the engine’s typed value, diagnostic log and evidence, including
+  PDF token or text span annotations. Retried cells replace stale results
+  and source links. See `docs/extract_and_retrieval/standalone_extraction.md`.
+- **Extracts admit only documents a cell can read.** CreateExtract, the
+  corpus-intelligence backfill and the agent `start_extract` tool add corpus
+  documents under `MIN(document, corpus)` instead of corpus-as-gate.
+  AddDocumentsToExtract, StartDocumentExtract, UploadDocument `addToExtractId`
+  and CreateExtractIteration admit only readable documents in the extract's
+  corpus; UpdateExtract refuses a corpus the extract's documents are not in.
+  The rule is `extracts/services/extract_service.py::ExtractService.filter_documents_in_scope`;
+  the bulk corpus adds call the same `get_corpus_documents_visible_to_user`.
+  AddDocumentsToExtract reports skipped documents in `message`, which the
+  extract grid now shows.
+- **Refused cells settle instead of stranding the extract.** A cell whose
+  creator cannot read the document in scope (at start, at save, or when
+  semantic search is refused) is saved with `failure_mode=permission_denied`
+  and the task returns, so `mark_extract_complete` still runs
+  (`tasks/data_extract_tasks.py::doc_extract_query_task`).
+- **Cell runs keep in-run history compaction.** The engine builds its own
+  agent, so `llms/history_processors.py::CompactingModel` applies the in-run
+  shrink to each request; long documents no longer overflow the context window.
+- **Grounding spans are not evidence.** `extracts/services/cell_document.py::visible_annotations`
+  excludes `is_grounding_source` rows, so one column cannot cite another's
+  answer, and rows a retry unlinks are deleted once nothing references them
+  (`utils/extraction_grounding.py::discard_unreferenced_grounding`).
+- **Extracts finish even when a cell task raises.** Celery skips a chord's
+  body when any header task fails, so an invalid column, a crash before the
+  cell settled, or a custom column task left the extract running.
+  `tasks/extract_orchestrator_tasks.py::dispatch_extract_cells`, used by
+  `run_extract` and `process_corpus_action`, links `mark_extract_complete` as
+  the body's error callback.
+- **Fieldset corpus actions extract in the triggering corpus.** A
+  `run_on_all_corpuses` action's extract now belongs to the corpus whose
+  documents triggered it, not the action's home corpus, whose scope those
+  cells could never pass. Documents the runner cannot extract there get no
+  cells and a `SKIPPED` `CorpusActionExecution` with a `skip_reason`
+  (`tasks/corpus_tasks.py::process_corpus_action`). The benchmark loader
+  applies the same scope rule.
+- **Actions on a freshly parsed document run as whoever added it.**
+  `tasks/doc_tasks.py::set_doc_lock_state` ran them as the corpus owner, so a
+  fieldset action skipped a collaborator's private upload. The same document,
+  added already parsed, ran as its adder. Both triggers now use the
+  `DocumentPath` creator. This applies to analyzer and agent actions too.
+- **A corpus action's rows show in its extract.** `process_corpus_action` never
+  added its documents to `Extract.documents`, and the extract grid lists rows
+  for those documents only. Every row an action created was stored but hidden.
+  A runner who adds rows to an action's shared extract also gets READ on it.
+  The rows stay filtered by document permission.
+- **Frontend: all `@tiptap/*` packages aligned on 3.35.0** (`frontend/package.json`, `frontend/yarn.lock`): Dependabot bumped `@tiptap/extension-placeholder` alone, leaving it a version behind `@tiptap/extensions`/`core`. The whole family now moves together, and `.github/dependabot.yml` groups `@tiptap/*` so it stays that way.
+- Updated the PDF and DOCX viewer to 0.1.5. The selection menu now reads the active label and permissions directly from OpenContracts.
+- Lists are faster for people whom an ethical wall concerns. The walls were looked up again
+  by a subquery in each place that decides about access. A request now looks up the rows
+  behind them once and puts their IDs into its queries, up to 1,000 of them
+  (`shared/services/authorization/ethical_walls.py::_closed`). Timings are in
+  `docs/permissioning/ethical_walls.md`.
+- **HTTP is served by gunicorn, and Daphne keeps WebSockets and MCP.** `production.yml` has a new `django-web` service (`compose/production/django/start-web`). Both Traefik configs send `/ws`, `/mcp` and `/sse` to `django` and every other backend path to `django-web`. Daphne is one process, so all page requests used to share about one CPU core with every open socket.
+  - **Deploying:** rebuild the `django`, `traefik` and `postgres` images, then start the stack so that `django-web` is created. A customised `traefik.yml` needs the new routers and the `django-web` service.
+  - Each gunicorn process uses about 300 MB. Size the service with `WEB_CONCURRENCY` and `WEB_THREADS` (both default to 4); see `docs/deployment/performance_tuning.md`.
+- **WebSockets no longer share one thread for database work.** Each socket is pinned to one of `WEBSOCKET_DATABASE_THREADS` (8) threads (`config/websocket/database_threads.py`), so one slow query no longer delays every other chat and notification socket in the process. Those threads reuse their connections for `WEBSOCKET_CONN_MAX_AGE` seconds (60). `asgiref>=3.14` is now a direct requirement.
+- **Postgres JIT is off** (`compose/postgres/shared.conf`). Compiling the permission-filtered queries took far longer than running them.
+- **Conversation lists load only what a query selects.** `resolve_connection_from_iterable` (`config/graphql/core/relay.py`) fetches rows when `edges` or `pageInfo` is read, so asking for `totalCount` alone is a single `COUNT`. The conversations resolver no longer fetches every message of every listed conversation, and the visibility rules for conversations and messages drop a `DISTINCT` that had nothing to remove (`opencontractserver/shared/services/authorization/discussions.py`).
+- **Frontend: web-vitals 2.1 → 6.2** (`frontend/package.json`, `frontend/src/reportWebVitals.ts`): moved to the `on*` API (`onCLS`, `onFCP`, `onINP`, `onLCP`, `onTTFB`); `getFID` no longer exists (FID was replaced by INP) and `ReportHandler` became `(metric: Metric) => void`.
+
+### Removed
+
+- **Retired Claude 3.x models no longer suggested in the LLM picker** (`opencontractserver/pipeline/llm_providers/anthropic_provider.py::AnthropicProvider.supported_models`): `claude-3-7-sonnet-latest`, `claude-3-5-sonnet-latest` and `claude-3-5-haiku-latest` are retired by Anthropic, so selecting one only produced a failed request. The list is a suggestion, not an allow-list, so saved preferences that name these models still validate; change them to a current model, as their requests fail. Originally raised in #2602.
+- **Removed the `django-guardian` dependency (#2708)** from
+  `requirements/base.txt` and the mypy hook's `additional_dependencies` in
+  `.pre-commit-config.yaml`. Its role is filled by the first-party
+  `django-walls` package.
+- **77 indexes that repeated another index (#2731).** `Meta.indexes` listed
+  columns that Django already indexes for a foreign key, `db_index` or a unique
+  constraint, and older `RunSQL` migrations added some of them a third time.
+  `annotations_annotation` alone had 11 exact copies, which every write had to
+  maintain. The `*_drop_duplicate_indexes` migrations in eight apps drop them
+  with `DROP INDEX CONCURRENTLY`, so they do not block reads or writes. No query
+  loses an index: one copy of each stays.
+  `opencontractserver/tests/architecture/test_duplicate_indexes.py` keeps new
+  copies out.
+- The in-tree PDF token and image extraction that no parser calls since the
+  move to Doc Chipper: `extract_pawls_tokens_from_pdf`,
+  `extract_images_from_pdf`, `crop_image_from_pdf`, `find_tokens_in_bbox`,
+  `find_image_tokens_in_bounds`, `has_extractable_text` and their helpers and
+  module-level limits in `utils/pdf_token_extraction.py` (use
+  `doc_chipper.utils.pdf_token_extraction` from a pipeline adapter), with the
+  44 tests of `tests/test_pdf_token_extraction.py` that covered them; Doc
+  Chipper carries those tests. The eight tests of the kept functions moved to
+  `tests/test_pawls_images.py`.
+- `pipeline/base/exceptions.py::DocumentThumbnailError`, which nothing raised
+  or caught.
+- In-tree code now in Doc Chipper: the bodies of the Gotenberg converter, the
+  three thumbnailers and the PDF outline enricher,
+  `opencontractserver/thumbnails/pdfs.py` (`pdf_thumbnail_from_bytes`),
+  `pipeline/base/exceptions.py::is_transient_http_status` (use
+  `doc_chipper.core.exceptions.is_transient_http_status`) and the constants
+  only they used, `TRANSIENT_HTTP_CLIENT_ERROR_STATUSES` and
+  `PDF_OUTLINE_WALK_ITEM_MULTIPLIER`.
+- Their tests, which Doc Chipper carries: the five `_walk_outline` tests of
+  `tests/test_pdf_outline_enricher.py`,
+  `tests/test_pipeline_hardening.py::TestIsTransientHttpStatus` (3) and the
+  converter and thumbnail cases of `tests/test_doc_chipper_parity.py` (3),
+  which compared the in-tree code with Doc Chipper's.
+- Dead thumbnail helpers: the `opencontractserver/thumbnails/` package
+  (`txt.py::text_thumbnail_from_bytes` had no caller, `fallback.py` held only
+  a comment) and `utils/files.py::create_text_thumbnail`, whose last callers
+  were the text and DOCX thumbnailers, with `tests/test_text_thumbnails.py`
+  (7); the function and the same tests live in Doc Chipper
+  (`doc_chipper.utils.files`).
+- The in-tree Docling REST client and chunked-parse machinery, now in Doc
+  Chipper: the bodies of `pipeline/parsers/docling_parser_rest.py` and
+  `pipeline/base/chunked_parser.py` (dispatch, per-chunk retry, reassembly),
+  `pipeline/base/chunk_reassembler.py` (import `ChunkReassembler` from
+  `doc_chipper.core.chunk_reassembler`) and `utils/pdf_splitting.py` (import
+  from `doc_chipper.utils.pdf_splitting`), with the constants only they used,
+  `DEFAULT_CHUNK_RETRY_LIMIT` and `MAX_CHUNK_RETRY_BACKOFF_SECONDS`.
+- Their tests, which Doc Chipper carries under the same names:
+  `tests/test_chunk_reassembler.py` (11), `tests/test_pdf_splitting.py` (40),
+  the HTTP and image tests of `tests/test_doc_parser_docling_rest.py` (31),
+  39 of the 48 tests in `tests/test_chunked_parser.py`,
+  `tests/test_pipeline_hardening.py::TestDoclingParserExceptions` (4) and the
+  two Docling cases of `tests/test_doc_chipper_parity.py`.
+- The in-tree Docxodus and Warp-Ingest REST clients, including
+  `DocxodusServiceParser._normalize_response` and
+  `WarpIngestParser._safe_pdf_filename` / `_extract_export` (use the same names
+  on the `doc_chipper` classes) and the module constants
+  `WARP_INGEST_API_KEY_HEADER` and `WARP_INGEST_RENDER_FORMAT` (import from
+  `doc_chipper.parsers.warp_ingest_parser`).
+- Their HTTP-behaviour tests in `tests/test_doc_parser_docxodus.py` (7) and
+  `tests/test_doc_parser_warp_ingest.py` (23), which Doc Chipper carries, and
+  the Docxodus and Warp-Ingest cases of `tests/test_doc_chipper_parity.py`.
+- The in-tree LlamaParse client, including
+  `LlamaParseParser.ELEMENT_TYPE_MAPPING` and its conversion helpers (the
+  same names exist on `doc_chipper.parsers.llamaparse_parser.LlamaParseParser`),
+  and `tests/test_doc_parser_llamaparse.py`. Doc Chipper's
+  `tests/unit/test_llamaparse_parser.py` carries 39 of its 40 tests under the
+  same names; the fortieth, a missing document, is covered in
+  `tests/test_doc_chipper_adapters.py`.
+- `opencontractserver/tests/test_doc_chipper_parity.py`. Its last case
+  compared the keys of Doc Chipper's copy of the export types with the
+  in-tree ones. With one declaration there is nothing to compare;
+  `test_contract_data_model.py::DocChipperSharedTypeTests` checks instead
+  that the pinned Doc Chipper re-exports the same type objects and enums.
+- `opencontractserver/pipeline/parsers/text_chunkers.py`, now
+  `doc_chipper.parsers.text_chunkers` (import `get_chunker`,
+  `register_chunker`, `BaseTextChunker`, `ChunkerSpec` and the chunk label
+  constants from there), and its tests `tests/test_text_chunkers.py`, which
+  Doc Chipper carries under the same test names. With it go the constants only
+  it used in `constants/document_processing.py`:
+  `DEFAULT_SENTENCE_CHUNKER_MODEL`, `DEFAULT_SLIDING_WINDOW_SIZE`,
+  `DEFAULT_SLIDING_WINDOW_OVERLAP` and `MAX_WORD_BOUNDARY_SCAN_CHARS`.
+- The text-parser case of `tests/test_doc_chipper_parity.py`, with the in-tree
+  implementation it compared.
+- Removed `@graphql-codegen/cli` from `frontend/package.json` devDependencies, together with the `@graphql-codegen/cli/yaml` resolution that existed only for it. The package had no codegen config, no script, and no import anywhere in the frontend; generated types live in `frontend/src/types/graphql-api.ts` and are maintained by hand. Dropping it prunes 1,635 lockfile lines and every `@graphql-tools/*` package (27 entries), including `@graphql-tools/executor-legacy-ws`, the dev-only transitive behind PR #2420's security bump and its Node 22.15+ engine requirement, so that whole chain can no longer generate Dependabot alerts.
+- Declared `dotenv@^16.6.1` as an explicit devDependency. `frontend/scripts/env.js` (run by `yarn build` and `yarn start`) has always required it, but it was only ever installed transitively via `@graphql-tools/prisma-loader` inside the codegen tree, so removing `@graphql-codegen/cli` broke the build until the dependency was made explicit.
+- **One way to look up a row for a user.** `utils/permissioning.py::get_for_user_or_none` and `shared/services/conventions.py::get_for_user_or_none` were the same lookup as `BaseService.get_or_none` and are gone. Import `BaseService` instead.
+- `shared/permission_cache.py`, a second cache of permission decisions that only
+  tests ever switched on, and `_default_user_can`, another name for `can_access`.
+- `config/graphql/permissioning/`, the permission middleware of the old GraphQL
+  library, which nothing installed any more.
+- **GraphQL: the `pdfFile` argument of `updateDocument`.** It exchanged the file of a
+  document without a new version, without parsing it, and without asking for UPDATE on the
+  corpus. The file control in the document edit form is gone as well. To replace a
+  document, import a ZIP file that has it at the same path; that keeps the earlier version.
+- **GraphQL: the `assignor_Email` and `assignee_Email` arguments of `assignments`.**
+  They told whether an email address belongs to a colleague.
+- OpenContracts' own PDF and DOCX renderers, now in
+  `@os-legal/react-contract-annotate`: `annotator/renderers/pdf/`
+  (`PDF.tsx`, `PDFPage.tsx`, `SelectionLayer.tsx`, `NativeLinkLayer.tsx`),
+  `annotator/renderers/docx/` (`DocxAnnotator.tsx`, `docxOffsetUtils.ts`),
+  the PDF overlay components in `annotator/display/components/`
+  (`Selection`, `SelectionBoundary`, `SelectionTokenGroup`, `SearchResult`,
+  `ChatSourceResult`, `TextBlockHighlight`, `ResultBoundary`, `Tokens`, …)
+  and `display/effects.tsx`, with their unit tests and
+  `frontend/tests/SelectionInfo.ct.tsx` (the library carries the equivalent
+  tests).
+- What only they used: `PDFPageInfo`'s geometry methods (it is now the page
+  plus its tokens), the `pendingScroll*` and `isCreatingAnnotationAtom`
+  atoms, the page/canvas/renderer/search/chat-source refs in
+  `AnnotationRefsAtoms` (only TXT annotation refs remain),
+  `RenderedSpanAnnotation`, `annotationSelectedViaRelationship`,
+  `convertAnnotationTokensToText`, `computeAnnotationBoxShadow`,
+  `textBlockToBounds`, the bounds helpers in `utils/transform.tsx`, the
+  annotation-styling constants, `SELECTION_MENU_COOLDOWN_MS` and the PDF
+  layer z-indexes, `useDocumentLoader`'s `zoomLevel` parameter, and the docs
+  `scroll-to-annotation-flow.md` and `search_rendering.md`.
+- **Automatic Claude pull request review** (`.github/workflows/claude-code-review.yml`). The `claude-review` check no longer runs on pull requests, so it stops spending the shared subscription behind `CLAUDE_CODE_OAUTH_TOKEN`. The on-demand `@claude` workflow (`.github/workflows/claude.yml`) is unchanged.
+- `AgentAPI.get_structured_response_and_sources_from_document`
+  (`opencontractserver/llms/api.py`) and the `opencontractserver/utils/text_alignment.py`
+  re-export, both without callers once fieldset cells moved to Tabula Razer.
+  Import alignment from `oc_extract.grounding`. `constants/extraction.py`
+  now keeps only the names the server uses.
+- **Unused service methods.** `ConversationService.check_conversation_visibility`, `get_threads_for_document` and `get_chats_for_user`, and `FolderDocumentService.get_folder_documents`, `get_folder_document_ids` and `get_folder_document_count`: only tests called them. `MetadataService` lists readable documents through `BaseService.filter_visible` like everything else, without first looking for the `read_document` permission row.
+- **Unused dependencies removed.** Frontend (`frontend/package.json`): `@hello-pangea/dnd`, `@uiw/react-color`, `react-intersection-observer`, `react-json-tree`, `jotai-apollo`, `history`, `lodash.uniqueid`, `dompurify`, `stylis`, `unified`, `remark-parse`, `remark-rehype`, `rehype-react`, `vite-plugin-svgr`, `vite-tsconfig-paths` and unneeded `@types/*` packages (some libraries still install a few of these transitively). `web-vitals` and `frontend/src/reportWebVitals.ts` are gone too: the only call passed no callback, so nothing was measured. `frontend/src/__tests__/declaredDependencies.test.ts` now fails when a runtime dependency is declared but never imported.
+- **Backend** (`requirements/local.txt`): `django-coverage-plugin` (not loaded, see `setup.cfg`) and `flake8-isort` (the pre-commit hook installs its own copy).
+- Removed service functions that nothing in the application called:
+  `AnnotationService.get_annotations_for_path`, `BadgeService.get_badges_for_user`,
+  `FolderCRUDService.search_folders`, `UserService.get_users_for_mention`,
+  `ResearchReportService.mark_progress`, `backfill_caml_doc_for_corpus`, and
+  `get_corpus_actions_for_corpus`, `get_extracts_for_document` and
+  `get_analysis_rows_for_document` on `DocumentActionsService`, whose tests now ask
+  `get_document_actions`. Also `CorpusDocumentService.get_corpus_document_by_id`,
+  `is_document_in_corpus` and `upload_document_to_corpus`, `FolderCRUDService.get_folder_tree`,
+  `DocumentService.get_document_by_id` and `set_document_permissions`, and
+  `AuthorityFrontierService.dequeue_for_provider`. The `searchUsersForMention` query is unchanged: it never used
+  the service function, which also searched email addresses.
+  `reset_pack_config_cache` stays, because tests need it to clear a cache.
+
+### Fixed
+
+- Preserve material findings across resumed deep-research workers (#2219).
+  `ResearchReportService.finalize_once` recovers saved citation provenance;
+  `ResearchReportService.finalize` rechecks current source access before retaining
+  it in explicit or salvage reports.
+- Preserve relationship endpoints on unchanged documents during incremental
+  corpus imports (#2220). `utils.importing.recover_annotation_id_map` matches
+  incoming anchors to existing annotations without parsing or duplicating them;
+  `tasks.import_tasks_v2` includes those IDs in relationship fan-in and logs
+  unresolved endpoints.
+- **Mutable default argument in `run_post_processors`** (`opencontractserver/pipeline/utils.py::run_post_processors`): `input_kwargs` defaulted to a shared `{}` (ruff B006). It now defaults to `None` and is normalised per call, matching the sibling `run_enrichers`. No caller-visible behavior change; regression test in `test_pipeline_utils.py::test_run_post_processors_forwards_input_kwargs_per_call`.
+- **Type comparisons by identity in the tool schema builder** (`opencontractserver/llms/tools/tool_factory.py::CoreTool.parameters`): annotation → JSON-schema dispatch compared type objects with `==` (ruff E721); now uses `is`. Covered by `test_core_tool_factory.py::test_builtin_annotations_map_to_json_schema_types`. Originally proposed in #2277.
+- **Shared mutable default in `load_or_create_labels`** (`opencontractserver/utils/importing.py::load_or_create_labels`): `existing_labels` defaulted to one `{}` that the function writes into, so a caller that omitted it would have been handed labels cached from earlier imports, including another user's. Every current caller passes its own mapping, so no released behaviour was affected. Regression tests in `test_import_utils.py::TestLoadOrCreateLabelsDefaults`.
+- **"No default" detection in the tool schema builder** (`opencontractserver/llms/tools/tool_factory.py::CoreTool.parameters`): the `inspect.Parameter.empty` sentinel is now compared by identity, so a default with a custom `__eq__` is no longer misreported as required or able to raise.
+- `opencontractserver/utils/export_v2.py::package_corpus_folders` — folders are exported in `tree_ordering` (depth-first) instead of `order_by("id")`. The parent-ID lookup needs each parent visited before its children. ID order breaks that for a folder moved under a newer folder, which would export with `parent_id: None` and be re-imported at the corpus root. Before django-tree-queries 0.26 the tree ordering silently overrode `order_by("id")`, so the bug was latent. Regression test: `test_corpus_export_import_v2.py::TestV2ExportUtilities::test_package_corpus_folders_parent_created_after_child`.
+- Require a corpus path for every annotation read, not only current ones (`opencontractserver/annotations/services/annotation_service.py`). `check_current_version=False` previously skipped the linkage check entirely, so READ on a superseded document plus READ on any unrelated corpus exposed that document's shared structural annotations under the foreign corpus.
+- Return `0` from `DocumentType.annotationsNeedingReview` for a corpus the caller cannot reach (`config/graphql/document_types.py`); the field is non-null, so the denial nulled the entire `document` object.
+- Load the target document's text/token layer once per review decision instead of up to three times while the review locks are held (`opencontractserver/annotations/services/version_review.py`).
+- Open an external cited-version link through `openSafeUrl` rather than a router `Link` (`frontend/src/components/knowledge_base/document/DocumentReferencesPanel.tsx`); an absolute `link_url` navigated the tab away and tore down the SPA.
+- Rewrite the document slug only on document routes in `getDocumentVersionUrl` (`frontend/src/utils/navigationUtils.ts`); the viewer is a route-independent overlay, so picking a version from a corpus route replaced the corpus slug.
+- Drop the standby `GetDocumentAnnotationsOnly` refetch (`frontend/src/graphql/annotationVersionReview.ts`) and the unused `AnnotationVersionReviewService.pending()`.
+- Use the project's own `to_global_id` in the new versioning tests; they imported the removed `graphql_relay` package, which failed `test_graphql_dependencies` and errored `test_reference_versioning` collection in CI.
+- **Stock `local.yml` installs embed and ingest again** (issue #2514).
+  - **Embeddings no longer 401 out of the box.** `local.yml` gave the embedder services a default key of `abc123` but passed nothing to `django` or `celeryworker`, so `migrate_pipeline_settings` seeded no key and `MicroserviceEmbedder` sent no `X-API-Key`. Both services now forward `VECTOR_EMBEDDER_API_KEY` and `MULTIMODAL_EMBEDDER_API_KEY` from the same host vars as the embedders, matching `WARP_INGEST_API_KEY`. Existing installs recover on their next boot, because an empty secret is never persisted; a key set through the admin UI is preserved. Compose `environment:` overrides `env_file`, so a key set only in `.envs/.local/.django` is no longer used for a first-time seed; set it as a host variable before first boot. The variable only seeds the database: once a key is stored, changing it needs the admin UI or `migrate_pipeline_settings --force --component <class>`.
+  - **The Celery worker no longer restarts on its own parse output.** With `STORAGE_BACKEND=LOCAL`, `MEDIA_ROOT` is `/app/opencontractserver/media`, but the `media` entry in `compose/local/django/celery/worker/start` only matched `/app/media`, so every file written during ingest made `watchfiles` SIGINT the worker and SIGKILL it 5 seconds later. It now watches only `opencontractserver` and `config`, with `--filter python` and `opencontractserver/media` ignored. Impact: non-Python edits, and Python edits outside those two directories such as `.authority_packs/` provider modules, no longer restart the worker. `test.yml` runs the same script through `/start-celeryworker`, so this applies there too.
+  - **`frontend/Dockerfile` builds on smaller machines.** `yarn build` needs more than 2 GB of heap, so `RUN yarn build` now sets `--max-old-space-size` from the `NODE_MAX_OLD_SPACE_SIZE` build arg (default 4096), scoped to that command.
+  - **Windows clones keep container scripts on LF.** `.gitattributes` now pins `*.sh` and `compose/**` to `eol=lf`. `core.autocrlf=true` previously wrote CRLF, which broke the bind-mounted worker start script that `local.yml` runs, as it bypasses the Dockerfile's `sed` cleanup.
+- **Bulk uploads no longer leave healthy documents permanently `FAILED`** (issue #2516). `reconcile_stuck_documents` measured its stale window from upload (`documents/signals.py::process_doc_on_create_atomic`) but only considers `PROCESSING` documents, so a document that queued past `DOCUMENT_PROCESSING_STALE_MINUTES` was reclaimed within one beat of `ingest_doc` picking it up. `ingest_doc` (`tasks/doc_tasks.py`) now restarts `processing_started` on the `PENDING` → `PROCESSING` transition. It deliberately does not restart it on a worker-lost redelivery, which also arrives with `retries == 0`, so a document that keeps killing its worker is still reclaimed. Separately, `remap_pending_annotations` and `set_doc_lock_state` queue behind the whole `doc_parse` backlog, so a parsed document can still outlive the window; `set_doc_lock_state` now overturns a sweep verdict (matched on `constants/document_processing.py::STUCK_DOCUMENT_SWEEP_ERROR_PREFIX`), clears the error and completes the document, including firing its corpus actions. Genuine failures stay `FAILED` and locked. Impact:
+  - Once `ingest_doc` starts, `processing_started` holds that time rather than upload time. The ingestion-admin duration therefore leaves out queue wait before ingest and the convert and thumbnail steps, while still counting time queued for later steps. Documents that haven't reached `ingest_doc` still show upload time.
+  - A swept document's creator can still receive a failure notification before it recovers.
+- **Importing into a folder no longer replaces a same-named document in a different folder** (issue #2520, reported in #2515). `Corpus.import_content` (`corpuses/models.py`) ignored `folder` when generating a default path, so every file landed at `/documents/<filename>`, and `import_document` then treated the second file as a new version of the first: the first document disappeared from its folder and two unrelated files shared a version tree. The single-document upload service (`document_imports/services.py::import_document_for_user`) hit this directly, and the agent tool (`llms/tools/core_tools/text_document_import.py`) hit it through its own title-derived path. Both now use `CorpusPathService.resolve_folder_import_path` (`corpuses/services/paths.py`), which generates `/<folder path>/<filename>`, falling back to the default path if that exceeds `DocumentPath.path`'s length limit. A name match in the same folder versions that document, whether it sits at the folder path or at a legacy `/documents/<filename>` path, so no data migration is needed. Impact:
+  - New foldered imports get folder-derived paths, which folder renames also keep in sync.
+  - A name match only versions a document the importer can UPDATE, matching the explicit new-version mutation. Corpus write access alone no longer lets a foldered import supersede a document the importer can't change; the import gets a disambiguated path instead.
+  - `create_or_update_text_document` with no `folder_id` still updates by title, using the new `CorpusPathService.resolve_named_update_path`: it finds the document wherever it lives, and raises `ValueError` asking for `folder_id` if the title matches several folders.
+  - `import_content` with no folder keeps its `/documents/<filename>` default.
+  - An import that had to be disambiguated isn't matched by later imports of the same name, which add a document rather than a version. Nothing is hidden, but duplicates are possible in that case.
+  - Documents already affected are not repaired automatically; their earlier version is still in the version history.
+- **Fieldset cells read PDF layers and relationships natively (#2609).**
+  `tabula-razer` is pinned to `0.1.0b2`. `extracts/services/cell_document.py::load_cell_document`
+  now gives the per-cell index the document's PAWLS layer (`LayoutIndex`),
+  each annotation's stored `json` position, its readable annotation
+  relationships (`OC_SUBTREE_GROUP` excluded, endpoints limited to annotations
+  the cell may read) and its document relationships with `data`. This fixes
+  two bugs. PDFs stored with `file_type="pdf"` (`FileTypeEnum.PDF`) got no
+  token grounding; the new `constants/document_processing.py::PDF_FILE_TYPES`
+  check also covers `utils/span_projection.py::load_document_text_and_layer`,
+  so the enrichment writer and annotation version review project onto their
+  tokens too.
+  Token annotations were also placed by searching for their `raw_text`, so
+  repeated boilerplate resolved to the wrong occurrence. The agent gains
+  `get_related_annotations` / `get_document_relationships` when the document
+  has relationships, and `OC_PARENT_CHILD` rows shape the outline where
+  `parent_id` is absent.
+- **PlasmaPDF 0.2.1: correct first-token offsets, multi-page bounds and the `’` fold (#2611).**
+  `requirements/base.txt` (and the pre-commit mypy environment) pin
+  `plasmapdf==0.2.1`. 0.2.0 fixes three projection bugs upstream
+  (JSv4/PlasmaPDF#1):
+  - **First token:** a document's first token was indexed from offset 1, so a
+    span ending at offset 1 selected nothing.
+  - **Multi-page bounds:** every page of a span except the last was padded by
+    an uncapped 10% of its box and widened by the next page's first token.
+    Every page now gets the capped margin of at most 1pt vertical and 5pt
+    horizontal. This affects every caller of
+    `create_opencontract_annotation_from_span`: enrichment mentions, version
+    review, the exact-string and PII agent tools, and the
+    `shared/decorators.py` analyzer decorators.
+  - **`’` fold:** 0.1.1–0.1.3 had lost U+2019 from the look-alike fold, so
+    `txt_extract_file`s ingested from January 2025 keep `’` while older ones,
+    and any layer built now, fold it to `'`.
+- **Text comparisons across that drift fold both sides.** The new
+  `utils/span_projection.py::fold_lookalikes` (one character to one, so offsets
+  are unchanged) is applied to both sides of every comparison or search between
+  layer text and text from another source:
+  - `enrichment/writer.py::_project_mention` / `_remap_span`: txt extract vs
+    layer. A mention containing `’` no longer falls back to a span.
+  - `enrichment/resolver.py::resolve_section`: txt heading vs parser
+    `OC_SECTION` text.
+  - `annotations/services/version_review.py::propose`: stored `raw_text` vs the
+    new version. The proposal's text is taken from the new version.
+  - The three exact-string agent tools above: LLM quote vs document text.
+    They fold plain-text documents too, so a quote with `'` also matches `’`
+    in a TXT document.
+- **PAWLS handed on after building a layer keep the parser's characters.**
+  Up to 0.2.0, `build_translation_layer` wrote the fold back into the caller's
+  token dicts. With `’` folded, that would have handed analyzer tasks
+  (`shared/decorators.py`, sync and async) a `pdf_pawls_extract` with `’`
+  replaced by `'`, and made remote ingest
+  (`scripts/remote_ingest/parsers.py::LocalParsers.parse`) upload folded PAWLS
+  while server-parsed PDFs store `’`. 0.2.1 (JSv4/PlasmaPDF#2) builds the
+  layer from copies and leaves the caller's pages untouched.
+- `scripts/remote_ingest/parsers.py` puts a hash of `build_translation_layer`'s
+  source into the parser identity, which is part of the parse-checkpoint key. A run resumed across the upgrade therefore
+  re-parses documents whose parse checkpoint was written under 0.1.3. This is
+  expected, because the text layer changed.
+- **`useAgentChat` reports a refused message** (#2731). The hook ignored the server's `RATE_LIMITED` frame like the chats did. Its `error` now holds the server's message with the time to retry, and a refused approval asks again (`frontend/src/hooks/useAgentChat.ts`).
+- **Notifications are broadcast after the commit (#2731).** A browser could be
+  told about a notification before the row was visible to other connections, and
+  about one that was then rolled back.
+  `opencontractserver/notifications/signals.py::broadcast_notification_via_websocket`
+  now waits for `transaction.on_commit`.
+- **The chats ignored the server's rate limit answer** (#2731). A refused question stayed in the chat as if the assistant was working on it, and a refused approval looked approved. The document and corpus chats now show the server's message with a countdown to the retry, put the question back into the input, in front of anything typed since, and ask for the approval again (`frontend/src/hooks/useRateLimitNotice.ts`, `frontend/src/components/chat/RateLimitNotice.tsx`). A full question queue sends the same answer and is handled the same way.
+- **All visitors shared one Traefik rate limit** (#2731). The limits in `compose/production/traefik/traefik.yml` used `ipStrategy.depth: 1`, which reads the client address from `X-Forwarded-For`. Traefik drops that header for clients it does not trust, so everybody counted under an empty address: 5 API requests per second for the whole site. Each address now has its own limit.
+- **The limits were too low for one person** (#2731). A corpus page sends 19 API requests at once and showed "Network error"; the Word viewer loads 40 files at once and stayed blank. The API and frontend limits are now 50 requests per second with bursts of 200, which leaves room for an office behind one address. **Deployments behind a load balancer** must set `forwardedHeaders.trustedIPs` and `depth`; see `docs/development/rate-limiting.md`. Rebuild the Traefik image to apply the change.
+- **Forks outlive their source.** Deleting a corpus used to delete every fork of it, because `Corpus.parent` cascaded. Migration `corpuses/0062` changes it to `SET_NULL`.
+- **Forks start private.** A fork used to take over the public flag of its source. It now starts private, and its owner decides (`CorpusService.create_fork`, `docs/architecture/corpus_forking.md`).
+- **Deleting a label no longer removes other people's annotations.** Annotations cascade from their label, so deleting a shared label also deleted work its creator could not delete directly. `opencontractserver/annotations/services/label_service.py::LabelService` now refuses that. It also refuses to change or delete a label in a label set the user cannot update. A new name or color needs UPDATE on every corpus where the label is used. Deleting several labels at once is all or nothing.
+- **Auth0 profile sync** applies profiles without optional name fields (`users/tasks.py`). An account with an unverified email address is inactive until the address is verified and its owner signs in again.
+- **Lookups by corpus slug have one rule.** Slugs are unique per creator, so MCP requests and `/api/search/` failed when several visible corpuses shared one. The caller's own corpus is used, or else the only match. If several match and none is the caller's, MCP answers with a clear error and `/api/search/` with a 409 (`CorpusService.get_by_slug`).
+- A corpus-scoped MCP endpoint reads the resources of its own corpus only (`opencontractserver/mcp/server.py`).
+- Citations prefer the registered authority corpus, then the user's own documents, but not their forks of someone else's (`enrichment/authorities.py`).
+- **Each reviewer has their own `UserFeedback`.** Approving an annotation used to overwrite another person's review. The viewer shows the most recent one, also right after a new review, and a double click stores one review (`feedback/services/user_feedback_service.py`, `frontend/src/utils/transform.tsx`, `frontend/src/graphql/mutations.ts`). Migration `feedback/0007` sets the default order.
+- Pipeline components are imported from the `opencontractserver` package, or used when their module is loaded already (`pipeline/utils.py`). A deployment that uses a component from another package must import its module at startup.
+- Expire held permission snapshots after Guardian admin user/group grant edits and commit each edit together with its cache invalidation.
+- **Agent runs no longer break after adding or updating a note, or updating a corpus description.** The registry versions of `add_document_note`, `update_document_note` and `update_corpus_description` returned a database object, which can't be sent to the model. The change was saved, but the run stopped there, and an agent-based corpus action was recorded as completed with `Unable to serialize unknown type` as its answer. `add_document_note` is one of the default tools for document actions. The tools now return `note_id` or `version`, as they already did in the interactive agents (`opencontractserver/llms/tools/core_tools/notes.py`, `descriptions.py`).
+- Check READ on separately selected document, corpus, annotation, note, thread, and message targets before invoking agent tools (`llms/tools/pydantic_ai_tools.py`). Reuse the current actor and avoid repeating READ for the bound document/corpus. Require existing CRUD on selected document/corpus/note/annotation content-write targets and READ before thread posting; keep malformed-target failures inside normal tool error handling. Preserve service-owned corpus/group selection and file-management permission rules.
+- Agent tools marked as writers now check current CRUD permission at execution; approval retains the actor and resource context. Built-in note, annotation, and corpus-description writers carry the WRITE flag (`llms/tools/pydantic_ai_tools.py`, `llms/agents/pydantic_ai_agents.py`).
+- Export and sidecar validation now flags duplicate annotation IDs and circular parent references before import, including cycles in deep hierarchies.
+- **A legal hold on a corpus stops its creator from replacing the article or the icon.**
+  Nor can they have a new logo made or the corpus embedded again. These asked only who
+  created the corpus, so a wall that takes UPDATE and leaves READ had no effect
+  (`opencontractserver/corpuses/services/corpus_service.py::creator_may_change`).
+- **Moderation tools do not reveal threads.** `lock_thread`, `unlock_thread`,
+  `pin_thread`, `unpin_thread` and `delete_message` said whether a thread was locked or
+  pinned before they asked whether the person may moderate it. The question now comes
+  first, with one answer for a hidden and a missing thread
+  (`opencontractserver/llms/tools/pydantic_ai_tools.py::_check_target_permissions`).
+- **`/api/readiness/documents/<id>/`** answers alike for a hidden and a missing document
+  (`opencontractserver/documents/readiness_views.py`).
+- **Deep research** started from a chat links that chat only if the person can read it
+  (`opencontractserver/llms/tools/research_tools.py`).
+- **What is saved in the article editor is shown again**
+  (`opencontractserver/document_imports/services.py::_article_path`). In a corpus that already
+  had an article, which is almost every one, the editor added a second document at
+  `/documents/Readme.CAML`, and the front page went on showing the old text. An upload of
+  `Readme.CAML` to a corpus, without a folder, is now the next version of its article, and its
+  description follows. As for any upload, only somebody who may change the document that is
+  replaced can do that (`shared/services/authorization/corpuses.py::can_replace_document`).
+  For anyone else the editor now reports an error.
+- **The article of a corpus is told apart by its path, not by its title**
+  (`corpuses/models.py::CAML_ARTICLE_DOCUMENT_PATH_Q`). With another document titled
+  `Readme.CAML` in the corpus, the front page, the article editor and the tools of the agents
+  could take that one after the next edit of the article, and an edit then overwrote the
+  article with its text. Such a document now opens in the viewer, and counts as a document of
+  the corpus. The frontend asks for `corpus.readmeCamlDocument`
+  (`frontend/src/hooks/useCorpusArticle.ts`), which now respects ethical walls.
+- **Upgrading:** the migration `corpuses.0065_move_articles_to_their_path` moves the article
+  of a corpus that has only one from the editor, so its front page stays. In other corpora,
+  edits that were never shown are still there as documents titled `Readme.CAML`. Nothing
+  copies them into the article: open one to compare, and paste it into the editor if it is
+  the text that you want. An article that somebody moves into a folder is an ordinary document.
+- Fix Auth0 login silently returning to the signed-out home page by delaying
+  application mounting in `frontend/src/utils/Auth0ProviderWithHistory.tsx`
+  until the SDK consumes OAuth callback parameters and the router commits the
+  return path. This prevents routing effects from discarding both successful
+  and failed callbacks; regression tests exercise the real SDK and router.
+- Authority packs persist versioned artifacts in application storage and atomically activate them with their database content. Running web and worker processes refresh providers, taxonomy and source-host trust automatically, including removals in a new version. API and command installs share administrator and charter-approval requirements; failed activation preserves the prior version and exposes its error. See `authority_pack_service.py`, `authority_pack_artifacts.py` and the migration guidance in `docs/guides/authoring-authority-packs.md`.
+- Align authorization and session lifecycle handling across API services and
+  browser clients. Add regression coverage for resource resolution, session
+  transitions, upload workflows, and local asset serving.
+- **Numbers are no longer decoded as relay IDs.** About one number of four digits in nine
+  (`2504`) decodes into some other text. The queries for link previews of discussions and
+  extracts (`config/graphql/og_metadata_queries.py`) then failed, and so did an import that
+  names its corpus or folder by a number like `37063616`
+  (`opencontractserver/document_imports/services.py`). Links made by the interface carry
+  relay IDs and always worked. A preview for an ID that is neither is now empty instead of
+  an error. `opencontractserver/utils/ids.py::primary_key` reads both forms. The agent and
+  thread sockets, mentions of annotations and saving a chat message as a note had copies
+  of their own.
+- **The agent socket refuses an ID that it cannot read** with code 4003
+  (`config/websocket/consumers/unified_agent_conversation.py`). It used to ignore it, so a
+  malformed `conversation_id` started a new conversation, and a malformed `document_id`
+  opened a chat about the whole corpus.
+- Corpus-wide benchmark recall, precision and character IoU now distinguish identical offsets in different documents. Wrong-document hits still consume rank and retrieval space.
+- Benchmark verbatim matches now require whole normalized tokens within one citation. Separate passages can no longer combine into a quotation.
+- **`removeRelationships` is all or nothing.** It deleted one relationship after the other and stopped at the first forbidden one, which left the batch half done and reported failure (`config/graphql/annotation_mutations.py::_mutate_RemoveRelationships`).
+- Checking many annotations or relationships at once (`BaseService.allowed`, `rights` and
+  `get_all_or_none`) looked up the document and corpus of each row by itself. 50
+  annotations on 50 documents took 112 queries and now take 8, as many as 5 do. The same
+  goes for people behind an ethical wall, where the walls around both parents were looked
+  up row by row as well (`shared/services/authorization/policies.py::load_for_checks`,
+  `annotations.py::parents_for_request`). The answers are those of a single check.
+- **The upload dialogs now see a ZIP import finish.** `bulkDocumentUploadStatus` looks a job up as the Celery task with the job's id, but both ZIP imports ran under an id Celery made up, so every import stayed "Task is still running" and `UploadModal.tsx` / `BulkImportModal.tsx` polled until they were closed, without refreshing the document list or showing errors. `process_documents_zip` and `import_zip_with_folder_structure` are now sent under their job id by `opencontractserver/document_imports/services.py::_queue_import`, which also replaces three copies of the dispatch code. Imports already queued during the upgrade keep their old id and still show as running.
+- **The same status works in the lite profile.** Eager mode (`LITE_TASK_MODE=eager`) dropped the result, so both tasks are declared with `store_eager_result=True` (`opencontractserver/tasks/import_tasks.py`). In the default mode the web server shares its process with the worker, where Celery refuses `AsyncResult.get()`; `config/graphql/document_queries.py::_resolve_Query_bulk_document_upload_status` reads `.result` instead.
+- **`bulkDocumentUploadStatus` no longer returns a GraphQL error for `documentIds` while an import is running or not found**; the field is null until there is a result (`config/graphql/document_queries.py::_make_bulk_upload_status`).
+Allow 30 seconds for production WebSocket handshakes so corpus and agent permission lookups can complete before accepting new questions. Show chat transport failures with a reconnect action that preserves the page, and disable Apollo development checks in production bundles.
+- Fixed Django image builds failing during spaCy model loading by pinning
+  `preshed` to the working 3.0.13 release and excluding the broken 3.0.14 wheel
+  from Dependabot updates. Added a tokenizer deserialization regression test.
+- Pinned browser-test and screenshot CI jobs to Ubuntu 24.04, which supports
+  the installed Playwright version; Ubuntu 26.04 runners fail before tests run.
+- **CLA check runs again on pull requests.** GitHub now blocks the
+  `pull_request_target` event on public repositories by default unless an
+  Actions policy allows it, so from 2026-12-04 every run of
+  `.github/workflows/cla.yml` ended in `startup_failure` before a job started.
+  Pull requests got no CLA check, and new contributors were never asked to
+  sign. Nothing in the repository had changed. The workflow now runs on
+  `workflow_run` (fired by the new `.github/workflows/cla-trigger.yml`, a no-op
+  `pull_request` workflow) and on PR comments (`issue_comment`). Both run the
+  default branch's code with a write-capable token and never check out pull
+  request code. The archived `contributor-assistant/github-action`, which
+  could only be driven by `pull_request_target`, is replaced by
+  `.github/scripts/cla/cla.js` (run through `actions/github-script`, pinned by
+  SHA). The result is now the commit status **`CLA`** on the PR head rather
+  than the job's check run. Signatures stay in
+  `signatures/version1/cla.json` on the `cla-signatures` branch, in the same
+  format. Sign-phrase matching, the `dependabot[bot]`/`claude` allowlist, the
+  bot comment (an existing one is updated rather than duplicated) and locking
+  merged PRs work as before. Sign-phrase comments posted while the check could
+  not start are recorded on the next run. Tests:
+  `.github/scripts/cla/cla.test.js`, run by `.github/workflows/cla-scripts.yml`.
+- The Claude document and PII highlighters now use the Anthropic 1.x SDK and default to Sonnet 4.6. Per-analyzer model overrides still take precedence.
+- **Parsers no longer create contentless structural annotations** (`opencontractserver/utils/contentless_annotations.py`, applied in `opencontractserver/pipeline/base/parser.py::BaseParser.save_parsed_data`): PDF text layers yield structural elements whose text has no letters or digits — whitespace runs (NBSP, en spaces), fill-in underscores, stray punctuation, symbol-font glyphs (private-use bullets). They were unsearchable, could not be meaningfully embedded (the embedder returns no vector for a lone private-use glyph), and kept document readiness from completing. Such annotations are now dropped before import when they are leaves (pruned to a fixpoint, so a container holding only noise goes too), have no IMAGE modality, and are not content regions (`constants/annotations.py::CONTENT_REGION_LABELS`: tables, formulas, figures, charts, checkboxes). Relationships lose dropped endpoints and are removed when left without a source or target. Non-structural annotations and other import paths are untouched; the document text layer is unchanged.
+- **A label set or corpus with a null `icon_name` now imports.**
+  `unpack_label_set_from_export` and `unpack_corpus_from_export`
+  (`opencontractserver/utils/packaging.py`) built the icon `ContentFile`
+  with `name=None`; Django refuses to save such a file ("File for icon must
+  have the name attribute specified to be saved"), the helper caught the
+  error and returned `None`, and the label set or corpus was not created.
+  The server's own exports write `""`, so only archives written by other
+  tools hit this. A null name is now treated as an empty one: no icon.
+- **An analyzer label set with icon data but no icon name installs without
+  the icon** (`opencontractserver/utils/analyzer.py::install_labels_for_analyzer`).
+  It used to save the icon under the file name `None`, and raised on an
+  empty name. Covered by `NullIconNameTests` in
+  `opencontractserver/tests/test_contract_data_model.py`.
+- **Importing a corpus export could stop half way without an error in the UI.**
+  A corpus created for an import also got a generated `Readme.CAML`. When that was
+  written first, restoring the exported one's path violated
+  `unique_active_path_per_corpus` and the import dropped the rest of the export:
+  folders, relationships, agent settings, conversations. Such a corpus is no
+  longer branded (`document_imports/services.py::import_corpus_export_for_user`),
+  and a path that is in use, as when importing into a corpus with documents of its
+  own, now leaves that one document where it is
+  (`tasks/import_tasks_v2.py::_reconstruct_document_paths`).
+Expose the `reingest_and_remap` option on direct and chunked corpus-export imports. It defaults to `true`; explicit `false` preserves supported prepared parsing artifacts and survives chunked upload resume and completion.
+- **Two writers can no longer undo each other's change to a memory.** Curation
+  and the memory tool read a memory, worked out the new text and later wrote it
+  back whole, so a change made in between was lost. Both now work from the text
+  as it stands under the write lock (`opencontractserver/tasks/memory_tasks.py`,
+  `opencontractserver/llms/tools/core_tools/memory.py`).
+- **A storage failure no longer erases shared memory.** A failed read counted as
+  an empty memory, which the next write then saved. The write is now abandoned
+  (`opencontractserver/agents/memory.py::write_memory`). A failed or rolled-back
+  write no longer loses the old text either: its file is deleted only once the
+  new one is committed.
+- **A corpus with a shared memory can be forked.** The fork kept a link to the
+  original's memory, which only one corpus may have, so saving it failed. It now
+  starts without one (`config/graphql/corpus_mutations.py`,
+  `opencontractserver/utils/corpus_forking.py`).
+- **Curation no longer cuts a long list of personal notes to 40 entries.** A run
+  removes at most as many of the oldest as it adds, and none when it learned
+  nothing (`opencontractserver/agents/memory.py::apply_curation`).
+- **One very long line can no longer exceed the prompt budget for a memory.** It
+  is cut to what fits
+  (`opencontractserver/agents/memory.py::_trim_section_to_budget`).
+- `communityStats(corpusId:)` and `leaderboard(metric: ANNOTATIONS, corpusId:)` returned an
+  error for every corpus: both filtered on `document__corpus__id`, which is no lookup.
+  They now count the rows of `AnnotationService.get_corpus_annotations`, so the numbers
+  are those of the annotations that the viewer can list in that corpus
+  (`config/graphql/social_queries.py::_visible_annotations`).
+- **The GraphQL mutation `createAnnotationLabel` works again.** It failed every time with
+  "creator_id: This field is required", and would have ignored the `type` it was given
+  (`config/graphql/label_mutations.py`). Nothing in the interface calls it, so only API
+  clients were affected.
+- **`createAnnotationLabelForLabelset` refuses the same values as `createAnnotationLabel`.**
+  They now share `_create_label`. The former used to store a `labelType` that does not
+  exist, and answered a text of more than 128 characters with a database error. Spaces
+  around the text are now removed.
+- Declared `playwright` (`^1.52.0`, the same range as `@playwright/test`) as an explicit devDependency in `frontend/package.json`. `frontend/scripts/generate-brand-pngs.js:25` requires the bare `playwright` package, but it was only ever installed transitively through `@playwright/test` and `@playwright/experimental-ct-core`, so a repackaging of either would have broken the brand-asset script with `Cannot find module 'playwright'` (the same phantom-dependency failure `dotenv` hit when the `@graphql-codegen/cli` tree was removed). The new range is mapped onto the existing `playwright@1.56.1` entry in `frontend/yarn.lock`, so no second copy of `playwright` or `playwright-core` is installed.
+- A legal hold on a document kept its annotations, but deleting the analysis or extract
+  that made them deleted them anyway. Deleting the corpus deleted the document's
+  relationships, summaries, metadata and path history. With `WALLS_ENFORCE_WALLS` on,
+  deleting an analysis, extract, column, metadata field, corpus action or corpus is now
+  refused while it would delete a record of a document that the person is walled off from
+  deleting (`shared/services/authorization/deletion.py::reaches_a_hold`). A held corpus
+  keeps the annotations and relationships in it in the same way, and a document cannot be
+  deleted while a held one is linked to it. The records are found by following the
+  foreign keys that the database cascades along, so a new model is covered without
+  further work. Nothing is queried while walls are off.
+- A legal hold on a document now also covers its metadata values and its summary in a
+  corpus (`corpuses.py::document_record_error`).
+- Extended Dependabot coverage to every Dockerfile, shared Compose service
+  images, frontend dependencies, and accelerated service Python requirements.
+  Centralized service image references without changing existing Compose
+  commands and pinned floating images to their current registry digests.
+  Made Django Python base-image pins directly updateable and kept Python,
+  PyTorch, and Docxodus updates within their compatibility constraints.
+- Fixed the optional conversation-manager check in anonymous WebSocket chats
+  so it remains compatible with mypy 2.4 without expanding the agent protocol.
+  Pinned the existing `preshed` dependency to 3.0.13 so fresh CI image builds
+  can load spaCy models instead of failing with the 3.0.14 tokenizer regression.
+- Pinned the WebSocket browser CI job to the Ubuntu 24.04 runner supported
+  by the installed Playwright release.
+- Pinned the frontend component and integration CI jobs to Ubuntu 24.04 so
+  the installed Playwright release can install its browser dependencies.
+- Pinned `preshed` to 3.0.13 so fresh frontend integration images can load
+  spaCy models without the 3.0.14 tokenizer regression.
+- Updated the social-preview worker's Vite dependency and aligned Workers type
+  declarations with Wrangler's required v5 peer dependency so locked installs,
+  type checking, and the worker test suite succeed.
+- **`docAnnotations` is complete next to `docTypeLabels`.** A document list that asked for both, with a filter or page size on `docAnnotations`, returned only the document type labels: a second copy of the filters in `config/graphql/custom_resolvers.py` ran over whatever had been preloaded. Under `corpus { documents }` it also left out the annotations without a corpus and the structure that copies of a document share. The copy is gone and the filters always run in the database, so a filtered `docAnnotations` is part of the unfiltered one in every list.
+- **A document that cannot be chunk-planned fails at once on a worker.**
+  `tasks/doc_tasks.py::ingest_doc` plans a Docling chunk fan-out before it
+  parses, outside the block that classifies parse errors. A failure there (no
+  PDF, an unreadable PDF, a PDF with no pages, an invalid chunk setting)
+  escaped the task: a document with no PDF was retried by the task's
+  `autoretry_for`, and the others were marked failed only by the chain's
+  error callback. `ingest_doc` now fails the document itself and returns the
+  failed result, through the new `_fail_ingest`, as it already did when the
+  parse ran in a single task.
+- **A Docling setting edited in the admin GUI was ignored for large
+  documents.** `tasks/chunk_tasks.py::parse_document_chunk` passed the legacy
+  `parser_kwargs` straight to the chunk parse, where they overrode the stored
+  component settings; the in-process path already let stored settings win
+  (issue #2115). So `force_ocr`, `roll_up_groups` or `llm_enhanced_hierarchy`
+  set in the GUI did not apply to a document parsed through the chord whenever
+  `parser_kwargs` carried the same key.
+  `pipeline/base/chunked_parser.py::BaseChunkedParser._parse_single_chunk_impl`
+  now merges through `BaseParser.merge_settings_into_kwargs`, like the
+  whole-document parse.
+- **Zero-page PDFs no longer trigger ingestion retries.**
+  `pipeline/base/chunked_parser.py::BaseChunkedParser.parse_pdf_bytes`
+  identifies Doc Chipper's empty chunk plan as a permanent parsing failure.
+- Restored accelerated embedder builds by pinning Transformers to 5.15.1. Dependabot skips versions 5.16 and later until Optimum Intel supports them.
+- **One label with a named or short hex color no longer removes every highlight from an exported PDF.** `opencontractserver/utils/etl.py::build_document_export` read label colors as exactly six hex digits. "gray" (stored by the parsers and `utils/subtree_groups.py`, or carried in by an import) and `#abc` (accepted by the GraphQL label mutations) raised `ValueError`, and the export fell back to the raw PDF bytes with only a log entry. It now uses `opencontractserver/utils/files.py::convert_hex_to_rgb_tuple`, which reads 3, 4, 6 and 8 digit hex, CSS color names and `rgb()`/`hsl()` notation. A value that is not a color is burned in as `DEFAULT_LABEL_COLOR` (`opencontractserver/constants/annotations.py`, also the default of `AnnotationLabel.color`) and logged. The color stored on the label and written to `data.json` is unchanged. No migration. PDFs exported before this fix need to be exported again to get their highlights.
+- **Conversations copied into a fork start private.** A fork is private, but a public thread or chat kept its flag when it was copied, so everyone could read the copy. The copies are now private, and threads open with the corpus when the owner of the fork publishes it (`opencontractserver/tasks/fork_tasks.py::fork_corpus`). Forks made earlier keep the flag.
+- **The owner grants that the django-guardian upgrade restores are in the audit
+  trail.** `opencontractserver/corpuses/migrations/0064_finish_guardian_upgrade.py`
+  gives owners of older corpuses their `permission_corpus` grant, but wrote no
+  `walls.AuditEvent`, although `docs/permissioning/ethical_walls.md` promises one
+  for every grant. It now records each grant it adds, without an actor, unless
+  `WALLS_AUDIT_GRANTS=false`. Grants that an owner already had are not recorded.
+  - An install that ran `corpuses.0064` before this change keeps its grants
+    without entries. No release contained that version.
+  - Tests: `opencontractserver/tests/permissioning/test_guardian_upgrade.py`.
+    The manual script `docs/test_scripts/guardian-to-walls-upgrade.md` now shows
+    the entry, and its second step enters the right directory.
+- **Existing installs can delete users and groups again after the move from
+  django-guardian to Django Walls.** Guardian's two generic tables stay in the
+  database after the upgrade, and their foreign keys made PostgreSQL refuse to
+  delete any user, group, permission or content type with a row in them
+  (`IntegrityError … guardian_userobjectpermission_user_id_…_fk_users_user_id`).
+  The original `corpuses.0028` had written such a row for every corpus owner of
+  the time.
+  - New migration `opencontractserver/corpuses/migrations/0064_finish_guardian_upgrade.py`
+    makes those foreign keys cascade. It also moves the owner grants that
+    `corpuses.0028` left in the generic table to `CorpusUserObjectPermission`, so
+    owners of older corpuses see `permission_corpus` in `myPermissions`. Only
+    the current owner's grant moves. If `remove_unread_grants` already removed
+    the Walls copy, the migration can recover it from the original guardian table.
+  - The normal `migrate` runs the repair on the selected database, including
+    installs that already use Walls. Updating guardian's foreign keys briefly
+    locks the users table.
+  - Keep the Walls tables when rolling back to an earlier Walls release.
+    **Only for a rollback to guardian**, `python manage.py migrate walls zero`
+    restores guardian's foreign keys and deletes all ethical walls and the
+    Walls audit trail. See `docs/permissioning/django_walls.md` before proceeding.
+  - Tests: `opencontractserver/tests/permissioning/test_guardian_upgrade.py`;
+    manual run from a real guardian release in
+    `docs/test_scripts/guardian-to-walls-upgrade.md`.
+- Expire held object, request, and document-prefetch permission snapshots after grant replacement, including reads made while another connection was committing.
+- **Git hooks install again under husky 9.** `frontend/package.json`'s `prepare`
+  script used the removed `husky install <dir>` form, which husky 9 treats as
+  deprecated and which ignores `<dir>`, leaving `core.hooksPath` at `.husky/_`.
+  Covered by `frontend/src/__tests__/huskyPrepare.test.ts`. Run `yarn install`
+  in `frontend/` to re-point an existing clone.
+- **mypy under django-stubs 6.1.3.** `BaseVisibilityManager`
+  (`opencontractserver/shared/Managers.py`) is now generic over its model, so
+  `get_queryset` overrides may return narrower querysets. The pre-commit mypy
+  hook had drifted from CI (mypy 2.0.0 and older Django pins); its `rev` and
+  pins in `.pre-commit-config.yaml` now match `requirements/`.
+- **Uploaded archives are deleted once their import has ended.** Each import stores the
+  uploaded ZIP for its worker (`opencontractserver/corpuses/models.py::TemporaryFileHandle`).
+  - The ZIP itself was never deleted, only its database row. It stayed under
+    `uploadfiles/temporary_files/` in the media storage. `TemporaryFileHandle.delete` now
+    removes both.
+  - The row stayed as well after a refusal (publication, quota, failed validation), after a
+    failure, and after every import of a corpus export.
+  - `opencontractserver/utils/celery_tasks.py::discards_archive` now cleans up after all
+    three import tasks. A worker that is stopped halfway leaves the archive in place,
+    because Celery runs the task again. The lite profile does not, and deletes it at the
+    next start (`opencontractserver/lite/recovery.py`).
+  - Archives from before this change stay in storage until someone removes them.
+- **Importing an archive into a corpus with an article no longer drops other documents
+  titled `Readme.CAML`** (`opencontractserver/tasks/import_tasks_v2.py::_import_corpus`).
+  The import went by title and file type, so a filed README of another corpus was left out
+  with its threads and metadata values, and only an info line said so. It now leaves out
+  only the document with the path of the article (`_possible_articles`). All documents with
+  that title still stay out if the archive does not tell which one is the article (version 1,
+  no `document_paths`, an unclear reference). A warning now says so if there are several. A
+  document with the
+  `canonical_key` of the article of the corpus does not replace it either
+  (`_canonical_identity_target_path`).
+- **A document titled `Readme.CAML` that is filed elsewhere no longer resets the description
+  of its corpus** (`opencontractserver/corpuses/signals.py::_corpus_ids_owning_caml_doc`).
+  Saving one emptied the description of a corpus without an article, and replaced one that
+  was changed after the article was written.
+- Reject inactive accounts when restoring login sessions. Django admin sessions created by the Auth0 token login (`config/admin_auth/backends.py::Auth0AdminBackend`) previously kept working after deactivation because the backend's `get_user` skipped the `is_active` check; the override is removed so the inherited `ModelBackend.get_user` applies. The header-only JWT backends (`config/jwt_auth/backends.py`, `config/graphql_auth0_auth/backends.py`) never create sessions today, but their `get_user` now shares `config/jwt_auth/shortcuts.py::get_active_user` as defense-in-depth. Lookups remain a single query.
+- Stop create/retry ingestion chains when conversion or parsing returns a failure, and reject inactive requesters before processing. Standalone task result dictionaries retain their existing shape.
+- Editing a corpus while an upload runs no longer undoes the upload's changes to the
+  corpus. `updateCorpus` waited for the upload and then saved every field as it was
+  before, including the label set (`CorpusService.lock_current`).
+- `myPermissions` on labels takes one query for a whole label set. It took several for
+  each label and each label set that contains it (`rights_on_labels`).
+- **Every GraphQL mutation that saves a label refuses the same values and names the
+  problem.** The rules are now in `LabelInputSerializer`
+  (`config/graphql/annotation_serializers.py`), which replaces `validate_color` and
+  `config/graphql/validation_utils.py`.
+  - `smartLabelSearchOrCreate` (`config/graphql/smart_label_mutations.py`) stored an unknown
+    `labelType` and a text of only spaces, and answered a text of more than 128 characters
+    with a database error, which the label selector showed as "Failed to create label". It
+    also removes spaces around the text now, so " Termination" finds "Termination" instead of
+    creating a second label. A search without `createIfNotFound` saves nothing and is not
+    checked, its unused `color` included.
+  - `updateAnnotationLabel` (`config/graphql/label_mutations.py`) stored any color, such as
+    `red;}`.
+  - Imports and parsers still accept named colors: parsers label structure "grey", and exports
+    contain those labels. Such a label can still be edited; only a new color has to be a hex
+    code.
+- **A worker killed while it saved a parsed document could duplicate that
+  document's annotations.**
+  `utils/structural_sets.py::create_structural_annotation_set` moved the rows into
+  the structural set one commit at a time and linked the document last. A process
+  that died in between left a partly filled set, and the retry added every row to
+  it again. The move is now one transaction, on PostgreSQL as well.
+- **A local install no longer shows the hosted demo's terms.** The first-start
+  dialog said that "accounts and data may be deleted at any time" and asked for
+  agreement to share label sets under CC0. In the desktop app and the lite profile
+  it now says that the data stays on the computer the app runs on and, when usage
+  statistics are on, what is sent and how to turn them off
+  (`frontend/src/components/cookies/CookieConsent.tsx::LocalInstallNotice`).
+  The lite server announces itself with `REACT_APP_LOCAL_INSTALL` in
+  `/env-config.js` (`opencontractserver/lite/views.py::env_config`); other
+  deployments are unchanged.
+- **The desktop app keeps what the frontend remembers between starts.** Each start
+  used another port, and the browser stores such settings by address, so the
+  dialog came back every time. The app now uses the port of its last run while it
+  is free (`desktop/backend.js::choosePort`).
+- Preserve distinct MCP block search results with identical previews by exposing and deduplicating on the relationship ID in `opencontractserver/mcp/formatters.py`. Repeated hits for the same relationship still collapse to the first ranked result; blocks without an ID remain distinct.
+- Corrected MCP documentation for authenticated thread posting, tool catalogues, numeric identifiers, bounded text retrieval, and passage/block search behavior.
+- **An MCP client can name one corpus, and nobody can disturb it by reusing its
+  slug.** Corpus slugs are unique per creator only, but the MCP server and
+  `/api/search/` looked them up alone. A second readable corpus with the same slug
+  made every call fail with `get() returned more than one Corpus`, and a shared link
+  could lead to another user's public corpus.
+  - Scoped endpoint `/mcp/corpus/{creator_slug}/{corpus_slug}/`, optional
+    `creator_slug` on every tool that takes a `corpus_slug`, resource URIs such as
+    `document://{creator_slug}/{corpus_slug}/{document_slug}`, and an optional
+    `creator` on `/api/search/`. Corpus results, `list_public_corpuses` included,
+    return `creator_slug`.
+  - A corpus slug alone still means the caller's own corpus, or else the only one they
+    can read. If several others match, the error lists the full forms (HTTP 409),
+    naming only corpuses the caller can read.
+  - The scoped server caches in `opencontractserver/mcp/server.py` are keyed by
+    creator and corpus slug.
+  - The lookup is `CorpusService.get_by_slug`
+    (`opencontractserver/corpuses/services/corpus_service.py`).
+  - The MCP button (`frontend/src/components/common/MCPShareButton.tsx`),
+    `/llms.txt`, `/llms-full.txt` and `/.well-known/mcp.json` give the full form.
+- Expire held permission grants and GraphQL metadata after membership changes, model-grant edits, and Group/Permission deletion (`opencontractserver/users/signals.py`, `opencontractserver/shared/grant_cache.py`).
+- **Whoever works on a corpus can mention the documents in it.** Its creator and people with a grant to change it now find them in the `@` menu of its threads and chats, also without a grant on the document. The rule left out creators (`opencontractserver/shared/services/authorization/mentions.py::_writable`), and `config/graphql/search_queries.py::q_search_documents_for_mention` dropped every document without READ of its own, whatever the rule said. The new field `DocumentType.linkCorpus` names the corpus that the link leads through, and none where the slug of the document means another one (`opencontractserver/documents/services/addresses.py::corpuses_leading_to`).
+- **Deleting someone else's thread or message leaves a moderation record.**
+  `deleteConversation` and `deleteMessage` (`config/graphql/conversation_mutations.py`)
+  set `deleted_at` themselves, so a corpus owner or moderator who used them left no
+  `ModerationAction`, the author was not notified, and the deletion could not be
+  rolled back. Both now go through the new `ConversationService.delete`, which records
+  the deletion unless authors take back their own work.
+- **A moderation action and its record are saved together**
+  (`conversations/models.py::record_moderation`). If the record could not be written,
+  the thread or message was locked, pinned, deleted or restored all the same. Of two
+  people who delete the same thing at once, only the first is recorded.
+- **`rollbackModerationAction` only undoes the latest action of its kind** on a thread
+  or message (`ConversationService.roll_back`). An old record could bring back a message
+  that its author had deleted since. Whoever started a thread can no longer use it to
+  bring back a message of their own that someone else removed, unless they also own or
+  moderate what the thread is about.
+- **MCP `list_threads` no longer counts deleted messages** in `message_count`
+  (`mcp/tools.py`).
+- **A notification that cannot be saved no longer undoes what it is about.** The
+  handlers in `notifications/signals.py` catch the error, but inside a transaction it
+  still rolled back the moderation or the message, and the caller reported success.
+  Each notification now has a savepoint of its own.
+- **Three mypy pre-commit hook pins re-synced with `requirements/`** (`.pre-commit-config.yaml`): `anthropic` (`>=2.24.0,<3`), `preshed` (`3.0.16`) and `django-tree-queries` (`0.32.0`) now agree with it; some other hook pins still differ. Dependabot does not update `additional_dependencies`, so the hook had been type-checking against different versions than the ones installed.
+- Replies in the discussion sidebar of a document search for mentions in the corpus of the
+  thread, as new threads already did. Before, they offered documents, annotations and
+  agents from every corpus (`frontend/src/components/threads/ThreadDetail.tsx`).
+- The link to a mentioned corpus agent holds the slug of the corpus instead of its title,
+  so `mentionedResources` finds the agent.
+- The author of a note could edit and delete it under a legal hold. A wall around the
+  document or corpus now counts for the change that is asked for, and not for reading
+  only. A hold can also name the permissions of notes
+  (`shared/services/authorization/notes.py::can_access_note`). `updateNote` asks for
+  UPDATE instead of READ.
+- What an older archive says about a document that it does not identify for sure no longer
+  goes to a document that only may be the right one (`tasks/import_tasks_v2.py::_import_corpus`):
+  - A thread was skipped if the archive names documents by their hash but does not say which
+    hash each one has (`pdf_file_hash`, now in
+    `docs/architecture/corpus-export-format-spec.md`). It becomes a private one of whoever
+    imports it.
+  - Archives had only one of two documents that shared their file. The threads of both went
+    to that one, and all metadata values were lost, also those of other documents.
+  - Of two documents with the same hash, one got the folder of the other. Both now stay
+    where the import files them. The article of the corpus is told apart by its path.
+  - A document with two paths looks like two documents in an older archive, so it counts as
+    one that is not identified.
+- A document with two paths in a corpus, as older data can have, is in an archive or a fork
+  only once (`tasks/export_tasks_v2.py::build_corpus_v2_zip`).
+- Retry documents when a parsing or conversion service answers 408 or 429
+  instead of failing them permanently. Services behind an autoscaler commonly
+  answer 429 when they are at their instance limit, so a bulk upload could
+  fail documents on the first attempt with no retry. The Docling, Docxodus,
+  warp-ingest and Gotenberg clients now share
+  `opencontractserver/pipeline/base/exceptions.py::is_transient_http_status`;
+  the busy statuses live in `TRANSIENT_HTTP_CLIENT_ERROR_STATUSES`
+  (`constants/document_processing.py`). Other 4xx stay permanent.
+- **Parser output has the rights of its document and of the corpuses that have the document, on every surface** (`opencontractserver/shared/services/authorization/annotations.py`). Rows from before `StructuralAnnotationSet` are on the document and name no corpus. Search inside the corpus found them, but lists of the corpus and single checks left them out, even for the owner of the corpus. Rows on a shared set showed up in the corpus, but someone who reads the document through the corpus only could not open one by itself, for example from a citation in a chat. All surfaces now share one condition (`corpuses.py::shown_in`). `python manage.py migrate_structural_annotations` still moves older rows into sets.
+- **Cards of parser output open for whoever reads the document through a corpus only.** `AnnotationService.structural_document_prefetch` and `AnnotationType.corpus` now give the document and a corpus that this person may read, also when no corpus was asked for.
+- **Searching annotations by text outside a corpus follows the same scope as every other search.** Discover and the `@` menu (`config/graphql/discover_queries.py::_resolve_Query_discover_annotations`, `config/graphql/search_queries.py`) now start from `BaseService.filter_retrievable`.
+- PDF annotation remapping checks numbers before accepting a nearby or fuzzy text match, so a different payment amount or deadline cannot win on text similarity alone. Numbers are compared by their place in the text, so a clause number or page number caught in the box, or a clause that continues on the next page, does not count as a change (`opencontractserver/utils/annotation_anchoring.py::_changes_a_number`).
+- **The first automatic memory run no longer blanks the memory.** Merging
+  insights into a memory with no sections yet found no place to put them and
+  wrote back an empty result, so automatic memory accumulated nothing until
+  someone added an insight by hand. Missing sections are now created
+  (`opencontractserver/agents/memory.py::merge_curation_into_memory`).
+- **The shared memory document belongs to the corpus owner.** It was created
+  in the name of whoever triggered it, which could leave the corpus owner
+  unable to edit it. The import itself, its path history and the corpus
+  actions it triggers stay attributed to the person who caused it
+  (`memory.get_or_create_memory_document`).
+- **Chats that can never be distilled no longer block the curation queue.** A
+  chat whose owner lost access to the corpus was skipped but left eligible, so
+  the periodic checker dispatched it again on every run, oldest first, and
+  enough of them kept newer chats out of the batch
+  (`tasks/memory_tasks.py`).
+- **An unexpected reply from the curation model no longer loops.** A `null`
+  where a list was expected raised and released the chat for another try on
+  every run. Fields of the wrong shape are now ignored, and the task reports
+  only the changes that were applied (`memory.plan_curation`).
+- Expire cached grants read in rolled-back transactions and prevent invalidated in-flight reads from repopulating instance or request permission caches.
+- `docAnnotations` on a document finds the same rows whichever arguments come with
+  it (`config/graphql/custom_resolvers.py::_annotations_on`). With `first`, `offset`
+  or a text filter it could leave out the structure a document shares with its
+  copies. Its pages now have a fixed order, so they do not overlap or skip rows, and
+  `totalCount` and `offset` count what is really there.
+- A second worker upload or ZIP import with the same labels no longer adds
+  duplicates of them to the label set, also when two run at once. A corpus without
+  a label set gets one (`corpuses/services/labels.py::CorpusLabelService`).
+- Approving, rejecting or correcting a cell no longer undoes what someone else
+  saved in the same cell at that moment (`config/graphql/extract_mutations.py`).
+- `UserImportType.zip` returns the link to the archive. It failed on every import
+  that had one, because it read a field that does not exist.
+- Importing into a corpus that already has documents keeps its preferred embedder.
+  The existing embeddings would no longer have matched.
+- **Fewer queries for lists.** The `analysis` and `extract` of annotations and other rows,
+  `fullSourceList` of cells, `creator` of `chatMessages`, `inUse` of fieldsets, `isPublished`
+  and `objectSharedWith` took a query or more for each row. They take the same number for any
+  page now. `allAnnotations`, `allStructuralAnnotations`, `allRelationships` and
+  `allStructuralRelationships` answer such fields for all their rows at once.
+- An MCP call remembers what access checks look up until it is answered, as an HTTP request
+  does (`opencontractserver/mcp/server.py::_answer`).
+- An ethical wall around a matter now also covers what a screened person made about
+  it: their extracts, analyses, actions, action results, metadata fields and values,
+  posters, badges, moderation entries and feedback. Before, they kept their own rights
+  to them, so extract names, metadata questions and feedback comments stayed readable
+  (`shared/services/authorization/ethical_walls.py::_ABOUT_A_MATTER`). An extract or
+  analysis without a corpus closes with any of its documents.
+- An ethical wall around a corpus also covers its trash and the earlier versions of its
+  documents. A screened uploader could still read and change those
+  (`ethical_walls.py::register_cascades`).
+- `user_can(READ)` on an annotation or relationship says no once its document is in the
+  trash or replaced by a new version, as the lists already did.
+- A grant to a group on feedback counts in lists too, not only in the check.
+- Folder lists follow the corpus, as the check for a single folder already did. They
+  left out the folders for people a corpus was shared with, and kept them for a
+  creator who had lost the corpus.
+- A corpus action that uses a global agent can run for everyone who can see that
+  agent. The list offered it, but the check refused it to all except its creator.
+- `myPermissions` of a document relationship says what the mutations allow. It gave
+  the author every right even without a right to the documents
+  (`documents/services/relationships.py::get_visible_relationships`).
+- **Delete one document by the rules for deleting many.** `deleteDocument` (`config/graphql/document_mutations.py`) checked only the document, so it could delete one that is still filed in a corpus, or an earlier version whose deletion took a version on legal hold with it. It now goes through `DocumentService.delete_document` (`opencontractserver/documents/document_service.py`) and refuses both, like `deleteMultipleDocuments`.
+- **Correct a note on an annotation without a grant on its label.** `updateAnnotation` looked the label up as an object of its own, so sending back the label that the annotation already had failed for people who may annotate with the label set of the corpus. `AnnotationSerializer.validate_annotation_label` (`config/graphql/serializers.py`) now asks `can_use_label`, as creating an annotation does.
+- **Move a document that is readable through its corpus.** `moveDocumentToFolder` (`config/graphql/corpus_folder_mutations.py`) needed READ on the document itself, which moving several at once did not.
+- **Metadata that was saved into the cell of an extract is kept.** If an extract had run on
+  the metadata schema of a corpus, `setMetadataValue` could overwrite its cell. Metadata is
+  now read from cells without an extract only, so migration
+  `extracts/0032_metadata_out_of_extract_cells` copies such values into cells of their own.
+  Stop the previous version, run the migration, then start this one: a value that the
+  previous version saves during or after the migration can seem to be missing. The cells of
+  the extracts stay as they are.
+  Going back to the previous version is limited: it cannot edit or delete a value that has
+  both cells ("returned more than one Datacell"), and reversing the migration keeps the
+  copies. Restore a backup, which loses later changes, or upgrade again. Don't reverse and repeat the
+  migration: it would bring back copied values that were deleted since.
+- `annotations(createdWithAnalyzerId:)` works again. It raised an error for every real
+  analyzer id, because those are text (`config/graphql/filters.py`).
+- Pinned `graphql-core>=3.2,<3.3` in `requirements/base.txt`. It was only a transitive dependency of `strawberry-graphql` (which allows `<3.4`), so fresh installs picked up graphql-core 3.3.0. 3.3 changed `graphql.execution.collect_fields` (new `operation`/`FragmentDetails` signature, `CollectedFields` NamedTuple return), which breaks the scoped-automation selection check in `config/graphql/automation.py::_check` at runtime and fails mypy (`automation.py:151`, `opencontractserver/tests/test_coverage_core_scalars.py:45`). Moving to 3.3 needs a deliberate port of `_check`.
+- The pre-commit mypy hook's `additional_dependencies` (`.pre-commit-config.yaml`) now carries the same `graphql-core>=3.2,<3.3` pin and syncs `strawberry-graphql` to `0.327.7` (was `0.323.2`, drifted from `requirements/base.txt`); the hook env resolves independently of the requirements files, so the base.txt pin alone left the linter red.
+- **Pinned Kombu to 5.6.2 so Celery workers keep starting.** Celery 5.6.3 only
+  declares `kombu>=5.6.0`, and `requirements/base.txt` did not pin Kombu, so
+  each image build installed the newest release. Kombu 5.7.0's Redis transport
+  binds expiring queues through Lua scripts that call `TIME`. A Redis user that
+  isn't allowed that command rejects the script, and the worker exits during
+  startup while the web process keeps running. `requirements/base.txt` now pins
+  `kombu==5.6.2`, and `.github/dependabot.yml` holds Dependabot below 5.7 until
+  a worker has been started against Redis with its deployment permissions.
+- **The history of a summary is read like the summary.** `DocumentType.summaryRevisions` came back empty for people who read the document through its corpus, although `summaryContent` showed them the text.
+- Importing into a corpus that already has a metadata schema no longer deletes
+  its columns and values unless the importer has DELETE on the corpus. Without
+  it the corpus keeps its schema and the rest of the import goes ahead
+  (`utils/import_v2.py::import_metadata_schema`).
+- Deleting several documents at once no longer fails as a whole when one of them
+  is filed in a corpus. That one is kept and counted, and the others go.
+- A research run now stops when it is cancelled, in the queue or while it works,
+  and when its creator loses access or their account is deactivated. Every tool
+  asks before it does anything (`tasks/research_tasks.py::_audited`). The stop
+  signal was handed back to the model as an ordinary tool error, so the run went
+  on and ended as completed (`llms/exceptions.py::AgentRunStopped`).
+- When two workers hold one research run, the first to end it decides how it
+  ended. The other no longer overwrites the status or the report, and no longer
+  sends a second notice (`research_reports.py::_move_to`).
+- **Address a document link by the owner of the corpus.** The agent tool `create_markdown_link` (`opencontractserver/llms/tools/core_tools/links.py`) put the author of the document first in the path, so the link did not open if somebody else owned the corpus.
+- **Citation links open for people who have the corpus shared with them.** The links name the version (`?v=1`), and `DocumentAddressService.resolve` (`opencontractserver/documents/services/addresses.py`) then asked for READ on the document itself, even for the version that is filed now. Everyone else got "not found". Earlier versions still take READ on that version.
+- Apply transfer READ rules and stable primary-key pagination to public-profile import/export lists (`config/graphql/user_types.py::_filter_visible_transfers`, one helper behind `userexportSet` / `lockedUserexportObjects` / `userimportSet` / `lockedUserimportObjects`). `UserExport` honours guardian READ grants; `UserImport` has no guardian tables, so only creator and public imports are listed.
+- Bind moderation tools to their factory actor: `moderator_id` joins `TOOL_ACTOR_IDENTITY_PARAMS` (`opencontractserver/constants/tools.py`), the named set `llms/tools/tool_factory.py::build_inject_params_for_context` fills from the factory `user_id` and hides from the LLM.
+- Restrict approval/rejection to messages in the agent's conversation (`llms/agents/pydantic_ai_agents.py::resume_with_approval`). Ephemeral sessions (`persist=False` sub-agents, anonymous chat) have no persisted conversation and now fail with an explicit `ValueError` instead of resolving a synthetic placeholder id against the global `ChatMessage` table; see `docs/architecture/llms/README.md` (Tool Approval) for why this path was never functional.
+- `BaseService.filter_visible_qs` (`opencontractserver/shared/services/base.py`) now runs its fail-closed guard on the normalised queryset, so a bare-`BaseVisibilityManager` related manager raises the documented `TypeError` rather than an `AttributeError`.
+- Recheck the stored requester and corpus READ before queued export stages, and verify active corpus membership before reading queued document sources.
+- Research kickoff and worker execution share the active-account, corpus READ, and optional corpus-group checks. Queued and resumed jobs recheck the stored requester before entering the research loop (`tasks/research_tasks.py`, `research/services/research_reports.py`).
+- Exclude unidentified, invalid and superseded vectors from search, refresh edited notes, and prevent failed vector queries from returning unrelated matches. Backfill existing rows without fingerprints. Precomputed worker uploads now require a matching server-pinned model revision.
+- DOCX defects of the old renderer that the library does not have
+  (documented in its README): structural annotations are drawn when "Show
+  structural" is on (the old toggle projected nothing); documents with line
+  breaks, tables or images get their annotations (the projection failed on
+  their unclosed elements and showed none); annotations that cross a bold /
+  plain run boundary at a space are drawn; selecting repeated text resolves
+  to the occurrence selected; a zoomed page scrolls to its left edge; the
+  projected HTML no longer gains a blank line and an indent.
+- **Readiness never completed for documents with Unicode-space-only annotations** (`opencontractserver/utils/embedding_identity.py::embeddable_annotations`, `opencontractserver/constants/embeddings.py::BLANK_TEXT_SQL_PATTERN`): eligibility used the Postgres regex `^\s*$`, whose `\s` follows the database locale and may not match Unicode spaces such as NBSP, while the embedding tasks skip any text `str.strip()` empties. Annotations made only of such characters were counted as needing a vector that would never be produced, leaving the document `outstanding` (or `failed` after a repair). The filter now uses an explicit character class equal to Python's `str.isspace()` set; `test_ingestion_readiness.py::BlankTextPatternTests` pins the two definitions together.
+- Re-embedding a corpus now replaces stale, incomplete and zero vectors even when the embedder name is unchanged. Rebuilding older vectors without a recorded configuration may incur provider charges.
+- Annotation version review now sends partial matches inside longer names, deadlines and decimal amounts to manual placement, unless the original selection was the same part of the same term. In scripts written without spaces between words, such as Chinese, Japanese, Korean and Thai, only numbers are checked, so unchanged clauses still carry forward (`opencontractserver/annotations/services/version_review.py::_splits_term`, `::_cut_off`).
+- New exhibit references stay unresolved when several documents claim the same exhibit number, regardless of filing order.
+- When PDF text layers disagree on the number of occurrences of a citation, offset recovery highlights an occurrence only if the words around it single it out, and otherwise keeps a text span instead of highlighting a different occurrence (`opencontractserver/enrichment/writer.py::_remap_span`).
+- Citation verification now rejects out-of-window evidence, blank quotations and equally close competing matches while recovering unambiguous offset drift.
+- **Every refusal inside a corpus is logged.** Deleting contents, reading them, replacing a document and extending the label set were refused without the `Access denied` line that other refusals leave (`authorization/corpuses.py`). Fields that only ask, such as `DocumentType.canRestore`, no longer write one.
+- Register the chunked-parse Celery tasks at worker startup
+  (`opencontractserver/tasks/__init__.py`). `chunk_tasks` was imported only
+  inside `ingest_doc`, so worker main processes discarded
+  `parse_document_chunk` messages as unregistered tasks and every PDF large
+  enough to be parsed in chunks stayed `processing` until the stuck-document
+  sweep failed it. `opencontractserver/tests/test_celery_task_registration.py`
+  checks every task module registers in a fresh interpreter.
+Fixed remote ingestion failing to prepare documents when imported as a Python package. Existing worker plugins can continue to import `enrichers` directly.
+- **What a request remembers about access is kept, and forgotten, in one place.** Fourteen
+  caches (among them readable conversations, visible users, model permissions, rights on
+  folders, and the targets of foreign keys and citations) each had an attribute of their
+  own on the request. They now use `opencontractserver/shared/request_memo.py`.
+  `forget_memos` empties all of them after a change of grants or group membership and
+  after every GraphQL mutation
+  (`config/graphql/core/mutations.py::ForgetAccess`). Before, the second of two mutations
+  in one request could show the state from before it, for example the time of an earlier
+  move of a document. Five of the caches did not tell users apart, which mattered only to
+  code that acts for several people with one request.
+- **An account called `admin` could not be saved after its first save.**
+  `users/models.py::User.save` gave it the slug `admin`, which is reserved, and
+  then rejected that slug every time (`Slug is reserved and cannot be used.`):
+  accepting the cookie notice or editing the profile failed. Generated slugs now
+  skip reserved names (`shared/slug_utils.py::generate_unique_slug`), and an
+  account that already has one keeps it and can be saved again.
+- **Blocks built from parser output are searchable again.** Subtree groups are
+  stored on a file's shared structural set and have no document of their own.
+  The relationship store and block context looked them up through the global
+  relationship listing, which excludes such rows, so `semanticSearchRelationships`,
+  MCP block search and `blockContext` returned nothing for those documents.
+  They now use the retrieval scope, which reaches shared structure through a
+  readable copy of the file. Block search results link to the same eligible
+  copy that citations use.
+- `PermissionedTreeQuerySet.with_tree_fields` (`shared/QuerySets.py`) dropped
+  the parent's `tree_fields` argument, so `Corpus.objects.without_tree_fields()`
+  raised `TypeError`.
+- **Accepting the cookie terms is saved on the account.** `acceptCookieConsent`
+  set `has_accepted_cookies`, which is not a field of the user, so the site said
+  "Consent recorded" and saved nothing. It now sets `cookie_consent_accepted` and
+  `cookie_consent_date` (`config/graphql/user_mutations.py`). Earlier answers were
+  never saved and cannot be recovered; those people are not asked again as long as
+  their browser remembers the answer.
+- **Dismissing the getting-started guide is saved, too.** `dismissGettingStarted`
+  had the same mistake, so the guide came back on every visit of a signed-in user.
+- Support the shipped sentence-transformer service in policy-bound ingestion with explicit zero-provider-fee configuration through pipeline settings, pinned model identity, bounded requests, and existing retry and readiness checks. Infrastructure costs remain outside ingestion budgets.
+- Serialize concurrent permission replacements on the same object so a downgrade cannot leave grants from another request in place.
+- Corpus exports now include missing span text and shared message fields.
+  Imported replies retain their message type, and remote uploads keep
+  annotation embeddings when workers use integer IDs.
+- **A forked corpus shows the parsed passages of its documents again.** A fork, or a corpus exported and imported on the same server, shares the parser output of the original documents, but those rows still named the corpus of the first upload (`opencontractserver/utils/structural_sets.py`). The copy therefore showed and searched none of them, and deleting the source corpus also deleted the relationships its parser had found, for every copy. The rows no longer name a corpus. GraphQL answers their `document` and `corpus` from the corpus being viewed, so links from a fork open the fork.
+- **Uploading the same file again no longer doubles its passages.** Each upload now has its own parse instead of adding rows to that of the first.
+- **Other places that skipped parser output:** mention search and Discover now return a document to link to, the label panel of a corpus counts it, extract cells open the cited passage, and an archive always includes its labels (`build_label_lookups`), without which an import skipped the rows. Archives also list the passages in reading order.
+- **Migration `annotations/0110_parser_output_has_no_corpus`** repairs existing data and keeps all ids and embeddings. It works in batches and can be repeated if it is interrupted. Two uploads of one file into the *same* corpus cannot be told apart, so passages already doubled that way stay doubled.
+- Revalidate token activity, expiry, worker activity, and corpus binding when staged document uploads and authority-section batches drain (`worker_uploads/tasks.py`). Linked worker-user deactivation is included in token validity.
+- **Few-shot examples were glued onto the extraction query.**
+  `doc_extract_query_task` appended "Here are example values…" directly after
+  the column query with no separator ("…governs?Here are example values").
+  `oc_extract/prompts.py::build_extraction_prompt` now puts a blank line
+  between them.
+- **`list[str]`-style output types now parse.**
+  `docs/extract_and_retrieval/data_extraction.md` documented `list[str]` /
+  `list[int]` column output types. `utils/etl.py::parse_model_or_primitive`
+  rejected them ("Invalid model or primitive type"), so such columns failed
+  every cell. The shared parser accepts `list[<primitive>]` at the top level
+  and as a model field type. The doc's non-existent `dict` type was removed.
+- Bind structured-response tools to the agent context, retaining approval and WRITE metadata and preventing alternate author or dependency arguments from replacing the actor.
+- **The terms dialog came back on every page load for signed-in users.**
+  `frontend/src/components/cookies/CookieConsent.tsx` stored the acceptance in
+  the browser for anonymous visitors and after a failed request, but not after a
+  successful one, and `App.tsx` only looks there. Every way of accepting now
+  stores it.
+Upgrade the accelerated embedder to patched Transformers 5.15.1 and Sentence Transformers 6.2.0 using a temporary, commit-pinned Optimum Intel version. Preserve matching accelerator-specific PyTorch and torchvision wheels during dependency installation. Track the move back to a stable Optimum release in #2488.
+- **Bursts of requests no longer fail with "too many clients already".** Daphne runs each HTTP request on its own short-lived thread, so `CONN_MAX_AGE` never led to reuse and only left connections open until garbage collection. `config/asgi.py` now sets it to 0 for Daphne, whatever the environment says. gunicorn and Celery keep their configured value.
+- **A chat no longer hangs when a mentioned agent's tool call needs approval.** The turn waited for a decision that the socket could not read until the turn had ended. `UnifiedAgentConsumer.websocket_receive` now runs each turn in the background; questions are still answered one at a time and in order, and a queued one is authorized again before it starts. Parallel agents present their approval prompts one at a time. The server checks rate limits on arrival and accepts up to four waiting turns per socket. Token refreshes and decisions for waiting agents still go through when the queue is full. Sub-agents still cannot run the approved tool ("Ephemeral sessions cannot resume" in `docs/architecture/llms/README.md`): the chat reports that and carries on.
+- **Closed chat sockets no longer leave tasks querying the database.** When a client left in the middle of a turn, Daphne cancelled the consumer without calling `disconnect()`, and its token watchdog kept running until the process restarted. Cleanup now runs however the socket ends (`config/websocket/auth_handshake.py`). A running turn has 8 seconds to finish and be saved, and is then cancelled. Interrupted answers are marked cancelled even after a partial save.
+- **Flaky WebSocket tests.** Channels' one-second default for connect, receive
+  and disconnect could expire on a loaded CI runner. Tests now use
+  `opencontractserver/tests/websocket_communicator.py`, which raises only the
+  defaults; explicit timeouts and assertions are unchanged.
+Worker uploads accept durable client keys, return the same receipt for identical replays, and support receipt lookup, readiness status, and repair across token rotation. Processing uses fenced transactions and bounded retries; the remote CLI reconciles lost responses, preserves identity after rejected replays, and retries existing receipts without repeating preparation. Exhausted receipts release their staged source, and identical keyed submissions serialize on a per-key advisory lock before rate-limit admission.
+- ZIP metadata and relationship imports accept UTF-8 spreadsheet exports with a byte order mark and rows that end before their optional cells, and preserve multiline descriptions. A column that is read twice, such as two `title` headers, is refused by name instead of the last one silently winning; unused columns, including the empty headers spreadsheets export, may repeat (`opencontractserver/utils/spreadsheet_csv.py::open_spreadsheet_csv`). Relationship rows without a source, label or target are listed in the import's `relationship_errors` instead of being skipped without a trace (`opencontractserver/tasks/import_tasks.py::import_zip_with_folder_structure`).
+
+### Security
+
+- `requirements/base.txt` — raised the `pydantic-ai-slim` floor to `>=1.107.7` (v1 backport of GHSA-v36g-jcw9-x7cw, the local `web_fetch` tool's CPU/memory blowup on deeply nested HTML; OpenContracts does not use that tool) and dropped the unused `mcp` extra. From 1.107.6 that extra caps `fastmcp-slim<4`, and every fastmcp-slim 3.x requires `mcp<2`, which conflicts with our `mcp>=2.3` server pin, so the Docker build failed with pip `resolution-too-deep`. Nothing imports `pydantic_ai.mcp` or `fastmcp`. The extras list in the `.pre-commit-config.yaml` mypy hook is updated to match.
+- **Corpus READ covers current documents in that corpus.** Standalone access,
+  private chats, source permissions and write grants remain separate. The
+  viewer checks annotation creation, editing and deletion independently.
+  Annotation and relationship authors lose inherited permissions when
+  access to the parents is revoked. Updates cannot move relationships
+  between documents or attach endpoints from other documents.
+- **GraphQL checks related data before returning rows and counts.**
+  Private sources, chats, trashed paths and historical versions require
+  their own read access. Only users who can manage sharing can list
+  collaborators. Model connections without a visibility policy
+  return no rows. Clients must handle null for `MessageType.conversation`,
+  `AssignmentType.document`, `NoteType.document`, and `corpusAction` on
+  `CorpusActionExecutionType` and `AgentActionResultType`.
+- **Document records belong to one corpus.** Before applying documents
+  migration 0047, run `python manage.py check_document_isolation`. Resolve
+  reported conflicts by reviewing and separating shared records. Publication
+  stops if a document is also active in another owner's private corpus.
+- **Grant replacement is atomic.** Failed revocations stop the change.
+  Moderator actions require the corresponding delegated permission, and
+  administrators follow the same mention visibility rules as other users.
+- **Imports preserve existing grants.** Importing annotations into an
+  existing corpus requires READ, CREATE and UPDATE. Workers recheck access
+  before importing. Extending a shared vocabulary requires UPDATE on its
+  label set. Archive email addresses cannot assign local ownership.
+- **Exports and forks respect the requester's access.** Private sources,
+  historical paths, conversations and action logs are filtered. Exports
+  omit account emails and include only the requester's own votes.
+- **Extract membership changes require UPDATE.** GraphQL clients must
+  handle null for `ExtractType.fieldset`, `ColumnType.fieldset` and
+  `DatacellType.column` when those objects are inaccessible.
+- **Corpus actions recheck permissions when they run.** Only active site
+  administrators can run automations across corpuses. Uploads no longer grant
+  access to accumulating extracts. Existing sharing grants are unchanged.
+  Corpus home profiles require access to the extract, its fieldset and the
+  current document.
+- Prevent exception details from leaking through worker upload conflicts, ingestion-run responses and persisted policy failures, document readiness diagnostics, and authority-section validation (CodeQL alerts #90–#103). `utils/public_errors.py::PublicError` restricts domain errors to fixed public codes; `worker_uploads/serializers.py` logs section-validation details server-side and returns a generic HTTP 400 message.
+- **Corpora with their own post-processors can no longer be exported in a format that skips them** (`config/graphql/document_mutations.py::_mutate_StartCorpusExport`). Only `OPEN_CONTRACTS` packaging runs `Corpus.post_processors`, so a V2 or FUNSD export of a corpus configured to redact its documents delivered the originals. The mutation now refuses those exports and creates none. This also means such a corpus cannot be backed up through a V2 export; forking is unaffected. A FUNSD export that requests post-processors is refused up front instead of failing after packaging.
+- **The export dialog reports a refused export** (`frontend/src/components/widgets/modals/SelectExportTypeModal.tsx`). It showed "Export started" whenever the request itself succeeded, even when the server answered `ok: false`. It now shows the server's reason and stays open.
+- **A deactivated account now fails every access check**, whichever way it is asked:
+  `visible_to_user` returns nothing, `user_can` says no, and it holds no role as creator,
+  moderator or administrator (`shared/user_can_mixin.py::is_deactivated`). Before, each
+  background task had to look at `is_active` itself, and one that forgot went on working
+  with all rights of the account. Nothing that the account made is lost to others, and its
+  grants count again once it is reactivated.
+  - Links to public law in a private corpus stay when its owner is deactivated
+    (`EnrichmentService._link_external`). Links that only the owner could open go away the
+    next time the corpus is linked. Newly imported public law still reaches such a corpus
+    (`EnrichmentService.relink_corpora_for_keys`).
+  - Agents still find the description of such a corpus (`get_corpus_description`).
+  - `backfill_intelligence_block` skips such a corpus.
+- **JS dependency advisories cleared** (`frontend/package.json` resolutions + `frontend/yarn.lock`, `cloudflare-og-worker/package.json` + `package-lock.json`): `js-yaml` ^4.3.2 (GHSA-2883-xcg3-v3hh, high — merge-key CPU DoS), `brace-expansion` >=5.0.12 (GHSA-q2hr-2g5m-vwhr — quadratic expansion DoS), `minimatch` ^11.0.1 forced for every consumer (GHSA-g3hv-75wg-m249 — globparts amplification DoS; the vulnerable range spans 7.x–10.x, so `nyc`/`test-exclude`/`glob@10` are moved onto 11.x), and `vitest` ^4.1.12 in the Cloudflare worker (`@vitest/mocker` GHSA-qxg6-89mg-rqv8 / GHSA-xp26-3454-mjgp — mock-registration code injection, Windows backslash traversal). All affected packages are dev/test-time tooling.
+- **`tar` and `minimatch` advisories cleared in the build tooling.** `desktop/package.json` gains `overrides`: `tar` ^8.0.2 (18 advisories, 17 of them high: extraction outside the target folder, PAX header forgery, denial of service), `node-gyp` ^13.2.0 (12.x uses the stream API that `tar` 8 removed) and `minimatch` ^11.0.10 in place of 9.x and 10.x (GHSA-c859-jr93-m5j4, GHSA-g3hv-75wg-m249). `electron-builder` 26 still asks for the affected versions; 27 does not, and the overrides can go with it. `desktop/test/build-tools.test.js` runs electron-builder's own code with them. In `frontend/package.json` the `minimatch` resolution rises to ^11.0.10 (GHSA-3924-r96c-gp9w), and the `brace-expansion` resolution is removed: `minimatch` is its only consumer and asks for a newer version than the resolution kept. None of these packages ship in the desktop app or the web frontend.
+- Whoever started a discussion thread kept reading it, with all later replies, after they
+  lost access to its corpus or document, and could still lock or delete it. A thread now
+  follows its corpus and document for its creator as well
+  (`shared/services/authorization/discussions.py::conversations`, `can_moderate`), and
+  they are no longer notified of what moderators do in it. That lasts when the corpus is
+  deleted (`Conversation.closed_to_creator`, migration `conversations.0020`). Their own
+  messages stay readable to them, and so do private chats. A public thread stays readable,
+  but is no longer theirs to run. Threads whose corpus was deleted before this change stay
+  open to their creator, because nothing says any more who had lost it.
+- **The labels of a corpus stay out of the default label set.** Corpuses start with the
+  install-wide default set, which everyone sees. Uploads and built-in features added
+  their labels to it, so everyone saw those too. The first label that the default set
+  lacks now gives the corpus a set of its own, which starts with the same labels
+  (`Corpus.ensure_labels_and_labelset`). The new field `LabelSet.corpus` ties the two
+  together: while the corpus uses the set, whoever may read or edit the corpus may do the
+  same to the set, and an ethical wall around the corpus covers it
+  (`shared/services/authorization/labels.py`). The label sets of newly imported and forked
+  corpuses are tied to them too. Labels that earlier uploads added to the
+  default set are still there. Administrators should remove them soon, because each new
+  set starts with a copy of the list.
+- **Publishing a corpus with somebody else's private label set takes UPDATE on the set**,
+  because a public corpus shows its label set to everyone. So does choosing such a set for
+  a public corpus (`CorpusVisibilityService.label_set_error`). READ on the set was enough
+  before. Corpuses that are public already stay as they are. An owner who is refused
+  because a colleague created the set can choose another one, or ask the colleague or an
+  administrator for UPDATE.
+- **A legal hold stops what only the creator may do.** `roles.py::owned_rows`, `own_row` and
+  `authored` asked walls for READ alone, whatever was to be changed. So under a hold the
+  creator could still choose moderators, issue upload tokens, change an ingestion source or a
+  corpus action, and delete a label or a column. A hold that names UPDATE now stops all of
+  these, also where the action takes PERMISSION. Taking back an upload token still works.
+- `updateCorpusDescription` and the import of authorities no longer replace a document that a
+  wall or a legal hold protects (`corpuses.py::can_replace_document`).
+- An archive could attach the parser output of a document to an imported one, although a wall
+  kept the importer from that document
+  (`opencontractserver/utils/import_v2.py::import_structural_annotation_set`).
+- The link preview of an extract respects a wall around the extract
+  (`sources.py::previewed_extracts`).
+- **A mention means the document at its whole address, not any document with that
+  slug.** Slugs are unique per creator, but
+  `opencontractserver/utils/mention_parser.py::link_message_to_resources` looked the
+  document up by its slug alone, without asking whether the author of the message may
+  read it. A message could be linked to someone else's private document, and was linked
+  to nothing if two creators used the slug. The document is now found by the slugs of
+  its creator, or of its corpus and that corpus' creator, as the author of the message
+  (`documents/services/addresses.py::DocumentAddressService.resolve`, shared with the
+  queries `documentBySlugs` and `documentInCorpusBySlugs`). Annotations are linked under
+  the same condition. With several documents in a message, the first one in the text is
+  linked; it was an arbitrary one.
+- **`mentionedResources` tells corpuses and documents with the same slug apart** by the
+  creator in the link (`config/graphql/conversation_types.py::resolve_mentions_for_user`).
+  A reader who could open two of them got the details of an arbitrary one.
+- **A mention shows and opens the document that its link names.** `mentionedResources`
+  has a new field `link`, the path as the message has it, and
+  `frontend/src/utils/mentionLink.ts::findMentionedResource` compares that. It went by
+  the slug, so with two documents `lease` in a message both chips opened the same one.
+  The server leads a reader through a corpus only if the address there opens that very
+  document (`DocumentAddressService.corpuses_leading_to`), no longer counts trashed or
+  superseded entries, and names documents that the reader can read through the corpus.
+- **A mention no longer says which corpus something is in.** Picking a document from the
+  `@` menu wrote "Lease (in Acme v. Beta)" into the message, and the links to documents,
+  annotations and corpus agents carried the corpus slug or title. Every reader of the
+  thread saw that, also without access to the corpus. The corpus is now named only in a
+  thread of that same corpus (`frontend/src/utils/mentionLink.ts`). Elsewhere the server
+  tells it to readers who may open the corpus (`resolve_mentions_for_user`), and a click
+  takes them there. A document link from elsewhere does not work for readers who can only
+  read the document through its corpus. Messages that were already posted are unchanged.
+- **The ingestion monitor respects ethical walls.** A superuser who is walled off from a
+  matter still sees its rows and their status, but no title, file name, owner, email
+  address or error text. The original of an uploaded document counts as part of the matter
+  (`IngestionAdminService.behind_wall`,
+  `config/graphql/ingestion_admin_queries.py`). Nothing changes while
+  `WALLS_ENFORCE_WALLS` is off.
+- A corpus action for all corpuses that was limited to its own corpus still ran its analyzer
+  on another one if the run was waiting in a queue. It is refused now, like the run of an
+  action that was switched off (`AnalysisLifecycleService.still_allowed`,
+  `authorization/corpus_actions.py::applies_to`).
+- **Nobody changes or deletes what they can no longer read.** Someone who had lost a
+  corpus was refused READ on their own analysis, extract, corpus action, agent result,
+  analysis row or data cell in it, but `user_can` and `require_permission` still gave them
+  UPDATE and DELETE. The mutations asked for READ on their own, so this was one forgotten
+  check away from being a hole. The same held for annotations on trashed documents. Every
+  action now also takes READ (`shared/services/authorization/policies.py::can` for one
+  row, `standard.py::authorized` for lists). `explain_access` names this as the reason.
+- **A grant without READ gives nothing.** This also concerns corpuses and documents: a
+  grant of UPDATE or DELETE alone used to work in single checks and not in lists. Add
+  READ to such a grant.
+- **A legal hold also stops superusers** from changing parser output of the held document,
+  and of every document that shares it. They can correct it only where they can read it
+  (`annotations.py::repairable`).
+- `myPermissions` of annotations and relationships says what the server allows: nothing but
+  READ on an earlier version of a document, no comments on parser output or on private
+  results that the user may not comment on.
+- The parser relationships that copies of a document share are found by ID and in the
+  global list, like the annotations.
+- **One rule, and one way, to write in a chat or thread.** Six places each had their own
+  copy of "can read it, and it is not locked", and they had drifted apart. The rule is
+  now `shared/services/authorization/discussions.py::postable`; GraphQL and MCP write
+  through `ConversationService.post_message` and `edit_message`
+  (`opencontractserver/conversations/services/conversation_service.py`). What changes:
+  - The agent tool `add_thread_message` only looked at the lock
+    (`llms/tools/moderation_tools.py`). It now also needs a user who can read the thread.
+  - An agent no longer answers in a thread that was locked after it was mentioned
+    (`tasks/agent_tasks.py::generate_agent_response`).
+  - An open agent chat stops writing in a thread once it is locked
+    (`config/websocket/consumers/unified_agent_conversation.py`). It only looked when
+    the agent was built. A message that is sent while a moderator locks the thread no
+    longer slips in after the lock.
+  - The answer of an agent cannot be edited. `updateMessage` let whoever had asked, and
+    moderators, rewrite it while it still looked like the agent's.
+  - The note that a deep research run has finished is left out if the user who started
+    it can no longer post there (`tasks/research_tasks.py`). It names a private report.
+  - Messages sent or edited through GraphQL have the limits that MCP already had: not
+    blank, and at most 50,000 characters (`constants/conversations.py`). Spaces around
+    the text are removed.
+  - `createThread` creates the thread and its first message together, or neither, and
+    the author gets the same rights on the first message as on later ones.
+  - Mentioned agents are called after the message is saved, so a worker cannot look for
+    it too early, and a broker that is down no longer looks like an unrecognised mention.
+- **A private chat no longer feeds memory that other users' agents read.**
+  With memory enabled on a corpus, every reader's private agent chat was
+  summarised by a model and merged into one shared memory document, which was
+  then injected into every other reader's agent prompt and returned by the
+  `get_corpus_memory` tool. The only barrier was a prompt asking the model not
+  to record specifics. Chats are now distilled into the personal memory of the
+  conversation's owner (`agents.CorpusUserMemory`, one private row per user per
+  corpus) (`opencontractserver/tasks/memory_tasks.py`,
+  `opencontractserver/agents/memory.py`).
+- **Personal memory reaches only the agent in its owner's own private chat.**
+  Corpus actions, thread replies and research reports run as the user who set
+  them off but publish what they write, so they never receive it; nor does a
+  chat that is public or shared. The interactive chat consumer opts in
+  (`AgentConfig.personal_memory`) and
+  `llms/agents/agent_factory.py::_may_receive_personal_memory` checks the
+  conversation. The `get_corpus_memory` tool reads shared memory only.
+- **A chat that someone else wrote in is not distilled.** Anyone who can see a
+  shared chat can continue it, which would have let them write into its
+  owner's memory (`tasks/memory_tasks.py`,
+  `ConversationService.has_messages_from_others`).
+- **A read-only user can no longer steer other users' agents through memory.**
+  The automatic path skipped the write-permission check that the explicit
+  memory tool enforces, and a curation proposal could replace any text in the
+  shared document. Shared memory is now written only through
+  `asuggest_memory_update`, which requires corpus CRUD and, in a chat, the
+  person's approval of each insight (`requires_approval` in
+  `llms/tools/tool_registry.py`).
+- **What a curation model may change is bounded in code**
+  (`memory.plan_curation`): per run it adds a limited number of single-line
+  insights of limited length and may replace one existing insight line with
+  another. It can no longer write or rewrite headings, frontmatter or part of
+  a line. A personal memory keeps only its newest insights per section
+  (`PERSONAL_MEMORY_MAX_INSIGHTS_PER_SECTION`), and a memory that is one long
+  section is trimmed to the prompt budget instead of being injected whole
+  (`memory.get_memory_for_injection`).
+- **Staff cannot read or edit a personal memory in the Django admin.** The
+  page lists that a row exists and allows deleting it
+  (`opencontractserver/agents/admin.py`).
+
+  **Migration notes.** `agents/migrations/0019_corpususermemory.py` adds the
+  table; it changes no existing data. Shared memory documents keep whatever
+  earlier automatic runs wrote into them. They are ordinary corpus documents
+  titled "Corpus Memory", so a corpus owner can review or clear them.
+- **Closed four ways to read or confirm something that the row itself withholds.** The
+  rows were checked, and a copy of what they hold was not.
+  - An `OPEN_CONTRACTS_V2` export with the action trail gave the instructions and tools of
+    a corpus action to anyone with UPDATE on the corpus. It takes READ on the action now,
+    as in GraphQL (`opencontractserver/utils/export_v2.py::package_action_trail`).
+  - `carryForwardAnnotation` accepted any label that was in no label set while the corpus
+    had no set, and returned its text and description. It accepts labels of the set of the
+    corpus only, and none behind an ethical wall
+    (`opencontractserver/annotations/services/version_review.py::carry_forward`).
+  - `AgentActionResultType.executionMetadata` and `toolsExecuted` named the tools and the
+    agent of an action to every reader of the corpus, visitors included. They take READ on
+    the action now (`config/graphql/agent_types.py`).
+  - Filters confirmed the ID of a hidden label set, analysis, corpus, document, corpus
+    action or Gremlin engine, on annotations, conversations, analyzers and the nested
+    lists of agent results and executions. A hidden row now answers like a missing one
+    (`config/graphql/filters.py`, `config/graphql/core/filtering.py::visible_rows`).
+- `searchMessages` no longer loads the embedder of a corpus or thread that the caller
+  cannot read (`config/graphql/conversation_queries.py`).
+- The nested arguments `corpusAction_Id`, `document_Id` and `corpus_Id` accept the global
+  IDs that their type promises. They used to take bare numbers only, which still work.
+- An ethical wall now also stops the creator where a right rested on authorship
+  alone: appointing corpus moderators, upload tokens and the upload queue,
+  automation credentials, ingestion sources, and approving, rejecting or
+  correcting extracted cells (`authorization/roles.py::owned_rows`). Site
+  administrators behind a wall no longer reach that corpus's tokens and uploads.
+- Requests that name a hidden row answer like requests for one that does not
+  exist. This covers page annotations, conversation search (which also loaded the
+  embedder of a hidden corpus), folders of another corpus, rolling back a
+  moderation action, metadata edits, the agent chat socket (now always 4003), and
+  the label and analyzer filters that name a label set, corpus or analysis.
+- Labels that agents, worker uploads and sidecar files need are added to a label
+  set only for someone who may edit the set. Label sets are shared between
+  corpuses. Existing labels, and those of the built-in features, stay available,
+  and the install-wide default set still takes labels from every corpus that uses
+  it. A worker upload that needs any other new label fails with that reason
+  (`corpuses/services/labels.py::CorpusLabelService`).
+- MCP gives the title and description of a corpus's label set only to those who
+  may read the set (`mcp/tools.py::get_corpus_info`, `mcp/resources.py`).
+- Relationships are listed for a document only in a corpus it is filed in. READ on
+  both was enough before (`annotations/services/relationship_service.py`).
+- An agent can post a message as another agent only if its user can see that one.
+- Analyses no longer expose `callbackTokenHash`. `errorTraceback` and `importLog`
+  are for whoever ran the analysis and for site administrators.
+- The sample of citations on an authority's page lists only those in corpuses the
+  administrator can read. The totals still cover the installation.
+- Making corpuses public in the Django admin takes the right to change them.
+- Uploaders and corpus owners who are behind a wall around a document are no
+  longer notified about its processing, which named its title.
+- **Walled-off documents can no longer be trashed or moved in bulk.** `CorpusDocumentService.remove_documents_from_corpus` and `FolderDocumentService.move_documents_to_folder` (`opencontractserver/corpuses/services/`) selected documents by ID in the corpus and skipped the ethical wall that the single operations apply.
+- **Unattended runs no longer write to a public corpus or document.** Agent actions left the tools that need approval out of their configuration there, but the agent brought its own copies back, so text in a public document could steer a write that nobody approved. `_tools_in_scope` (`opencontractserver/llms/agents/pydantic_ai_agents.py`) and `_unattended_tools` (`opencontractserver/tasks/agent_tasks.py`) now apply the documented rule. Chats still offer the agent's own tools, and a person approves every call. **Impact:** the built-in actions that write a description or summary change nothing in a public corpus.
+- **Dropping an annotation that was carried to a new version takes DELETE on it.** UPDATE was enough (`opencontractserver/annotations/services/version_review.py`), and a version in the trash could be reviewed. The review panel disables the button and says why.
+- **Ways around the permission rules are closed.** The rules did not change; these places
+  did not ask them (`tests/permissioning/test_side_doors.py`).
+  - Metadata queries and mutations no longer read, overwrite or delete the cells of an
+    extract that uses the metadata schema
+    (`extracts/services/metadata.py::MetadataService.values`). `deleteMetadataColumn`
+    refuses while an extract has results for the field, because they would go with it.
+  - Tracebacks and logs are only for whoever the row belongs to and for site
+    administrators (`config/graphql/core/permissions.py::resolve_diagnostics`):
+    `DatacellType.llmCallLog` and `stacktrace` are null for others, and
+    `processingErrorTraceback` of a document and `errorTraceback` of a corpus action are
+    empty.
+  - `bootstrap_authority_corpus`, the authority crawler and authority packs publish
+    through `CorpusVisibilityService.publish_documents`. A creator who may not publish the
+    corpus, or not show its label set, gets an error before any document is written. If
+    they lose that right meanwhile, the corpus stays private. Only the corpus and its
+    documents become public.
+  - Private analyzers, schemas, label sets and documents: the filters of `analyses`,
+    `corpuses` and corpus actions, `createdWithAnalyzerId` and `appliedAnalyzerIds` only
+    match what the caller can read. The agent tools `list_recent_extracts` and
+    `list_recent_analyses` leave out such names and count only readable documents. The
+    notice that an extract is complete names its schema only if its recipient can read it.
+  - The agent tools `get_thread_context` and `get_message_content` name a thread, its
+    corpus and its document only if the user of the agent can read them.
+  - Publishing a corpus no longer notifies the creator of a document who is behind an
+    ethical wall.
+  - A label behind an ethical wall is left out of label lists in GraphQL and MCP, analyzer
+    manifests and `smartLabelSearchOrCreate`. Agents and imports cannot use it by name
+    (`authorization/labels.py::unavailable_labels`).
+  - Exports and forks leave out unused labels that the exporter cannot see: those behind
+    an ethical wall, and those of a label set that they cannot read
+    (`authorization/labels.py::offered_labels`). Labels on exported rows stay.
+  - `communityStats` checks cached badges again before it shows them.
+  - Assignments could be filtered by the email address of a colleague.
+- Deleting several documents at once now takes READ and DELETE on each one and
+  respects locks, legal holds and ethical walls, as deleting one document does.
+  It used to delete everything the user had created. When some documents are
+  kept, `deleteMultipleDocuments` answers `ok: false` with the count, and the
+  Documents page shows that message instead of "SUCCESS". Error messages no
+  longer repeat the exception, which could name other people's files
+  (`documents/document_service.py::delete_documents`).
+- Starting an analysis takes READ on the analyzer, and a disabled analyzer cannot
+  be started. The enrichment LLM tier takes an authority administrator on every
+  surface. It was checked only in `runCorpusEnrichment`, so `startAnalysisOnDoc`
+  and the agent tools `start_analysis` and `discover_authorities` allowed anyone
+  who could use them to spend tokens. An unattended agent run also needs the
+  installer of its action to be one (`analyzer/services/run_input.py`,
+  `enrichment/services/authority_permissions.py::may_use_llm_tier`).
+- A research report closes while its creator cannot read every corpus the run
+  searched and the documents, analyses and extracts it cites. It used to stay
+  open, with source text and titles, after access was revoked or a wall went up.
+  This covers unfinished reports, and deleting a source does not open a closed
+  report again (`shared/services/authorization/discovery.py::personal_reports`).
+  Migration `research/0006` works out the sources of existing reports from their
+  citations. It records a copy of a file in another corpus only for runs over a
+  corpus group. A corpus that a past group report searched but did not cite was
+  never stored, so it is not covered. Stop the workers before you migrate: a
+  group report finished by a worker on the old code has no record of its sources
+  and closes only with its own corpus.
+- Research runs no longer save a chat. The chat repeated the text of the report
+  and stayed readable after the report closed. Migration `research/0007` deletes
+  the chats of past runs the way a user would, so an administrator can still
+  restore one (`tasks/research_tasks.py`).
+- **Login names stay private.** Notifications sent the username of the actor, which can be an email address or the subject of a sign-in provider, over the websocket and in `NotificationType.data`. Agents got usernames of the people in a thread. Both now get the public handle (`User.public_handle`). The websocket field is `actor.slug` instead of `actor.username`. **Migration:** `notifications.0009` removes `moderator_username` from stored notifications.
+- **A shared analysis no longer shares its analyzer.** `AnalysisType.analyzer` (`config/graphql/extract_types.py`) is null for people who cannot read the analyzer, and therefore nullable in the schema. It showed the manifest, input schema and task name of private ones.
+- **Links and notices no longer name a corpus that the reader cannot open.** That covers links made by agents, links from citations to authorities (`EnrichmentService._link_external`, which asked for whoever ran the enrichment instead of the owner of the corpus), notifications about a finished analysis or a badge, and the header of a chat message saved to the workspace. `Annotation.linkUrl` and exports leave out the stored link of a citation for readers who cannot open its target (`CorpusReferenceService.open_links`).
+- **Labels of a private set are shown to those who may annotate.** `smartLabelList` (`config/graphql/smart_label_mutations.py`) listed them for every reader of the corpus.
+- **Hidden rows get the same answer as missing ones** in `addModerator`, `updateModeratorPermissions`, `removeModerator`, `searchDocumentsForMention(corpusId:)`, the metadata mutations and `/api/readiness/documents/{id}/?corpus=`. Deactivated accounts can no longer be appointed as moderators.
+- **Publishing a corpus checks the publisher again when the queued work runs.**
+  `corpuses/services/visibility.py::CorpusVisibilityService.publish` only used
+  `publisher_id` to choose which rows to open, so a corpus still became public
+  after its publisher had lost READ or PERMISSION, been walled off or been
+  deactivated. It now requires both and the right to show the label set, with the
+  corpus row locked, and otherwise publishes nothing and releases the lock.
+  `CorpusService.set_visibility` always names the publisher. A publication
+  without one is the admin action, which checks nobody's rights. Work that an
+  older release queued for a corpus creator also names nobody and runs unchecked,
+  so let the queue drain before upgrading if that matters to you.
+- **Archives of public documents are checked again too.**
+  `tasks/import_tasks.py::process_documents_zip` and
+  `::import_zip_with_folder_structure` made the documents public in a private
+  corpus when the uploader had lost PERMISSION, or the corpus had been closed,
+  since the request. They now import nothing and report the reason. Documents for
+  a public corpus no longer get a public flag of their own from the import, so
+  closing the corpus while it runs closes them all. The same goes for archives
+  from worker tokens.
+- `makeAnalysisPublic` asked only whether the caller is a superuser. It published analyses
+  that the superuser could not read or was walled off from, and reported success for one
+  that does not exist. It now takes READ, stops at an ethical wall, and gives one answer
+  for a missing and an unreadable analysis. The job checks again when it runs
+  (`analyzer/services/analysis_lifecycle_service.py::AnalysisLifecycleService.publishable`).
+- Whoever lost a right while their job waited in a queue still got it carried out. These
+  jobs now check it again when they start:
+  - built-in analyzers, once for the run and once for each document
+    (`tasks/corpus_tasks.py::run_task_name_analyzer`, `shared/decorators.py`), and external
+    ones before anything is sent (`tasks/analyzer_tasks.py::start_analysis`). That includes
+    an action that was switched off meanwhile, and the option to use a language model. A
+    refused run ends as failed, with a message on the analysis and on the corpus action
+    execution. A document that is not open to the run any more is left out, which the
+    import log of the analysis and the execution say;
+  - deleting an analysis (`tasks/cleanup_tasks.py::delete_analysis_and_annotations_task`),
+    which now takes a `user_id`;
+  - embedding a corpus again (`tasks/corpus_tasks.py::reembed_corpus`), which unlocks the
+    corpus and leaves it as it was.
+  Deletions that an earlier version queued fail, and have to be requested again.
+- A corpus analyzer whose owner could not read the corpus any more never ended, so its run
+  counted as active and nobody could start enrichment or a crawl on that corpus.
+- The executions of a corpus action are linked to their analysis before it starts
+  (`tasks/corpus_tasks.py::process_corpus_action`). Otherwise a run that is refused at once
+  left them running for ever, as did every run of an analyzer that works on a whole corpus
+  (`AnalysisLifecycleService.end_executions`). The documents of an analysis are listed when it starts, not
+  when it ends, so the ones that it leaves out stay out.
+- The job of one document no longer overwrites what other jobs of the same analysis stored
+  meanwhile (`AnalysisLifecycleService.record_outcome`), and one that works no longer
+  clears the error of another. A finished run of a built-in analyzer has the status
+  `COMPLETED`. It stayed `CREATED`.
+- **A converted DOCX can no longer style the OpenContracts page.** The old
+  renderer inserted the document's stylesheet page-globally, and docxodus
+  12.4.1 emits font names unescaped, so a crafted DOCX could inject CSS into
+  the app. The library scopes the stylesheet to its viewer, reduces document
+  CSS and HTML to allow-lists (no URLs fetched, no `position: fixed`, no
+  shared names), and contains the viewer's layout and paint. Links inside a
+  DOCX no longer navigate the host tab; they go through the same link policy
+  as PDF links.
+- Stop pipeline components from writing secrets to logs. Six log calls
+  interpolated a raw kwargs dict, which is merged from pipeline settings and
+  carries decrypted component secrets, so an API key could appear in plain text
+  (e.g. `MicroserviceEmbedder._embed_text_impl` logged `vector_embedder_api_key`
+  on every embedding call). They now go through
+  `opencontractserver/utils/logging.py::redact_sensitive_kwargs`, like the
+  existing redacted call sites: `pipeline/base/thumbnailer.py`,
+  `pipeline/embedders/sent_transformer_microservice.py`,
+  `pipeline/parsers/docling_parser_rest.py`, `pipeline/parsers/oc_text_parser.py`,
+  `pipeline/thumbnailers/pdf_thumbnailer.py` and
+  `pipeline/thumbnailers/text_thumbnailer.py`.
+  A test scan over `opencontractserver/pipeline/` fails on any log call that
+  formats a raw `*kwargs` name (since widened and moved to
+  `opencontractserver/shared/log_redaction_audit.py`, run by
+  `opencontractserver/tests/architecture/test_log_redaction.py`). Operators who
+  ran an affected version should rotate keys stored in pipeline component
+  settings.
+- **A failed redaction no longer delivers the original PDFs.** `PDFRedactor`
+  (`opencontractserver/pipeline/post_processors/pdf_redactor.py`) caught every
+  error and returned its input, so an export with one PDF that could not be
+  rendered was handed out unredacted, with only a log line to show for it. Errors
+  now propagate.
+  - An export with post-processors of its own is no longer marked as finished, or
+    announced, before they have run (`opencontractserver/tasks/export_tasks.py`).
+    If one fails, the stored archive is deleted and the error is recorded on the
+    export (`UserExportService.record_failure`). This also covers FUNSD exports,
+    which post-processors cannot read: they now fail instead of being delivered
+    unprocessed.
+  - `UserExportType.file` is empty until the export is finished.
+  - The export list shows a failed export as failed instead of a spinner that never
+    stops (`frontend/src/components/exports/ExportItemRow.tsx`).
+- **One rule now decides what any search may return**
+  (`opencontractserver/shared/services/authorization/retrieval.py`, reached
+  through `BaseService.filter_retrievable`). The annotation store, global
+  search, the relationship store, block context and citation evidence each
+  held their own copy; they had drifted apart. Leaks closed by the move:
+  - A visitor's search in a public corpus returned annotations created by a
+    private analysis or by an extract, because publishing a corpus flags every
+    row public and the store trusted that flag alone
+    (`llms/vector_stores/core_vector_stores.py::_build_base_queryset`).
+  - A document-scoped search ignored the trash, ignored whether the document
+    belonged to the named corpus, and returned a caller's own annotations from
+    a corpus they could no longer read.
+  - Global searches could return blocks supported only by trashed copies or
+    by copies outside the result's corpus. Block context could expose hidden
+    endpoint IDs.
+- **Agent tool `create_markdown_link` resolved any ID.** A model could be asked
+  for the title of any document, corpus or conversation, or the first 100
+  characters of any annotation. Typed references (`entity_type` + `entity_id`)
+  are now checked like every other model-supplied ID
+  (`llms/tools/pydantic_ai_tools.py::_check_target_permissions`).
+- **Agent note tools ignored who was asking.** `get_document_notes` and
+  `search_document_notes` returned every note on a document, so a visitor
+  chatting with a public document read unpublished notes, and a reader of a
+  standalone document read notes from a corpus they could not open. The tools
+  now take the acting user from the tool factory and read through
+  `BaseService.filter_visible(Note, user)`
+  (`llms/tools/core_tools/notes.py::_readable_notes`). Calling them with no
+  user now means "a visitor"; nine existing tests were updated to pass one.
+- **MCP `list_relationships` showed the text of hidden endpoints.** A readable
+  relationship carried the text of an annotation from a private analysis.
+  `RelationshipService.get_corpus_relationships` now returns endpoints through
+  the same scope as the rows.
+- **Search filter keys are a fixed list**
+  (`CoreAnnotationVectorStore.METADATA_FILTERS`). Any other key was passed to
+  the ORM as `<key>__icontains`, so `creator__email` turned a search into a
+  yes/no probe of a related column.
+- **Discussion search no longer matches removed messages**
+  (`config/graphql/discover_queries.py`). A removed message keeps its text, so
+  any reader of a thread could test for words a moderator took down.
+- **An agent session can continue a conversation only where it belongs.** A
+  resumed conversation must be unlocked and bound to the same document or
+  corpus as the session
+  (`llms/agents/core_agents.py::_aget_conversation_visible_to_user`).
+  Document threads with a corpus binding require both to match. If the agent
+  starts a replacement conversation, pinned replies and subsequent turns
+  follow it.
+- **Searches that embed a query now have a request budget.** GraphQL
+  `semanticSearch`, `semanticSearchRelationships`
+  (`config/graphql/search_queries.py`), `searchConversations` and
+  `searchMessages` (`config/graphql/conversation_queries.py`) had no rate
+  limit, although each call runs the embedder and may run a reranker, and
+  `searchConversations` is open to visitors. They now use the `READ_MEDIUM`
+  category (30/min base, scaled by user tier), each with its own counter.
+- **`GET /api/search/` is limited per IP** (`opencontractserver/discovery/views.py`,
+  `READ_MEDIUM`, HTTP 429 with `Retry-After`). The endpoint is public, embeds a
+  query when a corpus is named, and was unthrottled. The limit is printed next
+  to the endpoint in `llms-full.txt`.
+- Automation credential minting and rotation now issue tokens only for the signed-in account, including for administrators. Non-admins can manage their own tokens with explicit scopes and corpuses they created; global admin scopes and unrestricted corpus access remain unavailable. Administrators retain credential inspection and revocation oversight.
+- The author of a schema column could delete it although private extracts of other people
+  use the schema, and their values went with it. `deleteColumn` now refuses if a value is
+  not the author's to delete, by itself or along with its extract
+  (`extracts/services/extract_service.py::ExtractService.delete_column`,
+  `shared/services/authorization/deletion.py::column_reaches_beyond`).
+- The app said "Column deleted" or "Analysis deleting" even if the server refused, and took
+  the row off the screen. It now shows the reason and keeps the row (`ExtractDetail.tsx`,
+  `ExtractDetailContent.tsx`, `FieldsetModal.tsx`, `AnalysisItem.tsx`).
+- **A private review stays with the people who can read the copy it was written on.** All copies of a file share its parser output, and a review of that output does not say which copy it is about. READ on any one copy was enough to read it. It now takes READ on every copy, the original upload included, unless the review is public or shared with the reader (`opencontractserver/shared/services/authorization/notes.py::readable_feedback`). Reviews of annotations that people or analyses made are not affected.
+- `corpusStats.totalComments` counted every review in the corpus. It now counts those that the viewer can read (`config/graphql/corpus_queries.py`).
+- **A document's summary has one rule for writing, whichever way it is written.**
+  The GraphQL mutation took UPDATE on the corpus and, after the first version, being
+  its author. The agent tool `update_document_summary` took CRUD on the document and
+  only READ on the corpus, so a reader of a corpus could write what every member
+  reads there, also for a document that is not in the corpus. Both now call
+  `documents/services/summaries.py::DocumentSummaryService.revise`, which takes
+  UPDATE on the corpus and READ on the document itself, the rule for metadata
+  (`shared/services/authorization/corpuses.py::document_record_error`). Whoever
+  edits the corpus can now revise a summary that someone else started.
+- **Agent tools that change only a document's entry in a corpus** (summary, move,
+  rename, trash) ask for the right that the service behind each asks for: UPDATE on
+  the corpus, or DELETE to trash (`constants/tools.py::CORPUS_ENTRY_RIGHTS`). They
+  asked for CRUD on the corpus, or on the document in an agent for one document. An
+  agent for a document without a corpus no longer has `update_document_summary`:
+  each corpus keeps its own summary.
+- **Two people who revise a summary at the same time both succeed.** One of them got a
+  database error. So did a revision that met the publication of its corpus: the two
+  locked the corpus and the document in opposite order.
+- **Every installation hashes client addresses with a random salt of its own.** The
+  usage statistics of MCP requests have a hash of the client's IP address. It was
+  made with a default salt that is public, so whoever could read the events could
+  look the address up, unless `TELEMETRY_IP_SALT` was set. The default is now a random
+  salt in the installation's database (`Installation.telemetry_ip_salt`, migration
+  `users/0034`; `opencontractserver/mcp/telemetry.py::_hash_ip`), which is never
+  sent. A salt that you set yourself is still used. Without one, every client gets a
+  new hash after the upgrade and counts as new once. Events that were already sent
+  are not changed.
+- **Usage statistics no longer name corpuses or documents.** With `TELEMETRY_ENABLED`
+  on, which is the default outside the lite profile and the desktop app, every MCP
+  tool call and resource read sent PostHog the slug of the corpus and the document,
+  and requests to a corpus endpoint sent it in the address. Slugs are made from
+  titles and can name a client or a matter. The events now have only the tool, the
+  kind of resource or `/mcp/corpus` (`opencontractserver/mcp/telemetry.py`,
+  `opencontractserver/mcp/server.py::MCP_SCOPED_PATH`), so dashboards can no longer
+  be split by corpus or document. Events that were already sent are not changed.
+- `docs/telemetry/Backend.md` now lists every backend event.
+- **PyTorch 2.6 → 2.13 / torchvision 0.21 → 0.28 in the accelerated images** (`compose/accelerated/{docling,embedder}/requirements-torch.txt` + Dockerfiles, `compose/README.md`, `.github/dependabot.yml`, `compose/accelerated/tests/test_compose_overlays.py`): clears the 18 open `torch` advisories (GHSA-63cw-57p8-fm3p RCE via untrusted checkpoints fixed in 2.10, plus the memory-corruption/DoS series; the three advisories with no 2.6.x fix are all `<= 2.6.0`). Wheel indexes follow the new series: CUDA `cu124` → `cu126`, ROCm `rocm6.2.4` → `rocm7.1`; `xpu` and `cpu` are unchanged. Dependabot's series cap moves to `torch >=2.14` / `torchvision >=0.29`. Validated on CPU only: both images build, `pip check` output matches the 2.6 image, and a 23-page PDF parses identically (254 text items) through docling; CUDA, ROCm and XPU runtimes were not exercised.
+- **V2 exports that request post-processors are now rejected** (`config/graphql/document_mutations.py::_mutate_StartCorpusExport`). `OPEN_CONTRACTS_V2` packaging never runs post-processors, so an API caller who passed `postProcessors` with the PDF redactor got `ok: true` and an archive of the unredacted documents. The mutation now returns `ok: false` with an explanation and creates no export. The export dialog does not offer V2 and is unaffected.
+- A fork of a corpus had no ethical wall, so a colleague could fork a walled corpus and
+  share the copy with someone who is screened from it. The fork, and the copies of
+  documents, conversations and labels that have a wall of their own, are now behind the
+  same walls as the source. A legal hold stays with the original
+  (`CorpusService.create_fork`, `tasks/fork_tasks.py::fork_corpus`,
+  `ethical_walls.py::copy_walls`). Forks that already exist are not changed.
+- Forking a corpus, or importing an archive as a new one, left a second copy of each
+  document in the library of whoever did it, outside of any corpus. It is gone when the
+  corpus is ready.
+- A fork took every document in the new corpus for its own. Somebody who filed one of
+  theirs there before the fork was ready, with the title or the content of a document of
+  the source, lost its files, also in their library. A fork now touches only the documents
+  that it made (`tasks/fork_tasks.py::fork_corpus`).
+- A thread about a document without a file hash lost the link to it in exports and forks,
+  so the copy was open to everyone who reads the corpus. Archives now name such documents
+  by their file (`utils/export_v2.py::document_ref`). An import skips a conversation whose
+  document is not in the archive. One from an older archive that does not name its document
+  becomes a private one of whoever imports it.
+- Of two documents with the same content, the one that was imported last got the threads
+  and the metadata of both, also if the other one is behind a wall. If they shared their
+  file, as two copies of one document do, the archive or fork had only one of them. Every
+  document now has a file name of its own in the archive, and is named by it if its hash is
+  not unique (`utils/export_v2.py::document_refs`). In an older archive that has several
+  documents with the same hash, a thread about one of them becomes a private one of whoever
+  imports it, and a metadata value is left out.
+- An import that parses the documents again, which is the default for an upload, lost the
+  link between a PDF and its threads, its metadata and its place in the folders, because the
+  bytes of a PDF change in the export. It now goes by the hash in the archive
+  (`tasks/import_tasks_v2.py::_import_corpus`).
+- An archive that is imported as a new corpus keeps all its documents, also if two have the
+  same `canonical_key`. Only an import into a corpus in use takes the second for a new
+  version (`tasks/import_tasks_v2.py::_canonical_identity_target_path`).
+- Deleting a corpus lifted the ethical wall around it: its documents stay as standalone
+  documents, and whoever was screened from the matter could open them again with an older
+  grant. The walls are now put around the documents, trash and earlier versions included,
+  and around the extracts, analyses, conversations, notes and label sets that outlive the
+  corpus (`shared/services/authorization/ethical_walls.py::hand_down`, called from
+  `corpuses/signals.py` before any deletion). A wall that is limited to permissions keeps
+  its effect as well. The same goes for a deleted document and the conversations and runs
+  that were about it alone.
+- A new version of a document was not behind the wall around that document. It now is
+  (`documents/versioning.py::add_version`).
+- The memory document of a corpus is behind the wall of the corpus. Its owner could still
+  read it as a document.
+- A wall around a conversation now also hides its messages from their authors, and stops
+  whoever started it from moderating it.
+- Widen the log-redaction invariant from #2446. The scanner moves to
+  `opencontractserver/shared/log_redaction_audit.py`, run by
+  `opencontractserver/tests/architecture/test_log_redaction.py` (replaces
+  `tests/test_pipeline_log_redaction.py`; `SimpleTestCase`, so pytest and
+  `manage.py test` both collect it). It covers every module under
+  `opencontractserver/` and `config/` instead of `pipeline/` only, and catches a
+  mapping logged as the message itself, `%`-style arguments, `str.format`, the
+  `%` operator with tuple or dict operands, `+` concatenation, keyword arguments
+  (`msg=`, `extra=`), dict/tuple literals including `{**kwargs}`, attribute and
+  method expressions (`self._settings`, `self.get_component_settings()`) and the
+  transparent wrappers `str`/`repr`/`format`/`dict(**…)`/`vars`/`asdict`/
+  `pformat`/`json.dumps`, for names ending in `settings` as well as `kwargs`.
+  The text pre-filter is case-insensitive so module-level constants are scanned,
+  `redact_sensitive_kwargs` is recognised through `import … as` aliases, and a
+  log call that formats an already-safe helper result may carry a trailing
+  `# log-redaction: safe` marker. The wider scan found no raw formatting outside
+  `pipeline/`.
+- Close the credential leak the wider scan surfaced. `AgentConfig.api_key`
+  (`opencontractserver/llms/agents/core_agents.py`) is populated from
+  `settings.OPENAI_API_KEY` by `get_default_config()` — the constructor used by
+  `UnifiedAgentFactory` and by `PydanticAIDocumentAgent.create` — and
+  `opencontractserver/llms/agents/pydantic_ai_agents.py` logged the whole config
+  at DEBUG on every document-agent creation. Under the shipped `LOGGING` (root
+  level INFO in `config/settings/base.py` and `production.py`) the record was
+  dropped before reaching a handler; an install that raised
+  `opencontractserver.llms.agents.pydantic_ai_agents` or the root logger to
+  DEBUG wrote its OpenAI key to the log stream on each creation and should scrub
+  those logs and rotate the key. The call site now logs a summary (model, user,
+  conversation, storage backend) and the field is `repr=False`.
+- `SECRET` pipeline and tool settings are dropped from their `Settings`
+  dataclass repr when the component class is defined
+  (`opencontractserver/pipeline/base/settings_schema.py::hide_secret_settings_from_repr`,
+  called from `PipelineComponentBase.__init_subclass__` and
+  `BaseTool.__init_subclass__`), so `f"{self.settings}"` cannot write a key, and
+  `opencontractserver/utils/logging.py::redact_sensitive_kwargs` accepts
+  dataclass instances so the sanctioned fix works on what the scanner flags.
+- The embedder behavioural test builds its component with explicit
+  `component_settings` instead of relying on a swallowed database-access error,
+  and the three remaining over-long log lines are split like their siblings.
+
+
 ## [3.1.1] - 2026-09-10
 
 ### Added

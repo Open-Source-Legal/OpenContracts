@@ -1,1 +1,0 @@
-- Research kickoff and worker execution share the active-account, corpus READ, and optional corpus-group checks. Queued and resumed jobs recheck the stored requester before entering the research loop (`tasks/research_tasks.py`, `research/services/research_reports.py`).

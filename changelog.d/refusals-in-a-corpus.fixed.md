@@ -1,1 +1,0 @@
-- **Every refusal inside a corpus is logged.** Deleting contents, reading them, replacing a document and extending the label set were refused without the `Access denied` line that other refusals leave (`authorization/corpuses.py`). Fields that only ask, such as `DocumentType.canRestore`, no longer write one.

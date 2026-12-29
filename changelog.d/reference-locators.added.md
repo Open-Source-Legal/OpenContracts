@@ -1,1 +1,0 @@
-- A registered authority followed by §§ or Sections and a dotted list now produces a separate reference and source span for each listed section.

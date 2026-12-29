@@ -1,1 +1,0 @@
-- **`removeRelationships` is all or nothing.** It deleted one relationship after the other and stopped at the first forbidden one, which left the batch half done and reported failure (`config/graphql/annotation_mutations.py::_mutate_RemoveRelationships`).
