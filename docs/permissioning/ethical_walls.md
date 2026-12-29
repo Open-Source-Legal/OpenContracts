@@ -318,6 +318,11 @@ attempts from theirs. `reason` is `wall` if an ethical wall or a legal hold arou
 object, or around its corpus or document, was in the way. `one_of` is there if an address
 without an owner fits that many objects: the person may have meant any of them.
 
+Many people share the account of a worker, so an entry about one also says which upload
+token it came with (`token_id`, and `token` for the start of the key) and who made that token
+(`issued_by`, `issued_by_id`). Tokens from before that was kept have no issuer. For those,
+look for the `credential_changed` entry of the token.
+
 Code that refuses a write asks one of these, which end in `log_denial`, `log_attempt` or
 `log_unseen` in `shared/services/authorization/__init__.py`:
 

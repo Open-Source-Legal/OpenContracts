@@ -48,7 +48,7 @@ from opencontractserver.constants.permissioning import (
     READ_REFUSED_ONCE_IN_SECONDS,
     WRITE_REFUSED,
 )
-from opencontractserver.shared.audit_actor import acting_id, way_in
+from opencontractserver.shared.audit_actor import acting_id, upload_token, way_in
 from opencontractserver.shared.db_utils import in_event_loop, without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
@@ -71,6 +71,7 @@ class _Sought(NamedTuple):
     rows: QuerySet
     permission: str
     via: str
+    token: Any
 
 
 class Refusals:
@@ -93,6 +94,8 @@ class Refusals:
         self.sought_to_write: list[_Sought] = []
         self.sought_to_read: list[_Sought] = []
         self.via: dict[_Refusal, str] = {}
+        # The token of a worker, which tells who of those that share its account it was.
+        self.tokens: dict[_Refusal, Any] = {}
         # How many rows the name could mean, if it was not one.
         self.one_of: dict[_Refusal, int] = {}
         self.is_stored = False
@@ -175,7 +178,16 @@ class Refusals:
         """An agent may ask for what its person has asked for as well."""
         kind = self.via.get(refusal, "").partition(" ")[0]
         user_id, model, pk, _ = refusal
-        return f"read-refused:{user_id}:{model._meta.label_lower}:{pk}:{kind}"
+        key = f"read-refused:{user_id}:{model._meta.label_lower}:{pk}:{kind}"
+        token = self.tokens.get(refusal)
+        return key if token is None else f"{key}:{token.pk}"
+
+    def came_by(self, refusal: _Refusal, via: str, token: Any) -> None:
+        """The first attempt counts, if there are several."""
+        if refusal not in self.via:
+            self.via[refusal] = via
+            if token is not None:
+                self.tokens[refusal] = token
 
     async def store_from_loop(self) -> None:
         if self._people:
@@ -207,6 +219,7 @@ class Refusals:
                     **({"via": self.via[each]} if self.via.get(each) else {}),
                     **({"reason": "wall"} if each in walled else {}),
                     **({"one_of": self.one_of[each]} if each in self.one_of else {}),
+                    **(self.tokens[each].audit_detail() if each in self.tokens else {}),
                 },
             )
             for each in refused
@@ -217,7 +230,7 @@ class Refusals:
         refused = [*self.known, *real]
         for each in self.in_any_case.difference(real):
             refused.append(nameless := each._replace(pk=None))
-            self.via.setdefault(nameless, self.via.get(each, ""))
+            self.came_by(nameless, self.via.get(each, ""), self.tokens.get(each))
         rows = {(each.user_id, each.model, each.pk) for each in refused}
         unfound = {**self.unfound, **self._meant_by(self.sought_to_write)}
         refused += [
@@ -247,13 +260,13 @@ class Refusals:
     def _meant_by(self, sought: list[_Sought]) -> dict[_Refusal, None]:
         """The rows with these names. One name can fit the rows of several owners."""
         meant: dict[_Refusal, None] = {}
-        for user_id, rows, permission, via in sought:
+        for user_id, rows, permission, via, token in sought:
             keys = without_tree_walk(rows).order_by("pk").values_list("pk", flat=True)
             pks = list(keys[:MAX_REFUSALS_AT_ONCE])
             for pk in pks:
                 refusal = _Refusal(user_id, rows.model, pk, permission)
                 meant[refusal] = None
-                self.via.setdefault(refusal, via)
+                self.came_by(refusal, via, token)
                 if len(pks) > 1:
                     self.one_of[refusal] = len(pks)
         return meant
@@ -282,7 +295,7 @@ def record(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
     refusal = _Refusal(user_id, model, pk, permission)
     with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
         notes.known[refusal] = None
-        notes.via.setdefault(refusal, way_in())
+        notes.came_by(refusal, way_in(), upload_token())
 
 
 def record_attempt(
@@ -298,7 +311,7 @@ def record_attempt(
     refusal = _Refusal(user_id, model, pk, permission)
     with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
         notes.attempts[refusal].append(among)
-        notes.via.setdefault(refusal, way_in())
+        notes.came_by(refusal, way_in(), upload_token())
         if in_any_case:
             notes.in_any_case.add(refusal)
 
@@ -322,7 +335,7 @@ def record_unseen(
             if key is None:
                 continue
             refusal = _Refusal(user_id, model, key, permission)
-            notes.via.setdefault(refusal, way_in() if via is None else via)
+            notes.came_by(refusal, way_in() if via is None else via, upload_token())
             if among is None:
                 notes.unfound[refusal] = None
             else:
@@ -398,7 +411,8 @@ def none_of(user_id: Any, rows: QuerySet, permission: str) -> None:
 
     ``rows`` are all that the name can mean, whoever may read them.
     """
-    write, sought = _write.get(), _Sought(user_id, rows, permission, way_in())
+    write = _write.get()
+    sought = _Sought(user_id, rows, permission, way_in(), upload_token())
     if write is not None:
         write.sought.append(sought)
     else:
@@ -409,7 +423,7 @@ def _record_unread(refusal: _Refusal, via: str) -> None:
     if _is_asking(refusal.user_id):
         with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_READS) as notes:
             notes.unread[refusal] = None
-            notes.via.setdefault(refusal, via)
+            notes.came_by(refusal, via, upload_token())
 
 
 def _record_sought(sought: _Sought) -> None:
