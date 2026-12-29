@@ -38,7 +38,7 @@ class MailSettingsTests(SimpleTestCase):
         return subprocess.run(
             [sys.executable, "-c", program],
             cwd=ROOT_DIR,
-            env={**inherited, **variables},
+            env={**inherited, "DJANGO_READ_DOT_ENV_FILE": "False", **variables},
             capture_output=True,
             text=True,
             timeout=60,
@@ -96,7 +96,11 @@ class MailSettingsTests(SimpleTestCase):
         self.assertEqual(self.settings_of(DJANGO_ADMINS=" ")["ADMINS"], [])
 
     def test_a_mistake_is_reported_at_the_start(self):
-        for value in ("ops", "ops@example.com, Dev Team"):
+        for value in (
+            "ops",
+            "ops@example.com, Dev Team",
+            "ops@example.com, bad@@example.com",
+        ):
             with self.subTest(value):
                 done = self.load(DJANGO_ADMINS=value)
                 self.assertNotEqual(done.returncode, 0)

@@ -19,7 +19,12 @@ from opencontractserver.constants.permissioning import (
     WRITE_REFUSED,
 )
 from opencontractserver.conversations.models import ChatMessage, Conversation
-from opencontractserver.corpuses.models import Artifact, Corpus, CorpusFolder
+from opencontractserver.corpuses.models import (
+    Artifact,
+    Corpus,
+    CorpusAction,
+    CorpusFolder,
+)
 from opencontractserver.document_imports.services import import_document_for_user
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.extracts.models import Extract, Fieldset
@@ -511,6 +516,25 @@ class ReadThroughACorpusTests(test_refused_writes.RefusalCase):
                 with self.subTest(query.split("{")[1].split("(")[0].strip()):
                     self.assertEqual(self.refused(query, **variables), [entry])
 
+    def test_an_editor_of_the_corpus_starts_an_action_they_only_see(self):
+        set_permissions_for_obj_to_user(self.reader, self.corpus, [P.CRUD])
+        action = CorpusAction.objects.create(
+            name="A",
+            corpus=self.corpus,
+            fieldset=Fieldset.objects.create(name="S", creator=self.owner),
+            trigger="add_document",
+            creator=self.owner,
+        )
+        recorded = self.refused(
+            """mutation ($id: ID!) {
+                startCorpusActionBatchRun(corpusActionId: $id) { ok }
+            }""",
+            id=to_global_id("CorpusActionType", action.pk),
+        )
+        self.assertEqual(
+            recorded, [("update_corpusaction", "corpusaction", str(action.pk))]
+        )
+
     def test_who_may_change_the_corpus_and_restores_a_version(self):
         set_permissions_for_obj_to_user(self.reader, self.corpus, [P.READ, P.UPDATE])
         query = """mutation ($corpus: String!, $document: String!) {
@@ -541,6 +565,10 @@ class ReadThroughACorpusTests(test_refused_writes.RefusalCase):
             fieldset=Fieldset.objects.create(name="S", creator=self.reader),
             creator=self.reader,
         )
+        extract.documents.add(self.document)
+        empty = Extract.objects.create(
+            name="E", corpus=self.corpus, fieldset=extract.fieldset, creator=self.reader
+        )
         ids = [to_global_id("DocumentType", self.document.pk)]
         entry = ("create_document", "document", str(self.document.pk))
         for query, variables, expected in (
@@ -556,6 +584,11 @@ class ReadThroughACorpusTests(test_refused_writes.RefusalCase):
                 [("update_document", "document", str(self.document.pk))],
             ),
             # It is not there to be removed, whoever asks.
+            (
+                REMOVE_FROM_EXTRACT,
+                {"extract": to_global_id("ExtractType", empty.pk)},
+                [],
+            ),
             (REMOVE, {"corpus": to_global_id("CorpusType", self.own.pk)}, []),
         ):
             with self.subTest(query.split("{")[1].split("(")[0].strip()):

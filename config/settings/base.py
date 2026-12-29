@@ -739,7 +739,9 @@ ADMIN_URL = "admin/"
 # https://docs.djangoproject.com/en/dev/ref/settings/#admins
 # Who gets mail about errors: "Name <address>" or an address, separated by commas.
 _ADMINS = env.str("DJANGO_ADMINS", default="JSv4 <support@opensource.legal>")
-ADMINS = [each for each in getaddresses([_ADMINS.strip(", ")]) if any(each)]
+_ADMINS = _ADMINS.strip(", ")
+# One mistake makes ``getaddresses`` give up on all of them, with an empty address.
+ADMINS = getaddresses([_ADMINS]) if _ADMINS else []
 if any("@" not in address for _, address in ADMINS):
     raise ValueError(f"DJANGO_ADMINS is not a list of mail addresses: {_ADMINS}")
 # https://docs.djangoproject.com/en/dev/ref/settings/#managers

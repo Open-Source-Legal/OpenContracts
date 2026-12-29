@@ -96,10 +96,11 @@ class MutationRateLimitTests(TestCase):
         person = User.objects.create_user(username="person", password="x")
         other = User.objects.create_user(username="other", password="x")
         delete = "mutation { deleteMultipleDocuments(documentIdsToDelete: []) { ok } }"
-        create = """mutation ($id: ID!) {
-            createNote(documentId: $id, title: "N", content: "x") { ok }
+        # With the same limit, so that a count they shared would be spent as well.
+        create = """mutation ($id: String!) {
+            linkDocumentsToCorpus(corpusId: $id, documentIds: []) { ok }
         }"""
-        document = {"id": to_global_id("DocumentType", 1)}
+        corpus = {"id": to_global_id("CorpusType", 1)}
         allowed, _ = parse_rate(get_tier_adjusted_rate(person, RateLimits.WRITE_MEDIUM))
         with patch("config.ratelimit.engine.time") as clock:
             clock.time.return_value = 1_000_000
@@ -108,7 +109,7 @@ class MutationRateLimitTests(TestCase):
             refused = self.run_as(person, delete, {})
             self.assertIn("Limit exceeded", refused["errors"][0]["message"])
             # Neither another mutation nor another person pays for it.
-            self.assertNotIn("errors", self.run_as(person, create, document))
+            self.assertNotIn("errors", self.run_as(person, create, corpus))
             self.assertNotIn("errors", self.run_as(other, delete, {}))
             clock.time.return_value += 60
             self.assertNotIn("errors", self.run_as(person, delete, {}))

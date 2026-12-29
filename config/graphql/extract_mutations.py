@@ -1310,6 +1310,8 @@ def _log_left_out(user, extract, document_ids, action):
     """An extract takes READ on the document itself, also from readers of its corpus."""
     log_unseen(user, Document, document_ids)
     covered = covered_documents(user, extract.corpus_id)
+    if action == PermissionTypes.UPDATE:  # What is not in it cannot be taken out.
+        covered = covered.filter(pk__in=extract.documents.values("pk"))
     log_unseen(user, Document, document_ids, action, among=covered)
 
 
