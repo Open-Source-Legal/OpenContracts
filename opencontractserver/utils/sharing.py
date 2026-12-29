@@ -11,6 +11,7 @@ from opencontractserver.analyzer.services import AnalysisLifecycleService
 from opencontractserver.annotations.models import Annotation, AnnotationLabel
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
+from opencontractserver.shared.access_events import record_publication
 
 logger = logging.getLogger(__name__)
 
@@ -61,9 +62,12 @@ def make_analysis_public(
         # Lock the analysis as this can take a long time depending on the number of
         # documents and annotations to change permissions for.
         with transaction.atomic():
+            opened = not analysis.is_public
             analysis.is_public = True
             analysis.backend_lock = True
             analysis.save()
+            if opened:
+                record_publication(analysis)
 
         # Bulk update the analyzers labels
         labels = AnnotationLabel.objects.filter(analyzer=analysis.analyzer)

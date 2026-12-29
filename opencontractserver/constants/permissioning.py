@@ -13,7 +13,24 @@ REFERENCE_NOT_FOUND = "Resource not found or access denied."
 MAX_WALLED_IDS = 1000
 
 WRITE_REFUSED = "write_refused"
-"""``walls.AuditEvent.action`` of a refused write. The library has no action for it."""
+MADE_PUBLIC = "made_public"
+MADE_PRIVATE = "made_private"
+GROUP_JOINED = "group_joined"
+GROUP_LEFT = "group_left"
+ACCOUNT_CHANGED = "account_changed"
+AUDIT_ACTIONS = {
+    WRITE_REFUSED: "Write refused",
+    MADE_PUBLIC: "Made public",
+    MADE_PRIVATE: "Made private",
+    GROUP_JOINED: "Person joined group",
+    GROUP_LEFT: "Person left group",
+    ACCOUNT_CHANGED: "Role or state of account changed",
+}
+"""``walls.AuditEvent.action`` of what this application adds, and how to show it. The
+library has no action for any of these."""
+
+ACCOUNT_FLAGS = ("is_superuser", "is_staff", "is_active")
+"""What an account may do as a whole. A change of these is in the audit trail."""
 
 MAX_REFUSALS_AT_ONCE = 100
 """How many different refused writes one request can leave in the audit trail."""

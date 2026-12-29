@@ -4,11 +4,20 @@ from typing import Any
 from django.apps import apps
 from django.contrib.auth.models import Group, Permission
 from django.db import DatabaseError, IntegrityError, transaction
-from django.db.models.signals import m2m_changed, post_delete, post_save
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
 from django.db.utils import OperationalError, ProgrammingError
 from django.dispatch import receiver
 
 from config.telemetry import record_event
+from opencontractserver.constants.permissioning import (
+    ACCOUNT_FLAGS,
+    GROUP_JOINED,
+    GROUP_LEFT,
+)
+from opencontractserver.shared.access_events import (
+    record_account_change,
+    record_membership,
+)
 from opencontractserver.shared.grant_cache import invalidate_actor_grants
 
 from .models import User
@@ -32,6 +41,45 @@ def permission_membership_changed(
     else:
         user_ids = (instance.pk,)
     invalidate_actor_grants(user_ids, using=using)
+
+
+@receiver(m2m_changed, sender=User.groups.through)
+def record_group_membership(instance, action, reverse, pk_set, **kwargs):
+    """Whoever joins a group gets what was granted to it. That goes in the audit trail."""
+    if action == "pre_clear":  # Nothing says afterwards who they were.
+        cleared = instance.user_set if reverse else instance.groups
+        pk_set = set(cleared.values_list("pk", flat=True))
+    change = {
+        "post_add": GROUP_JOINED,
+        "post_remove": GROUP_LEFT,
+        "pre_clear": GROUP_LEFT,
+    }.get(action)
+    if change is None or not pk_set:
+        return
+    people, groups = (pk_set, {instance.pk}) if reverse else ({instance.pk}, pk_set)
+    record_membership(change, people, groups)
+
+
+@receiver(pre_save, sender=User)
+def remember_account_flags(instance, raw, using, update_fields=None, **kwargs):
+    """What the database holds, for ``record_account_flags``."""
+    saved = [f for f in ACCOUNT_FLAGS if update_fields is None or f in update_fields]
+    before = None
+    if saved and instance.pk is not None and not raw:
+        rows = User._base_manager.using(using).filter(pk=instance.pk)
+        before = rows.values(*saved).first()
+    if before is None and not raw:  # A new account. It is active, and no more.
+        new = User()
+        before = {flag: getattr(new, flag) for flag in saved}
+    instance._flags_before = before or {}
+
+
+@receiver(post_save, sender=User)
+def record_account_flags(instance, **kwargs):
+    before = instance.__dict__.pop("_flags_before", {})
+    now = {flag: getattr(instance, flag) for flag in before}
+    if changed := {flag: held for flag, held in now.items() if held != before[flag]}:
+        record_account_change(instance, changed)
 
 
 @receiver(post_delete, sender=Group)

@@ -10,7 +10,7 @@ from walls.admin import GuardedModelAdmin as WallsGuardedModelAdmin
 from walls.forms import BaseObjectPermissionsForm
 from walls.models import AuditEvent
 
-from opencontractserver.constants.permissioning import WRITE_REFUSED
+from opencontractserver.constants.permissioning import AUDIT_ACTIONS
 from opencontractserver.shared.grant_cache import permission_grant_change
 
 
@@ -52,14 +52,14 @@ class _AuditActionFilter(admin.SimpleListFilter):
     parameter_name = "action"
 
     def lookups(self, request, model_admin):
-        return [*AuditEvent.Action.choices, (WRITE_REFUSED, "Write refused")]
+        return [*AuditEvent.Action.choices, *AUDIT_ACTIONS.items()]
 
     def queryset(self, request, queryset):
         return queryset.filter(action=self.value()) if self.value() else queryset
 
 
 class AuditEventAdmin(WallsAuditEventAdmin):
-    """The audit trail, with the refused writes that this application adds to it."""
+    """The audit trail, with what this application adds to it (``AUDIT_ACTIONS``)."""
 
     def get_list_filter(self, request):
         return [_AuditActionFilter, "content_type"]

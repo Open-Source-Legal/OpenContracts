@@ -44,10 +44,28 @@ Once you have an S3 bucket configured, set the following environment variables i
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `AWS_S3_CUSTOM_DOMAIN` | None | Custom domain for S3 (e.g., CloudFront) |
+| `AWS_S3_CUSTOM_DOMAIN` | None | Custom domain for S3 (e.g., CloudFront). **Links are then not signed**, see [below](#how-long-a-link-to-a-file-works) |
+| `AWS_QUERYSTRING_EXPIRE` | `3600` | How long a signed link works, in seconds |
 | `AWS_S3_CONNECTION_POOL_SIZE` | `10` | Connection pool size for better performance |
 | `S3_PREFIX` | `documents` | Prefix path for documents in the bucket |
 | `S3_DOCUMENT_PATH` | `open_contracts` | Path for document storage |
+
+### How long a link to a file works
+
+Whoever may read a document gets a link to its file, and the storage serves the file to
+whoever has the link. OpenContracts is not asked again. So a link that somebody saved goes
+on working after they lose access, or after an ethical wall goes up, until it expires:
+
+| Storage | A link works for |
+|---|---|
+| S3 | `AWS_QUERYSTRING_EXPIRE`, one hour by default |
+| S3 with `AWS_S3_CUSTOM_DOMAIN` | **ever, and for anyone.** The link carries no signature |
+| GCP | `GS_EXPIRATION_SECONDS`, 24 hours by default |
+| GCP with `GS_QUERYSTRING_AUTH=false` | **ever, and for anyone** |
+
+File names are kept in the path of a link, so without a signature they can be guessed. If
+documents are confidential, leave `AWS_S3_CUSTOM_DOMAIN` empty, or let the CDN ask who is
+there. Shorten the time to make a loss of access take effect sooner.
 
 ## GCP Cloud Storage Backend
 
