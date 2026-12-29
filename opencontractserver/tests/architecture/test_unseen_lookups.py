@@ -1,4 +1,8 @@
-"""What somebody asks for by ID is looked up where the audit trail sees a refusal."""
+"""What somebody asks for by ID is looked up where the audit trail sees a refusal.
+
+This finds lookups that are written as one chain of calls (``unseen_lookups``). One that
+is spread over several statements gets past it.
+"""
 
 import pytest
 
