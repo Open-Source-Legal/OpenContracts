@@ -64,12 +64,16 @@ def record_group_membership(instance, action, reverse, pk_set, **kwargs):
 
 @receiver(pre_save, sender=User)
 def remember_account_flags(instance, raw, using, update_fields=None, **kwargs):
-    """What the database holds, for ``record_account_flags``."""
+    """What the database holds, for ``record_account_flags``.
+
+    Locked until ``User.save`` is done. Otherwise a role that somebody else is taking away
+    would look unchanged here, and this save would bring it back without an entry.
+    """
     saved = [f for f in ACCOUNT_FLAGS if update_fields is None or f in update_fields]
     before = None
     if saved and instance.pk is not None and not raw:
-        rows = User._base_manager.using(using).filter(pk=instance.pk)
-        before = rows.values(*saved).first()
+        rows = User._base_manager.using(using).select_for_update(no_key=True)
+        before = rows.filter(pk=instance.pk).values(*saved).first()
     if before is None and not raw:  # A new account. It is active, and no more.
         new = User()
         before = {flag: getattr(new, flag) for flag in saved}

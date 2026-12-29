@@ -112,6 +112,15 @@ class PublicationTests(AccessEventCase):
             Corpus.objects.create(title="Open", creator=self.owner, is_public=True)
         self.assertFalse(Corpus.objects.filter(title="Open").exists())
 
+    def test_saving_a_new_corpus_again_leaves_its_entry(self):
+        """The row went with the transaction, but the object has kept its ID."""
+        corpus = Corpus(title="Open", creator=self.owner, is_public=True)
+        with patch(RECORD, side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            corpus.save()
+        corpus.save()
+        self.assertTrue(Corpus.objects.get(title="Open").is_public)
+        self.assertEqual(self.events("action"), [(MADE_PUBLIC,)])
+
     def test_an_analysis(self):
         analysis = Analysis.objects.create(
             analyzer=Analyzer.objects.create(
@@ -130,6 +139,31 @@ class PublicationTests(AccessEventCase):
 
 @skipUnless(connection.vendor == "postgresql", "SQLite has no row locks")
 class RaceTests(TransactionTestCase):
+    def test_a_role_that_an_older_copy_brings_back_leaves_an_entry(self):
+        User.objects.create_superuser("race-admin", password="x")
+        current, older = (User.objects.get(username="race-admin") for _ in range(2))
+        AuditEvent.objects.all().delete()
+
+        def save():
+            try:
+                older.save()
+            finally:
+                connection.close()
+
+        with ThreadPoolExecutor(1) as pool:
+            with transaction.atomic():
+                current.is_superuser = False
+                current.save()
+                second = pool.submit(save)
+                wait_for_a_blocked_query()
+            second.result(timeout=10)
+        self.assertTrue(User.objects.get(pk=current.pk).is_superuser)
+        changes = AuditEvent.objects.filter(action=ACCOUNT_CHANGED).order_by("pk")
+        self.assertEqual(
+            list(changes.values_list("detail", flat=True)),
+            [{"is_superuser": False}, {"is_superuser": True}],
+        )
+
     def test_two_tasks_that_publish_one_analysis_leave_one_entry(self):
         owner = User.objects.create_user("race-owner")
         analysis = Analysis.objects.create(

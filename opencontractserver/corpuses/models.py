@@ -604,7 +604,8 @@ class Corpus(InstanceUserCanMixin, TreeNode):
                 .values_list("is_public", flat=True)
                 .first()
             )
-            changed = previous is not None and previous != self.is_public
+            # There is no row yet if the ID was given, or if the first save was undone.
+            changed = self.is_public != bool(previous)
             doc_ids: list[int] = []
             if changed and self.is_public:
                 doc_ids = check_publication(self, lock=True)

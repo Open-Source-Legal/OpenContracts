@@ -1683,28 +1683,29 @@ def _resolve_DatacellType_full_source_list(root, info):
             for cell in cells
         }
         # A cited passage opens in the document and corpus of its cell. Several documents
-        # can share parser output, so each cell has the set of it to itself.
-        parsed = defaultdict(list)
+        # can share parser output, so each cell has the set of it to itself. A page has
+        # one corpus, because it tells the documents apart by ID alone.
+        viewed = defaultdict(list)
         for cell in cells:
             corpus_id = cell.extract.corpus_id if cell.extract else None
             for row in sources[cell.pk]:
-                if row.structural_set is not None:
-                    row.structural_set = copy(row.structural_set)
-                    parsed[corpus_id].append((row, cell.document_id))
-        for corpus_id, found in parsed.items():
+                row.structural_set = copy(row.structural_set)
+                viewed[corpus_id].append((row, cell.document_id))
+        for corpus_id, found in viewed.items():
+            parsed = [pair for pair in found if pair[0].structural_set is not None]
             prefetch_related_objects(
-                [row for row, _ in found],
+                [row for row, _ in parsed],
                 AnnotationService.structural_document_prefetch(
                     user=info.context.user,
                     corpus_id=corpus_id,
-                    document_id={document_id for _, document_id in found},
+                    document_id={document_id for _, document_id in parsed},
                 ),
             )
-            for row, document_id in found:
+            for row, document_id in parsed:
                 loaded = row.structural_set.documents.all()
                 # What Django keeps for ``prefetch_related``, without the other copies.
                 loaded._result_cache = [doc for doc in loaded if doc.pk == document_id]
-        as_page(row for found in sources.values() for row in found)
+            as_page(row for row, _ in found)
         return sources
 
     return answer_for_page(root, info, "sources", load) or []

@@ -293,6 +293,33 @@ class CellPageTests(PageCase):
                 [{"rawText": document["title"], "document": document}],
             )
 
+    def test_a_source_opens_in_the_corpus_of_its_extract(self):
+        """Also if one list has extracts of two corpuses about the same document."""
+        other = Corpus.objects.create(title="Other", creator=self.owner)
+        second = Extract.objects.create(
+            name="Second", corpus=other, fieldset=self.schema, creator=self.owner
+        )
+        column = Column.objects.create(
+            name="Term", fieldset=self.schema, output_type="str", creator=self.owner
+        )
+        for extract in (self.extract, second):
+            Datacell.objects.create(
+                extract=extract,
+                column=column,
+                document=self.documents[0],
+                data={},
+                data_definition="str",
+                creator=self.owner,
+            ).sources.add(self.heading)
+        data, _ = self.ask("""{ datacells { edges { node {
+                extract { corpus { id } } fullSourceList { corpus { id } }
+            } } } }""")
+        edges = data["datacells"]["edges"]
+        self.assertEqual(len(edges), 2)
+        for edge in edges:
+            corpus = edge["node"]["extract"]["corpus"]
+            self.assertEqual(edge["node"]["fullSourceList"], [{"corpus": corpus}])
+
     def test_schemas_in_use(self):
         def add(count):
             for number in range(count):
