@@ -132,6 +132,7 @@ class AuthorityEffectiveDateReconciliationTests(TestCase):
         self.assertEqual(dry_summary["skipped_historical"], 1)
         self.assertEqual(dry_summary["curator_preserved"], 1)
         needs_review.refresh_from_db()
+        assert needs_review.custom_meta is not None
         self.assertNotIn("effective_date_review_status", needs_review.custom_meta)
 
         applied_summary = self.bootstrapper.reconcile_effective_date_review_states(
@@ -181,6 +182,7 @@ class AuthorityEffectiveDateReconciliationTests(TestCase):
             stdout=dry_output,
         )
         document.refresh_from_db()
+        assert document.custom_meta is not None
         self.assertNotIn("effective_date_review_status", document.custom_meta)
         self.assertIn("DRY RUN", dry_output.getvalue())
         self.assertIn("would_update=1", dry_output.getvalue())

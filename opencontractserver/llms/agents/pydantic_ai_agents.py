@@ -1868,7 +1868,8 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
         except ObjectDoesNotExist:
             raise ValueError(f"ChatMessage {llm_message_id} not found")
 
-        current_state = paused_msg.data.get("state")
+        paused_data = paused_msg.data or {}
+        current_state = paused_data.get("state")
         # Handle both enum and string values for state comparison
         awaiting_state = MessageState.AWAITING_APPROVAL
         if hasattr(awaiting_state, "value"):
@@ -1900,7 +1901,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 f"Message is not awaiting approval (state: {current_state})"
             )
 
-        pending = paused_msg.data.get("pending_tool_call") or {}
+        pending = paused_data.get("pending_tool_call") or {}
         # Schema invariant: when a message is awaiting approval the
         # pending_tool_call payload always carries a "name" string. Warn if
         # missing so malformed persistence state surfaces in logs instead of
@@ -2149,7 +2150,7 @@ class PydanticAICoreAgent(CoreAgentBase, TimelineStreamMixin):
                 paused_msg.id,
                 paused_msg.content,
                 metadata={
-                    **paused_msg.data,
+                    **paused_data,
                     "state": new_state_str,
                     "approval_decision": status_str,
                     "message_id": str(paused_msg.id),

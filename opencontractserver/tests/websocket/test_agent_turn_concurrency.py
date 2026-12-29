@@ -468,6 +468,7 @@ class AgentTurnConcurrencyTests(WebsocketFixtureBaseTestCase):
                 await socket.disconnect(timeout=5)
                 await message.arefresh_from_db()
                 self.assertEqual(message.state, MessageState.CANCELLED)
+                assert message.data is not None
                 self.assertEqual(message.data["state"], MessageState.CANCELLED)
                 self.assertIn("cancelled_at", message.data)
 

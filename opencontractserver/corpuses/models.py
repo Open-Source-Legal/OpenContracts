@@ -121,7 +121,7 @@ class TemporaryFileHandle(django.db.models.Model):
 
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
         """Delete the stored file as well: nothing else refers to it."""
-        storage, name = self.file.storage, self.file.name
+        storage, name = self.file.storage, self.file.name or ""
 
         def delete_file() -> None:
             try:

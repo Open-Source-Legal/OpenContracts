@@ -807,7 +807,7 @@ class AuthorityCorpusBootstrapper:
             current_name = getattr(document.txt_extract_file, "name", "")
             if (
                 not current_name
-                or document.custom_meta.get("authority_extracted_text_hash")
+                or (document.custom_meta or {}).get("authority_extracted_text_hash")
                 != extracted_hash
             ):
                 document.txt_extract_file.save(
