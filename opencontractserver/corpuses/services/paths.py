@@ -24,6 +24,7 @@ from django.db import IntegrityError, transaction
 from django.db.models.signals import post_save
 
 from opencontractserver.constants.document_processing import (
+    CAML_ARTICLE_TITLE,
     DEFAULT_DOCUMENT_PATH_PREFIX,
     MAX_PATH_CREATE_RETRIES,
     MAX_PATH_DISAMBIGUATION_SUFFIX,
@@ -644,7 +645,15 @@ class CorpusPathService(BaseService):
             ValueError: If ``base_path`` lacks a leading ``/``, or if no unique
                 path can be found within the suffix limit.
         """
-        # All stored DocumentPath.path values start with "/".  Reject
+        if base_path == CAML_ARTICLE_TITLE:
+            # The path of the article, which can come out of the trash. With another
+            # article there by now it is an ordinary document.
+            taken = active_paths(corpus.pk).filter(path=base_path)
+            if not taken.exclude(pk=exclude_pk).exists():
+                return base_path
+            base_path = f"/{base_path}"
+
+        # All other DocumentPath.path values start with "/".  Reject
         # slashless paths early with a clear message rather than letting
         # them propagate to _fetch_occupied_paths_in_directory where the
         # resulting empty-directory ValueError is harder to diagnose.

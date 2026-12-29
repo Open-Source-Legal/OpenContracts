@@ -134,24 +134,19 @@ def refresh_description_cache_for_corpus(corpus_id: int) -> None:
     ``corpuses/signals.py``, the V2 import shim, the V2 import Celery
     task, and the test corpus fixture.
     """
-    from opencontractserver.constants.document_processing import (
-        CAML_ARTICLE_TITLE,
-        MARKDOWN_MIME_TYPE,
+    from opencontractserver.corpuses.models import (
+        CAML_ARTICLE_DOCUMENT_PATH_Q,
+        Corpus,
     )
-    from opencontractserver.corpuses.models import Corpus
     from opencontractserver.documents.models import DocumentPath
 
     try:
-        # Match the signal's ``_is_readme_caml_document`` guard (title +
-        # file_type), not the path alone — a current DocumentPath named
-        # "Readme.CAML" that points at a non-markdown document is not a
-        # canonical CAML doc and must not drive the description cache.
+        # Not the path alone — a current DocumentPath named "Readme.CAML" that
+        # points at a non-markdown document is not a canonical CAML doc and must
+        # not drive the description cache.
         head_path = (
-            DocumentPath.objects.live(
-                corpus_id=corpus_id,
-                path=CAML_ARTICLE_TITLE,
-                document__file_type=MARKDOWN_MIME_TYPE,
-            )
+            DocumentPath.objects.live(corpus_id=corpus_id)
+            .filter(CAML_ARTICLE_DOCUMENT_PATH_Q)
             .select_related("document")
             .first()
         )

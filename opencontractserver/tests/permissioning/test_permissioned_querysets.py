@@ -559,9 +559,11 @@ class CorpusGetDocumentsAndCountTest(TestCase):
             is_public=False,
             file_type=MARKDOWN_MIME_TYPE,
         )
-        self.caml_doc, _, _ = self.corpus.add_document(
+        self.caml_doc, _, path = self.corpus.add_document(
             document=source_caml, user=self.owner
         )
+        path.path = "Readme.CAML"
+        path.save(update_fields=["path"])
 
     def test_get_documents_excludes_caml_by_default(self):
         """_get_active_documents() without include_caml excludes markdown files."""

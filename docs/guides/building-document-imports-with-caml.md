@@ -448,7 +448,7 @@ CAML (Corpus Article Markup Language) is a markdown superset for authoring rich,
 
 ### How CAML Integrates with OpenContracts
 
-- **Storage**: CAML source is stored as a document titled `Readme.CAML` in each corpus
+- **Storage**: CAML source is stored as the markdown document at the path `Readme.CAML` of each corpus. A document with that title anywhere else, for example in a folder, is an ordinary one
 - **In exports**: The CAML source is stored in the `md_description` field of `data.json`
 - **Rendering**: The frontend uses `@os-legal/caml` (parser) and `@os-legal/caml-react` (renderer)
 - **Editing**: A full-screen CAML editor with live preview is built into the corpus view
@@ -855,7 +855,7 @@ my-import.zip
 
 ### Step 5: Create a CAML Description for the Corpus
 
-After import, you can add a CAML article to describe the corpus. This is stored as a document titled `Readme.CAML` or set via the `md_description` field in a corpus export.
+After import, you can add a CAML article to describe the corpus. Write it in the article editor, or upload it as `Readme.CAML` to the corpus without choosing a folder. A `Readme.CAML` inside a bulk ZIP is an ordinary document. The article can also be set via the `md_description` field in a corpus export.
 
 ```caml
 ---

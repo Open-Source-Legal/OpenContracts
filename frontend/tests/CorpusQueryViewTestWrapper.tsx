@@ -4,7 +4,6 @@ import { InMemoryCache } from "@apollo/client";
 import { Provider } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import {
-  GET_CORPUS_ARTICLE,
   GET_CORPUS_CONVERSATIONS,
   GET_CORPUS_STATS,
   GET_BADGES,
@@ -12,6 +11,7 @@ import {
 import { CorpusQueryView } from "../src/views/CorpusQueryView";
 import { showQueryViewState } from "../src/graphql/cache";
 import { CorpusType } from "../src/types/graphql-api";
+import { corpusArticleMock } from "./utils/corpusArticleMock";
 
 interface Props {
   opened_corpus: CorpusType | null;
@@ -32,17 +32,7 @@ const baseStats = {
 const buildBaseMocks = (corpusId: string | undefined): MockedResponse[] => {
   if (!corpusId) return [];
   return [
-    {
-      request: {
-        query: GET_CORPUS_ARTICLE,
-        variables: { corpusId, title: "Readme.CAML" },
-      },
-      result: {
-        data: {
-          documents: { edges: [], __typename: "DocumentTypeConnection" },
-        },
-      },
-    },
+    corpusArticleMock({ id: corpusId }),
     {
       request: {
         query: GET_CORPUS_CONVERSATIONS,

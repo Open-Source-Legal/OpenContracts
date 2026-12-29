@@ -6,7 +6,6 @@
  * the full scrollytelling article experience.
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery } from "@apollo/client";
 import {
   ArrowLeft,
   FileText,
@@ -20,18 +19,11 @@ import styled from "styled-components";
 import { OS_LEGAL_COLORS } from "../../../assets/configurations/osLegalStyles";
 import { HeroImageBand, PillToggle, PillToggleLabel } from "./styles";
 
-import {
-  GET_CORPUS_ARTICLE,
-  GetCorpusArticleInput,
-  GetCorpusArticleOutput,
-} from "../../../graphql/queries";
+import { useCorpusArticle } from "../../../hooks/useCorpusArticle";
 import { CorpusType } from "../../../types/graphql-api";
 import type { CamlDocument } from "@os-legal/caml";
 import { parseCamlArticle } from "../caml/normalizeCamlSource";
-import {
-  CAML_ARTICLE_FILENAME,
-  TABLET_BREAKPOINT,
-} from "../../../assets/configurations/constants";
+import { TABLET_BREAKPOINT } from "../../../assets/configurations/constants";
 import { CamlDirectiveRenderer } from "../caml/CamlDirectiveRenderer";
 import { CamlEmbedProvider } from "../caml/CamlEmbedContext";
 import {
@@ -314,22 +306,7 @@ export const CorpusArticleView: React.FC<CorpusArticleViewProps> = ({
   const handlerContext = useMemo(() => ({ corpusId: corpus.id }), [corpus.id]);
 
   // Query for Readme.CAML document in this corpus
-  const queryVars = useMemo<GetCorpusArticleInput>(
-    () => ({
-      corpusId: corpus.id,
-      title: CAML_ARTICLE_FILENAME,
-    }),
-    [corpus.id]
-  );
-
-  const { data, loading } = useQuery<
-    GetCorpusArticleOutput,
-    GetCorpusArticleInput
-  >(GET_CORPUS_ARTICLE, {
-    variables: queryVars,
-  });
-
-  const articleDoc = data?.documents?.edges?.[0]?.node;
+  const { article: articleDoc, loading } = useCorpusArticle(corpus.id);
 
   // Fetch the CAML content from the txtExtractFile URL
   useEffect(() => {

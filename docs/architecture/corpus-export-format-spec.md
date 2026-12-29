@@ -513,10 +513,11 @@ The importer enforces these limits (configurable via Django settings):
 - **Corpus isolation**: Documents are copied into the corpus; edits within one
   corpus do not affect others.
 - **Article**: A corpus that has an article keeps it, and the import leaves out the
-  article of the archive, which `document_paths` identifies. If the paths do not tell
-  which document that is, every markdown document titled `Readme.CAML` is left out
-  (`tasks/import_tasks_v2.py::_possible_articles`). So it is for a corpus that has a
-  description but no article, because such a document would become its front page.
+  article of the archive, which `document_paths` identifies. The same goes for a corpus with
+  a description but no article. If the paths do not tell which document that is, every
+  markdown document titled `Readme.CAML` is left out
+  (`tasks/import_tasks_v2.py::_possible_articles`). Older archives can have the article at
+  `/documents/Readme.CAML`. A corpus that takes the article gets it at `Readme.CAML`.
 - **Vector embeddings are NOT exported** — they are regenerated on import
   because different deployments may use different embedding models.
 - **Timestamps**: `auto_now_add` timestamps on conversations and messages are

@@ -42,15 +42,9 @@ import {
   RequestDocumentsInputs,
   RequestDocumentsOutputs,
   GET_DOCUMENTS,
-  GET_CORPUS_ARTICLE,
-  GetCorpusArticleInput,
-  GetCorpusArticleOutput,
 } from "../../graphql/queries";
 import { CreateArticlePlaceholder } from "./CreateArticlePlaceholder";
-import {
-  CAML_ARTICLE_FILENAME,
-  MARKDOWN_MIME_TYPE,
-} from "../../assets/configurations/constants";
+import { useCorpusArticle } from "../../hooks/useCorpusArticle";
 import { DocumentType } from "../../types/graphql-api";
 import { FileUploadPackageProps } from "../widgets/modals/DocumentUploadModal";
 
@@ -84,26 +78,9 @@ export const CorpusDocumentCards = ({
   const filter_to_label_id = useReactiveVar(filterToLabelId);
   const selected_folder_id = useReactiveVar(selectedFolderId);
 
-  // Check if Readme.CAML already exists (for placeholder tile)
-  const articleQueryVars = useMemo<GetCorpusArticleInput>(
-    () => ({
-      corpusId: opened_corpus_id || "",
-      title: CAML_ARTICLE_FILENAME,
-    }),
-    [opened_corpus_id]
-  );
-
-  const { data: articleData } = useQuery<
-    GetCorpusArticleOutput,
-    GetCorpusArticleInput
-  >(GET_CORPUS_ARTICLE, {
-    variables: articleQueryVars,
-    skip: !opened_corpus_id,
-  });
-
-  const hasArticle =
-    (articleData?.documents?.edges?.length ?? 0) > 0 &&
-    !!articleData?.documents?.edges[0]?.node?.txtExtractFile;
+  // Whether there is an article already (for the placeholder tile), and which
+  // of the documents it is
+  const { article, hasArticle } = useCorpusArticle(opened_corpus_id);
 
   const navigate = useNavigate();
 
@@ -298,12 +275,10 @@ export const CorpusDocumentCards = ({
   };
 
   const onOpen = (document: DocumentType) => {
-    // CAML articles open in the article editor, not the document viewer
-    if (
-      document.title === CAML_ARTICLE_FILENAME &&
-      document.fileType === MARKDOWN_MIME_TYPE &&
-      onOpenArticleEditor
-    ) {
+    // The article opens in the article editor, not the document viewer. The
+    // editor always loads the article, so any other document of that title
+    // has to open in the viewer.
+    if (document.id === article?.id && onOpenArticleEditor) {
       onOpenArticleEditor();
       return;
     }
@@ -389,7 +364,7 @@ export const CorpusDocumentCards = ({
     );
   });
 
-  // Add "Create article" placeholder if no Readme.CAML exists and user can edit
+  // Add "Create article" placeholder if there is no article and user can edit
   if (!hasArticle && canUpdate && onOpenArticleEditor && !selected_folder_id) {
     prefixItems.push(
       <CreateArticlePlaceholder

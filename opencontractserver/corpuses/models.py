@@ -149,9 +149,12 @@ class TemporaryFileHandle(django.db.models.Model):
 # in ``config/graphql/corpus_queries.py::_corpus_count_subqueries`` answer the
 # same question for the detail and list views. Two copies of this predicate
 # would drift and make the two views disagree.
+#
+# The path tells the article apart. Its title does not: a document can have the same
+# one, for example the article of another corpus.
 CAML_ARTICLE_DOCUMENT_PATH_Q = django.db.models.Q(
     document__file_type=MARKDOWN_MIME_TYPE,
-    document__title=CAML_ARTICLE_TITLE,
+    path=CAML_ARTICLE_TITLE,
 )
 
 

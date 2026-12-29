@@ -13,11 +13,12 @@ from django.test import TestCase
 
 from opencontractserver.constants.document_processing import (
     CAML_ARTICLE_TITLE,
+    FORMER_CAML_ARTICLE_PATHS,
     MARKDOWN_MIME_TYPE,
 )
 from opencontractserver.conversations.models import Conversation
 from opencontractserver.corpuses.models import Corpus, CorpusFolder
-from opencontractserver.corpuses.services import CorpusService
+from opencontractserver.corpuses.services import CorpusDocumentService, CorpusService
 from opencontractserver.corpuses.services.description_cache import (
     refresh_description_cache_for_corpus,
 )
@@ -204,6 +205,12 @@ class OlderArchiveTests(TestCase):
         target.refresh_from_db()
         self.assertEqual(target.description, "Leases of 2026")
         self.assertEqual(target.readme_caml_document_id, article.document_id)
+
+    def article_of(self, corpus: Corpus) -> bytes | None:
+        """What the front page and the article editor show."""
+        articles = CorpusDocumentService.get_corpus_caml_articles(self.user, corpus)
+        article = articles.first()
+        return article and article.txt_extract_file.read()
 
     def readmes(self, corpus: Corpus) -> dict[str, tuple[Any, ...]]:
         """Text, folder and values of what is titled like an article, by its path."""
@@ -480,6 +487,119 @@ class OlderArchiveTests(TestCase):
         self.import_with(lambda data: self.order_articles(data, False), target)
         self.assert_only_the_article_left_out(target)
 
+    def test_the_front_page_after_the_article_is_edited(self):
+        """A version is newer than the imported document, but it is at the same path."""
+        self.write_article(self.source)
+        self.file_readme()
+        target = self.make_target()
+        self.import_with(lambda data: None, target)
+        self.assertEqual(self.article_of(target), b"# Target")
+        self.write_article(target, "# Target, edited")
+        self.assertEqual(self.article_of(target), b"# Target, edited")
+        self.assertIn(README_PATH, self.readmes(target))
+
+    def test_an_archive_with_the_article_where_the_editor_used_to_save_it(self):
+        """It was the front page of the archived corpus, so it is that of the new one."""
+        self.write_article(self.source)
+        self.file_readme()
+        for former in FORMER_CAML_ARTICLE_PATHS:
+            with self.subTest(former=former):
+
+                def move(data, former=former):
+                    for path in data["document_paths"]:
+                        if path["path"] == CAML_ARTICLE_TITLE:
+                            path["path"] = former
+
+                corpus = self.import_with(move)
+                self.assertEqual(self.article_of(corpus), b"# About")
+                self.assertEqual(
+                    set(self.readmes(corpus)), {CAML_ARTICLE_TITLE, README_PATH}
+                )
+                corpus.refresh_from_db()
+                self.assertEqual(corpus.description, "About")
+
+    def test_an_article_where_the_editor_used_to_save_it_with_the_hash_of_a_document(
+        self,
+    ):
+        """Its reference is unclear, but no other document can be the article."""
+        self.write_article(self.source)
+
+        def move(data):
+            for path in data["document_paths"]:
+                if path["path"] == CAML_ARTICLE_TITLE:
+                    path["path"] = FORMER_CAML_ARTICLE_PATHS[0]
+            self.give_hash(data, "Lease", CAML_ARTICLE_TITLE)
+
+        corpus = self.import_with(move)
+        self.assert_unclear(corpus, "Lease")
+        self.assertEqual(self.article_of(corpus), b"# About")
+
+    def test_two_documents_where_the_article_used_to_be(self):
+        """The front page was the one that was added first, whatever their order."""
+        self.write_article(self.source)
+        self.file_readme()
+        for first, expected in (
+            (CAML_ARTICLE_TITLE, b"# About"),
+            (README_PATH, b"# Other matter"),
+        ):
+            with self.subTest(first=first):
+
+                def move(data, first=first):
+                    places = dict(
+                        zip(
+                            (CAML_ARTICLE_TITLE, README_PATH), FORMER_CAML_ARTICLE_PATHS
+                        )
+                    )
+                    for path in data["document_paths"]:
+                        if path["path"] in places:
+                            year = 2025 if path["path"] == first else 2026
+                            path["created"] = f"{year}-01-01T00:00:00+00:00"
+                            path["path"] = places[path["path"]]
+                            path["folder_path"] = None
+
+                self.assertEqual(self.article_of(self.import_with(move)), expected)
+
+    def test_an_article_that_somebody_renamed(self):
+        """Its path makes it the article, so a corpus with a description leaves it out."""
+        self.write_article(self.source)
+        Document.objects.filter(
+            path_records__corpus=self.source, path_records__path=CAML_ARTICLE_TITLE
+        ).update(title="Overview")
+        described = Corpus.objects.create(
+            title="Target", description="Leases of 2026", creator=self.user
+        )
+        for target in (described, self.make_target()):
+            before = self.article_of(target)
+            self.import_with(lambda data: None, target)
+            self.assertEqual(self.article_of(target), before)
+            self.assertNotIn("Overview", self.folders(target))
+        self.assertEqual(
+            self.article_of(self.import_with(lambda data: None)), b"# About"
+        )
+
+    def test_an_article_without_a_path_becomes_that_of_a_new_corpus(self):
+        self.write_article(self.source)
+        corpus = self.import_with(lambda data: data.pop("document_paths"))
+        self.assertEqual(self.article_of(corpus), b"# About")
+        corpus.refresh_from_db()
+        self.assertEqual(corpus.description, "About")
+
+    def test_a_document_where_the_editor_used_to_save_the_article(self):
+        """A corpus with an article gets it as an ordinary document, not instead."""
+        self.write_article(self.source)
+        target = self.make_target()
+
+        def move(data):
+            for path in data["document_paths"]:
+                if path["path"] == CAML_ARTICLE_TITLE:
+                    path["path"] = FORMER_CAML_ARTICLE_PATHS[0]
+
+        self.import_with(move, target)
+        self.assert_own_article(target)
+        self.assertEqual(
+            self.readmes(target)[FORMER_CAML_ARTICLE_PATHS[0]], (b"# About", None, [])
+        )
+
     def test_an_article_and_a_document_with_its_title_that_are_parsed_again(self):
         self.write_article(self.source)
         self.file_readme()
@@ -608,15 +728,18 @@ class OlderArchiveTests(TestCase):
         self.assert_all_left_out(target, article=PRIVATE, readme=PRIVATE)
 
     def test_a_corpus_with_a_description_but_no_article(self):
-        """Any document with the title of an article would become its front page."""
+        """It keeps its description and stays without an article."""
         self.write_article(self.source)
         self.file_readme()
         target = Corpus.objects.create(
             title="Target", description="Leases of 2026", creator=self.user
         )
         self.import_with(lambda data: None, target)
-        self.assertEqual(self.readmes(target), {})
-        self.assert_unclear(target)
+        self.assertEqual(
+            self.readmes(target),
+            {README_PATH: (b"# Other matter", "Folder of the readme", ["readme"])},
+        )
+        self.assertIsNone(self.article_of(target))
         target.refresh_from_db()
         self.assertEqual(target.description, "Leases of 2026")
 

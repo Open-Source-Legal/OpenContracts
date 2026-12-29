@@ -39,6 +39,7 @@ from opencontractserver.annotations.models import (
 from opencontractserver.constants.document_processing import (
     BLOB_HASH_CHUNK_BYTES,
     CAML_ARTICLE_TITLE,
+    FORMER_CAML_ARTICLE_PATHS,
     MARKDOWN_MIME_TYPE,
 )
 from opencontractserver.corpuses.models import (
@@ -520,14 +521,14 @@ def _setup_corpus_and_labels(
     return corpus_obj, corpus_obj.label_set, label_lookup, doc_label_lookup
 
 
-def _has_article(corpus: Corpus) -> bool:
-    paths = DocumentPath.objects.live(corpus=corpus)
-    return paths.filter(CAML_ARTICLE_DOCUMENT_PATH_Q).exists()
-
-
 def _describes_itself(corpus: Corpus) -> bool:
     """Whether ``corpus`` has a description, or the article that gives it one."""
-    return bool(corpus.description) or _has_article(corpus)
+    return (
+        bool(corpus.description)
+        or DocumentPath.objects.live(corpus=corpus)
+        .filter(CAML_ARTICLE_DOCUMENT_PATH_Q)
+        .exists()
+    )
 
 
 def _describe(corpus: Corpus, description: str | None) -> None:
@@ -575,6 +576,49 @@ def _unclear_refs(
     }
 
 
+def _names_by_ref(
+    documents: Mapping[str, Mapping[str, Any]], unclear: set[str]
+) -> dict[str, str]:
+    """The name in the archive of the document that each clear reference stands for."""
+    return {
+        ref: name
+        for name, doc_data in documents.items()
+        for ref in (doc_data.get("pdf_file_hash"), name)
+        if ref and ref not in unclear
+    }
+
+
+def _restore_article_path(
+    documents: Mapping[str, Mapping[str, Any]],
+    live_paths: Sequence[dict[str, Any]],
+    unclear: set[str],
+) -> None:
+    """Put the article of an older archive at its path.
+
+    It was found by its title, and the article editor saved it like any other upload. Of
+    several, the corpus showed the one that was added first. An archive has no IDs, but
+    the times of its paths.
+    """
+    if any(path.get("path") == CAML_ARTICLE_TITLE for path in live_paths):
+        return
+    alike = _named_like_article(documents)
+    names = _names_by_ref(documents, unclear)
+    refs = {ref for ref, name in names.items() if name in alike}
+    if len(alike) == 1:  # Then an unclear reference can be to no other article.
+        (name,) = alike
+        refs |= {name, documents[name].get("pdf_file_hash") or name}
+    found = [
+        path
+        for path in live_paths
+        if path.get("path") in FORMER_CAML_ARTICLE_PATHS
+        and not path.get("folder_path")
+        and path.get("document_ref") in refs
+    ]
+    if found:
+        first = min(found, key=lambda path: path.get("created") or "")
+        first["path"] = CAML_ARTICLE_TITLE
+
+
 def _possible_articles(
     documents: Mapping[str, Mapping[str, Any]],
     live_paths: Sequence[Mapping[str, Any]],
@@ -582,25 +626,26 @@ def _possible_articles(
 ) -> set[str]:
     """The documents of an archive that can be the article of its corpus, by their names.
 
-    The path of the article tells which one it is. If it does not, because its reference
-    is unclear or because a document is without a path, all that are named like one can be.
+    The path of the article tells which one it is, whatever its title. If it does not,
+    because its reference is unclear or because a document is without a path, all that are
+    named like one can be.
     """
     alike = _named_like_article(documents)
-    names = {
-        ref: name
-        for name, doc_data in documents.items()
-        for ref in (doc_data.get("pdf_file_hash"), name)
-        if ref and ref not in unclear
-    }
+    names = _names_by_ref(documents, unclear)
     filed = [
-        (path.get("path"), names.get(path.get("document_ref"))) for path in live_paths
+        (path.get("path"), names.get(path.get("document_ref", "")))
+        for path in live_paths
     ]
     articles = {name for path, name in filed if path == CAML_ARTICLE_TITLE}
-    if articles:
-        is_certain = None not in articles
-    else:  # None of those that are somewhere else is the article.
-        is_certain = alike <= {name for _, name in filed}
-    return {name for name in alike if name in articles or not is_certain}
+    if None in articles:
+        return alike
+    if not articles:  # None of those that are somewhere else is the article.
+        return set() if alike <= {name for _, name in filed} else alike
+    return {
+        name
+        for name in articles
+        if name and documents[name].get("file_type") == MARKDOWN_MIME_TYPE
+    }
 
 
 def _import_document_with_annotations(
@@ -1255,8 +1300,8 @@ def _import_corpus(
     A new corpus takes its settings from the archive. So does ``seed_corpus_id``
     with ``adopt_settings``, for a corpus that was made to receive the archive.
     Any other corpus keeps its settings and gets the contents only. It takes the
-    metadata schema and the article if it has none. If it has an article, that of the
-    archive is left out, see :func:`_possible_articles`.
+    metadata schema if it has none, and the article if it has neither an article nor a
+    description. Otherwise that one is left out, see :func:`_possible_articles`.
 
     Transaction / rollback contract:
         This function performs many writes and uses nested
@@ -1295,8 +1340,7 @@ def _import_corpus(
         if imported is None:
             imported = Imported()
         imported.labels.update({pk: label.pk for pk, label in label_lookup.items()})
-        # The article is the front page of a corpus and the source of its
-        # description. Both go by its title, so a second article could take over.
+        # The article is the front page of a corpus and the source of its description.
         take_article = not (keep_settings and _describes_itself(corpus_obj))
 
         # Build a (text, label_type)-keyed label lookup for structural
@@ -1384,16 +1428,11 @@ def _import_corpus(
         paths = cast("dict[str, Any]", data_json).get("document_paths") or []
         live_paths = [path for path in paths if _is_live(path)]
         filed = Counter(path.get("document_ref") for path in live_paths)
-        articles = _possible_articles(
-            documents, live_paths, _unclear_refs(meant, filed, documents)
-        )
-        left_out: set[str] = set()
-        if not take_article:
-            # Any document of that title would become the front page of a corpus that
-            # has a description but no article.
-            left_out = (
-                articles if _has_article(corpus_obj) else _named_like_article(documents)
-            )
+        unclear = _unclear_refs(meant, filed, documents)
+        if take_article:
+            _restore_article_path(documents, live_paths, unclear)
+        articles = _possible_articles(documents, live_paths, unclear)
+        left_out = set() if take_article else articles
         if len(left_out) > 1:
             logger.warning(
                 "Import into corpus %s leaves out %d documents with the title %r. At "
@@ -1470,6 +1509,15 @@ def _import_corpus(
             **doc_hash_to_corpus_doc,
             **dict.fromkeys(_unclear_refs(meant, filed, documents)),
         }
+
+        if article is not None and not paths:
+            # No path tells it apart later. A corpus that takes an article can still have
+            # a file of another type there.
+            live = DocumentPath.objects.live(corpus=corpus_obj)
+            if not live.filter(path=CAML_ARTICLE_TITLE).exists():
+                filed_at = live.get(document=article)
+                filed_at.path = CAML_ARTICLE_TITLE
+                filed_at.save(update_fields=["path"])
 
         # An authority pack adds columns to the metadata schema. Before the archive's
         # is in, they would pass for a schema of the corpus. A pack can also refuse

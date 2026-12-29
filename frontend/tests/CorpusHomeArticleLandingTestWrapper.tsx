@@ -13,12 +13,10 @@ import { MemoryRouter } from "react-router-dom";
 import { Provider } from "jotai";
 
 import { CorpusHome } from "../src/components/corpuses/CorpusHome";
-import {
-  GET_CORPUS_ARTICLE,
-  GET_CORPUS_WITH_HISTORY,
-} from "../src/graphql/queries";
+import { GET_CORPUS_WITH_HISTORY } from "../src/graphql/queries";
 import { CorpusType } from "../src/types/graphql-api";
 import { corpusDetailView } from "../src/graphql/cache";
+import { corpusArticleMock } from "./utils/corpusArticleMock";
 
 const MOCK_CORPUS: CorpusType = {
   id: "Q29ycHVzVHlwZTox",
@@ -35,51 +33,12 @@ const MOCK_CORPUS: CorpusType = {
 } as CorpusType;
 
 /** Mock: article exists with a txtExtractFile URL */
-const articleExistsMock: MockedResponse = {
-  request: {
-    query: GET_CORPUS_ARTICLE,
-    variables: { corpusId: MOCK_CORPUS.id, title: "Readme.CAML" },
-  },
-  result: {
-    data: {
-      documents: {
-        edges: [
-          {
-            node: {
-              id: "doc-readme-1",
-              title: "Readme.CAML",
-              txtExtractFile: "blob:caml-content",
-              modified: "2024-03-15T10:30:00Z",
-              creator: {
-                email: "author@example.com",
-                __typename: "UserType",
-              },
-              __typename: "DocumentType",
-            },
-            __typename: "DocumentTypeEdge",
-          },
-        ],
-        __typename: "DocumentTypeConnection",
-      },
-    },
-  },
-};
+const articleExistsMock: MockedResponse = corpusArticleMock(MOCK_CORPUS, {
+  txtExtractFile: "blob:caml-content",
+});
 
 /** Mock: no article exists */
-const articleEmptyMock: MockedResponse = {
-  request: {
-    query: GET_CORPUS_ARTICLE,
-    variables: { corpusId: MOCK_CORPUS.id, title: "Readme.CAML" },
-  },
-  result: {
-    data: {
-      documents: {
-        edges: [],
-        __typename: "DocumentTypeConnection",
-      },
-    },
-  },
-};
+const articleEmptyMock: MockedResponse = corpusArticleMock(MOCK_CORPUS);
 
 /** Mock: corpus with history (minimal, needed if CorpusLandingView renders) */
 const corpusWithHistoryMock: MockedResponse = {
