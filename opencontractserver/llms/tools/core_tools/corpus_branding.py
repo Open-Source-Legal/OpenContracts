@@ -65,7 +65,7 @@ def _authorize_icon_regeneration(
     if user is None:
         raise PermissionError(f"User {user_id} not found.")
 
-    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
     if corpus is None:
         raise PermissionError(f"User {user_id} cannot access corpus {corpus_id}.")
 

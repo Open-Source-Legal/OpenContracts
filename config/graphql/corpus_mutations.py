@@ -803,7 +803,10 @@ def _mutate_UpdateCorpusMutation(payload_cls, root, info, **kwargs):
                 if corpus_pk is not None
                 else None
             )
-            if corpus is not None:
+            # Whoever may not change the corpus gets the refusal below.
+            if corpus is not None and BaseService.user_has(
+                corpus, info.context.user, PermissionTypes.UPDATE
+            ):
                 embedder_error = CorpusService.assert_embedder_change_allowed(
                     corpus, kwargs["preferred_embedder"]
                 )
@@ -1640,8 +1643,8 @@ def _mutate_UpdateCorpusAction(
 
         # Get the corpus action via service layer (IDOR-safe).
         corpus_action = BaseService.get_or_none(CorpusAction, action_pk, user)
-        if corpus_action is None or not action_access.can_manage(
-            user, corpus_action.corpus
+        if corpus_action is None or BaseService.require_permission(
+            corpus_action.corpus, user, PermissionTypes.UPDATE
         ):
             raise CorpusAction.DoesNotExist
 
@@ -1932,7 +1935,7 @@ def _mutate_RunCorpusAction(
         if (
             action is None
             or action.disabled
-            or not action_access.can_start(user, action)
+            or not action_access.start_or_refuse(user, action)
         ):
             return payload_cls(ok=False, message="Corpus action not found.")
 

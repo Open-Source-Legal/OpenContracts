@@ -689,17 +689,11 @@ def _search_embedder(user: User, corpus_id: int | None) -> str | None:
     from opencontractserver.pipeline.utils import get_default_embedder_path
 
     if corpus_id is not None:
-        corpus = (
-            BaseService.filter_visible(Corpus, user)
-            .without_tree_fields()
-            .filter(pk=corpus_id)
-            .values("preferred_embedder")
-            .first()
-        )
+        corpus = BaseService.get_or_none(Corpus, corpus_id, user)
         if corpus is None:
             return None
-        if corpus["preferred_embedder"]:
-            return corpus["preferred_embedder"]
+        if corpus.preferred_embedder:
+            return corpus.preferred_embedder
     return get_default_embedder_path()
 
 

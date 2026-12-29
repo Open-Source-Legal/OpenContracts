@@ -135,7 +135,9 @@ def create_markdown_link(
         )
         url = _document_url(entity, corpus)
     else:
-        corpus = BaseService.get_or_none(Corpus, entity.chat_with_corpus_id, user)
+        corpus = BaseService.get_or_none(
+            Corpus, entity.chat_with_corpus_id, user, attempt=False
+        )
         if corpus is None:
             raise ValueError(
                 f"Conversation {entity_id} has no associated corpus and cannot generate a discussion link. "

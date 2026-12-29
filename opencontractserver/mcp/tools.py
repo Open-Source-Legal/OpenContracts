@@ -635,15 +635,10 @@ def get_thread_messages(
     user = user or AnonymousUser()
     corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
 
-    thread = (
-        BaseService.filter_visible(Conversation, user)
-        .filter(
-            conversation_type=ConversationTypeChoices.THREAD,
-            chat_with_corpus=corpus,
-            id=thread_id,
-        )
-        .first()
+    threads = BaseService.filter_visible(Conversation, user).filter(
+        conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
     )
+    thread = BaseService.find(threads, thread_id, user)
 
     if not thread:
         raise ObjectDoesNotExist(f"Thread {thread_id} not found")
@@ -712,11 +707,12 @@ def create_thread_message(
         raise PermissionDenied("Authentication required for write tools")
 
     corpus = CorpusService.get_by_slug(user, corpus_slug, creator_slug)
-    thread = BaseService.filter_visible(Conversation, user).get(
-        id=thread_id,
-        conversation_type=ConversationTypeChoices.THREAD,
-        chat_with_corpus=corpus,
+    threads = BaseService.filter_visible(Conversation, user).filter(
+        conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
     )
+    thread = BaseService.find(threads, thread_id, user)
+    if thread is None:
+        raise Conversation.DoesNotExist("Conversation matching query does not exist.")
     saved, error = ConversationService.post_message(
         user, content, conversation_id=thread.pk, parent_id=parent_message_id
     )

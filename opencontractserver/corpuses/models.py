@@ -645,7 +645,7 @@ class Corpus(InstanceUserCanMixin, TreeNode):
         told = {
             document_id
             for creator in get_user_model().objects.filter(pk__in=uploads)
-            if BaseService.is_readable(Corpus, self.pk, creator)
+            if BaseService.is_readable(Corpus, self.pk, creator, attempt=False)
             for document_id in BaseService.filter_visible(Document, creator)
             .filter(pk__in=uploads[creator.pk])
             .values_list("pk", flat=True)

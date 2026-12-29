@@ -147,6 +147,7 @@ def get_annotation_resource(
     annotations are filtered through AnnotationService's effective
     permission checks.
     """
+    from opencontractserver.annotations.models import Annotation
     from opencontractserver.annotations.services import AnnotationService
     from opencontractserver.corpuses.services import (
         CorpusDocumentService,
@@ -169,7 +170,9 @@ def get_annotation_resource(
         document_id=document.id, user=user, corpus_id=corpus.id
     )
 
-    annotation = annotations.get(id=annotation_id)
+    annotation = BaseService.find(annotations, annotation_id, user)
+    if annotation is None:
+        raise Annotation.DoesNotExist("Annotation matching query does not exist.")
 
     # Format label data
     label_data = None
@@ -217,15 +220,10 @@ def get_thread_resource(
     user = user or AnonymousUser()
     corpus = CorpusService.get_by_address(user, corpus_address)
 
-    thread = (
-        BaseService.filter_visible(Conversation, user)
-        .filter(
-            conversation_type=ConversationTypeChoices.THREAD,
-            chat_with_corpus=corpus,
-            id=thread_id,
-        )
-        .first()
+    threads = BaseService.filter_visible(Conversation, user).filter(
+        conversation_type=ConversationTypeChoices.THREAD, chat_with_corpus=corpus
     )
+    thread = BaseService.find(threads, thread_id, user)
 
     if not thread:
         raise Conversation.DoesNotExist(

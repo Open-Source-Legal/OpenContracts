@@ -24,13 +24,14 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Case, When
+from django.db.models import Case, Q, When
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
 from opencontractserver.constants.corpus_forking import FORK_TITLE_PREFIX
 from opencontractserver.constants.discovery import MAX_AMBIGUOUS_CORPUSES_LISTED
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
+from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.ethical_walls import (
     copy_walls,
     walled,
@@ -105,9 +106,10 @@ class CorpusService(BaseService):
 
         user_id = getattr(user, "pk", None)
         own = Case(When(creator_id=user_id, then=0), default=1)
-        matches = cls.filter_visible(Corpus, user).filter(slug=slug)
+        meant = Q(slug=slug)
         if creator_slug:
-            matches = matches.filter(creator__slug=creator_slug)
+            meant &= Q(creator__slug=creator_slug)
+        matches = cls.filter_visible(Corpus, user).filter(meant)
         # One more than an error lists, to tell whether there are others.
         found = list(
             matches.select_related("creator", "label_set").order_by(
@@ -115,6 +117,7 @@ class CorpusService(BaseService):
             )[: MAX_AMBIGUOUS_CORPUSES_LISTED + 1]
         )
         if not found:
+            cls.none_of(Corpus.objects.filter(meant), user)
             raise Corpus.DoesNotExist("Corpus matching query does not exist.")
         if len(found) > 1 and not is_creator(user, found[0]):
             listed = [
@@ -363,6 +366,7 @@ class CorpusService(BaseService):
         kept = cls.require_deletable(corpus, user)
         if not kept and memory is not None:
             if walled(user, memory, PermissionTypes.DELETE):
+                log_denial(user, memory, PermissionTypes.DELETE)
                 kept = "The shared memory of this corpus has to be kept."
         if kept:
             return ServiceResult.failure(kept)

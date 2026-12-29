@@ -70,6 +70,7 @@ from opencontractserver.documents.services import (
 )
 from opencontractserver.extracts.services import ExtractService
 from opencontractserver.shared.services import ServiceResult
+from opencontractserver.shared.services.authorization import not_found
 from opencontractserver.shared.services.authorization.corpuses import readable_paths
 from opencontractserver.shared.services.authorization.imports import (
     annotated_import_target,
@@ -1412,11 +1413,14 @@ def _mutate_StartCorpusExport(payload_cls, root, info, **kwargs):
                         pass
 
             if analysis_pk_list:
+                requested = {*analysis_pk_list}
                 analysis_pk_list = list(
                     analysis_details(info.context.user, corpus.pk)
-                    .filter(pk__in=analysis_pk_list)
+                    .filter(pk__in=requested)
                     .values_list("pk", flat=True)
                 )
+                left_out = requested.difference(analysis_pk_list)
+                not_found(info.context.user, Analysis, *left_out)
 
             # TODO(#816): refactor export path to use collect_corpus_objects
             # Collect the readable doc_ids in the corpus via DocumentPath

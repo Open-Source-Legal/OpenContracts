@@ -1,9 +1,9 @@
-"""Who is behind a change of rights.
+"""Who is behind a change of rights or a refusal, and which way they came.
 
 ``walls.AuditEvent`` names that person. Every way in says who it is: ``acting_for`` for
 an HTTP request, ``acting_as`` for sockets, MCP calls and worker uploads. The signals
 below pass them on with each Celery message, also from one task to the next. A task that
-runs on a schedule has none.
+runs on a schedule has none. ``coming_by`` says which request, tool or task it is.
 
 The person is looked up when rights change (``naming_the_actor``), and not before.
 GraphQL and REST find out late who sent a token, most requests and tasks change no
@@ -21,10 +21,13 @@ from django.contrib.auth import get_user_model
 from django.utils.functional import cached_property
 from walls import audit
 
+from opencontractserver.constants.permissioning import MAX_WAY_IN_LENGTH
+
 ACTOR_HEADER = "audit_actor_id"
 
 # Something with a ``user``, such as the request, or None.
 _source: ContextVar[Any] = ContextVar("audit_actor_source", default=None)
+_way_in: ContextVar[str] = ContextVar("audit_way_in", default="")
 
 
 class _Sender:
@@ -53,6 +56,20 @@ def acting_as(user: Any) -> Any:
 
 
 @contextmanager
+def coming_by(kind: str, name: Any) -> Iterator[None]:
+    """``with coming_by("mcp", tool):``. The innermost one counts."""
+    token = _way_in.set(f"{kind} {name}"[:MAX_WAY_IN_LENGTH])
+    try:
+        yield
+    finally:
+        _way_in.reset(token)
+
+
+def way_in() -> str:
+    return _way_in.get()
+
+
+@contextmanager
 def naming_the_actor() -> Iterator[None]:
     """Around every write of a grant. ``walls.audit.actor`` in a script comes first."""
     actor = audit.current_actor() or getattr(_source.get(), "user", None)
@@ -60,14 +77,17 @@ def naming_the_actor() -> Iterator[None]:
         yield
 
 
-@before_task_publish.connect
-def _send_actor(headers: Any = None, **kwargs: Any) -> None:
+def acting_id() -> Any:
+    """The ID of the person, without looking the person up for a task."""
     source = _source.get()
     if isinstance(source, _Sender):
-        user_id = source.user_id
-    else:
-        actor = audit.current_actor() or getattr(source, "user", None)
-        user_id = getattr(actor, "pk", None)
+        return source.user_id
+    return getattr(audit.current_actor() or getattr(source, "user", None), "pk", None)
+
+
+@before_task_publish.connect
+def _send_actor(headers: Any = None, **kwargs: Any) -> None:
+    user_id = acting_id()
     if user_id is not None and headers is not None:
         headers[ACTOR_HEADER] = user_id
 
@@ -78,3 +98,4 @@ def _receive_actor(task: Any = None, **kwargs: Any) -> None:
     if not task.request.is_eager:
         user_id = (task.request.headers or {}).get(ACTOR_HEADER)
         _source.set(None if user_id is None else _Sender(user_id))
+        _way_in.set(f"task {task.name}"[:MAX_WAY_IN_LENGTH])

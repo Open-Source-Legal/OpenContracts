@@ -6,20 +6,37 @@ from opencontractserver.shared import refusals
 from opencontractserver.shared.db_utils import without_tree_walk
 from opencontractserver.types.enums import PermissionTypes
 
-from . import MALFORMED_KEY, codename, log_attempt, log_denial
+from . import MALFORMED_KEY, log_attempt, log_denial, not_found
 from .policies import allowed, can_change
 
 
-def is_readable(manager, pk, user):
+def is_readable(manager, pk, user, *, attempt=True):
     """Whether ``lookup`` finds the row, without loading it."""
+    if pk is None:
+        return False
     rows = without_tree_walk(manager.visible_to_user(user))
     try:
-        return rows.filter(pk=pk).exists()
+        found = rows.filter(pk=pk).exists()
     except MALFORMED_KEY:
         return False
+    if attempt and not found:
+        not_found(user, manager.model, pk)
+    return found
 
 
-def lookup(manager, pk, user, permission=None):
+def find(rows, pk, user):
+    """``lookup`` among ``rows``, the ones that ``user`` can read where they ask. For a
+    row that more than its ID leads to, or that comes with others."""
+    try:
+        row = rows.filter(pk=pk).first()
+    except MALFORMED_KEY:
+        return None
+    if row is None:
+        not_found(user, rows.model, pk)
+    return row
+
+
+def lookup(manager, pk, user, permission=None, *, attempt=True):
     """Keep missing and inaccessible keys indistinguishable. Writes need their own action.
 
     The row is looked up among those that ``user`` can read, whatever it is wanted for. So
@@ -28,6 +45,10 @@ def lookup(manager, pk, user, permission=None):
 
     One row needs neither the walk over its whole tree nor the prefetches that
     save queries on a list of documents. Its relations load when they are read.
+
+    The audit trail names a row that the person asked for and cannot read. With
+    ``attempt=False`` it does not: for a row that nobody asked for, such as the corpus of
+    a thread, whose title is shown if it can be.
     """
     if pk is None:
         return None
@@ -42,9 +63,8 @@ def lookup(manager, pk, user, permission=None):
     except MALFORMED_KEY:
         return None
     if permission is None or permission == PermissionTypes.READ:
-        if found is None:
-            read = codename(model, PermissionTypes.READ)
-            refusals.not_found(getattr(user, "pk", user), model, pk, read)
+        if found is None and attempt:
+            not_found(user, model, pk)
         return found
     if found is None:
         log_attempt(user, model, pk, permission)
@@ -69,11 +89,10 @@ def lookup_all(manager, pks, user, permission):
     if found == wanted:
         return rows
     if permission == PermissionTypes.READ:
-        user_id = getattr(user, "pk", user)
-        read = codename(manager.model, permission)
         for pk in wanted - found:
+            user_id = getattr(user, "pk", user)
             refusals.write_line(user_id, permission.value, manager.model, pk)
-            refusals.not_found(user_id, manager.model, pk, read)
+            not_found(user, manager.model, pk)
         return None
     for pk in wanted - found:
         log_attempt(user, manager.model, pk, permission)

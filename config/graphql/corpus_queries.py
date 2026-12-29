@@ -663,24 +663,9 @@ def _resolve_Query_corpus_stats(root, info, corpus_id):
     corpus_pk = from_global_id(corpus_id)[1]
 
     try:
-        # A malformed / empty global id (e.g. the client sent corpusId="")
-        # decodes to a non-numeric pk. ``filter(id="")`` would raise
-        # "Field 'id' expected a number but got ''" inside this open
-        # transaction, aborting it for the rest of the request. Treat a bad
-        # id like a not-found / not-visible corpus (empty queryset) and fall
-        # through to the zeroed stats below. Note ``isdigit()`` also rejects
-        # signed values like "-1", so negative ids are treated as
-        # not-found too (no corpus ever has a negative pk).
-        if str(corpus_pk).isdigit():
-            corpuses = BaseService.filter_visible(Corpus, user).filter(
-                id=int(corpus_pk)
-            )
-        else:
-            corpuses = Corpus.objects.none()
-
-        if corpuses.count() == 1:
-            corpus = corpuses[0]
-
+        # A malformed id finds nothing, like one that is missing or hidden.
+        corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
+        if corpus is not None:
             # Get visible document IDs in this corpus (for filtering annotations)
             # Uses DocumentPath to respect folder structure and versioning
             # Note: path_records is the related_name for Document FK in DocumentPath
@@ -780,7 +765,7 @@ def _resolve_Query_corpus_document_graph(root, info, corpus_id, limit=None):
     if not str(corpus_pk).isdigit():
         return empty
 
-    corpus = BaseService.filter_visible(Corpus, user).filter(id=int(corpus_pk)).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
     if corpus is None:
         return empty
 
@@ -923,7 +908,7 @@ def _resolve_Query_corpus_intelligence_aggregates(root, info, corpus_id):
     if not str(corpus_pk).isdigit():
         return empty
 
-    corpus = BaseService.filter_visible(Corpus, user).filter(id=int(corpus_pk)).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_pk, user)
     if corpus is None:
         return empty
 

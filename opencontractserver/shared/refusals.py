@@ -1,8 +1,17 @@
-"""The audit trail of refused writes.
+"""The audit trail of refusals.
 
 A refusal is stored as a ``walls.AuditEvent``, next to the changes of rights: who tried,
-which permission it takes and on which object. ``AUDIT_REFUSED_WRITES`` switches it off.
-Visitors leave only the line in the application log, because there is nobody to name.
+which permission it takes, on which object, and in ``detail`` which way they came (``via``,
+see ``audit_actor.coming_by``) and whether an ethical wall was the ``reason``. Visitors
+leave only the line in the application log, because there is nobody to name.
+
+* **A refused write** (``AUDIT_REFUSED_WRITES``) is one that some check said no to
+  (``record``, ``record_attempt``), or that did not find what it needed (``not_found``
+  while ``writing``).
+* **A refused read** (``AUDIT_REFUSED_READS``) is a row that a person asked for by its ID
+  or address and that they cannot read. A list that leaves out what they cannot read
+  refuses nothing, and neither does a lookup that the application makes for itself, or
+  about somebody else than the person behind the request.
 
 Nothing is stored while the answer is worked out. A refusal can roll the transaction back,
 and its record would go with it. And whether somebody else's row exists must not show in
@@ -24,6 +33,8 @@ from celery.signals import task_postrun, task_prerun
 from channels.db import database_sync_to_async
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import BigIntegerField, Model, QuerySet
@@ -32,9 +43,13 @@ from walls.models import AuditEvent
 
 from opencontractserver.constants.permissioning import (
     MAX_REFUSALS_AT_ONCE,
+    READ_REFUSED,
+    READ_REFUSED_ONCE_IN_SECONDS,
     WRITE_REFUSED,
 )
+from opencontractserver.shared.audit_actor import acting_id, way_in
 from opencontractserver.shared.db_utils import in_event_loop, without_tree_walk
+from opencontractserver.types.enums import PermissionTypes
 
 logger = logging.getLogger(__name__)
 # Where ``log_denial`` has always written its line.
@@ -48,6 +63,15 @@ class _Refusal(NamedTuple):
     permission: str
 
 
+class _Sought(NamedTuple):
+    """A row that somebody named by something else than its ID, such as its address."""
+
+    user_id: Any
+    rows: QuerySet
+    permission: str
+    via: str
+
+
 class Refusals:
     """Those of one request, message or task."""
 
@@ -59,6 +83,10 @@ class Refusals:
         self.in_any_case: set[_Refusal] = set()
         # They count if there is such a row and the person cannot read it.
         self.unfound: dict[_Refusal, None] = {}
+        # The same for reads, and for those that named the row by something else than its ID.
+        self.unread: dict[_Refusal, None] = {}
+        self.sought: list[_Sought] = []
+        self.via: dict[_Refusal, str] = {}
         self.is_stored = False
 
     @contextmanager
@@ -70,15 +98,34 @@ class Refusals:
             _collected.reset(token)
 
     def store(self) -> None:
-        """Whoever was refused gets their answer, whether or not this works."""
+        """Whoever was refused gets their answer, whether or not this works. Writes come
+        first, and do not go missing with the reads."""
         if self.is_stored:
             return
         self.is_stored = True
-        if self._people:
+        if not self._people:
+            return
+        writes: list[_Refusal] = []
+        for action, refused in (
+            (WRITE_REFUSED, self._refused_writes),
+            (READ_REFUSED, self._refused_reads),
+        ):
             try:
-                self._store()
+                with transaction.atomic():
+                    people = get_user_model().objects.in_bulk(self._people)
+                    found = refused(people, writes)
+                    left = MAX_REFUSALS_AT_ONCE - len(writes)
+                    self._write(action, found[: max(left, 0)], people)
             except Exception:
                 logger.exception("Could not store what %s were refused", self._people)
+                continue
+            if len(found) > left:
+                logger.warning(
+                    "%s more refusals of %s are not in the audit trail",
+                    len(found) - max(left, 0),
+                    self._people,
+                )
+            writes = found
 
     async def store_from_loop(self) -> None:
         if self._people:
@@ -88,49 +135,74 @@ class Refusals:
     @property
     def _people(self) -> set[Any]:
         """Their IDs."""
-        return {each.user_id for each in (*self.known, *self.attempts, *self.unfound)}
+        named = (*self.known, *self.attempts, *self.unfound, *self.unread)
+        return {each.user_id for each in named} | {each.user_id for each in self.sought}
 
-    def _store(self) -> None:
-        with transaction.atomic():
-            people = get_user_model().objects.in_bulk(self._people)
-            real = _of_rows_that_exist(self.attempts)
-            refused = [*self.known, *real]
-            refused += [
-                each._replace(pk=None) for each in self.in_any_case.difference(real)
-            ]
-            rows = {(each.user_id, each.model, each.pk) for each in refused}
-            refused += [
-                each
-                for each in _unreadable(self.unfound, people)
-                if (each.user_id, each.model, each.pk) not in rows
-            ]
-            refused = list(dict.fromkeys(refused))
-            AuditEvent.objects.bulk_create(
-                AuditEvent(
-                    action=WRITE_REFUSED,
-                    actor=people.get(user_id),
-                    actor_repr=str(people.get(user_id) or user_id)[:255],
-                    content_type=get_content_type(model),
-                    object_pk="" if pk is None else str(pk),
-                    permission=permission,
-                )
-                for user_id, model, pk, permission in refused[:MAX_REFUSALS_AT_ONCE]
+    def _write(
+        self, action: str, refused: list[_Refusal], people: dict[Any, Any]
+    ) -> None:
+        if not refused:
+            return
+        walled = _behind_a_wall(refused, people)
+        AuditEvent.objects.bulk_create(
+            AuditEvent(
+                action=action,
+                actor=people.get(each.user_id),
+                actor_repr=str(people.get(each.user_id) or each.user_id)[:255],
+                content_type=get_content_type(each.model),
+                object_pk="" if each.pk is None else str(each.pk),
+                permission=each.permission,
+                detail={
+                    **({"via": self.via[each]} if self.via.get(each) else {}),
+                    **({"reason": "wall"} if each in walled else {}),
+                },
             )
-        if len(refused) > MAX_REFUSALS_AT_ONCE:
-            logger.warning(
-                "%s more refused writes of %s are not in the audit trail",
-                len(refused) - MAX_REFUSALS_AT_ONCE,
-                self._people,
-            )
+            for each in refused
+        )
+
+    def _refused_writes(
+        self, people: dict[Any, Any], _: list[_Refusal]
+    ) -> list[_Refusal]:
+        real = _of_rows_that_exist(self.attempts)
+        refused = [*self.known, *real]
+        for each in self.in_any_case.difference(real):
+            refused.append(nameless := each._replace(pk=None))
+            self.via.setdefault(nameless, self.via.get(each, ""))
+        rows = {(each.user_id, each.model, each.pk) for each in refused}
+        refused += [
+            each
+            for each in _unreadable(self.unfound, people)
+            if (each.user_id, each.model, each.pk) not in rows
+        ]
+        return list(dict.fromkeys(refused))
+
+    def _refused_reads(
+        self, people: dict[Any, Any], writes: list[_Refusal]
+    ) -> list[_Refusal]:
+        """Without what a refused write says already, and what was said a while ago."""
+        asked = dict(self.unread)
+        for user_id, rows, permission, via in self.sought:
+            pks = without_tree_walk(rows).order_by("pk").values_list("pk", flat=True)
+            for pk in pks[:MAX_REFUSALS_AT_ONCE]:
+                refusal = _Refusal(user_id, rows.model, pk, permission)
+                asked[refusal] = None
+                self.via.setdefault(refusal, via)
+        said = {(each.user_id, each.model, each.pk) for each in writes}
+        return [
+            each
+            for each in _unreadable(asked, people, in_any_corpus=True)
+            if (each.user_id, each.model, each.pk) not in said and _is_news(each)
+        ]
 
 
-_collected: ContextVar[Refusals | None] = ContextVar("refused_writes", default=None)
+_collected: ContextVar[Refusals | None] = ContextVar("refusals", default=None)
 
 
 @contextmanager
-def _notes_on(user_id: Any) -> Iterator[Refusals]:
+def _notes_on(user_id: Any, wanted: bool) -> Iterator[Refusals]:
+    """``wanted`` is the setting for this kind of refusal."""
     refusals = _collected.get()
-    if user_id is None or not settings.AUDIT_REFUSED_WRITES:
+    if user_id is None or not wanted:
         yield Refusals()  # Nobody stores these.
     elif refusals is not None and not refusals.is_stored:
         yield refusals
@@ -143,8 +215,10 @@ def _notes_on(user_id: Any) -> Iterator[Refusals]:
 
 def record(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
     """``pk`` is ``None`` for what concerns no row."""
-    with _notes_on(user_id) as notes:
-        notes.known[_Refusal(user_id, model, pk, permission)] = None
+    refusal = _Refusal(user_id, model, pk, permission)
+    with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
+        notes.known[refusal] = None
+        notes.via.setdefault(refusal, way_in())
 
 
 def record_attempt(
@@ -158,14 +232,16 @@ def record_attempt(
 ) -> None:
     """For a write that found no row with this ID among those it may change."""
     refusal = _Refusal(user_id, model, pk, permission)
-    with _notes_on(user_id) as notes:
+    with _notes_on(user_id, settings.AUDIT_REFUSED_WRITES) as notes:
         notes.attempts[refusal].append(among)
+        notes.via.setdefault(refusal, way_in())
         if in_any_case:
             notes.in_any_case.add(refusal)
 
 
 class Write:
-    """One mutation. What it did not find was refused, if it is refused itself."""
+    """One mutation or call that changes something. What it did not find was refused as
+    a part of it if it is refused itself, and as a read otherwise."""
 
     def __init__(self) -> None:
         self.is_refused = True  # Also if it ends with an exception.
@@ -183,16 +259,48 @@ def writing() -> Iterator[Write]:
         yield write
     finally:
         _write.reset(token)
-        for refusal in write.unfound if write.is_refused else ():
-            with _notes_on(refusal.user_id) as notes:
-                notes.unfound[refusal] = None
+        for refusal in write.unfound:
+            if write.is_refused:
+                with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_WRITES) as notes:
+                    notes.unfound[refusal] = None
+                    notes.via.setdefault(refusal, way_in())
+            else:
+                _record_unread(refusal)
 
 
 def not_found(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
-    """A lookup by READ found nothing. That matters only for a write."""
+    """A lookup by READ found nothing. The row may be hidden, or there is none."""
     write, pk = _write.get(), as_key(model, pk)
-    if write is not None and pk is not None:
-        write.unfound.append(_Refusal(user_id, model, pk, permission))
+    if pk is None:
+        return
+    refusal = _Refusal(user_id, model, pk, permission)
+    if write is not None:
+        write.unfound.append(refusal)
+    else:
+        _record_unread(refusal)
+
+
+def none_of(user_id: Any, rows: QuerySet, permission: str) -> None:
+    """``not_found`` for somebody who named the row in another way, such as by address.
+
+    ``rows`` are all that the name can mean, whoever may read them.
+    """
+    if _is_asking(user_id):
+        with _notes_on(user_id, settings.AUDIT_REFUSED_READS) as notes:
+            notes.sought.append(_Sought(user_id, rows, permission, way_in()))
+
+
+def _record_unread(refusal: _Refusal) -> None:
+    if _is_asking(refusal.user_id):
+        with _notes_on(refusal.user_id, settings.AUDIT_REFUSED_READS) as notes:
+            notes.unread[refusal] = None
+            notes.via.setdefault(refusal, way_in())
+
+
+def _is_asking(user_id: Any) -> bool:
+    """Whether this is the person behind the request. The application also looks things
+    up for the recipient of a notice or the owner of a job, who asked for nothing."""
+    return user_id is not None and user_id == acting_id()
 
 
 def write_line(user_id: Any, action: Any, model: type[Model], pk: Any) -> None:
@@ -239,20 +347,79 @@ def _of_rows_that_exist(
     ]
 
 
+def _by_person_and_model(
+    refusals: Iterable[_Refusal],
+) -> dict[tuple[Any, type[Model]], list[_Refusal]]:
+    grouped: defaultdict[tuple[Any, type[Model]], list[_Refusal]] = defaultdict(list)
+    for refusal in refusals:
+        grouped[refusal.user_id, refusal.model].append(refusal)
+    return grouped
+
+
 def _unreadable(
-    unfound: Iterable[_Refusal], people: dict[Any, Any]
+    unfound: Iterable[_Refusal], people: dict[Any, Any], *, in_any_corpus: bool = False
 ) -> Iterator[_Refusal]:
-    asked: defaultdict[tuple[Any, type[Model]], list[_Refusal]] = defaultdict(list)
-    for refusal in unfound:
-        asked[refusal.user_id, refusal.model].append(refusal)
-    for (user_id, model), refusals in asked.items():
+    """Those of rows that are there and that the person cannot read.
+
+    ``in_any_corpus`` leaves out a document that some corpus opens to them: whoever only
+    looked was not kept from it. A write can take READ on the document itself.
+    """
+    for (user_id, model), refusals in _by_person_and_model(unfound).items():
         rows, pks = model._default_manager, {each.pk for each in refusals}
         try:
             readable = rows.visible_to_user(people.get(user_id))  # type: ignore[attr-defined]
+            hidden = _keys(rows.all(), pks) - _keys(readable, pks)
         except (AttributeError, TypeError):
             continue  # No rule says who may read these.
-        hidden = _keys(rows.all(), pks) - _keys(readable, pks)
+        if in_any_corpus and hidden:
+            hidden -= _opened_by_a_corpus(model, hidden, people.get(user_id))
         yield from (each for each in refusals if each.pk in hidden)
+
+
+def _opened_by_a_corpus(model: type[Model], pks: set[Any], person: Any) -> set[Any]:
+    from opencontractserver.documents.models import Document
+    from opencontractserver.shared.services.authorization.corpuses import (
+        reachable_paths,
+    )
+
+    if model is not Document:
+        return set()
+    paths = reachable_paths(person or AnonymousUser()).filter(document_id__in=pks)
+    return set(paths.values_list("document_id", flat=True))
+
+
+def _behind_a_wall(refusals: list[_Refusal], people: dict[Any, Any]) -> set[_Refusal]:
+    """Those that an ethical wall around the object stands behind."""
+    from opencontractserver.shared.services.authorization.actions import VERBS
+    from opencontractserver.shared.services.authorization.ethical_walls import (
+        walled_rows,
+    )
+
+    actions = {verb: action for action, verb in VERBS.items()}
+    actions["crud"] = PermissionTypes.CRUD
+    behind = set()
+    for (user_id, model), group in _by_person_and_model(refusals).items():
+        for permission in {each.permission for each in group}:
+            alike = [
+                each
+                for each in group
+                if each.permission == permission and each.pk is not None
+            ]
+            action = actions.get(permission.partition("_")[0], PermissionTypes.READ)
+            walled = walled_rows(model, people.get(user_id), action)
+            hidden = _keys(walled, {each.pk for each in alike})
+            behind |= {each for each in alike if each.pk in hidden}
+    return behind
+
+
+def _is_news(refusal: _Refusal) -> bool:
+    """Not within ``READ_REFUSED_ONCE_IN_SECONDS`` of the last time."""
+    user_id, model, pk, _ = refusal
+    key = f"read-refused:{user_id}:{model._meta.label_lower}:{pk}"
+    try:
+        return cache.add(key, True, READ_REFUSED_ONCE_IN_SECONDS)
+    except Exception:  # Too many entries are better than none.
+        return True
 
 
 def _keys(rows: QuerySet, pks: set[Any]) -> set[Any]:

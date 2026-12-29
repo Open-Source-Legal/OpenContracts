@@ -49,7 +49,7 @@ from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.extracts.models import Column, Datacell, Extract, Fieldset
 from opencontractserver.extracts.services import ExtractService
-from opencontractserver.shared.services.authorization import one_of
+from opencontractserver.shared.services.authorization import not_found, one_of
 from opencontractserver.shared.services.authorization.sources import (
     extract_details,
 )
@@ -88,12 +88,8 @@ def _get_metadata_column_with_corpus(
     surfacing a distinct error that would aid enumeration.
     """
     pk = from_global_id(column_id)[1]
-    column = (
-        BaseService.filter_visible(Column, user)
-        .select_related("fieldset__corpus")
-        .filter(pk=pk)
-        .first()
-    )
+    columns = BaseService.filter_visible(Column, user)
+    column = BaseService.find(columns.select_related("fieldset__corpus"), pk, user)
     if column is None or column.fieldset.corpus is None:
         return None, None
     return column, column.fieldset.corpus
@@ -845,10 +841,8 @@ def _mutate_CreateExtract(
             )
 
     if fieldset_id is not None:
-        fieldset = (
-            BaseService.filter_visible(Fieldset, info.context.user)
-            .filter(pk=from_global_id(fieldset_id)[1])
-            .first()
+        fieldset = BaseService.get_or_none(
+            Fieldset, from_global_id(fieldset_id)[1], info.context.user
         )
         if fieldset is None or (fieldset.corpus_id and fieldset.corpus != corpus):
             return payload_cls(
@@ -969,12 +963,10 @@ def _mutate_CreateExtractIteration(
     except (TypeError, ValueError):
         return payload_cls(ok=False, message=source_not_found_msg)
 
-    source = (
-        extract_details(user)
-        .filter(pk=source_pk, fieldset__in=BaseService.filter_visible(Fieldset, user))
-        .select_related("fieldset", "corpus")
-        .first()
-    )
+    sources = extract_details(user).select_related("fieldset", "corpus")
+    source = BaseService.find(sources, source_pk, user)
+    if source and not BaseService.is_readable(Fieldset, source.fieldset_id, user):
+        source = None
     if source is None:
         return payload_cls(ok=False, message=source_not_found_msg)
 
@@ -1326,6 +1318,7 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
             ExtractService.filter_documents_in_scope(user, extract.corpus, requested)
         )
         extract.documents.add(*doc_objs)
+        not_found(user, Document, *{*map(int, doc_pks)} - {doc.pk for doc in doc_objs})
 
         ok = True
         skipped = len(set(doc_pks)) - len(doc_objs)
@@ -1386,6 +1379,7 @@ def _mutate_RemoveDocumentsFromExtract(
             )
         )
         extract.documents.remove(*documents)
+        not_found(user, Document, *requested.keys() - {doc.pk for doc in documents})
         return payload_cls(
             ok=True,
             message="Success",

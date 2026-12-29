@@ -12,8 +12,8 @@ from django.db import IntegrityError, transaction
 
 from opencontractserver.constants.corpus_actions import BATCH_RUN_MAX_DOCS
 from opencontractserver.shared.services.authorization.corpus_actions import (
-    can_start,
     setups_shown,
+    start_or_refuse,
 )
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.shared.services.conventions import ServiceResult
@@ -102,7 +102,7 @@ class CorpusActionService(BaseService):
         )
         from opencontractserver.tasks.agent_tasks import run_agent_corpus_action
 
-        if not can_start(user, action):
+        if not start_or_refuse(user, action):
             return ServiceResult.failure(cls._NOT_FOUND_MESSAGE)
         corpus = action.corpus
         if not action.is_agent_action:

@@ -417,10 +417,8 @@ def _mutate_AddModeratorMutation(
                 return AddModeratorMutation(ok=False, message="Corpus not found")
 
             # Same error for a private profile and a deactivated account.
-            target_user = (
-                UserService.get_visible_users(user)
-                .filter(pk=from_global_id(user_id)[1])
-                .first()
+            target_user = UserService.find(
+                UserService.get_visible_users(user), from_global_id(user_id)[1], user
             )
             if target_user is None:
                 return AddModeratorMutation(ok=False, message="User not found")

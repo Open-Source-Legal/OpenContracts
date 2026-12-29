@@ -194,7 +194,7 @@ def _assert_corpus_visible_to_user(corpus_id: int, author_id: int) -> None:
 
     from opencontractserver.corpuses.models import Corpus
 
-    if not BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).exists():
+    if not BaseService.is_readable(Corpus, corpus_id, user):
         raise ValueError(not_found)
 
 

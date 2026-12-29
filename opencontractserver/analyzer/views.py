@@ -40,7 +40,7 @@ def _create_analysis_notification(analysis: Analysis, success: bool) -> None:
         if analysis.creator:
             # The creator may have lost the corpus since the analysis started.
             corpus = BaseService.get_or_none(
-                Corpus, analysis.analyzed_corpus_id, analysis.creator
+                Corpus, analysis.analyzed_corpus_id, analysis.creator, attempt=False
             )
             notification = Notification.objects.create(
                 recipient=analysis.creator,

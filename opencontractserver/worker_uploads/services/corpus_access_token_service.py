@@ -14,6 +14,9 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from django.db import transaction
+
+from opencontractserver.shared.access_events import record_credential
 from opencontractserver.shared.services.authorization import one_of
 from opencontractserver.shared.services.authorization.roles import own_row, owned_rows
 from opencontractserver.shared.services.base import BaseService
@@ -122,13 +125,21 @@ class CorpusAccessTokenService(BaseService):
         except WorkerAccount.DoesNotExist:
             return ServiceResult.failure("Worker account not found.")
 
-        token, plaintext_key = CorpusAccessToken.create_token(
-            worker_account=account,
-            corpus=corpus,
-            expires_at=expires_at,
-            rate_limit_per_minute=rate_limit_per_minute,
-            can_push_authority_sections=can_push_authority_sections,
-        )
+        with transaction.atomic():
+            token, plaintext_key = CorpusAccessToken.create_token(
+                worker_account=account,
+                corpus=corpus,
+                expires_at=expires_at,
+                rate_limit_per_minute=rate_limit_per_minute,
+                can_push_authority_sections=can_push_authority_sections,
+            )
+            record_credential(
+                token,
+                account.user,
+                event="created",
+                corpus=corpus.pk,
+                sections=can_push_authority_sections,
+            )
         cls.log_action("Created", token, user, corpus=corpus.id)
         return ServiceResult.success((token, plaintext_key))
 
@@ -156,7 +167,10 @@ class CorpusAccessTokenService(BaseService):
         if token is None:
             return ServiceResult.failure("Not found or permission denied.")
 
-        token.is_active = False
-        token.save(update_fields=["is_active"])
+        with transaction.atomic():
+            token.is_active = False
+            token.save(update_fields=["is_active"])
+            holder = token.worker_account.user
+            record_credential(token, holder, event="revoked", corpus=token.corpus_id)
         cls.log_action("Revoked", token, user)
         return ServiceResult.success(None)

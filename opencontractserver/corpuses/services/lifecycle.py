@@ -27,6 +27,7 @@ from opencontractserver.corpuses.services.corpus_documents import (
 )
 from opencontractserver.corpuses.services.visibility import CorpusVisibilityService
 from opencontractserver.shared.services.authorization import corpuses as access
+from opencontractserver.shared.services.authorization import not_found
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 
@@ -144,10 +145,12 @@ class DocumentLifecycleService(BaseService):
         from opencontractserver.documents.models import Document, DocumentPath
 
         # Permission check
-        if not (
-            access.can_change_contents(user, document_path.corpus)
-            and cls.user_has(document_path.document, user, PermissionTypes.READ)
-        ):
+        document = document_path.document
+        allowed = access.can_change_contents(user, document_path.corpus)
+        if allowed and not cls.user_has(document, user, PermissionTypes.READ):
+            not_found(user, Document, document.pk)
+            allowed = False
+        if not allowed:
             return (
                 False,
                 "You do not have permission to restore documents in this corpus",

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from django.db.models import QuerySet
 
 from opencontractserver.shared.services.authorization import corpuses as access
-from opencontractserver.shared.services.authorization import ethical_walls
+from opencontractserver.shared.services.authorization import ethical_walls, not_found
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
 from opencontractserver.utils.permissioning import set_permissions_for_obj_to_user
@@ -261,11 +261,19 @@ class CorpusDocumentService(BaseService):
                 user lacks corpus READ, or no document matches. The same
                 exception fires for all three cases — IDOR-safe.
         """
-        return cls.get_corpus_documents(
+        from opencontractserver.documents.models import Document
+
+        documents = cls.get_corpus_documents(
             user=user,
             corpus=corpus,
             include_deleted=include_deleted,
-        ).get(slug=slug)
+        )
+        try:
+            return documents.get(slug=slug)
+        except Document.DoesNotExist:
+            filed = access.active_paths(corpus.pk).values("document_id")
+            cls.none_of(Document.objects.filter(pk__in=filed, slug=slug), user)
+            raise
 
     @classmethod
     def get_corpus_caml_articles(
@@ -440,6 +448,8 @@ class CorpusDocumentService(BaseService):
         # ``Q(creator=user) | Q(is_public=True) | Q(id__in=permitted_ids)``
         # filter. Closes the N+1 the previous per-doc shim loop introduced.
         documents = list(cls.filter_visible(Document, user).filter(pk__in=document_ids))
+        # The answer does not say which are missing or why. The audit trail does.
+        not_found(user, Document, *{*document_ids} - {doc.pk for doc in documents})
 
         added_count = 0
         added_ids = []
@@ -530,10 +540,13 @@ class CorpusDocumentService(BaseService):
             Requires corpus DELETE permission. A document behind a wall is
             skipped like one that is not in the corpus.
         """
+        from opencontractserver.documents.models import Document
+
         if not access.can_delete_contents(user, corpus):
             return 0, "Permission denied: You do not have delete access to this corpus"
 
         corpus_docs = cls.get_corpus_documents(user, corpus).filter(pk__in=document_ids)
+        not_found(user, Document, *{*document_ids} - {doc.pk for doc in corpus_docs})
 
         removed_count = 0
         errors = []

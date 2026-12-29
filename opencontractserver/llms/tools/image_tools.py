@@ -476,7 +476,7 @@ def get_annotation_images_with_permission(
     (IDOR protection — identical response shape so callers cannot
     enumerate object existence).
     """
-    if BaseService.filter_visible(Annotation, user).filter(pk=annotation_id).exists():
+    if BaseService.is_readable(Annotation, annotation_id, user):
         return get_annotation_images(annotation_id)
     return []
 

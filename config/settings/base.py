@@ -334,6 +334,8 @@ WALLS_SUPERUSER_BYPASSES_WALLS = env.bool(
 WALLS_AUDIT_GRANTS = env.bool("WALLS_AUDIT_GRANTS", default=True)
 # Record there as well which writes were refused, and to whom.
 AUDIT_REFUSED_WRITES = env.bool("AUDIT_REFUSED_WRITES", default=True)
+# And which rows somebody asked for by ID or address without being able to read them.
+AUDIT_REFUSED_READS = env.bool("AUDIT_REFUSED_READS", default=True)
 
 # PASSWORDS
 # ------------------------------------------------------------------------------

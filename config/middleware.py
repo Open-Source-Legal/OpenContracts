@@ -17,7 +17,7 @@ import secrets
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 
-from opencontractserver.shared.audit_actor import acting_for
+from opencontractserver.shared.audit_actor import acting_for, coming_by
 from opencontractserver.shared.refusals import Refusals
 from opencontractserver.shared.request_memo import answering
 
@@ -40,8 +40,8 @@ class CurrentRequestMiddleware:
     """Tells code that nobody hands the request which one is being answered.
 
     Access checks remember things for it (``request_memo``), and the audit trail names
-    its user as the author of a change of rights. Which writes were refused is stored
-    after the answer (``refusals``).
+    its user as the author of a change of rights. What was refused is stored after the
+    answer (``refusals``).
     """
 
     def __init__(self, get_response):
@@ -49,7 +49,8 @@ class CurrentRequestMiddleware:
 
     def __call__(self, request):
         refusals = Refusals()
-        with answering(request), acting_for(request), refusals.collecting():
+        way_in = coming_by("http", f"{request.method} {request.path}")
+        with answering(request), acting_for(request), way_in, refusals.collecting():
             try:
                 response = self.get_response(request)
             except BaseException:

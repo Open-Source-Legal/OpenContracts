@@ -27,9 +27,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from opencontractserver.shared.services.authorization import log_denial
+from opencontractserver.shared.services.authorization import log_denial, none_of
 from opencontractserver.shared.services.authorization.deletion import reaches_a_hold
 from opencontractserver.shared.services.authorization.lookups import (
+    find,
     is_readable,
     lookup,
     lookup_all,
@@ -53,13 +54,16 @@ class BaseService:
         pk: Any,
         user: Any,
         permission: Any = None,
+        *,
+        attempt: bool = True,
     ) -> Any | None:
         """The row, if it exists and ``user`` has ``permission`` (READ) on it.
 
         ``None`` otherwise, for a malformed ``pk`` too: a caller cannot tell a row
-        that is missing from one that is forbidden, and must not try to.
+        that is missing from one that is forbidden, and must not try to. The audit trail
+        gets the forbidden one, unless ``attempt=False`` says that nobody asked for it.
         """
-        return lookup(model.objects, pk, user, permission)
+        return lookup(model.objects, pk, user, permission, attempt=attempt)
 
     @staticmethod
     def get_all_or_none(model: Any, pks: Any, user: Any, permission: Any) -> Any | None:
@@ -68,9 +72,21 @@ class BaseService:
         return lookup_all(model.objects, pks, user, permission)
 
     @staticmethod
-    def is_readable(model: Any, pk: Any, user: Any) -> bool:
+    def is_readable(model: Any, pk: Any, user: Any, *, attempt: bool = True) -> bool:
         """Whether ``get_or_none`` finds the row, in one query and without it."""
-        return is_readable(model.objects, pk, user)
+        return is_readable(model.objects, pk, user, attempt=attempt)
+
+    @staticmethod
+    def find(rows: Any, pk: Any, user: Any) -> Any | None:
+        """``get_or_none`` among ``rows``, the ones that ``user`` can read where they ask:
+        the documents of a corpus, or a queryset that loads more along with the row."""
+        return find(rows, pk, user)
+
+    @staticmethod
+    def none_of(rows: Any, user: Any) -> None:
+        """For a lookup by address that gave ``user`` nothing. ``rows`` are all that the
+        address can mean, whoever may read them (``authorization/lookups.py``)."""
+        none_of(rows, user)
 
     @staticmethod
     def filter_visible(model: Any, user: Any, **kwargs: Any) -> Any:

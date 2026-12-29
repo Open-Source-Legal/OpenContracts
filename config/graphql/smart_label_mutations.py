@@ -218,7 +218,8 @@ def _mutate_SmartLabelSearchOrCreateMutation(
                     text=search_term, label_type=label_type
                 ).exists()
             )
-            if taken or not can_extend_labels(user, corpus):
+            # Asked first, because it leaves the record of a refusal.
+            if not can_extend_labels(user, corpus) or taken:
                 return payload_cls(
                     ok=False,
                     message="Label set not found or permission denied.",

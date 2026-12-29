@@ -69,7 +69,7 @@ class ArtifactService(BaseService):
     # ------------------------------------------------------------------
     @classmethod
     def _corpus_readable(cls, user: Any, corpus_id: int) -> bool:
-        return BaseService.filter_visible(Corpus, user).filter(id=corpus_id).exists()
+        return cls.is_readable(Corpus, corpus_id, user)
 
     # ------------------------------------------------------------------
     # Reads
@@ -82,12 +82,15 @@ class ArtifactService(BaseService):
         users; a private corpus's artifact stays hidden. Returns ``None`` (the
         resolver maps that to a null field) rather than leaking existence.
         """
-        return (
+        artifact = (
             cls.filter_visible(Artifact, user)
             .filter(slug=slug)
             .select_related("corpus", "creator")
             .first()
         )
+        if artifact is None:
+            cls.none_of(Artifact.objects.filter(slug=slug), user)
+        return artifact
 
     @classmethod
     def _editable(cls, user: Any, slug: str) -> Artifact | None:

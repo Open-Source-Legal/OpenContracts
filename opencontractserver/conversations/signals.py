@@ -3,17 +3,35 @@ Signal handlers for the conversations app.
 
 Handles automatic updates of denormalized vote counts and user reputation
 when votes are created, updated, or deleted. Keeps threads closed to creators who had
-lost the corpus or document when it is deleted.
+lost the corpus or document when it is deleted. Records who moderates a corpus in the
+audit trail.
 """
 
 from django.db.models.signals import post_delete, post_save, pre_delete
 from django.dispatch import receiver
 
 from opencontractserver.conversations.models import (
+    CorpusModerator,
     MessageVote,
     UserReputation,
     VoteType,
 )
+from opencontractserver.shared.access_events import record_moderator
+
+
+@receiver(post_save, sender=CorpusModerator)
+def record_appointment(instance, raw, **kwargs):
+    if not raw:
+        record_moderator(instance)
+
+
+@receiver(post_delete, sender=CorpusModerator)
+def record_dismissal(instance, origin, **kwargs):
+    """``origin`` is what the deletion started from. If that is the person or the corpus,
+    nobody took the appointment away, and an entry could not point at them any more."""
+    model = getattr(origin, "model", type(origin))
+    if model is CorpusModerator:
+        record_moderator(instance, removed=True)
 
 
 @receiver(pre_delete, sender="corpuses.Corpus")

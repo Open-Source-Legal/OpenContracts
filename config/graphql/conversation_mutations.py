@@ -717,13 +717,8 @@ def _mutate_SaveMessageToWorkspaceMutation(
 
         # Same IDOR-safe lookup the edit/delete mutations use: an invisible
         # message and a nonexistent one must be indistinguishable.
-        try:
-            chat_message = (
-                BaseService.filter_visible(ChatMessage, user)
-                .select_related("conversation")
-                .get(pk=message_pk)
-            )
-        except ChatMessage.DoesNotExist:
+        chat_message = BaseService.get_or_none(ChatMessage, message_pk, user)
+        if chat_message is None:
             return payload_cls(
                 ok=False,
                 message="Message not found",

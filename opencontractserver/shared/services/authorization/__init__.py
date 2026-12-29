@@ -49,6 +49,25 @@ def log_attempt(user, model, pk, action, *, among=None, in_any_case=False):
         )
 
 
+def not_found(user, model, *pks):
+    """``user`` asked for these rows by ID and could not read them, or there are none.
+
+    ``lookups`` says this itself. It is for a query that looks for several rows or asks
+    for more than READ. The audit trail finds out later which of them are hidden.
+    """
+    for pk in pks:
+        refusals.not_found(
+            getattr(user, "pk", user), model, pk, codename(model, PermissionTypes.READ)
+        )
+
+
+def none_of(rows, user):
+    """``not_found`` for a name such as an address. ``rows`` are all that it can mean,
+    whoever may read them."""
+    read = codename(rows.model, PermissionTypes.READ)
+    refusals.none_of(getattr(user, "pk", user), rows, read)
+
+
 def one_of(rows, pk, user, action, *, among=None, required=False):
     """The row with this ID among ``rows``, the ones that ``user`` may do ``action`` to.
 

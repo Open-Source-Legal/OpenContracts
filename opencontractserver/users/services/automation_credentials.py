@@ -19,6 +19,7 @@ from opencontractserver.constants.users import (
     AUTOMATION_CREDENTIAL_MAX_PAGE_SIZE,
 )
 from opencontractserver.corpuses.models import Corpus
+from opencontractserver.shared.access_events import record_credential
 from opencontractserver.shared.services.authorization import log_denial, one_of
 from opencontractserver.shared.services.authorization.roles import (
     owned_rows,
@@ -267,6 +268,16 @@ def metadata(credential):
 
 
 def audit(event, credential, *, actor=None):
+    """In the log, and in the audit trail unless it was only used."""
+    if event != "authenticated":
+        corpora = credential.corpus_ids
+        record_credential(
+            credential,
+            credential.user,
+            event=event,
+            scopes=list(credential.scopes),
+            corpora="all" if corpora is None else list(corpora),
+        )
     logger.info(
         "Automation credential %s credential_id=%s actor_id=%s principal_id=%s",
         event,

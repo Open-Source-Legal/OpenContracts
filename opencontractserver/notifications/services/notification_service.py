@@ -76,7 +76,7 @@ class NotificationService(BaseService):
         """
         from opencontractserver.notifications.models import Notification
 
-        return cls.filter_visible(Notification, user).filter(pk=notification_pk).first()
+        return cls.get_or_none(Notification, notification_pk, user)
 
     @classmethod
     def unread_count(

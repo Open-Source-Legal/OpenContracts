@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from opencontractserver.analyzer.models import Analyzer
 from opencontractserver.shared.services.authorization import log_denial
 from opencontractserver.shared.services.authorization.roles import (
     is_authority_admin,
@@ -56,6 +57,9 @@ def may_use_llm_tier(
     """
     if not requested:
         return True
-    return is_authority_admin(user) and (
+    allowed = is_authority_admin(user) and (
         run_scope is None or is_authority_admin(run_scope.installer)
     )
+    if not allowed:
+        log_denial(user, Analyzer, "use")
+    return allowed

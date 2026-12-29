@@ -35,7 +35,7 @@ from opencontractserver.shared.user_can_mixin import resolve_user_for_user_can
 from opencontractserver.types.enums import LabelType
 from opencontractserver.types.enums import PermissionTypes as P
 
-from . import MALFORMED_KEY, may
+from . import MALFORMED_KEY, log_denial, may, not_found
 from .actions import VERBS
 from .annotations import copies_outside
 from .ethical_walls import fence, walled, walled_rows
@@ -204,11 +204,13 @@ def unavailable_labels(user_val, corpus, wanted):
     if missing and can_extend_labels(user, corpus):
         missing = set()
     if known and walled(user, corpus.label_set, P.READ):
+        log_denial(user, corpus.label_set, P.UPDATE)
         return missing | set(known)
     behind_a_wall = walled_rows(AnnotationLabel, user).filter(
         pk__in=[label.pk for label in known.values()]
     )
     hidden = set(behind_a_wall.values_list("pk", flat=True))
+    not_found(user, AnnotationLabel, *hidden)
     return missing | {pair for pair, label in known.items() if label.pk in hidden}
 
 
@@ -224,9 +226,12 @@ def can_use_label(user, corpus, label_pk):
     if corpus is not None and corpus.label_set_id is not None:
         allowed |= supplied_by_label_set(user, corpus.label_set_id)
     try:
-        return AnnotationLabel.objects.filter(allowed, pk=label_pk).exists()
+        found = AnnotationLabel.objects.filter(allowed, pk=label_pk).exists()
     except MALFORMED_KEY:
         return False
+    if not found:
+        not_found(user, AnnotationLabel, label_pk)
+    return found
 
 
 def label_reaches_beyond(user, label, action):

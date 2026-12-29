@@ -248,21 +248,27 @@ Lists of more than 1,000 IDs were no faster than the subquery, hence the limit.
 ## Audit trail
 
 `walls.AuditEvent` (admin: **Walls → Audit events**, read-only) records who changed
-access, when, for which user or group, and on which object:
+access, when, for which user or group, and on which object, and what people were
+[refused](#refusals):
 
 - every change of a wall, its parties and its objects;
 - every permission that is granted or revoked. Saving the same grants again records
   nothing. A new version of a document records the grants it takes over. Grants that go
   because their object or holder is deleted are not recorded, and neither are those that
   `remove_unread_grants` or `corpuses.0064` deletes, which never counted;
-- every corpus or analysis that is made public or private (`made_public`, `made_private`);
+- every corpus, extract, analysis, schema, analyzer and corpus group that is made public or
+  private (`made_public`, `made_private`), also along with a corpus. The documents that open
+  or close with it have no entry of their own, and neither has the label set that a public
+  corpus shows;
 - everyone who joins or leaves a group (`group_joined`, `group_left`);
 - every change of `is_superuser`, `is_staff` or `is_active` of an account
-  (`account_changed`).
+  (`account_changed`);
+- who moderates a corpus, and with which powers (`moderator_set`, `moderator_removed`);
+- every key for a program: automation credentials, upload tokens and worker accounts
+  (`credential_changed`). `detail` says what happened and what the key opens.
 
-The last three are written by `shared/access_events.py`. Changes that a script makes with
-`QuerySet.update` leave no entry. The documents that open or close along with a corpus have
-none of their own.
+All but the first two are written by `shared/access_events.py`. A bare `QuerySet.update`
+leaves no entry; use `set_public` there for the public flag.
 
 Entries stay readable after the wall, user or group they mention is deleted.
 
@@ -274,14 +280,39 @@ migrations and the personal corpus of a new account. In a script, wrap the chang
 `with walls.audit.actor(user):`.
 
 Creating an object grants its creator rights, so a large import or extract adds several
-rows for each document or cell. Nothing deletes old entries. `WALLS_AUDIT_GRANTS=false`
-leaves grants out, and `AUDIT_REFUSED_WRITES=false` refused writes. Everything else is
-always recorded.
+rows for each document or cell. Only `prune_audit_trail` deletes old entries. `WALLS_AUDIT_GRANTS=false` leaves grants out,
+and the last two [settings](#settings) refusals. Everything else is always recorded.
 
-**A refused write** is there too, with the action `write_refused`: who tried, the
-permission it takes and the object, or no object for what concerns none, such as creating
-one. Code that refuses a write asks one of these, which end in `log_denial` or
-`log_attempt` in `shared/services/authorization/__init__.py`:
+### Append-only
+
+On PostgreSQL a trigger refuses to change or delete an entry, also from a script or a
+queryset (`users/migrations/0035_audit_trail_is_append_only.py`). An entry only loses its
+link to an account, group or wall that is deleted, and keeps the name. Delete old entries
+with
+
+```bash
+python manage.py prune_audit_trail --older-than-days 365 --action grant
+```
+
+This stops slips and bugs. It does not stop whoever administers the database: for that, send
+a copy of the entries somewhere they cannot reach.
+
+### Refusals
+
+| `action` | When |
+| --- | --- |
+| `write_refused` | somebody tried to change something and may not |
+| `read_refused` | somebody asked for a row by its ID or address and cannot read it |
+
+An entry has who tried, the permission it takes and the object, or no object for what
+concerns none, such as creating one. In `detail`, `via` is the way they came, such as
+`graphql deleteCorpus`, `mcp list_documents`, `agent update_document_note`,
+`socket UnifiedAgentConsumer`, `task …` or `http GET /api/…`. An agent acts for a person, so
+`via` tells its attempts from theirs. `reason` is `wall` if an ethical wall or a legal hold
+around the object was in the way.
+
+Code that refuses a write asks one of these, which end in `log_denial` or `log_attempt` in
+`shared/services/authorization/__init__.py`:
 
 | To check | Use |
 | --- | --- |
@@ -289,18 +320,36 @@ one. Code that refuses a write asks one of these, which end in `log_denial` or
 | for one row among those the person may change | `one_of` |
 | what stays with site administrators or authors | `roles.py::administers`, `authored`, `own_row` |
 
+Code that looks for one row to read uses one of these. The same lookup written out leaves no
+entry, and `tests/architecture/test_unseen_lookups.py` finds it:
+
+| To find | Use |
+| --- | --- |
+| a row by its ID | `BaseService.get_or_none`, `is_readable` |
+| the same among rows that are readable where they ask, such as those of a corpus | `BaseService.find` |
+| a row by an address | a query, and `BaseService.none_of` if it finds nothing |
+| several rows at once | a query, and `authorization.not_found` for those that are missing |
+
 - Nothing is stored before the answer is out (`shared/refusals.py`). So an entry survives
-  a rollback, and `one_of` and `own_row` answer with the same queries whether or not
-  somebody else's object exists. Sockets store after each message or agent turn, tasks at their end, and scripts at once.
-- `read_…` as the permission says that the person could not even read what they wanted to
-  use or change, for instance because of a wall. A lookup by READ that finds nothing is
-  recorded only if it belongs to a GraphQL mutation, and that mutation fails.
+  a rollback, and lookups answer with the same queries whether or not somebody else's
+  object exists. Sockets store after each message or agent turn, tasks at their end, and
+  scripts at once.
+- What a mutation, an agent tool that writes or an MCP tool that writes does not find is a
+  refused write if it fails, with `read_…` as the permission. If it succeeds, as a batch
+  that leaves something out, it is a refused read.
+- A refused read counts for the person behind the request only. The application also looks
+  things up about others, such as the recipients of a notice. `attempt=False` says that
+  nobody asked for a row.
+- Pages ask again and again, so one person and object leave one refused read in
+  `READ_REFUSED_ONCE_IN_SECONDS`. Refused writes are all kept.
+- A document that some corpus opens to the person is no refused read, although they cannot
+  open it by itself.
 - `use_automationcredential` says that a credential lacks the scope for a write.
-- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries. A line in the log says how
-  many more there were.
-- **Not recorded:** refused reads, visitors, what the interface asks to show or hide a
-  button, objects in a state that nobody could change them in (filed, locked, deleted),
-  refusals of the Django admin site, and what an agent tool or REST call does not find.
+- One request leaves at most `MAX_REFUSALS_AT_ONCE` entries, writes first. A line in the log
+  says how many more there were.
+- **Not recorded:** what a list or a search leaves out, visitors, what the interface asks to
+  show or hide a button, objects in a state that nobody could change them in (filed, locked,
+  deleted), and the Django admin site, which applies no rules.
 
 Most refused changes also write a line `Access denied: user=… action=… object=…` to the
 application log, visitors included. It has IDs only. If a person asked for a row that they
@@ -314,3 +363,4 @@ may not change, the line is there even if no such row exists.
 | `WALLS_SUPERUSER_BYPASSES_WALLS` | `false` | Exempt superusers. |
 | `WALLS_AUDIT_GRANTS` | `true` | Also audit grants and revocations. |
 | `AUDIT_REFUSED_WRITES` | `true` | Also audit refused writes. |
+| `AUDIT_REFUSED_READS` | `true` | Also audit refused reads. |

@@ -1280,6 +1280,7 @@ def _get_owned_session(user, upload_id, access_token=None) -> ChunkedUploadSessi
                 raise ChunkedUploadSession.DoesNotExist
         return session
     except (ChunkedUploadSession.DoesNotExist, ValueError, TypeError):
+        log_attempt(user, ChunkedUploadSession, upload_id, PermissionTypes.UPDATE)
         raise ChunkedUploadError("Upload session not found", http_status=404)
 
 

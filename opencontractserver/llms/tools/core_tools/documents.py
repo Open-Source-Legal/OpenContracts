@@ -97,7 +97,7 @@ def search_corpus_documents(
     user = get_user_or_none(user_id)
 
     # IDOR: identical error whether the corpus is missing or merely hidden.
-    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
     if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
@@ -222,16 +222,14 @@ def move_document(
     except User.DoesNotExist:
         raise ValueError(f"User with id={author_id} does not exist.")
 
-    try:
-        corpus = BaseService.filter_visible(Corpus, user).get(pk=corpus_id)
-    except Corpus.DoesNotExist:
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
+    if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         )
 
-    try:
-        document = BaseService.filter_visible(Document, user).get(pk=document_id)
-    except Document.DoesNotExist:
+    document = BaseService.get_or_none(Document, document_id, user)
+    if document is None:
         raise ValueError(
             f"Document with id={document_id} does not exist or is not accessible."
         )
@@ -335,13 +333,13 @@ def rename_document(
     """
     user = require_user(user_id, "rename_document")
 
-    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
     if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         )
 
-    document = BaseService.filter_visible(Document, user).filter(pk=document_id).first()
+    document = BaseService.get_or_none(Document, document_id, user)
     if document is None:
         raise ValueError(
             f"Document with id={document_id} does not exist or is not accessible."
@@ -425,13 +423,13 @@ def delete_document(
     """
     user = require_user(user_id, "delete_document")
 
-    corpus = BaseService.filter_visible(Corpus, user).filter(pk=corpus_id).first()
+    corpus = BaseService.get_or_none(Corpus, corpus_id, user)
     if corpus is None:
         raise ValueError(
             f"Corpus with id={corpus_id} does not exist or is not accessible."
         )
 
-    document = BaseService.filter_visible(Document, user).filter(pk=document_id).first()
+    document = BaseService.get_or_none(Document, document_id, user)
     if document is None:
         raise ValueError(
             f"Document with id={document_id} does not exist or is not accessible."

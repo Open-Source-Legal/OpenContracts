@@ -31,6 +31,7 @@ from django.db.models import BigIntegerField, Count, Manager, QuerySet
 from config.graphql.core.pages import answer_for_page, as_page, is_listed
 from opencontractserver.shared.QuerySets import CachedCountQuerySetMixin
 from opencontractserver.shared.request_memo import request_memo
+from opencontractserver.shared.services.authorization import not_found as note_not_found
 from opencontractserver.utils.ids import (
     cursor_to_offset,
     from_global_id,
@@ -240,6 +241,7 @@ def get_node_from_global_id(
             # below, rather than surfacing a raw ``ValueError``.
             raise not_found
         if node is None:
+            note_not_found(info.context.user, entry.model, _pk)
             raise not_found
         return node
 
@@ -249,6 +251,7 @@ def get_node_from_global_id(
     try:
         return queryset.get(pk=_pk)
     except entry.model.DoesNotExist:  # type: ignore[attr-defined]
+        note_not_found(info.context.user, entry.model, _pk)
         raise not_found
     except (ValueError, TypeError, OverflowError):
         # Malformed / out-of-range pk from untrusted input — treat as
