@@ -43,7 +43,7 @@
     "d3": "^7.9.0",
     "date-fns": "^4.4.0",
     "docxodus": "12.4.1",
-    "framer-motion": "14.*",
+    "framer-motion": "15.*",
     "fuse.js": "^7.5.0",
     "graphql": "^16.15.0",
     "jotai": "^3.1.1",
