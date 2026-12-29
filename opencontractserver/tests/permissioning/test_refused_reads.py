@@ -100,7 +100,7 @@ from opencontractserver.mcp import server as mcp
 from opencontractserver.notifications.models import Notification
 from opencontractserver.shared import refusals as refusals_module
 from opencontractserver.shared.audit_actor import acting_as, coming_by
-from opencontractserver.shared.refusals import Refusals, writing
+from opencontractserver.shared.refusals import Refusals
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.tasks.corpus_tasks import process_thread_corpus_action
 from opencontractserver.tests.helpers import execute_as
