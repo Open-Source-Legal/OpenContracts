@@ -47,40 +47,31 @@ class TestAgenticHighlighterClaude(TransactionFixtureTestCase):
         """Set up test environment with documents and corpus for each test."""
         super().setUp()
 
-        # The analyzer is auto-created by migrations/startup, so just get or create it
+        # A migration makes an analyzer of this task too, but without a manifest.
         task_name = (
             "opencontractserver.tasks.doc_analysis_tasks.agentic_highlighter_claude"
         )
-
-        try:
-            # Try to get the existing analyzer
-            self.analyzer = Analyzer.objects.get(task_name=task_name)
-            # Update the creator if needed
-            if self.analyzer.creator != self.user:
-                self.analyzer.creator = self.user
-                self.analyzer.save()
-        except Analyzer.DoesNotExist:
-            # Create it if it doesn't exist (shouldn't happen in normal test runs)
-            with transaction.atomic():
-                self.analyzer = Analyzer.objects.create(
-                    id="agentic-highlighter-claude",
-                    description="Agentic Document Highlighter using Claude",
-                    task_name=task_name,
-                    creator=self.user,
-                    manifest={
-                        "input_schema": {
-                            "$schema": "http://json-schema.org/draft-07/schema#",
-                            "type": "object",
-                            "properties": {
-                                "instructions": {
-                                    "type": "string",
-                                    "description": "User's highlighting instructions",
-                                }
-                            },
-                            "required": ["instructions"],
-                        }
-                    },
-                )
+        Analyzer.objects.filter(task_name=task_name).delete()
+        with transaction.atomic():
+            self.analyzer = Analyzer.objects.create(
+                id="agentic-highlighter-claude",
+                description="Agentic Document Highlighter using Claude",
+                task_name=task_name,
+                creator=self.user,
+                manifest={
+                    "input_schema": {
+                        "$schema": "http://json-schema.org/draft-07/schema#",
+                        "type": "object",
+                        "properties": {
+                            "instructions": {
+                                "type": "string",
+                                "description": "User's highlighting instructions",
+                            }
+                        },
+                        "required": ["instructions"],
+                    }
+                },
+            )
 
         # Ensure permissions are set
         set_permissions_for_obj_to_user(
