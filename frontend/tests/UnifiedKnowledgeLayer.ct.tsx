@@ -248,6 +248,10 @@ test.describe("UnifiedKnowledgeLayer", () => {
 
   for (const [who, options] of Object.entries({
     "a reader of the corpus": { corpusPermissions: [PermissionTypes.CAN_READ] },
+    "an editor who reads the document only through the corpus": {
+      corpusPermissions: [PermissionTypes.CAN_READ, PermissionTypes.CAN_UPDATE],
+      documentPermissions: [],
+    },
     "an editor in a read-only view": {
       corpusPermissions: [PermissionTypes.CAN_READ, PermissionTypes.CAN_UPDATE],
       readOnly: true,

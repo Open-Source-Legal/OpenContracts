@@ -8,12 +8,20 @@ from django.test.utils import CaptureQueriesContext
 from walls import barriers
 from walls.models import AuditEvent
 
+from opencontractserver.analyzer.models import Analyzer
+from opencontractserver.annotations.models import (
+    Annotation,
+    AnnotationLabel,
+    LabelSet,
+)
 from opencontractserver.constants.permissioning import (
     MAX_REFUSALS_AT_ONCE,
     WRITE_REFUSED,
 )
+from opencontractserver.conversations.models import ChatMessage, Conversation
 from opencontractserver.corpuses.models import Artifact, Corpus, CorpusFolder
-from opencontractserver.documents.models import Document
+from opencontractserver.document_imports.services import import_document_for_user
+from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.extracts.models import Extract, Fieldset
 from opencontractserver.shared.refusals import Refusals
 from opencontractserver.shared.services.authorization import log_denial, log_unseen
@@ -173,6 +181,192 @@ class RefusedReferencesTests(test_refused_writes.RefusalCase):
                 )
                 self.assertEqual(cost, same_cost)
 
+    def test_other_writes_that_name_a_hidden_row(self):
+        """Most of them look for it in a way of their own."""
+        by_owner = {"creator": self.owner}
+        label = AnnotationLabel.objects.create(text="L", **by_owner)
+        labels = LabelSet.objects.create(title="S", creator=self.reader)
+        annotation = Annotation.objects.create(
+            document=self.hidden, corpus=self.private, **by_owner
+        )
+        analyzer = Analyzer.objects.create(
+            id="hidden.analyzer", task_name="hidden", **by_owner
+        )
+        link = DocumentRelationship.objects.create(
+            source_document=self.hidden,
+            target_document=self.file(self.private, self.owner),
+            corpus=self.private,
+            relationship_type="NOTES",
+            **by_owner,
+        )
+        schema = Fieldset.objects.create(name="H", **by_owner)
+        extract = Extract.objects.create(
+            name="H", corpus=self.private, fieldset=schema, **by_owner
+        )
+        message = ChatMessage.objects.create(
+            conversation=Conversation.objects.create(title="T", **by_owner),
+            msg_type="HUMAN",
+            content="x",
+            **by_owner,
+        )
+        own = to_global_id("CorpusType", self.own.pk)
+        mine = self.ids(self.mine.pk)[0]
+        annotate = """mutation ($corpus: String!, $document: String!, $label: String!) {
+            addDocTypeAnnotation(
+                corpusId: $corpus, documentId: $document, annotationLabelId: $label
+            ) { ok }
+        }"""
+        label_id = to_global_id("AnnotationLabelType", label.pk)
+        for name, query, variables, row in (
+            (
+                "annotate a hidden document",
+                annotate,
+                {"corpus": own, "document": self.ids(self.hidden.pk)[0]},
+                self.hidden,
+            ),
+            (
+                "annotate in a hidden corpus",
+                annotate,
+                {
+                    "corpus": to_global_id("CorpusType", self.private.pk),
+                    "document": mine,
+                },
+                self.private,
+            ),
+            (
+                "annotate with a hidden label",
+                annotate,
+                {"corpus": own, "document": mine},
+                label,
+            ),
+            (
+                "relate hidden annotations",
+                """mutation ($corpus: String!, $document: String!, $label: String!,
+                             $ids: [String]!) {
+                    addRelationship(
+                        corpusId: $corpus, documentId: $document, sourceIds: $ids,
+                        targetIds: $ids, relationshipLabelId: $label
+                    ) { ok }
+                }""",
+                {
+                    "corpus": own,
+                    "document": mine,
+                    "label": to_global_id(
+                        "AnnotationLabelType",
+                        AnnotationLabel.objects.create(
+                            text="R", creator=self.reader
+                        ).pk,
+                    ),
+                    "ids": [to_global_id("AnnotationType", annotation.pk)],
+                },
+                annotation,
+            ),
+            (
+                "artifact of a hidden corpus",
+                """mutation ($id: ID!) {
+                    createArtifact(corpusId: $id, template: "spending-beeswarm") { ok }
+                }""",
+                {"id": to_global_id("CorpusType", self.private.pk)},
+                self.private,
+            ),
+            (
+                "extract with a hidden schema",
+                """mutation ($id: ID!) {
+                    createExtract(name: "E", fieldsetId: $id) { ok }
+                }""",
+                {"id": to_global_id("FieldsetType", schema.pk)},
+                schema,
+            ),
+            (
+                "iterate a hidden extract",
+                """mutation ($id: ID!) {
+                    createExtractIteration(sourceExtractId: $id, axis: "MODEL") { ok }
+                }""",
+                {"id": to_global_id("ExtractType", extract.pk)},
+                extract,
+            ),
+            (
+                "run a hidden analyzer",
+                """mutation ($corpus: ID!, $id: ID!) {
+                    startAnalysisOnDoc(corpusId: $corpus, analyzerId: $id) { ok }
+                }""",
+                {"corpus": own, "id": to_global_id("AnalyzerType", analyzer.pk)},
+                analyzer,
+            ),
+            (
+                "save a hidden message",
+                """mutation ($id: ID!) {
+                    saveMessageToWorkspace(messageId: $id, title: "T") { ok }
+                }""",
+                {"id": to_global_id("MessageType", message.pk)},
+                message,
+            ),
+            (
+                "delete hidden links",
+                """mutation ($ids: [String]!) {
+                    deleteDocumentRelationships(documentRelationshipIds: $ids) { ok }
+                }""",
+                {"ids": [to_global_id("DocumentRelationshipType", link.pk)]},
+                link,
+            ),
+            (
+                "delete a hidden document that is filed",
+                """mutation ($ids: [String]!) {
+                    deleteMultipleDocuments(documentIdsToDelete: $ids) { ok }
+                }""",
+                {"ids": self.ids(self.hidden.pk)},
+                self.hidden,
+            ),
+            (
+                "take a hidden label out of a set",
+                """mutation ($set: String!, $ids: [String]!) {
+                    removeAnnotationLabelsFromLabelset(
+                        labelsetId: $set, labelIds: $ids
+                    ) { ok }
+                }""",
+                {"set": to_global_id("LabelSetType", labels.pk), "ids": [label_id]},
+                label,
+            ),
+        ):
+            if query is annotate:
+                variables = {"label": label_id, **variables}
+            with self.subTest(name):
+                AuditEvent.objects.filter(action=WRITE_REFUSED).delete()
+                self.attempt(query, **variables)
+                kind = row._meta.model_name
+                self.assertEqual(
+                    [entry[1:] for entry in self.refusals()],
+                    [(f"read_{kind}", kind, str(row.pk))],
+                )
+
+    def test_an_upload_into_a_hidden_folder(self):
+        refusals = Refusals()
+        with refusals.collecting():
+            result = import_document_for_user(
+                user=self.reader,
+                file_bytes=b"text",
+                filename="a.txt",
+                title="A",
+                description="",
+                add_to_corpus_id=str(self.own.pk),
+                add_to_folder_id=str(self.folder.pk),
+            )
+        refusals.store()
+        self.assertEqual(result.error, "Folder not found in the specified corpus")
+        self.assertEqual(
+            [row[1:] for row in self.refusals()],
+            [("read_corpusfolder", "corpusfolder", str(self.folder.pk))],
+        )
+
+    def test_a_script_looks_them_up_together(self):
+        """Nothing collects for it, so they are stored at once."""
+        costs = []
+        for number in (1, 20):
+            with CaptureQueriesContext(connection) as queries:
+                log_unseen(self.reader, Document, range(500_000, 500_000 + number))
+            costs.append(len(queries))
+        self.assertEqual(*costs)
+
     def test_the_rest_of_a_batch_is_carried_out(self):
         loose = Document.objects.create(title="Loose", creator=self.reader)
         corpus = to_global_id("CorpusType", self.own.pk)
@@ -317,6 +511,20 @@ class ReadThroughACorpusTests(test_refused_writes.RefusalCase):
                 with self.subTest(query.split("{")[1].split("(")[0].strip()):
                     self.assertEqual(self.refused(query, **variables), [entry])
 
+    def test_who_may_change_the_corpus_and_restores_a_version(self):
+        set_permissions_for_obj_to_user(self.reader, self.corpus, [P.READ, P.UPDATE])
+        query = """mutation ($corpus: String!, $document: String!) {
+            restoreDocumentToVersion(corpusId: $corpus, documentId: $document) { ok }
+        }"""
+        recorded = self.refused(
+            query,
+            corpus=to_global_id("CorpusType", self.corpus.pk),
+            document=to_global_id("DocumentType", self.document.pk),
+        )
+        self.assertEqual(
+            recorded, [("update_document", "document", str(self.document.pk))]
+        )
+
     def test_nor_once_it_has_left_the_corpus(self):
         self.corpus.remove_document(document=self.document, user=self.owner)
         query, variables, _ = self.mutations()[0]
@@ -341,6 +549,11 @@ class ReadThroughACorpusTests(test_refused_writes.RefusalCase):
                 ADD_TO_EXTRACT,
                 {"extract": to_global_id("ExtractType", extract.pk)},
                 [entry],
+            ),
+            (
+                REMOVE_FROM_EXTRACT,
+                {"extract": to_global_id("ExtractType", extract.pk)},
+                [("update_document", "document", str(self.document.pk))],
             ),
             # It is not there to be removed, whoever asks.
             (REMOVE, {"corpus": to_global_id("CorpusType", self.own.pk)}, []),

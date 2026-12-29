@@ -98,9 +98,12 @@ class UserAdminRightsTests(TestCase):
         self.assertNotEqual(self.root.email, "mine@example.com")
         self.assertEqual(self.set_password(self.root), (403, False))
         self.assertEqual(self.delete_page(self.root), 403)
-        self.assertEqual(self.delete(self.root), (403, False))
 
     def test_a_superuser_survives_the_deletion_of_a_selection(self):
+        # With these, Django lets them delete everything that goes with an account.
+        everything = Permission.objects.filter(codename__startswith="delete_")
+        self.helpdesk.user_permissions.add(*everything)
+        self.assertEqual(self.delete(self.root), (403, False))
         self.client.post(
             reverse("admin:users_user_changelist"),
             {
@@ -111,6 +114,7 @@ class UserAdminRightsTests(TestCase):
         )
         accounts = User.objects.filter(pk__in=[self.root.pk, self.person.pk])
         self.assertEqual(accounts.count(), 2)
+        self.assertEqual(self.delete(self.person), (302, True))
 
     def test_so_is_an_account_with_a_permission_that_they_lack(self):
         by_themselves = self.staff("records", "delete_corpus")

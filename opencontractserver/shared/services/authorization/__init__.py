@@ -61,14 +61,7 @@ def log_unseen(user, model, pks, action=PermissionTypes.READ, *, among=None):
     ``action`` takes: a document through its corpus (``corpuses.py::covered_documents``).
     """
     user_id, permission = getattr(user, "pk", user), codename(model, action)
-    for pk in pks:
-        pk = refusals.as_key(model, pk)
-        if pk is None:
-            continue
-        if among is None:
-            refusals.record_unfound(user_id, model, pk, permission)
-        else:
-            refusals.record_attempt(user_id, model, pk, permission, among=among)
+    refusals.record_unseen(user_id, model, pks, permission, among=among)
 
 
 def one_of(rows, pk, user, action, *, among=None, required=False):

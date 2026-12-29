@@ -1,8 +1,7 @@
-- **The audit trail records the hidden objects that a write names.** `linkDocumentsToCorpus`,
-  `removeDocumentsFromCorpus`, `addDocsToExtract`, `removeDocsFromExtract`,
-  `moveDocumentsToFolder`, `createCorpusGroup`, `updateCorpusGroup`, `updateArtifact`,
-  `setArtifactImage` and `updateDocumentSummary` left no `write_refused` entry for the ID
-  of an object that the person cannot see, and neither did the folder that something is
-  put into. They now go through `log_unseen` or `log_attempt`
-  (`opencontractserver/shared/services/authorization/__init__.py`). Answers do not change,
-  and a hidden object still costs the same queries as a missing one.
+- **The audit trail records the hidden objects that a write names.** Many mutations left no
+  `write_refused` entry for the ID of an object that the person cannot see, whether they
+  failed or left it out: batches such as `linkDocumentsToCorpus`, `addDocsToExtract` and
+  `moveDocumentsToFolder`, and single writes such as `updateArtifact`, `addAnnotation`,
+  `createExtract` and an upload into a folder. They now go through `log_unseen` or
+  `log_attempt` (`opencontractserver/shared/services/authorization/__init__.py`). Answers
+  do not change, and what is looked up for the record is looked up after the answer.

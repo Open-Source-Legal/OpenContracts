@@ -59,7 +59,7 @@ from opencontractserver.documents.document_service import DocumentService
 from opencontractserver.documents.models import Document
 from opencontractserver.pipeline.registry import get_allowed_mime_types
 from opencontractserver.pipeline.utils import resolve_convertible_upload
-from opencontractserver.shared.services.authorization import log_attempt
+from opencontractserver.shared.services.authorization import log_attempt, log_unseen
 from opencontractserver.shared.services.authorization.roles import (
     is_creator,
     site_admin,
@@ -555,6 +555,7 @@ def import_document_for_user(
         try:
             folder = CorpusFolder.objects.get(pk=folder_pk, corpus=corpus)
         except (CorpusFolder.DoesNotExist, ValueError, TypeError):
+            log_unseen(effective_user, CorpusFolder, [folder_pk])
             return ImportResult(
                 document=None,
                 error="Folder not found in the specified corpus",

@@ -49,6 +49,7 @@ from opencontractserver.conversations.models import (
 from opencontractserver.conversations.services import ConversationService
 from opencontractserver.corpuses.models import Corpus
 from opencontractserver.documents.models import Document
+from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.authorization.corpuses import active_paths
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -726,6 +727,7 @@ def _mutate_SaveMessageToWorkspaceMutation(
                 .get(pk=message_pk)
             )
         except ChatMessage.DoesNotExist:
+            log_unseen(user, ChatMessage, [message_pk])
             return payload_cls(
                 ok=False,
                 message="Message not found",

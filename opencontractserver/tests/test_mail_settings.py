@@ -70,11 +70,11 @@ class MailSettingsTests(SimpleTestCase):
         admins = [["Ops, Team", "ops@example.com"], ["", "dev@example.com"]]
         self.assertEqual(
             self.settings_of(
-                DJANGO_ADMINS='"Ops, Team" <ops@example.com>, dev@example.com',
+                DJANGO_ADMINS='"Ops, Team" <ops@example.com>, dev@example.com,',
                 DJANGO_EMAIL_HOST="smtp.example.com",
                 DJANGO_EMAIL_PORT="587",
                 DJANGO_EMAIL_HOST_USER="mailer",
-                DJANGO_EMAIL_HOST_PASSWORD="s3cret$#",
+                DJANGO_EMAIL_HOST_PASSWORD="$3cret$#",
                 DJANGO_EMAIL_USE_TLS="true",
                 DJANGO_EMAIL_USE_SSL="false",
                 DJANGO_EMAIL_TIMEOUT="20",
@@ -85,7 +85,7 @@ class MailSettingsTests(SimpleTestCase):
                 "EMAIL_HOST": "smtp.example.com",
                 "EMAIL_PORT": 587,
                 "EMAIL_HOST_USER": "mailer",
-                "EMAIL_HOST_PASSWORD": "s3cret$#",
+                "EMAIL_HOST_PASSWORD": "$3cret$#",
                 "EMAIL_USE_TLS": True,
                 "EMAIL_USE_SSL": False,
                 "EMAIL_TIMEOUT": 20,

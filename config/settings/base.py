@@ -724,7 +724,8 @@ EMAIL_BACKEND = env(
 EMAIL_HOST = env.str("DJANGO_EMAIL_HOST", default="localhost")
 EMAIL_PORT = env.int("DJANGO_EMAIL_PORT", default=25)
 EMAIL_HOST_USER = env.str("DJANGO_EMAIL_HOST_USER", default="")
-EMAIL_HOST_PASSWORD = env.str("DJANGO_EMAIL_HOST_PASSWORD", default="")
+# As it is: ``env.str`` takes a value that starts with ``$`` for the name of another.
+EMAIL_HOST_PASSWORD = env.ENVIRON.get("DJANGO_EMAIL_HOST_PASSWORD", "")
 # STARTTLS (usually port 587), or TLS from the start (usually 465). Not both.
 EMAIL_USE_TLS = env.bool("DJANGO_EMAIL_USE_TLS", default=False)
 EMAIL_USE_SSL = env.bool("DJANGO_EMAIL_USE_SSL", default=False)
@@ -738,7 +739,7 @@ ADMIN_URL = "admin/"
 # https://docs.djangoproject.com/en/dev/ref/settings/#admins
 # Who gets mail about errors: "Name <address>" or an address, separated by commas.
 _ADMINS = env.str("DJANGO_ADMINS", default="JSv4 <support@opensource.legal>")
-ADMINS = getaddresses([_ADMINS]) if _ADMINS.strip() else []
+ADMINS = [each for each in getaddresses([_ADMINS.strip(", ")]) if any(each)]
 if any("@" not in address for _, address in ADMINS):
     raise ValueError(f"DJANGO_ADMINS is not a list of mail addresses: {_ADMINS}")
 # https://docs.djangoproject.com/en/dev/ref/settings/#managers

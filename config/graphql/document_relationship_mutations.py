@@ -43,6 +43,7 @@ from opencontractserver.corpuses.models import Corpus
 from opencontractserver.corpuses.services import CorpusDocumentService
 from opencontractserver.documents.models import Document, DocumentRelationship
 from opencontractserver.documents.services import DocumentRelationshipService
+from opencontractserver.shared.services.authorization import log_unseen
 from opencontractserver.shared.services.authorization.labels import can_use_label
 from opencontractserver.shared.services.base import BaseService
 from opencontractserver.types.enums import PermissionTypes
@@ -615,6 +616,8 @@ def _mutate_DeleteDocumentRelationships(payload_cls, root, info, **kwargs):
             relationship_map = {rel.id: rel for rel in visible_relationships}
 
             # Check all relationships are visible (IDOR protection)
+            hidden = set(relationship_pks) - relationship_map.keys()
+            log_unseen(user, DocumentRelationship, hidden)
             for pk in relationship_pks:
                 if pk not in relationship_map:
                     return DeleteDocumentRelationships(

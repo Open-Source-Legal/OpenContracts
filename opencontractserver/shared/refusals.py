@@ -170,10 +170,28 @@ def record_attempt(
             notes.in_any_case.add(refusal)
 
 
-def record_unfound(user_id: Any, model: type[Model], pk: Any, permission: str) -> None:
-    """For a row that a write went without, whether or not the write succeeded."""
+def record_unseen(
+    user_id: Any,
+    model: type[Model],
+    pks: Iterable[Any],
+    permission: str,
+    *,
+    among: QuerySet | None = None,
+) -> None:
+    """For rows that a write went without, whether or not the write succeeded.
+
+    They count like those of ``not_found``. All of them are stored together.
+    """
     with _notes_on(user_id) as notes:
-        notes.unfound[_Refusal(user_id, model, pk, permission)] = None
+        for pk in pks:
+            key = as_key(model, pk)
+            if key is None:
+                continue
+            refusal = _Refusal(user_id, model, key, permission)
+            if among is None:
+                notes.unfound[refusal] = None
+            else:
+                notes.attempts[refusal].append(among)
 
 
 class Write:
@@ -181,8 +199,7 @@ class Write:
 
     def __init__(self) -> None:
         self.is_refused = True  # Also if it ends with an exception.
-        self.unfound: list[_Refusal] = []
-        self.attempts: list[tuple[_Refusal, QuerySet]] = []
+        self.unfound: list[tuple[_Refusal, QuerySet | None]] = []
 
 
 _write: ContextVar[Write | None] = ContextVar("current_write", default=None)
@@ -196,10 +213,9 @@ def writing() -> Iterator[Write]:
         yield write
     finally:
         _write.reset(token)
-        for refusal in write.unfound if write.is_refused else ():
-            record_unfound(*refusal)
-        for refusal, among in write.attempts if write.is_refused else ():
-            record_attempt(*refusal, among=among)
+        for refusal, among in write.unfound if write.is_refused else ():
+            user_id, model, pk, permission = refusal
+            record_unseen(user_id, model, [pk], permission, among=among)
 
 
 def not_found(
@@ -215,13 +231,8 @@ def not_found(
     It counts if the person cannot read the row, or if the row is ``among`` these.
     """
     write, pk = _write.get(), as_key(model, pk)
-    if write is None or pk is None:
-        return
-    refusal = _Refusal(user_id, model, pk, permission)
-    if among is None:
-        write.unfound.append(refusal)
-    else:
-        write.attempts.append((refusal, among))
+    if write is not None and pk is not None:
+        write.unfound.append((_Refusal(user_id, model, pk, permission), among))
 
 
 def write_line(user_id: Any, action: Any, model: type[Model], pk: Any) -> None:

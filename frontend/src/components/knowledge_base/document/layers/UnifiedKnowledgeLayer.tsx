@@ -39,6 +39,7 @@ import { useSummaryVersions } from "../floating_summary_preview/hooks/useSummary
 import { SafeMarkdown } from "../../markdown/SafeMarkdown";
 import { toast } from "react-toastify";
 import { useCorpusState } from "../../../annotator/context/CorpusAtom";
+import { useDocumentPermissions } from "../../../annotator/context/DocumentAtom";
 
 interface Props {
   documentId: string;
@@ -55,9 +56,11 @@ const UnifiedKnowledgeLayer: React.FC<Props> = ({
   parentLoading,
   readOnly = false,
 }) => {
-  // The summary belongs to the corpus, so changing it takes UPDATE there.
+  // The summary belongs to the corpus, so changing it takes UPDATE there. The server
+  // also takes READ on the document itself, not only through the corpus.
   const { canUpdateCorpus } = useCorpusState();
-  const canEditSummary = canUpdateCorpus && !readOnly;
+  const { canRead: canReadDocument } = useDocumentPermissions();
+  const canEditSummary = canUpdateCorpus && canReadDocument && !readOnly;
 
   /** local component state **/
   const [versionSidebarCollapsed, setVersionSidebarCollapsed] = useState(false);

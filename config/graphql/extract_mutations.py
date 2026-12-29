@@ -855,6 +855,7 @@ def _mutate_CreateExtract(
             .first()
         )
         if fieldset is None or (fieldset.corpus_id and fieldset.corpus != corpus):
+            log_unseen(info.context.user, Fieldset, [from_global_id(fieldset_id)[1]])
             return payload_cls(
                 ok=False, msg="Fieldset not found or access denied.", obj=None
             )
@@ -980,6 +981,7 @@ def _mutate_CreateExtractIteration(
         .first()
     )
     if source is None:
+        log_unseen(user, Extract, [source_pk])
         return payload_cls(ok=False, message=source_not_found_msg)
 
     # Pick a fieldset based on axis: clone for FIELDSET, share otherwise.
@@ -1304,6 +1306,13 @@ def m_update_extract(
     return _mutate_UpdateExtractMutation(UpdateExtractMutation, None, info, **kwargs)
 
 
+def _log_left_out(user, extract, document_ids, action):
+    """An extract takes READ on the document itself, also from readers of its corpus."""
+    log_unseen(user, Document, document_ids)
+    covered = covered_documents(user, extract.corpus_id)
+    log_unseen(user, Document, document_ids, action, among=covered)
+
+
 def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_ids):
     """PORT: /home/user/venv-oc/lib/python3.11/site-packages/graphql_jwt/decorators.py:1121
 
@@ -1331,9 +1340,7 @@ def _mutate_AddDocumentsToExtract(payload_cls, root, info, extract_id, document_
         )
         extract.documents.add(*doc_objs)
         left_out = {int(pk) for pk in doc_pks} - {doc.pk for doc in doc_objs}
-        log_unseen(user, Document, left_out)
-        covered = covered_documents(user, extract.corpus_id)
-        log_unseen(user, Document, left_out, PermissionTypes.CREATE, among=covered)
+        _log_left_out(user, extract, left_out, PermissionTypes.CREATE)
 
         ok = True
         skipped = len(set(doc_pks)) - len(doc_objs)
@@ -1394,7 +1401,8 @@ def _mutate_RemoveDocumentsFromExtract(
             )
         )
         extract.documents.remove(*documents)
-        log_unseen(user, Document, requested.keys() - {doc.pk for doc in documents})
+        left_out = requested.keys() - {doc.pk for doc in documents}
+        _log_left_out(user, extract, left_out, PermissionTypes.UPDATE)
         return payload_cls(
             ok=True,
             message="Success",
